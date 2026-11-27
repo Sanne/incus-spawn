@@ -1651,3 +1651,17 @@ In the instance as branched, with no settled index, the change takes the read fr
 
 The backend's `remote-dev-server.sh warm-up` on tamboui, a Gradle project, with `idea-backend` 2026.3, exited 0 after 152 s and indexed 200,299 files, the JDK's included (as reported on the issue; host not recorded).
 It left 560 MB in `~/.cache/JetBrains`, which every branch of the template then shares through copy-on-write.
+
+## A host resource's filesystem type and owner, on Linux (issue #595)
+
+Measured 2026-11-27 in an isx instance (tpl-isx-agent-vm, a KVM VM, kernel 7.3.5, x86_64) with 25 entries in `/proc/self/mounts`, on the JVM (Java 25), of a directory on ext4.
+Each figure is the mean of 1,000 calls after 2,000 warm-up calls, over three rounds.
+
+| Read | Per call |
+|---|---|
+| `Files.getFileStore(path).type()` | 30 to 35 µs |
+| `Files.getAttribute(path, "unix:uid")` | 1.1 to 1.3 µs |
+
+The type read parses the mount table on every call, so it grows with the number of mounts.
+A container's `readonly` or `overlay` host resource pays both once, when its device is added at build or branch.
+The first call in a process cost about 0.6 ms, most of it class initialization.

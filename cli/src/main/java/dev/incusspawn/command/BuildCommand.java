@@ -1911,7 +1911,7 @@ public class BuildCommand extends BaseCommand {
         // retention, and setxattr interception. VMs run a full kernel and
         // don't need any of these. Restart activates the new config.
         if (machineType == MachineType.CONTAINER) {
-            incus.configSet(buildName, "raw.idmap", "both 1000 1000");
+            incus.configSet(buildName, "raw.idmap", HostResourceSetup.RAW_IDMAP);
             incus.configSet(buildName, "security.idmap.size", "165536");
             incus.configSet(buildName, "security.nesting", "true");
             if (Platform.isLinux()) {
