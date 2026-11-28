@@ -170,7 +170,7 @@ sudo apt update &amp;&amp; sudo apt install incus-spawn</code></pre>
   <a class="pillar" href="#credentials">
     <span class="pillar-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg></span>
     <h3>Zero credential exposure</h3>
-    <p>Tools work with the accounts you assign, such as the agent's own GitHub identity. The workstation holds no credentials.</p>
+    <p>Tools work with the accounts you assign, such as the agent's own GitHub identity. The machine holds no credentials.</p>
   </a>
   <a class="pillar" href="#workflows">
     <span class="pillar-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2"/><circle cx="18" cy="18" r="2"/><circle cx="6" cy="18" r="2"/><path d="M6 8v8M18 16c0-6-5-8-10-9.5"/></svg></span>
@@ -201,8 +201,8 @@ sudo apt update &amp;&amp; sudo apt install incus-spawn</code></pre>
     <div class="feature-body">
       <p>
         A template is a working environment, packages, tools and repositories, declared once and
-        built once. <code>isx branch</code> creates and starts a new machine from it, with your code and all
-        your tools already there. Where a git worktree gives you a second working copy in a new directory,
+        built once, agent skills included. <code>isx branch</code> creates and starts a new machine from it.
+        Where a git worktree gives you a second working copy in a new directory,
         an isx branch gives you one that is a whole machine, toolchain, dependencies and running services
         included. It shares everything unchanged with its template and costs only what it changes, so it is
         instant. And it starts ready to work: tools installed, repositories cloned, dependency caches warm.
@@ -224,24 +224,24 @@ sudo apt update &amp;&amp; sudo apt install incus-spawn</code></pre>
   <section class="feature" id="real-machines">
     <div class="feature-head">
       <p class="eyebrow"><span>02</span> System containers</p>
-      <h2>Real machines, not application containers</h2>
+      <h2>A sandbox that is a real machine, not an application container</h2>
     </div>
     <div class="feature-body">
       <p>
-        The whole machine means a real one. <strong>Application containers</strong>, the kind Docker and
+        <strong>Application containers</strong>, the kind Docker and
         Podman run by default, are built for shipping applications: a minimal filesystem, one process,
-        fast startup. isx is built for a different job, so an isx sandbox is a workstation: a full
+        fast startup. isx is built for a different job, so an isx sandbox is a whole machine: a full
         <strong>system container</strong> powered by <a href="https://linuxcontainers.org/incus/">Incus</a>,
         or a KVM virtual machine, that behaves like a real machine.
-        Each one runs its own init system, has real networking
-        (<code>ping</code>, <code>strace</code>, nested Podman/Docker),
-        and supports GUI and audio passthrough.
+        Each one runs its own init system and has real networking, system tools such as
+        <code>strace</code>, and nested Podman or Docker.
+        It also supports GUI and audio passthrough.
       </p>
       <p>
         What you hand an agent is an investigation, and nobody knows at the start what tools it will need.
         Templates pre-install your baseline tools and repos, but what the agent gets is a real Linux system.
         It can <code>dnf install</code>, <code>pip install</code>, build from source, or run Docker Compose
-        just like on a workstation.
+        as you would on your own.
         For the strongest isolation, KVM virtual machines add a separate kernel and hardware-level separation.
         <a href="docs/sandboxes">How this compares with other sandboxes &rarr;</a>
       </p>
@@ -257,16 +257,16 @@ sudo apt update &amp;&amp; sudo apt install incus-spawn</code></pre>
     <div class="feature-body">
       <p>
         Inside its machine the agent can do anything, with no approval steps for you to babysit. That is
-        safe only because the machine holds nothing worth stealing. API keys and tokens never enter it in any form. Instead, a
-        transparent proxy on your host adds the real credentials to the agent's requests as they leave the
-        machine. Neither the agent nor its tools know it is there: <code>claude</code>, <code>pi</code>,
+        safe only because the machine holds nothing worth stealing. isx never puts an API key or token into it. Instead, a
+        transparent proxy on your computer adds the real credentials to the agent's requests as they leave the
+        machine. The agent's tools need no changes: <code>claude</code>, <code>codex</code>, <code>pi</code>,
         <code>gh</code>, <code>git</code> and <code>curl</code> work unmodified, with nothing to configure,
         signed in as the accounts you assign.
       </p>
       <p>
         Branches run with full internet, proxy-only egress, or completely airgapped. The proxy also caches
-        container image layers and build artifacts on the host, so the same dependency is never
-        downloaded twice.
+        container image layers and build artifacts on your computer, so a dependency is downloaded once
+        and shared by every machine.
       </p>
     </div>
     <div class="cast-frame"><div class="cast-title">isx:experiment · try to steal the credentials</div><div class="castbox" data-cast="creds"></div></div>
@@ -287,7 +287,7 @@ sudo apt update &amp;&amp; sudo apt install incus-spawn</code></pre>
       </p>
       <p>
         Your editor reaches in too: VS Code Remote and JetBrains Gateway attach over SSH from the first
-        start, and agent skills are baked into the template.
+        start.
       </p>
     </div>
     <div class="cast-frame"><div class="cast-title">host · branch, then fetch the commits back</div><div class="term-static"><pre><code><span class="t-prompt">$</span> isx branch --from tpl-quarkus fix-auth
@@ -305,7 +305,7 @@ sudo apt update &amp;&amp; sudo apt install incus-spawn</code></pre>
     <div class="feature-body">
       <p>
         The built-in TUI: browse templates and running machines, hit <kbd>F4</kbd> to branch,
-        and land in Claude Code on the fresh machine before you finish reading this sentence.
+        and land in your agent on the fresh machine before you finish reading this sentence.
         Everything it does is also a command, for your shell and your scripts.
       </p>
       <p>
@@ -323,7 +323,7 @@ sudo apt update &amp;&amp; sudo apt install incus-spawn</code></pre>
 
 <section class="closing">
   <h2>Full autonomy. Least privilege.</h2>
-  <p>Free to install and build its own tools, on its own machine.</p>
+  <p>Give each agent a machine of its own, on your own devices.</p>
   <div class="cta-links">
     <a class="primary" href="#install">Install isx</a>
     <a class="secondary" href="docs">Read the docs &rarr;</a>
