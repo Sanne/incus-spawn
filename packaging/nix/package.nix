@@ -133,7 +133,7 @@ stdenvNoCC.mkDerivation (finalAttrs: {
       Incus system containers with copy-on-write branching, a MITM TLS proxy
       for credential isolation, and an interactive TUI.
     '';
-    homepage = "https://github.com/Sanne/incus-spawn";
+    homepage = "https://isx.run";
     changelog = "https://github.com/Sanne/incus-spawn/releases/tag/v${finalAttrs.version}";
     license = lib.licenses.asl20;
     sourceProvenance = with lib.sourceTypes; [ binaryNativeCode ];

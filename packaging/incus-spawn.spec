@@ -3,7 +3,7 @@ Version:        @VERSION@
 Release:        1%{?dist}
 Summary:        Safe sandboxes for AI coding agents
 License:        Apache-2.0
-URL:            https://github.com/Sanne/incus-spawn
+URL:            https://isx.run
 Source0:        incus-spawn-linux-amd64
 Source1:        git-remote-isx
 Source2:        incus-spawn-linux-aarch64

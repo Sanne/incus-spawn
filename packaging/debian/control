@@ -2,7 +2,7 @@ Package: incus-spawn
 Version: @VERSION@
 Architecture: @ARCH@
 Maintainer: Sanne Grinovero <sanne@commonhaus.dev>
-Homepage: https://github.com/Sanne/incus-spawn
+Homepage: https://isx.run
 Description: Safe sandboxes for AI coding agents
  isx gives each AI coding agent a Linux machine of its own: an Incus system
  container or a KVM virtual machine, branched instantly from a template.

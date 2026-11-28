@@ -1,6 +1,6 @@
 class IncusSpawnDev < Formula
   desc "Safe sandboxes for AI coding agents (dev channel)"
-  homepage "https://github.com/Sanne/incus-spawn"
+  homepage "https://isx.run"
   version "0.5.3-dev.1"
   license "Apache-2.0"
 
@@ -56,7 +56,7 @@ class IncusSpawnDev < Formula
       First-time setup (required):
         isx init
 
-      Documentation: https://github.com/Sanne/incus-spawn
+      Documentation: https://isx.run/docs
     EOS
   end
 
