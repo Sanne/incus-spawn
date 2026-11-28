@@ -141,8 +141,11 @@ class McpInitFlowTest {
         var out = reported(() -> run(host, prompts));
         assertEquals(List.of("Let agents on " + dev.incusspawn.Platform.thisComputer() + " use isx over MCP? (y/N): ",
                 "tpl-agent (not built yet: isx build tpl-agent)? (y/N): ",
-                "tpl-agent-java (not built yet: isx build tpl-agent-java)? (y/N): "),
+                "tpl-agent-java? (y/N): "),
                 prompts.questions().stream().map(BuildOutput::stripAnsi).toList());
+        // A note that would carry its question past the frame is said before it (#2542)
+        assertTrue(prompts.conversation().contains("tpl-agent-java is not built yet: isx build tpl-agent-java"),
+                prompts.conversation()::toString);
         assertEquals(List.of("tpl-agent-java"), approved());
         assertEquals(List.of(), host.registrations);
         assertTrue(out.contains("isx mcp config"), out);
@@ -173,7 +176,7 @@ class McpInitFlowTest {
         var host = new Host();
         host.hasClaude = false;
         var out = reported(() -> run(host, ScriptedPrompts.lines("n")));
-        assertTrue(out.contains("To turn it off, choose 't' and approve no templates"), out);
+        assertTrue(out.replace('\n', ' ').contains("To turn it off, choose 't' and decline every template"), out);
         assertMcpUnchanged(seeded);
         assertEquals(List.of(), host.registrations);
     }
@@ -211,7 +214,7 @@ class McpInitFlowTest {
 
         assertEquals(List.of("Let agents on " + dev.incusspawn.Platform.thisComputer() + " use isx over MCP? (y/N): ",
                 "tpl-agent (not built yet: isx build tpl-agent)? (y/N): ",
-                "tpl-agent-java (not built yet: isx build tpl-agent-java)? (y/N): "),
+                "tpl-agent-java? (y/N): "),
                 prompts.questions().stream().map(BuildOutput::stripAnsi).toList());
         assertEquals(List.of("Approve the templates agents may create instances from"),
                 recorded.events(RecordingOutput.Kind.GROUP).stream().map(RecordingOutput.Event::msg).toList());
@@ -413,8 +416,9 @@ class McpInitFlowTest {
         prompts.assertFullyConsumed();
         assertEquals(List.of("tpl-bob", "tpl-copilot", "tpl-gemini"), approved());
         for (var t : List.of("tpl-bob", "tpl-copilot", "tpl-gemini")) {
-            var question = prompts.conversation().stream().filter(q -> q.contains(t + " ")).findFirst().orElseThrow();
-            assertTrue(question.contains("(create and exec only: delegate runs Claude Code, Codex, Pi, opencode or Antigravity CLI)?"), question + "\n" + asked);
+            // Said before the question, which stays within the frame
+            var said = String.join(" ", prompts.conversation());
+            assertTrue(said.contains(t + " does not install an agent that delegate runs"), said + "\n" + asked);
         }
     }
 
@@ -481,7 +485,7 @@ class McpInitFlowTest {
         assertEquals(0, exit[0]);
         assertEquals(List.of("Let agents on " + dev.incusspawn.Platform.thisComputer() + " use isx over MCP? (y/N): ",
                 "tpl-agent (not built yet: isx build tpl-agent)? (y/N): ",
-                "tpl-agent-java (not built yet: isx build tpl-agent-java)? (y/N): "),
+                "tpl-agent-java? (y/N): "),
                 prompts.questions().stream().map(BuildOutput::stripAnsi).toList());
         assertTrue(recorded.lines().stream().anyMatch(l -> l.contains("Agent Access over MCP") && l.contains("[1/1]")),
                 () -> String.join("\n", recorded.lines()));
