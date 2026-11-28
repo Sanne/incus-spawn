@@ -3663,7 +3663,9 @@ public class InitCommand extends BaseCommand {
                 var note = templateBuilt(name) ? "" : " (not built yet: isx build " + name + ")";
                 // The note goes before a question it would carry past the frame, with its indent and answers (#2542)
                 if (!note.isEmpty() && (name + note + "? (y/N): ").length() > BOX_WIDTH - 6) {
-                    prompts.say(name + " is not built yet: isx build " + name);
+                    // The command keeps a line of its own, so a long name cannot carry it past the frame
+                    Lines.wrap(name + " is not built yet. To build it, run:", Lines.WIDTH - 2).forEach(prompts::say);
+                    prompts.say("  isx build " + name);
                     note = "";
                 }
                 if (!installsAny(defs.get(name), defs, DELEGATE_AGENTS)) {
