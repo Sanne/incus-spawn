@@ -7,7 +7,7 @@
     <packaging>pom</packaging>
     <name>incus-spawn</name>
     <description>Safe sandboxes for AI coding agents</description>
-    <url>https://github.com/Sanne/incus-spawn</url>
+    <url>https://isx.run</url>
 
     <licenses>
         <license>

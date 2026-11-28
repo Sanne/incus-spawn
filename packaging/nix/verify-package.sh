@@ -166,7 +166,7 @@ check_meta() {
 check_meta "description" "" "description"
 check_meta "mainProgram" "isx" "mainProgram"
 check_meta "license.spdxId" "Apache-2.0" "license"
-check_meta "homepage" "https://github.com/Sanne/incus-spawn" "homepage"
+check_meta "homepage" "https://isx.run" "homepage"
 
 # Check description doesn't start with article or package name
 DESC=$(cd "$NIXPKGS" && nix-instantiate --eval -A incus-spawn.meta.description 2>/dev/null | tr -d '"')

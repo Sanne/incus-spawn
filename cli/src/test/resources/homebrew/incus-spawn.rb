@@ -1,6 +1,6 @@
 class IncusSpawn < Formula
   desc "Safe sandboxes for AI coding agents"
-  homepage "https://github.com/Sanne/incus-spawn"
+  homepage "https://isx.run"
   version "0.5.2"
   license "Apache-2.0"
 
@@ -62,7 +62,7 @@ class IncusSpawn < Formula
       To launch the interactive TUI:
         isx
 
-      Documentation: https://github.com/Sanne/incus-spawn
+      Documentation: https://isx.run/docs
     EOS
   end
 

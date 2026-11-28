@@ -123,7 +123,7 @@ class HomebrewFormulaUpdateTest {
     void aVersionedLinkAfterTheInstallBlockIsLeftAlone() throws Exception {
         var file = formula("incus-spawn.rb");
         var link = "https://github.com/Sanne/incus-spawn/blob/v0.5.2/README.md";
-        Files.writeString(file, Files.readString(file).replace("Documentation: https://github.com/Sanne/incus-spawn",
+        Files.writeString(file, Files.readString(file).replace("Documentation: https://isx.run/docs",
                 "Documentation: " + link));
 
         update(file, "0.6.0", 'a');
