@@ -3621,11 +3621,12 @@ public class InitCommand extends BaseCommand {
         }
         if (!proceed) {
             if (registered) {
-                BuildOutput.step("Left as it is. To remove it: claude mcp remove --scope user " + McpClientRegistration.SERVER_NAME);
+                BuildOutput.step("Left as it is. To remove it, run:");
+                BuildOutput.stepNote("claude mcp remove --scope user " + McpClientRegistration.SERVER_NAME);
             } else if (!claude && !approved.isEmpty()) {
                 // Without Claude Code the approvals are the setup, so turning it off is approving none.
-                BuildOutput.step("Left as it is. To turn it off, choose 't' and approve no templates,"
-                        + " and remove '" + McpClientRegistration.SERVER_NAME + "' from your MCP client's settings.");
+                Lines.step("Left as it is. To turn it off, choose 't' and decline every template,"
+                        + " then remove '" + McpClientRegistration.SERVER_NAME + "' from your MCP client's settings.");
             }
             return;
         }
@@ -3659,13 +3660,21 @@ public class InitCommand extends BaseCommand {
         var chosen = new java.util.ArrayList<String>();
         try (var group = BuildOutput.group("Approve the templates agents may create instances from", null)) {
             for (var name : candidates) {
-                var note = templateBuilt(name) ? "" : styled(DIM, " (not built yet: isx build " + name + ")");
+                var note = templateBuilt(name) ? "" : " (not built yet: isx build " + name + ")";
+                // The note goes before a question it would carry past the frame, with its indent and answers (#2542)
+                if (!note.isEmpty() && (name + note + "? (y/N): ").length() > BOX_WIDTH - 6) {
+                    prompts.say(name + " is not built yet: isx build " + name);
+                    note = "";
+                }
                 if (!installsAny(defs.get(name), defs, DELEGATE_AGENTS)) {
-                    note += styled(DIM, " (create and exec only: delegate runs Claude Code, Codex, Pi, opencode or Antigravity CLI)");
+                    // Said before its question, which it would carry past the frame (#2542)
+                    Lines.wrap(name + " does not install an agent that delegate runs (Claude Code, Codex, Pi, opencode"
+                            + " or Antigravity CLI), so agents may only create instances from it and run commands in them.")
+                            .forEach(prompts::say);
                 }
                 // End of input keeps the existing answer: a closed terminal must not drop an approval.
                 var current = approved.contains(name);
-                if (askYesNo(prompts, name + note + "?", current, current)) chosen.add(name);
+                if (askYesNo(prompts, name + (note.isEmpty() ? "" : styled(DIM, note)) + "?", current, current)) chosen.add(name);
             }
         }
         // Keep hand-approved templates this step does not ask about, in their order.
@@ -3677,7 +3686,8 @@ public class InitCommand extends BaseCommand {
         } else {
             mcp.setTemplates(updated);
             mcp.save();
-            BuildOutput.ok("Approved templates saved: " + (updated.isEmpty() ? "none" : String.join(", ", updated)));
+            BuildOutput.ok(updated.isEmpty() ? "Saved: you have not approved a template"
+                    : "Approved templates saved: " + String.join(", ", updated));
         }
         if (claude) Lines.wrap("Claude Code's permissions can keep an agent to the tools of isx mcp: https://isx.run/docs/mcp",
                 Lines.WIDTH - 2).forEach(BuildOutput::stepNote);
