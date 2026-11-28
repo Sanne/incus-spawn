@@ -56,15 +56,17 @@ public class StopCommand extends BaseCommand {
             // The status as the marked read saw it: no request of its own
             var status = new java.util.concurrent.atomic.AtomicReference<String>("");
             var incarnation = new java.util.concurrent.atomic.AtomicReference<String>("");
+            var lastUsed = new java.util.concurrent.atomic.AtomicReference<String>("");
             try {
                 stopped = InstanceDestroyer.stopMarkedIf(incus, name, instance -> {
                     status.set(instance.path("status").asText(""));
                     incarnation.set(instance.path("created_at").asText(""));
+                    lastUsed.set(instance.path("last_used_at").asText(""));
                     return "Running".equals(status.get());
                     // A tool that would start it again is told first, under the mark (#2041)
                 }, () -> {
                     HostIntegration.stoppingAll(name, BuildOutput.bound());
-                    kept.get().beforeStop(incus, name, incarnation.get());
+                    kept.get().beforeStop(incus, name, incarnation.get(), lastUsed.get());
                 },
                         () -> HostIntegration.stopFailedAll(incus, name, BuildOutput.bound()));
             } catch (RuntimeException e) {

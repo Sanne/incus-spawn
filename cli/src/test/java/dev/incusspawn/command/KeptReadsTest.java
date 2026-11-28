@@ -105,18 +105,48 @@ class KeptReadsTest {
     void theReadBeforeAStopIsKeptAndAFailedOneKeepsTheEarlier() {
         var daemon = new FakeIncusDaemon().instance("dev", "container", "Running", Map.of())
                 .execOutput(WorkState.HEADER, WORK);
-        kept().beforeStop(daemon.client(), "dev", "c");
+        kept().beforeStop(daemon.client(), "dev", "c", "2026-11-01T01:00:00Z");
         assertEquals(WorkState.State.UNSAVED, kept().get("dev", "c").work().state());
 
         var silent = new FakeIncusDaemon().instance("dev", "container", "Running", Map.of());
-        assertDoesNotThrow(() -> kept().beforeStop(silent.client(), "dev", "c"), "a guest that does not answer is stopped all the same");
+        assertDoesNotThrow(() -> kept().beforeStop(silent.client(), "dev", "c", "2026-11-01T01:00:00Z"), "a guest that does not answer is stopped all the same");
         assertEquals(WorkState.State.UNSAVED, kept().get("dev", "c").work().state(), "the earlier reading stays");
 
         // A read killed at the stop's limit exits nonzero: it never replaces the earlier reading
         var killed = new FakeIncusDaemon().instance("dev", "container", "Running", Map.of())
                 .execOutput(WorkState.HEADER, WorkState.HEADER + "\n").execExit(WorkState.HEADER, 137);
-        kept().beforeStop(killed.client(), "dev", "c");
+        kept().beforeStop(killed.client(), "dev", "c", "2026-11-01T01:00:00Z");
         assertEquals(WorkState.State.UNSAVED, kept().get("dev", "c").work().state(), "the earlier reading stays");
+    }
+
+    @Test
+    void onlyTheReadBeforeAStopOfTheSameStartIsExact() {
+        var daemon = new FakeIncusDaemon()
+                .instance("dev", "container", "Stopped", Map.of(Metadata.TYPE, Metadata.TYPE_CLONE))
+                .lastUsedAt("dev", "2026-11-21T00:00:00Z");
+        var instance = InstanceListing.collectEntries(daemon.client().listJsonConfig()).getFirst();
+        // Read at host time before Incus's last_used_at, as a VM clock ahead of the host's gives: the stamps decide
+        var atStop = new GuestRead.Answer(0, WORK, false, AT).of(true, "2026-11-21T00:00:00Z").parsed();
+        assertFalse(KeptReads.mayHaveChanged(atStop, instance), "read before the stop of the start it shows");
+
+        var live = new GuestRead.Answer(0, WORK, false, AT).of(false, "2026-11-21T00:00:00Z").parsed();
+        assertTrue(KeptReads.mayHaveChanged(live, instance), "the guest may have worked after a live read");
+        assertFalse(KeptReads.beforeLastStart(live, instance));
+
+        var earlierRun = new GuestRead.Answer(0, WORK, false, AT).of(true, "2026-11-19T00:00:00Z").parsed();
+        assertTrue(KeptReads.beforeLastStart(earlierRun, instance), "another start's last_used_at");
+        assertTrue(KeptReads.mayHaveChanged(earlierRun, instance));
+    }
+
+    @Test
+    void theOccasionAndTheStartAreKeptWithTheReading() {
+        kept().put("dev", "c", new GuestRead.Answer(0, WORK, false, AT).of(true, "2026-11-21T00:00:00Z"));
+        assertTrue(kept().get("dev", "c").atStop());
+        assertEquals("2026-11-21T00:00:00Z", kept().get("dev", "c").lastUsed());
+
+        kept().put("dev", "c", new GuestRead.Answer(0, WORK, false, AT).of(false, null));
+        assertFalse(kept().get("dev", "c").atStop());
+        assertNull(kept().get("dev", "c").lastUsed());
     }
 
     @Test

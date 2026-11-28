@@ -264,9 +264,11 @@ final class IncusInstanceBackend implements InstanceBackend {
         try (var held = lock.get()) {
             // Under the mark, so an adoption stamping meanwhile is seen here or sees the mark.
             var incarnation = new java.util.concurrent.atomic.AtomicReference<String>("");
+            var lastUsed = new java.util.concurrent.atomic.AtomicReference<String>("");
             return InstanceDestroyer.stopMarkedIf(incus, name,
                     instance -> {
                         incarnation.set(instance.path("created_at").asText(""));
+                        lastUsed.set(instance.path("last_used_at").asText(""));
                         return session.equals(instance.path("config").path(Metadata.MCP_SESSION).asText(null))
                                 && "Running".equals(instance.path("status").asText());
                     },
@@ -274,7 +276,7 @@ final class IncusInstanceBackend implements InstanceBackend {
                     () -> {
                         incus.configUpdate(name, new java.util.HashMap<String, Object>(stamps));
                         HostIntegration.stoppingAll(name, BuildOutput.bound());
-                        kept.get().beforeStop(incus, name, incarnation.get());
+                        kept.get().beforeStop(incus, name, incarnation.get(), lastUsed.get());
                     },
                     () -> {
                         HostIntegration.stopFailedAll(incus, name, BuildOutput.bound());
@@ -309,14 +311,14 @@ final class IncusInstanceBackend implements InstanceBackend {
     }
 
     @Override
-    public void stop(String name, String incarnation) {
+    public void stop(String name, String incarnation, String lastUsed) {
         var lock = locks.tryAcquire(name, Metadata.OP_STOPPING);
         if (lock.isEmpty()) throw inUse(name);
         try (var held = lock.get()) {
             incus.setPendingOperation(name, Metadata.OP_STOPPING);
             try {
                 HostIntegration.stopAll(incus, name, BuildOutput.bound(), () -> {
-                    kept.get().beforeStop(incus, name, incarnation);
+                    kept.get().beforeStop(incus, name, incarnation, lastUsed);
                     incus.stop(name);
                 });
             } finally {

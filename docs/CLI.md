@@ -490,7 +490,9 @@ isx never starts a stopped instance to read it.
 It shows the last reading kept on the host instead, with its age, such as `clean, read 4 days ago`.
 That reading is taken every time the overview reads the running instance, and again just before `isx stop`, the TUI or an agent stops it.
 
-When the instance ran again after that reading, the cell adds `before its last start`, since its work may have changed.
+Only the reading taken just before such a stop shows the instance as it stopped.
+When the instance stopped some other way, such as a host reboot, the cell adds `while it ran`, since the agent may have worked after the reading.
+When the instance ran again after that reading, the cell adds `before its last start`.
 An instance with no kept reading shows `not read`.
 
 A pull request shows whether it is still open, merged or closed.
@@ -560,10 +562,12 @@ F3 also lists each pull request by its full address, as a link, and the branches
 In `plain` and `json` it prints these fields, in this order: `name`, `status`, `purpose`, `last_used`, `model_calls`, `tokens`, `input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `first_active`, `last_active`, `pushed_branches`, `pull_requests`, `pull_request_states`, `work_state`, `uncommitted_changes`, `unpushed_commits`, `stashes`, `repos`, `unsaved_repos`, `agent_sessions`, `headline`, `headline_from`, `last_session`, `first_ask` and `closing_message`.
 After them come `merged_done`, `merged_state`, `merged_pending`, `merged_sessions` and `merged_at`.
 
-Then come `read_at` and `read_before_last_start`, which are `null` unless a stopped instance shows a kept reading.
+Then come `read_at`, `read_before_last_start` and `read_at_stop`, which are `null` unless a stopped instance shows a kept reading.
 
 For a stopped instance with a kept reading, the work and session fields are that reading's, so `work_state` can be `clean` for an instance that is not running.
-When `read_before_last_start` is `true`, the instance ran again after the reading, so a script must not take those fields as its current state.
+
+Those fields are its state as it stopped only when `read_at_stop` is `true` and `read_before_last_start` is `false`.
+Otherwise the agent may have worked after the reading, so a script must not take them as its current state.
 
 `tokens` is the sum of the four token counts.
 `pushed_branches` lists `<owner>/<repo>:<branch>` for each branch the instance pushed and kept.

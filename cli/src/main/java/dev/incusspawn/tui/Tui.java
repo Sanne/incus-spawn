@@ -1573,10 +1573,27 @@ public class Tui {
                 "Stopped " + instance.name(),
                 Metadata.OP_STOPPING,
                 () -> HostIntegration.stopAll(incus, instance.name(), drawing, () -> {
-                    overviewKept.get().beforeStop(incus, instance.name(),
-                            dev.incusspawn.command.OverviewCommand.incarnation(instance));
+                    var incarnation = dev.incusspawn.command.OverviewCommand.incarnation(instance);
+                    var kept = overviewKept.get();
+                    kept.beforeStop(incus, instance.name(), incarnation, lastUsedAt(instance));
                     incus.stop(instance.name());
+                    showKept(kept, instance.name(), incarnation);
                 }));
+    }
+
+    /**
+     * Shows the reading kept of {@code name}, which this isx just stopped, in place of the live
+     * read shown while it ran: that one says it may have changed before the stop, which the read
+     * before the stop answers.
+     */
+    private void showKept(dev.incusspawn.command.KeptReads kept, String name, String incarnation) {
+        var read = kept.get(name, incarnation);
+        if (read == null) return;
+        synchronized (overviewLock) {
+            if (overviewReading == null) return;
+            overviewReading = overviewReading.withGuests(java.util.Map.of(name, read));
+        }
+        needsRepaint.set(true);
     }
 
     private void restartInBackground(InstanceInfo instance) {
@@ -2135,12 +2152,16 @@ public class Tui {
         }
     }
 
-    /** The {@code created_at} of the listed instance {@code name}, which names its kept reading; blank when it is not listed. */
-    private String listedIncarnation(String name) {
+    /** The listed instance {@code name}, whose stamps name its kept reading; null when it is not listed. */
+    private InstanceInfo listedInstance(String name) {
         var listed = searchActive && allEntries != null ? allEntries : entries;
-        if (listed == null) return "";
-        return listed.stream().filter(i -> i.name().equals(name)).findFirst()
-                .map(dev.incusspawn.command.OverviewCommand::incarnation).orElse("");
+        if (listed == null) return null;
+        return listed.stream().filter(i -> i.name().equals(name)).findFirst().orElse(null);
+    }
+
+    /** The listing's {@code last_used_at} of {@code instance}, as Incus gave it, kept with the reading before a stop. */
+    private static String lastUsedAt(InstanceInfo instance) {
+        return dev.incusspawn.command.KeptReads.lastUsed(instance);
     }
 
     private boolean handleConfirmStopForRenameEvent(KeyEvent key, TuiRunner tui, TableState tableState) {
@@ -2152,9 +2173,11 @@ public class Tui {
             try {
                 // As any stop isx makes: an open herdr must not start it again before the rename (#2041)
                 var source = renameSourceName;
-                var incarnation = listedIncarnation(source);
+                var listed = listedInstance(source);
+                var incarnation = listed == null ? "" : dev.incusspawn.command.OverviewCommand.incarnation(listed);
+                var lastUsed = listed == null ? "" : lastUsedAt(listed);
                 HostIntegration.stopAll(incus, source, drawing, () -> {
-                    overviewKept.get().beforeStop(incus, source, incarnation);
+                    overviewKept.get().beforeStop(incus, source, incarnation, lastUsed);
                     incus.stop(source);
                 });
                 progressMessage = null;

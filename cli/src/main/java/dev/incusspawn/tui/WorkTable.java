@@ -184,9 +184,9 @@ final class WorkTable {
         if (awaits) return work(null, true);
         var cell = work(reading.workOf(instance), false);
         var guest = reading.guestOf(instance);
-        // A stopped instance's kept reading from before its last start may miss what that run did (#2752)
+        // A stopped instance's kept reading may miss work: a later run's, or what the guest did after a live read (#2752)
         if (!"running".equalsIgnoreCase(instance.status())
-                && dev.incusspawn.command.KeptReads.beforeLastStart(guest, instance) && !cell.text().endsWith("?")) {
+                && dev.incusspawn.command.KeptReads.mayHaveChanged(guest, instance) && !cell.text().endsWith("?")) {
             return new Work(cell.text() + "?", Tone.WARN);
         }
         return cell;

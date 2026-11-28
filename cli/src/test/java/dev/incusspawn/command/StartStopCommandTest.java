@@ -134,6 +134,8 @@ class StartStopCommandTest {
         var kept = new KeptReads(dir).get("dev", "2026-11-01T00:00:00Z");
         assertNotNull(kept, "read before the stop");
         assertEquals(4, kept.work().uncommitted());
+        assertTrue(kept.atStop(), "recorded as the read before a stop, the one that is exact");
+        assertEquals(daemon.instance("dev").path("last_used_at").asText(), kept.lastUsed(), "with the start it was read in");
     }
 
     @Test

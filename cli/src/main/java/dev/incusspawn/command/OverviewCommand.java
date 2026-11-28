@@ -140,9 +140,9 @@ public class OverviewCommand extends BaseCommand {
          */
         public AgentSessions.Summary summaryOf(InstanceInfo instance) {
             var sessions = sessionsOf(instance);
-            // A kept reading from before the last start may miss that run's work: never untouched
+            // A kept reading that may miss work (a later start, or a live read before a stop isx did not make): never untouched
             var guest = guestOf(instance);
-            boolean stale = !"running".equalsIgnoreCase(instance.status()) && KeptReads.beforeLastStart(guest, instance);
+            boolean stale = !"running".equalsIgnoreCase(instance.status()) && KeptReads.mayHaveChanged(guest, instance);
             var summary = AgentSessions.Summary.of(sessions, workOf(instance), effortOf(log, instance).any() || stale);
             var merge = merged.get(instance.name());
             return merge == null ? summary : summary.withMerged(merge, LocalDateTime.now(), sessions.otherAgents());
@@ -291,6 +291,7 @@ public class OverviewCommand extends BaseCommand {
             var kept = "running".equalsIgnoreCase(i.status()) ? null : reading.guestOf(i).at();
             record.put("read_at", iso(kept, zone));
             record.put("read_before_last_start", kept == null ? null : KeptReads.beforeLastStart(reading.guestOf(i), i));
+            record.put("read_at_stop", kept == null ? null : reading.guestOf(i).atStop());
             records.add(record);
         }
         return records;
@@ -338,7 +339,8 @@ public class OverviewCommand extends BaseCommand {
         if (guest.at() == null || "running".equalsIgnoreCase(instance.status())) return cell;
         return cell + ", read " + Metadata.ageDescription(LocalDateTime.ofInstant(guest.at(), ZoneId.systemDefault())
                 .format(DateTimeFormatter.ISO_LOCAL_DATE_TIME))
-                + (KeptReads.beforeLastStart(guest, instance) ? " before its last start" : "");
+                + (KeptReads.beforeLastStart(guest, instance) ? " before its last start"
+                        : guest.atStop() ? "" : " while it ran");
     }
 
     /** {@link Metadata#ageDescription} of the last start, or {@code never}: elapsed time, against this host's clock and zone. */

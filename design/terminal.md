@@ -782,7 +782,8 @@ Every running instance is read in parallel, so the slowest one sets the wait of 
 
 **A stopped instance shows its last reading** (#2752).
 A stopped instance's clones and sessions cannot change until it starts again, and every start moves its `last_used_at`.
-So the last reading of its guest stays exact for as long as it is stopped, when it was taken after its last start.
+So the read just before a stop stays exact for as long as the instance stays stopped.
+A reading taken earlier while it ran is not: the guest may have worked between that read and the stop.
 `KeptReads` keeps that reading on the host, in `~/.cache/incus-spawn/overview-reads/`, one file per incarnation, as the merged summaries are kept.
 Two occasions write it: every read of a running guest that the overview, `o` and the Work tab make, and a read just before each stop isx makes.
 Those stops are `isx stop`, the TUI's stop and its stop before a rename, and `isx mcp`'s two stops, each after its tools are told and before the stop request.
@@ -792,8 +793,12 @@ A guest that does not answer is stopped all the same, and its earlier reading st
 Only an answer whose script ended well (exit 0) is kept, on either occasion, so a read killed at its limit or cut short by a stop never replaces a good reading with `unknown`.
 A restart, and the stops a build, a network repair or `isx update-all` makes, read nothing, since the instance runs again or is not a person's.
 A stopped instance shows the kept reading with its age: the preview says `read 4 days ago, before it stopped`, the overview's WORK cell `clean, read 4 days ago`, and its formats `read_at`.
-When the instance started after the reading, the preview says `before its last start, so it may have changed`, the Work tab's WORK cell ends in a warning `?`, the overview's cell says `before its last start`, and the formats `read_before_last_start`.
-That happens when a stop isx did not make came after a start: a host reboot, a shutdown in the guest or a plain `incus stop`, after a start nobody looked at.
+Each kept file records which of the two occasions wrote it, and the instance's `last_used_at` as Incus gave it at the read.
+Every stop isx makes writes its own read, so a live read is left as the last reading only when the stop was not isx's: a host reboot, a shutdown in the guest or a plain `incus stop`.
+Such a reading may miss what the guest did after it: the preview says `while it ran, so it may have changed before it stopped`, the overview's cell `while it ran`, and the formats `read_at_stop: false`.
+When the instance started again after the reading, its `last_used_at` differs from the one recorded: the preview says `before its last start, so it may have changed`, the overview's cell `before its last start`, and the formats `read_before_last_start`.
+In both cases the Work tab's WORK cell ends in a warning `?`, and DONE is never `untouched`.
+The start is compared on Incus's own stamp, never the host's clock against Incus's, since on a Mac the VM's clock can drift from the host's; a file an older isx kept, with no stamp recorded, compares the read's time.
 What is kept is the guest's answer as the exec gave it, already bounded, and it is parsed again when shown, so it stays the guest's untrusted text; an answer to another version of the script is not read back.
 An overview of every instance removes the files of instances no longer listed, and the temporary files of a write a crash interrupted.
 The TUI keeps a stopped row's shown reading until the kept one is read only when it was made after the instance was created, since the readings it shows are by name.

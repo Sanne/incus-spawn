@@ -210,14 +210,17 @@ final class WorkPreview {
 
     /**
      * A stopped instance's kept reading says how old it is (#2752), and that it may be out of date
-     * when the instance started again after it; returns the age, which the clock changes.
+     * when the instance started again after it, or when a read while it ran made it rather than
+     * the read before a stop; returns the age, which the clock changes.
      */
     private static String readAge(List<Line> out, Subject s, int width, TuiTheme theme) {
         var guest = s.reading().guestOf(s.instance());
         if (guest.at() == null || "running".equalsIgnoreCase(s.instance().status())) return null;
         var age = WorkTable.idleWords(Duration.between(guest.at(), s.now()));
-        var stale = dev.incusspawn.command.KeptReads.beforeLastStart(guest, s.instance());
-        row(out, "", "read " + age + " ago, " + (stale ? "before its last start, so it may have changed" : "before it stopped"),
+        var started = dev.incusspawn.command.KeptReads.beforeLastStart(guest, s.instance());
+        var stale = dev.incusspawn.command.KeptReads.mayHaveChanged(guest, s.instance());
+        row(out, "", "read " + age + " ago, " + (started ? "before its last start, so it may have changed"
+                        : stale ? "while it ran, so it may have changed before it stopped" : "before it stopped"),
                 Style.EMPTY.fg(stale ? theme.statusWarning() : theme.textFaint()), width, theme);
         return age;
     }

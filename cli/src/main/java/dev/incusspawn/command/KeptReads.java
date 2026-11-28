@@ -73,8 +73,10 @@ public record KeptReads(Path dir) {
             var output = json.pathText("output", null);
             if (output == null || output.length() > GuestRead.MAX_OUTPUT) return null;
             var cut = json.getField("cut");
+            var atStop = json.getField("at_stop");
             return new GuestRead.Answer((int) Jjq.longOr(json.getField("exit"), -1), output,
-                    cut == null || !cut.isBoolean() || cut.booleanValue(), Instant.parse(json.pathText("at", "")));
+                    cut == null || !cut.isBoolean() || cut.booleanValue(), Instant.parse(json.pathText("at", "")),
+                    atStop != null && atStop.isBoolean() && atStop.booleanValue(), json.pathText("last_used_at", null));
         } catch (IOException | RuntimeException e) {
             return null;
         }
@@ -87,11 +89,14 @@ public record KeptReads(Path dir) {
      */
     void put(String name, String incarnation, GuestRead.Answer answer) {
         if (incarnation.isEmpty() || answer.exit() != 0) return;
-        var json = JqObject.builder(7)
+        var builder = JqObject.builder(9)
                 .put("name", name)
                 .put("incarnation", incarnation)
                 .put("script", SCRIPT_SHA)
                 .put("at", answer.at().toString())
+                .put("at_stop", answer.atStop());
+        if (answer.lastUsed() != null) builder.put("last_used_at", answer.lastUsed());
+        var json = builder
                 .put("exit", (long) answer.exit())
                 .put("cut", answer.cut())
                 .put("output", answer.output())
@@ -117,10 +122,10 @@ public record KeptReads(Path dir) {
      * throws: a guest that does not answer in {@link #STOP_LIMIT}, or whose read fails, is stopped
      * all the same, and its earlier reading, if any, stays.
      */
-    public void beforeStop(IncusClient incus, String name, String incarnation) {
+    public void beforeStop(IncusClient incus, String name, String incarnation, String lastUsed) {
         if (incarnation == null || incarnation.isBlank()) return;
         try {
-            put(name, incarnation.strip(), GuestRead.ask(incus, name, STOP_LIMIT));
+            put(name, incarnation.strip(), GuestRead.ask(incus, name, STOP_LIMIT).of(true, blankToNull(lastUsed)));
         } catch (RuntimeException e) {
             // Not kept: the stop is what was asked for
         }
@@ -169,9 +174,33 @@ public record KeptReads(Path dir) {
         }
     }
 
-    /** Whether {@code read}, kept, is older than the instance's last start: it may have changed since. */
+    /**
+     * Whether {@code read}, kept, is older than the instance's last start: it ran again after it.
+     * Compared on {@code last_used_at} as Incus gave it, so the host's clock plays no part; a
+     * reading an older isx kept, with none recorded, compares the read's time.
+     */
     public static boolean beforeLastStart(GuestRead read, InstanceInfo instance) {
+        if (read.at() == null) return false;
+        if (read.lastUsed() != null) return !read.lastUsed().equals(lastUsed(instance));
         var started = OverviewCommand.lastUsed(instance);
-        return read.at() != null && started != null && read.at().isBefore(started);
+        return started != null && read.at().isBefore(started);
+    }
+
+    /**
+     * Whether a stopped instance's kept {@code read} may miss work: it started again after it, or
+     * a live read made it, after which the guest may have worked until a stop isx did not make
+     * (a host reboot, a shutdown in the guest). Only the read before a stop is exact.
+     */
+    public static boolean mayHaveChanged(GuestRead read, InstanceInfo instance) {
+        return read.at() != null && (!read.atStop() || beforeLastStart(read, instance));
+    }
+
+    /** The instance's {@code last_used_at} as Incus gave it, null when the listing has none. */
+    public static String lastUsed(InstanceInfo instance) {
+        return instance.metadata() == null ? null : blankToNull(instance.metadata().pathText("last_used_at", ""));
+    }
+
+    private static String blankToNull(String text) {
+        return text == null || text.isBlank() ? null : text.strip();
     }
 }
