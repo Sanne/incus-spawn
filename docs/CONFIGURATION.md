@@ -652,7 +652,7 @@ A release the repository withdrew comes back from a mirror that still holds it, 
 
 ### A cache for any HTTPS domain
 
-The proxy can also keep downloads from a domain you name, such as the GitHub Actions caches a self hosted runner restores.
+The proxy can also keep downloads from a domain you name, such as the GitHub Actions caches a self-hosted runner restores.
 It serves a stored copy only after the server answers your request with "not modified" for that copy.
 So private and changed files stay correct, and a refused request gets the refusal, not the copy.
 
