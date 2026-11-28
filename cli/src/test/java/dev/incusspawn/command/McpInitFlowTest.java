@@ -505,7 +505,7 @@ class McpInitFlowTest {
         assertEquals(1, exit[0]);
         var errors = recorded.events(RecordingOutput.Kind.ERROR).stream().map(RecordingOutput.Event::msg).toList();
         assertEquals(1, errors.size(), errors::toString);
-        assertTrue(errors.getFirst().contains("a person must run it at a terminal"), errors::toString);
+        assertTrue(errors.getFirst().contains("needs a person at a terminal"), errors::toString);
         assertMcpUnchanged(seeded);
         assertNothingSaved();
         assertEquals(List.of(), host.registrations);

@@ -510,10 +510,9 @@ public class InitCommand extends BaseCommand {
      */
     public static boolean requireLinux() {
         if (!Platform.isLinux()) {
-            BuildOutput.error("isx requires Linux.",
-                    "Incus system containers require a Linux kernel.",
-                    "Detected OS: " + System.getProperty("os.name"),
-                    "Run isx on a Linux host or inside a Linux VM.");
+            BuildOutput.error("isx runs on Linux and macOS, and this is " + System.getProperty("os.name") + ".",
+                    "Incus, which runs the instances, needs a Linux kernel.",
+                    "Run isx on a Linux host, or in a Linux VM.");
             return false;
         }
         return true;
@@ -531,7 +530,7 @@ public class InitCommand extends BaseCommand {
         if (Platform.isMacOS()) {
             return VmManager.ensureRunning();
         }
-        BuildOutput.error("isx requires Linux or macOS.", "Detected OS: " + System.getProperty("os.name"));
+        BuildOutput.error("isx runs on Linux and macOS, and this is " + System.getProperty("os.name") + ".");
         return false;
     }
 
@@ -678,6 +677,14 @@ public class InitCommand extends BaseCommand {
             if (waiting != null) return waiting;
         }
         if (firstRun) return runFirstRun(false);
+        return runLinuxAgain(continued);
+    }
+
+    /**
+     * Linux's run on a computer init set up before, or one without a terminal: the setup, the
+     * steps after it, the menu on a re-run at a terminal, and the closing box.
+     */
+    CommandResult runLinuxAgain(boolean continued) throws Exception {
         if (!continued && noSudo) {
             printSetupBanner(NO_SUDO_INFO, NO_SUDO_INFO);
         } else if (!continued) {
@@ -847,8 +854,8 @@ public class InitCommand extends BaseCommand {
                 }
             } catch (IOException e) {
                 // Tidying up only: init carries on, as it would with the script gone
-                BuildOutput.warn("Could not remove the root script, whose work is done: " + script,
-                        "Remove it yourself: " + e.getMessage());
+                BuildOutput.warn("The root script's work is done, but isx could not remove it: " + failure(e) + ".",
+                        "Remove it yourself: " + script);
             }
             return null;
         }
@@ -975,7 +982,7 @@ public class InitCommand extends BaseCommand {
      */
     private void installIncus() {
         // Under --no-sudo the script installed it, which the plan confirmed before the steps ran
-        if (noSudo()) BuildOutput.note(HostSetup.DONE_BY_SCRIPT);
+        if (noSudo()) BuildOutput.note(HostSetup.doneByScript("installed Incus"));
         else host().checkIncusInstalled();
         continueInGroup();
     }
@@ -1046,7 +1053,7 @@ public class InitCommand extends BaseCommand {
         System.exit(exitCode);
     }
 
-    private CommandResult doMacOsInit() throws Exception {
+    CommandResult doMacOsInit() throws Exception {
         printSetupBanner("About 2 minutes.", null);
         var servicesInstalled = new AtomicBoolean();
 
@@ -1290,13 +1297,13 @@ public class InitCommand extends BaseCommand {
     int runOne(String id) throws Exception {
         alone = true;
         if (!DEFERRED.contains(id)) {
-            BuildOutput.error("no init step named '" + OutputFormat.oneLine(id) + "'.",
-                    "Steps that run alone: " + String.join(", ", DEFERRED) + ".");
+            BuildOutput.error("'" + OutputFormat.oneLine(id) + "' is not a step that runs alone.",
+                    "These steps run alone:", String.join(", ", DEFERRED) + ".");
             return 1;
         }
         if (id.equals("credentials")) {
             if (prompts() == null) {
-                BuildOutput.error("'isx init credentials' asks for the credential, so it needs a terminal.");
+                BuildOutput.error("'isx init credentials' needs a terminal to ask in.");
                 return 1;
             }
             var code = addCredential(null);
@@ -2879,7 +2886,7 @@ public class InitCommand extends BaseCommand {
      */
     int addCredential(String name) throws Exception {
         if (prompts() == null) {
-            BuildOutput.error("'isx account add' asks for the credential, so it needs a terminal.");
+            BuildOutput.error("'isx account add' needs a terminal to ask in.");
             return 1;
         }
         currentStep = 0;
@@ -3390,13 +3397,15 @@ public class InitCommand extends BaseCommand {
             if (SshKeyManager.ensureSshConfigInclude()) {
                 BuildOutput.ok("SSH access to " + machines() + " ready");
             } else {
-                BuildOutput.warn("SSH key generated but ~/.ssh/config could not be updated.",
-                        "Add manually: Include ~/.config/incus-spawn/ssh/config");
+                BuildOutput.warn("'ssh <instance>' does not reach instances yet.",
+                        "isx could not add its settings to ~/.ssh/config.",
+                        "Add this line to it yourself:",
+                        "Include ~/.config/incus-spawn/ssh/config");
             }
         } catch (Exception e) {
-            BuildOutput.warn("SSH key setup failed: " + failure(e),
-                    "SSH container access will fall back to your personal keys.",
-                    "You can retry later with: isx init");
+            BuildOutput.warn("isx could not set up SSH access to " + machines() + ": " + failure(e),
+                    "They accept your own SSH key instead, when you have one.",
+                    "Run 'isx init' again to retry.");
         }
     }
 
@@ -3540,8 +3549,9 @@ public class InitCommand extends BaseCommand {
     /** {@link #setupMcpAlone()} with its terminal given: null when there is none, which refuses. */
     int setupMcpAlone(Prompts prompts, java.util.function.Supplier<java.util.Map<String, ImageDef>> defs) {
         if (prompts == null) {
-            BuildOutput.error("'" + MCP_SETUP_COMMAND + "' asks which templates agents may use, so a person must run it at a terminal.",
-                    "Nothing was changed.");
+            BuildOutput.error("'" + MCP_SETUP_COMMAND + "' needs a person at a terminal,",
+                    "to approve the templates agents may use.",
+                    "It did not change the approvals.");
             return 1;
         }
         currentStep = 0;
@@ -3820,8 +3830,9 @@ public class InitCommand extends BaseCommand {
         }
         var login = commandExists("gh") && commandExists("git") ? getGhLogin() : null;
         if (login == null) {
-            BuildOutput.warn("--fork-templates needs gh and git, with gh logged in ('gh auth login').",
-                    "Nothing was forked or cloned.");
+            BuildOutput.warn("isx did not fork or clone the templates.",
+                    "--fork-templates needs gh and git, and gh logged in",
+                    "with 'gh auth login'.");
             return;
         }
         var nwo = login + "/" + TEMPLATES_REPO;
@@ -3829,7 +3840,7 @@ public class InitCommand extends BaseCommand {
             BuildOutput.stepStart("Forking " + TEMPLATES_UPSTREAM);
             if (runHostCapturingExit("gh", "repo", "fork", TEMPLATES_UPSTREAM, "--clone=false") != 0) {
                 BuildOutput.stepBreak();
-                BuildOutput.warn("Fork failed.", "You can fork it manually at: " + TEMPLATES_URL + "/fork");
+                BuildOutput.warn(FORK_FAILED, "Fork it yourself at:", TEMPLATES_URL + "/fork");
                 return;
             }
             BuildOutput.stepDone(nwo);
@@ -3882,10 +3893,13 @@ public class InitCommand extends BaseCommand {
         cloneAndAddSearchPath(prompts, login + "/" + TEMPLATES_REPO, clonePath, clonePath.equals(defaultPath));
     }
 
+    private static final String FORK_FAILED = "isx could not fork the templates repository.";
+
     private void offerForkAndCloneTemplates(Prompts prompts, String login) {
-        BuildOutput.step("You don't have a " + styled(BOLD, TEMPLATES_REPO) + " repo yet.");
+        BuildOutput.step("Your GitHub account does not have a copy of");
+        BuildOutput.step(styled(BOLD, TEMPLATES_REPO) + " yet.");
         if (!askYesNo(prompts, "Fork " + TEMPLATES_UPSTREAM + " to your account?", true)) {
-            pointAt("Skipped. You can fork it manually at:");
+            pointAt("Not forked. Fork it yourself from:");
             return;
         }
 
@@ -3894,7 +3908,7 @@ public class InitCommand extends BaseCommand {
         if (forkResult != 0) {
             BuildOutput.stepBreak();
             // The URL as text: a warning's details are made safe, which a hyperlink's escapes are not
-            BuildOutput.warn("Fork failed.", "You can fork it manually at: " + TEMPLATES_URL + "/fork");
+            BuildOutput.warn(FORK_FAILED, "Fork it yourself at:", TEMPLATES_URL + "/fork");
             return;
         }
         BuildOutput.stepDone(login + "/" + TEMPLATES_REPO);
@@ -3902,7 +3916,8 @@ public class InitCommand extends BaseCommand {
         var defaultPath = defaultClonePath();
         var clonePath = askClonePath(prompts, defaultPath);
         if (clonePath == null) {
-            BuildOutput.step("You can clone it later with: gh repo clone " + login + "/" + TEMPLATES_REPO);
+            BuildOutput.step("Not cloned. Clone it later with:");
+            BuildOutput.stepNote("gh repo clone " + login + "/" + TEMPLATES_REPO);
             return;
         }
         cloneAndAddSearchPath(prompts, login + "/" + TEMPLATES_REPO, clonePath, clonePath.equals(defaultPath));
@@ -3955,13 +3970,14 @@ public class InitCommand extends BaseCommand {
             adjusted = true;
         }
         if (Files.isDirectory(target)) {
-            BuildOutput.step("Directory already exists: " + target);
+            BuildOutput.step("The directory exists already, so isx adds it as it is:");
+            BuildOutput.step(target.toString());
             addToSearchPaths(target.toString());
             return;
         }
 
         if ((!alreadyConfirmed || adjusted) && !confirmCloneTarget(prompts, target)) {
-            BuildOutput.step("Skipped cloning. You can add the path manually below.");
+            Lines.step("Not cloned. You can type the path of a clone of your own below.");
             return;
         }
 
@@ -3969,7 +3985,7 @@ public class InitCommand extends BaseCommand {
         var result = runHostCapturingExit("gh", "repo", "clone", nwo, target.toString());
         if (result != 0) {
             BuildOutput.stepBreak();
-            BuildOutput.warn("Clone failed.", "You can clone it manually and add the path below.");
+            BuildOutput.warn("isx could not clone " + nwo + ".", "Clone it yourself, and type its path below.");
             return;
         }
         BuildOutput.stepDone(target.toString());
@@ -4211,7 +4227,8 @@ public class InitCommand extends BaseCommand {
                 BuildOutput.step("Installed git remote helper: " + shimPath);
             }
         } catch (Exception e) {
-            BuildOutput.warn("Could not install git-remote-isx shim: " + failure(e));
+            BuildOutput.warn("Git cannot reach " + machines() + " as remotes yet.",
+                    "isx could not put git-remote-isx beside isx: " + failure(e));
         }
     }
 
@@ -4224,7 +4241,7 @@ public class InitCommand extends BaseCommand {
      */
     CommandResult printPlan(OutputFormat outputFormat) {
         if (!Platform.isLinux() && !Platform.isMacOS()) {
-            BuildOutput.error("isx requires Linux or macOS.", "Detected OS: " + System.getProperty("os.name"));
+            BuildOutput.error("isx runs on Linux and macOS, and this is " + System.getProperty("os.name") + ".");
             return CommandResult.valueOf(1);
         }
         if (incus == null && (Platform.isLinux() || VmManager.isRunning() && IncusClient.isReachable())) {

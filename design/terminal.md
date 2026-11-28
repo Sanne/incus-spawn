@@ -908,7 +908,7 @@ Only the walk through a first setup is the first run; `isx init --help`, its `--
 A gate is worth having, since the rules alone did not hold for the docs either.
 It reads generated transcripts of the main flows rather than string literals, because a message is assembled from several of them.
 It checks only what is mechanical: line width, the first run's forbidden words, a step number shown once, and a negated noun outside a marked exception.
-That gate is `TranscriptGate`, run by the transcript tests of the first run and of `isx account add`.
+That gate is `TranscriptGate`, run by the transcript tests of the first run, of `isx init` outside it and of `isx account add`.
 `HelpTextGateTest` runs its negation check, with the vocabulary, over every command's `--help` text, which is one annotation per option and so needs no transcript.
 `McpToolTextGateTest` runs the same check over what `isx mcp` tells a model: its instructions, its prompts, and each tool's description with those of its arguments and results.
 Its refusals are assembled at run time, so a reviewer reads them.

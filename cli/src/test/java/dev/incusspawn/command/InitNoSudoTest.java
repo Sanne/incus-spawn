@@ -223,7 +223,7 @@ class InitNoSudoTest {
             init.host().configureFirewall();
         });
         assertEquals(List.of(), init.ran);
-        assertEquals(2, recorded.events().stream().filter(e -> HostSetup.DONE_BY_SCRIPT.equals(e.text())).count());
+        assertEquals(2, recorded.events().stream().filter(e -> e.text() != null && e.text().startsWith("Your script ")).count());
     }
 
     /**

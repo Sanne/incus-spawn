@@ -850,25 +850,7 @@ class InitTranscriptsTest {
 
     private static Void run(Branch branch, Init init, PrintStream out) throws Exception {
         out.println("⟪" + branch.about() + (branch.macOs() ? ", on a Mac" : ", on Linux") + "⟫");
-        if (init.realSetup) {
-            // Every host command goes through the test's seams: one that escapes them and elevates fails the run
-            dev.incusspawn.util.Privilege.forbid();
-            init.root = Files.createTempDirectory("init-transcript-host");
-            // A clean state: no certificate or SSH key an earlier branch made, and the user IDs a fresh Fedora gives
-            dev.incusspawn.FileTrees.deleteQuietly(IsolatedHome.configFile().getParent());
-            Files.createDirectories(init.root.resolve("etc"));
-            for (var file : List.of("etc/subuid", "etc/subgid")) Files.writeString(init.root.resolve(file), "jdoe:524288:65536\n");
-            // And what a fresh Fedora has that the setup looks at: NetworkManager's settings, and KSM off
-            Files.createDirectories(init.root.resolve("etc/NetworkManager/conf.d"));
-            Files.createDirectories(init.root.resolve("sys/kernel/mm/ksm"));
-            Files.writeString(init.root.resolve("sys/kernel/mm/ksm/run"), "0\n");
-            if (init.daemon == null) init.daemon = new FakeIncusDaemon().pool("default", "btrfs")
-                    .network("incusbr0", Map.of("ipv4.address", "10.1.2.1/24"));
-            // The guest answers the build's readiness probe, and every other command with nothing
-            init.daemon.servesExecs().execOutput("echo ready", "ready\n");
-            init.incus = init.daemon.client();
-            init.downloads = new dev.incusspawn.tool.OfflineDownloads(init.root.resolve("downloads"));
-        }
+        if (init.realSetup) prepareHost(init);
         init.screen = out;
         init.macOs = branch.macOs();
         if (init.wholeRun) {
@@ -884,6 +866,30 @@ class InitTranscriptsTest {
             init.finishFirstRun(branch.macOs(), branch.servicesInstalled(), init.continuation);
         }
         return null;
+    }
+
+    /**
+     * The host of a run whose setup steps are the real ones: its files under a directory of the
+     * test's, Incus a {@link FakeIncusDaemon} unless the run gave one, downloads answered offline.
+     */
+    static void prepareHost(Init init) throws Exception {
+        // Every host command goes through the test's seams: one that escapes them and elevates fails the run
+        dev.incusspawn.util.Privilege.forbid();
+        init.root = Files.createTempDirectory("init-transcript-host");
+        // A clean state: no certificate or SSH key an earlier branch made, and the user IDs a fresh Fedora gives
+        dev.incusspawn.FileTrees.deleteQuietly(IsolatedHome.configFile().getParent());
+        Files.createDirectories(init.root.resolve("etc"));
+        for (var file : List.of("etc/subuid", "etc/subgid")) Files.writeString(init.root.resolve(file), "jdoe:524288:65536\n");
+        // And what a fresh Fedora has that the setup looks at: NetworkManager's settings, and KSM off
+        Files.createDirectories(init.root.resolve("etc/NetworkManager/conf.d"));
+        Files.createDirectories(init.root.resolve("sys/kernel/mm/ksm"));
+        Files.writeString(init.root.resolve("sys/kernel/mm/ksm/run"), "0\n");
+        if (init.daemon == null) init.daemon = new FakeIncusDaemon().pool("default", "btrfs")
+                .network("incusbr0", Map.of("ipv4.address", "10.1.2.1/24"));
+        // The guest answers the build's readiness probe, and every other command with nothing
+        init.daemon.servesExecs().execOutput("echo ready", "ready\n");
+        init.incus = init.daemon.client();
+        init.downloads = new dev.incusspawn.tool.OfflineDownloads(init.root.resolve("downloads"));
     }
 
     /** What a terminal draws of {@code text}: no colour, an OSC 8 link as its label, a carriage return's last write. */
