@@ -3,10 +3,11 @@ Version: @VERSION@
 Architecture: @ARCH@
 Maintainer: Sanne Grinovero <sanne@commonhaus.dev>
 Homepage: https://github.com/Sanne/incus-spawn
-Description: CLI tool for managing isolated Incus development environments
- incus-spawn (isx) creates isolated Linux development environments using
- Incus system containers with copy-on-write branching, a MITM TLS proxy
- for credential isolation, and an interactive TUI.
+Description: Safe sandboxes for AI coding agents
+ isx gives each AI coding agent a Linux machine of its own: an Incus system
+ container or a KVM virtual machine, branched instantly from a template.
+ A proxy on the host adds the agent's credentials to its requests, so the
+ machine holds none. Everything runs on your own computer.
 Section: devel
 Priority: optional
 Depends: openssl, openssh-client

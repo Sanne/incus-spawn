@@ -9,7 +9,7 @@
 
     <artifactId>incus-spawn</artifactId>
     <name>incus-spawn</name>
-    <description>CLI tool for managing isolated Incus development environments</description>
+    <description>Safe sandboxes for AI coding agents</description>
 
     <properties>
         <native.optimization>-Os</native.optimization>

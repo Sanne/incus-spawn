@@ -1,5 +1,5 @@
 class IncusSpawn < Formula
-  desc "CLI tool for managing isolated Incus-based development environments"
+  desc "Safe sandboxes for AI coding agents"
   homepage "https://github.com/Sanne/incus-spawn"
   version "0.5.2"
   license "Apache-2.0"

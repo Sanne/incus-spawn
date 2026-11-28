@@ -307,7 +307,7 @@ cd ~/nixpkgs
 
 # Description exists, doesn't start with article
 nix-instantiate --eval -A incus-spawn.meta.description
-# "CLI tool for managing isolated Incus development environments"
+# "Safe sandboxes for AI coding agents"
 
 # License
 nix-instantiate --eval -A incus-spawn.meta.license.spdxId
