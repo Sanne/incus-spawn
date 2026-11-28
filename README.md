@@ -6,15 +6,15 @@
 An AI agent in your terminal can read your API keys, your GitHub token, your `~/.ssh` and every repo you have checked out.
 Your IDE and build tools execute anything the agent writes.
 
-isx onboards agents the way you'd onboard a new teammate:
+isx is a safe sandbox for them: it gives each agent what you would give a new teammate.
 
-- **A real machine of their own.**
-  Each agent gets a full Linux workstation: its own filesystem, init system, networking and process tree.
+- **A real machine of its own.**
+  Each agent gets a full Linux machine: its own filesystem, init system, networking and process tree.
   It can `dnf install`, run Docker Compose, use `strace` and nested containers, because it is a real system, not an app container.
   One flag gives the agent a hardware-isolated KVM virtual machine instead, when you want the strongest isolation.
 - **Zero credential exposure.**
-  API keys and tokens never enter the machine in any form.
-  A proxy on your host adds them to the agent's requests as the requests leave the machine, so `claude`, `pi`, `gh`, `git` and `curl` work unmodified inside it.
+  isx never puts an API key or token into the machine.
+  A proxy on your host adds them to the agent's requests as the requests leave the machine, so `claude`, `codex`, `pi`, `gh`, `git` and `curl` work unmodified inside it.
   See [Credential Isolation](#credential-isolation).
 - **Instant branches.**
   Branch a prepared template like you'd branch a repo: an instant copy-on-write clone.
@@ -24,7 +24,7 @@ isx onboards agents the way you'd onboard a new teammate:
   It has no credentials to leak, and what it runs, installs or deletes is in its own machine, which you can throw away.
 
 Each agent works in its own machine and asks for no approval, so you can run many side by side and build automations that run with nobody watching.
-isx runs on Linux and macOS, on your hardware, and your repositories and credentials stay there.
+isx runs on Linux and macOS, on your own devices, with no cloud service to sign up for, and your repositories and credentials stay there.
 
 Agents are the main use, not the only one.
 The same disposable machines are ideal for triaging untrusted patches, reproducing bug reports and testing on a clean system.
@@ -123,8 +123,8 @@ Its commits come back to your host with `git fetch` ([Git Remotes](#git-remotes)
 ## Credential Isolation
 
 The agent must be free to act, so its instance cannot hold anything worth stealing.
-API keys and tokens never enter an instance in any form.
-Instead, a proxy on your host (`isx proxy`) adds the real credentials to the agent's requests as the requests leave the instance, so `curl`, `git`, `gh`, `claude` and `pi` work unmodified inside it.
+isx never puts an API key or token into an instance.
+Instead, a proxy on your host (`isx proxy`) adds the real credentials to the agent's requests as the requests leave the instance, so `curl`, `git`, `gh`, `claude`, `codex` and `pi` work unmodified inside it.
 
 How it works:
 
