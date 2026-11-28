@@ -196,7 +196,7 @@ class IncusInstanceBackendTest {
         when(incus.instanceMetadataOrThrow("held")).thenReturn(held);
 
         assertTrue(backend.stopIfHeldBy("held", "2-200", java.util.Map.of()));
-        backend.stop("mine", "2026-11-01T00:00:00Z");
+        backend.stop("mine", "2026-11-01T00:00:00Z", "2026-11-01T01:00:00Z");
 
         // Kept for the overview, which shows it while the instance is stopped (#2752)
         var order = inOrder(incus);

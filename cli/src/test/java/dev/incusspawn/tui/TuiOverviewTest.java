@@ -398,6 +398,20 @@ class TuiOverviewTest {
     }
 
     @Test
+    void aKeptReadingALiveReadMadeIsMarkedOnceTheInstanceStopped() throws Exception {
+        // Read while ws ran, in its start of Nov 3 at 12:00, then stopped by something other than isx
+        dev.incusspawn.command.KeptReadsAccess.putLive(new dev.incusspawn.command.KeptReads(dir.resolve("reads")), "ws", WS,
+                guest("total 0\n"), Instant.parse("2026-11-03T13:00:00Z"), "2026-11-03T12:00:00Z");
+        var tui = tui(120);
+        workTab(tui);
+        readsFinish();
+        press(tui, KeyEvent.ofKey(KeyCode.DOWN));
+        var ws = screen(tui);
+        assertTrue(row(ws, "ws").contains(Glyphs.UNPUSHED + "2?"), ws);
+        assertTrue(ws.contains("read 4 days ago, while it ran, so it"), ws);
+    }
+
+    @Test
     void aShownReadingOfADestroyedInstanceIsNotCarriedToANewOneOfTheSameName() {
         var daemon = new FakeIncusDaemon().instance("ws", "container", "Stopped", Map.of(Metadata.TYPE, "branch"))
                 .createdAt("ws", "2026-11-05T00:00:00Z");

@@ -18,12 +18,14 @@ import java.util.concurrent.Executors;
  *
  * <p>{@code at} is when the guest answered, null when it was not read. A running instance's read
  * is kept on the host ({@link KeptReads}), and so is one made just before each stop isx makes, so
- * a stopped instance shows the last reading of its guest with its age (#2752).
+ * a stopped instance shows the last reading of its guest with its age (#2752). {@code atStop} says
+ * the read before a stop made it, and {@code lastUsed} is the instance's {@code last_used_at} as
+ * Incus gave it at the read, null when not known ({@link KeptReads#mayHaveChanged}).
  */
-public record GuestRead(WorkState work, AgentSessions sessions, java.time.Instant at) {
+public record GuestRead(WorkState work, AgentSessions sessions, java.time.Instant at, boolean atStop, String lastUsed) {
 
     GuestRead(WorkState work, AgentSessions sessions) {
-        this(work, sessions, null);
+        this(work, sessions, null, false, null);
     }
 
     /**
@@ -84,11 +86,23 @@ public record GuestRead(WorkState work, AgentSessions sessions, java.time.Instan
         return new GuestRead(WorkState.unknown(why), AgentSessions.unknown(why));
     }
 
-    /** What the guest answered, as the exec gave it: kept as it is, and parsed when shown. */
-    record Answer(int exit, String output, boolean cut, java.time.Instant at) {
+    /**
+     * What the guest answered, as the exec gave it: kept as it is, and parsed when shown. With
+     * whether the read before a stop made it, and the instance's {@code last_used_at} then.
+     */
+    record Answer(int exit, String output, boolean cut, java.time.Instant at, boolean atStop, String lastUsed) {
+        Answer(int exit, String output, boolean cut, java.time.Instant at) {
+            this(exit, output, cut, at, false, null);
+        }
+
+        /** This answer, made of an instance whose {@code last_used_at} was {@code lastUsed}, before its stop or not. */
+        Answer of(boolean stop, String used) {
+            return new Answer(exit, output, cut, at, stop, used);
+        }
+
         GuestRead parsed() {
             var read = GuestRead.parse(exit, output, cut);
-            return new GuestRead(read.work(), read.sessions(), at);
+            return new GuestRead(read.work(), read.sessions(), at, atStop, lastUsed);
         }
     }
 
@@ -134,7 +148,7 @@ public record GuestRead(WorkState work, AgentSessions sessions, java.time.Instan
         try {
             var answer = ask(incus, instance.name(), WorkState.LIMIT);
             // Kept only when it ended well, so a read killed at its limit keeps the earlier one
-            kept.put(instance.name(), incarnation, answer);
+            kept.put(instance.name(), incarnation, answer.of(false, KeptReads.lastUsed(instance)));
             return answer.parsed();
         } catch (RuntimeException e) {
             return unknown("it did not answer: " + e.getMessage());
