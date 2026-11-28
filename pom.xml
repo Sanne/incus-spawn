@@ -6,7 +6,7 @@
     <version>0.0.0-SNAPSHOT</version>
     <packaging>pom</packaging>
     <name>incus-spawn</name>
-    <description>CLI tool for managing isolated Incus development environments</description>
+    <description>Safe sandboxes for AI coding agents</description>
     <url>https://github.com/Sanne/incus-spawn</url>
 
     <licenses>

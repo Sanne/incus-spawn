@@ -1,7 +1,7 @@
 Name:           incus-spawn
 Version:        @VERSION@
 Release:        1%{?dist}
-Summary:        CLI tool for managing isolated Incus development environments
+Summary:        Safe sandboxes for AI coding agents
 License:        Apache-2.0
 URL:            https://github.com/Sanne/incus-spawn
 Source0:        incus-spawn-linux-amd64
@@ -19,9 +19,10 @@ Recommends:     incus
 Recommends:     btrfs-progs
 
 %description
-incus-spawn (isx) creates isolated Linux development environments using
-Incus system containers with copy-on-write branching, a MITM TLS proxy
-for credential isolation, and an interactive TUI.
+isx gives each AI coding agent a Linux machine of its own: an Incus system
+container or a KVM virtual machine, branched instantly from a template.
+A proxy on the host adds the agent's credentials to its requests, so the
+machine holds none. Everything runs on your own computer.
 
 %prep
 

@@ -127,7 +127,7 @@ stdenvNoCC.mkDerivation (finalAttrs: {
   };
 
   meta = {
-    description = "CLI tool for managing isolated Incus development environments";
+    description = "Safe sandboxes for AI coding agents";
     longDescription = ''
       incus-spawn (isx) creates isolated Linux development environments using
       Incus system containers with copy-on-write branching, a MITM TLS proxy

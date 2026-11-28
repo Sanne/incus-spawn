@@ -200,7 +200,7 @@ public class IncusSpawn implements QuarkusApplication {
 
     // macOS variant: includes the `vm` appliance command group.
     @CommandDefinition(name = "isx",
-            description = "Manage isolated Incus development environments",
+            description = "Safe sandboxes for AI coding agents",
             groupCommands = {
                 InitCommand.class, BuildCommand.class, ProjectCommand.class,
                 BranchCommand.class, ShellCommand.class, StartCommand.class, StopCommand.class, ExecCommand.class, PurposeCommand.class,
@@ -227,7 +227,7 @@ public class IncusSpawn implements QuarkusApplication {
     // Linux variant: identical to {@link IncusSpawnCommand} but without the macOS-only `vm` group,
     // so `isx vm` never appears in `isx --help` on Linux; {@link #refuseMacOsOnly} says it is macOS only.
     @CommandDefinition(name = "isx",
-            description = "Manage isolated Incus development environments",
+            description = "Safe sandboxes for AI coding agents",
             groupCommands = {
                 InitCommand.class, BuildCommand.class, ProjectCommand.class,
                 BranchCommand.class, ShellCommand.class, StartCommand.class, StopCommand.class, ExecCommand.class, PurposeCommand.class,

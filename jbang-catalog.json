@@ -4,7 +4,7 @@
   "aliases": {
     "isx": {
       "script-ref": "https://github.com/Sanne/incus-spawn/releases/latest/download/incus-spawn-runner.jar",
-      "description": "Manage isolated Incus development environments",
+      "description": "Safe sandboxes for AI coding agents",
       "java": "25+",
       "java-options": [
         "-XX:CompileCommand=quiet",
