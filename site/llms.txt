@@ -57,6 +57,7 @@ Each guide is one task, from an installed isx to a working result.
 - [Use herdr with isx sandboxes](https://isx.run/guides/herdr): the `herdr` tool in a template, each instance added to herdr as a machine on its first start, and what a stop, a start and a destroy do to it
 - [Run Orca workspaces in isx sandboxes](https://isx.run/guides/orca): the recipe script, a template with your repository, and each Orca workspace in an instance created and destroyed with it
 - [Review and take an agent's commits from an isx sandbox](https://isx.run/guides/agent-commits): `isx://` git remotes, added by hand or by isx, and plain `git fetch`, `diff` and `cherry-pick`
+- [Keep agent sessions alive with zmx and isx](https://isx.run/guides/zmx): the `zmx` tool in a template, `isx shell` entering the agent's session, and an agent still at work after you close the terminal
 
 ## Docs
 
