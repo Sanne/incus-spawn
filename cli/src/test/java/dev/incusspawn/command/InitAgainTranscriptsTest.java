@@ -1,0 +1,142 @@
+package dev.incusspawn.command;
+
+import dev.incusspawn.Environment;
+import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.ForcedAnsi;
+import dev.incusspawn.util.TerminalOutput;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.regex.Pattern;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * A transcript of each way {@code isx init} runs outside the first run (#2542), as a terminal
+ * shows it: a re-run at a terminal with its menu, a run without a terminal, and each step run
+ * alone by name. The setup's own steps run over a host of the test's ({@link
+ * InitTranscriptsTest#prepareHost}), on Linux and worded for a Mac through {@link
+ * dev.incusspawn.Platform#wordedAs}, and only what cannot be faked prints a marker.
+ *
+ * <p>Each transcript is written to {@code target/init-again-transcripts/<flow>.txt}, for a person
+ * to read, and is held to {@link TranscriptGate}.
+ */
+@ExtendWith(IsolatedHome.class)
+class InitAgainTranscriptsTest {
+
+    static final Path OUT = Path.of("target", "init-again-transcripts");
+
+    /**
+     * The words no flow outside the first run uses (.claude/rules/interface-text.md "One word for
+     * one thing"): "instance" is what an agent runs in, and "host" is the computer, so neither is
+     * here. "MITM" is left out because two step titles say it, and a title is a {@code --plan}
+     * value that is not reworded.
+     */
+    private static final Pattern NEVER = Pattern.compile("(?i)\\b(machines?|containers?|box|placeholders?)\\b");
+
+    /** One flow: where it runs, what the person types, and which of init's entries it takes. */
+    record Flow(String name, String about, boolean macOs, boolean terminal, ScriptedPrompts answers, Entry entry) { }
+
+    @FunctionalInterface
+    interface Entry {
+        void run(InitTranscriptsTest.Init init) throws Exception;
+    }
+
+    static List<Flow> flows() {
+        var f = new ArrayList<Flow>();
+        Entry again = init -> {
+            if (init.macOs) init.doMacOsInit();
+            else init.runLinuxAgain(false);
+        };
+        // The proxy service declined, then every step of the menu, Enter at each, a choice it does not have, and Enter
+        var menu = new ScriptedPrompts().line("n", "1", "", "", "2", "", "3", "", "4", "", "9", "");
+        f.add(new Flow("01-rerun-linux", "isx init again at a terminal; the service declined; each step of the menu, then Enter",
+                false, true, menu, again));
+        f.add(new Flow("02-rerun-mac", "isx init again at a terminal; the services declined; each step of the menu, then Enter",
+                true, true, new ScriptedPrompts().line("n", "1", "", "", "2", "", "3", "", "4", "", "9", ""), again));
+        f.add(new Flow("03-rerun-linux-service", "isx init again at a terminal; the proxy service installed; Enter at the menu",
+                false, true, new ScriptedPrompts().line("", ""), again));
+        f.add(new Flow("04-no-terminal-linux", "isx init with no terminal, as CI and scripts run it",
+                false, false, new ScriptedPrompts(), again));
+        f.add(new Flow("05-no-terminal-mac", "isx init with no terminal, as CI and scripts run it",
+                true, false, new ScriptedPrompts(), again));
+        f.add(new Flow("06-no-sudo-again", "isx init --no-sudo again, its script already run",
+                false, true, new ScriptedPrompts().line("n", ""), init -> {
+                    init.noSudo = true;
+                    init.runLinuxAgain(false);
+                }));
+        for (var step : InitCommand.DEFERRED) {
+            f.add(new Flow("10-alone-" + step, "isx init " + step + " at a terminal; Enter at each question",
+                    false, true, new ScriptedPrompts().line("", "", "", ""), init -> init.runOne(step)));
+            f.add(new Flow("11-alone-" + step + "-no-terminal", "isx init " + step + " with no terminal",
+                    false, false, new ScriptedPrompts(), init -> init.runOne(step)));
+        }
+        f.add(new Flow("12-alone-unknown", "isx init firewall, a step that does not run alone",
+                false, true, new ScriptedPrompts(), init -> init.runOne("firewall")));
+        return f;
+    }
+
+    @Test
+    void everyFlowIsWrittenAndHeldToTheRulesOfInterfaceText() throws Exception {
+        if (Files.isDirectory(OUT)) try (var old = Files.list(OUT)) { for (var f : old.toList()) Files.delete(f); }
+        Files.createDirectories(OUT);
+        var faults = new ArrayList<String>();
+        for (var flow : flows()) {
+            var text = transcript(flow);
+            Files.writeString(OUT.resolve(flow.name() + ".txt"), text);
+            faults.addAll(TranscriptGate.faults(flow.name(), text, NEVER, null));
+            var other = flow.macOs() ? "this computer" : "this Mac";
+            if (text.substring(text.indexOf('\n') + 1).contains(other)) faults.add(flow.name() + ": says \"" + other + "\"");
+            if (text.contains("⟪the run threw")) faults.add(flow.name() + ": the run threw");
+        }
+        Files.writeString(OUT.resolve("faults.txt"), String.join("\n", faults) + "\n");
+        assertEquals(List.of(), faults, "against .claude/rules/interface-text.md");
+    }
+
+    /** {@code flow} run from a fresh home on a host init set up before, as the terminal shows it. */
+    static String transcript(Flow flow) throws Exception {
+        IsolatedHome.configFile().toFile().delete();
+        var bytes = new ByteArrayOutputStream();
+        var out = new PrintStream(bytes, true, StandardCharsets.UTF_8);
+        var init = new InitTranscriptsTest.Init();
+        init.realSetup = true;
+        init.noSudoRun = false;
+        init.credentials = new InitTranscriptsTest.Host();
+        var echoing = new InitTranscriptsTest.Echoing(flow.answers(), out);
+        init.prompts = flow.terminal() ? new Prompts() {
+            @Override public String readLine() { return echoing.readLine(); }
+            @Override public char[] readPassword() { return echoing.readPassword(); }
+            @Override public void show(String question) { flow.answers().show(question); }
+            @Override public void say(String line) { flow.answers().say(line); }
+        } : null;
+        try (var ansi = ForcedAnsi.on(); var bound = BuildOutput.bind(TerminalOutput.to(out, out))) {
+            dev.incusspawn.Platform.wordedAs(flow.macOs(), () -> {
+                out.println("⟪" + flow.about() + (flow.macOs() ? ", on a Mac" : ", on Linux") + "⟫");
+                InitTranscriptsTest.prepareHost(init);
+                init.screen = out;
+                init.macOs = flow.macOs();
+                // A computer init set up before
+                var marker = Environment.initCompleteMarker();
+                Files.createDirectories(marker.getParent());
+                Files.writeString(marker, "");
+                init.rerun = flow.terminal();
+                flow.entry().run(init);
+                return null;
+            });
+        } catch (Exception | AssertionError e) {
+            out.println("⟪the run threw: " + e + "⟫");
+        } finally {
+            dev.incusspawn.util.Privilege.allow();
+            if (init.root != null) dev.incusspawn.FileTrees.deleteQuietly(init.root);
+        }
+        out.flush();
+        return InitTranscriptsTest.drawn(bytes.toString(StandardCharsets.UTF_8));
+    }
+}

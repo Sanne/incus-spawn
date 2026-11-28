@@ -285,38 +285,37 @@ class HostSetup {
     void checkIncusInstalled() {
         if (!init.hostHasCommand("incus")) {
             var installCmd = detectInstallCommand();
-            BuildOutput.step("Incus is not installed on this system.");
-            BuildOutput.step("The following steps require sudo privileges:");
-            BuildOutput.stepNote("Install the 'incus' package");
-            BuildOutput.stepNote("Enable the incus systemd service");
-            BuildOutput.stepNote("Add your user to the 'incus-admin' group");
             if (installCmd != null && init.firstRun) {
                 // The first run said it installs what the host lacks, and asks nothing here
-                BuildOutput.step("Installing it with " + installCmd[0] + ".");
+                BuildOutput.step("Incus is not installed, so isx installs it with " + installCmd[0] + ".");
             } else if (installCmd != null) {
-                BuildOutput.step("If you prefer to install manually, abort now (Ctrl+C) and run:");
+                stepFit("Incus is not installed. isx installs it with " + installCmd[0] + ", starts its service"
+                        + " and adds you to the incus-admin group, all with sudo.");
+                BuildOutput.step("To install it yourself instead, press Ctrl+C now and run:");
                 if ("apt".equals(installCmd[0])) BuildOutput.stepNote(String.join(" ", APT_UPDATE));
                 BuildOutput.stepNote("sudo " + String.join(" ", installCmd) + " incus");
             } else {
-                BuildOutput.step("No supported package manager found (dnf, apt, zypper, pacman).");
-                BuildOutput.step("Install Incus manually (see " + TerminalLink.link("https://linuxcontainers.org/incus/docs/main/installing/") + "), then run:");
+                stepFit("Incus is not installed, and isx did not find a package manager it can install it with"
+                        + " (dnf, apt, zypper or pacman).");
+                BuildOutput.step("Install it as this guide says, then run:");
+                BuildOutput.step(TerminalLink.link("https://linuxcontainers.org/incus/docs/main/installing/"));
             }
             if (!(installCmd != null && init.firstRun)) {
                 BuildOutput.stepNote("sudo systemctl enable --now incus");
                 BuildOutput.stepNote("sudo usermod -aG incus-admin " + System.getProperty("user.name"));
-                BuildOutput.step("Then re-run 'isx init' to continue setup.");
+                BuildOutput.step("Then run 'isx init' again.");
             }
 
             if (installCmd == null) {
-                BuildOutput.error("Cannot auto-install without a supported package manager.");
+                BuildOutput.error("isx init stopped, since it needs Incus.");
                 System.exit(1);
             }
 
             var prompts = init.prompts();
             // A first run asked its questions before sudo, which was its last (#2412): installing is what it said it does
             if (prompts != null && !init.firstRun) {
-                if (!askYesNo(prompts, "Proceed with automatic installation?", true)) {
-                    BuildOutput.step("Aborted. Install Incus manually and re-run 'isx init'.");
+                if (!askYesNo(prompts, "Install Incus now?", true)) {
+                    BuildOutput.step("Not installed, so isx init stopped.");
                     System.exit(0);
                 }
             }
@@ -326,18 +325,21 @@ class HostSetup {
             BuildOutput.liveStep("Adding you to the incus-admin group",
                     () -> init.runShown("sudo", "usermod", "-aG", "incus-admin", System.getProperty("user.name")) == 0);
             if (!init.firstRun) {
-                BuildOutput.step("You may need to log out and back in for group membership to take effect, or run:");
+                BuildOutput.step("The group applies from your next login, or in a shell");
+                BuildOutput.step("started with:");
                 BuildOutput.stepNote("newgrp incus-admin");
             }
         } else {
             BuildOutput.step("Incus is installed.");
             var serviceActive = init.runShown("systemctl", "is-active", "--quiet", "incus");
             if (serviceActive != 0) {
-                BuildOutput.step("Incus service is not running.");
+                BuildOutput.step("The Incus service is not running.");
                 if (!BuildOutput.liveStep("Starting Incus",
                         () -> init.runShown("sudo", "systemctl", "enable", "--now", "incus") == 0)) {
-                    BuildOutput.error("Failed to start the Incus service.",
-                            "Run 'sudo systemctl enable --now incus' manually, then re-run 'isx init'.");
+                    BuildOutput.error("The Incus service did not start, so isx init stopped.",
+                            "'sudo systemctl status incus' says why.",
+                            "Then start it with: sudo systemctl enable --now incus",
+                            "and run 'isx init' again.");
                     System.exit(1);
                 }
             }
@@ -349,7 +351,7 @@ class HostSetup {
             var groups = init.captureOutput("id", "-nG", System.getProperty("user.name"));
             // captureOutput answers nothing when id could not run: that is not a missing membership
             if (groups.isEmpty()) {
-                BuildOutput.warn("Could not check group membership: 'id -nG' printed nothing.");
+                BuildOutput.warn(NOT_IN_GROUP_CHECKED, fit("'id -nG' printed nothing. Without the group, isx cannot reach Incus."));
             } else if (!groups.contains("incus-admin")) {
                 if (BuildOutput.liveStep("Adding you to the incus-admin group",
                         () -> init.runShown("sudo", "usermod", "-aG", "incus-admin", System.getProperty("user.name")) == 0)) {
@@ -357,9 +359,11 @@ class HostSetup {
                 }
             }
         } catch (Exception e) {
-            BuildOutput.warn("Could not check group membership: " + BaseCommand.failure(e));
+            BuildOutput.warn(NOT_IN_GROUP_CHECKED, fit(BaseCommand.failure(e) + ". Without the group, isx cannot reach Incus."));
         }
     }
+
+    private static final String NOT_IN_GROUP_CHECKED = "isx could not check that you are in the incus-admin group.";
 
     static final String[] FIREWALL_HINT = {
             "Instances reach the internet through this computer. This",
@@ -543,12 +547,17 @@ class HostSetup {
                 UfwScript.firewallLines()))));
     }
 
-    /** What a step's root part says under {@code --no-sudo}, where the script made it (#2074). */
-    static final String DONE_BY_SCRIPT = "Its root part is the script's, which you ran; isx runs nothing as root here.";
+    /**
+     * What a step's root part says under {@code --no-sudo}, where the script made it (#2074):
+     * {@code what} the script did, as the outcome line the step prints with sudo.
+     */
+    static String doneByScript(String what) {
+        return "Your script " + what + ".";
+    }
 
     void configureFirewall() {
         if (init.noSudo()) {
-            BuildOutput.note(DONE_BY_SCRIPT);
+            BuildOutput.note(doneByScript("set up the firewall for instances"));
             return;
         }
 
@@ -559,8 +568,8 @@ class HostSetup {
                     BuildOutput.step("firewalld is installed but not running.");
                     if (!BuildOutput.liveStep("Starting and enabling firewalld",
                             () -> init.runShown(ENABLE_FIREWALLD) == 0)) {
-                        BuildOutput.warn("Failed to start firewalld.",
-                                "Run manually: sudo systemctl enable --now firewalld", "Then re-run: isx init");
+                        BuildOutput.warn(networkAtRisk(), fit("firewalld did not start. 'sudo systemctl status firewalld' says why. Start it with:",
+                                "sudo systemctl enable --now firewalld", "Then run 'isx init' again."));
                         return;
                     }
                     if (ProxyService.isActive()) {
@@ -622,8 +631,8 @@ class HostSetup {
         if (!hasInterface) {
             if (!BuildOutput.liveStep("Letting " + init.machines() + " through the firewall",
                     () -> runHostQuiet(FWD_TRUST_BRIDGE) == 0)) {
-                BuildOutput.warn("Failed to add incusbr0 to trusted zone.",
-                        fit("Until it is, " + init.machines() + " may not reach the network or DNS. Fix it by hand with:",
+                BuildOutput.warn(networkAtRisk(),
+                        fit("firewalld did not add incusbr0 to its trusted zone, so DNS may fail too. Add it by hand with:",
                         "sudo firewall-cmd --zone=trusted --change-interface=incusbr0 --permanent",
                         "sudo firewall-cmd --zone=trusted --add-masquerade --permanent",
                         "sudo firewall-cmd --reload"));
@@ -651,7 +660,7 @@ class HostSetup {
 
         var reloadResult = runHostQuiet(FWD_RELOAD);
         if (reloadResult != 0) {
-            BuildOutput.warn("Firewall reload failed.", "Run: sudo firewall-cmd --reload");
+            BuildOutput.warn(RULES_NOT_LOADED, "Load them with: sudo firewall-cmd --reload");
             if (!ok) warnFirewallIncomplete();
             return;
         }
@@ -666,8 +675,8 @@ class HostSetup {
         var subnet = CidrUtils.deriveSubnet(gatewayIp);
 
         if (beforeRules.isEmpty()) {
-            BuildOutput.warn("Could not read /etc/ufw/before.rules.",
-                    "Skipping UFW configuration to avoid overwriting existing rules.");
+            BuildOutput.warn(networkAtRisk(), fit("isx could not read /etc/ufw/before.rules, so it left UFW as it is"
+                    + " rather than overwrite its rules."));
             return;
         }
         boolean hasForward = UfwCheck.hasForwardRules(beforeRules);
@@ -698,7 +707,7 @@ class HostSetup {
             ok &= BuildOutput.liveStep("Adding " + String.join(" and ", adding) + " to UFW before.rules", () -> writeBeforeRules(written));
             var reloadResult = runHostQuiet(UFW_RELOAD);
             if (reloadResult != 0) {
-                BuildOutput.warn("UFW reload failed.", "Run: sudo ufw reload");
+                BuildOutput.warn(RULES_NOT_LOADED, "Load them with: sudo ufw reload");
                 if (!ok) warnFirewallIncomplete();
                 return;
             }
@@ -738,6 +747,9 @@ class HostSetup {
         stepFit("The firewall lets " + init.machines() + " reach the internet (" + firewall + ").");
     }
 
+    /** A firewall whose new rules are written but not loaded. */
+    private static final String RULES_NOT_LOADED = "The new firewall rules are not loaded yet.";
+
     private void warnFirewallIncomplete() {
         warnIncomplete("The firewall is only partly set up.", "Your " + init.machines() + " may not reach the network or DNS.");
     }
@@ -755,7 +767,7 @@ class HostSetup {
             java.nio.file.Files.deleteIfExists(tempFile);
             return copied;
         } catch (java.io.IOException e) {
-            BuildOutput.warn("Could not write before.rules: " + BaseCommand.failure(e));
+            BuildOutput.warn("isx could not write /etc/ufw/before.rules: " + BaseCommand.failure(e));
             return false;
         }
     }
@@ -805,10 +817,11 @@ class HostSetup {
                         fit("They keep NetworkManager off the network devices of " + init.machines() + ". isx wrote them to "
                                 + confFile + ", but could not reload NetworkManager now."));
             } else {
-                BuildOutput.step("Configured NetworkManager to ignore veth devices.");
+                BuildOutput.step("NetworkManager leaves " + init.machines() + "' network devices alone.");
             }
         } catch (IOException e) {
-            BuildOutput.warn("Could not configure NetworkManager: " + BaseCommand.failure(e));
+            BuildOutput.warn("NetworkManager may take over the network devices of " + init.machines() + ".",
+                    fit("isx could not write the settings that keep it off them: " + BaseCommand.failure(e) + "."));
         } finally {
             if (tempFile != null) {
                 try { Files.deleteIfExists(tempFile); } catch (IOException ignored) {}
@@ -866,19 +879,20 @@ class HostSetup {
             var tempFile = Files.createTempFile("isx-sysctl-", ".conf");
             Files.writeString(tempFile, content);
             if (installHostFile(tempFile, sysctlConf) != 0) {
-                BuildOutput.warn("Could not write " + sysctlConf + ".");
+                BuildOutput.warn(LIMITS_UNCHANGED, fit("isx could not write " + sysctlConf + "."));
             } else if (runHostQuiet("sudo", "sysctl", "-p", sysctlConf) != 0) {
                 BuildOutput.warn("File-watch and perf limits change at the next reboot.",
                         fit("isx wrote them to " + sysctlConf + ", but could not apply them now."));
             } else {
-                BuildOutput.step("Raised the file-watch limits.");
-                BuildOutput.step("Let " + init.machines() + " use perf.");
+                BuildOutput.step(InitCommand.capitalized(init.machines()) + " may watch more files, and use perf.");
             }
             Files.deleteIfExists(tempFile);
         } catch (IOException e) {
-            BuildOutput.warn("Could not configure host sysctls: " + BaseCommand.failure(e));
+            BuildOutput.warn(LIMITS_UNCHANGED, fit("isx could not write " + sysctlConf + ": " + BaseCommand.failure(e) + "."));
         }
     }
+
+    private static final String LIMITS_UNCHANGED = "The file-watch and perf limits stay as they were.";
 
     static final String SYSCTL_CONTENT = """
                 # All containers share one host UID range, so they draw on the same
@@ -952,10 +966,11 @@ class HostSetup {
                 BuildOutput.warn("Kernel same-page merging starts at the next reboot.",
                         fit("It saves memory for VMs (KSM). isx could not turn it on now."));
             } else {
-                BuildOutput.step("Enabled kernel same-page merging (KSM) for VMs.");
+                BuildOutput.step("Kernel same-page merging (KSM) is on, to save VM memory.");
             }
         } catch (IOException e) {
-            BuildOutput.warn("Could not enable KSM: " + BaseCommand.failure(e));
+            BuildOutput.warn("Kernel same-page merging stays off.",
+                    fit("It saves memory for VMs (KSM). isx could not turn it on: " + BaseCommand.failure(e) + "."));
         } finally {
             if (tempFile != null) {
                 try { Files.deleteIfExists(tempFile); } catch (IOException ignored) {}
@@ -1068,7 +1083,7 @@ class HostSetup {
             var redirect = redirectLeftUnderNoSudo(gatewayIp);
             if (!redirect.isEmpty()) throw new InitCommand.WaitingOnPerson(redirect);
             if (redirectNotInEffect) redirected = false;
-            else BuildOutput.note(DONE_BY_SCRIPT);
+            else BuildOutput.note(doneByScript("sent the HTTPS of instances to the proxy"));
         } else {
             redirected = useUfw
                     ? configureMitmProxyUfw(gatewayIp, UfwCheck.readBeforeRules())
@@ -1246,7 +1261,8 @@ class HostSetup {
     /** Whether the PREROUTING redirect was written and applied. */
     boolean configureMitmProxyUfw(String gatewayIp, String beforeRules) {
         if (beforeRules.isEmpty()) {
-            BuildOutput.warn("Could not read /etc/ufw/before.rules.", "Skipping the PREROUTING redirect.");
+            BuildOutput.warn("The HTTPS of " + init.machines() + " may not go to the proxy.",
+                    fit("isx could not read /etc/ufw/before.rules, so it did not add the redirect there."));
             return false;
         }
         boolean hasRedirect = UfwCheck.hasPreRoutingRedirect(beforeRules, ProxyConfig.DEFAULT_MITM_PORT, gatewayIp);
@@ -1337,7 +1353,7 @@ class HostSetup {
 
     void configureSubuidSubgid() {
         if (init.noSudo()) {
-            BuildOutput.note(DONE_BY_SCRIPT);
+            BuildOutput.note(doneByScript("set up the user IDs of instances"));
             return;
         }
         boolean changed = false;
@@ -1400,7 +1416,8 @@ class HostSetup {
         try {
             content = Files.readString(init.hostFile(path));
         } catch (IOException e) {
-            BuildOutput.warn("Could not read " + path + ": " + BaseCommand.failure(e));
+            BuildOutput.warn("Left " + path + " as it is, so " + init.machines() + " may not start correctly.",
+                    fit("isx could not read it: " + BaseCommand.failure(e) + "."));
             return false;
         }
 
@@ -1435,7 +1452,8 @@ class HostSetup {
         // Its sudo runs inside sh, beyond sudo -n's reach, so an expired sudo asks first, with the
         // terminal released (#2528): runHost captures the script's output, and a live step goes on drawing
         if (!init.sudoIsReady()) {
-            BuildOutput.warn("Failed to write " + path);
+            BuildOutput.warn("Left " + path + " as it is, so " + init.machines() + " may not start correctly.",
+                    "isx could not write it.");
             return false;
         }
         int exitCode = init.runShown("sh", "-c",
@@ -1443,7 +1461,8 @@ class HostSetup {
                         + " && sudo chmod --reference=" + path + " " + tmpPath
                         + " && sudo mv " + tmpPath + " " + path);
         if (exitCode != 0) {
-            BuildOutput.warn("Failed to write " + path);
+            BuildOutput.warn("Left " + path + " as it is, so " + init.machines() + " may not start correctly.",
+                    "isx could not write it.");
             init.runForExit("sudo", "rm", "-f", tmpPath);
             return false;
         }
@@ -1469,15 +1488,16 @@ class HostSetup {
         if (connectivity != null) {
             if (connectivity.contains("not running") || connectivity.contains("Connection refused")
                     || connectivity.contains("not accepting connections")) {
-                BuildOutput.error("Cannot connect to the Incus daemon — it does not appear to be running.",
-                        "Enable and start it with: sudo systemctl enable --now incus",
-                        "Then re-run 'isx init' to continue.");
+                BuildOutput.error("isx cannot reach Incus, so isx init stopped.",
+                        "The Incus service is not running. Start it with:",
+                        "sudo systemctl enable --now incus",
+                        "Then run 'isx init' again.");
                 System.exit(1);
             } else if (connectivity.contains("permission denied") || connectivity.contains("newgrp")) {
-                BuildOutput.error("Cannot connect to the Incus daemon.",
-                        "This usually means the 'incus-admin' group membership is not active in this shell.",
-                        "Run 'newgrp incus-admin', or log out and log back in.",
-                        "Then re-run 'isx init' to continue.");
+                BuildOutput.error("isx cannot reach Incus, so isx init stopped.",
+                        "This shell is likely not in the incus-admin group yet.",
+                        "Log out and back in, or run 'newgrp incus-admin',",
+                        "then run 'isx init' again.");
                 System.exit(1);
             }
             // Unknown error — continue anyway (daemon may start during init)
@@ -1767,6 +1787,9 @@ class HostSetup {
         }
     }
 
+    /** What a btrfs rule that is not installed means for the person: sudo -n fails, and the TUI shows exclusive use. */
+    private static final String DISK_USE_PARTIAL = "isx shows the disk use of each template without the data it shares.";
+
     /**
      * Install a tightly-scoped NOPASSWD sudoers rule so the (non-root) TUI/build can read btrfs
      * <em>referenced</em> sizes for the CoW pool — the data behind per-template disk deltas (see
@@ -1805,7 +1828,7 @@ class HostSetup {
             Files.writeString(tempFile, content);
             // Validate before installing: a malformed sudoers file can lock the user out of sudo.
             if (runHostQuiet("visudo", "-cf", tempFile.toString()) != 0) {
-                BuildOutput.warn("Generated btrfs sudoers rule failed validation; skipping.");
+                BuildOutput.warn(DISK_USE_PARTIAL, fit("visudo refused the sudoers rule isx wrote to read the full disk use."));
                 Files.deleteIfExists(tempFile);
                 return;
             }
@@ -1815,7 +1838,7 @@ class HostSetup {
             }
             Files.deleteIfExists(tempFile);
         } catch (IOException e) {
-            BuildOutput.warn("Could not configure btrfs disk accounting: " + BaseCommand.failure(e));
+            BuildOutput.warn(DISK_USE_PARTIAL, fit("isx could not write the sudoers rule that reads the full disk use: " + BaseCommand.failure(e) + "."));
         }
     }
 
@@ -1831,7 +1854,7 @@ class HostSetup {
         // the profile worse than an empty one, and "default" is not guaranteed to be present.
         var pool = init.incus.findUsablePool();
         if (pool == null) {
-            BuildOutput.warn("No storage pool found — skipping the default profile check.");
+            BuildOutput.warn("Incus has no storage pool, so isx did not check its default profile.");
             return;
         }
         try {
@@ -1844,11 +1867,12 @@ class HostSetup {
             }
             upgradeProfilePoolIfNeeded(pool);
         } catch (Exception e) {
-            BuildOutput.warn("Could not repair the default profile: " + BaseCommand.failure(e),
-                    "If instance creation fails with 'No root device could be found', run:",
-                    "incus profile device add default root disk path=/ pool=" + pool,
-                    "If containers come up without networking, also run:",
-                    "incus profile device add default eth0 nic network=incusbr0");
+            var details = new ArrayList<>(Lines.wrap("isx could not repair it: " + BaseCommand.failure(e) + "."
+                    + " When creating an instance fails with 'No root device could be found', run:", BLOCK_WIDTH - 2));
+            details.add("incus profile device add default root disk path=/ pool=" + pool);
+            details.addAll(Lines.wrap("When an instance starts without a network, also run:", BLOCK_WIDTH - 2));
+            details.add("incus profile device add default eth0 nic network=incusbr0");
+            BuildOutput.warn("Incus's default profile may be incomplete.", details.toArray(String[]::new));
         }
     }
 

@@ -207,7 +207,8 @@ A note about the text goes in a column of its own or under the table.
 
 Two gates read interface text's string literals for its form alone: `StepLabelGateTest` holds a label bare, with no `...` and, for a live step, an `ok` or a `success`, no period, and `RawOutputGateTest` fails a print literal indented by hand.
 `TranscriptGate` (cli tests) reads what a text says, in the transcripts of the main flows as a terminal draws them, since a message is assembled from several literals.
-`InitTranscriptsTest` runs it over every branch of the first run, and `AccountAddTranscriptsTest` over every path of `isx account add`; each writes its transcripts to `cli/target/` for a person to read.
+`InitTranscriptsTest` runs it over every branch of the first run, `InitAgainTranscriptsTest` over `isx init` outside it, and `AccountAddTranscriptsTest` over every path of `isx account add`; each writes its transcripts to `cli/target/` for a person to read.
+`InitAgainTranscriptsTest` reads a re-run with its menu, a run without a terminal, `--no-sudo` after its script ran, and each step run alone, the setup's own steps over a host of the test's, with "instance" and "host" as their words.
 Each is worded for its platform through `Platform.wordedAs`, the paths of `isx account add` once as each, so a Mac's text is read on Linux; a branch that says the other platform's "this Mac" or "this computer" fails (#2588).
 It checks what is mechanical: the line width, the words a flow must not use (the "Never" column above) and a step number shown once.
 It also flags a negated noun ("none", "nothing", "nobody", "no one", and "no" before a word other than "longer", "more" or "less").

@@ -77,7 +77,7 @@ class InitFirewallOutputTest {
         init.failing = "--reload";
         var recorded = RecordingOutput.during(() -> init.host().configureFirewalld());
 
-        assertEquals(List.of("Firewall reload failed.\nRun: sudo firewall-cmd --reload"), recorded.warnings());
+        assertEquals(List.of("The new firewall rules are not loaded yet.\nLoad them with: sudo firewall-cmd --reload"), recorded.warnings());
         assertTrue(recorded.events(RecordingOutput.Kind.STEP).stream()
                 .noneMatch(e -> e.msg().startsWith("The firewall lets")), recorded.events()::toString);
     }
