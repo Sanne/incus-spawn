@@ -659,6 +659,8 @@ class BuildCommandTest {
             var incus = mock(IncusClient.class);
             when(incus.exists(anyString())).thenReturn(true);
             when(incus.configGet("tpl-dev", Metadata.BUILD_SOURCE)).thenReturn(oldSource.toJson());
+            // The bridge's DNS sends nothing to the proxy, so the batch's proxy check passes
+            when(incus.networkConfigGet("incusbr0", "raw.dnsmasq")).thenReturn("");
             var prompts = ScriptedPrompts.lines("y");
             var cmd = spy(new BuildCommand());
             cmd.incus = incus;
