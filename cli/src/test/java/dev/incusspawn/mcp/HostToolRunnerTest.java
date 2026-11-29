@@ -1,7 +1,15 @@
 package dev.incusspawn.mcp;
 
 import dev.incusspawn.config.McpConfig;
+import dev.incusspawn.util.Eventually;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -105,5 +113,32 @@ class HostToolRunnerTest {
     void isxHostToolEnvIsSet() {
         var result = runner.run(tool("echo $ISX_HOST_TOOL"));
         assertEquals("test-tool\n", result.stdout());
+    }
+
+    @Test
+    void interruptKillsTheChildAndKeepsTheInterruptFlag(@TempDir Path dir) throws Exception {
+        var pidFile = dir.resolve("pid");
+        var error = new AtomicReference<Throwable>();
+        var flagSet = new AtomicBoolean();
+        var thread = Thread.startVirtualThread(() -> {
+            try {
+                runner.run(tool("echo $$ > " + pidFile + "; exec sleep 60"));
+            } catch (Throwable e) {
+                error.set(e);
+            }
+            flagSet.set(Thread.currentThread().isInterrupted());
+        });
+        var pid = Eventually.poll("the tool writes its pid", () -> {
+            if (!Files.exists(pidFile)) return null;
+            var text = Files.readString(pidFile).strip();
+            return text.isEmpty() ? null : Long.parseLong(text);
+        });
+        thread.interrupt();
+        thread.join(Duration.ofSeconds(10));
+        assertFalse(thread.isAlive(), "run() should return once interrupted");
+        assertTrue(error.get() instanceof ToolError, "expected a ToolError, got " + error.get());
+        assertTrue(flagSet.get(), "the interrupt flag should be restored");
+        Eventually.await("the child exits",
+                () -> ProcessHandle.of(pid).map(h -> !h.isAlive()).orElse(true));
     }
 }
