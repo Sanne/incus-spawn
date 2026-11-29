@@ -29,6 +29,7 @@ final class KeepAliveConnection {
      *  execute, so the caller may safely retry it on a fresh connection. */
     static final class StaleConnectionException extends IOException {
         StaleConnectionException(String message) { super(message); }
+        StaleConnectionException(String message, Throwable cause) { super(message, cause); }
     }
 
     private final String socketPath;
@@ -111,7 +112,7 @@ final class KeepAliveConnection {
             // caller closes it rather than returning it to the pool or leaking its accounting.
             state = State.DEAD;
             if (timedOut.get()) {
-                throw new IOException("request timed out after " + timeoutSeconds + "s (" + path + ")");
+                throw new IOException("request timed out after " + timeoutSeconds + "s (" + path + ")", e);
             }
             throw e;
         } finally {
@@ -140,7 +141,7 @@ final class KeepAliveConnection {
         } catch (IOException e) {
             // A write failure on a pooled connection almost always means the server closed the
             // idle connection before our request landed — i.e. it did not execute.
-            throw new StaleConnectionException("write failed (connection likely closed while idle): " + e.getMessage());
+            throw new StaleConnectionException("write failed (connection likely closed while idle): " + e.getMessage(), e);
         }
     }
 
@@ -151,7 +152,7 @@ final class KeepAliveConnection {
         } catch (HttpResponseReader.NoResponseException e) {
             // Closed or reset before any response byte: the request provably did not execute,
             // so the caller may retry. EOF anywhere later is NOT retry-safe and propagates.
-            throw new StaleConnectionException(e.getMessage());
+            throw new StaleConnectionException(e.getMessage(), e);
         }
         // Connection: close, or a body framed by close -- either way this socket is done.
         if (!resp.reusable()) serverWantsClose = true;
