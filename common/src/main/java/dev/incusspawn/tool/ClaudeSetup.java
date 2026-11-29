@@ -302,7 +302,8 @@ public class ClaudeSetup implements ToolSetup {
                 + " && if [ -d /home/agentuser/.claude/skills ] && [ ! -L /home/agentuser/.claude/skills ]; then"
                 + " rm -rf /home/agentuser/.claude/skills; fi"
                 + " && ln -sfn /home/agentuser/.agents/skills /home/agentuser/.claude/skills"
-                + " && chown -R agentuser:agentuser /home/agentuser/.agents");
+                + " && chown -R agentuser:agentuser /home/agentuser/.agents")
+                .assertSuccess("Failed to link Claude skills directory");
     }
 
     @Override
@@ -420,7 +421,7 @@ public class ClaudeSetup implements ToolSetup {
                 return;
             }
             c.writeFile(GCLOUD_STUB_PATH, GCLOUD_STUB_SCRIPT);
-            c.exec("chmod", "+x", GCLOUD_STUB_PATH);
+            c.exec("chmod", "+x", GCLOUD_STUB_PATH).assertSuccess("Failed to mark gcloud stub executable");
         } else {
             c.sh(isxStubCheck(GCLOUD_STUB_PATH) + " && rm -f " + GCLOUD_STUB_PATH);
         }
@@ -513,10 +514,10 @@ public class ClaudeSetup implements ToolSetup {
                   }
                 }
                 """.formatted(STATUSLINE_PATH);
-        c.sh("mkdir -p /etc/claude-code");
+        c.sh("mkdir -p /etc/claude-code").assertSuccess("Failed to create /etc/claude-code");
         c.writeFile(MANAGED_SETTINGS_PATH, managedSettingsJson);
         c.writeFile(STATUSLINE_PATH, STATUSLINE_SH);
-        c.exec("chmod", "+x", STATUSLINE_PATH);
+        c.exec("chmod", "+x", STATUSLINE_PATH).assertSuccess("Failed to mark Claude statusline executable");
         c.writeFile(LOGIN_AUTH_PATH, LOGIN_AUTH_SCRIPT);
 
         var settingsJson = buildUserSettings(params);
@@ -552,7 +553,7 @@ public class ClaudeSetup implements ToolSetup {
                 """);
         var claudeJson = mergeClaudeJson(c.sh("[ ! -e " + CLAUDE_JSON_PATH + " ] || cat " + CLAUDE_JSON_PATH),
                 claudeJsonBuilder.toString());
-        c.sh("mkdir -p /home/agentuser/.claude");
+        c.sh("mkdir -p /home/agentuser/.claude").assertSuccess("Failed to create /home/agentuser/.claude");
         c.writeFile(USER_SETTINGS_PATH, settingsJson);
         c.writeFile(CLAUDE_JSON_PATH, claudeJson);
         c.chown("/home/agentuser/.claude", "agentuser:agentuser");
