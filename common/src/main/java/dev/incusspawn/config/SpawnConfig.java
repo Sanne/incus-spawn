@@ -6,19 +6,21 @@ import io.hyperfoil.tools.jjq.mapper.JqEnum;
 import io.hyperfoil.tools.jjq.mapper.JqMapped;
 import io.hyperfoil.tools.jjq.mapper.JqVisibility;
 import io.hyperfoil.tools.jjq.mapper.JqName;
-import io.hyperfoil.tools.jjq.value.JqNull;
 import io.hyperfoil.tools.jjq.value.JqObject;
 import io.hyperfoil.tools.jjq.value.JqString;
 import io.hyperfoil.tools.jjq.value.JqValue;
 import io.quarkus.runtime.annotations.RegisterForReflection;
 
 import java.io.IOException;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Map;
 import dev.incusspawn.ClientLog;
 import dev.incusspawn.Environment;
 import dev.incusspawn.OwnDirectory;
-import java.nio.file.Files;
-import java.nio.file.Path;
 
 /**
  * Global incus-spawn configuration stored in ~/.config/incus-spawn/config.yaml
@@ -1075,13 +1077,33 @@ public class SpawnConfig extends UnreadableFile {
         try {
             migrateHostPath();
             var configFile = file();
-            OwnDirectory.create(configFile.getParent());
-            Jjq.writeYaml(configFile, this, SchemaModeline.CONFIG);
-            // Restrict permissions - config contains tokens
-            configFile.toFile().setReadable(false, false);
-            configFile.toFile().setReadable(true, true);
-            configFile.toFile().setWritable(false, false);
-            configFile.toFile().setWritable(true, true);
+            // Through a symlink, as a dotfiles setup has it: the rename replaces the target.
+            var target = configFile;
+            while (Files.isSymbolicLink(target)) target = target.resolveSibling(Files.readSymbolicLink(target));
+            OwnDirectory.create(target.getParent());
+            // Owner-only from the first byte (config contains tokens) and swapped atomically
+            // so concurrent CLI/TUI/proxy readers never see a truncated file.
+            Path temp;
+            try {
+                temp = Files.createTempFile(target.getParent(), ".config-", ".yaml",
+                        PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
+            } catch (UnsupportedOperationException e) {
+                temp = Files.createTempFile(target.getParent(), ".config-", ".yaml");
+                temp.toFile().setReadable(false, false);
+                temp.toFile().setReadable(true, true);
+                temp.toFile().setWritable(false, false);
+                temp.toFile().setWritable(true, true);
+            }
+            try {
+                Jjq.writeYaml(temp, this, SchemaModeline.CONFIG);
+                try {
+                    Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                } catch (AtomicMoveNotSupportedException e) {
+                    Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+                }
+            } finally {
+                Files.deleteIfExists(temp);
+            }
         } catch (IOException e) {
             throw new RuntimeException("Failed to save config: " + e.getMessage(), e);
         }
