@@ -29,7 +29,6 @@ import dev.incusspawn.lifecycle.AgentGitIdentity;
 import dev.incusspawn.lifecycle.BuildAccounts;
 import dev.incusspawn.lifecycle.HostSideStart;
 import dev.incusspawn.lifecycle.InstanceLifecycle;
-import dev.incusspawn.lifecycle.RuntimeSetup;
 import dev.incusspawn.lifecycle.InstanceNetwork;
 import dev.incusspawn.lifecycle.TemplateLock;
 import dev.incusspawn.proxy.CertificateAuthority;
@@ -252,9 +251,9 @@ public class BuildCommand extends BaseCommand {
         return RuntimeServices.incus();
     }
 
-    /** Exits unless the proxy answers, since the bridge's DNS sends the build's traffic to it; a test's build has none. */
+    /** Fails the build unless the proxy answers, since the bridge's DNS sends the build's traffic to it; a test's build has none. */
     void requireProxy() {
-        ProxyHealthCheck.requireProxy(incus);
+        if (!ProxyHealthCheck.checkOrWarn(incus)) throw new BuildFailedException();
     }
 
     /** {@link #requireProxy()} when the bridge's DNS sends intercepted domains to the proxy, before any build of a run asks or starts. */
@@ -276,53 +275,59 @@ public class BuildCommand extends BaseCommand {
         buildTotal = 1;
         buildIndex = 1;
 
-        Runtime.getRuntime().addShutdownHook(new Thread(this::reportInterruptedBuild));
-
-        // Re-read tool defs from disk before resolving/stamping. The loader is a
-        // process-lifetime singleton; when a build is triggered in-process from the TUI it
-        // would otherwise reuse the cached tools and stamp a definition-sha that no longer
-        // matches the on-disk YAML. Runs before conflicts()/find() and before addFallbacks().
-        toolDefLoader.reload();
-        var loaded = ImageDef.loadAllWithConflicts();
-        var toolConflicts = toolDefLoader.conflicts();
-        if (!loaded.conflicts().isEmpty() || !toolConflicts.isEmpty()) {
-            // A blank detail between conflicts, as the blank line between them was
-            var messages = new ArrayList<String>();
-            for (var conflict : loaded.conflicts()) {
-                if (!messages.isEmpty()) messages.add("");
-                messages.addAll(conflict.message().lines().toList());
+        var shutdownHook = new Thread(this::reportInterruptedBuild);
+        Runtime.getRuntime().addShutdownHook(shutdownHook);
+        try {
+            // Re-read tool defs from disk before resolving/stamping. The loader is a
+            // process-lifetime singleton; when a build is triggered in-process from the TUI it
+            // would otherwise reuse the cached tools and stamp a definition-sha that no longer
+            // matches the on-disk YAML. Runs before conflicts()/find() and before addFallbacks().
+            toolDefLoader.reload();
+            var loaded = ImageDef.loadAllWithConflicts();
+            var toolConflicts = toolDefLoader.conflicts();
+            if (!loaded.conflicts().isEmpty() || !toolConflicts.isEmpty()) {
+                // A blank detail between conflicts, as the blank line between them was
+                var messages = new ArrayList<String>();
+                for (var conflict : loaded.conflicts()) {
+                    if (!messages.isEmpty()) messages.add("");
+                    messages.addAll(conflict.message().lines().toList());
+                }
+                for (var conflict : toolConflicts) {
+                    if (!messages.isEmpty()) messages.add("");
+                    messages.addAll(conflict.message().lines().toList());
+                }
+                BuildOutput.error("Cannot build: definitions have conflicting names.", messages.toArray(String[]::new));
+                return CommandResult.valueOf(1);
             }
-            for (var conflict : toolConflicts) {
-                if (!messages.isEmpty()) messages.add("");
-                messages.addAll(conflict.message().lines().toList());
+            // A definition that failed to parse, or whose name or parent no instance can have, was
+            // skipped with a warning above. Its name is unknown or unusable, so building anyway
+            // could silently use something else in its place, such as a lower layer's definition of
+            // the same name. Refuse, even for targets that look unrelated.
+            var unparsable = new ArrayList<>(loaded.parseFailures());
+            unparsable.addAll(toolDefLoader.parseFailures());
+            var parseError = unparsableDefinitionsError(unparsable);
+            if (parseError != null) {
+                errorOfLines(parseError);
+                return CommandResult.valueOf(1);
             }
-            BuildOutput.error("Cannot build: definitions have conflicting names.", messages.toArray(String[]::new));
-            return CommandResult.valueOf(1);
-        }
-        // A definition that failed to parse, or whose name or parent no instance can have, was
-        // skipped with a warning above. Its name is unknown or unusable, so building anyway
-        // could silently use something else in its place, such as a lower layer's definition of
-        // the same name. Refuse, even for targets that look unrelated.
-        var unparsable = new ArrayList<>(loaded.parseFailures());
-        unparsable.addAll(toolDefLoader.parseFailures());
-        var parseError = unparsableDefinitionsError(unparsable);
-        if (parseError != null) {
-            errorOfLines(parseError);
-            return CommandResult.valueOf(1);
-        }
-        var defs = loaded.defs();
+            var defs = loaded.defs();
 
-        // Only definitions read from disk, whatever a build does to the map it is handed
-        var loadedDefs = Map.copyOf(defs);
-        // At a terminal one Ctrl+C may be a copy (Ctrl+Shift+C), so a running build waits for a second
-        try (var ignored = BuildInterrupt.atTerminal() ? BuildInterrupt.install(() -> activeBuild != null) : null) {
-            var result = dispatch(defs);
-            if (result.equals(CommandResult.SUCCESS)) syncDefaultActions(loadedDefs);
-            return result;
-        } catch (BuildFailedException e) {
-            // Templates this build skipped or had already promoted are still worth syncing
-            syncDefaultActions(loadedDefs);
-            return CommandResult.valueOf(1);
+            // Only definitions read from disk, whatever a build does to the map it is handed
+            var loadedDefs = Map.copyOf(defs);
+            // At a terminal one Ctrl+C may be a copy (Ctrl+Shift+C), so a running build waits for a second
+            try (var ignored = BuildInterrupt.atTerminal() ? BuildInterrupt.install(() -> activeBuild != null) : null) {
+                var result = dispatch(defs);
+                if (result.equals(CommandResult.SUCCESS)) syncDefaultActions(loadedDefs);
+                return result;
+            } catch (BuildFailedException e) {
+                // Templates this build skipped or had already promoted are still worth syncing
+                syncDefaultActions(loadedDefs);
+                return CommandResult.valueOf(1);
+            }
+        } finally {
+            try {
+                Runtime.getRuntime().removeShutdownHook(shutdownHook);
+            } catch (IllegalStateException ignored) {}
         }
     }
 
