@@ -153,6 +153,13 @@ public class InitCommand extends BaseCommand {
         return Lines.wrap(text).toArray(String[]::new);
     }
 
+    /** A warning's details: {@code prose} wrapped to the frame's step width, then {@code whole}, a line each. */
+    private static String[] fitted(String prose, String... whole) {
+        var lines = new java.util.ArrayList<>(Lines.wrap(prose, Lines.WIDTH - 2));
+        lines.addAll(List.of(whole));
+        return lines.toArray(String[]::new);
+    }
+
     /**
      * How many times the DNS step writes the overrides. Incus applies a bridge's raw.dnsmasq by
      * restarting its dnsmasq, giving the old one 100ms to let go of its sockets and the new one
@@ -510,7 +517,7 @@ public class InitCommand extends BaseCommand {
      */
     public static boolean requireLinux() {
         if (!Platform.isLinux()) {
-            BuildOutput.error("isx runs on Linux and macOS, and this is " + System.getProperty("os.name") + ".",
+            BuildOutput.error("isx runs only on Linux and macOS.", "This is " + System.getProperty("os.name") + ".",
                     "Incus, which runs the instances, needs a Linux kernel.",
                     "Run isx on a Linux host, or in a Linux VM.");
             return false;
@@ -530,7 +537,7 @@ public class InitCommand extends BaseCommand {
         if (Platform.isMacOS()) {
             return VmManager.ensureRunning();
         }
-        BuildOutput.error("isx runs on Linux and macOS, and this is " + System.getProperty("os.name") + ".");
+        BuildOutput.error("isx runs only on Linux and macOS.", "This is " + System.getProperty("os.name") + ".");
         return false;
     }
 
@@ -854,8 +861,8 @@ public class InitCommand extends BaseCommand {
                 }
             } catch (IOException e) {
                 // Tidying up only: init carries on, as it would with the script gone
-                BuildOutput.warn("The root script's work is done, but isx could not remove it: " + failure(e) + ".",
-                        "Remove it yourself: " + script);
+                BuildOutput.warn("isx could not remove the root script.",
+                        fitted("Its work is done. " + failure(e) + ".", "Remove it yourself: " + script));
             }
             return null;
         }
@@ -3403,9 +3410,9 @@ public class InitCommand extends BaseCommand {
                         "Include ~/.config/incus-spawn/ssh/config");
             }
         } catch (Exception e) {
-            BuildOutput.warn("isx could not set up SSH access to " + machines() + ": " + failure(e),
+            BuildOutput.warn("isx could not set up SSH access to " + machines() + ".", fitted(failure(e) + ".",
                     "They accept your own SSH key instead, when you have one.",
-                    "Run 'isx init' again to retry.");
+                    "Run 'isx init' again to retry."));
         }
     }
 
@@ -3654,7 +3661,7 @@ public class InitCommand extends BaseCommand {
             Lines.wrap("Your templates do not install a coding agent yet, so you cannot approve one.")
                     .forEach(BuildOutput::step);
             BuildOutput.step("Define one that does, then run '" + MCP_SETUP_COMMAND + "',");
-            BuildOutput.step("or edit " + McpConfig.file() + ".");
+            BuildOutput.step("or edit " + homeAbbreviated(McpConfig.file().toString()) + ".");
             return;
         }
         var chosen = new java.util.ArrayList<String>();
@@ -3663,7 +3670,7 @@ public class InitCommand extends BaseCommand {
                 var note = templateBuilt(name) ? "" : " (not built yet: isx build " + name + ")";
                 // The note goes before a question it would carry past the frame, with its indent and answers (#2542)
                 if (!note.isEmpty() && (name + note + "? (y/N): ").length() > BOX_WIDTH - 6) {
-                    // The command keeps a line of its own, a step note, so a long name cannot carry it past the frame
+                    // The command keeps a line of its own, so a long name cannot carry it past the frame
                     Lines.wrap(name + " is not built yet. To build it, run:", Lines.WIDTH - 2).forEach(prompts::say);
                     BuildOutput.stepNote("isx build " + name);
                     note = "";
@@ -3689,8 +3696,13 @@ public class InitCommand extends BaseCommand {
         } else {
             mcp.setTemplates(updated);
             mcp.save();
-            BuildOutput.ok(updated.isEmpty() ? "Saved: you have not approved a template"
-                    : "Approved templates saved: " + String.join(", ", updated));
+            if (updated.isEmpty()) {
+                BuildOutput.ok("Saved: you have not approved a template");
+            } else {
+                // The list wrapped under its line, since template names can be long (#2772)
+                BuildOutput.ok("Approved templates saved");
+                Lines.wrap(String.join(", ", updated) + ".", Lines.WIDTH - 2).forEach(BuildOutput::stepNote);
+            }
         }
         if (claude) Lines.wrap("Claude Code's permissions can keep an agent to the tools of isx mcp: https://isx.run/docs/mcp",
                 Lines.WIDTH - 2).forEach(BuildOutput::stepNote);
@@ -3998,7 +4010,7 @@ public class InitCommand extends BaseCommand {
         var result = runHostCapturingExit("gh", "repo", "clone", nwo, target.toString());
         if (result != 0) {
             BuildOutput.stepBreak();
-            BuildOutput.warn("isx could not clone " + nwo + ".", "Clone it yourself, and type its path below.");
+            BuildOutput.warn("isx could not clone your templates.", "Clone " + nwo + " yourself, and type its path below.");
             return;
         }
         BuildOutput.stepDone(target.toString());
@@ -4254,7 +4266,7 @@ public class InitCommand extends BaseCommand {
      */
     CommandResult printPlan(OutputFormat outputFormat) {
         if (!Platform.isLinux() && !Platform.isMacOS()) {
-            BuildOutput.error("isx runs on Linux and macOS, and this is " + System.getProperty("os.name") + ".");
+            BuildOutput.error("isx runs only on Linux and macOS.", "This is " + System.getProperty("os.name") + ".");
             return CommandResult.valueOf(1);
         }
         if (incus == null && (Platform.isLinux() || VmManager.isRunning() && IncusClient.isReachable())) {

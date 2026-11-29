@@ -97,7 +97,24 @@ class InitAgainTranscriptsTest {
                     Files.writeString(images.resolve("tpl-gemini.yaml"), "name: tpl-gemini\nparent: tpl-minimal\ntools: [gemini-cli]\n");
                     init.runOne("mcp");
                 }));
+        // The same loop answered yes, which reaches the list of what was saved
+        f.add(new Flow("14-alone-mcp-approve-all", "isx init mcp at a terminal; yes to MCP and to every template",
+                false, true, new ScriptedPrompts().line("y", "y", "y", "y", "y", "y"), init -> {
+                    seedTemplates("name: " + LONG_NAME + "\nparent: tpl-minimal\ntools: [claude]\n",
+                            "name: tpl-bob\nparent: tpl-minimal\ntools: [bob]\n");
+                    init.runOne("mcp");
+                }));
         return f;
+    }
+
+    /** Templates of the person's own, in the directory isx reads them from. */
+    static void seedTemplates(String... yamls) throws Exception {
+        var dir = dev.incusspawn.config.ImageDef.userImagesDir();
+        Files.createDirectories(dir);
+        for (var yaml : yamls) {
+            var name = yaml.substring("name: ".length(), yaml.indexOf('\n'));
+            Files.writeString(dir.resolve(name + ".yaml"), yaml);
+        }
     }
 
     @Test

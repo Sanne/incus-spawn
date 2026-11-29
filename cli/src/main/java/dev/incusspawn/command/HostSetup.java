@@ -300,7 +300,7 @@ class HostSetup {
                 // The link first, so it does not read as the first command to run
                 BuildOutput.step("Install it as this guide says:");
                 BuildOutput.step(TerminalLink.link("https://linuxcontainers.org/incus/docs/main/installing/"));
-                BuildOutput.step("Then run:");
+                BuildOutput.step("Once it is installed, run:");
             }
             if (!(installCmd != null && init.firstRun)) {
                 BuildOutput.stepNote("sudo systemctl enable --now incus");
@@ -365,7 +365,7 @@ class HostSetup {
         }
     }
 
-    private static final String NOT_IN_GROUP_CHECKED = "isx could not check your incus-admin group.";
+    private static final String NOT_IN_GROUP_CHECKED = "isx could not check your incus-admin membership.";
 
     static final String[] FIREWALL_HINT = {
             "Instances reach the internet through this computer. This",
@@ -769,7 +769,7 @@ class HostSetup {
             java.nio.file.Files.deleteIfExists(tempFile);
             return copied;
         } catch (java.io.IOException e) {
-            BuildOutput.warn("isx could not write /etc/ufw/before.rules: " + BaseCommand.failure(e));
+            BuildOutput.warn("isx could not write /etc/ufw/before.rules.", fit(BaseCommand.failure(e) + "."));
             return false;
         }
     }
@@ -822,7 +822,7 @@ class HostSetup {
                 BuildOutput.step("NetworkManager leaves " + init.machines() + "' network devices alone.");
             }
         } catch (IOException e) {
-            BuildOutput.warn("NetworkManager may take over " + init.machines() + "' networks.",
+            BuildOutput.warn("NetworkManager may take over " + init.machines() + "' devices.",
                     fit("isx could not write the settings that keep it off them: " + BaseCommand.failure(e) + "."));
         } finally {
             if (tempFile != null) {
@@ -1413,10 +1413,9 @@ class HostSetup {
         return content.replaceAll("(?m)^" + Pattern.quote(oldLine) + "$", Matcher.quoteReplacement(newLine)); // regex at run time: the line to replace
     }
 
-    /** What a user-ID file left as it is costs, said under a title that names the file and fits the frame. */
-    private String mayNotStart() {
-        var machines = init.machines();
-        return Character.toUpperCase(machines.charAt(0)) + machines.substring(1) + " may not start correctly.";
+    /** What user IDs left unset mean for the person, as a warning's title that fits the frame. */
+    private String subidsLeft() {
+        return InitCommand.capitalized(init.machines()) + " may not start correctly.";
     }
 
     private boolean ensureSubidEntry(String path, String entry, String oldEntry) {
@@ -1424,8 +1423,7 @@ class HostSetup {
         try {
             content = Files.readString(init.hostFile(path));
         } catch (IOException e) {
-            BuildOutput.warn("Left " + path + " as it is.",
-                    fit(mayNotStart() + " isx could not read it: " + BaseCommand.failure(e) + "."));
+            BuildOutput.warn(subidsLeft(), fit("isx left " + path + " as it is, since it could not read it: " + BaseCommand.failure(e) + "."));
             return false;
         }
 
@@ -1445,9 +1443,9 @@ class HostSetup {
                         yield writeSubidFile(path, replaceSubidLine(content, result.conflictingEntry(), entry));
                     }
                     // The entries were just shown with the question
-                    BuildOutput.warn("Left " + path + " as it is.", mayNotStart());
+                    BuildOutput.warn(subidsLeft(), "isx left " + path + " as it is.");
                 } else {
-                    BuildOutput.warn("Left " + path + " as it is.", mayNotStart(),
+                    BuildOutput.warn(subidsLeft(), "isx left " + path + " as it is.",
                             "It holds " + result.conflictingEntry() + "; isx expects: " + entry);
                 }
                 yield false;
@@ -1460,7 +1458,7 @@ class HostSetup {
         // Its sudo runs inside sh, beyond sudo -n's reach, so an expired sudo asks first, with the
         // terminal released (#2528): runHost captures the script's output, and a live step goes on drawing
         if (!init.sudoIsReady()) {
-            BuildOutput.warn("Left " + path + " as it is.", mayNotStart() + " isx could not write it.");
+            BuildOutput.warn(subidsLeft(), "isx could not write " + path + ".");
             return false;
         }
         int exitCode = init.runShown("sh", "-c",
@@ -1468,7 +1466,7 @@ class HostSetup {
                         + " && sudo chmod --reference=" + path + " " + tmpPath
                         + " && sudo mv " + tmpPath + " " + path);
         if (exitCode != 0) {
-            BuildOutput.warn("Left " + path + " as it is.", mayNotStart() + " isx could not write it.");
+            BuildOutput.warn(subidsLeft(), "isx could not write " + path + ".");
             init.runForExit("sudo", "rm", "-f", tmpPath);
             return false;
         }
@@ -1794,7 +1792,7 @@ class HostSetup {
     }
 
     /** What a btrfs rule that is not installed means for the person: sudo -n fails, and the TUI shows exclusive use. */
-    private static final String DISK_USE_PARTIAL = "Disk use leaves out the data templates share.";
+    private static final String DISK_USE_PARTIAL = "isx shows template disk use without shared data.";
 
     /**
      * Install a tightly-scoped NOPASSWD sudoers rule so the (non-root) TUI/build can read btrfs
@@ -1860,7 +1858,7 @@ class HostSetup {
         // the profile worse than an empty one, and "default" is not guaranteed to be present.
         var pool = init.incus.findUsablePool();
         if (pool == null) {
-            BuildOutput.warn("Incus has no storage pool.", "So isx did not check its default profile.");
+            BuildOutput.warn("isx did not check Incus's default profile.", "Incus has no storage pool.");
             return;
         }
         try {
