@@ -198,6 +198,26 @@ class CertificateAuthorityTest {
     }
 
     @Test
+    void aRegeneratedKeyReplacesTheOldFileWholeAndOwnerOnly() throws Exception {
+        CertificateAuthority.loadOrCreate();
+        var dir = SpawnConfig.configDir();
+        var key = dir.resolve("ca.key");
+        Files.setPosixFilePermissions(key, java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--"));
+        var before = Files.readAttributes(key, java.nio.file.attribute.BasicFileAttributes.class).fileKey();
+        // The cert gone, the key is made again over the existing one.
+        Files.delete(dir.resolve("ca.crt"));
+        CertificateAuthority.loadOrCreate();
+
+        var after = Files.readAttributes(key, java.nio.file.attribute.BasicFileAttributes.class).fileKey();
+        assertNotEquals(before, after, "a new key file is renamed over the old one, never written in place");
+        assertEquals("rw-------", java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(key)));
+        try (var left = Files.list(dir)) {
+            assertEquals(List.of(), left.filter(p -> p.getFileName().toString().startsWith(".isx-ca-")).toList(),
+                    "no temporary file is left behind");
+        }
+    }
+
+    @Test
     void corruptCaCertSurfacesAsAnError() throws Exception {
         writeLegacyCa();
         var certFile = SpawnConfig.configDir().resolve("ca.crt");

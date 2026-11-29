@@ -1,7 +1,7 @@
 package dev.incusspawn.config;
 
 import dev.incusspawn.Environment;
-import dev.incusspawn.OwnDirectory;
+import dev.incusspawn.OwnerOnlyFile;
 import io.hyperfoil.tools.jjq.mapper.JqAnySetter;
 import io.hyperfoil.tools.jjq.mapper.JqConverter;
 import io.hyperfoil.tools.jjq.mapper.JqInclude;
@@ -12,8 +12,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -383,21 +381,9 @@ public class McpConfig extends McpUndeclaredKeys {
     public void save() {
         var file = file();
         try {
-            // Through a symlink, as a dotfiles setup has it: the rename replaces the target.
-            var target = file;
-            // readSymbolicLink, not toRealPath: a dangling link (dotfiles not checked out yet) stays one.
-            while (Files.isSymbolicLink(target)) target = target.resolveSibling(Files.readSymbolicLink(target));
-            OwnDirectory.create(target.getParent());
             // Owner-only from the first byte, and swapped in whole: a session reading it meanwhile
             // sees the old policy or the new one, never an empty or half-written file.
-            var temp = Files.createTempFile(target.getParent(), ".mcp-", ".yaml",
-                    PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
-            try {
-                Jjq.writeYaml(temp, this, SchemaModeline.MCP);
-                Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            } finally {
-                Files.deleteIfExists(temp);
-            }
+            OwnerOnlyFile.replace(file, ".mcp-", temp -> Jjq.writeYaml(temp, this, SchemaModeline.MCP));
         } catch (IOException e) {
             throw new RuntimeException("Failed to save " + file + ": " + e.getMessage(), e);
         }
