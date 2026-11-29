@@ -652,12 +652,18 @@ class ChatGptRouteTest {
         assertEquals(101, upgrade(codexWebSocket()));
         assertEquals(401, backend("POST", "/backend-api/codex/responses", accessPlaceholder(proofs().refresh())).status());
 
+        // A request only its proof could have named is counted when its response has been
+        // written, which can be after the client read the 401
+        var refusedCounted = before.unattributed().total().requests() + 1;
+        Eventually.await("the refused request counted", Duration.ofSeconds(5),
+                () -> activityNow().unattributed().total().requests() >= refusedCounted,
+                () -> activityNow().unattributed().toString());
         var activity = activityNow();
         var worker = activity.instances().get(INSTANCE);
         assertNotNull(worker, activity.toString());
         assertEquals(servedBefore + 2, worker.traffic().total().requests(), "the request and the socket: " + worker);
         assertTrue(worker.identifiedByProof(), worker.toString());
-        assertEquals(before.unattributed().total().requests() + 1, activity.unattributed().total().requests(),
+        assertEquals(refusedCounted, activity.unattributed().total().requests(),
                 "only the refused one: " + activity.unattributed());
     }
 
