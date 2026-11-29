@@ -686,19 +686,27 @@ class IncusApi {
      * which may be a flat binary (e.g. the starship binary) rather than a directory.
      */
     void filePushRecursive(String instanceName, String destPath, Path sourcePath) {
-        try {
-            if (Files.isRegularFile(sourcePath)) {
-                // Single file: place it at destPath/filename, creating the parent dir first.
-                assertFileOp(mkdirInInstance(instanceName, destPath),
-                        "mkdir " + instanceName + ":" + destPath);
-                assertFileOp(filePush(instanceName, destPath + "/" + sourcePath.getFileName(), sourcePath),
-                        "push " + sourcePath + " to " + instanceName + ":" + destPath);
-                return;
-            }
-            // Directory: push as destPath/dirName/... to match 'incus file push -r' behavior.
-            var targetDir = destPath + "/" + sourcePath.getFileName();
+        if (Files.isRegularFile(sourcePath)) {
+            // Single file: place it at destPath/filename, creating the parent dir first.
             assertFileOp(mkdirInInstance(instanceName, destPath),
                     "mkdir " + instanceName + ":" + destPath);
+            assertFileOp(filePush(instanceName, destPath + "/" + sourcePath.getFileName(), sourcePath),
+                    "push " + sourcePath + " to " + instanceName + ":" + destPath);
+            return;
+        }
+        // Directory: push as destPath/dirName/... to match 'incus file push -r' behavior.
+        assertFileOp(mkdirInInstance(instanceName, destPath),
+                "mkdir " + instanceName + ":" + destPath);
+        filePushDirectory(instanceName, destPath + "/" + sourcePath.getFileName(), sourcePath);
+    }
+
+    /**
+     * Push the host directory {@code sourcePath} into an instance as {@code targetDir} itself,
+     * whatever its own name, merging into a directory already there. The parent of
+     * {@code targetDir} must exist.
+     */
+    void filePushDirectory(String instanceName, String targetDir, Path sourcePath) {
+        try {
             assertFileOp(mkdirInInstance(instanceName, targetDir),
                     "mkdir " + instanceName + ":" + targetDir);
             try (var stream = Files.walk(sourcePath)) {
@@ -717,7 +725,7 @@ class IncusApi {
             }
         } catch (IOException e) {
             throw new IncusException(
-                    "Failed to push " + sourcePath + " to " + instanceName + ":" + destPath, e);
+                    "Failed to push " + sourcePath + " to " + instanceName + ":" + targetDir, e);
         }
     }
 

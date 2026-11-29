@@ -2887,6 +2887,11 @@ public class IncusClient {
         http().filePushRecursive(container, destPath, Path.of(sourceDir));
     }
 
+    /** Push a host directory into the container as {@code destPath} itself, whatever its own name. */
+    public void filePushDirectory(String sourceDir, String container, String destPath) {
+        http().filePushDirectory(container, destPath, Path.of(sourceDir));
+    }
+
     public boolean imageAliasExists(String alias) {
         return http().get("/1.0/images/aliases/" + alias).isSuccess();
     }
