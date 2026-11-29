@@ -78,7 +78,9 @@ public class FlockInstanceLockManager implements InstanceLockManager {
     }
 
     private FileChannel getGlobalChannel() throws IOException {
-        if (globalChannel == null) {
+        // An interrupt inside lock() closes the channel (ClosedByInterruptException),
+        // so a closed one is reopened rather than failing every later call.
+        if (globalChannel == null || !globalChannel.isOpen()) {
             Files.createDirectories(lockDir);
             globalChannel = FileChannel.open(
                     lockDir.resolve(".global.lock"),
