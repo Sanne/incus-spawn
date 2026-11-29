@@ -125,6 +125,28 @@ class FlockInstanceLockManagerTest {
                 "Global lock file should persist");
     }
 
+    @Test
+    void releaseStillReleasesLockWhenGlobalLockFails() {
+        var mgr = new FlockInstanceLockManager(lockDir);
+        var lock = mgr.tryAcquire("broken-global", "stopping");
+        assertTrue(lock.isPresent());
+        // An interrupt makes the global FileChannel.lock() throw ClosedByInterruptException,
+        // so withGlobalLock fails before the release action runs.
+        Thread.currentThread().interrupt();
+        try {
+            lock.get().close();
+        } finally {
+            Thread.interrupted();
+        }
+        // In one JVM a lock this process still holds makes tryLock throw
+        // OverlappingFileLockException, so a leaked lock fails this acquire.
+        var other = new FlockInstanceLockManager(lockDir);
+        var reacquired = other.tryAcquire("broken-global", "reacquire");
+        assertTrue(reacquired.isPresent(),
+                "The instance's file lock and channel must be released even when the global lock fails");
+        reacquired.get().close();
+    }
+
     /** Helper main class for cross-process lock testing. */
     public static class LockProbe {
         public static void main(String[] args) {
