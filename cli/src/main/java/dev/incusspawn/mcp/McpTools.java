@@ -408,7 +408,7 @@ final class McpTools {
         }
         sb.append("--- ").append(label);
         if (truncated) {
-            sb.append(" (last ").append(text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length)
+            sb.append(" (last ").append(text.getBytes(StandardCharsets.UTF_8).length)
                     .append(" of ").append(totalBytes).append(" bytes)");
         }
         sb.append(" ---\n").append(text);
@@ -1028,18 +1028,7 @@ final class McpTools {
     }
 
     private static void appendStream(StringBuilder sb, String label, TailBuffer buffer) {
-        if (buffer.total() == 0) {
-            sb.append("--- ").append(label).append(": (empty) ---\n");
-            return;
-        }
-        var text = buffer.text();
-        sb.append("--- ").append(label);
-        if (buffer.truncated()) {
-            sb.append(" (last ").append(text.getBytes(StandardCharsets.UTF_8).length)
-                    .append(" of ").append(buffer.total()).append(" bytes)");
-        }
-        sb.append(" ---\n").append(text);
-        if (!text.endsWith("\n")) sb.append('\n');
+        appendStream(sb, label, buffer.total() == 0 ? "" : buffer.text(), buffer.total(), buffer.truncated());
     }
 
     private ToolResult delegate(McpTool.Args args, ToolContext ctx) {
