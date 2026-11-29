@@ -9,7 +9,6 @@ import java.util.Map;
 import java.util.Set;
 
 import dev.incusspawn.config.AccountOrigin;
-import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.lifecycle.BranchFlow;
 import dev.incusspawn.tool.ClaudeSetup;
 import dev.incusspawn.tool.GhSetup;

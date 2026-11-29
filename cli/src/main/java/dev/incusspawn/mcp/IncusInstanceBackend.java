@@ -1,9 +1,7 @@
 package dev.incusspawn.mcp;
 
-import dev.incusspawn.config.Jjq;
 import io.hyperfoil.tools.jjq.value.JqObject;
 import io.hyperfoil.tools.jjq.value.JqValue;
-import io.hyperfoil.tools.jjq.value.JqValues;
 import dev.incusspawn.BuildInfo;
 import dev.incusspawn.command.InstancePrep;
 import dev.incusspawn.command.InstanceStart;

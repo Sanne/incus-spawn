@@ -1,6 +1,5 @@
 package dev.incusspawn.proxy;
 
-import dev.incusspawn.config.SpawnConfig;
 import org.junit.jupiter.api.Test;
 
 import dev.incusspawn.config.Jjq;

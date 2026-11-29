@@ -1,6 +1,5 @@
 package dev.incusspawn.incus;
 
-import dev.incusspawn.config.Jjq;
 import io.hyperfoil.tools.jjq.value.JqValues;
 import io.hyperfoil.tools.jjq.value.JqValues;
 import org.junit.jupiter.api.Test;

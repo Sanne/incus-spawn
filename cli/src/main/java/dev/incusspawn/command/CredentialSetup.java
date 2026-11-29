@@ -52,7 +52,6 @@ import dev.incusspawn.config.Jjq;
 import io.hyperfoil.tools.jjq.value.JqValue;
 
 import static dev.incusspawn.util.BuildOutput.BOLD;
-import static dev.incusspawn.util.BuildOutput.DIM;
 import static dev.incusspawn.util.BuildOutput.styled;
 import static dev.incusspawn.command.BaseCommand.askYesNo;
 import static dev.incusspawn.command.InitCommand.commandExists;

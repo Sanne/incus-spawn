@@ -17,7 +17,6 @@ import java.util.List;
 
 import static dev.incusspawn.git.GitTestUtils.runGit;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 

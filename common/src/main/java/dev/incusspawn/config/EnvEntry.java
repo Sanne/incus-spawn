@@ -2,11 +2,7 @@ package dev.incusspawn.config;
 
 import io.hyperfoil.tools.jjq.mapper.JqName;
 
-import java.io.IOException;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
-import java.util.regex.Pattern;
 
 /**
  * A declarative environment variable entry. Supports four strategies:

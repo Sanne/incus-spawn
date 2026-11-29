@@ -3,7 +3,6 @@ package dev.incusspawn.proxy;
 import dev.incusspawn.util.Eventually;
 import java.time.Duration;
 import dev.incusspawn.incus.IncusClient;
-import io.vertx.core.Future;
 import io.vertx.core.Vertx;
 import io.vertx.core.VertxOptions;
 import io.vertx.core.buffer.Buffer;

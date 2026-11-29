@@ -1,6 +1,5 @@
 package dev.incusspawn.tool;
 
-import dev.incusspawn.config.EnvEntry;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;

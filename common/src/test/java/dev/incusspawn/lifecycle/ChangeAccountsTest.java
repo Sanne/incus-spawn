@@ -3,7 +3,6 @@ package dev.incusspawn.lifecycle;
 import dev.incusspawn.util.RecordingOutput;
 import dev.incusspawn.config.AccountResolver;
 import dev.incusspawn.config.AccountSelection;
-import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.Metadata;
 import org.junit.jupiter.api.Test;

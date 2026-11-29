@@ -304,11 +304,6 @@ public final class AccountResolver {
     }
 
     /**
-     * Every account under a namespace, in file order: its {@code accounts:} block, or the
-     * account {@code default} when the namespace holds a flat credential instead. That account
-     * has no fields of its own -- {@link #value} reads them from the flat level.
-     */
-    /**
      * An account, and whether it is the marker for a flat credential rather than a
      * configured one. The marker must be explicit: empty {@link JqObject}s are
      * canonicalized to one instance, so identity cannot tell a genuinely empty
@@ -316,6 +311,11 @@ public final class AccountResolver {
      */
     private record Account(JqValue node, boolean flat) {}
 
+    /**
+     * Every account under a namespace, in file order: its {@code accounts:} block, or the
+     * account {@code default} when the namespace holds a flat credential instead. That account
+     * has no fields of its own -- {@link #value} reads them from the flat level.
+     */
     private static Map<String, Account> accounts(JqValue namespace, AccountShape shape) {
         var result = new LinkedHashMap<String, Account>();
         var block = accountsNode(namespace);

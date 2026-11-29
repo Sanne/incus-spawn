@@ -124,11 +124,6 @@ final class DiskUsageModel {
     }
 
     /**
-     * Compact per-row disk cell, e.g. "~3.1G", or "-" when usage is unknown
-     * (dir pools / stopped instances report nothing). The leading "~" flags that
-     * the figure is approximate and excludes CoW-shared blocks.
-     */
-    /**
      * Bytes that live in the pool but in no single row: the imported base image plus every
      * CoW-shared block. btrfs reports per-row usage as <em>exclusive</em>, so shared blocks are
      * counted in the pool total yet belong to no row. Clamped at 0 (rounding / metadata slack can

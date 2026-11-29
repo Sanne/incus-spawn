@@ -1,7 +1,6 @@
 package dev.incusspawn.proxy;
 
 import dev.incusspawn.config.Jjq;
-import io.hyperfoil.tools.jjq.value.JqObject;
 import io.hyperfoil.tools.jjq.value.JqValue;
 import io.vertx.core.buffer.Buffer;
 

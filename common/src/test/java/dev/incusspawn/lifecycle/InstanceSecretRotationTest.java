@@ -1,7 +1,6 @@
 package dev.incusspawn.lifecycle;
 
 import dev.incusspawn.util.RecordingOutput;
-import dev.incusspawn.config.Jjq;
 import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.IncusException;

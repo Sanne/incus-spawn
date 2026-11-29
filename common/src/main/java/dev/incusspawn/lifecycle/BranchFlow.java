@@ -342,8 +342,7 @@ public final class BranchFlow {
                             JqValue sourceInstance, String template, Defaults defaults,
                             IncusClient.NicDevice proxyOnlyNic, IncusClient.PoolUsage poolUsage) {}
 
-    /** An account selection and who chose each pin in it. */
-    /** @param template the leaf template the source was built from ({@link Inherited#template}) */
+    /** An account selection, its inherited source template/accounts, and who chose each pin in it. */
     private record ResolvedAccounts(Inherited inherited, Map<String, String> accounts,
                                     Map<String, AccountOrigin> origins) {}
 

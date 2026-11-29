@@ -1,6 +1,5 @@
 package dev.incusspawn.tui;
 
-import dev.incusspawn.command.AgentSessions;
 import dev.incusspawn.command.InstanceListing.InstanceInfo;
 import dev.incusspawn.command.OverviewCommand;
 import dev.incusspawn.command.PullRequestStates;
