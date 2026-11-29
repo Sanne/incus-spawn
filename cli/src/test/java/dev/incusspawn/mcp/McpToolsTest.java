@@ -791,4 +791,21 @@ class McpToolsTest {
         assertTrue(r.path("structuredContent").path("replayed").asBoolean(false), text(r));
         assertEquals("4242-1", backend.instances.get("mcp-java-released").get(Metadata.MCP_SESSION));
     }
+
+    @Test
+    void execBackgroundRejectsForegroundOnlyOptions() throws Exception {
+        var name = createJava();
+        for (var extra : List.of(
+                "\"stdin\":\"hi\"",
+                "\"timeout_seconds\":10",
+                "\"max_output_bytes\":1024",
+                "\"stdin\":\"" + "x".repeat(McpTools.MAX_STDIN_BYTES + 1) + "\"")) {
+            int execs = backend.scripts.size();
+            var r = call("exec", "{\"instance\":\"" + name + "\",\"command\":\"true\",\"background\":true," + extra + "}");
+            assertTrue(r.path("isError").asBoolean(false), extra + ": " + text(r));
+            assertEquals("invalid_argument", code(r), extra + ": " + text(r));
+            assertTrue(text(r).contains("background"), extra + ": " + text(r));
+            assertEquals(execs, backend.scripts.size(), extra + ": a refused call started no task");
+        }
+    }
 }
