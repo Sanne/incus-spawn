@@ -155,6 +155,26 @@ class InteractiveShellSessionTest {
         assertEquals("plain --rcfile /dev/fd/3 -i", run(prep.withSession(ShellSession.NONE), false, true, false));
     }
 
+    /** An action's command replaces the shell command and keeps the session asked for. */
+    @Test
+    void anActionCommandRunsInTheSessionAskedFor() throws Exception {
+        var job = "bash -c ISX_ACTION='claude' exec bash --rcfile /dev/fd/3 -i";
+        var named = prep(false, true, ShellSession.named("work")).withActionCommand("claude");
+        assertTrue(run(named, false, true, false, "isx").startsWith("zmx attach work " + job));
+        var fresh = prep(false, true, ShellSession.NEW).withActionCommand("claude");
+        assertTrue(run(fresh, false, true, false, "isx").startsWith("zmx attach 2 " + job));
+    }
+
+    /** Joining a task runs its command outside every session, even one asked for by name (#1509). */
+    @Test
+    void aCommandOnlyShellEntersNoSession() throws Exception {
+        for (var session : new ShellSession[] {ShellSession.DEFAULT, ShellSession.named("work"), ShellSession.NEW}) {
+            var join = prep(true, true, session).withCommandOnly("claude --resume id");
+            assertEquals(ShellSession.NONE, join.session());
+            assertEquals("plain --rcfile /dev/fd/3 -i", run(join, false, true, true, "isx", "work"), session.toString());
+        }
+    }
+
     @Test
     void aSessionNameNeedsNoQuotingAndHasNoDot() {
         assertTrue(ShellSession.isValidName("work_2-a"));
