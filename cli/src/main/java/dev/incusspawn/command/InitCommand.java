@@ -3416,6 +3416,17 @@ public class InitCommand extends BaseCommand {
         }
     }
 
+    /** {@code label}, then {@code names} wrapped under it, since template names can be long (#2772). */
+    private static void sayTemplates(String label, List<String> names) {
+        BuildOutput.step(label);
+        templateNotes(names);
+    }
+
+    /** {@code names} as notes wrapped to the step width, a list that ends with a full stop. */
+    private static void templateNotes(List<String> names) {
+        Lines.wrap(String.join(", ", names) + ".", Lines.WIDTH - 2).forEach(BuildOutput::stepNote);
+    }
+
     /**
      * Credential Setup's list, then a step for each credential chosen, both from one read of
      * {@code config.yaml}, so the list and the steps' hints apply the same feature gates.
@@ -3607,15 +3618,15 @@ public class InitCommand extends BaseCommand {
         if (enabled) {
             if (claude) BuildOutput.step(registered ? "isx mcp is registered with Claude Code."
                     : "isx mcp is not registered with Claude Code.");
-            BuildOutput.step(approved.isEmpty() ? "You have not approved a template."
-                    : "Approved templates: " + String.join(", ", approved) + ".");
+            if (approved.isEmpty()) BuildOutput.step("You have not approved a template.");
+            else sayTemplates("Approved templates:", approved);
         }
         // Fully set up: a re-run of init for something else costs one Enter, as credentials do (#1292).
         boolean proceed;
         if ((registered || !claude) && !approved.isEmpty()) {
             var unasked = candidates.stream().filter(n -> !approved.contains(n)).toList();
             if (!unasked.isEmpty()) {
-                BuildOutput.step("Not approved: " + String.join(", ", unasked) + ".");
+                sayTemplates("Not approved:", unasked);
             }
             var choice = mcpSetupChoice(prompts);
             if (choice.isEmpty()) {
@@ -3701,7 +3712,7 @@ public class InitCommand extends BaseCommand {
             } else {
                 // The list wrapped under its line, since template names can be long (#2772)
                 BuildOutput.ok("Approved templates saved");
-                Lines.wrap(String.join(", ", updated) + ".", Lines.WIDTH - 2).forEach(BuildOutput::stepNote);
+                templateNotes(updated);
             }
         }
         if (claude) Lines.wrap("Claude Code's permissions can keep an agent to the tools of isx mcp: https://isx.run/docs/mcp",
