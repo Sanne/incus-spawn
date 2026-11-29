@@ -260,7 +260,7 @@ A tool definition is refused the same way with a bare key under `parameters:` or
 
 `site/schema/{template,tool,config,mcp}.json` are JSON Schemas (draft 7, the dialect every YAML language server reads) for the YAML files people edit.
 `site/build.sh` publishes them at `https://isx.run/schema/`, with `application/schema+json` set in `site/_headers`.
-The skeletons that `isx templates new` writes start with the modeline `# yaml-language-server: $schema=...`, so the editor finds the template schema with no setup.
+The skeletons that `isx templates new` and `isx tools new` write start with the modeline `# yaml-language-server: $schema=...`, so the editor finds the template or tool schema with no setup.
 `docs/CONFIGURATION.md` "Editor completion" gives the modeline of each file.
 
 The schemas are written by hand and held true by `EditorSchemasTest` (`cli`, tagged `docs`), because the loaders' keys, defaults and converters are Java and a generator would have to model each converter anyway.
@@ -281,8 +281,7 @@ What a schema cannot say stays in the validators: that a parent exists, a projec
 
 Every writer of these files goes through `SchemaModeline`, so the line is there whichever command made the file.
 `SpawnConfig.save` and `McpConfig.save` write the whole file from the model each time, so their line is part of what they write and is never lost.
-`TemplatesCommand.store`, which `isx templates new` (skeleton or `--from`) and the TUI use, and the copy of a built-in template for `isx templates edit` apply it to the text, unless the file already opens with a `yaml-language-server` line, which is the person's choice.
-isx creates no tool file, so a tool takes the line by hand.
+`TemplatesCommand.store`, which `isx templates new` and `isx tools new` (skeleton or `--from`) and the TUI use, and the copy of a built-in template for `isx templates edit` apply it to the text, unless the file already opens with a `yaml-language-server` line, which is the person's choice.
 `BaseImagePin` files are isx's own bookkeeping, with no schema, and carry none.
 
 The schemas are a public contract, since files in the wild name their address: a key is added, never renamed or removed.
@@ -372,6 +371,14 @@ Dependencies are installed before the tools that require them.
   The `npm update -g` of `NpmUpdate` retries the same way, from a budget of its own.
   Any other npm failure fails at once, and nothing pins an older version: the build still verifies the latest release, only later.
   The check deliberately does not run the CLI: `copilot --version` unpacks ~165 MB into agentuser's cache and `codex --version` leaves lock files, all of which would be baked into the template.
+
+**A tool is made the way a template is** (#2764).
+`isx tools new` writes a skeleton or takes `--from`, as `isx templates new` does (#2076), and checks it as `isx tools validate` does.
+So a guide gives a reader a command, not a directory and a file name to get right, and the file is checked before a build reads it.
+It never shadows a tool defined elsewhere, a built-in or another layer's, since a new name that does is almost always a mistake; overriding one stays a file written by hand.
+It also refuses a name that a tool file elsewhere gives but which did not load, since that file would shadow the new one once fixed.
+An edit left invalid is moved aside to a name the loader does not read.
+Left in place, a file that does not load makes `isx build` refuse every build, and one renamed in the editor would load and shadow the tool it now names; moving it keeps what the person typed.
 
 `GeminiSetup` installs `@google/gemini-cli` through `NpmGlobalInstall` and configures user settings in `~/.gemini/settings.json`.
 It disables telemetry, usage statistics, automatic updates and notifications, startup tips, the banner and home-directory warnings, folder trust prompts, and inner sandboxing.
