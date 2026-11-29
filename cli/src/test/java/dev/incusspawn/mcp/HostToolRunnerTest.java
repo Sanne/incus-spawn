@@ -32,7 +32,7 @@ class HostToolRunnerTest {
 
     @Test
     void exitZeroWithStdout() {
-        var result = runner.run(tool("echo hello"));
+        var result = runner.run(tool("echo hello"), new ToolContext(null));
         assertEquals(0, result.exitCode());
         assertEquals("hello\n", result.stdout());
         assertEquals("", result.stderr());
@@ -43,20 +43,20 @@ class HostToolRunnerTest {
 
     @Test
     void exitNonZero() {
-        var result = runner.run(tool("exit 42"));
+        var result = runner.run(tool("exit 42"), new ToolContext(null));
         assertEquals(42, result.exitCode());
     }
 
     @Test
     void stderrIsCaptured() {
-        var result = runner.run(tool("echo err >&2"));
+        var result = runner.run(tool("echo err >&2"), new ToolContext(null));
         assertEquals("err\n", result.stderr());
         assertEquals("", result.stdout());
     }
 
     @Test
     void timeout() {
-        var result = runner.run(tool("sleep 60", 1));
+        var result = runner.run(tool("sleep 60", 1), new ToolContext(null));
         assertTrue(result.timedOut());
     }
 
@@ -67,11 +67,15 @@ class HostToolRunnerTest {
         var started = new java.util.concurrent.CountDownLatch(1);
         var thread = Thread.startVirtualThread(() -> {
             started.countDown();
-            runner.run(slow);
+            try {
+                runner.run(slow, new ToolContext(null));
+            } catch (ToolError expected) {
+                // the interrupt below ends it
+            }
         });
         started.await();
         Thread.sleep(200);
-        var error = assertThrows(ToolError.class, () -> runner.run(slow));
+        var error = assertThrows(ToolError.class, () -> runner.run(slow, new ToolContext(null)));
         assertTrue(error.getMessage().contains("already running"), error.getMessage());
         thread.interrupt();
     }
@@ -84,13 +88,13 @@ class HostToolRunnerTest {
         var done = new java.util.concurrent.atomic.AtomicBoolean(false);
         Thread.startVirtualThread(() -> {
             started.countDown();
-            runner.run(fast);
+            runner.run(fast, new ToolContext(null));
             done.set(true);
         });
         started.await();
         Thread.sleep(100);
         assertFalse(done.get(), "first call should still be running");
-        var result = runner.run(fast);
+        var result = runner.run(fast, new ToolContext(null));
         assertEquals(0, result.exitCode(), "second call should succeed after first finishes");
     }
 
@@ -98,20 +102,20 @@ class HostToolRunnerTest {
     void minIntervalRefusesTooSoon() {
         var limited = new McpConfig.HostTool("limited", "echo ok", "Limited",
                 60, 10);
-        runner.run(limited);
-        var error = assertThrows(ToolError.class, () -> runner.run(limited));
+        runner.run(limited, new ToolContext(null));
+        var error = assertThrows(ToolError.class, () -> runner.run(limited, new ToolContext(null)));
         assertTrue(error.getMessage().contains("wait"), error.getMessage());
     }
 
     @Test
     void tildeExpansionWorksThroughBash() {
-        var result = runner.run(tool("echo ~"));
+        var result = runner.run(tool("echo ~"), new ToolContext(null));
         assertFalse(result.stdout().strip().equals("~"), "bash should expand ~");
     }
 
     @Test
     void isxHostToolEnvIsSet() {
-        var result = runner.run(tool("echo $ISX_HOST_TOOL"));
+        var result = runner.run(tool("echo $ISX_HOST_TOOL"), new ToolContext(null));
         assertEquals("test-tool\n", result.stdout());
     }
 
@@ -122,7 +126,7 @@ class HostToolRunnerTest {
         var flagSet = new AtomicBoolean();
         var thread = Thread.startVirtualThread(() -> {
             try {
-                runner.run(tool("echo $$ > " + pidFile + "; exec sleep 60"));
+                runner.run(tool("echo $$ > " + pidFile + "; exec sleep 60"), new ToolContext(null));
             } catch (Throwable e) {
                 error.set(e);
             }
@@ -145,10 +149,39 @@ class HostToolRunnerTest {
     @Test
     void timeoutKillsTheToolsChildrenToo(@TempDir Path dir) throws Exception {
         var pidFile = dir.resolve("pid");
-        var result = runner.run(tool("sleep 60 & echo $! > " + pidFile + "; wait", 1));
+        var result = runner.run(tool("sleep 60 & echo $! > " + pidFile + "; wait", 1), new ToolContext(null));
         assertTrue(result.timedOut());
         var pid = Long.parseLong(Files.readString(pidFile).strip());
         Eventually.await("the tool's child exits",
                 () -> ProcessHandle.of(pid).map(h -> !h.isAlive()).orElse(true));
+    }
+
+    @Test
+    void cancelKillsTheToolsProcessTree(@TempDir Path dir) throws Exception {
+        var pidFile = dir.resolve("pid");
+        var ctx = new ToolContext(null);
+        var result = new AtomicReference<HostToolRunner.Result>();
+        var thread = Thread.startVirtualThread(() -> result.set(
+                runner.run(tool("sleep 60 & echo $! > " + pidFile + "; wait"), ctx)));
+        var pid = Eventually.poll("the tool writes its child's pid", () -> {
+            if (!Files.exists(pidFile)) return null;
+            var text = Files.readString(pidFile).strip();
+            return text.isEmpty() ? null : Long.parseLong(text);
+        });
+        ctx.cancel();
+        thread.join(Duration.ofSeconds(10));
+        assertFalse(thread.isAlive(), "run() should return once the call is cancelled");
+        assertTrue(result.get() != null && result.get().exitCode() != 0, "the killed tool did not exit 0");
+        Eventually.await("the tool's child exits",
+                () -> ProcessHandle.of(pid).map(h -> !h.isAlive()).orElse(true));
+    }
+
+    @Test
+    void aCallCancelledBeforeItStartsDoesNotRunTheTool(@TempDir Path dir) {
+        var marker = dir.resolve("ran");
+        var ctx = new ToolContext(null);
+        ctx.cancel();
+        assertThrows(ToolError.class, () -> runner.run(tool("touch " + marker), ctx));
+        assertFalse(Files.exists(marker), "a cancelled call must not start the tool");
     }
 }

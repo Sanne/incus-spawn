@@ -89,7 +89,7 @@ host-tools:
 | `dormant-after-hours` | 24 | After `orphan-grace-hours`, an instance may remain only because its delegated agent has not finished. When that agent has shown no activity for this long, `isx mcp` stops the instance. |
 | `dormant-grace-hours` | 168 | How long after that stop the instance is destroyed. |
 | `summary-model` | `haiku` | The model that answers the tools' `ask` inside the instance. |
-| `host-tools` | none | User-defined MCP tools that run a command on the host. Each key is a tool name with `command:`, `description:`, optional `timeout:` (default 60, max 600, 0 = no limit) and `min-interval:` (default 10, 0 = block instead of refuse). |
+| `host-tools` | none | User-defined MCP tools that run a command on the host. Each key is a tool name with `command:`, `description:`, optional `timeout:` (default 60, max 600, 0 = no limit) and `min-interval:` (default 10, 0 = block instead of refuse). A call that times out or is cancelled stops the command and the processes running under it. |
 
 The first line `# yaml-language-server: $schema=https://isx.run/schema/mcp.json` gives an editor completion and underlines a key `isx mcp` would refuse (see [Editor completion](CONFIGURATION.md#editor-completion)).
 

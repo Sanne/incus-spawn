@@ -376,14 +376,14 @@ final class McpTools {
                     Schema.object().build(),
                     OutputSchemas.hostTool(),
                     McpTool.annotations(false, false, true),
-                    (args, ctx) -> runHostTool(tool)));
+                    (args, ctx) -> runHostTool(tool, ctx)));
         }
     }
 
-    private ToolResult runHostTool(dev.incusspawn.config.McpConfig.HostTool tool) {
-        var result = hostToolRunner.run(tool);
+    private ToolResult runHostTool(dev.incusspawn.config.McpConfig.HostTool tool, ToolContext ctx) {
+        var result = hostToolRunner.run(tool, ctx);
         McpAuditLog.record(session.id, "host_tool:" + tool.toolName(), null, tool.command(), result.durationMs(),
-                "exit=" + result.exitCode());
+                "exit=" + result.exitCode() + (ctx.cancelled() ? " cancelled" : ""));
         var node = io.hyperfoil.tools.jjq.value.JqObject.builder()
                 .put("exit_code", result.exitCode())
                 .put("stdout", result.stdout())

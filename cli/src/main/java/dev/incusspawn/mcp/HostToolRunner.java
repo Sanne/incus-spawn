@@ -29,13 +29,18 @@ final class HostToolRunner {
     /**
      * Run a host tool. When {@code min-interval > 0}, concurrent invocations and calls that come
      * too soon are refused. When {@code min-interval == 0}, a concurrent call blocks until the
-     * running one finishes.
+     * running one finishes. When the client cancels the call, the tool's process tree is killed.
      */
-    Result run(McpConfig.HostTool tool) {
+    Result run(McpConfig.HostTool tool, ToolContext ctx) {
         checkInterval(tool);
         acquireSlot(tool);
         try {
-            return execute(tool);
+            // A call cancelled while it waited for the slot must not start the tool at all.
+            if (ctx.cancelled()) {
+                throw new ToolError(ToolError.Code.UNAVAILABLE,
+                        "host tool '" + tool.toolName() + "' was cancelled before it started");
+            }
+            return execute(tool, ctx);
         } finally {
             slotFor(tool.name()).release();
             lastFinished.put(tool.name(), System.currentTimeMillis());
@@ -72,7 +77,7 @@ final class HostToolRunner {
         return slots.computeIfAbsent(name, k -> new Semaphore(1));
     }
 
-    private static Result execute(McpConfig.HostTool tool) {
+    private static Result execute(McpConfig.HostTool tool, ToolContext ctx) {
         var out = new TailBuffer(DEFAULT_MAX_OUTPUT);
         var err = new TailBuffer(DEFAULT_MAX_OUTPUT);
         var start = System.nanoTime();
@@ -85,6 +90,8 @@ final class HostToolRunner {
             pb.redirectErrorStream(false);
             process = pb.start();
             var started = process;
+            // From a virtual thread, as the kill waits and cancellation arrives on the protocol reader.
+            ctx.onCancel(() -> Thread.startVirtualThread(() -> destroyTree(started)));
             started.getOutputStream().close();
             var stdoutReader = Thread.startVirtualThread(() -> {
                 try (var is = started.getInputStream()) {
