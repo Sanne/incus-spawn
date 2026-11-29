@@ -28,7 +28,7 @@ Add it yourself to a file you wrote by hand.
 
 A template you give `isx templates new --from` gets the line unless it opens with a `yaml-language-server` line of its own.
 `isx init` writes it into `config.yaml` and `mcp.yaml`, and rewrites it each time, so it stays.
-Tool files are not created by isx, so a tool you write needs the line by hand.
+A tool file that `isx tools new` creates gets the line, and so does a definition you give `isx tools new --from` unless it opens with a `yaml-language-server` line of its own.
 
 The `config.yaml` schema does not flag a key it does not know, since a tool you install may add a section of its own.
 The other three flag a misspelled key.
