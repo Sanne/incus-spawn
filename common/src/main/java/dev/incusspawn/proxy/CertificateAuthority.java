@@ -5,6 +5,7 @@ import io.hyperfoil.tools.jjq.value.JqValue;
 import dev.incusspawn.ClientLog;
 import dev.incusspawn.Environment;
 import dev.incusspawn.OwnDirectory;
+import dev.incusspawn.OwnerOnlyFile;
 import dev.incusspawn.Platform;
 import dev.incusspawn.Warnings;
 import dev.incusspawn.config.SpawnConfig;
@@ -20,15 +21,12 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.FileVisitOption;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
-import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.security.KeyFactory;
 import java.security.KeyPairGenerator;
 import java.security.MessageDigest;
@@ -788,25 +786,7 @@ public class CertificateAuthority {
 
     /** Write {@code content} to {@code path} via a 0600 temp file, so readers never see a partial file or wider mode. */
     private static void writeAtomically(Path path, String content) throws IOException {
-        Path tmp;
-        try {
-            tmp = Files.createTempFile(path.getParent(), ".isx-ca-", ".tmp",
-                    PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
-        } catch (UnsupportedOperationException e) {
-            tmp = Files.createTempFile(path.getParent(), ".isx-ca-", ".tmp");
-            CertStore.trySetPerms(tmp, "rw-------");
-        }
-        try {
-            Files.writeString(tmp, content);
-            try {
-                Files.move(tmp, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            } catch (AtomicMoveNotSupportedException e) {
-                Files.move(tmp, path, StandardCopyOption.REPLACE_EXISTING);
-            }
-        } catch (Exception e) {
-            Files.deleteIfExists(tmp);
-            throw e;
-        }
+        OwnerOnlyFile.replace(path, ".isx-ca-", tmp -> Files.writeString(tmp, content));
     }
 
     /**

@@ -49,21 +49,25 @@ class SpawnConfigTest {
     }
 
     @Test
-    void saveWritesOwnerOnlyAndFollowsSymlinks(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
-        var realDir = dir.resolve("dotfiles");
-        java.nio.file.Files.createDirectories(realDir);
-        var target = realDir.resolve("config.yaml");
+    void saveSwapsTheLinkedFileWholeAndOwnerOnly(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        var realDir = java.nio.file.Files.createDirectories(dir.resolve("dotfiles"));
+        var target = java.nio.file.Files.writeString(realDir.resolve("config.yaml"), "search-paths: [/old]\n");
         var link = dir.resolve("config.yaml");
         java.nio.file.Files.createSymbolicLink(link, target);
+        var before = java.nio.file.Files.readAttributes(target, java.nio.file.attribute.BasicFileAttributes.class).fileKey();
         SpawnConfig.useBenchFile(link);
         try {
             var config = new SpawnConfig();
             config.setSearchPaths(java.util.List.of("/linked"));
             config.save();
             assertTrue(java.nio.file.Files.isSymbolicLink(link), "save() must preserve dotfiles symlink");
-            assertTrue(java.nio.file.Files.isRegularFile(target));
+            var after = java.nio.file.Files.readAttributes(target, java.nio.file.attribute.BasicFileAttributes.class).fileKey();
+            assertNotEquals(before, after, "a new file is renamed over the old one, never written in place");
             var perms = java.nio.file.Files.getPosixFilePermissions(target);
             assertEquals("rw-------", java.nio.file.attribute.PosixFilePermissions.toString(perms));
+            try (var left = java.nio.file.Files.list(realDir)) {
+                assertEquals(java.util.List.of(target), left.toList(), "no temporary file is left behind");
+            }
             assertEquals(java.util.List.of("/linked"), SpawnConfig.load().getSearchPaths());
         } finally {
             SpawnConfig.useBenchFile(null);
