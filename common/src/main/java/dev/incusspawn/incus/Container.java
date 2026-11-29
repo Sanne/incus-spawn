@@ -288,6 +288,11 @@ public class Container {
         incus.filePushRecursive(sourceDir, name, destPath);
     }
 
+    /** Push a host directory into the container as {@code destPath} itself, whatever its own name. */
+    public void filePushDirectory(String sourceDir, String destPath) {
+        incus.filePushDirectory(sourceDir, name, destPath);
+    }
+
     /** Push a single file into the container at the exact destination path. */
     public void filePush(String sourcePath, String destPath) {
         incus.filePush(sourcePath, name, destPath);

@@ -635,7 +635,7 @@ public final class HostResourceSetup {
             var sourcePath = Path.of(expandedSource);
             container.exec("mkdir", "-p", parentDir);
             if (Files.isDirectory(sourcePath)) {
-                container.filePushRecursive(expandedSource, parentDir);
+                container.filePushDirectory(expandedSource, containerPath);
             } else {
                 container.filePush(expandedSource, containerPath);
             }
