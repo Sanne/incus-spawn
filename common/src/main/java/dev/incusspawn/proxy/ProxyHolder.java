@@ -4,7 +4,6 @@ import dev.incusspawn.util.Output;
 
 import java.util.List;
 import java.util.Optional;
-import java.util.function.LongFunction;
 
 /**
  * The proxy answering on the fixed ports when it is not the service's own (#1570): an orphan of

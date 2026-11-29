@@ -44,6 +44,11 @@ final class UsageFormat {
         return String.format("%.1f GiB", bytes / (1024.0 * 1024 * 1024));
     }
 
+    /**
+     * Compact per-row disk cell, e.g. "~3.1G", or "-" when usage is unknown
+     * (dir pools / stopped instances report nothing). The leading "~" flags that
+     * the figure is approximate and excludes CoW-shared blocks.
+     */
     static String diskCell(long bytes) {
         if (bytes < 0) return "-";
         if (bytes < 1024) return "~" + bytes + "B";

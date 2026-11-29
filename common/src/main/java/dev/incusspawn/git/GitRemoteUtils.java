@@ -171,7 +171,7 @@ public final class GitRemoteUtils {
             if (Files.isDirectory(directChild) && isGitRepo(directChild)
                     && (cloneUrl == null || anyRemoteMatches(directChild, cloneUrl))) return directChild;
             // The scan finds a mismatched direct child too, so a matching nested checkout still wins.
-            var found = findRepoDirsNamed(Path.of(basePath), repoName);
+            var found = walkGitRepos(Path.of(basePath), repoName);
             // Backwards compatibility: return path even if it doesn't exist
             return found.isEmpty() ? directChild : onlyCandidate(repoName, cloneUrl, found);
         } else {
@@ -190,7 +190,7 @@ public final class GitRemoteUtils {
                 matches.clear();
                 for (var hostPath : hostPaths) {
                     var basePath = HostResourceSetup.expandHostTilde(hostPath);
-                    matches.addAll(findRepoDirsNamed(Path.of(basePath), repoName));
+                    matches.addAll(walkGitRepos(Path.of(basePath), repoName));
                 }
             }
             return matches.isEmpty() ? null : onlyCandidate(repoName, cloneUrl, matches);
@@ -314,36 +314,11 @@ public final class GitRemoteUtils {
         return result.success() ? result.output() : null;
     }
 
-    private static List<Path> findRepoDirsNamed(Path basePath, String repoName) {
-        var results = new ArrayList<Path>();
-        if (!Files.isDirectory(basePath)) return results;
-        try {
-            Files.walkFileTree(basePath,
-                    EnumSet.noneOf(FileVisitOption.class),
-                    MAX_SCAN_DEPTH,
-                    new SimpleFileVisitor<>() {
-                        @Override
-                        public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
-                            if (dir.equals(basePath)) return FileVisitResult.CONTINUE;
-                            var dirName = dir.getFileName().toString();
-                            if (SKIP_DIRS.contains(dirName)) return FileVisitResult.SKIP_SUBTREE;
-                            if (dirName.equals(repoName) && isGitRepo(dir)) {
-                                results.add(dir);
-                                return FileVisitResult.SKIP_SUBTREE;
-                            }
-                            return FileVisitResult.CONTINUE;
-                        }
-
-                        @Override
-                        public FileVisitResult visitFileFailed(Path file, IOException exc) {
-                            return FileVisitResult.CONTINUE;
-                        }
-                    });
-        } catch (IOException ignored) {}
-        return results;
+    static List<Path> findAllGitRepos(Path basePath) {
+        return walkGitRepos(basePath, null);
     }
 
-    static List<Path> findAllGitRepos(Path basePath) {
+    private static List<Path> walkGitRepos(Path basePath, String requiredName) {
         var results = new ArrayList<Path>();
         if (!Files.isDirectory(basePath)) return results;
         try {
@@ -356,7 +331,7 @@ public final class GitRemoteUtils {
                             if (dir.equals(basePath)) return FileVisitResult.CONTINUE;
                             var dirName = dir.getFileName().toString();
                             if (SKIP_DIRS.contains(dirName)) return FileVisitResult.SKIP_SUBTREE;
-                            if (isGitRepo(dir)) {
+                            if ((requiredName == null || dirName.equals(requiredName)) && isGitRepo(dir)) {
                                 results.add(dir);
                                 return FileVisitResult.SKIP_SUBTREE;
                             }

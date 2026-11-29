@@ -2,7 +2,6 @@ package dev.incusspawn.config;
 
 import io.hyperfoil.tools.jjq.value.JqArray;
 import io.hyperfoil.tools.jjq.value.JqValues;
-import dev.incusspawn.Environment;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;
 import io.hyperfoil.tools.jjq.value.JqValue;

@@ -3,7 +3,6 @@ package dev.incusspawn.lifecycle;
 import dev.incusspawn.util.RecordingOutput;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.config.NetworkMode;
-import dev.incusspawn.config.Jjq;
 import io.hyperfoil.tools.jjq.value.JqObject;
 import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.IncusClient;

@@ -2,7 +2,6 @@ package dev.incusspawn.tui;
 
 import dev.incusspawn.command.InstanceListing;
 import dev.incusspawn.command.TemplateDetails;
-import dev.incusspawn.command.BuildCommand;
 import dev.incusspawn.command.TemplateChanges;
 import dev.incusspawn.config.BuildSource;
 import dev.incusspawn.config.EnvEntry;

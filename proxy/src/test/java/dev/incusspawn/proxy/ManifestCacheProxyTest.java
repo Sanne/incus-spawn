@@ -1,7 +1,6 @@
 package dev.incusspawn.proxy;
 
 import java.time.Duration;
-import dev.incusspawn.Environment;
 import dev.incusspawn.config.SpawnConfig;
 
 import io.vertx.core.Vertx;

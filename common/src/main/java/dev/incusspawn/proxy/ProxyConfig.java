@@ -12,7 +12,6 @@ import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.incus.UfwCheck;
 
-import java.io.IOException;
 import java.nio.file.Files;
 import java.util.HashSet;
 import java.util.List;

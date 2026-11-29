@@ -1,6 +1,5 @@
 package dev.incusspawn.incus;
 
-import dev.incusspawn.Environment;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.proxy.CertificateAuthority;
 import dev.incusspawn.proxy.MitmProxy;

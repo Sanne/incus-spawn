@@ -1,6 +1,5 @@
 package dev.incusspawn.tui;
 
-import dev.incusspawn.config.Jjq;
 import io.hyperfoil.tools.jjq.value.JqValue;
 import io.hyperfoil.tools.jjq.value.JqValues;
 import dev.incusspawn.incus.IncusEventStream;

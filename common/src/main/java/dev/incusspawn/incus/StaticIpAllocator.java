@@ -1,9 +1,7 @@
 package dev.incusspawn.incus;
 
-import dev.incusspawn.config.Jjq;
 import io.hyperfoil.tools.jjq.value.JqObject;
 import io.hyperfoil.tools.jjq.value.JqValue;
-import io.hyperfoil.tools.jjq.value.JqValues;
 import dev.incusspawn.Environment;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Output;

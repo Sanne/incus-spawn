@@ -1,6 +1,5 @@
 package dev.incusspawn.incus;
 
-import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.HostPath;
 
 import java.io.IOException;
@@ -8,8 +7,6 @@ import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.regex.Pattern;
 
 public final class UfwCheck {

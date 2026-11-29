@@ -6,7 +6,6 @@ import io.hyperfoil.tools.jjq.value.JqValues;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicInteger;

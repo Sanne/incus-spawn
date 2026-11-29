@@ -209,8 +209,9 @@ public class AccountCommand extends BaseCommand {
         return !name.isEmpty() && name.chars().noneMatch(Character::isISOControl);
     }
 
-    /** One configured account, as {@code isx account list} shows it. */
     /**
+     * One configured account, as {@code isx account list} shows it.
+     *
      * @param following for the default account, the instances that follow the default -- the
      *                  ones a change of default would move; otherwise empty
      */

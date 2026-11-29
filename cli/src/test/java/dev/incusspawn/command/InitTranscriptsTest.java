@@ -1,6 +1,5 @@
 package dev.incusspawn.command;
 
-import dev.incusspawn.config.CredentialCheck;
 import dev.incusspawn.config.GitIdentity;
 import dev.incusspawn.tool.ToolSetup;
 import dev.incusspawn.util.BuildOutput;
