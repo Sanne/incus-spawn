@@ -199,18 +199,25 @@ public class FlockInstanceLockManager implements InstanceLockManager {
             if (held != null) {
                 try {
                     withGlobalLock(() -> {
-                        try {
-                            held.lock.release();
-                        } catch (IOException ignored) {}
-                        try {
-                            held.channel.close();
-                        } catch (IOException ignored) {}
+                        releaseHeld(held);
                         Files.deleteIfExists(lockDir.resolve(instanceName + ".lock"));
                         return null;
                     });
-                } catch (IOException ignored) {}
+                } catch (IOException ignored) {
+                } finally {
+                    releaseHeld(held);
+                }
             }
         }
+    }
+
+    private static void releaseHeld(HeldLock held) {
+        try {
+            if (held.lock.isValid()) held.lock.release();
+        } catch (IOException ignored) {}
+        try {
+            if (held.channel.isOpen()) held.channel.close();
+        } catch (IOException ignored) {}
     }
 
     private class FlockLockHandle implements LockHandle {
