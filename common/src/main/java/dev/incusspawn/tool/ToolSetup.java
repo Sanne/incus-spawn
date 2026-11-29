@@ -511,4 +511,14 @@ public interface ToolSetup {
      * them; a tool whose files never change keeps the default, which does nothing.
      */
     default void refreshInherited(Container container) {}
+
+    /**
+     * {@link #refreshInherited(Container)} against a build that selected particular credential
+     * accounts, as {@link #install(Container, java.util.Map, java.util.Map)} is: a tool that
+     * derives a file from the account derives it from the child's selection. The default
+     * ignores it.
+     */
+    default void refreshInherited(Container container, java.util.Map<String, String> accountSelection) {
+        refreshInherited(container);
+    }
 }

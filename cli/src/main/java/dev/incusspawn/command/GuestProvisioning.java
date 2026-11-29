@@ -301,12 +301,13 @@ public class GuestProvisioning {
     }
 
     /** Refreshes what isx owns of each tool this layer inherits without setting it up again. */
-    static void refreshInheritedTools(Container container, ToolResolution toolResolution) {
+    static void refreshInheritedTools(Container container, ToolResolution toolResolution,
+                                      Map<String, String> accountSelection) {
         var effectiveNames = toolResolution.effective().stream()
                 .map(ResolvedTool::name).collect(java.util.stream.Collectors.toSet());
         for (var tool : toolResolution.ancestors()) {
             if (!effectiveNames.contains(tool.name())) {
-                tool.setup().refreshInherited(container);
+                tool.setup().refreshInherited(container, accountSelection);
             }
         }
     }

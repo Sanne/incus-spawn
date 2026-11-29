@@ -258,6 +258,7 @@ This is more robust than blocklisting individual beta fields, since new Claude C
   A login script sets that to `Authorization: Bearer $ISX_VERTEX_ACCESS_TOKEN`, so the request carries the instance's token for the proxy to check (#1108), and the proxy replaces it with a real GCP token.
   A stub `/usr/local/bin/gcloud` is installed inside Vertex containers (by `ClaudeSetup`) that prints `$ISX_VERTEX_ACCESS_TOKEN` (falling back to `ya29.placeholder-for-proxy`) for `auth print-access-token`, for anything that refreshes a token through `gcloud`.
   It was added for Claude Code's credential refresh, which current releases skip under the flag.
+  Whether a build installs it follows the Claude account that build selected, the template's pin or else the default, as the Vertex variables do, so a child that only inherits Claude keeps its pinned parent's stub.
 - **Base URL override**: `ANTHROPIC_VERTEX_BASE_URL` redirects all Vertex SDK requests to a custom endpoint.
   Setting it to `https://api.anthropic.com/v1` causes the container's Vertex SDK to send requests to `api.anthropic.com`, which resolves to the proxy via dnsmasq.
 - **Response format**: Vertex `rawPredict` returns standard Anthropic response format — no response translation is needed.
