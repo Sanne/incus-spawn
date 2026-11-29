@@ -55,11 +55,6 @@
         </dependency>
         <dependency>
             <groupId>dev.tamboui</groupId>
-            <artifactId>tamboui-toolkit</artifactId>
-            <version>${tamboui.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>dev.tamboui</groupId>
             <artifactId>tamboui-panama-backend</artifactId>
             <version>${tamboui.version}</version>
         </dependency>
