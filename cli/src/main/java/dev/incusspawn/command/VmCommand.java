@@ -78,10 +78,9 @@ public class VmCommand extends BaseCommand {
         protected CommandResult doExecute() throws Exception {
             BuildOutput.header("Stopping VM");
             var result = VmManager.stop();
-            if (!requireClean) return CommandResult.SUCCESS; // as plain 'isx vm stop' always has
             return switch (result) {
-                case SIGNALLED -> CommandResult.valueOf(EXIT_SIGNALLED);
                 case FAILED -> CommandResult.valueOf(1);
+                case SIGNALLED -> requireClean ? CommandResult.valueOf(EXIT_SIGNALLED) : CommandResult.SUCCESS;
                 case NOT_RUNNING, SHUT_DOWN -> CommandResult.SUCCESS;
             };
         }
@@ -250,8 +249,9 @@ public class VmCommand extends BaseCommand {
             var targetH = VmManager.humanSize(target);
             BuildOutput.header("Resizing VM data disk", currentH + " → " + targetH);
 
-            if (wasRunning) {
-                VmManager.stop();
+            if (wasRunning && VmManager.stop() == VmManager.StopResult.FAILED) {
+                BuildOutput.error("Could not stop the VM before resizing.");
+                return CommandResult.valueOf(1);
             }
 
             BuildOutput.stepStart("Growing disk image to " + targetH + " (sparse)");
@@ -289,10 +289,8 @@ public class VmCommand extends BaseCommand {
                 // Best-effort: the resize already succeeded, so a stop failure must not mask it.
                 if (!wasRunning) {
                     BuildOutput.note("VM was stopped before the resize — stopping it again.");
-                    try {
-                        VmManager.stop();
-                    } catch (Exception e) {
-                        BuildOutput.warn("Could not stop the VM again (" + e.getMessage() + ").",
+                    if (VmManager.stop() == VmManager.StopResult.FAILED) {
+                        BuildOutput.warn("Could not stop the VM again.",
                                 "The resize succeeded; stop it manually with 'isx vm stop'.");
                     }
                 }
