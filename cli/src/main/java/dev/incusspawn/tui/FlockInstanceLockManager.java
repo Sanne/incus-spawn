@@ -98,14 +98,29 @@ public class FlockInstanceLockManager implements InstanceLockManager {
         globalMutex.lock();
         try {
             FileLock globalLock = getGlobalChannel().lock();
+            IOException failure = null;
             try {
                 return action.call();
             } catch (IOException e) {
+                failure = e;
                 throw e;
             } catch (Exception e) {
-                throw new IOException(e);
+                failure = new IOException(e);
+                throw failure;
             } finally {
-                globalLock.release();
+                // A failed release must not replace the action's outcome: tryAcquire
+                // has already recorded a HeldLock its caller would never get to close.
+                try {
+                    globalLock.release();
+                } catch (IOException e) {
+                    if (failure != null) failure.addSuppressed(e);
+                    // Closing the channel drops the process's fcntl lock, so a lock
+                    // release could not free never blocks other processes; the next
+                    // call reopens it.
+                    try {
+                        globalLock.channel().close();
+                    } catch (IOException ignored) {}
+                }
             }
         } finally {
             globalMutex.unlock();
