@@ -71,17 +71,21 @@ public class VmCommand extends BaseCommand {
         static final int EXIT_SIGNALLED = 4;
 
         @Option(name = "require-clean", hasValue = false,
-                description = "Exit " + EXIT_SIGNALLED + " if the guest did not shut down and the VM was stopped with signals, 1 if it could not be stopped")
+                description = "Also exit " + EXIT_SIGNALLED + " if the guest did not shut down and the VM was stopped with signals (a stop that fails exits 1 without it too)")
         boolean requireClean;
 
         @Override
         protected CommandResult doExecute() throws Exception {
             BuildOutput.header("Stopping VM");
-            var result = VmManager.stop();
+            return CommandResult.valueOf(exitCode(VmManager.stop(), requireClean));
+        }
+
+        /** A failed stop exits 1 always; a signalled one exits {@value #EXIT_SIGNALLED} only with --require-clean. */
+        static int exitCode(VmManager.StopResult result, boolean requireClean) {
             return switch (result) {
-                case FAILED -> CommandResult.valueOf(1);
-                case SIGNALLED -> requireClean ? CommandResult.valueOf(EXIT_SIGNALLED) : CommandResult.SUCCESS;
-                case NOT_RUNNING, SHUT_DOWN -> CommandResult.SUCCESS;
+                case FAILED -> 1;
+                case SIGNALLED -> requireClean ? EXIT_SIGNALLED : 0;
+                case NOT_RUNNING, SHUT_DOWN -> 0;
             };
         }
     }
@@ -250,7 +254,7 @@ public class VmCommand extends BaseCommand {
             BuildOutput.header("Resizing VM data disk", currentH + " → " + targetH);
 
             if (wasRunning && VmManager.stop() == VmManager.StopResult.FAILED) {
-                BuildOutput.error("Could not stop the VM before resizing.");
+                // stop() has already printed why as an error.
                 return CommandResult.valueOf(1);
             }
 
