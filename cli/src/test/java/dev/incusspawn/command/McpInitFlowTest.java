@@ -165,7 +165,7 @@ class McpInitFlowTest {
         var out = reported(() -> run(host, prompts));
         assertEquals(List.of("Choice, or Enter to keep it as it is: "),
                 prompts.questions().stream().map(BuildOutput::stripAnsi).toList());
-        assertTrue(out.contains("Approved templates: tpl-agent."), out);
+        assertTrue(out.contains("Approved templates:\ntpl-agent."), out);
         assertMcpUnchanged(seeded);
         assertEquals(List.of(), host.registrations);
     }
@@ -321,7 +321,7 @@ class McpInitFlowTest {
         seedMcp(seeded);
         var out = reported(() -> run(host, ScriptedPrompts.lines("")));
         assertMcpUnchanged(seeded);
-        assertTrue(out.contains("Not approved: tpl-agent-java."), "a template not yet approved is named: " + out);
+        assertTrue(out.contains("Not approved:\ntpl-agent-java."), "a template not yet approved is named: " + out);
 
         // 'isx init </dev/null': the one question reads end of input, which keeps it too.
         host.setupMcp(ScriptedPrompts.lines(), templates());
@@ -454,7 +454,7 @@ class McpInitFlowTest {
         // Already set up: Enter keeps it.
         out = reported(() -> run(host, ScriptedPrompts.lines("")));
         assertTrue(out.contains("The mcp: section of config.yaml is no longer read; move its contents to"), out);
-        assertTrue(out.contains("Approved templates: tpl-agent-java."), out);
+        assertTrue(out.contains("Approved templates:\ntpl-agent-java."), out);
         assertUnchanged(seeded);
     }
 

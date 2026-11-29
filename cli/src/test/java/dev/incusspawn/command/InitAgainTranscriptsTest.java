@@ -104,6 +104,15 @@ class InitAgainTranscriptsTest {
                             "name: tpl-bob\nparent: tpl-minimal\ntools: [bob]\n");
                     init.runOne("mcp");
                 }));
+        // isx init mcp again after approving two of three templates: the re-run's summary names both lists (#2772)
+        f.add(new Flow("15-alone-mcp-again", "isx init mcp, approving two of three templates; then isx init mcp again, Enter",
+                false, true, new ScriptedPrompts().line("y", "y", "y", "n", ""), init -> {
+                    seedTemplates("name: " + LONG_NAME + "\nparent: tpl-minimal\ntools: [claude]\n",
+                            "name: tpl-bob\nparent: tpl-minimal\ntools: [bob]\n",
+                            "name: tpl-gemini\nparent: tpl-minimal\ntools: [gemini-cli]\n");
+                    init.runOne("mcp");
+                    init.runOne("mcp");
+                }));
         return f;
     }
 
