@@ -147,6 +147,24 @@ class FlockInstanceLockManagerTest {
         reacquired.get().close();
     }
 
+    @Test
+    void acquireWorksAfterInterruptedRelease() {
+        var mgr = new FlockInstanceLockManager(lockDir);
+        var lock = mgr.tryAcquire("interrupted", "stopping");
+        assertTrue(lock.isPresent());
+        // The interrupt closes the cached global channel inside lock().
+        Thread.currentThread().interrupt();
+        try {
+            lock.get().close();
+        } finally {
+            Thread.interrupted();
+        }
+        var next = mgr.tryAcquire("other", "stopping");
+        assertTrue(next.isPresent(), "A closed global channel must be reopened");
+        assertFalse(mgr.isHeldByOther("interrupted"));
+        next.get().close();
+    }
+
     /** Helper main class for cross-process lock testing. */
     public static class LockProbe {
         public static void main(String[] args) {
