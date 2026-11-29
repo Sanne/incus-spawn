@@ -11,6 +11,7 @@ import java.io.OutputStream;
 import java.net.StandardProtocolFamily;
 import java.net.UnixDomainSocketAddress;
 import java.nio.channels.Channels;
+import java.nio.channels.ClosedByInterruptException;
 import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
@@ -37,6 +38,7 @@ class KeepAliveConnectionTest {
     private volatile boolean corruptResponse = false;
     private volatile boolean stallResponses = false;
     private volatile boolean answerAhead = false;
+    private volatile boolean neverRead = false;
 
     @BeforeEach
     void start() throws IOException {
@@ -68,6 +70,11 @@ class KeepAliveConnectionTest {
 
     private void handle(SocketChannel conn) {
         try (conn) {
+            if (neverRead) {
+                // A peer that stopped reading: the client's write blocks once the socket buffer is full.
+                while (server.isOpen()) Thread.sleep(50); // pause is the test: this peer must never read
+                return;
+            }
             var in = Channels.newInputStream(conn);
             var out = Channels.newOutputStream(conn);
             int handled = 0;
@@ -107,7 +114,7 @@ class KeepAliveConnectionTest {
                 out.write(resp.getBytes(StandardCharsets.US_ASCII));
                 out.flush();
             }
-        } catch (IOException ignored) {
+        } catch (IOException | InterruptedException ignored) {
         }
     }
 
@@ -189,6 +196,37 @@ class KeepAliveConnectionTest {
                 "the request reached the server, so a timeout must not be retried as stale");
         assertTrue(e.getMessage().contains("timed out"), e.getMessage());
         assertTrue(elapsedMs < 5000, "the watchdog must fire at its deadline (1s): " + elapsedMs + "ms");
+        assertEquals(KeepAliveConnection.State.DEAD, conn.state());
+        conn.close();
+    }
+
+    @Test
+    @Timeout(10)
+    void aWriteTheWatchdogCutShortIsATimeoutNotStale() throws IOException {
+        neverRead = true;
+        var conn = KeepAliveConnection.open(sock.toString());
+        var body = new byte[16 * 1024 * 1024]; // far beyond any socket buffer
+        var e = assertThrows(IOException.class,
+                () -> conn.execute("POST", "/1.0", "application/octet-stream", Map.of(), body, 1));
+        assertFalse(e instanceof KeepAliveConnection.StaleConnectionException,
+                "the deadline passed, so a retry on a fresh connection would only double the wait");
+        assertTrue(e.getMessage().contains("timed out"), e.getMessage());
+        assertEquals(KeepAliveConnection.State.DEAD, conn.state());
+        conn.close();
+    }
+
+    @Test
+    @Timeout(10)
+    void anInterruptedWriteIsNotStale() throws IOException {
+        var conn = KeepAliveConnection.open(sock.toString());
+        Thread.currentThread().interrupt();
+        try {
+            assertThrows(ClosedByInterruptException.class,
+                    () -> conn.execute("GET", "/1.0", null, Map.of(), new byte[0], 5),
+                    "an interrupt is the caller's, never a stale connection to retry");
+        } finally {
+            Thread.interrupted();
+        }
         assertEquals(KeepAliveConnection.State.DEAD, conn.state());
         conn.close();
     }

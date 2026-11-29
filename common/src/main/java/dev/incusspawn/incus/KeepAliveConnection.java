@@ -6,6 +6,7 @@ import java.io.OutputStream;
 import java.net.StandardProtocolFamily;
 import java.net.UnixDomainSocketAddress;
 import java.nio.channels.Channels;
+import java.nio.channels.ClosedByInterruptException;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
@@ -105,19 +106,24 @@ final class KeepAliveConnection {
             return readResponse();
         } catch (StaleConnectionException e) {
             state = State.DEAD;
+            // The watchdog closed the channel under the write: the deadline passed, so retrying
+            // on a fresh connection would only double the wait.
+            if (timedOut.get()) throw timeoutException(path, timeoutSeconds, e);
             throw e;
         } catch (IOException | RuntimeException e) {
             // Any failure — including a RuntimeException from parsing a corrupt/partial response
             // (e.g. NumberFormatException) — makes this connection unusable. Mark it DEAD so the
             // caller closes it rather than returning it to the pool or leaking its accounting.
             state = State.DEAD;
-            if (timedOut.get()) {
-                throw new IOException("request timed out after " + timeoutSeconds + "s (" + path + ")", e);
-            }
+            if (timedOut.get()) throw timeoutException(path, timeoutSeconds, e);
             throw e;
         } finally {
             watchdog.interrupt();
         }
+    }
+
+    private static IOException timeoutException(String path, int timeoutSeconds, Exception cause) {
+        return new IOException("request timed out after " + timeoutSeconds + "s (" + path + ")", cause);
     }
 
     private void writeRequest(String method, String path, String contentType,
@@ -138,6 +144,10 @@ final class KeepAliveConnection {
             out.write(header.toString().getBytes(StandardCharsets.US_ASCII));
             if (body.length > 0) out.write(body);
             out.flush();
+        } catch (ClosedByInterruptException e) {
+            // The caller was interrupted, which closed the channel: not a stale connection, and
+            // a retry would fail at once on the same interrupt.
+            throw e;
         } catch (IOException e) {
             // A write failure on a pooled connection almost always means the server closed the
             // idle connection before our request landed — i.e. it did not execute.
