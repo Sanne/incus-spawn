@@ -246,21 +246,44 @@ class GitPreparationTest {
                     || line.contains("ghost")).collect(java.util.stream.Collectors.joining("\n"));
             assertSame(prior, preparation.withTags(request, prior, onlyGuest, none::add));
             assertFalse(none.contains("Fetching Git tags"), none.toString());
-            // The tagged copy shares the prior's lease, which the try closes.
-            var tagged = preparation.withTags(request, prior, reading, s -> {});
-            assertNotSame(prior, tagged);
-            assertEquals(Map.of("refs/tags/v1", git(remote, "rev-parse", "v1"), "refs/tags/light", git(remote, "rev-parse", "light"),
-                    "refs/tags/later", git(remote, "rev-parse", "later")), tags(tagged.repository()));
-            var objects = allObjects(tagged.repository());
-            assertFalse(objects.contains(secret), "the forged ID");
-            for (var name : List.of("hidden", "forged")) {
-                assertFalse(objects.contains(git(remote, "rev-parse", name)), name + "'s tag object");
+            // The tagged copy takes over the prior's lease, which closing it releases.
+            try (var tagged = preparation.withTags(request, prior, reading, s -> {})) {
+                assertNotSame(prior, tagged);
+                assertEquals(Map.of("refs/tags/v1", git(remote, "rev-parse", "v1"), "refs/tags/light", git(remote, "rev-parse", "light"),
+                        "refs/tags/later", git(remote, "rev-parse", "later")), tags(tagged.repository()));
+                var objects = allObjects(tagged.repository());
+                assertFalse(objects.contains(secret), "the forged ID");
+                for (var name : List.of("hidden", "forged")) {
+                    assertFalse(objects.contains(git(remote, "rev-parse", name)), name + "'s tag object");
+                }
+                assertTrue(tagged.checksums().keySet().containsAll(prior.checksums().keySet()));
+                assertEquals(prior.checksums().size() + 2, tagged.checksums().size(), "one pack and index of tag objects");
+                assertEquals("", git(tagged.repository(), "fsck", "--full", "--no-dangling", "--strict"));
+                assertEquals(Map.of(), tags(prior.repository()), "the snapshot the tags were added to is untouched");
             }
-            assertTrue(tagged.checksums().keySet().containsAll(prior.checksums().keySet()));
-            assertEquals(prior.checksums().size() + 2, tagged.checksums().size(), "one pack and index of tag objects");
-            assertEquals("", git(tagged.repository(), "fsck", "--full", "--no-dangling", "--strict"));
-            assertEquals(Map.of(), tags(prior.repository()), "the snapshot the tags were added to is untouched");
         }
+    }
+
+    @Execution(CONCURRENT) @Test void theTaggedCopyKeepsTheLeaseWhenThePriorClosesFirst() throws Exception {
+        tag(remote, "light", "HEAD~1");
+        start();
+        var request = new GitPreparation.Request(server.url(remote), null, host);
+        var prior = prepare(host, null);
+        GitPreparation.Prepared tagged;
+        try {
+            tagged = preparation.withTags(request, prior, guestReading(null), s -> {});
+        } finally {
+            // A caller may still close the prior it passed in; after withTags that must not release the result's lease.
+            prior.close();
+        }
+        try (tagged) {
+            assertNotSame(prior, tagged);
+            assertEquals(git(remote, "rev-parse", "light"), tags(tagged.repository()).get("refs/tags/light"));
+            assertEquals("", git(tagged.repository(), "fsck", "--full", "--no-dangling", "--strict"));
+            assertEquals(1, PreparationGit.children(cache.resolve("work")).size(), "the tagged copy's lease");
+        }
+        assertFalse(Files.exists(tagged.repository()), "closing the tagged copy releases its lease");
+        assertEquals(List.of(), PreparationGit.children(cache.resolve("work")));
     }
 
     /**
