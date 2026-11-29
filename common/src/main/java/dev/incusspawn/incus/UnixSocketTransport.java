@@ -2,6 +2,7 @@ package dev.incusspawn.incus;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.invoke.MethodHandles;
@@ -10,6 +11,7 @@ import java.net.StandardProtocolFamily;
 import java.net.UnixDomainSocketAddress;
 import java.nio.ByteOrder;
 import java.nio.channels.Channels;
+import java.nio.channels.ClosedByInterruptException;
 import java.nio.channels.ClosedChannelException;
 import java.nio.channels.ReadableByteChannel;
 import java.nio.channels.SocketChannel;
@@ -195,6 +197,17 @@ class UnixSocketTransport implements IncusTransport {
     public RawResponse requestPooled(String method, String path,
                                      String contentType, Map<String, String> extraHeaders,
                                      byte[] body, int requestTimeout) throws IOException {
+        try {
+            return requestPooledOnce(method, path, contentType, extraHeaders, body, requestTimeout);
+        } catch (ClosedByInterruptException e) {
+            // The same report as the one-shot path's, never a bare exception without a message.
+            throw interrupted(path, e);
+        }
+    }
+
+    private RawResponse requestPooledOnce(String method, String path,
+                                          String contentType, Map<String, String> extraHeaders,
+                                          byte[] body, int requestTimeout) throws IOException {
         var pool = ConnectionPool.global();
         var conn = pool.borrow(socketPath);
         boolean reused = conn != null;
@@ -250,8 +263,7 @@ class UnixSocketTransport implements IncusTransport {
                 // causes readAllBytes() / readNBytes() to see EOF naturally.
                 return readResponse(in);
             } catch (ClosedChannelException e) {
-                if (!watchdog.cancel()) throw timeoutException(path, requestTimeout, e);
-                throw e;
+                throw closedFailure(e, !watchdog.cancel(), path, requestTimeout);
             } finally {
                 watchdog.cancel();
                 if (opened) connectionClosed(permit);
@@ -277,8 +289,7 @@ class UnixSocketTransport implements IncusTransport {
                 writeRequestFromFile(out, method, path, contentType, extraHeaders, bodyFile);
                 return readResponse(in);
             } catch (ClosedChannelException e) {
-                if (!watchdog.cancel()) throw timeoutException(path, timeoutSeconds, e);
-                throw e;
+                throw closedFailure(e, !watchdog.cancel(), path, timeoutSeconds);
             } finally {
                 watchdog.cancel();
                 if (opened) connectionClosed(permit);
@@ -306,8 +317,7 @@ class UnixSocketTransport implements IncusTransport {
         } catch (ClosedChannelException e) {
             boolean cancelledBeforeTimeout = watchdog.cancel();
             try { channel.close(); } catch (IOException ignored) {}
-            if (!cancelledBeforeTimeout) throw timeoutException(loggablePath, timeoutSeconds, e);
-            throw e;
+            throw closedFailure(e, !cancelledBeforeTimeout, loggablePath, timeoutSeconds);
         } catch (IOException | RuntimeException e) {
             watchdog.cancel();
             try { channel.close(); } catch (IOException ignored) {}
@@ -657,6 +667,24 @@ class UnixSocketTransport implements IncusTransport {
             thread.interrupt();
             return !fired;
         }
+    }
+
+    /**
+     * Why a channel closed under a request: the watchdog's deadline, the caller's interrupt
+     * (which closes an interruptible channel), or something else, passed on as it is.
+     */
+    private IOException closedFailure(ClosedChannelException e, boolean timedOut, String path, int timeout) {
+        if (timedOut) return timeoutException(path, timeout, e);
+        if (e instanceof ClosedByInterruptException byInterrupt) return interrupted(path, byInterrupt);
+        return e;
+    }
+
+    /** The caller's interrupt closed the channel. Its own message is null, which a caller's
+     *  "did not answer: " would print as is, so this one names the request. */
+    private static InterruptedIOException interrupted(String path, ClosedByInterruptException e) {
+        var interrupted = new InterruptedIOException("request interrupted (" + path + ")");
+        interrupted.initCause(e);
+        return interrupted;
     }
 
     private IOException timeoutException(String path, int timeout) {

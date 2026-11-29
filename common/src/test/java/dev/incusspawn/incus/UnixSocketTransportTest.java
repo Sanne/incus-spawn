@@ -7,6 +7,8 @@ import org.junit.jupiter.api.Timeout;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InterruptedIOException;
+import java.nio.channels.ClosedByInterruptException;
 import java.nio.channels.Channels;
 import java.nio.file.Files;
 import java.nio.charset.StandardCharsets;
@@ -105,6 +107,37 @@ class UnixSocketTransportTest {
         long elapsedMs = (System.nanoTime() - start) / 1_000_000;
         assertTrue(e.getMessage().contains("timed out"), e.getMessage());
         assertTrue(elapsedMs < 5000, "the watchdog must fire at its deadline (1s): " + elapsedMs + "ms");
+    }
+
+    @Test
+    @Timeout(10)
+    void anInterruptedCallerIsNotReportedAsATimeout() {
+        server.fault = LossyIncusServer.Fault.SILENT_ON_ACCEPT;
+        Thread.currentThread().interrupt(); // the channel closes on its first blocking call
+        try {
+            var e = assertThrows(InterruptedIOException.class,
+                    () -> transport.request("GET", "/x", null, Map.of(), NO_BODY));
+            assertInstanceOf(ClosedByInterruptException.class, e.getCause());
+            assertFalse(e.getMessage().contains("timed out"), e.getMessage());
+            assertTrue(e.getMessage().contains("/x"), e.getMessage());
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
+    @Test
+    @Timeout(10)
+    void anInterruptedPooledCallerIsReportedLikeAOneShotOne() {
+        server.fault = LossyIncusServer.Fault.SILENT_ON_ACCEPT;
+        Thread.currentThread().interrupt();
+        try {
+            var e = assertThrows(InterruptedIOException.class,
+                    () -> transport.requestPooled("GET", "/x", null, Map.of(), NO_BODY));
+            assertInstanceOf(ClosedByInterruptException.class, e.getCause());
+            assertTrue(e.getMessage().contains("/x"), e.getMessage());
+        } finally {
+            Thread.interrupted();
+        }
     }
 
     @Test
