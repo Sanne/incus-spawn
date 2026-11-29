@@ -147,7 +147,7 @@ class McpInitFlowTest {
         assertTrue(prompts.conversation().contains("tpl-agent-java is not built yet. To build it, run:"),
                 prompts.conversation()::toString);
         // The command on a line of its own, so a long name cannot carry it past the frame
-        assertTrue(prompts.conversation().contains("  isx build tpl-agent-java"), prompts.conversation()::toString);
+        assertTrue(out.contains("isx build tpl-agent-java"), out);
         assertEquals(List.of("tpl-agent-java"), approved());
         assertEquals(List.of(), host.registrations);
         assertTrue(out.contains("isx mcp config"), out);

@@ -41,6 +41,9 @@ class InitAgainTranscriptsTest {
      */
     private static final Pattern NEVER = Pattern.compile("(?i)\\b(machines?|containers?|box|placeholders?)\\b");
 
+    /** A template name long enough that its "not built yet" note would carry its question past the frame. */
+    private static final String LONG_NAME = "tpl-a-rather-long-template-name-for-wrapping";
+
     /** One flow: where it runs, what the person types, and which of init's entries it takes. */
     record Flow(String name, String about, boolean macOs, boolean terminal, ScriptedPrompts answers, Entry entry) { }
 
@@ -80,6 +83,20 @@ class InitAgainTranscriptsTest {
         }
         f.add(new Flow("12-alone-unknown", "isx init firewall, a step that does not run alone",
                 false, true, new ScriptedPrompts(), init -> init.runOne("firewall")));
+        // The approval loop, which 10-alone-mcp declines before: a long name that is not built and
+        // templates whose agent delegate does not run each say a note before their question
+        var decline = new ScriptedPrompts().line("y");
+        for (int i = 0; i < 20; i++) decline.line("n");
+        f.add(new Flow("13-alone-mcp-approve", "isx init mcp at a terminal; yes, then no to every template",
+                false, true, decline, init -> {
+                    var images = dev.incusspawn.config.ImageDef.userImagesDir();
+                    Files.createDirectories(images);
+                    Files.writeString(images.resolve(LONG_NAME + ".yaml"),
+                            "name: " + LONG_NAME + "\nparent: tpl-minimal\ntools: [claude]\n");
+                    // Gemini CLI is a coding agent that delegate does not run
+                    Files.writeString(images.resolve("tpl-gemini.yaml"), "name: tpl-gemini\nparent: tpl-minimal\ntools: [gemini-cli]\n");
+                    init.runOne("mcp");
+                }));
         return f;
     }
 

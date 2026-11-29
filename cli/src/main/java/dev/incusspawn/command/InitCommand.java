@@ -3549,8 +3549,8 @@ public class InitCommand extends BaseCommand {
     /** {@link #setupMcpAlone()} with its terminal given: null when there is none, which refuses. */
     int setupMcpAlone(Prompts prompts, java.util.function.Supplier<java.util.Map<String, ImageDef>> defs) {
         if (prompts == null) {
-            BuildOutput.error("'" + MCP_SETUP_COMMAND + "' needs a person at a terminal,",
-                    "to approve the templates agents may use.",
+            BuildOutput.error("'" + MCP_SETUP_COMMAND + "' needs a person at a terminal.",
+                    "Only a person approves the templates agents may use.",
                     "It did not change the approvals.");
             return 1;
         }
@@ -3663,15 +3663,16 @@ public class InitCommand extends BaseCommand {
                 var note = templateBuilt(name) ? "" : " (not built yet: isx build " + name + ")";
                 // The note goes before a question it would carry past the frame, with its indent and answers (#2542)
                 if (!note.isEmpty() && (name + note + "? (y/N): ").length() > BOX_WIDTH - 6) {
-                    // The command keeps a line of its own, so a long name cannot carry it past the frame
+                    // The command keeps a line of its own, a step note, so a long name cannot carry it past the frame
                     Lines.wrap(name + " is not built yet. To build it, run:", Lines.WIDTH - 2).forEach(prompts::say);
-                    prompts.say("  isx build " + name);
+                    BuildOutput.stepNote("isx build " + name);
                     note = "";
                 }
                 if (!installsAny(defs.get(name), defs, DELEGATE_AGENTS)) {
                     // Said before its question, which it would carry past the frame (#2542)
                     Lines.wrap(name + " does not install an agent that delegate runs (Claude Code, Codex, Pi, opencode"
-                            + " or Antigravity CLI), so agents may only create instances from it and run commands in them.")
+                            + " or Antigravity CLI), so agents may only create instances from it and run commands in them.",
+                            Lines.WIDTH - 2)
                             .forEach(prompts::say);
                 }
                 // End of input keeps the existing answer: a closed terminal must not drop an approval.
