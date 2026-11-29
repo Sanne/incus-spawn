@@ -253,7 +253,12 @@ public class BuildCommand extends BaseCommand {
 
     /** Fails the build unless the proxy answers, since the bridge's DNS sends the build's traffic to it; a test's build has none. */
     void requireProxy() {
-        if (!ProxyHealthCheck.checkOrWarn(incus)) throw new BuildFailedException();
+        if (!proxyServes()) throw new BuildFailedException();
+    }
+
+    /** Whether the proxy answers, after warning why not; a test's proxy is whatever the test says. */
+    boolean proxyServes() {
+        return ProxyHealthCheck.checkOrWarn(incus);
     }
 
     /** {@link #requireProxy()} when the bridge's DNS sends intercepted domains to the proxy, before any build of a run asks or starts. */
@@ -267,6 +272,9 @@ public class BuildCommand extends BaseCommand {
         return InitCommand.requireInit();
     }
 
+    /** The hook that reports a build the JVM's exit interrupts, registered only while {@link #doExecute} runs. */
+    Thread shutdownHook;
+
     @Override
     protected CommandResult doExecute() throws Exception {
         this.incus = incusClient();
@@ -275,7 +283,7 @@ public class BuildCommand extends BaseCommand {
         buildTotal = 1;
         buildIndex = 1;
 
-        var shutdownHook = new Thread(this::reportInterruptedBuild);
+        shutdownHook = new Thread(this::reportInterruptedBuild);
         Runtime.getRuntime().addShutdownHook(shutdownHook);
         try {
             // Re-read tool defs from disk before resolving/stamping. The loader is a
