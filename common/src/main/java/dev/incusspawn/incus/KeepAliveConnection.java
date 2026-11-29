@@ -91,34 +91,31 @@ final class KeepAliveConnection {
     IncusTransport.RawResponse execute(String method, String path, String contentType,
                         Map<String, String> extraHeaders, byte[] body, int timeoutSeconds) throws IOException {
         state = State.IN_USE;
-        // Watchdog: close the channel on deadline so a stalled vsock can't block forever —
-        // the same protection the one-shot request path has.
-        var timedOut = new java.util.concurrent.atomic.AtomicBoolean(false);
-        var watchdog = Thread.ofVirtual().start(() -> {
-            try {
-                Thread.sleep(timeoutSeconds * 1000L);
-                timedOut.set(true);
-                channel.close();
-            } catch (InterruptedException | IOException ignored) {}
-        });
+        // Watchdog: close the channel on deadline so a stalled vsock can't block forever --
+        // the same protection the one-shot request path has, and the same handshake, so a
+        // deadline that fires as the response lands never parks a closed connection.
+        var watchdog = UnixSocketTransport.startWatchdog(channel, timeoutSeconds);
         try {
             writeRequest(method, path, contentType, extraHeaders, body);
-            return readResponse();
+            var resp = readResponse();
+            // The response is whole, but the channel was (or is being) closed: never park it.
+            if (!watchdog.cancel()) state = State.DEAD;
+            return resp;
         } catch (StaleConnectionException e) {
             state = State.DEAD;
             // The watchdog closed the channel under the write: the deadline passed, so retrying
             // on a fresh connection would only double the wait.
-            if (timedOut.get()) throw timeoutException(path, timeoutSeconds, e);
+            if (!watchdog.cancel()) throw timeoutException(path, timeoutSeconds, e);
             throw e;
         } catch (IOException | RuntimeException e) {
             // Any failure — including a RuntimeException from parsing a corrupt/partial response
             // (e.g. NumberFormatException) — makes this connection unusable. Mark it DEAD so the
             // caller closes it rather than returning it to the pool or leaking its accounting.
             state = State.DEAD;
-            if (timedOut.get()) throw timeoutException(path, timeoutSeconds, e);
+            if (!watchdog.cancel()) throw timeoutException(path, timeoutSeconds, e);
             throw e;
         } finally {
-            watchdog.interrupt();
+            watchdog.cancel();
         }
     }
 
