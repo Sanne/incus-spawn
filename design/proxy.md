@@ -445,14 +445,31 @@ This prevents TLS failures in branches where the container's trusted CA doesn't 
 
 **Host CA propagation (opt-in).**
 Corporate environments often install custom CA certificates on the host for TLS inspection or internal services.
-When `host-ca: { propagate: true }` is set in `config.yaml`, `CertificateAuthority.collectTrustAnchors()` builds one trust set: the MITM proxy CA plus host CA anchors from `/etc/pki/ca-trust/source/anchors/`, every certificate in each `.crt`/`.pem` file (PEM bundles and DER alike) re-encoded as PEM from its DER and keyed by its SHA-256 fingerprint (`isx-<sha256>.crt`).
+When `host-ca: { propagate: true }` is set in `config.yaml`, `CertificateAuthority.collectTrustAnchors()` builds one trust set: the MITM proxy CA plus host CA anchors, every certificate in each anchor file (PEM bundles and DER alike) re-encoded as PEM from its DER and keyed by its SHA-256 fingerprint (`isx-<sha256>.crt`).
+The anchor files are the `.crt` and `.pem` files in the `anchors/` of each p11-kit trust path a distro builds p11-kit with (`hostTrustPaths`: Fedora and RHEL's, Arch's and SUSE's, each the administrator's and the packages'), then the `.crt` files anywhere under Debian's and Ubuntu's `/usr/local/share/ca-certificates/`, as `update-ca-certificates` reads it (#2788).
+Every directory is read wherever it exists, so one list serves every host without detecting its distro.
+Only `anchors/` and Debian's local directory are read, never a bundle of public roots beside them, such as Fedora's Mozilla bundle at the top of `/usr/share/pki/ca-trust-source/`: the guest has its own Fedora roots, and propagating the host's would only copy another distro's choice of them.
+Debian's packaged extra CAs under `/usr/share/ca-certificates/<package>/` are not read either, since they count only once selected in `/etc/ca-certificates.conf`.
 Nothing but re-encoded certificates reaches a guest or the stamp: a file holding anything that does not parse as certificates, such as a private key saved beside a cert, is refused whole with a warning, and comments, bag attributes or line endings change neither the files nor the stamp.
-Content-addressable naming eliminates filename collisions and shell injection via filenames, and naturally deduplicates the MITM CA if it also sits in the host anchor directory.
-One stamp covers the whole set, in `user.incus-spawn.ca-fingerprint` (the key the MITM-only fingerprint used, so there is one stamp, not two): the CA's fingerprint, then `+` and a fingerprint over the host anchors when there are any.
-Without host anchors it is the CA's fingerprint alone, so images built before this stay current and nothing is reconciled on upgrade.
+Content-addressable naming eliminates filename collisions and shell injection via filenames, and naturally deduplicates a CA found in two directories, the MITM CA included.
+
+The host's blocklist is honoured too (#2788).
+Every file in each trust path's `blocklist/`, and in its legacy `blacklist/`, is read whatever its name, as p11-kit reads them: DER, or each `CERTIFICATE` and OpenSSL `TRUSTED CERTIFICATE` PEM block, whose certificate is its DER's leading SEQUENCE (`blocklistCertificates`).
+Unlike an anchor file, a blocklist file that also holds something else still gives its certificates, since refusing it whole would only keep trusted what the host distrusts; what else it holds is reported.
+p11-kit reads `blocklist/` since 0.24 and only `blacklist/` before it; isx reads both on every host, since an entry the host's p11-kit no longer reads can only take trust away in an instance.
+A host anchor over a key the host blocklists is not propagated, as a Keychain deny keeps a CA out on macOS.
+The match is on the public key, as p11-kit's own: a blocklist entry distrusts every certificate over its key, not only itself.
+Each blocklisted certificate is also written to the instance's `/etc/pki/ca-trust/source/blocklist/` as `isx-<sha256>.crt`, so the instance's `update-ca-trust` distrusts it, a bundled Fedora root included.
+Checked on Fedora 45's p11-kit 0.26: a re-encoded certificate there drops both an anchor and a bundled root from `tls-ca-bundle.pem`, and removing it brings the root back; another certificate over an anchor's key drops that anchor too.
+The isx CA is never distrusted there: a blocklist entry over its key, the certificate it superseded included, is not written, and isx warns and keeps the CA, since an instance that distrusts it cannot reach anything its proxy intercepts.
+What this gives up: a blocklist entry that is not a certificate, such as a p11-kit `.p11-kit` file or a bare public key, is not carried, so an instance still trusts what it names.
+None of these directories is read on macOS, where `hostTrustPaths` is empty: a Mac's `/usr/local` can belong to the user (Homebrew), and the set must hold nothing a user-level process could add.
+One stamp covers the whole set, in `user.incus-spawn.ca-fingerprint` (the key the MITM-only fingerprint used, so there is one stamp, not two): the CA's fingerprint, then `+` and a fingerprint over the host anchors and blocklist entries when there are any.
+Without either it is the CA's fingerprint alone, so images built before this stay current and nothing is reconciled on upgrade.
+With no blocklist entry the fingerprint is the one host anchors alone always gave, so a host with anchors and no blocklist reconciles nothing on upgrade either; an anchor directory read for the first time, such as Fedora's packages', reconciles once, as an added anchor does.
 `fixContainerCaIfNeeded` reconciles the entire set in one guest exec (`buildReconcileScript`).
 It first stamps `<ca fingerprint>+pending`, which matches no set, so a failed install is retried even if the set changes back (an empty stamp would read as "built before stamps" and never be checked again).
-It then removes the old `incus-spawn-mitm.crt` and every `isx-<sha256>.crt`, writes the current set via `Container.heredoc` (safe against content escaping the heredoc), runs `update-ca-trust`, and re-stamps on success.
+It then removes the old `incus-spawn-mitm.crt` and every `isx-<sha256>.crt`, in the anchors and the blocklist directory alike, writes the current set via `Container.heredoc` (safe against content escaping the heredoc), runs `update-ca-trust`, and re-stamps on success.
 Only names of exactly that form are isx's: `isx-`, 64 lowercase hex digits, `.crt`, so a custom anchor such as `isx-company.crt` is kept, propagation on or off (#1382).
 The script tests each `isx-*.crt` against that form as a `case` pattern rather than globbing it as a path: matching nothing, the glob would reach `rm` as itself, longer than a file name may be, and fail the script.
 Two reconciles of one instance are serialized across isx processes on this host by a per-instance `HostLock` (`~/.cache/incus-spawn/locks/trust/<instance>.lock`), held from an authoritative re-read of the stamp to the final stamp, with the set collected under it (#1381).
@@ -467,6 +484,7 @@ A stamp read again at the end of a build could name a set the guest does not hol
 The config follows the same raw-YAML pattern as `artifact-cache:` and `ready-timeouts:` (`HostCaConfig.of(raw)`): a mistyped section is ignored, not a fatal config error.
 
 On macOS the set also holds what `MacKeychainTrust` yields, through `SystemTrust.keychain()` (#1530): a Mac has no anchors directory, and a TLS-inspection CA is in the Keychain.
+A Keychain deny keeps a CA out of the set but is not written to the guest's blocklist; whether it should be is a separate decision.
 That is the same trust isx itself takes there ("Host trust on macOS: the admin domain only"): the certificates an administrator trusts for SSL, never one only the user's domain trusts, and without any certificate the Keychain denies, from either source.
 So isx adds to a guest no CA the host's isx would refuse, and nothing a user-level process could add, since admin trust takes root.
 A deny, of one public root or of the default roots as a whole, does not reach the guest's own Fedora roots, which isx does not manage.

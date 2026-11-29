@@ -198,7 +198,7 @@
       "description": "Whether the host's CA certificates are installed in instances. true or false alone is the same as propagate: with that value.",
       "additionalProperties": false,
       "properties": {
-        "propagate": {"enum": [true, false, "true", "false", null], "default": false, "description": "Install the certificates of the host's /etc/pki/ca-trust/source/anchors/ beside the isx CA in every instance."}
+        "propagate": {"enum": [true, false, "true", "false", null], "default": false, "description": "Install the host's own CAs (the anchors directories of Fedora, RHEL, Arch and SUSE, and Debian's /usr/local/share/ca-certificates/) beside the isx CA in every instance, and distrust there what the host's p11-kit blocklist distrusts."}
       }
     }
   },
