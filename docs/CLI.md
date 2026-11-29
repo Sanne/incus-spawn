@@ -717,7 +717,7 @@ isx templates edit <name>
 
 ## `isx tools`
 
-List and inspect the available tool definitions.
+List, inspect and create tool definitions.
 Bare `isx tools` runs `list`.
 
 ```shell
@@ -728,6 +728,7 @@ isx tools <subcommand>
 |------------|--------------|
 | `list` | List available tools |
 | `show` | Show details of a tool definition |
+| `new` | Create a new tool definition |
 | `validate` | Check a tool definition without building it |
 
 ### `isx tools list`
@@ -750,6 +751,39 @@ Show the details of one tool definition.
 ```shell
 isx tools show <name>
 ```
+
+### `isx tools new`
+
+Create a new tool definition.
+The name is used exactly as given, and the file is named after it: `isx tools new my-tool` writes `~/.config/incus-spawn/tools/my-tool.yaml`, where a build finds it.
+isx refuses a name that a built-in tool or another tool file already has, including a file that did not load.
+
+The file holds a name, a description and a link to [every field a tool takes](TOOLS.md#tool-schema-fields).
+isx opens it in `$EDITOR`, or `$VISUAL` when `$EDITOR` is not set, and checks it as `isx tools validate` does when you close the editor.
+Its `name:` must stay the name you gave.
+
+When you run it on a terminal and the check finds an error, isx asks whether to edit the file again.
+Without a terminal, or when you answer no, isx moves the file to `<name>.yaml.invalid` and exits 1.
+
+isx does not read that name, so the file keeps what you typed and does not break a build.
+When that name is taken, isx adds a number, such as `<name>.yaml.invalid-2`.
+
+```shell
+isx tools new <name>
+isx tools new <name> --from <file>
+```
+
+With `--from`, it takes the whole definition from a file, or from stdin for `-`, and does not open an editor.
+It stores the definition only when the check finds no error, and exits 1 otherwise.
+The definition's `name:` must be the name you give.
+It never prompts, so a script or an agent can run it.
+
+| Option | What it does |
+|--------|--------------|
+| `--project` | Create it in the project-local directory (`.incus-spawn/tools/`) |
+| `--from <file>` | Take the whole definition from this file, or `-` for stdin, check it and store it |
+| `--replace` | With `--from`, replace the tool's own file when it has one; isx never replaces a built-in tool or a tool defined in another file |
+| `--format=<format>` | With `--from`, `table` (the default), `plain` or `json`, as `isx tools validate` prints; `json` adds `written` |
 
 ### `isx tools validate`
 
@@ -1250,6 +1284,7 @@ The zsh, fish and PowerShell scripts mark each namespace's default account; bash
 Query commands print `plain` and `json` output that a script can rely on, and exit codes that say what happened.
 
 Query commands take `--format=table|plain|json`: `isx init --plan`, `isx list`, `isx overview`, `isx templates [list]`, `isx templates validate`, `isx tools list`, `isx tools show`, `isx tools validate`, `isx validate`, `isx account list`, `isx account show`, `isx proxy status`, `isx proxy activity`, `isx doctor`, `isx vm status` (macOS), `isx update-base --list` and `isx branch`.
+`isx templates new --from` and `isx tools new --from` take it too, for the check's findings.
 
 ### Formats
 
@@ -1346,6 +1381,7 @@ The fields of each command, in order:
 | `isx tools list` | `name`, `source`, `description` |
 | `isx tools show <tool>` | `name`, `description`, `source`, `feature`, `requires`, `packages`, `parameters`, `actions` (labels), `downloads` (URLs), `proxy_domains`, `architectures` |
 | `isx tools validate` | `name`, `path`, `valid`, `findings` (each `severity`, `message`) |
+| `isx tools new --from` | `name`, `path`, `valid`, `findings` (each `severity`, `message`), `written` |
 | `isx account list` | one record per account: `namespace`, `account`, `description`, `default`, `problem`, `pinned_by`, `following` |
 | `isx account show <instance>` | one record per namespace: `namespace`, `account`, `description`, `chosen_by`, `chosen_in`, `template`, `template_account`, `problem`, `identity_pending`, `template_problem` |
 | `isx agent` | one record per agent: `agent`, `title`, `preferred`, `on_host` |
@@ -1357,6 +1393,8 @@ The fields of each command, in order:
 | `isx branch <name>` | `name` |
 | `isx validate` (`config.yaml` and `mcp.yaml`) | `kind`, `path`, `valid`, `findings` (each `severity`, `message`) |
 | `isx templates validate`, `isx templates new --from` | `name`, `path`, `valid`, `written`, `findings`, `reach` |
+
+For `isx tools new --from`, `path` is where the tool is stored, or would be, and `valid` is false on any error, such as a name that another tool or file already has.
 
 The sections below explain the fields that need an explanation.
 
