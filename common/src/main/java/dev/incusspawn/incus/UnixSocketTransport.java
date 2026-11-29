@@ -633,7 +633,7 @@ class UnixSocketTransport implements IncusTransport {
         return buf;
     }
 
-    private static Watchdog startWatchdog(SocketChannel channel, int timeoutSeconds) {
+    static Watchdog startWatchdog(SocketChannel channel, int timeoutSeconds) {
         return new Watchdog(channel, timeoutSeconds);
     }
 
@@ -643,7 +643,7 @@ class UnixSocketTransport implements IncusTransport {
      * about to hand the channel on -- a WebSocket that outlives this call -- never hands on a
      * closed one.
      */
-    private static final class Watchdog {
+    static final class Watchdog {
         private final Thread thread;
         private boolean cancelled;
         private boolean fired;
