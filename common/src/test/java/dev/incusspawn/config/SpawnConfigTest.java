@@ -49,6 +49,28 @@ class SpawnConfigTest {
     }
 
     @Test
+    void saveWritesOwnerOnlyAndFollowsSymlinks(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        var realDir = dir.resolve("dotfiles");
+        java.nio.file.Files.createDirectories(realDir);
+        var target = realDir.resolve("config.yaml");
+        var link = dir.resolve("config.yaml");
+        java.nio.file.Files.createSymbolicLink(link, target);
+        SpawnConfig.useBenchFile(link);
+        try {
+            var config = new SpawnConfig();
+            config.setSearchPaths(java.util.List.of("/linked"));
+            config.save();
+            assertTrue(java.nio.file.Files.isSymbolicLink(link), "save() must preserve dotfiles symlink");
+            assertTrue(java.nio.file.Files.isRegularFile(target));
+            var perms = java.nio.file.Files.getPosixFilePermissions(target);
+            assertEquals("rw-------", java.nio.file.attribute.PosixFilePermissions.toString(perms));
+            assertEquals(java.util.List.of("/linked"), SpawnConfig.load().getSearchPaths());
+        } finally {
+            SpawnConfig.useBenchFile(null);
+        }
+    }
+
+    @Test
     void deserializeWithHostPath() throws Exception {
         var yaml = """
                 host-path: ~/projects

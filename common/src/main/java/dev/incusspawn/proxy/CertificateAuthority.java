@@ -786,12 +786,18 @@ public class CertificateAuthority {
         }
     }
 
-    /** Write {@code content} to {@code path} via a temp file, so readers never see a partial cert. */
+    /** Write {@code content} to {@code path} via a 0600 temp file, so readers never see a partial file or wider mode. */
     private static void writeAtomically(Path path, String content) throws IOException {
-        var tmp = Files.createTempFile(path.getParent(), ".isx-ca-", ".tmp");
+        Path tmp;
+        try {
+            tmp = Files.createTempFile(path.getParent(), ".isx-ca-", ".tmp",
+                    PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
+        } catch (UnsupportedOperationException e) {
+            tmp = Files.createTempFile(path.getParent(), ".isx-ca-", ".tmp");
+            CertStore.trySetPerms(tmp, "rw-------");
+        }
         try {
             Files.writeString(tmp, content);
-            CertStore.trySetPerms(tmp, "rw-------");
             try {
                 Files.move(tmp, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
             } catch (AtomicMoveNotSupportedException e) {
@@ -874,13 +880,8 @@ public class CertificateAuthority {
         var certDer = selfSignedCaCertDer(keyPair.getPublic(), keyPair.getPrivate(),
                 subject, notBefore, expiry, serial);
 
-        Files.writeString(caKeyFile(), toPem("PRIVATE KEY", keyPair.getPrivate().getEncoded()));
-        Files.setPosixFilePermissions(caKeyFile(),
-                PosixFilePermissions.fromString("rw-------"));
-
-        Files.writeString(caCertFile(), toPem("CERTIFICATE", certDer));
-        Files.setPosixFilePermissions(caCertFile(),
-                PosixFilePermissions.fromString("rw-------"));
+        writeAtomically(caKeyFile(), toPem("PRIVATE KEY", keyPair.getPrivate().getEncoded()));
+        writeAtomically(caCertFile(), toPem("CERTIFICATE", certDer));
 
         // Not reported: the live step around this, in generate(), says it is made (#2542)
 
