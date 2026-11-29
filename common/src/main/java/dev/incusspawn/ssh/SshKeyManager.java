@@ -103,13 +103,21 @@ public final class SshKeyManager {
      * Derive the public key from an existing private key.
      * @return true if successful
      */
-    private static boolean derivePublicKey() {
+    private static boolean derivePublicKey() throws InterruptedException {
         try {
             var pb = new ProcessBuilder(
                     "ssh-keygen", "-y", "-f", Environment.sshKeyFile().toString());
             pb.redirectErrorStream(true);
             var process = pb.start();
-            if (!process.waitFor(10, TimeUnit.SECONDS)) {
+            boolean exited;
+            try {
+                exited = process.waitFor(10, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                // An interrupt says nothing about the key: answering false would delete it
+                process.destroyForcibly();
+                throw e;
+            }
+            if (!exited) {
                 process.destroyForcibly();
                 return false;
             }
@@ -121,6 +129,8 @@ public final class SshKeyManager {
                     PosixFilePermissions.fromString("rw-r--r--"));
             BuildOutput.note("SSH public key recovered from existing private key.");
             return true;
+        } catch (InterruptedException e) {
+            throw e;
         } catch (Exception e) {
             return false;
         }

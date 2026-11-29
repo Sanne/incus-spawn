@@ -522,4 +522,23 @@ class SshKeyManagerTest {
         Files.writeString(config, "# mine\n\nInclude ~/.config/incus-spawn/ssh/config\n\nHost other\n");
         assertTrue(SshKeyManager.hasSshConfigInclude());
     }
+
+    @Test
+    void anInterruptWhileDerivingThePublicKeyKeepsThePrivateKey() throws IOException {
+        // Instances already hold the public key of this private key: deleting it on an interrupt
+        // would cut every one of them off
+        SshKeyManager.ensureKeyPairExists();
+        var keyFile = tempDir.resolve(".config/incus-spawn/ssh/id_ed25519");
+        var original = Files.readString(keyFile);
+        Files.delete(tempDir.resolve(".config/incus-spawn/ssh/id_ed25519.pub"));
+
+        Thread.currentThread().interrupt();
+        try {
+            assertThrows(RuntimeException.class, SshKeyManager::ensureKeyPairExists);
+            assertTrue(Thread.currentThread().isInterrupted(), "the interrupt is kept for the caller");
+        } finally {
+            Thread.interrupted();
+        }
+        assertEquals(original, Files.readString(keyFile), "the private key is kept");
+    }
 }
