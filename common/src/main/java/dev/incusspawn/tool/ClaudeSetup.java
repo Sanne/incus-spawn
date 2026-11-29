@@ -247,8 +247,7 @@ public class ClaudeSetup implements ToolSetup {
     @Override
     public List<EnvEntry> envEntries(Map<String, String> resolvedParams,
                                      Map<String, String> accountSelection) {
-        var account = SpawnConfig.load().getClaude()
-                .accountNamed(accountSelection.get(SpawnConfig.ClaudeConfig.NAMESPACE));
+        var account = selectedAccount(accountSelection);
         var type = account == null ? null : account.effectiveType();
         var entries = new ArrayList<EnvEntry>();
         entries.add(EnvEntry.prepend("PATH", "$HOME/.local/bin", ":").expandingAtLogin());
@@ -268,17 +267,32 @@ public class ClaudeSetup implements ToolSetup {
     }
 
     @Override
-    public void install(Container c, java.util.Map<String, String> resolvedParams) {
+    public void install(Container c, Map<String, String> resolvedParams) {
+        install(c, resolvedParams, Map.of());
+    }
+
+    @Override
+    public void install(Container c, Map<String, String> resolvedParams, Map<String, String> accountSelection) {
         installBinary(c);
         linkSkillsDir(c);
-        var claude = SpawnConfig.load().getClaude();
-        syncGcloudStub(c, claude);
-        configureSettings(c, claude, resolvedParams);
+        var type = selectedAccountType(accountSelection);
+        syncGcloudStub(c, type == SpawnConfig.ClaudeAccountType.VERTEX);
+        configureSettings(c, type, resolvedParams);
     }
 
     @Override
     public void refreshInherited(Container c) {
-        syncGcloudStub(c, SpawnConfig.load().getClaude());
+        refreshInherited(c, Map.of());
+    }
+
+    /**
+     * A child that only inherits Claude keeps the stub its own account selection calls for, as
+     * {@link #envEntries(Map, Map)} bakes that selection's variables: a child of a Vertex-pinned
+     * parent would otherwise lose the stub whenever the host default is not Vertex.
+     */
+    @Override
+    public void refreshInherited(Container c, Map<String, String> accountSelection) {
+        syncGcloudStub(c, selectedAccountType(accountSelection) == SpawnConfig.ClaudeAccountType.VERTEX);
         c.writeFile(LOGIN_AUTH_PATH, LOGIN_AUTH_SCRIPT);
     }
 
@@ -292,13 +306,29 @@ public class ClaudeSetup implements ToolSetup {
     }
 
     @Override
-    public void reconfigure(Container c, java.util.Map<String, String> resolvedParams) {
-        var claude = SpawnConfig.load().getClaude();
-        syncGcloudStub(c, claude);
-        configureSettings(c, claude, resolvedParams);
+    public void reconfigure(Container c, Map<String, String> resolvedParams) {
+        reconfigure(c, resolvedParams, Map.of());
     }
 
-    private void installBinary(Container c) {
+    @Override
+    public void reconfigure(Container c, Map<String, String> resolvedParams, Map<String, String> accountSelection) {
+        var type = selectedAccountType(accountSelection);
+        syncGcloudStub(c, type == SpawnConfig.ClaudeAccountType.VERTEX);
+        configureSettings(c, type, resolvedParams);
+    }
+
+    /** The Claude account a build selected, or the default when it selected none; null when there is none. */
+    private static SpawnConfig.ClaudeAccount selectedAccount(Map<String, String> accountSelection) {
+        return SpawnConfig.load().getClaude()
+                .accountNamed(accountSelection.get(SpawnConfig.ClaudeConfig.NAMESPACE));
+    }
+
+    private static SpawnConfig.ClaudeAccountType selectedAccountType(Map<String, String> accountSelection) {
+        var account = selectedAccount(accountSelection);
+        return account == null ? null : account.effectiveType();
+    }
+
+    void installBinary(Container c) {
         BuildOutput.stepStart("Installing Claude Code");
         c.sh("mkdir -p /home/agentuser/.local/bin && " +
                 "chown -R agentuser:agentuser /home/agentuser/.local");
@@ -384,8 +414,8 @@ public class ClaudeSetup implements ToolSetup {
      * Outside Vertex mode: remove a leftover stub (from a parent built with Vertex)
      * so it doesn't shadow a real gcloud installed later.
      */
-    public void syncGcloudStub(Container c, SpawnConfig.ClaudeConfig claude) {
-        if (claude.isUseVertex()) {
+    public void syncGcloudStub(Container c, boolean useVertex) {
+        if (useVertex) {
             if (c.sh(keepGcloudCheck(GCLOUD_STUB_PATH)).success()) {
                 return;
             }
@@ -439,6 +469,13 @@ public class ClaudeSetup implements ToolSetup {
     }
 
     void configureSettings(Container c, SpawnConfig.ClaudeConfig claudeConfig, Map<String, String> params) {
+        var type = claudeConfig.isUseVertex() ? SpawnConfig.ClaudeAccountType.VERTEX
+                : claudeConfig.isOauthMode() ? SpawnConfig.ClaudeAccountType.OAUTH
+                : SpawnConfig.ClaudeAccountType.API_KEY;
+        configureSettings(c, type, params);
+    }
+
+    private void configureSettings(Container c, SpawnConfig.ClaudeAccountType accountType, Map<String, String> params) {
         BuildOutput.stepStart("Configuring Claude Code");
         // Claude Code's telemetry stays on, deliberately (ClaudeSetupTest pins it).
         // DO_NOT_TRACK, DISABLE_TELEMETRY and CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC each
@@ -495,7 +532,8 @@ public class ClaudeSetup implements ToolSetup {
                   "officialMarketplaceAutoInstallAttempted": true,
                   "officialMarketplaceAutoInstalled": true,
                 """);
-        if (!claudeConfig.isUseVertex() && !claudeConfig.isOauthMode()) {
+        if (accountType != SpawnConfig.ClaudeAccountType.VERTEX
+                && accountType != SpawnConfig.ClaudeAccountType.OAUTH) {
             claudeJsonBuilder.append("""
                   "customApiKeyResponses": {
                     "approved": ["sk-ant-placeholder"],

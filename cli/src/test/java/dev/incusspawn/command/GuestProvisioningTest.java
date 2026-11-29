@@ -968,7 +968,7 @@ class GuestProvisioningTest {
         var child = new ImageDef();
         child.setName("tpl-child");
 
-        GuestProvisioning.refreshInheritedTools(container, new BuildTools.ToolResolution(List.of(), ancestors));
+        GuestProvisioning.refreshInheritedTools(container, new BuildTools.ToolResolution(List.of(), ancestors), Map.of());
         GuestProvisioning.writeEnvFile(container, child, Map.of(), ancestors, "tpl-child");
 
         verify(incus).shellExec("test", "rm", "-f", "/etc/profile.d/isx-gemini-login.sh");
@@ -1004,7 +1004,7 @@ class GuestProvisioningTest {
         // A parent built before #1108 has neither script, and a child that only inherits the
         // tools never runs their setup: without these its model calls present a stale token
         var claudeSetup = spy(new ClaudeSetup());
-        doNothing().when(claudeSetup).syncGcloudStub(any(), any());
+        doNothing().when(claudeSetup).syncGcloudStub(any(), anyBoolean());
 
         var incus = mock(IncusClient.class);
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
@@ -1015,9 +1015,11 @@ class GuestProvisioningTest {
                 new BuildTools.ResolvedTool("codex", new CodexSetup(), Map.of()));
         var resolution = new BuildTools.ToolResolution(List.of(), ancestors);
 
-        GuestProvisioning.refreshInheritedTools(container, resolution);
+        GuestProvisioning.refreshInheritedTools(container, resolution, Map.of("github", "work"));
 
-        verify(claudeSetup).syncGcloudStub(eq(container), any());
+        // The child's own selection reaches the tool, so a Vertex pin keeps the stub it needs.
+        verify(claudeSetup).refreshInherited(container, Map.of("github", "work"));
+        verify(claudeSetup).syncGcloudStub(eq(container), anyBoolean());
         verify(incus).shellExec(eq("test"), eq("sh"), eq("-c"), contains("cat > '/etc/profile.d/isx-zz-claude-auth.sh'"));
         verify(incus).shellExec(eq("test"), eq("sh"), eq("-c"), contains("cat > '/etc/profile.d/isx-zz-codex-auth.sh'"));
     }
@@ -1034,9 +1036,9 @@ class GuestProvisioningTest {
         var effective = List.of(resolved);
         var resolution = new BuildTools.ToolResolution(effective, ancestors);
 
-        GuestProvisioning.refreshInheritedTools(container, resolution);
+        GuestProvisioning.refreshInheritedTools(container, resolution, Map.of());
 
-        verify(claudeSetup, never()).refreshInherited(any());
+        verify(claudeSetup, never()).refreshInherited(any(), any());
         verifyNoInteractions(incus);
     }
 
@@ -1051,7 +1053,7 @@ class GuestProvisioningTest {
         var effective = List.<BuildTools.ResolvedTool>of();
         var resolution = new BuildTools.ToolResolution(effective, ancestors);
 
-        GuestProvisioning.refreshInheritedTools(container, resolution);
+        GuestProvisioning.refreshInheritedTools(container, resolution, Map.of());
 
         verifyNoInteractions(incus);
     }

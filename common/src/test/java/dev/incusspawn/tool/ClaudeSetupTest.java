@@ -530,10 +530,7 @@ class ClaudeSetupTest {
         when(incus.shellExec(eq(CONTAINER), eq("sh"), eq("-c"), eq(ClaudeSetup.keepGcloudCheck(ClaudeSetup.GCLOUD_STUB_PATH))))
                 .thenReturn(OK);
 
-        var claude = new SpawnConfig.ClaudeConfig();
-        claude.setUseVertex(true);
-
-        new ClaudeSetup().syncGcloudStub(new Container(incus, CONTAINER), claude);
+        new ClaudeSetup().syncGcloudStub(new Container(incus, CONTAINER), true);
 
         verify(incus, never()).shellExec(eq(CONTAINER),
                 eq("sh"), eq("-c"), contains("cat > "));
@@ -547,10 +544,7 @@ class ClaudeSetupTest {
         when(incus.shellExec(eq(CONTAINER), eq("sh"), eq("-c"), eq(ClaudeSetup.keepGcloudCheck(ClaudeSetup.GCLOUD_STUB_PATH))))
                 .thenReturn(new IncusClient.ExecResult(1, "", ""));
 
-        var claude = new SpawnConfig.ClaudeConfig();
-        claude.setUseVertex(true);
-
-        new ClaudeSetup().syncGcloudStub(new Container(incus, CONTAINER), claude);
+        new ClaudeSetup().syncGcloudStub(new Container(incus, CONTAINER), true);
 
         var captor = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(incus, atLeastOnce()).shellExec(eq(CONTAINER),
@@ -566,9 +560,7 @@ class ClaudeSetupTest {
         var incus = mock(IncusClient.class);
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
 
-        var claude = new SpawnConfig.ClaudeConfig();
-
-        new ClaudeSetup().syncGcloudStub(new Container(incus, CONTAINER), claude);
+        new ClaudeSetup().syncGcloudStub(new Container(incus, CONTAINER), false);
 
         var captor = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(incus, atLeastOnce()).shellExec(eq(CONTAINER),
@@ -583,5 +575,90 @@ class ClaudeSetupTest {
         var cache = new DownloadCache(tempDir);
         var setup = new ClaudeSetup(cache);
         assertEquals("claude", setup.name());
+    }
+
+    /** Saves an API-key account {@code key} and a Vertex account {@code corp}, with {@code defaultName} the default. */
+    private static void saveKeyAndVertexAccounts(String defaultName) {
+        var config = SpawnConfig.load();
+        var keyAcct = new SpawnConfig.ClaudeAccount();
+        keyAcct.setApiKey("sk-ant-default");
+        var vertexAcct = new SpawnConfig.ClaudeAccount();
+        vertexAcct.setType(SpawnConfig.ClaudeAccountType.VERTEX);
+        vertexAcct.setVertexProjectId("proj-1");
+        vertexAcct.setCloudMlRegion("us-east5");
+        config.getClaude().setAccounts(Map.of("key", keyAcct, "corp", vertexAcct));
+        config.getClaude().setDefaultAccount(defaultName);
+        config.save();
+    }
+
+    /** A guest where every command succeeds and no gcloud is there to keep. */
+    private static IncusClient guestWithoutGcloud() {
+        var incus = mock(IncusClient.class);
+        when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
+        when(incus.shellExec(eq(CONTAINER), eq("sh"), eq("-c"),
+                eq(ClaudeSetup.keepGcloudCheck(ClaudeSetup.GCLOUD_STUB_PATH))))
+                .thenReturn(new IncusClient.ExecResult(1, "", ""));
+        return incus;
+    }
+
+    private static void verifyStubRemoved(IncusClient incus) {
+        verify(incus).shellExec(eq(CONTAINER), eq("sh"), eq("-c"),
+                eq(ClaudeSetup.isxStubCheck(ClaudeSetup.GCLOUD_STUB_PATH) + " && rm -f " + ClaudeSetup.GCLOUD_STUB_PATH));
+    }
+
+    @Test
+    void reconfigureUsesSelectedAccountRatherThanGlobalDefault() {
+        saveKeyAndVertexAccounts("key");
+        var incus = guestWithoutGcloud();
+
+        new ClaudeSetup().reconfigure(new Container(incus, CONTAINER), Map.of(), Map.of("claude", "corp"));
+
+        var written = (JqObject) JqValues.parseStrict(writtenClaudeJson(incus));
+        assertFalse(written.has("customApiKeyResponses"),
+                "Pinned Vertex account must not bake API-key approval into .claude.json");
+        verify(incus).shellExec(eq(CONTAINER), eq("chmod"), eq("+x"), eq(ClaudeSetup.GCLOUD_STUB_PATH));
+    }
+
+    @Test
+    void installUsesSelectedAccountRatherThanGlobalDefault() {
+        saveKeyAndVertexAccounts("key");
+        var incus = guestWithoutGcloud();
+        var setup = spy(new ClaudeSetup());
+        doNothing().when(setup).installBinary(any());
+
+        setup.install(new Container(incus, CONTAINER), Map.of(), Map.of("claude", "corp"));
+
+        var written = (JqObject) JqValues.parseStrict(writtenClaudeJson(incus));
+        assertFalse(written.has("customApiKeyResponses"),
+                "Pinned Vertex account must not bake API-key approval into .claude.json");
+        verify(incus).shellExec(eq(CONTAINER), eq("chmod"), eq("+x"), eq(ClaudeSetup.GCLOUD_STUB_PATH));
+    }
+
+    @Test
+    void anApiKeyPinOverAVertexDefaultApprovesTheKeyAndDropsTheStub() {
+        saveKeyAndVertexAccounts("corp");
+        var incus = guestWithoutGcloud();
+
+        new ClaudeSetup().reconfigure(new Container(incus, CONTAINER), Map.of(), Map.of("claude", "key"));
+
+        var written = (JqObject) JqValues.parseStrict(writtenClaudeJson(incus));
+        assertTrue(written.has("customApiKeyResponses"),
+                "Pinned API-key account must approve the placeholder key in .claude.json");
+        verifyStubRemoved(incus);
+        verify(incus, never()).shellExec(eq(CONTAINER), eq("chmod"), eq("+x"), eq(ClaudeSetup.GCLOUD_STUB_PATH));
+    }
+
+    @Test
+    void aChildOfAVertexPinnedParentKeepsTheStubOverAnApiKeyDefault() {
+        // The child inherits Claude without setting it up again, and its account selection
+        // carries the parent's pin: refreshing must not remove the stub its Vertex variables need.
+        saveKeyAndVertexAccounts("key");
+        var incus = guestWithoutGcloud();
+
+        new ClaudeSetup().refreshInherited(new Container(incus, CONTAINER), Map.of("claude", "corp"));
+
+        verify(incus).shellExec(eq(CONTAINER), eq("chmod"), eq("+x"), eq(ClaudeSetup.GCLOUD_STUB_PATH));
+        verify(incus, never()).shellExec(eq(CONTAINER), eq("sh"), eq("-c"),
+                eq(ClaudeSetup.isxStubCheck(ClaudeSetup.GCLOUD_STUB_PATH) + " && rm -f " + ClaudeSetup.GCLOUD_STUB_PATH));
     }
 }

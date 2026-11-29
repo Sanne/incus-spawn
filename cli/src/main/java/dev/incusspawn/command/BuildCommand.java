@@ -1733,7 +1733,8 @@ public class BuildCommand extends BaseCommand {
         removePackages(container, imageDef);
 
         var toolResolution = collectEffectiveTools(imageDef, defs);
-        refreshInheritedTools(container, toolResolution);
+        var accountSelection = ImageDef.resolveAccounts(imageDef, defs);
+        refreshInheritedTools(container, toolResolution, accountSelection);
         enablePackageRepos(container, imageDef, toolResolution.effective(), toolResolution.ancestors(), defs);
         installAllPackages(container, imageDef, toolResolution.effective(), toolResolution.ancestors(), defs);
 
@@ -1742,7 +1743,7 @@ public class BuildCommand extends BaseCommand {
         // Install hooks can authenticate (gh derives the Git identity here). A login must already
         // see each tool's placeholder, so the delivered proof profile can replace it.
         writeEnvFile(container, imageDef, defs, allTools, canonicalName);
-        runToolSetup(container, toolResolution, ImageDef.resolveAccounts(imageDef, defs));
+        runToolSetup(container, toolResolution, accountSelection);
         // After tool setup, not before: a parent without gh still carries a GitHub stamp, and
         // writing an identity first would create the .gitconfig whose absence is how gh's setup
         // knows to write its git defaults.
