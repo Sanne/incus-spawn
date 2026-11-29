@@ -130,6 +130,8 @@ The reasons:
   It copies skel with `cp -an` (no clobbering) and ignores the copy's exit status, because GNU coreutils 9.2 to 9.4 exit 1 whenever `-n` leaves a file alone, which after a normal `useradd -m` is every file (#981).
   Only the copy is best-effort: the ownership and mode steps after it still fail the build.
   It then chowns everything except mount points (which belong to the host), and sets the home to the `0700` that `useradd -m` would have given it (a directory created by a mount is `0755`).
+  The chown is `Container.chownOutsideMounts`, which skips a mount point by asking `mountpoint -q`, so a bind mount from the same filesystem is skipped too, where `find -xdev` would visit it.
+  A tool's `Container.chown` of its config directory falls back to it when `chown -R` fails, since a read-only host resource can sit under `~/.claude` or another agent's directory; a failure outside the mounts still fails the build.
   On a fresh home this does exactly what `useradd -m` plus `chown -R` did.
 - **Host resources are not best-effort; repo references are.**
   A repo reference has a correct fallback, a network clone that is slower but gives the same result, so #826 degrades to it when slots run out, saying so on the repo's progress line.

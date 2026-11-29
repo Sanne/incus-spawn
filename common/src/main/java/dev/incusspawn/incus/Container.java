@@ -78,7 +78,12 @@ public class Container {
     public void waitForPath(String path) {
         for (int i = 0; i < 30; i++) {
             if (exec("test", "-e", path).success()) return;
-            try { Thread.sleep(500); } catch (InterruptedException e) { break; }
+            try {
+                Thread.sleep(500);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IncusException("Interrupted waiting for " + path + " in " + name, e);
+            }
         }
         throw new IncusException("Timed out waiting for " + path + " in " + name);
     }
@@ -253,9 +258,29 @@ public class Container {
         return false;
     }
 
-    /** Set ownership recursively. */
+    /**
+     * A shell command that owns {@code path} and everything below it to {@code owner}, except the
+     * mount points below it and what they hold, which belong to the host: a read-only host
+     * resource under the path makes {@code chown -R} fail even where the owner already matches.
+     * Symlinks are owned themselves, never their targets. A failure anywhere else fails the
+     * command. User creation runs it on the home (design/host-resources.md "The agent's home may
+     * already exist"), and {@link #chown} once {@code chown -R} has failed.
+     */
+    public static String chownOutsideMounts(String path, String owner) {
+        var p = shellQuote(path);
+        var o = shellQuote(owner);
+        return "chown -h -- " + o + " " + p + " && find " + p
+                + " -mindepth 1 -exec mountpoint -q {} \\; -prune -o -exec chown -h -- " + o + " {} +";
+    }
+
+    /**
+     * Set ownership recursively, failing when the path itself or anything below it outside a
+     * mount cannot be owned. Only when {@code chown -R} fails is the tree walked again around the
+     * mounts below the path ({@link #chownOutsideMounts}), so the usual case stays one exec.
+     */
     public void chown(String path, String owner) {
-        exec("chown", "-R", owner, path);
+        if (exec("chown", "-R", owner, path).success()) return;
+        sh(chownOutsideMounts(path, owner)).assertSuccess("Failed to chown " + path);
     }
 
     /** Push a directory recursively into the container. */

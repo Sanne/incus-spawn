@@ -2785,7 +2785,8 @@ class BuildCommandTest {
         var bin = Files.createDirectories(tempDir.resolve("bin"));
         var chownLog = tempDir.resolve("chown.log");
         writeStub(bin.resolve("mountpoint"), "[ \"$2\" = \"" + mount + "\" ]");
-        writeStub(bin.resolve("chown"), "shift; [ \"$1\" = agentuser:agentuser ] && shift; echo \"$@\" >> " + chownLog);
+        writeStub(bin.resolve("chown"), "while [ \"$1\" = -h ] || [ \"$1\" = -- ]; do shift; done; "
+                + "[ \"$1\" = agentuser:agentuser ] || exit 1; shift; echo \"$@\" >> " + chownLog);
         // GNU coreutils 9.2 to 9.4 and BSD cp exit 1 when -n leaves a file alone, as it does
         // .bashrc here (#981): stub that, so the result does not depend on the host's cp.
         writeStub(bin.resolve("cp"), "PATH=${PATH#*:} cp \"$@\" || exit; exit 1");

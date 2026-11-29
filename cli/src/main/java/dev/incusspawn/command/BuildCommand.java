@@ -3239,10 +3239,9 @@ public class BuildCommand extends BaseCommand {
      * {@code useradd -m} is every file (#981). The ownership and mode steps still fail the build.
      */
     static final String AGENT_HOME_OWNERSHIP =
-            "cp -an /etc/skel/. /home/agentuser/; chown agentuser:agentuser /home/agentuser && "
-            + "chmod 700 /home/agentuser && "
-            + "find /home/agentuser -mindepth 1 -exec mountpoint -q {} \\; -prune "
-            + "-o -exec chown -h agentuser:agentuser {} +";
+            "cp -an /etc/skel/. /home/agentuser/; "
+            + Container.chownOutsideMounts("/home/agentuser", "agentuser:agentuser")
+            + " && chmod 700 /home/agentuser";
 
     /**
      * Attach every disk device the build needs while the instance is still stopped (#828). On a VM

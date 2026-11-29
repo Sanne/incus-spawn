@@ -383,6 +383,45 @@ class YamlToolSetupTest {
     }
 
     @Test
+    void anInterruptedMountWaitStillDetachesTheDevice(@TempDir Path tempDir) throws IOException {
+        var incus = mockIncusWithArch();
+        when(incus.machineType(CONTAINER)).thenReturn(dev.incusspawn.incus.MachineType.VM);
+        when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
+        // The mount never shows up, and the build is interrupted while it waits
+        when(incus.shellExec(CONTAINER, "test", "-e", "/mnt/isx-download-file"))
+                .thenReturn(new IncusClient.ExecResult(1, "", ""));
+        doAnswer(invocation -> {
+            Thread.currentThread().interrupt();
+            return null;
+        }).when(incus).deviceAdd(eq(CONTAINER), eq("dl-file-vm-file"), eq("disk"), any(String[].class));
+        // An Incus request on an interrupted thread fails at once, as a blocking socket does
+        var interruptedAtRemove = new AtomicReference<Boolean>();
+        doAnswer(invocation -> {
+            interruptedAtRemove.set(Thread.currentThread().isInterrupted());
+            return null;
+        }).when(incus).deviceRemove(CONTAINER, "dl-file-vm-file");
+
+        var downloaded = Files.writeString(tempDir.resolve("tool.zip"), "fake").toAbsolutePath();
+        var downloadCache = mock(DownloadCache.class);
+        when(downloadCache.download(anyString(), any())).thenReturn(downloaded);
+        var dl = new ToolDef.DownloadEntry();
+        dl.setUrl("https://example.com/tool.zip");
+        dl.setDestinationFile("/opt/downloads/tool.zip");
+        var def = new ToolDef();
+        def.setName("vm-file");
+        def.setDownloads(List.of(dl));
+
+        try {
+            assertThrows(dev.incusspawn.incus.IncusException.class,
+                    () -> new YamlToolSetup(def, downloadCache).install(new Container(incus, CONTAINER), Map.of()));
+            assertEquals(Boolean.FALSE, interruptedAtRemove.get(), "the device is detached on a thread free to ask Incus");
+            assertTrue(Thread.currentThread().isInterrupted(), "the interrupt is kept for the caller");
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
+    @Test
     void destinationFileTranslatesVmMountPathOnMac(@TempDir Path tempDir) throws IOException {
         var incus = mockIncusWithArch();
         when(incus.machineType(CONTAINER)).thenReturn(dev.incusspawn.incus.MachineType.VM);

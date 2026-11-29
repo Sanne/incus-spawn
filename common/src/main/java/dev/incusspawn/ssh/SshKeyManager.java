@@ -67,7 +67,15 @@ public final class SshKeyManager {
                     "-C", "incus-spawn managed key");
             pb.redirectErrorStream(true);
             var process = pb.start();
-            if (!process.waitFor(30, TimeUnit.SECONDS)) {
+            boolean exited;
+            try {
+                exited = process.waitFor(30, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                // Left running, ssh-keygen could still write a key pair after this one gave up
+                process.destroyForcibly();
+                throw e;
+            }
+            if (!exited) {
                 process.destroyForcibly();
                 throw new RuntimeException("ssh-keygen timed out");
             }
@@ -83,7 +91,10 @@ public final class SshKeyManager {
 
             // The path is for a log, not for the person setting up (#2528)
             dev.incusspawn.ClientLog.debug("SSH key pair generated at " + Environment.sshDir());
-        } catch (IOException | InterruptedException e) {
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException("Interrupted while generating SSH key pair", e);
+        } catch (IOException e) {
             throw new RuntimeException("Failed to generate SSH key pair: " + e.getMessage(), e);
         }
     }

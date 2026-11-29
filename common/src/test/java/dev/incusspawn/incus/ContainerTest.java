@@ -146,4 +146,117 @@ class ContainerTest {
                 () -> container.shDeclaredAsUser("tool 'x' verify", "agentuser", "true"));
         org.junit.jupiter.api.Assertions.assertEquals(java.util.List.of(0), codes);
     }
+
+    private static final IncusClient.ExecResult FAILED =
+            new IncusClient.ExecResult(1, "", "chown: changing ownership: Read-only file system");
+
+    @Test
+    void chownThatSucceedsIsOneExec() {
+        var incus = mock(IncusClient.class);
+        when(incus.shellExec("test", "chown", "-R", "agentuser:agentuser", "/home/agentuser/.claude")).thenReturn(OK);
+
+        new Container(incus, "test").chown("/home/agentuser/.claude", "agentuser:agentuser");
+
+        verify(incus).shellExec("test", "chown", "-R", "agentuser:agentuser", "/home/agentuser/.claude");
+        org.mockito.Mockito.verifyNoMoreInteractions(incus);
+    }
+
+    @Test
+    void chownFailingOnlyInAMountBelowThePathDoesNotFail() {
+        var incus = mock(IncusClient.class);
+        when(incus.shellExec("test", "chown", "-R", "agentuser:agentuser", "/home/agentuser/.claude")).thenReturn(FAILED);
+        when(incus.shellExec("test", "sh", "-c",
+                Container.chownOutsideMounts("/home/agentuser/.claude", "agentuser:agentuser"))).thenReturn(OK);
+
+        new Container(incus, "test").chown("/home/agentuser/.claude", "agentuser:agentuser");
+    }
+
+    @Test
+    void chownFailingOutsideTheMountsThrows() {
+        var incus = mock(IncusClient.class);
+        when(incus.shellExec("test", "chown", "-R", "agentuser:agentuser", "/home/agentuser/.claude")).thenReturn(FAILED);
+        when(incus.shellExec("test", "sh", "-c",
+                Container.chownOutsideMounts("/home/agentuser/.claude", "agentuser:agentuser"))).thenReturn(FAILED);
+
+        var e = org.junit.jupiter.api.Assertions.assertThrows(IncusException.class,
+                () -> new Container(incus, "test").chown("/home/agentuser/.claude", "agentuser:agentuser"));
+        assertTrue(e.getMessage().contains("/home/agentuser/.claude"), e.getMessage());
+    }
+
+    /**
+     * Runs {@link Container#chownOutsideMounts} under a real {@code sh} and {@code find}, with a
+     * {@code chown} stub that fails, as a read-only mount does, on every path in {@code failing}
+     * and logs every other one, and a {@code mountpoint} stub that answers yes for {@code mounts}.
+     */
+    private static int runChownScript(java.nio.file.Path dir, java.nio.file.Path tree,
+                                      java.util.List<java.nio.file.Path> mounts,
+                                      java.util.List<java.nio.file.Path> failing) throws Exception {
+        var bin = java.nio.file.Files.createDirectories(dir.resolve("bin"));
+        var chown = new StringBuilder("""
+                #!/bin/sh
+                while [ "$1" = -h ] || [ "$1" = -- ]; do shift; done
+                shift
+                for f in "$@"; do
+                  case $f in
+                """);
+        for (var f : failing) chown.append("    ").append(Container.shellQuote(f.toString())).append("|")
+                .append(Container.shellQuote(f.toString())).append("/*) exit 1 ;;\n");
+        chown.append("  esac\n  printf '%s\\n' \"$f\" >> ").append(Container.shellQuote(dir.resolve("chown.log").toString()))
+                .append("\ndone\n");
+        var mountpoint = new StringBuilder("#!/bin/sh\n[ \"$1\" = -q ] && shift\ncase $1 in\n");
+        for (var m : mounts) mountpoint.append("  ").append(Container.shellQuote(m.toString())).append(") exit 0 ;;\n");
+        mountpoint.append("esac\nexit 1\n");
+        for (var stub : java.util.Map.of("chown", chown, "mountpoint", mountpoint).entrySet()) {
+            java.nio.file.Files.writeString(bin.resolve(stub.getKey()), stub.getValue());
+            assertTrue(bin.resolve(stub.getKey()).toFile().setExecutable(true));
+        }
+        var process = new ProcessBuilder("sh", "-c", Container.chownOutsideMounts(tree.toString(), "agentuser:agentuser"))
+                .redirectErrorStream(true);
+        process.environment().put("PATH", bin + ":" + System.getenv("PATH"));
+        var started = process.start();
+        started.getInputStream().readAllBytes();
+        return started.waitFor();
+    }
+
+    @Test
+    void theRecursiveChownSkipsAReadOnlyMountBelowThePath(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)
+            throws Exception {
+        var tree = java.nio.file.Files.createDirectories(dir.resolve("claude"));
+        var mount = java.nio.file.Files.createDirectories(tree.resolve("commands"));
+        java.nio.file.Files.writeString(mount.resolve("review.md"), "x");
+        java.nio.file.Files.writeString(tree.resolve("settings.json"), "{}");
+
+        assertEquals(0, runChownScript(dir, tree, java.util.List.of(mount), java.util.List.of(mount)));
+        var owned = java.nio.file.Files.readAllLines(dir.resolve("chown.log"));
+        assertTrue(owned.contains(tree.toString()) && owned.contains(tree.resolve("settings.json").toString()), owned.toString());
+        assertTrue(owned.stream().noneMatch(p -> p.startsWith(mount.toString())), owned.toString());
+    }
+
+    @Test
+    void theRecursiveChownStillFailsOnThePathItself(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)
+            throws Exception {
+        var tree = java.nio.file.Files.createDirectories(dir.resolve("claude"));
+        assertEquals(1, runChownScript(dir, tree, java.util.List.of(), java.util.List.of(tree)));
+    }
+
+    @Test
+    void theRecursiveChownStillFailsBelowThePathOutsideAMount(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)
+            throws Exception {
+        var tree = java.nio.file.Files.createDirectories(dir.resolve("claude"));
+        var file = java.nio.file.Files.writeString(tree.resolve("settings.json"), "{}");
+        assertTrue(runChownScript(dir, tree, java.util.List.of(), java.util.List.of(file)) != 0);
+    }
+
+    @Test
+    void theRecursiveChownSkipsAMountWhoseNameNeedsEscaping(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)
+            throws Exception {
+        var tree = java.nio.file.Files.createDirectories(dir.resolve("claude"));
+        var mount = java.nio.file.Files.createDirectories(tree.resolve("my [commands]*"));
+        java.nio.file.Files.writeString(mount.resolve("review.md"), "x");
+
+        assertEquals(0, runChownScript(dir, tree, java.util.List.of(mount), java.util.List.of(mount)));
+        var owned = java.nio.file.Files.readAllLines(dir.resolve("chown.log"));
+        assertTrue(owned.contains(tree.toString()), owned.toString());
+        assertTrue(owned.stream().noneMatch(p -> p.startsWith(mount.toString())), owned.toString());
+    }
 }
