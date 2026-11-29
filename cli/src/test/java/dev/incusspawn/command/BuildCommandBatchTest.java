@@ -961,6 +961,28 @@ class BuildCommandBatchTest {
         verifyNoInteractions(cmd.incus);
     }
 
+    /** What the stubbed proxy check throws in place of exiting with the proxy's banner. */
+    private static final class ProxyDown extends RuntimeException { }
+
+    /**
+     * A batch whose bridge DNS sends intercepted domains to the proxy checks that it answers before
+     * it asks or builds anything, as a build by name does (#2789): with the proxy down, every build
+     * would otherwise fail at its first download.
+     */
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "--all", "--out-of-sync", "tpl-layer --with-parents", "tpl-layer --with-descendants", "--missing", "tpl-isx"})
+    void aBatchStopsBeforeItsFirstBuildWhileTheProxyIsDown(String args) {
+        daemon.network("incusbr0", Map.of("raw.dnsmasq", "address=/github.com/10.166.11.1"));
+        onLoader = c -> doThrow(new ProxyDown()).when(c).requireProxy();
+
+        assertThrows(ProxyDown.class, () -> build(args.split(" ")));
+
+        assertEquals(List.of(), built);
+        assertTrue(events.stream().noneMatch(e -> e.text().startsWith("Will rebuild")
+                        || e.text().startsWith("Will build") || e.text().startsWith("Out of date")), events.toString());
+    }
+
     /** Further stubbing of a build's tool loader, for a test that needs more than {@link #tools}. */
     private java.util.function.Consumer<BuildCommand> onLoader = cmd -> { };
 

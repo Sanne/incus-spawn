@@ -257,6 +257,12 @@ public class BuildCommand extends BaseCommand {
         ProxyHealthCheck.requireProxy(incus);
     }
 
+    /** {@link #requireProxy()} when the bridge's DNS sends intercepted domains to the proxy, before any build of a run asks or starts. */
+    private void requireProxyIfIntercepted() {
+        var dnsOverrides = ProxyConfig.getDnsOverrides(incus);
+        if (!dnsOverrides.isEmpty() && dnsOverrides.contains("address=/")) requireProxy();
+    }
+
     /** Whether isx is set up to build, running {@code isx init} first when it is not; a test's build is. */
     boolean requireInit() {
         return InitCommand.requireInit();
@@ -472,6 +478,8 @@ public class BuildCommand extends BaseCommand {
         if (templatesToRebuild.isEmpty()) return;
         requireKnownTools(templatesToRebuild, defs);
         var askAfter = preflightBeforeConfirm(templatesToRebuild, defs);
+        // A batch never reaches build(), whose check this is (#2789)
+        requireProxyIfIntercepted();
 
         if (!confirmBatch(outdatedOnly ? "Out of date, to rebuild: " : "Will rebuild, in this order: ",
                 templatesToRebuild, defs)) return;
@@ -726,6 +734,7 @@ public class BuildCommand extends BaseCommand {
         var chain = withParentsChain(targets, defs);
         requireKnownTools(chain, defs);
         var askAfter = preflightBeforeConfirm(chain, defs);
+        requireProxyIfIntercepted();
 
         if (!confirmBatch("Will rebuild, in this order: ", chain, defs)) return;
         if (askAfter) warnUnbranchable(chain, defs);
@@ -742,6 +751,7 @@ public class BuildCommand extends BaseCommand {
         var chain = withDescendantsChain(targets, defs);
         requireKnownTools(chain, defs);
         var askAfter = preflightBeforeConfirm(chain, defs);
+        requireProxyIfIntercepted();
 
         if (!confirmBatch("Will rebuild, in this order: ", chain, defs)) return;
         if (askAfter) warnUnbranchable(chain, defs);
@@ -778,8 +788,7 @@ public class BuildCommand extends BaseCommand {
      */
     private void build(List<ImageDef> targets, Map<String, ImageDef> defs) {
         if (targets.isEmpty()) return;
-        var dnsOverrides = ProxyConfig.getDnsOverrides(incus);
-        if (!dnsOverrides.isEmpty() && dnsOverrides.contains("address=/")) requireProxy();
+        requireProxyIfIntercepted();
 
         if (targets.size() == 1) {
             buildChain(targets.getFirst(), defs);
