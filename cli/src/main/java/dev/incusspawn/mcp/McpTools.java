@@ -156,16 +156,17 @@ final class McpTools {
                         .string("cwd", "Working directory (default: the template's workdir, "
                                 + "else /home/agentuser); a leading ~ and relative paths are from the home directory", false)
                         .stringMap("env", "Extra environment variables")
-                        .string("stdin", "Text to send to the command's standard input", false)
+                        .string("stdin", "Text to send to the command's standard input (foreground only)", false)
                         .integer("timeout_seconds", "Kill the command after this many seconds "
-                                + "(by default it has no limit)", false)
+                                + "(by default it has no limit; foreground only)", false)
                         .integer("max_output_bytes", "How much of the end of each of stdout and "
                                 + "stderr to return (default " + DEFAULT_OUTPUT_BYTES + ", max "
-                                + MAX_OUTPUT_BYTES + ")", false)
+                                + MAX_OUTPUT_BYTES + "; foreground only)", false)
                         .string("ask", ASK + " (stdout and stderr, interleaved). Needs Claude Code "
                                 + "in the instance.", false)
                         .bool("background", "Run as a background task and return its task_id "
-                                + "immediately (stdin, timeout_seconds and ask do not apply)")
+                                + "immediately; a background call that sets stdin, timeout_seconds, "
+                                + "max_output_bytes or ask is refused")
                         .string("idempotency_key", "Only with background. " + IDEMPOTENCY_KEY
                                 + " (the same instance, as a command).", false)
                         .build(),
@@ -873,14 +874,15 @@ final class McpTools {
         cwd = resolveCwd(cwd, IncusInstanceBackend.workdir(metadata));
         var env = args.stringMap("env");
         var stdin = args.string("stdin");
-        if (stdin != null && stdin.getBytes(StandardCharsets.UTF_8).length > MAX_STDIN_BYTES) {
-            throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "stdin is limited to " + MAX_STDIN_BYTES + " bytes");
-        }
         var ask = AskScript.checkQuestion(args.string("ask"));
-        if (ask != null) requireAsk(name);
         var key = McpSession.checkKey(args.string("idempotency_key"));
+        var timeout = args.integer("timeout_seconds");
+        var maxOutput = args.integer("max_output_bytes");
         if (args.bool("background")) {
             if (ask != null) throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "ask does not apply to a background command; set it on task_result");
+            if (stdin != null) throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "stdin does not apply to a background command");
+            if (timeout != null) throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "timeout_seconds does not apply to a background command");
+            if (maxOutput != null) throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "max_output_bytes does not apply to a background command; set max_bytes on task_result");
             var replayed = key == null ? null : tasks.keyed(name, Tasks.COMMAND, key);
             if (replayed != null) {
                 var node = taskNode(replayed)
@@ -906,8 +908,10 @@ final class McpTools {
             throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "idempotency_key applies to a background command only; "
                     + "set background: true");
         }
-        var timeout = args.integer("timeout_seconds");
-        var maxOutput = args.integer("max_output_bytes");
+        if (stdin != null && stdin.getBytes(StandardCharsets.UTF_8).length > MAX_STDIN_BYTES) {
+            throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "stdin is limited to " + MAX_STDIN_BYTES + " bytes");
+        }
+        if (ask != null) requireAsk(name);
         int limit = maxOutput == null ? DEFAULT_OUTPUT_BYTES : Math.clamp(maxOutput, 256, MAX_OUTPUT_BYTES);
 
         // This process's pid, not the session's: an instance session has none, and spans processes.
