@@ -548,7 +548,7 @@ Key design:
   A wildcard or LAN address would serve the default accounts to other hosts (#937).
   A failed health probe with the block pointing at another address that the host no longer has but that still has a listener on the health port (`/proc/net/tcp{,6}`, since that address no longer answers) is `STALE_GATEWAY`, not `STALE_DNS`.
   The proxy is up and needs a restart (#919).
-  The auto-restart (`requireProxy`, `checkOrWarn`, the TUI) restarts the service for it only when the service is active (`serviceRestartCanHelp`): with a foreground proxy it would start a second one beside it.
+  The auto-restart (`checkOrWarn`, the TUI) restarts the service for it only when the service is active (`serviceRestartCanHelp`): with a foreground proxy it would start a second one beside it.
   On Linux the proxy also notices by itself, `--gateway-ip` or not (#966).
   `Addresses.movedTo()` re-reads the bridge every `GATEWAY_CHECK_MILLIS` (60 s) and before a reload rewrites the block, and on a different address it skips the write (`GatewayMoved`), stops, and exits 1 so `Restart=on-failure` starts it on the new address.
   An unreadable bridge or one with no address is not a move.

@@ -531,24 +531,6 @@ public final class ProxyHealthCheck {
         BuildOutput.warnBanner(refusal.getFirst(), refusal.subList(1, refusal.size()).toArray(String[]::new));
     }
 
-    public static void requireProxy(IncusClient incus) {
-        var status = check(incus);
-        if (status == ProxyStatus.RUNNING) {
-            warnIfDrifted(incus);
-            return;
-        }
-        if (status == ProxyStatus.WAITING_FOR_DNS) {
-            if (waitForDns(incus)) { warnIfDrifted(incus); return; }
-            warnRefusal(ProxyStatus.WAITING_FOR_DNS);
-            System.exit(1);
-        }
-        if (serviceRestartCanHelp(status) && tryAutoRestart(incus)) {
-            if (waitForDns(incus)) { warnIfDrifted(incus); return; }
-        }
-        warnRefusal(check(incus));
-        System.exit(1);
-    }
-
     public static boolean checkOrWarn(IncusClient incus) {
         var status = check(incus);
         if (status == ProxyStatus.RUNNING) {
