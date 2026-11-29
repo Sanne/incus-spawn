@@ -20,7 +20,6 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -1334,7 +1333,10 @@ public final class VmManager {
             try {
                 diskVersion = Files.exists(versionFile) ? Files.readString(versionFile).strip() : "untracked";
             } catch (IOException e) {
-                throw new VmException("Failed to read appliance disk version at " + versionFile + ": " + e.getMessage(), e);
+                // A good disk with an unreadable stamp (a wrong owner, an EIO) still boots.
+                BuildOutput.warn("Could not read the appliance disk's version: " + e.getMessage(),
+                        "The VM starts on its current appliance.");
+                return;
             }
             if (diskIsCurrent(currentVersion, diskVersion)) return;
             // Downloaded before the old disk goes: a failed download keeps it, and the old
@@ -1371,18 +1373,21 @@ public final class VmManager {
                 raf.getFD().sync();
             }
             validateBtrfsMagic(tmp);
-            try {
-                Files.move(tmp, Environment.vmDiskImage(),
-                        StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            } catch (AtomicMoveNotSupportedException e) {
-                Files.move(tmp, Environment.vmDiskImage(), StandardCopyOption.REPLACE_EXISTING);
-            }
-            Files.writeString(versionFile, currentVersion);
-            BuildOutput.stepDone();
+            Files.move(tmp, Environment.vmDiskImage(),
+                    StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (IOException e) {
             BuildOutput.stepBreak();
             try { Files.deleteIfExists(tmp); } catch (IOException ignored) {}
             throw new VmException("Failed to extract disk image: " + e.getMessage(), e);
+        }
+        BuildOutput.stepDone();
+        // The new disk is in place: a stamp that cannot be written only costs a second
+        // replacement at the next start, so it does not fail this one.
+        try {
+            Files.writeString(versionFile, currentVersion);
+        } catch (IOException e) {
+            BuildOutput.warn("Could not record the appliance disk's version: " + e.getMessage(),
+                    "The VM starts on the new appliance disk, and the next start unpacks it again.");
         }
     }
 

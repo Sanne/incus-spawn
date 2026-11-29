@@ -242,6 +242,49 @@ class VmManagerTest {
         }
     }
 
+    /** A replacement disk that fails to extract leaves the old root disk in place, never a missing one. */
+    @Test
+    void aFailedRootDiskReplacementKeepsTheOldDisk() throws IOException {
+        assumeTrue(System.getenv("ISX_APPLIANCE_DIR") == null || System.getenv("ISX_APPLIANCE_DIR").isBlank(),
+                "ISX_APPLIANCE_DIR names a real appliance directory");
+        var version = VmManager.resolvedApplianceVersion;
+        VmManager.resolvedApplianceVersion = "0.6.0";
+        try {
+            Files.createDirectories(Environment.vmStateDir());
+            Files.createDirectories(Environment.applianceDir());
+            // The appliance files are already the new version's, so nothing is downloaded
+            Files.writeString(Environment.applianceDir().resolve("version"), "0.6.0");
+            Files.writeString(Environment.applianceKernel(), "new kernel");
+            Files.writeString(Environment.applianceDiskImage(), "not gzip");
+            Files.writeString(Environment.vmDiskImage(), "old root disk");
+            Files.writeString(Environment.vmDiskVersion(), "0.5.3");
+
+            assertThrows(VmException.class, () -> RecordingOutput.during(VmManager::ensureDisk));
+
+            assertEquals("old root disk", Files.readString(Environment.vmDiskImage()));
+            assertEquals("0.5.3", Files.readString(Environment.vmDiskVersion()));
+            assertFalse(Files.exists(Environment.vmDiskImage().resolveSibling("disk.img.tmp")));
+        } finally {
+            VmManager.resolvedApplianceVersion = version;
+        }
+    }
+
+    /** A root disk whose version stamp cannot be read still boots, with a warning. */
+    @Test
+    void anUnreadableDiskVersionBootsTheCurrentDisk() throws IOException {
+        Files.createDirectories(Environment.vmStateDir());
+        Files.writeString(Environment.vmDiskImage(), "root disk");
+        // A directory in place of the stamp: Files.readString fails with an IOException
+        Files.createDirectories(Environment.vmDiskVersion());
+
+        var out = RecordingOutput.during(VmManager::ensureDisk);
+
+        var warnings = out.events(RecordingOutput.Kind.WARN);
+        assertTrue(warnings.stream().anyMatch(w -> w.msg().contains("Could not read the appliance disk's version")),
+                warnings.toString());
+        assertEquals("root disk", Files.readString(Environment.vmDiskImage()));
+    }
+
     @Test
     void swapSizeDefaultIs12G() {
         if (System.getenv("ISX_VM_SWAP") == null) {

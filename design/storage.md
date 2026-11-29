@@ -395,10 +395,10 @@ So every `isx vm stop` on a Mac ended in the signal: the next boot replayed the 
 An appliance from before the verb is still stopped that way, until a restart applies a newer one.
 Because the VM is gone by the time the script looks, it cannot see a cut-off itself, so `stopLocked` reports how the VM stopped (`VmManager.StopResult`: `SHUT_DOWN` or `SIGNALLED`).
 `stopLocked` warns on `SIGNALLED` whenever the disks are kept (`isx vm stop`, `restart`, `resize`, doctor's restart); `isx reset` and `isx vm reset`, which delete them next, stop quietly (`VmManager.stopToDelete`).
-`isx vm stop --require-clean` exits 4 on `SIGNALLED` and 1 on a stop that failed.
+`isx vm stop` exits 1 on a stop that failed, and `--require-clean` adds only exit 4 on `SIGNALLED`.
 The script passes that flag and, on 4 or when the VM outlives isx (then it signals the VM itself), warns that the kept disk may need recovery, then and in its closing lines.
 With an appliance from before #881 that warning appears on every Mac uninstall with a running VM: "kept" means "as intact as after `isx vm stop`", which there is a tree-log replay.
-The exit status is opt-in so that `isx vm stop && ...` keeps working where every stop is still a signalled one.
+Exit 4 is opt-in so that `isx vm stop && ...` keeps working where every stop is still a signalled one.
 An isx from before the flag rejects it with 2; the script then runs a plain `isx vm stop` and, since that isx cannot say how it went, warns that it cannot tell.
 `isx` is asked for the counts through a temporary file rather than a pipe, so `$(...)` does not wait for a child isx left holding its output.
 `bounded` runs the command in a process group of its own under a watchdog that SIGKILLs the group, since a bare `alarm` does nothing to a command that ignores SIGALRM (an ignored disposition survives `exec`) and does not reach anything the command started.

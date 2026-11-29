@@ -1081,7 +1081,8 @@ The guest stops Incus and its instances and syncs the disks.
 isx warns when the guest did not shut down and had to be stopped with signals, which loses the writes of the last few minutes.
 That happens at every stop of an appliance from before the fix for [#881](https://github.com/Sanne/incus-spawn/issues/881), until `isx vm restart` applies a newer appliance.
 
-With `--require-clean`, such a stop also exits 4, and a VM isx could not stop exits 1.
+A VM isx could not stop exits 1, with or without `--require-clean`.
+With `--require-clean`, a stop that needed signals also exits 4.
 
 ### `isx vm restart`
 
