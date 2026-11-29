@@ -20,6 +20,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -394,7 +395,7 @@ public final class VmManager {
             return HostLock.acquire(Environment.vmStateDir().resolve("vm.lock"),
                     "managing the VM", BuildOutput::note);
         } catch (HostLock.HostLockException e) {
-            throw new VmException(e.getMessage());
+            throw new VmException(e.getMessage(), e);
         }
     }
 
@@ -681,7 +682,7 @@ public final class VmManager {
         } catch (IOException e) {
             throw new VmException("Could not download appliance " + applianceVersion() + ": " + e.getMessage()
                     + "\nThe VM was not stopped. Run 'isx vm restart' again once github.com can be reached."
-                    + "\nMeanwhile 'isx vm stop' then 'isx vm start' boots the current appliance again.");
+                    + "\nMeanwhile 'isx vm stop' then 'isx vm start' boots the current appliance again.", e);
         }
     }
 
@@ -1333,7 +1334,7 @@ public final class VmManager {
             try {
                 diskVersion = Files.exists(versionFile) ? Files.readString(versionFile).strip() : "untracked";
             } catch (IOException e) {
-                return;
+                throw new VmException("Failed to read appliance disk version at " + versionFile + ": " + e.getMessage(), e);
             }
             if (diskIsCurrent(currentVersion, diskVersion)) return;
             // Downloaded before the old disk goes: a failed download keeps it, and the old
@@ -1347,14 +1348,9 @@ public final class VmManager {
                         "The VM starts on its current appliance. Run 'isx vm restart' once github.com can be reached.");
                 return;
             }
-            // Only once the download succeeded, so a failed one does not first claim the replacement
+            // Only once the download succeeded, so a failed one does not first claim the replacement.
+            // Keep the old disk in place until the replacement is extracted and swapped atomically.
             BuildOutput.step("Replacing appliance root disk (" + diskVersion + " → " + currentVersion + ")");
-            try {
-                Files.delete(Environment.vmDiskImage());
-                Files.deleteIfExists(versionFile);
-            } catch (IOException e) {
-                return;
-            }
         }
 
         var compressed = Environment.applianceDiskImage();
@@ -1375,13 +1371,18 @@ public final class VmManager {
                 raf.getFD().sync();
             }
             validateBtrfsMagic(tmp);
+            try {
+                Files.move(tmp, Environment.vmDiskImage(),
+                        StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(tmp, Environment.vmDiskImage(), StandardCopyOption.REPLACE_EXISTING);
+            }
             Files.writeString(versionFile, currentVersion);
-            Files.move(tmp, Environment.vmDiskImage(), StandardCopyOption.ATOMIC_MOVE);
             BuildOutput.stepDone();
         } catch (IOException e) {
             BuildOutput.stepBreak();
             try { Files.deleteIfExists(tmp); } catch (IOException ignored) {}
-            throw new VmException("Failed to extract disk image: " + e.getMessage());
+            throw new VmException("Failed to extract disk image: " + e.getMessage(), e);
         }
     }
 
@@ -1419,7 +1420,7 @@ public final class VmManager {
             BuildOutput.stepDone();
         } catch (IOException e) {
             BuildOutput.stepBreak();
-            throw new VmException("Failed to create data disk: " + e.getMessage());
+            throw new VmException("Failed to create data disk: " + e.getMessage(), e);
         }
     }
 
@@ -1452,7 +1453,7 @@ public final class VmManager {
                 Files.deleteIfExists(Environment.vmDataImage());
             } catch (IOException e) {
                 BuildOutput.stepBreak();
-                throw new VmException("Failed to delete data disk: " + e.getMessage());
+                throw new VmException("Failed to delete data disk: " + e.getMessage(), e);
             }
             wiped = true;
             markDataDiskReset(java.time.LocalDate.now());
@@ -1512,7 +1513,7 @@ public final class VmManager {
         try {
             return Files.size(dataImage);
         } catch (IOException e) {
-            throw new VmException("Could not read data disk size at " + dataImage + ": " + e.getMessage());
+            throw new VmException("Could not read data disk size at " + dataImage + ": " + e.getMessage(), e);
         }
     }
 
@@ -1542,7 +1543,7 @@ public final class VmManager {
         try {
             current = Files.size(dataImage);
         } catch (IOException e) {
-            throw new VmException("Could not read current data disk size: " + e.getMessage());
+            throw new VmException("Could not read current data disk size: " + e.getMessage(), e);
         }
         if (target <= current) {
             throw new VmException("New size (" + humanSize(target) + ") must be larger than the current size ("
@@ -1551,7 +1552,7 @@ public final class VmManager {
         try (var raf = new RandomAccessFile(dataImage.toFile(), "rw")) {
             raf.setLength(target);
         } catch (IOException e) {
-            throw new VmException("Failed to resize data disk: " + e.getMessage());
+            throw new VmException("Failed to resize data disk: " + e.getMessage(), e);
         }
         return target;
     }
@@ -1566,7 +1567,7 @@ public final class VmManager {
                 raf.setLength(parseDiskSize(swapSize()));
             }
         } catch (IOException e) {
-            throw new VmException("Failed to create swap image: " + e.getMessage());
+            throw new VmException("Failed to create swap image: " + e.getMessage(), e);
         }
     }
 
@@ -1715,7 +1716,7 @@ public final class VmManager {
             return Long.parseLong(size) * multiplier;
         } catch (NumberFormatException e) {
             throw new VmException("Invalid disk size: '" + size
-                    + "'. Expected a number with optional G, M, or T suffix (e.g., 60G, 512M).");
+                    + "'. Expected a number with optional G, M, or T suffix (e.g., 60G, 512M).", e);
         }
     }
 
