@@ -746,9 +746,13 @@ public class IncusClient {
                     templateName, ShellSession.DEFAULT);
         }
 
+        /**
+         * {@code command} in place of the template's shell command, run in the session this prep
+         * already enters: a named or new session asked for with {@link #withSession} is kept.
+         */
         public ShellPrep withActionCommand(String command) {
             return new ShellPrep(workdir, command, false, autoAttachZmx,
-                    subnetDiagnostic, terminfoHandled, templateName);
+                    subnetDiagnostic, terminfoHandled, templateName, session);
         }
 
         /** The login shell in {@code session} instead of the instance's default one (#2059). */
@@ -761,10 +765,11 @@ public class IncusClient {
          * {@code command} instead of the login shell, outside any tmux or zmx session: attaching
          * to one the instance already has would enter that session rather than run
          * {@code command}. Joining a delegated task's conversation must land in it (#1509).
+         * The session this prep was given is dropped, a named one included.
          */
         public ShellPrep withCommandOnly(String command) {
             return new ShellPrep(workdir, command, false, false,
-                    subnetDiagnostic, terminfoHandled, templateName);
+                    subnetDiagnostic, terminfoHandled, templateName, ShellSession.NONE);
         }
 
         public static ShellPrep from(IncusClient incus, String container) {
