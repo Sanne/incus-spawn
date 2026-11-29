@@ -78,37 +78,45 @@ final class HostToolRunner {
         var start = System.nanoTime();
         boolean timedOut = false;
         int exitCode;
+        Process process = null;
         try {
             var pb = new ProcessBuilder("bash", "-c", tool.command());
             pb.environment().put("ISX_HOST_TOOL", tool.name());
             pb.redirectErrorStream(false);
-            var process = pb.start();
-            process.getOutputStream().close();
+            process = pb.start();
+            var started = process;
+            started.getOutputStream().close();
             var stdoutReader = Thread.startVirtualThread(() -> {
-                try (var is = process.getInputStream()) {
+                try (var is = started.getInputStream()) {
                     is.transferTo(out);
                 } catch (Exception ignored) {}
             });
             var stderrReader = Thread.startVirtualThread(() -> {
-                try (var is = process.getErrorStream()) {
+                try (var is = started.getErrorStream()) {
                     is.transferTo(err);
                 } catch (Exception ignored) {}
             });
             if (tool.timeout() > 0) {
-                if (!process.waitFor(tool.timeout(), TimeUnit.SECONDS)) {
+                if (!started.waitFor(tool.timeout(), TimeUnit.SECONDS)) {
                     timedOut = true;
-                    process.destroyForcibly();
-                    process.waitFor(5, TimeUnit.SECONDS);
+                    started.destroyForcibly();
+                    started.waitFor(5, TimeUnit.SECONDS);
                 }
             } else {
-                process.waitFor();
+                started.waitFor();
             }
-            exitCode = process.exitValue();
+            exitCode = started.isAlive() ? -1 : started.exitValue();
             stdoutReader.join(2000);
             stderrReader.join(2000);
-        } catch (Exception e) {
+        } catch (InterruptedException e) {
+            if (process != null) process.destroyForcibly();
+            Thread.currentThread().interrupt();
             throw new ToolError(ToolError.Code.UNAVAILABLE,
-                    "host tool '" + tool.toolName() + "' failed to run: " + e.getMessage());
+                    "host tool '" + tool.toolName() + "' was interrupted", e);
+        } catch (Exception e) {
+            if (process != null && process.isAlive()) process.destroyForcibly();
+            throw new ToolError(ToolError.Code.UNAVAILABLE,
+                    "host tool '" + tool.toolName() + "' failed to run: " + e.getMessage(), e);
         }
         var durationMs = (System.nanoTime() - start) / 1_000_000;
         return new Result(exitCode, out.text(), err.text(),

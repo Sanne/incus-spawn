@@ -51,4 +51,9 @@ final class ToolError extends RuntimeException {
         super(message);
         this.code = code;
     }
+
+    ToolError(Code code, String message, Throwable cause) {
+        super(message, cause);
+        this.code = code;
+    }
 }
