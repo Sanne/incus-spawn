@@ -69,7 +69,7 @@ public final class GitPreparation {
     public record Request(String url, String branch, Path checkout) {}
 
     public static final class Prepared implements AutoCloseable {
-        private final PreparationCache.Lease lease;
+        private PreparationCache.Lease lease;
         private final Path repository;
         private final String strategy;
         private final Map<String, String> checksums;
@@ -111,7 +111,14 @@ public final class GitPreparation {
             return timings.entrySet().stream().map(e -> e.getKey() + "=" + e.getValue() + "ms")
                     .collect(java.util.stream.Collectors.joining(", "));
         }
-        @Override public void close() throws IOException { lease.close(); }
+        private PreparationCache.Lease takeLease() {
+            var taken = lease;
+            lease = null;
+            return taken;
+        }
+        @Override public void close() throws IOException {
+            if (lease != null) lease.close();
+        }
     }
 
     /** Host preparation accepts network transports only, never paths or arbitrary remote helpers. */
@@ -425,7 +432,7 @@ public final class GitPreparation {
         var expected = new TreeMap<>(own);
         expected.putAll(refs);
         if (!expected.equals(refMap(tagged))) throw new IOException("Tagged Git snapshot has other refs");
-        return new Prepared(prior.lease, tagged, prior.strategy, checksums, timings, prior.notRetained, prior.branch,
+        return new Prepared(prior.takeLease(), tagged, prior.strategy, checksums, timings, prior.notRetained, prior.branch,
                 hostTags);
     }
 
