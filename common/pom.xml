@@ -101,14 +101,6 @@
             <artifactId>jjq-mapper</artifactId>
             <version>${jjq.version}</version>
         </dependency>
-        <!-- Compile-time only: generates _JqMapping classes for @JqMapped DTOs
-             (direct calls, no reflection or MethodHandle dispatch at runtime). -->
-        <dependency>
-            <groupId>io.hyperfoil.tools</groupId>
-            <artifactId>jjq-mapper-processor</artifactId>
-            <version>${jjq.version}</version>
-            <scope>provided</scope>
-        </dependency>
 
         <!-- Test dependencies -->
         <dependency>
