@@ -4,8 +4,8 @@ import java.util.Map;
 
 /**
  * {@code host-ca:} in config.yaml: whether to propagate host CA anchors into
- * containers. Scans {@code /etc/pki/ca-trust/source/anchors}, the Fedora/RHEL anchor
- * directory; on a host without it (Debian, macOS) there is nothing to propagate.
+ * containers. Reads every distro's anchor directories and the host's p11-kit blocklist
+ * ({@code CertificateAuthority.hostTrustPaths}), and on macOS the Keychain too.
  *
  * <pre>{@code
  * host-ca:

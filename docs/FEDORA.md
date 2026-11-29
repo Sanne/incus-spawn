@@ -9,7 +9,7 @@ Some come from isx at build time, some from the `tpl-minimal` template, and some
 | The isx CA is a system trust anchor | The host proxy signs traffic to intercepted domains with it | `update-ca-trust` |
 | Trust variables point runtimes at the system store | A runtime that ships its own root bundle does not read the system anchors | `/etc/profile.d/isx-env.sh`, `/etc/environment.d/00-isx-trust.conf`, `/etc/systemd/system.conf.d/00-isx-trust.conf` |
 | JDK and `certifi` bundles are symlinks to the system store | A JDK or `certifi` from outside Fedora ships its own root bundle | `isx-trust-system.path`, `isx-trust-home.path`, `isx-trust` |
-| Host CAs are installed beside the isx CA | A host behind TLS inspection, or an isx inside another isx | `host-ca: { propagate: true }` in `config.yaml`, off by default |
+| Host CAs are installed beside the isx CA, and the host's distrusted CAs in the blocklist | A host behind TLS inspection, or an isx inside another isx | `host-ca: { propagate: true }` in `config.yaml`, off by default |
 | `/tmp` is on disk | Instances restart often and agents clone into `/tmp`, so a `/tmp` in memory would lose their clones at each restart | `tmp.mount` masked in `tpl-minimal` |
 | `agentuser` has passwordless sudo | The agent must be free to install what it needs | `/etc/sudoers.d/agentuser` |
 | systemd-networkd with a static address | A branch has its address as soon as it boots, and the proxy identifies the branch by that address | `/etc/systemd/network/10-eth0.network`, `isx-network-watchdog.timer` |
@@ -111,23 +111,41 @@ host-ca:
   propagate: true
 ```
 
-With that, isx installs the certificates in the `.crt` and `.pem` files of the host's `/etc/pki/ca-trust/source/anchors/` beside the isx CA in every instance, of every template, as `isx-<sha256>.crt`.
-That directory is Fedora's and RHEL's; other Linux hosts have no certificates there to propagate.
+With that, isx installs the host's own CAs beside the isx CA in every instance, of every template, as `isx-<sha256>.crt`.
+It reads them from each distro's directory for added CAs, wherever one exists on the host:
 
-On macOS, the CAs an administrator trusts for SSL in the Keychain are installed too, the same ones isx itself trusts there.
+| Host | Directories |
+|---|---|
+| Fedora, RHEL | `/etc/pki/ca-trust/source/anchors/`, `/usr/share/pki/ca-trust-source/anchors/` |
+| Debian, Ubuntu | `/usr/local/share/ca-certificates/` and its subdirectories, `*.crt` files only |
+| Arch | `/etc/ca-certificates/trust-source/anchors/`, `/usr/share/ca-certificates/trust-source/anchors/` |
+| SUSE | `/etc/pki/trust/anchors/`, `/usr/share/pki/trust/anchors/` |
+
+In an `anchors/` directory isx reads the `.crt` and `.pem` files.
+It does not read a distro's bundle of public roots, so an instance keeps Fedora's own.
+
+A certificate in the host's p11-kit blocklist is distrusted in every instance too.
+isx reads each `blocklist/` or older `blacklist/` directory beside those `anchors/` directories, and leaves a CA listed there out of instances.
+
+It writes each listed certificate to the instance's `/etc/pki/ca-trust/source/blocklist/` as `isx-<sha256>.crt`, so a Fedora root the host distrusts is distrusted there as well.
+The isx CA is the exception: isx warns and keeps trusting it, since the proxy cannot work without it.
+
+On macOS, isx reads none of these directories.
+The CAs an administrator trusts for SSL in the Keychain are installed instead, the same ones isx itself trusts there.
 They are trusted for TLS alone, as the Keychain trusts them.
 
 A CA that only your own trust settings trust, not an administrator's, is not installed, and neither is one the Keychain denies.
 A deny does not remove the instance's own Fedora roots, though.
 
-isx copies only certificates from the host to an instance, re-encoded from each file; it refuses a file holding anything else, such as a private key, with a warning.
+isx copies only certificates from the host to an instance, re-encoded from each file; it refuses an anchor file holding anything else, such as a private key, with a warning.
 
 Builds install this set of certificates.
-A branch, `isx shell`, `isx run` and the TUI bring each instance up to date on use, which also removes a CA removed from the host, or every host CA once propagation is turned off.
+A branch, `isx shell`, `isx run` and the TUI bring each instance up to date on use, which also removes a CA removed from the host, or every host CA and blocklist entry once propagation is turned off.
 An `--airgap` instance keeps the certificates its template was built with.
 
 In an instance's anchors directory isx owns only `incus-spawn-mitm.crt` and names of exactly the form `isx-` + 64 lowercase hex digits + `.crt`.
-isx does not change or remove any other file there, such as an `isx-company.crt` a template adds.
+In its blocklist directory isx owns only names of that form.
+isx does not change or remove any other file in either, such as an `isx-company.crt` a template adds.
 
 ## `/tmp` is on disk
 

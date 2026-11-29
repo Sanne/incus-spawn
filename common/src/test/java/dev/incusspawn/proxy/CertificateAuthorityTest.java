@@ -54,14 +54,17 @@ class CertificateAuthorityTest {
 
     private String savedHome;
 
-    private final Path savedAnchorsDir = CertificateAuthority.hostAnchorsDir;
+    private final List<Path> savedTrustPaths = CertificateAuthority.hostTrustPaths;
+    private final Path savedDebianDir = CertificateAuthority.hostDebianLocalCaDir;
     private final Supplier<MacKeychainTrust.Trust> savedKeychain = CertificateAuthority.hostKeychain;
 
     @BeforeEach
     void redirectHome() {
         savedHome = System.getProperty("user.home");
         System.setProperty("user.home", tempHome.toString());
-        CertificateAuthority.hostAnchorsDir = tempHome.resolve("host-anchors");
+        // Two trust paths, as the administrator's and the packages' of one distro
+        CertificateAuthority.hostTrustPaths = List.of(tempHome.resolve("etc-source"), tempHome.resolve("usr-source"));
+        CertificateAuthority.hostDebianLocalCaDir = tempHome.resolve("local-ca-certificates");
         // Never the Keychain of the Mac running the tests
         CertificateAuthority.hostKeychain = () -> MacKeychainTrust.Trust.NONE;
     }
@@ -69,7 +72,8 @@ class CertificateAuthorityTest {
     @AfterEach
     void restoreHome() {
         if (savedHome != null) System.setProperty("user.home", savedHome);
-        CertificateAuthority.hostAnchorsDir = savedAnchorsDir;
+        CertificateAuthority.hostTrustPaths = savedTrustPaths;
+        CertificateAuthority.hostDebianLocalCaDir = savedDebianDir;
         CertificateAuthority.hostKeychain = savedKeychain;
     }
 
@@ -347,7 +351,7 @@ class CertificateAuthorityTest {
     void buildReconcileScriptCleansOldNamesAndWritesNewOnes() {
         var anchors = new TreeMap<String, String>();
         anchors.put("isx-abc.crt", "-----BEGIN CERTIFICATE-----\nFAKE\n-----END CERTIFICATE-----");
-        var script = CertificateAuthority.buildReconcileScript(anchors);
+        var script = CertificateAuthority.buildReconcileScript(anchors, new TreeMap<>());
         assertTrue(script.contains("rm -f"));
         assertTrue(script.contains("incus-spawn-mitm.crt"));
         assertTrue(script.contains("isx-abc.crt"));
@@ -388,12 +392,230 @@ class CertificateAuthorityTest {
 
     /** Runs the reconcile script for a set holding {@code anchor} against {@code guest} as the anchors directory. */
     private static void runReconcile(Path guest, String anchor) throws Exception {
-        var script = CertificateAuthority.buildReconcileScript(new TreeMap<>(Map.of(anchor, "PEM")))
-                .replace("/etc/pki/ca-trust/source/anchors/", guest + "/")
+        runReconcile(guest, guest.resolveSibling("unused-blocklist"), new TreeMap<>(Map.of(anchor, "PEM")), new TreeMap<>());
+    }
+
+    /** Runs the reconcile script for {@code anchors} and {@code blocklist} against the two directories given for the guest's. */
+    private static void runReconcile(Path anchorsDir, Path blocklistDir, TreeMap<String, String> anchors,
+                                     TreeMap<String, String> blocklist) throws Exception {
+        var script = CertificateAuthority.buildReconcileScript(anchors, blocklist)
+                .replace("/etc/pki/ca-trust/source/anchors/", anchorsDir + "/")
+                .replace("/etc/pki/ca-trust/source/blocklist/", blocklistDir + "/")
                 .replace("update-ca-trust", "true");
         var process = new ProcessBuilder("sh", "-c", script).redirectErrorStream(true).start();
         var output = new String(process.getInputStream().readAllBytes());
         assertEquals(0, process.waitFor(), output);
+    }
+
+    // --- Every distro's anchors, and the host's blocklist (#2788) ---
+
+    @Test
+    void anchorsAreReadFromEveryTrustPathAndOnceEach() throws Exception {
+        // Fedora's packages install a CA in /usr/share/pki/ca-trust-source/anchors/, not /etc's
+        propagateHostAnchors();
+        var ca = CertificateAuthority.loadOrCreate();
+        var admin = selfSigned("admin root");
+        var packaged = selfSigned("packaged root");
+        writeHostAnchor("admin.crt", admin);
+        writeHostFile(hostDir(1, "anchors").resolve("packaged.pem"), packaged);
+        writeHostFile(hostDir(1, "anchors").resolve("admin-again.crt"), admin);
+        // A bundle of public roots beside anchors/ is not the host's own CAs
+        writeHostFile(CertificateAuthority.hostTrustPaths.get(1).resolve("ca-bundle.crt"), selfSigned("public root"));
+
+        assertEquals(Set.of(anchor(ca.caFingerprint()), anchor(fingerprint(parse(admin))), anchor(fingerprint(parse(packaged)))),
+                CertificateAuthority.collectTrustAnchors().files().keySet());
+    }
+
+    @Test
+    void debiansLocalCasAreReadWithTheirSubdirectoriesCrtAlone() throws Exception {
+        propagateHostAnchors();
+        var ca = CertificateAuthority.loadOrCreate();
+        var top = selfSigned("debian top");
+        var nested = selfSigned("debian nested");
+        var dir = CertificateAuthority.hostDebianLocalCaDir;
+        writeHostFile(dir.resolve("top.crt"), top);
+        writeHostFile(dir.resolve("corp/nested.crt"), nested);
+        writeHostFile(dir.resolve("ignored.pem"), selfSigned("not read by update-ca-certificates"));
+
+        assertEquals(Set.of(anchor(ca.caFingerprint()), anchor(fingerprint(parse(top))), anchor(fingerprint(parse(nested)))),
+                CertificateAuthority.collectTrustAnchors().files().keySet());
+    }
+
+    @Test
+    void aBlocklistedAnchorIsLeftOutAndEveryEntryIsCarried() throws Exception {
+        propagateHostAnchors();
+        var ca = CertificateAuthority.loadOrCreate();
+        var trusted = selfSigned("trusted root");
+        var distrusted = selfSigned("distrusted root");
+        var bundled = selfSigned("bundled public root");
+        var legacy = selfSigned("legacy blacklisted root");
+        writeHostAnchor("trusted.crt", trusted);
+        writeHostAnchor("distrusted.crt", distrusted);
+        // Blocklisted by another trust path, under a name p11-kit reads though it has no extension
+        writeHostFile(hostDir(1, "blocklist").resolve("distrusted"), "# comment\n" + distrusted);
+        writeHostFile(hostDir(0, "blocklist").resolve("bundled.pem"), bundled);
+        writeHostFile(hostDir(0, "blacklist").resolve("legacy.crt"), legacy);
+
+        var trust = CertificateAuthority.collectTrustAnchors();
+        assertEquals(Set.of(anchor(ca.caFingerprint()), anchor(fingerprint(parse(trusted)))), trust.files().keySet(),
+                "the host distrusts it, so instances do not trust it");
+        assertEquals(Set.of(anchor(fingerprint(parse(distrusted))), anchor(fingerprint(parse(bundled))),
+                anchor(fingerprint(parse(legacy)))), trust.blocklist().keySet());
+        assertEquals(toPem("CERTIFICATE", parse(bundled).getEncoded()).strip(),
+                trust.blocklist().get(anchor(fingerprint(parse(bundled)))));
+        assertFalse(trust.blocklist().values().stream().anyMatch(pem -> pem.contains("#")), "re-encoded, not copied");
+    }
+
+    @Test
+    void theIsxCaIsNeverBlocklisted() throws Exception {
+        propagateHostAnchors();
+        var ca = CertificateAuthority.loadOrCreate();
+        writeHostFile(hostDir(0, "blocklist").resolve("isx.crt"), ca.caCertPem());
+
+        var trust = CertificateAuthority.collectTrustAnchors();
+        assertTrue(trust.blocklist().isEmpty(), "the proxy cannot work without it");
+        assertTrue(trust.files().containsKey(anchor(ca.caFingerprint())));
+        assertEquals(ca.caFingerprint(), trust.stamp());
+    }
+
+    @Test
+    void aCertificateOverTheIsxCasKeyIsNeverBlocklisted() throws Exception {
+        // p11-kit distrusts by key, so the certificate the CA superseded would distrust the live one
+        propagateHostAnchors();
+        var superseded = writeLegacyCa();
+        var ca = CertificateAuthority.loadOrCreate();
+        assertNotEquals(fingerprint(superseded), ca.caFingerprint(), "sanity: another certificate");
+        writeHostFile(hostDir(0, "blocklist").resolve("old-isx.crt"), toPem("CERTIFICATE", superseded.getEncoded()));
+
+        var trust = CertificateAuthority.collectTrustAnchors();
+        assertTrue(trust.blocklist().isEmpty(), trust.blocklist().keySet().toString());
+        assertEquals(ca.caFingerprint(), trust.stamp());
+    }
+
+    @Test
+    void anAnchorOverABlocklistedKeyIsLeftOut() throws Exception {
+        // The host's p11-kit distrusts every certificate over a blocklisted key, as checked on Fedora 45
+        propagateHostAnchors();
+        var ca = CertificateAuthority.loadOrCreate();
+        var keyGen = KeyPairGenerator.getInstance("RSA");
+        keyGen.initialize(2048);
+        var key = keyGen.generateKeyPair();
+        var anchor = selfSigned("corp root", key);
+        var blocked = selfSigned("corp root", key);
+        writeHostAnchor("corp.crt", anchor);
+        writeHostFile(hostDir(0, "blocklist").resolve("corp-reissued.crt"), blocked);
+
+        var trust = CertificateAuthority.collectTrustAnchors();
+        assertEquals(Set.of(anchor(ca.caFingerprint())), trust.files().keySet());
+        assertEquals(Set.of(anchor(fingerprint(parse(blocked)))), trust.blocklist().keySet());
+    }
+
+    @Test
+    void openSslsTrustedFormAndMixedFilesInTheBlocklistAreCarried() throws Exception {
+        // p11-kit reads a TRUSTED CERTIFICATE in blocklist/ too: refusing it would keep its anchor trusted
+        propagateHostAnchors();
+        var ca = CertificateAuthority.loadOrCreate();
+        var trustedForm = parse(selfSigned("trusted form root"));
+        var mixed = parse(selfSigned("mixed file root"));
+        writeHostAnchor("trusted-form.crt", toPem("CERTIFICATE", trustedForm.getEncoded()));
+        var aux = HexFormat.of().parseHex("3016301406082b0601050507030106082b06010505070302");
+        writeHostFile(hostDir(0, "blocklist").resolve("trusted-form.pem"),
+                toPem("TRUSTED CERTIFICATE", concat(trustedForm.getEncoded(), aux)));
+        var keyGen = KeyPairGenerator.getInstance("RSA");
+        keyGen.initialize(2048);
+        writeHostFile(hostDir(0, "blocklist").resolve("mixed.pem"),
+                toPem("PUBLIC KEY", keyGen.generateKeyPair().getPublic().getEncoded()) + toPem("CERTIFICATE", mixed.getEncoded()));
+
+        var trust = CertificateAuthority.collectTrustAnchors();
+        assertEquals(Set.of(anchor(ca.caFingerprint())), trust.files().keySet(), "the host distrusts it");
+        assertEquals(Set.of(anchor(fingerprint(trustedForm)), anchor(fingerprint(mixed))), trust.blocklist().keySet());
+        assertEquals(toPem("CERTIFICATE", trustedForm.getEncoded()).strip(),
+                trust.blocklist().get(anchor(fingerprint(trustedForm))), "written plain: a distrust carries no trust settings");
+    }
+
+    @Test
+    void aBlocklistFileSaysWhatItDidNotCarry() throws Exception {
+        var cert = parse(selfSigned("root"));
+        var read = CertificateAuthority.blocklistCertificates(
+                (toPem("PUBLIC KEY", cert.getPublicKey().getEncoded()) + toPem("CERTIFICATE", cert.getEncoded()))
+                        .getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        assertEquals(List.of(cert), read.certs());
+        assertNotNull(read.notCarried());
+        assertNull(CertificateAuthority.blocklistCertificates(cert.getEncoded()).notCarried(), "DER");
+        assertThrows(Exception.class, () -> CertificateAuthority.blocklistCertificates(
+                "[p11-kit-object-v1]\nclass: certificate\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII)));
+    }
+
+    @Test
+    void aMacReadsNoLinuxTrustDirectory() {
+        // On macOS the Keychain's admin domain is the one source: a Mac's /usr/local can be the user's
+        assertEquals(dev.incusspawn.Platform.isMacOS(), savedTrustPaths.isEmpty());
+        assertEquals(dev.incusspawn.Platform.isMacOS(), savedDebianDir == null);
+    }
+
+    @Test
+    void theBlocklistIsReadOnlyWithPropagation() throws Exception {
+        var ca = CertificateAuthority.loadOrCreate();
+        writeHostFile(hostDir(0, "blocklist").resolve("x.crt"), selfSigned("distrusted"));
+        var trust = CertificateAuthority.collectTrustAnchors();
+        assertTrue(trust.blocklist().isEmpty());
+        assertEquals(ca.caFingerprint(), trust.stamp());
+    }
+
+    @Test
+    void theStampCoversTheBlocklistAndStaysAsBeforeWithoutIt() throws Exception {
+        propagateHostAnchors();
+        var ca = CertificateAuthority.loadOrCreate();
+        // Empty directories and a host with neither: the CA's fingerprint, as before
+        Files.createDirectories(hostDir(0, "anchors"));
+        Files.createDirectories(hostDir(0, "blocklist"));
+        assertEquals(ca.caFingerprint(), CertificateAuthority.collectTrustAnchors().stamp());
+
+        var corp = selfSigned("corp root");
+        writeHostAnchor("corp.crt", corp);
+        var anchorsOnly = CertificateAuthority.collectTrustAnchors();
+        // The stamp a host with anchors alone was given before the blocklist was read, so it reconciles nothing
+        var digest = MessageDigest.getInstance("SHA-256");
+        var corpFile = anchor(fingerprint(parse(corp)));
+        digest.update(corpFile.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        digest.update(anchorsOnly.files().get(corpFile).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertEquals(ca.caFingerprint() + "+" + HexFormat.of().formatHex(digest.digest()), anchorsOnly.stamp());
+
+        writeHostFile(hostDir(0, "blocklist").resolve("other.crt"), selfSigned("distrusted"));
+        var withBlocklist = CertificateAuthority.collectTrustAnchors().stamp();
+        assertNotEquals(anchorsOnly.stamp(), withBlocklist, "a new blocklist entry reconciles instances");
+        assertTrue(withBlocklist.startsWith(ca.caFingerprint() + "+"), withBlocklist);
+
+        Files.delete(hostDir(0, "anchors").resolve("corp.crt"));
+        assertNotEquals(ca.caFingerprint(), CertificateAuthority.collectTrustAnchors().stamp(),
+                "a blocklist alone is still a host part");
+    }
+
+    @Test
+    void reconcileWritesAndRemovesOnlyIsxsBlocklistEntries(@TempDir Path guest) throws Exception {
+        var anchors = guest.resolve("anchors");
+        var blocklist = guest.resolve("blocklist");
+        Files.createDirectories(anchors);
+        var stale = "isx-" + "0123456789abcdef".repeat(4) + ".crt";
+        var current = "isx-" + "f".repeat(64) + ".crt";
+        var ca = "isx-" + "e".repeat(64) + ".crt";
+        // The blocklist directory does not exist yet: the reconcile creates it
+        runReconcile(anchors, blocklist, new TreeMap<>(Map.of(ca, "CA")), new TreeMap<>(Map.of(stale, "OLD")));
+        assertEquals("OLD\n", Files.readString(blocklist.resolve(stale)));
+
+        Files.writeString(blocklist.resolve("admin.crt"), "custom");
+        runReconcile(anchors, blocklist, new TreeMap<>(Map.of(ca, "CA")), new TreeMap<>(Map.of(current, "NEW")));
+        assertFalse(Files.exists(blocklist.resolve(stale)), "an entry the host dropped must leave the guest");
+        assertEquals("NEW\n", Files.readString(blocklist.resolve(current)));
+        assertEquals("custom", Files.readString(blocklist.resolve("admin.crt")), "not isx's");
+
+        runReconcile(anchors, blocklist, new TreeMap<>(Map.of(ca, "CA")), new TreeMap<>());
+        assertFalse(Files.exists(blocklist.resolve(current)), "propagation off, or an empty blocklist, removes every entry");
+        assertEquals("CA\n", Files.readString(anchors.resolve(ca)));
+    }
+
+    private static String anchor(String fingerprint) {
+        return "isx-" + fingerprint + ".crt";
     }
 
     @Test
@@ -467,7 +689,7 @@ class CertificateAuthorityTest {
         });
         a[0].start();
         assertTrue(aCleaned.await(5, TimeUnit.SECONDS), "A reached its guest exec");
-        Files.delete(CertificateAuthority.hostAnchorsDir.resolve("x.crt"));
+        Files.delete(hostDir(0, "anchors").resolve("x.crt"));
         CertificateAuthority.fixContainerCaIfNeeded(incus, "dev-1", null, msg -> {});
         a[0].join(10_000);
         assertNull(failure.get());
@@ -531,15 +753,27 @@ class CertificateAuthorityTest {
     }
 
     private static void writeHostAnchor(String name, String content) throws Exception {
-        Files.createDirectories(CertificateAuthority.hostAnchorsDir);
-        Files.writeString(CertificateAuthority.hostAnchorsDir.resolve(name), content);
+        writeHostFile(hostDir(0, "anchors").resolve(name), content);
+    }
+
+    private static Path hostDir(int trustPath, String dir) {
+        return CertificateAuthority.hostTrustPaths.get(trustPath).resolve(dir);
+    }
+
+    private static void writeHostFile(Path file, String content) throws Exception {
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, content);
     }
 
     /** A self-signed CA certificate, PEM-encoded, standing in for a corporate root. */
     private static String selfSigned(String cn) throws Exception {
         var keyGen = KeyPairGenerator.getInstance("RSA");
         keyGen.initialize(2048);
-        var keyPair = keyGen.generateKeyPair();
+        return selfSigned(cn, keyGen.generateKeyPair());
+    }
+
+    /** A self-signed CA certificate over {@code keyPair}, PEM-encoded; each call is another certificate. */
+    private static String selfSigned(String cn, java.security.KeyPair keyPair) throws Exception {
         var notBefore = new Date(System.currentTimeMillis() - 86400_000L);
         var expiry = new Date(notBefore.getTime() + 3650L * 24 * 60 * 60 * 1000);
         var algId = sha256WithRsaAid();

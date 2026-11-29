@@ -5,6 +5,7 @@ import io.hyperfoil.tools.jjq.value.JqValue;
 import dev.incusspawn.ClientLog;
 import dev.incusspawn.Environment;
 import dev.incusspawn.OwnDirectory;
+import dev.incusspawn.Platform;
 import dev.incusspawn.Warnings;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.Container;
@@ -20,9 +21,13 @@ import java.io.IOException;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.FileVisitOption;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.KeyFactory;
 import java.security.KeyPairGenerator;
@@ -31,17 +36,23 @@ import java.security.PrivateKey;
 import java.security.PublicKey;
 import java.security.SecureRandom;
 import java.security.interfaces.RSAPublicKey;
+import java.security.cert.CertificateException;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Date;
+import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Set;
 import java.util.SortedMap;
 import java.util.TreeMap;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
@@ -181,11 +192,37 @@ public class CertificateAuthority {
         return loadOrCreate().caFingerprint();
     }
 
-    /** Where {@code host-ca.propagate} reads the host's anchors from. Tests point it elsewhere. */
-    static Path hostAnchorsDir = Path.of("/etc/pki/ca-trust/source/anchors");
+    /**
+     * The p11-kit trust paths of the distros that use them, read wherever they exist: Fedora and
+     * RHEL's, Arch's, then SUSE's, each the administrator's before the packages'. Each is the
+     * {@code trust-paths} its distro builds p11-kit with. Only their {@code anchors/} and
+     * blocklist directories are read, never a bundle of public roots beside them, such as Fedora's
+     * Mozilla bundle at the top of {@code /usr/share/pki/ca-trust-source/}. None on macOS, where
+     * the Keychain's admin domain is the one source: a Mac's {@code /usr/local} can belong to the
+     * user (Homebrew), and a CA a user-level process could add must not reach instances.
+     * Tests point it elsewhere.
+     */
+    static List<Path> hostTrustPaths = Platform.isMacOS() ? List.of() : List.of(
+            Path.of("/etc/pki/ca-trust/source"), Path.of("/usr/share/pki/ca-trust-source"),
+            Path.of("/etc/ca-certificates/trust-source"), Path.of("/usr/share/ca-certificates/trust-source"),
+            Path.of("/etc/pki/trust"), Path.of("/usr/share/pki/trust"));
+    /**
+     * Debian's and Ubuntu's directory for a local CA, which {@code update-ca-certificates} reads
+     * with its subdirectories, {@code *.crt} alone. Debian has no blocklist directory. None
+     * ({@code null}) on macOS, as {@link #hostTrustPaths}. Tests point it elsewhere.
+     */
+    static Path hostDebianLocalCaDir = Platform.isMacOS() ? null : Path.of("/usr/local/share/ca-certificates");
+    /**
+     * The blocklist directories beside each trust path's {@code anchors/}: {@code blocklist/} since
+     * p11-kit 0.24, {@code blacklist/} before it (SUSE Leap's p11-kit still reads only that one).
+     * Both are read on every host: a {@code blacklist/} a newer p11-kit no longer reads can only
+     * take trust away in an instance, never add it.
+     */
+    private static final List<String> BLOCKLIST_DIRS = List.of("blocklist", "blacklist");
     /** What {@code host-ca.propagate} reads from the macOS Keychain; none elsewhere. Tests replace it. */
     static Supplier<MacKeychainTrust.Trust> hostKeychain = SystemTrust::keychain;
     private static final String GUEST_ANCHORS_DIR = "/etc/pki/ca-trust/source/anchors/";
+    private static final String GUEST_BLOCKLIST_DIR = "/etc/pki/ca-trust/source/blocklist/";
 
     /**
      * The trust anchors an instance should hold: the MITM proxy CA, plus host CA anchors when
@@ -193,19 +230,25 @@ public class CertificateAuthority {
      * administrator trusts for SSL in the Keychain, less what the Keychain denies (#1530). {@code files} is keyed by {@code isx-<sha256>.crt}
      * (the SHA-256 of the X.509 DER), with PEM content as the value. Content-addressable naming
      * eliminates filename collisions and shell-injection via filenames.
+     * {@code blocklist} holds, named and encoded the same way, the certificates the host's p11-kit
+     * blocklists, which the instance's {@code update-ca-trust} then distrusts too (#2788).
      */
-    public record TrustAnchors(String caFingerprint, SortedMap<String, String> files) {
+    public record TrustAnchors(String caFingerprint, SortedMap<String, String> files, SortedMap<String, String> blocklist) {
 
         /**
          * What an instance holding this set is stamped with: the CA's fingerprint, then
-         * {@code +} and a fingerprint over the host anchors when there are any. The CA's part
+         * {@code +} and a fingerprint over the host anchors and blocklist when there are any. The CA's part
          * stays readable on its own, so a stamp still says which CA an image was built against
-         * after the host anchors change ({@link CaTrust}); without host anchors it is the CA's
-         * fingerprint alone, as every image was stamped before host anchors existed.
+         * after the host anchors change ({@link CaTrust}); without host anchors or blocklist it is the CA's
+         * fingerprint alone, as every image was stamped before host anchors existed. With no
+         * blocklist it is what it was before the blocklist was read, so a host with anchors alone
+         * reconciles nothing on upgrade.
          */
         public String stamp() {
             var hostFiles = new TreeMap<>(files);
             hostFiles.remove(anchorFile(caFingerprint));
+            // A blocklist entry's name cannot be an anchor's: an anchor's has no slash
+            blocklist.forEach((name, pem) -> hostFiles.put("blocklist/" + name, pem));
             return hostFiles.isEmpty() ? caFingerprint : caFingerprint + "+" + digest(hostFiles);
         }
     }
@@ -221,10 +264,25 @@ public class CertificateAuthority {
         var caFingerprint = ca.caFingerprint();
         var files = new TreeMap<String, String>();
         files.put(anchorFile(caFingerprint), ca.caCertPem().strip());
+        var blocklist = new TreeMap<String, String>();
         if (SpawnConfig.load().hostCa().propagate()) {
-            addHostAnchors(files, hostKeychain.get());
+            var caKey = publicKeyOf(ca.caCert());
+            var blockedKeys = new HashSet<String>();
+            for (var cert : hostBlocklist()) {
+                var key = publicKeyOf(cert);
+                blockedKeys.add(key);
+                // By key, as p11-kit matches: a certificate over the CA's key, such as the one it
+                // superseded, would distrust it too, and the CA would fail every request its proxy intercepts
+                if (key.equals(caKey)) {
+                    Warnings.warn("host-ca: the host blocklists the isx CA's key, which instances keep trusting:"
+                            + " their proxy cannot work without it");
+                    continue;
+                }
+                addAnchor(blocklist, cert, "CERTIFICATE", new byte[0]);
+            }
+            addHostAnchors(files, hostKeychain.get(), blockedKeys);
         }
-        return new TrustAnchors(caFingerprint, files);
+        return new TrustAnchors(caFingerprint, files, blocklist);
     }
 
     private static String anchorFile(String fingerprint) {
@@ -247,10 +305,14 @@ public class CertificateAuthority {
      * Whatever the Keychain denies is left out, from either source, as isx leaves it out of its
      * own trust. A Keychain not fully read adds nothing and is reported: guests lose its CAs until
      * a later use reads it, narrower rather than a set nobody could check.
+     * A certificate over a key the host blocklists ({@code blockedKeys}, {@link #publicKeyOf}) is left out too,
+     * from either source, as the host's p11-kit distrusts it.
      */
-    private static void addHostAnchors(SortedMap<String, String> anchors, MacKeychainTrust.Trust keychain) {
+    private static void addHostAnchors(SortedMap<String, String> anchors, MacKeychainTrust.Trust keychain,
+                                       Set<String> blockedKeys) {
+        Predicate<X509Certificate> denied = cert -> keychain.denies(cert) || blockedKeys.contains(publicKeyOf(cert));
         for (var cert : hostAnchorFiles()) {
-            if (!keychain.denies(cert)) addAnchor(anchors, cert, "CERTIFICATE", new byte[0]);
+            if (!denied.test(cert)) addAnchor(anchors, cert, "CERTIFICATE", new byte[0]);
         }
         if (keychain.problem() != null) {
             // Without the problem, which ClientLog has: one message however a read fails, as the TUI re-collects
@@ -259,7 +321,7 @@ public class CertificateAuthority {
             return;
         }
         for (var cert : keychain.trusted()) {
-            if (!keychain.denies(cert)) addAnchor(anchors, cert, "TRUSTED CERTIFICATE", TLS_TRUST);
+            if (!denied.test(cert)) addAnchor(anchors, cert, "TRUSTED CERTIFICATE", TLS_TRUST);
         }
     }
 
@@ -282,26 +344,156 @@ public class CertificateAuthority {
         }
     }
 
-    /** The certificates of the {@code .crt} and {@code .pem} files in {@link #hostAnchorsDir}, a file that does not parse skipped. */
+    /**
+     * The certificates of the host's anchor files, in {@link #hostTrustPaths} order and then Debian's:
+     * the {@code .crt} and {@code .pem} files directly in each trust path's {@code anchors/}, and the
+     * {@code .crt} files anywhere under {@link #hostDebianLocalCaDir}, as {@code update-ca-certificates}
+     * reads it. A file that does not parse is skipped.
+     */
     private static List<X509Certificate> hostAnchorFiles() {
-        if (!Files.isDirectory(hostAnchorsDir)) return List.of();
         var certs = new ArrayList<X509Certificate>();
-        try (var stream = Files.list(hostAnchorsDir)) {
-            for (var path : stream.toList()) {
-                var name = path.getFileName().toString();
-                if (!name.endsWith(".crt") && !name.endsWith(".pem")) continue;
-                if (!Files.isRegularFile(path)) continue;
-                try (var in = Files.newInputStream(path)) {
-                    certs.addAll(SystemTrust.certificates(in));
-                } catch (Exception e) {
-                    Warnings.warn("host-ca: skipped " + name + ", which must hold only X.509 certificates"
-                            + " (a private key or anything else in it refuses the whole file): " + e.getMessage());
-                }
+        for (var trustPath : hostTrustPaths) {
+            for (var file : listFiles(trustPath.resolve("anchors"), false)) {
+                var name = file.getFileName().toString();
+                if (name.endsWith(".crt") || name.endsWith(".pem")) readCertificates(file, certs, ANCHOR_REFUSED);
             }
-        } catch (IOException e) {
-            Warnings.warn("host-ca: cannot list " + hostAnchorsDir + ": " + e.getMessage());
+        }
+        for (var file : hostDebianLocalCaDir == null ? List.<Path>of() : listFiles(hostDebianLocalCaDir, true)) {
+            if (file.getFileName().toString().endsWith(".crt")) readCertificates(file, certs, ANCHOR_REFUSED);
         }
         return certs;
+    }
+
+    /**
+     * The certificates the host's p11-kit blocklists: every file in each trust path's blocklist
+     * directories, whatever its name, as p11-kit reads them ({@link #blocklistCertificates}). What
+     * a file holds that is not a certificate is reported and not carried: an instance then trusts
+     * what it names, as before.
+     */
+    private static List<X509Certificate> hostBlocklist() {
+        var certs = new ArrayList<X509Certificate>();
+        for (var trustPath : hostTrustPaths) {
+            for (var dir : BLOCKLIST_DIRS) {
+                for (var file : listFiles(trustPath.resolve(dir), false)) {
+                    String notCarried;
+                    try {
+                        var read = blocklistCertificates(Files.readAllBytes(file));
+                        certs.addAll(read.certs());
+                        notCarried = read.notCarried();
+                    } catch (Exception e) {
+                        notCarried = e.getMessage();
+                    }
+                    if (notCarried != null) {
+                        Warnings.warn("host-ca: did not carry all of the blocklist file " + file + " into instances,"
+                                + " which still trust what the rest names: only X.509 certificates are carried: " + notCarried);
+                    }
+                }
+            }
+        }
+        return certs;
+    }
+
+    /** A PEM block a blocklist file may hold a certificate in: plain, or OpenSSL's trusted form. */
+    private static final Pattern BLOCKLIST_PEM = Pattern.compile(
+            "-----BEGIN (TRUSTED )?CERTIFICATE-----([A-Za-z0-9+/=\\s]*)-----END (?:TRUSTED )?CERTIFICATE-----");
+    private static final Pattern PEM_BEGIN = Pattern.compile("-----BEGIN ");
+
+    /** What a blocklist file gave: its certificates, and what else it held when it held more ({@code null} when not). */
+    record BlocklistRead(List<X509Certificate> certs, String notCarried) {}
+
+    /**
+     * The certificates in a blocklist file: DER, or every {@code CERTIFICATE} and OpenSSL
+     * {@code TRUSTED CERTIFICATE} PEM block, which p11-kit reads there too. A trusted block's
+     * certificate is its DER's leading SEQUENCE; the trust settings after it do not matter to a
+     * distrust. Unlike an anchor file, a file that also holds something else still gives its
+     * certificates, since leaving them out would only keep trusted what the host distrusts.
+     *
+     * @throws Exception when the file is neither DER nor holds a block that parses
+     */
+    static BlocklistRead blocklistCertificates(byte[] content) throws Exception {
+        var text = new String(content, StandardCharsets.ISO_8859_1);
+        if (!text.contains("-----BEGIN ")) {
+            return new BlocklistRead(SystemTrust.certificates(new ByteArrayInputStream(content)), null);
+        }
+        var factory = CertificateFactory.getInstance("X.509");
+        var certs = new ArrayList<X509Certificate>();
+        var problems = new ArrayList<String>();
+        var matcher = BLOCKLIST_PEM.matcher(text);
+        while (matcher.find()) {
+            try {
+                var der = Base64.getMimeDecoder().decode(matcher.group(2));
+                if (matcher.group(1) != null) der = leadingSequence(der);
+                certs.add((X509Certificate) factory.generateCertificate(new ByteArrayInputStream(der)));
+            } catch (Exception e) {
+                problems.add(e.getMessage());
+            }
+        }
+        var others = PEM_BEGIN.matcher(text).results().count() - certs.size() - problems.size();
+        if (others > 0) problems.add(others + " PEM block(s) that are not certificates");
+        return new BlocklistRead(certs, problems.isEmpty() ? null : String.join("; ", problems));
+    }
+
+    /** The DER of the SEQUENCE that {@code der} starts with: what follows it is dropped. */
+    private static byte[] leadingSequence(byte[] der) throws CertificateException {
+        if (der.length < 2 || der[0] != 0x30) throw new CertificateException("not a DER SEQUENCE");
+        int length = der[1] & 0xff;
+        int header = 2;
+        if (length >= 0x80) {
+            int octets = length & 0x7f;
+            if (octets < 1 || octets > 3 || der.length < 2 + octets) throw new CertificateException("bad DER length");
+            length = 0;
+            for (int i = 0; i < octets; i++) length = (length << 8) | (der[2 + i] & 0xff);
+            header += octets;
+        }
+        if (header + length > der.length) throw new CertificateException("truncated DER");
+        return Arrays.copyOf(der, header + length);
+    }
+
+    /** The regular files in {@code dir}, links followed, sorted; with {@code recursive}, in its subdirectories too. None when it does not exist. */
+    private static List<Path> listFiles(Path dir, boolean recursive) {
+        if (!Files.isDirectory(dir)) return List.of();
+        var files = new ArrayList<Path>();
+        try {
+            Files.walkFileTree(dir, EnumSet.of(FileVisitOption.FOLLOW_LINKS), recursive ? Integer.MAX_VALUE : 1,
+                    new SimpleFileVisitor<>() {
+                        @Override
+                        public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+                            if (attrs.isRegularFile()) files.add(file);
+                            return FileVisitResult.CONTINUE;
+                        }
+
+                        @Override
+                        public FileVisitResult visitFileFailed(Path file, IOException e) {
+                            // A link loop or an unreadable entry: the rest of the directory still counts
+                            Warnings.warn("host-ca: cannot read " + file + ": " + e.getMessage());
+                            return FileVisitResult.CONTINUE;
+                        }
+                    });
+        } catch (IOException e) {
+            Warnings.warn("host-ca: cannot list " + dir + ": " + e.getMessage());
+        }
+        files.sort(null);
+        return files;
+    }
+
+    private static final String ANCHOR_REFUSED = "skipped %s, which must hold only X.509 certificates"
+            + " (a private key or anything else in it refuses the whole file)";
+
+    /** Adds the certificates in {@code file}; one that does not parse adds none and warns {@code refused}, given its path. */
+    private static void readCertificates(Path file, List<X509Certificate> certs, String refused) {
+        try (var in = Files.newInputStream(file)) {
+            certs.addAll(SystemTrust.certificates(in));
+        } catch (Exception e) {
+            Warnings.warn("host-ca: " + refused.formatted(file) + ": " + e.getMessage());
+        }
+    }
+
+    /**
+     * What p11-kit matches a blocklist entry on: the certificate's public key, so an entry distrusts
+     * every certificate over its key, not only itself (checked on Fedora 45's p11-kit 0.26).
+     */
+    private static String publicKeyOf(X509Certificate cert) {
+        return HexFormat.of().formatHex(cert.getPublicKey().getEncoded());
     }
 
     /** A fingerprint over a set of anchors: changes when any is added, removed or modified. */
@@ -321,7 +513,7 @@ public class CertificateAuthority {
     /**
      * Matches exactly the names {@link #anchorFile} writes: {@code isx-}, 64 lowercase hex digits
      * (spelled out rather than a range, which a locale's collation can widen), {@code .crt}.
-     * Anything else in the guest's anchors directory, such as {@code isx-company.crt}, is not
+     * Anything else in the guest's anchors or blocklist directory, such as {@code isx-company.crt}, is not
      * isx's to remove. A {@code case} pattern, never a path: matching nothing, a glob reaches
      * {@code rm} as itself, longer than a file name may be, and fails the script.
      */
@@ -329,31 +521,40 @@ public class CertificateAuthority {
 
     /**
      * Build a shell script that removes all isx-managed anchors (both the old
-     * {@code incus-spawn-mitm.crt} and the current {@code isx-<sha256>.crt}), writes
+     * {@code incus-spawn-mitm.crt} and the current {@code isx-<sha256>.crt}) and blocklist
+     * entries ({@code isx-<sha256>.crt} in the blocklist directory), writes
      * the given trust set, and runs {@code update-ca-trust}. Uses
      * {@link Container#heredoc} so content cannot escape the heredoc.
      */
-    static String buildReconcileScript(SortedMap<String, String> anchors) {
+    static String buildReconcileScript(SortedMap<String, String> anchors, SortedMap<String, String> blocklist) {
         // set -e: the exit status is the first failure's, so a write that fails is not stamped
         // as done because update-ca-trust, last, succeeded
         var sb = new StringBuilder("set -e\n");
         sb.append("rm -f ").append(GUEST_ANCHORS_DIR).append("incus-spawn-mitm.crt\n");
-        sb.append("for f in ").append(GUEST_ANCHORS_DIR).append(anchorFile("*")).append("; do\n")
-                .append("  case \"${f##*/}\" in ").append(MANAGED_ANCHOR_PATTERN).append(") rm -f \"$f\" ;; esac\n")
-                .append("done\n");
-        for (var entry : anchors.entrySet()) {
-            sb.append(Container.heredoc(
-                    "cat > " + GUEST_ANCHORS_DIR + entry.getKey(),
-                    entry.getValue().strip()));
-            sb.append('\n');
+        for (var dir : List.of(GUEST_ANCHORS_DIR, GUEST_BLOCKLIST_DIR)) {
+            sb.append("for f in ").append(dir).append(anchorFile("*")).append("; do\n")
+                    .append("  case \"${f##*/}\" in ").append(MANAGED_ANCHOR_PATTERN).append(") rm -f \"$f\" ;; esac\n")
+                    .append("done\n");
+        }
+        writeAll(sb, GUEST_ANCHORS_DIR, anchors);
+        if (!blocklist.isEmpty()) {
+            sb.append("mkdir -p ").append(GUEST_BLOCKLIST_DIR).append('\n');
+            writeAll(sb, GUEST_BLOCKLIST_DIR, blocklist);
         }
         sb.append("update-ca-trust");
         return sb.toString();
     }
 
-    /** Replaces the isx-managed anchors in {@code container} with {@code trust}, in one exec. */
+    private static void writeAll(StringBuilder sb, String dir, SortedMap<String, String> files) {
+        for (var entry : files.entrySet()) {
+            sb.append(Container.heredoc("cat > " + dir + entry.getKey(), entry.getValue().strip()));
+            sb.append('\n');
+        }
+    }
+
+    /** Replaces the isx-managed anchors and blocklist entries in {@code container} with {@code trust}, in one exec. */
     public static IncusClient.ExecResult installTrustAnchors(IncusClient incus, String container, TrustAnchors trust) {
-        return incus.shellExec(container, "sh", "-c", buildReconcileScript(trust.files()));
+        return incus.shellExec(container, "sh", "-c", buildReconcileScript(trust.files(), trust.blocklist()));
     }
 
     /** How an image's stored CA fingerprint relates to the CA on this host. */
