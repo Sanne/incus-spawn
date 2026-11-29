@@ -40,8 +40,9 @@ class GitRemoteShimTest {
         var recorded = RecordingOutput.during(() -> new InitCommand().installGitRemoteShim(dir));
         var shim = dir.resolve("git-remote-isx");
         assertTrue(Files.isExecutable(shim));
-        assertEquals(List.of(new RecordingOutput.Event(RecordingOutput.Kind.STEP, "Installed git remote helper: " + shim)),
-                recorded.events());
+        // The path on a line of its own, since a home's can be long
+        assertEquals(List.of(new RecordingOutput.Event(RecordingOutput.Kind.STEP, "Installed the Git remote helper:"),
+                new RecordingOutput.Event(RecordingOutput.Kind.STEP_NOTE, shim.toString())), recorded.events());
     }
 
     @Test

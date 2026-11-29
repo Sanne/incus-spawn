@@ -4021,7 +4021,7 @@ public class InitCommand extends BaseCommand {
         var result = runHostCapturingExit("gh", "repo", "clone", nwo, target.toString());
         if (result != 0) {
             BuildOutput.stepBreak();
-            BuildOutput.warn("isx could not clone your templates.", "Clone " + nwo + " yourself, and type its path below.");
+            BuildOutput.warn("isx could not clone your templates.", "Clone this repository yourself, and type its path below:", nwo);
             return;
         }
         BuildOutput.stepDone(target.toString());
@@ -4260,11 +4260,12 @@ public class InitCommand extends BaseCommand {
                 if (is == null) return;
                 Files.write(shimPath, is.readAllBytes());
                 shimPath.toFile().setExecutable(true, false);
-                BuildOutput.step("Installed git remote helper: " + shimPath);
+                BuildOutput.step("Installed the Git remote helper:");
+                BuildOutput.stepNote(shimPath.toString());
             }
         } catch (Exception e) {
             BuildOutput.warn("Git cannot reach " + machines() + " as remotes yet.",
-                    "isx could not put git-remote-isx beside isx: " + failure(e));
+                    fitted("isx could not put git-remote-isx beside isx: " + failure(e) + "."));
         }
     }
 
