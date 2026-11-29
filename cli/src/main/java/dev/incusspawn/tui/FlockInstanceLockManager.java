@@ -160,8 +160,7 @@ public class FlockInstanceLockManager implements InstanceLockManager {
                                 (operation + "\n").getBytes(StandardCharsets.UTF_8)));
                         channel.force(false);
                     } catch (IOException e) {
-                        fileLock.release();
-                        channel.close();
+                        releaseHeld(new HeldLock(channel, fileLock));
                         throw e;
                     }
                     heldLocks.put(instanceName, new HeldLock(channel, fileLock));
