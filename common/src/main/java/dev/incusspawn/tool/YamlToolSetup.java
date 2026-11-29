@@ -360,9 +360,23 @@ public class YamlToolSetup implements ToolSetup {
             container.runQuiet("Failed to copy download for " + def.getName(),
                     "cp", mountPath + "/" + staged.getFileName(), destination);
         } finally {
+            removeMount(container, deviceName, mountPath);
+            FileTrees.deleteQuietly(stagingDir);
+        }
+    }
+
+    /**
+     * Detach a download's mount and remove its mount point. An interrupted wait for the mount
+     * throws with the interrupt flag set, and an Incus request on that thread would fail at once,
+     * leaving the device attached; so the flag is held aside here and set again afterwards.
+     */
+    private static void removeMount(Container container, String deviceName, String mountPath) {
+        var interrupted = Thread.interrupted();
+        try {
             try { container.removeDiskDevice(deviceName); } catch (Exception ignored) {}
             try { container.exec("rm", "-rf", mountPath); } catch (Exception ignored) {}
-            FileTrees.deleteQuietly(stagingDir);
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt();
         }
     }
 
@@ -419,8 +433,7 @@ public class YamlToolSetup implements ToolSetup {
                 container.exec("ln", "-sf", linkEntry.getKey(), linkEntry.getValue());
             }
         } finally {
-            try { container.removeDiskDevice(deviceName); } catch (Exception ignored) {}
-            try { container.exec("rm", "-rf", mountPath); } catch (Exception ignored) {}
+            removeMount(container, deviceName, mountPath);
             FileTrees.deleteQuietly(extractDir);
         }
     }
