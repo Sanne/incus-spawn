@@ -99,8 +99,7 @@ final class HostToolRunner {
             if (tool.timeout() > 0) {
                 if (!started.waitFor(tool.timeout(), TimeUnit.SECONDS)) {
                     timedOut = true;
-                    started.destroyForcibly();
-                    started.waitFor(5, TimeUnit.SECONDS);
+                    destroyTree(started);
                 }
             } else {
                 started.waitFor();
@@ -109,12 +108,12 @@ final class HostToolRunner {
             stdoutReader.join(2000);
             stderrReader.join(2000);
         } catch (InterruptedException e) {
-            if (process != null) process.destroyForcibly();
+            if (process != null) destroyTree(process);
             Thread.currentThread().interrupt();
             throw new ToolError(ToolError.Code.UNAVAILABLE,
                     "host tool '" + tool.toolName() + "' was interrupted", e);
         } catch (Exception e) {
-            if (process != null && process.isAlive()) process.destroyForcibly();
+            if (process != null) destroyTree(process);
             throw new ToolError(ToolError.Code.UNAVAILABLE,
                     "host tool '" + tool.toolName() + "' failed to run: " + e.getMessage(), e);
         }
@@ -122,5 +121,35 @@ final class HostToolRunner {
         return new Result(exitCode, out.text(), err.text(),
                 out.total(), err.total(), durationMs, timedOut,
                 out.truncated() || err.truncated());
+    }
+
+    /**
+     * Kill the tool's whole process tree: {@code bash -c 'a; b'} or {@code a | b} runs children
+     * that outlive {@code bash}, holding its pipes and overlapping the next call once the slot is
+     * released. The descendants are listed before {@code bash} dies, since they are no longer its
+     * descendants once it has, and each gets up to five seconds in all to exit.
+     */
+    private static void destroyTree(Process process) {
+        var descendants = process.descendants().toList();
+        descendants.forEach(ProcessHandle::destroyForcibly);
+        process.destroyForcibly();
+        var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        var interrupted = Thread.interrupted();
+        try {
+            process.waitFor(5, TimeUnit.SECONDS);
+            for (var handle : descendants) {
+                var left = deadline - System.nanoTime();
+                if (left <= 0) break;
+                try {
+                    handle.onExit().get(left, TimeUnit.NANOSECONDS);
+                } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException e) {
+                    break;
+                }
+            }
+        } catch (InterruptedException e) {
+            interrupted = true;
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt();
+        }
     }
 }

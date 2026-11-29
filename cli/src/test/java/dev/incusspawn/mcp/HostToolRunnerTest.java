@@ -141,4 +141,14 @@ class HostToolRunnerTest {
         Eventually.await("the child exits",
                 () -> ProcessHandle.of(pid).map(h -> !h.isAlive()).orElse(true));
     }
+
+    @Test
+    void timeoutKillsTheToolsChildrenToo(@TempDir Path dir) throws Exception {
+        var pidFile = dir.resolve("pid");
+        var result = runner.run(tool("sleep 60 & echo $! > " + pidFile + "; wait", 1));
+        assertTrue(result.timedOut());
+        var pid = Long.parseLong(Files.readString(pidFile).strip());
+        Eventually.await("the tool's child exits",
+                () -> ProcessHandle.of(pid).map(h -> !h.isAlive()).orElse(true));
+    }
 }
