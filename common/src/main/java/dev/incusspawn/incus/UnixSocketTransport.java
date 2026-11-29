@@ -250,7 +250,8 @@ class UnixSocketTransport implements IncusTransport {
                 // causes readAllBytes() / readNBytes() to see EOF naturally.
                 return readResponse(in);
             } catch (ClosedChannelException e) {
-                throw timeoutException(path, requestTimeout);
+                if (!watchdog.cancel()) throw timeoutException(path, requestTimeout, e);
+                throw e;
             } finally {
                 watchdog.cancel();
                 if (opened) connectionClosed(permit);
@@ -276,7 +277,8 @@ class UnixSocketTransport implements IncusTransport {
                 writeRequestFromFile(out, method, path, contentType, extraHeaders, bodyFile);
                 return readResponse(in);
             } catch (ClosedChannelException e) {
-                throw timeoutException(path, timeoutSeconds);
+                if (!watchdog.cancel()) throw timeoutException(path, timeoutSeconds, e);
+                throw e;
             } finally {
                 watchdog.cancel();
                 if (opened) connectionClosed(permit);
@@ -302,9 +304,10 @@ class UnixSocketTransport implements IncusTransport {
             boolean permit = connectionOpened();
             return new UnixWsConnection(channel, out, in, permit);
         } catch (ClosedChannelException e) {
-            watchdog.cancel();
+            boolean cancelledBeforeTimeout = watchdog.cancel();
             try { channel.close(); } catch (IOException ignored) {}
-            throw timeoutException(loggablePath, timeoutSeconds);
+            if (!cancelledBeforeTimeout) throw timeoutException(loggablePath, timeoutSeconds, e);
+            throw e;
         } catch (IOException | RuntimeException e) {
             watchdog.cancel();
             try { channel.close(); } catch (IOException ignored) {}
@@ -657,8 +660,12 @@ class UnixSocketTransport implements IncusTransport {
     }
 
     private IOException timeoutException(String path, int timeout) {
+        return timeoutException(path, timeout, null);
+    }
+
+    private IOException timeoutException(String path, int timeout, Throwable cause) {
         return new IOException(
-                "Request timed out after " + timeout + "s (" + path + ") — " + timeoutHint);
+                "Request timed out after " + timeout + "s (" + path + ") — " + timeoutHint, cause);
     }
 
     /**
