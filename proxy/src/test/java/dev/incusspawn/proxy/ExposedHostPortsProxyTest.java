@@ -10,6 +10,7 @@ import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.net.BindException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
@@ -78,9 +79,40 @@ class ExposedHostPortsProxyTest {
         var config = configDir.resolve("config.yaml");
         Files.writeString(config, configYaml);
         vertx = Vertx.vertx();
-        proxy = new MitmProxy(vertx, GATEWAY, 0, 0, GATEWAY, ConfigFingerprint.load());
+        proxy = new MitmProxy(vertx, GATEWAY, proxyPort(), proxyPort(), GATEWAY, ConfigFingerprint.load());
         ContainerTls.startInBackground(proxy);
         return config;
+    }
+
+    /**
+     * A port for the proxy itself that no service of this test can have, free on its address.
+     * Left to the kernel, the proxy's ports are drawn on 127.0.0.2 alone, so one could be the
+     * number a service holds on 127.0.0.1: the proxy then holds the port its relay should bind
+     * (#2791). Held on 127.0.0.1 until the test ends, so no later service draws it either.
+     */
+    private int proxyPort() throws IOException {
+        var probe = heldOnTheGateway();
+        probe.close();
+        return probe.getLocalPort();
+    }
+
+    /**
+     * A socket on the proxy's address whose port is also held on 127.0.0.1 until the test ends,
+     * so no service of this test has the same number.
+     */
+    private ServerSocket heldOnTheGateway() throws IOException {
+        for (int attempt = 1; ; attempt++) {
+            var reserved = new ServerSocket(0, 50, InetAddress.ofLiteral("127.0.0.1"));
+            try {
+                var held = new ServerSocket(reserved.getLocalPort(), 50, InetAddress.ofLiteral(GATEWAY));
+                services.add(reserved);
+                services.add(held);
+                return held;
+            } catch (BindException inUseOnTheGateway) {
+                reserved.close();
+                if (attempt == 100) throw inUseOnTheGateway;
+            }
+        }
     }
 
     /** What an instance reads from {@code port} at the proxy's address, or null when nothing answers there. */
@@ -133,8 +165,7 @@ class ExposedHostPortsProxyTest {
     @Test
     void aPortHeldOnTheProxysAddressIsSkippedAndReportedToTheHost() throws Exception {
         var listed = service("served");
-        var held = new ServerSocket(0, 50, InetAddress.ofLiteral(GATEWAY));
-        services.add(held);
+        var held = heldOnTheGateway();
         startProxy("exposed-host-ports: [" + held.getLocalPort() + ", " + listed + "]\n");
 
         assertEquals("served", readAtGateway(listed));
