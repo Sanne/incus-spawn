@@ -100,6 +100,20 @@ final class CallerCheck {
     }
 
     /**
+     * Why {@code req} is refused with a 400 for naming its host or its secret more than once, or
+     * null: the secret checked must be the only one the request carries, and the {@code Host} the
+     * one the route was chosen by.
+     */
+    static String repeatedHeader(HttpServerRequest req) {
+        if (req.headers().getAll("Host").size() > 1) return "more than one Host header";
+        var secrets = req.headers().getAll(InstanceSecret.HEADER);
+        if (secrets.size() > 1 || secrets.stream().anyMatch(v -> v.contains(","))) {
+            return "more than one " + InstanceSecret.HEADER + " header";
+        }
+        return null;
+    }
+
+    /**
      * Why {@code identify} named nobody, for the 403 of a call to {@code what}: the address is no
      * instance, unless the secret alone may identify (#1583); otherwise the secret is wrong.
      */

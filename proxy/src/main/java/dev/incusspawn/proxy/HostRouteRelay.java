@@ -116,6 +116,11 @@ final class HostRouteRelay {
                 java.util.function.Consumer<InstanceRegistry.Caller> identified) {
         // Nothing may read the body before the caller is known, and Vert.x drops a body nobody reads
         req.pause();
+        var repeated = CallerCheck.repeatedHeader(req);
+        if (repeated != null) {
+            CallerCheck.refuse(req, 400, repeated);
+            return;
+        }
         var host = CallerCheck.hostOf(req);
         var sni = CallerCheck.sniOf(req);
         if (host == null || !host.equals(sni)) {

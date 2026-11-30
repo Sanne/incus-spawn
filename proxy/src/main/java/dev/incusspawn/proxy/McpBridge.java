@@ -131,13 +131,9 @@ final class McpBridge {
     void handle(HttpServerRequest req, String address, boolean bySecretAlone,
                 Consumer<InstanceRegistry.Caller> identified) {
         req.pause();
-        if (req.headers().getAll("Host").size() > 1) {
-            refuse(req, 400, "more than one Host header");
-            return;
-        }
-        var secrets = req.headers().getAll(InstanceSecret.HEADER);
-        if (secrets.size() > 1 || secrets.stream().anyMatch(v -> v.contains(","))) {
-            refuse(req, 400, "more than one " + InstanceSecret.HEADER + " header");
+        var repeated = CallerCheck.repeatedHeader(req);
+        if (repeated != null) {
+            refuse(req, 400, repeated);
             return;
         }
         var host = CallerCheck.hostOf(req);
@@ -150,7 +146,7 @@ final class McpBridge {
             refuse(req, 404, "isx mcp is served at https://" + ProxyConfig.MCP_DOMAIN + PATH);
             return;
         }
-        var secret = secrets.isEmpty() ? null : secrets.getFirst();
+        var secret = req.getHeader(InstanceSecret.HEADER);
         var current = registry.get();
         if (current == null) {
             refuse(req, 503, "the proxy cannot tell instances apart yet; try again shortly");
