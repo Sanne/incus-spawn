@@ -54,8 +54,8 @@ public class ResetCommand extends BaseCommand {
                             || !poolScan.baseImages().isEmpty() || poolScan.dnfCacheExists());
         } catch (Exception e) {
             incusReachable = false;
-            BuildOutput.warn("Could not reach Incus daemon: " + e.getMessage(),
-                    "Incus-managed resources (containers, templates, pool) will be skipped.");
+            BuildOutput.warn("Could not reach Incus: " + e.getMessage(),
+                    "The reset leaves what Incus holds in place: instances, templates and the storage pool.");
         }
 
         boolean proxyInstalled = ProxyService.isInstalled();
@@ -177,7 +177,7 @@ public class ResetCommand extends BaseCommand {
                 if (result.dnfCacheDeleted())
                     BuildOutput.step("Removed DNF cache volume");
                 if (!result.warnings().isEmpty()) {
-                    BuildOutput.warn("Some storage pool artifacts were not removed:", result.warnings().toArray(String[]::new));
+                    BuildOutput.warn("Some of what isx left in the storage pool is still there:", result.warnings().toArray(String[]::new));
                     failed = true;
                 }
             }
@@ -189,7 +189,7 @@ public class ResetCommand extends BaseCommand {
             try {
                 if (!ProxyService.uninstallService()) failed = true;
             } catch (Exception e) {
-                BuildOutput.warn("Proxy uninstall failed: " + e.getMessage());
+                BuildOutput.warn("Could not remove the proxy service: " + e.getMessage());
                 failed = true;
             }
         } else {
@@ -215,7 +215,7 @@ public class ResetCommand extends BaseCommand {
             BuildOutput.header("Stopping VM appliance");
             VmManager.stopToDelete();
             if (VmManager.isRunning()) {
-                BuildOutput.warn("VM is still running after stop attempt.");
+                BuildOutput.warn("The VM is still running after isx asked it to stop.");
                 vmStillRunning = true;
                 failed = true;
             }
@@ -226,8 +226,7 @@ public class ResetCommand extends BaseCommand {
             BuildOutput.header("Removing host data");
             for (var info : hostDirInfos) {
                 if (vmStillRunning && info.path().equals(Environment.vmStateDir())) {
-                    BuildOutput.warn("Skipping " + info.path()
-                            + " — VM is still running, disk images cannot be safely deleted.");
+                    BuildOutput.warn("Kept " + info.path() + ": the VM is still running, so its disks cannot be deleted safely.");
                     continue;
                 }
                 BuildOutput.stepStart("Deleting " + info.path());
@@ -249,9 +248,9 @@ public class ResetCommand extends BaseCommand {
 
         if (failed) {
             BuildOutput.error("Reset did not remove everything.",
-                    "See the warnings above: some items may not have been fully removed.");
+                    "The warnings above say what is left.");
         } else {
-            BuildOutput.success("Reset complete: incus-spawn is back to a freshly installed state");
+            BuildOutput.success("Reset complete: isx is back to how it was when installed");
             BuildOutput.note("Run 'isx init' to set up again.");
         }
 

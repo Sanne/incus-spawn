@@ -70,7 +70,7 @@ public class AgentCommand extends BaseCommand {
         }
         var preferred = SpawnConfig.load().getPreferredAgent();
         if (preferred != null && !names.contains(preferred)) {
-            BuildOutput.warn("preferred-agent in config.yaml names '" + OutputFormat.oneLine(preferred) + "', which is no coding agent isx supports.",
+            BuildOutput.warn("preferred-agent in config.yaml names '" + OutputFormat.oneLine(preferred) + "', which is not a coding agent isx supports.",
                     "Set one with 'isx agent <agent>', or remove it with 'isx agent none'.");
         }
         var records = agents.stream().map(a -> record(a, preferred, found)).toList();

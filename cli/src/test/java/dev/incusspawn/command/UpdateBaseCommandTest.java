@@ -448,7 +448,7 @@ class UpdateBaseCommandTest {
         InitCommandTest.withHome(home, () -> {
             var recorded = RecordingOutput.during(() -> assertEquals(1, new UpdateBaseCommand()
                     .pinToTag("fedora-44-nope\u001b[2J", List.of(RELEASE), UpdateBaseCommand.unpinnedMinimal()).getResultValue()));
-            assertEquals(List.of(new RecordingOutput.Event(RecordingOutput.Kind.ERROR, "release 'fedora-44-nope [2J' not found.")),
+            assertEquals(List.of(new RecordingOutput.Event(RecordingOutput.Kind.ERROR, "'fedora-44-nope [2J' is not a release of the base image.")),
                     recorded.events(RecordingOutput.Kind.ERROR));
             assertEquals(List.of("Available base images"), recorded.events(RecordingOutput.Kind.GROUP).stream()
                     .map(RecordingOutput.Event::msg).toList());

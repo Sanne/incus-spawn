@@ -66,18 +66,18 @@ public class GitRemoteHelperCommand extends BaseCommand {
     private boolean checkInstanceRunning(dev.incusspawn.incus.IncusClient incus) {
         try {
             if (!incus.exists(instance)) {
-                BuildOutput.error("instance '" + OutputFormat.oneLine(instance) + "' does not exist.");
+                BuildOutput.error("no instance named '" + OutputFormat.oneLine(instance) + "' found.", "Run 'isx list' to see available instances.");
                 return false;
             }
             var status = incus.getInstanceStatus(instance);
             if (!"Running".equalsIgnoreCase(status)) {
-                BuildOutput.error("instance '" + OutputFormat.oneLine(instance) + "' is not running (status: " + status + ").",
-                        "Start it first: isx shell " + OutputFormat.oneLine(instance));
+                BuildOutput.error("'" + OutputFormat.oneLine(instance) + "' is not running: its status is " + OutputFormat.oneLine(status) + ".",
+                        "Start it with 'isx start " + OutputFormat.oneLine(instance) + "', then run git again.");
                 return false;
             }
             return true;
         } catch (Exception e) {
-            BuildOutput.error("could not check instance status: " + OutputFormat.oneLine(BaseCommand.failure(e)));
+            BuildOutput.error("could not read the status of '" + OutputFormat.oneLine(instance) + "': " + OutputFormat.oneLine(BaseCommand.failure(e)));
             return false;
         }
     }
