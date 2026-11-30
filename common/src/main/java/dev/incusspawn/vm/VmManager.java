@@ -26,6 +26,7 @@ import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
@@ -1535,31 +1536,33 @@ public final class VmManager {
      * @return the new size in bytes
      */
     public static long resizeDataDisk(String newSize) {
-        var dataImage = Environment.vmDataImage();
-        if (!Files.exists(dataImage)) {
-            throw new VmException("No data disk found at " + dataImage
-                    + "\nRun 'isx vm start' once to create it before resizing.");
-        }
-        if (runningOrAdopted()) {
-            throw new VmException("VM is running. Stop it ('isx vm stop') before resizing the data disk.");
-        }
         long target = parseDiskSize(newSize);
-        long current;
-        try {
-            current = Files.size(dataImage);
-        } catch (IOException e) {
-            throw new VmException("Could not read current data disk size: " + e.getMessage(), e);
+        try (var ignored = acquireVmLock()) {
+            var dataImage = Environment.vmDataImage();
+            if (!Files.exists(dataImage)) {
+                throw new VmException("No data disk found at " + dataImage
+                        + "\nRun 'isx vm start' once to create it before resizing.");
+            }
+            if (runningOrAdopted()) {
+                throw new VmException("VM is running. Stop it ('isx vm stop') before resizing the data disk.");
+            }
+            long current;
+            try {
+                current = Files.size(dataImage);
+            } catch (IOException e) {
+                throw new VmException("Could not read current data disk size: " + e.getMessage(), e);
+            }
+            if (target <= current) {
+                throw new VmException("New size (" + humanSize(target) + ") must be larger than the current size ("
+                        + humanSize(current) + "). Shrinking is not supported.");
+            }
+            try (var raf = new RandomAccessFile(dataImage.toFile(), "rw")) {
+                raf.setLength(target);
+            } catch (IOException e) {
+                throw new VmException("Failed to resize data disk: " + e.getMessage(), e);
+            }
+            return target;
         }
-        if (target <= current) {
-            throw new VmException("New size (" + humanSize(target) + ") must be larger than the current size ("
-                    + humanSize(current) + "). Shrinking is not supported.");
-        }
-        try (var raf = new RandomAccessFile(dataImage.toFile(), "rw")) {
-            raf.setLength(target);
-        } catch (IOException e) {
-            throw new VmException("Failed to resize data disk: " + e.getMessage(), e);
-        }
-        return target;
     }
 
     static void ensureSwap() {
@@ -1705,23 +1708,32 @@ public final class VmManager {
     }
 
     public static long parseDiskSize(String size) {
-        size = size.strip().toUpperCase();
+        if (size == null) {
+            throw new VmException("Invalid disk size: 'null'. Expected a positive number with optional G, M, or T suffix (e.g., 60G, 512M).");
+        }
+        String raw = size.strip();
+        String normalized = raw.toUpperCase(Locale.ROOT);
         long multiplier = 1;
-        if (size.endsWith("G")) {
+        if (normalized.endsWith("G")) {
             multiplier = 1024L * 1024 * 1024;
-            size = size.substring(0, size.length() - 1);
-        } else if (size.endsWith("M")) {
+            normalized = normalized.substring(0, normalized.length() - 1);
+        } else if (normalized.endsWith("M")) {
             multiplier = 1024L * 1024;
-            size = size.substring(0, size.length() - 1);
-        } else if (size.endsWith("T")) {
+            normalized = normalized.substring(0, normalized.length() - 1);
+        } else if (normalized.endsWith("T")) {
             multiplier = 1024L * 1024 * 1024 * 1024;
-            size = size.substring(0, size.length() - 1);
+            normalized = normalized.substring(0, normalized.length() - 1);
         }
         try {
-            return Long.parseLong(size) * multiplier;
-        } catch (NumberFormatException e) {
-            throw new VmException("Invalid disk size: '" + size
-                    + "'. Expected a number with optional G, M, or T suffix (e.g., 60G, 512M).", e);
+            long value = Long.parseLong(normalized);
+            if (value <= 0) {
+                throw new VmException("Invalid disk size: '" + raw
+                        + "'. Expected a positive number with optional G, M, or T suffix (e.g., 60G, 512M).");
+            }
+            return Math.multiplyExact(value, multiplier);
+        } catch (NumberFormatException | ArithmeticException e) {
+            throw new VmException("Invalid disk size: '" + raw
+                    + "'. Expected a positive number with optional G, M, or T suffix (e.g., 60G, 512M).", e);
         }
     }
 
