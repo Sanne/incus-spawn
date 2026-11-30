@@ -786,4 +786,21 @@ class GoogleAuthRouteTest {
             lister.join(10_000);
         }
     }
+
+    @Test
+    void everyWebSocketToTheSignInHostsIsRefused() throws Exception {
+        // The sign-in hosts are served over HTTP alone: a socket would carry a proof past every
+        // check, in a second header or in its query as well as in its first header
+        var upgrade = "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n"
+                + "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n";
+        var proof = GooglePlaceholders.accessToken(digest());
+        var secondHeader = "GET /v1internal:streamGenerateContent HTTP/1.1\r\nHost: " + GoogleAccounts.BACKEND + "\r\n"
+                + upgrade + "Authorization: Bearer unrelated\r\nAuthorization: Bearer " + proof + "\r\n";
+        var inQuery = "GET /v1internal:streamGenerateContent?access_token=" + proof + " HTTP/1.1\r\nHost: "
+                + GoogleAccounts.BACKEND + "\r\n" + upgrade;
+
+        assertEquals(403, send(GoogleAccounts.BACKEND, secondHeader, "").status());
+        assertEquals(403, send(GoogleAccounts.BACKEND, inQuery, "").status());
+        assertEquals(java.util.List.of(), seenOn(GoogleAccounts.BACKEND), "nothing was dialled");
+    }
 }

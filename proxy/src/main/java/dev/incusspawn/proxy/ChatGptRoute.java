@@ -733,8 +733,9 @@ final class ChatGptRoute {
     // --- WebSocket ---
 
     /**
-     * A WebSocket to one of these hosts; returns whether it was accepted, as
-     * {@code MitmProxy.relayWebSocketWith} does. Unclaimed sockets go back to the ordinary relay.
+     * A WebSocket to one of these hosts; returns whether it took {@code flow} over, as
+     * {@code MitmProxy.relayWebSocketWith} does: accepted, or its caller still being decided, when
+     * a later refusal ends the flow here. Unclaimed sockets go back to the ordinary relay.
      */
     boolean handleWebSocket(ServerWebSocketHandshake ws, String domain, String sourceAddress, boolean byProofAlone,
                             java.util.function.Consumer<InstanceRegistry.Caller> identified, ApiActivity.Flow flow) {
@@ -753,16 +754,49 @@ final class ChatGptRoute {
             return false;
         }
         var digest = ChatGptProof.accessDigestOf(bearer(ws.headers().get("Authorization")));
-        var named = named(proxy.instanceRegistry(), sourceAddress, byProofAlone, java.util.Collections.singletonList(digest));
-        var binding = named == null ? null : named.binding();
-        if (binding == null || !ChatGptProof.matches(digest, binding.accessSha256())) {
+        var registry = proxy.instanceRegistry();
+        if (registry == null) {
             warnOnce("Refusing a ChatGPT WebSocket from " + describe(sourceAddress) + ": no valid proof");
             ws.reject(401);
             return false;
         }
+        // Decided like an HTTP call (#1800): a snapshot from before the instance's start is
+        // listed again, so from here this method owns the flow and ends it on every refusal
+        CallerCheck.identify(vertx, registry, r -> validAccessCaller(r, sourceAddress, byProofAlone, digest), named -> {
+            if (named == null) {
+                warnOnce("Refusing a ChatGPT WebSocket from " + describe(sourceAddress) + ": no valid proof");
+                flow.end();
+                MitmProxy.rejectIfUndecided(ws, 401);
+                return;
+            }
+            var accepted = false;
+            try {
+                accepted = relayAuthenticatedWebSocket(ws, domain, named, identified, flow);
+            } finally {
+                if (!accepted) flow.end();
+            }
+        }, e -> {
+            ProxyLog.error("Refusing WebSocket to " + domain + " for " + describe(sourceAddress) + ": " + e.getClass().getSimpleName());
+            flow.end();
+            MitmProxy.rejectIfUndecided(ws, 502);
+        });
+        return true;
+    }
+
+    private InstanceRegistry.ChatGptCaller validAccessCaller(InstanceRegistry registry, String sourceAddress,
+                                                             boolean byProofAlone, String digest) {
+        var named = named(registry, sourceAddress, byProofAlone, java.util.Collections.singletonList(digest));
+        var binding = named == null ? null : named.binding();
+        return binding != null && ChatGptProof.matches(digest, binding.accessSha256()) ? named : null;
+    }
+
+    private boolean relayAuthenticatedWebSocket(ServerWebSocketHandshake ws, String domain,
+                                                InstanceRegistry.ChatGptCaller named,
+                                                java.util.function.Consumer<InstanceRegistry.Caller> identified,
+                                                ApiActivity.Flow flow) {
         identified.accept(named.caller());
         var dialled = new java.util.concurrent.atomic.AtomicReference<SessionStore.Session<ChatGptSessionStore.Tokens>>();
-        return proxy.relayWebSocketWith(ws, domain, flow, currentSession(binding).map(session -> {
+        return proxy.relayWebSocketWith(ws, domain, flow, currentSession(named.binding()).map(session -> {
             if (session == null) throw new IllegalStateException(SESSION_CHANGED);
             dialled.set(session);
             return (java.util.function.Consumer<WebSocketConnectOptions>) options -> {

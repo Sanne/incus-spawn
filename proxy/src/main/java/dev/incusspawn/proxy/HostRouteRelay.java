@@ -91,7 +91,7 @@ final class HostRouteRelay {
      * name or a name under one. Such a request never reaches credential injection or a relay.
      */
     static boolean claims(Map<String, Served> routes, HttpServerRequest req) {
-        return !routes.isEmpty() && (isRouted(routes, hostOf(req)) || isRouted(routes, sniOf(req)));
+        return !routes.isEmpty() && (isRouted(routes, CallerCheck.hostOf(req)) || isRouted(routes, CallerCheck.sniOf(req)));
     }
 
     /**
@@ -99,15 +99,7 @@ final class HostRouteRelay {
      * with long-poll or server-sent events, which the plain request path carries.
      */
     static boolean claims(Map<String, Served> routes, io.vertx.core.http.ServerWebSocketHandshake ws) {
-        if (routes.isEmpty()) return false;
-        String sni = null;
-        if (ws.sslSession() instanceof javax.net.ssl.ExtendedSSLSession session) {
-            for (var name : session.getRequestedServerNames()) {
-                if (name instanceof javax.net.ssl.SNIHostName hostName) sni = hostName.getAsciiName();
-            }
-        }
-        return isRouted(routes, lower(ws.authority() == null ? null : ws.authority().host()))
-                || isRouted(routes, lower(sni));
+        return !routes.isEmpty() && (isRouted(routes, CallerCheck.hostOf(ws)) || isRouted(routes, CallerCheck.sniOf(ws)));
     }
 
     private static boolean isRouted(Map<String, Served> routes, String name) {
@@ -124,8 +116,8 @@ final class HostRouteRelay {
                 java.util.function.Consumer<InstanceRegistry.Caller> identified) {
         // Nothing may read the body before the caller is known, and Vert.x drops a body nobody reads
         req.pause();
-        var host = hostOf(req);
-        var sni = sniOf(req);
+        var host = CallerCheck.hostOf(req);
+        var sni = CallerCheck.sniOf(req);
         if (host == null || !host.equals(sni)) {
             CallerCheck.refuse(req, 421, "this connection is for " + sni + ", not " + host);
             return;
@@ -269,18 +261,6 @@ final class HostRouteRelay {
             }
         }
         return named;
-    }
-
-    private static String hostOf(HttpServerRequest req) {
-        return lower(req.authority() == null ? null : req.authority().host());
-    }
-
-    private static String sniOf(HttpServerRequest req) {
-        return lower(req.connection().indicatedServerName());
-    }
-
-    private static String lower(String name) {
-        return name == null || name.isEmpty() ? null : name.toLowerCase(Locale.ROOT);
     }
 
     private synchronized HttpClient client() {

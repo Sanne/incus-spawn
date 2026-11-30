@@ -351,4 +351,43 @@ class McpBridgeTest {
     void onlyTheMcpPathIsServed() throws Exception {
         assertEquals(404, send(HttpMethod.GET, "/", SECRET, null, null).status());
     }
+
+    @Test
+    void mismatchedSniOrDuplicateSecretHeaderIsRefused() throws Exception {
+        // SNI for mcp.isx.internal with another Host header must be claimed and refused with 421,
+        // never forwarded to another route, and vice versa.
+        Future<Reply> hostMismatch = onClient(() -> client.request(
+                        options(HttpMethod.POST, McpBridge.PATH, SECRET, null)
+                                .putHeader("Host", "api.anthropic.com"))
+                .compose(req -> req.send(Buffer.buffer("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}")))
+                .compose(resp -> resp.body().map(b -> new Reply(resp.statusCode(), resp.headers(), b.toString()))));
+        assertEquals(421, hostMismatch.toCompletionStage().toCompletableFuture().get(15, TimeUnit.SECONDS).status());
+
+        // A Host whose port does not parse names no authority, but it is still isx mcp's name:
+        // answered here, never relayed as an intercepted domain
+        Future<Reply> unparsedPort = onClient(() -> client.request(
+                        options(HttpMethod.POST, McpBridge.PATH, SECRET, null)
+                                .setHost("api.anthropic.com")
+                                .putHeader("Host", ProxyConfig.MCP_DOMAIN + ":x"))
+                .compose(req -> req.send(Buffer.buffer("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}")))
+                .compose(resp -> resp.body().map(b -> new Reply(resp.statusCode(), resp.headers(), b.toString()))));
+        assertEquals(421, unparsedPort.toCompletionStage().toCompletableFuture().get(15, TimeUnit.SECONDS).status());
+
+        Future<Reply> sniMismatch = onClient(() -> client.request(
+                        options(HttpMethod.POST, McpBridge.PATH, SECRET, null)
+                                .setHost("api.anthropic.com")
+                                .putHeader("Host", ProxyConfig.MCP_DOMAIN))
+                .compose(req -> req.send(Buffer.buffer("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}")))
+                .compose(resp -> resp.body().map(b -> new Reply(resp.statusCode(), resp.headers(), b.toString()))));
+        assertEquals(421, sniMismatch.toCompletionStage().toCompletableFuture().get(15, TimeUnit.SECONDS).status());
+
+        // Duplicate X-Isx-Instance-Secret headers must be rejected with 400 before auth.
+        Future<Reply> dupSecret = onClient(() -> client.request(
+                        options(HttpMethod.POST, McpBridge.PATH, SECRET, null)
+                                .addHeader(InstanceSecret.HEADER, "b".repeat(64)))
+                .compose(req -> req.send(Buffer.buffer("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}")))
+                .compose(resp -> resp.body().map(b -> new Reply(resp.statusCode(), resp.headers(), b.toString()))));
+        assertEquals(400, dupSecret.toCompletionStage().toCompletableFuture().get(15, TimeUnit.SECONDS).status());
+        assertEquals(List.of(), startedProcesses());
+    }
 }

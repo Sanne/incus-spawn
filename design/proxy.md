@@ -1102,7 +1102,8 @@ A refusal pauses the request instead of draining its body, and the connection is
    Anything a server could read as another path is refused rather than normalised.
 2. The allowlist: method and exact path, below; nothing is pre-authorized (403, logged once per operation).
 3. The caller: the instance at the source address, served the account its binding names, presenting the proof its verifier matches (401).
-   A refusal right after a start may come from a registry listing that predates it, so it gets `CallerCheck`'s one throttled refresh and one more try, as `isx mcp` and host routes do; a WebSocket is judged on the listing at hand.
+   A refusal right after a start may come from a registry listing that predates it, so it gets `CallerCheck`'s one throttled refresh and one more try, as `isx mcp` and host routes do.
+   A WebSocket's upgrade gets the same, its handshake held unanswered until the retry decides it: Codex opens one as its first call, as early after the start as an HTTP call.
 4. The session: still the one the binding was made for, so a sign-in again invalidates every proof made before it (401).
 
 | Host | Method | Path | What the proxy does |
@@ -1204,6 +1205,7 @@ Only a 401 from those two hosts marks the session's token refused; userinfo judg
 agy calls dozens of `/v1internal` methods in one session (`loadCodeAssist`, `fetchAvailableModels`, `retrieveUserQuotaSummary`, `listExperiments`, `cascadeNuxes`, `streamGenerateContent` and more) and a release adds some, and every one reaches the user's own Antigravity data.
 The session's token has the `cloud-platform` scope, which reaches far more than Code Assist, so what matters is that the proxy sends it to these hosts and `GET /oauth2/v2/userinfo` on `www.googleapis.com` and nowhere else.
 **Alternative rejected:** ChatGPT's exact method list, which would break agy at each release for no gain here.
+Every WebSocket upgrade to the four hosts is refused (403), never relayed: agy opens none, and one relayed could carry a look-alike in its query or any header, so the instance's proof would reach Google.
 Everything else to the four hosts is relayed untouched; interception is per host while any Google account exists (`GoogleAccounts.enabledBy`, shared with the CLI's DNS writers through `ToolProxyResolver.handlerDomains`).
 
 **The build derives the mode from the account.**
@@ -1553,7 +1555,7 @@ Each entry is checked separately and dropped with a warning naming it, failing c
 - the target is a loopback literal or `localhost`, taken as 127.0.0.1, never a name to look up, with a port from 1 to 65535;
 - `templates:` is required and a non-empty list (decided on #936: there is no route for every instance), and an unknown key drops the entry, so a misspelt filter never widens it; so does a name written twice (in two cases, say).
 
-Three details keep a route to its own name:
+These details keep a route to its own name:
 - the request is routed only when its SNI and its `Host` are both the route's name, else 421, so a connection opened for a credential domain cannot carry a request for a route, nor the other way round, and this is checked before anything else, `mcp.isx.internal` included;
 - dnsmasq resolves names under a route too, and those get 404 instead of a relay;
 - a WebSocket is refused in this version: a controller can long-poll or send server-sent events, which stream through the request path.

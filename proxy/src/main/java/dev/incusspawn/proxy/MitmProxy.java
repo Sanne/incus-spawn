@@ -1431,7 +1431,9 @@ public class MitmProxy {
             var routes = configState.hostRoutes();
             // The route, decided once: which branch authorizes also decides how the flow is counted
             var hostRoute = domain != null && HostRouteRelay.claims(routes, clientReq);
-            var mcp = ProxyConfig.MCP_DOMAIN.equals(domain);
+            // By its name as extractDomain reads it too: a Host whose port Vert.x cannot parse has
+            // no authority, and isx mcp then answers it 421 rather than it being relayed
+            var mcp = McpBridge.claims(clientReq) || ProxyConfig.MCP_DOMAIN.equals(domain);
             var cache = domain == null || hostRoute || mcp ? null : cacheHandler(domain, started);
             var authorizes = domain != null && !hostRoute && !mcp && cache == null && isInterceptedDomain(domain);
             // Secret alone for a host route or isx mcp, proof alone for an intercepted domain
@@ -1439,10 +1441,12 @@ public class MitmProxy {
                     && proofIdentifiesCaller(clientReq.remoteAddress(), clientReq.localAddress());
             var byProofAlone = authorizes && byTokenAlone;
             // A caller only its proof or secret can name is counted once that has been checked
-            var chatGptRoute = domain != null && chatGpt.handles(domain);
+            var chatGptRoute = domain != null && !hostRoute && !mcp && chatGpt.handles(domain);
+            // isx mcp's, whichever name claimed it: one claimed by its TLS name alone ends in a 421
+            var counted = mcp ? ProxyConfig.MCP_DOMAIN : domain;
             var flow = countTraffic(clientReq, byTokenAlone && (authorizes || hostRoute || mcp || chatGptRoute)
-                    ? apiActivity.proofFlow(trafficDomain(domain)) : trafficFlow(caller, domain));
-            if (domain == null) {
+                    ? apiActivity.proofFlow(trafficDomain(counted)) : trafficFlow(caller, counted));
+            if (domain == null && !mcp) {
                 sendError(clientReq.response(), 502, "Unknown domain");
                 return;
             }
@@ -1450,6 +1454,10 @@ public class MitmProxy {
             if (hostRoute) {
                 // First, by Host or SNI: neither half of a route's connection reaches credentials
                 hostRouteRelay.handle(clientReq, address, byTokenAlone, routes, identified -> begin(flow, identified));
+            } else if (mcp) {
+                // Answered here, never relayed: it names no host outside this machine. Checked
+                // by Host or SNI before provider routes so a mismatched SNI cannot reach them.
+                mcpBridge.handle(clientReq, address, byTokenAlone, identified -> begin(flow, identified));
             } else if (chatGpt.handles(domain)) {
                 // ChatGPT's own route (#1332): it identifies its caller by address and proof itself, by proof alone on macOS (#2497)
                 // On macOS its flow is the instance's the proof names, counted once it does
@@ -1459,9 +1467,6 @@ public class MitmProxy {
                 // Google sign-ins (#2443): likewise, by address and the digest a placeholder carries
                 begin(flow, caller);
                 googleAuth.handle(clientReq, domain, address, byTokenAlone, started);
-            } else if (mcp) {
-                // Answered here, never relayed: it names no host outside this machine.
-                mcpBridge.handle(clientReq, address, byTokenAlone, identified -> begin(flow, identified));
             } else if (cache != null) {
                 if (hasBody(clientReq)) {
                     // An upload or a query (npm audit, a registry push): never from a cache, keyed by
@@ -1903,10 +1908,13 @@ public class MitmProxy {
         try {
             var host = handshake.headers().get("Host");
             var colon = host == null ? -1 : host.indexOf(':');
-            var domain = colon > 0 ? host.substring(0, colon) : host;
+            var rawDomain = colon > 0 ? host.substring(0, colon) : host;
+            var domain = rawDomain == null ? null : rawDomain.toLowerCase(java.util.Locale.ROOT);
             domainRef.set(domain);
             var caller = callerAt(address);
-            if (domain != null && chatGpt.handles(domain)) {
+            var mcp = McpBridge.claims(handshake) || ProxyConfig.MCP_DOMAIN.equals(domain);
+            var hostOrMcp = mcp || HostRouteRelay.claims(configState.hostRoutes(), handshake);
+            if (!hostOrMcp && domain != null && chatGpt.handles(domain)) {
                 // ChatGPT's own route (#1332): it rejects a claimed handshake itself, or relays it
                 var byProof = caller == null && proofIdentifiesCaller(handshake.remoteAddress(), handshake.localAddress());
                 var chatGptFlow = byProof ? apiActivity.proofFlow(trafficDomain(domain)) : trafficFlow(caller, domain);
@@ -1924,40 +1932,49 @@ public class MitmProxy {
                 }
                 return;
             }
-            var authorizes = domain != null && !ProxyConfig.MCP_DOMAIN.equals(domain)
-                    && !HostRouteRelay.claims(configState.hostRoutes(), handshake);
-            var byProofAlone = authorizes && caller == null
-                    && proofIdentifiesCaller(handshake.remoteAddress(), handshake.localAddress());
-            // A caller only its proof can name is counted once authorize has checked it
-            var flow = byProofAlone ? apiActivity.proofFlow(trafficDomain(domain)) : trafficFlow(caller, domain);
-            flowRef.set(flow);
-            if (domain == null) {
-                refused = 400;
-            } else if (!authorizes) {
-                refused = 404;
+            if (!hostOrMcp && domain != null && googleAuth.handles(domain)) {
+                // Google sign-ins (#2443) are served over HTTP alone, and agy opens no WebSocket:
+                // relayed, one could carry a look-alike anywhere, in its query as in a header.
+                // Counted as its caller's, as every other refused handshake is
+                flowRef.set(trafficFlow(caller, domain));
+                refused = 403;
             } else {
-                var state = configState;
-                authorize(state, domain, address, byProofAlone, handshake.headers()).onComplete(result -> {
-                    int decided;
-                    try {
-                        var proven = result.succeeded() ? result.result() : null;
-                        who.set(proven == null ? caller : proven.caller());
-                        begin(flow, who.get());
-                        context.set(proven == null ? passthroughContext(domain, caller, flow)
-                                : contextFor(state, domain, proven.caller(), proven.namespaces(), flow));
-                        decided = 101;
-                    } catch (dev.incusspawn.config.AccountResolver.UnknownAccountException
-                             | dev.incusspawn.config.AccountSelection.UnservableAccountException e) {
-                        ProxyLog.warn("Refusing WebSocket to " + domain + " for " + describe(who.get(), address) + refusal(e));
-                        decided = 502;
-                    } catch (RuntimeException e) {
-                        ProxyLog.error("Refusing WebSocket to " + domain + " for " + describe(who.get(), address) + refusal(e));
-                        decided = 502;
-                    }
-                    // Outside the try: completing runs accept() or reject() here, and what they
-                    // throw is no refusal of ours
-                    status.tryComplete(decided);
-                });
+                var authorizes = domain != null && !hostOrMcp;
+                var byProofAlone = authorizes && caller == null
+                        && proofIdentifiesCaller(handshake.remoteAddress(), handshake.localAddress());
+                // A caller only its proof can name is counted once authorize has checked it;
+                // isx mcp's, whichever name claimed it, as routeRequest counts it
+                var counted = mcp ? ProxyConfig.MCP_DOMAIN : domain;
+                var flow = byProofAlone ? apiActivity.proofFlow(trafficDomain(counted)) : trafficFlow(caller, counted);
+                flowRef.set(flow);
+                if (domain == null) {
+                    refused = 400;
+                } else if (!authorizes) {
+                    refused = 404;
+                } else {
+                    var state = configState;
+                    authorize(state, domain, address, byProofAlone, handshake.headers()).onComplete(result -> {
+                        int decided;
+                        try {
+                            var proven = result.succeeded() ? result.result() : null;
+                            who.set(proven == null ? caller : proven.caller());
+                            begin(flow, who.get());
+                            context.set(proven == null ? passthroughContext(domain, caller, flow)
+                                    : contextFor(state, domain, proven.caller(), proven.namespaces(), flow));
+                            decided = 101;
+                        } catch (dev.incusspawn.config.AccountResolver.UnknownAccountException
+                                 | dev.incusspawn.config.AccountSelection.UnservableAccountException e) {
+                            ProxyLog.warn("Refusing WebSocket to " + domain + " for " + describe(who.get(), address) + refusal(e));
+                            decided = 502;
+                        } catch (RuntimeException e) {
+                            ProxyLog.error("Refusing WebSocket to " + domain + " for " + describe(who.get(), address) + refusal(e));
+                            decided = 502;
+                        }
+                        // Outside the try: completing runs accept() or reject() here, and what they
+                        // throw is no refusal of ours
+                        status.tryComplete(decided);
+                    });
+                }
             }
         } catch (RuntimeException e) {
             ProxyLog.error("Refusing WebSocket to " + domainRef.get() + " for " + describeCaller(address) + refusal(e));
@@ -1967,7 +1984,7 @@ public class MitmProxy {
     }
 
     /** Rejects {@code handshake} with {@code status} unless it was accepted or rejected already. */
-    private static void rejectIfUndecided(ServerWebSocketHandshake handshake, int status) {
+    static void rejectIfUndecided(ServerWebSocketHandshake handshake, int status) {
         try {
             handshake.reject(status);
         } catch (IllegalStateException alreadyDecided) {
