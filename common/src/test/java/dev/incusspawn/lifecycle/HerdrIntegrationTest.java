@@ -560,4 +560,36 @@ class HerdrIntegrationTest {
 
         assertTrue(HerdrIntegration.SshAlias.MANAGED.resolves("ws", "10.0.0.5"));
     }
+
+    @Test
+    void lifecycleHooksNeverThrowOnHostErrorsOrUnsafeNames() throws Exception {
+        var throwingHost = new HostCommands() {
+            @Override
+            public boolean onPath(String command) { return true; }
+
+            @Override
+            public Result run(java.time.Duration timeout, List<String> command, Path workDir) {
+                throw new IllegalStateException("host exec failed");
+            }
+        };
+        var herdr = new HerdrIntegration(throwingHost, () -> records, (name, ip) -> true);
+        var daemon = daemon("ws", Map.of(Metadata.BUILD_SOURCE, buildWith("herdr", false)));
+
+        // Invalid names must not throw from done() or destroyed().
+        assertTrue(herdr.done("../escape"));
+        var badDestroy = RecordingOutput.during(() -> assertFalse(herdr.destroyed("../escape", BuildOutput.bound())));
+        assertEquals(1, badDestroy.events(RecordingOutput.Kind.WARN).size());
+
+        // Runtime failures from host.run must warn instead of throwing in started, stopping, and stopFailed.
+        var startedEvents = started(herdr, daemon, "ws");
+        assertEquals(1, startedEvents.events(RecordingOutput.Kind.WARN).size());
+
+        Files.writeString(records.resolve("ws"), ID + "\n" + TARGET + "\n");
+        var stoppingEvents = RecordingOutput.during(() -> herdr.stopping("ws", BuildOutput.bound()));
+        assertEquals(1, stoppingEvents.events(RecordingOutput.Kind.WARN).size());
+
+        Files.writeString(records.resolve("ws"), ID + "\n" + TARGET + "\n" + HerdrIntegration.DISABLED + "\n");
+        var stopFailedEvents = RecordingOutput.during(() -> herdr.stopFailed("ws", BuildOutput.bound()));
+        assertEquals(1, stopFailedEvents.events(RecordingOutput.Kind.WARN).size());
+    }
 }
