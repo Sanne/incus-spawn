@@ -140,7 +140,7 @@ class UninstallScriptTest {
             var result = run("--yes");
 
             assertEquals(0, result.exit(), result.output());
-            assertFalse(vm.isAlive(), result.output());
+            assertTrue(vm.waitFor(10, java.util.concurrent.TimeUnit.SECONDS), result.output());
             assertTrue(result.output().contains("Warning: the VM did not shut down cleanly"), result.output());
             assertTrue(result.output().contains("The VM did not shut down cleanly: on the next boot"), result.output());
             assertTrue(Files.exists(dataDisk), result.output());
