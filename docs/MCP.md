@@ -193,6 +193,9 @@ What an agent gets is deliberately narrow.
   Nothing runs on the host unless you defined it in `host-tools:` in `mcp.yaml`.
   The agent can trigger those commands but cannot influence the command string.
   Results come back as text, and `get_diff` returns a patch without changing your checkout.
+- Host tools as you define them now.
+  Each call runs the tool as `mcp.yaml` defines it at that moment.
+  A tool you removed is refused, and so is one whose description changed since the agent connected.
 - An audit trail.
   `isx mcp` logs every call, with credentials removed, to `~/.local/state/incus-spawn/mcp.log`.
 
@@ -349,6 +352,9 @@ When the coordinator next connects, `isx mcp` releases as orphans its instances 
 Otherwise the coordinator gets the tools and limits a host agent gets, under the same `mcp.yaml`.
 What differs:
 
+- Host tools need a template.
+  A coordinator runs the host tools of `mcp.yaml` only while it may control at least one template, so one that controls none is refused them.
+  The tools still appear in its list, and the next call after you approve a template it controls runs them.
 - The session is the instance.
   What the coordinator creates stays held by it across restarts of its Claude Code and of the instance itself, so there is nothing to adopt.
 - Its instances are released only with it.

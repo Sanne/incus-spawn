@@ -404,6 +404,16 @@ What this gives up: a registration made on a host with `sg` names `sg`, and stop
 `host-routes:` stays in `config.yaml`: it is proxy routing that a controller without MCP may use, and its template list answers who may reach a service, not which templates an agent may create instances from, so neither list is derived from the other.
 The split organizes the configuration; it is not a new security boundary, since both files belong to the same host user.
 
+**Host tools are read on every call, and a coordinator needs a template (#2801).**
+A host tool runs a command the user wrote in `mcp.yaml` on the host, so it is the one reach into the host that a coordinator in a box has beyond isx itself.
+`tools/list` names the host tools `mcp.yaml` held when the session started, but each call reads the file again and runs the tool as it is defined now (`McpTools.runHostTool`).
+A tool removed since is refused, and so is one whose description changed, since the model chose it by the description it was shown; an invalid file refuses every call, as for the rest of the policy.
+A coordinator may run host tools only while its scope holds a template (`McpScope.mayRunHostTools`), checked on each call and never at registration, so an approval or a narrowing reaches a running coordinator on its next call.
+A coordinator that controls no template has no purpose on the host that a person approved, and its agent reads untrusted text all day.
+It is one from a project-local definition or an untrusted lineage, one whose template lists no `control-over`, or one whose `control-over` names no template `mcp.yaml` approves.
+The host itself is not limited, since its agent already runs with the user's shell.
+What this gives up: a coordinator meant only for host chores must still control a template to run them.
+
 **Forks: prepare once, try N things (#1013).**
 A review that builds a PR once and then runs several specialist reviewers wants each in an identical, warm environment -- the built checkout, the primed `~/.m2`, the compiled `target/` -- without rebuilding per specialist or sharing one `target/` and one failure domain.
 `create_instance(from_instance)` is `isx branch --from <instance>` through the same `BranchFlow`, which already resolves a branch of a branch: the leaf template from `PROFILE`, the source's account pins on top of the template's, credentials checked against the source's recorded build.

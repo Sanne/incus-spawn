@@ -360,16 +360,13 @@ final class McpTools {
         for (var t : tools) builtInNames.add(t.name());
         java.util.Map<String, dev.incusspawn.config.McpConfig.HostTool> hostTools;
         try {
-            var current = session.config();
-            var scope = policy.scope(current);
-            // A coordinator whose scope controls nothing (untrusted lineage, project-local
-            // template, or empty control-over) must not see or invoke host commands.
-            if (scope.isCoordinator() && scope.templates().isEmpty()) return;
-            hostTools = current.hostTools(msg -> BuildOutput.warn(msg));
+            hostTools = session.config().hostTools(msg -> BuildOutput.warn(msg));
         } catch (RuntimeException e) {
             BuildOutput.warn("isx mcp: could not load host-tools from mcp.yaml: " + e.getMessage());
             return;
         }
+        // Every host tool is listed, a coordinator's too: whether it may run is decided per call,
+        // so an edit to mcp.yaml or to the template reaches a running session.
         for (var entry : hostTools.entrySet()) {
             var configKey = entry.getKey();
             var tool = entry.getValue();
@@ -382,24 +379,34 @@ final class McpTools {
                     Schema.object().build(),
                     OutputSchemas.hostTool(),
                     McpTool.annotations(false, false, true),
-                    (args, ctx) -> runHostTool(configKey, tool.toolName(), ctx)));
+                    (args, ctx) -> runHostTool(configKey, tool.toolName(), tool.description(), ctx)));
         }
     }
 
-    private ToolResult runHostTool(String configKey, String toolName, ToolContext ctx) {
-        // Re-read mcp.yaml on every call so removing a host tool, narrowing scope, or breaking
-        // mcp.yaml takes effect immediately on running sessions, failing closed.
+    /**
+     * Runs a host tool as {@code mcp.yaml} defines it now, read again for this call: a tool removed,
+     * a description changed since the session listed it, or a coordinator that controls no template
+     * is refused.
+     */
+    private ToolResult runHostTool(String configKey, String toolName, String listedDescription, ToolContext ctx) {
         var currentConfig = session.config();
         var scope = policy.scope(currentConfig);
-        if (scope.isCoordinator() && scope.templates().isEmpty()) {
+        if (!scope.mayRunHostTools()) {
+            // mismatches() is worded for the person who edits the files, so the agent is told to ask them
             var reasons = scope.mismatches();
-            var why = reasons.isEmpty() ? "this coordinator controls no template." : String.join(" ", reasons);
-            throw new ToolError(ToolError.Code.REFUSED, "this coordinator may not run host tool '" + toolName + "': " + why);
+            var why = reasons.isEmpty() ? "" : " Ask the user to fix it: " + String.join(" ", reasons);
+            throw new ToolError(ToolError.Code.REFUSED, "this coordinator may not run host tool '" + toolName
+                    + "', since it controls no template." + why);
         }
-        var tool = currentConfig.hostTools(McpLog::log).get(configKey);
+        // Registration already reported each malformed entry; this read does not log them again.
+        var tool = currentConfig.hostTools(msg -> { }).get(configKey);
         if (tool == null) {
             throw new ToolError(ToolError.Code.REFUSED, "host tool '" + toolName
                     + "' is no longer configured in " + McpScope.MCP_YAML + ". Ask the user if it should be re-enabled.");
+        }
+        if (!tool.description().equals(listedDescription)) {
+            throw new ToolError(ToolError.Code.REFUSED, "host tool '" + toolName + "' changed its description in "
+                    + McpScope.MCP_YAML + " since this session listed it. Reconnect the isx MCP server to see what it does now.");
         }
         var result = hostToolRunner.run(tool, ctx);
         McpAuditLog.record(session.id, "host_tool:" + tool.toolName(), null, tool.command(), result.durationMs(),
