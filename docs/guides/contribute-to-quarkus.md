@@ -58,6 +58,7 @@ packages:
 tools:
   - claude
   - podman
+  - graalvm
 default-action: claude
 env:
   - name: JAVA_HOME
@@ -76,6 +77,8 @@ The lines that are particular to Quarkus:
 - `java-25-openjdk-devel` and `JAVA_HOME`: Quarkus builds with Java 21 or later, and Fedora packages JDK 25.
 - `unzip`: the Quarkus build calls it.
 - `podman`: Quarkus tests start databases and other services in containers, through Testcontainers.
+- `graalvm`: GraalVM's `native-image`, for native builds and the integration tests run with `-Dnative`.
+  It sets `GRAALVM_HOME`, where the Quarkus build looks for it.
 - `MAVEN_OPTS`: 4 GB is the smallest heap the Quarkus build works with.
   If your host has the memory, give it more, such as `-Xmx8g`.
 - `prime: ./mvnw -Dquickly`: the build runs the Quarkus quick build once, which skips tests and fills the Maven repository, so a machine starts with every module built.
@@ -120,7 +123,13 @@ Then check that the machine runs containers, which Quarkus tests start through T
 podman run --rm quay.io/podman/hello
 ```
 
-A passing build shows that the JDK and the Maven repository work, and the greeting shows that the container runtime does.
+Then check that GraalVM's `native-image` runs:
+
+```shell
+native-image --version
+```
+
+A passing build shows that the JDK and the Maven repository work, the greeting shows that the container runtime does, and the version shows that native builds can start.
 The [Quarkus contributing guide](https://github.com/quarkusio/quarkus/blob/main/CONTRIBUTING.md#build) lists the builds to run before you send a change.
 
 ## Take the change and send it yourself
@@ -139,7 +148,6 @@ It goes further than the one above, and it is the one to move to once that one b
 
 What it adds:
 
-- GraalVM, so the agent can run native builds and the `-Dnative` integration tests.
 - The Maven daemon, `mvnd`, with a prime that resolves dependencies in parallel.
 - `jasolo`, which lets the agent read the Java sources of Quarkus's dependencies.
 - A second clone, the Quarkus quickstarts.
