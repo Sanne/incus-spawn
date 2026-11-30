@@ -35,6 +35,7 @@ import java.security.PrivateKey;
 import java.security.PublicKey;
 import java.security.SecureRandom;
 import java.security.interfaces.RSAPublicKey;
+import java.security.cert.CertificateEncodingException;
 import java.security.cert.CertificateException;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
@@ -168,13 +169,14 @@ public class CertificateAuthority {
 
     /**
      * Return the CA certificate in PEM format, suitable for installing
-     * in a container's trust store.
+     * in a container's trust store. Encoded from the certificate this instance holds, never
+     * read from disk, so it always agrees with {@link #caFingerprint()}.
      */
     public String caCertPem() {
         try {
-            return Files.readString(caCertFile());
-        } catch (IOException e) {
-            throw new RuntimeException("Failed to read CA cert: " + e.getMessage(), e);
+            return toPem("CERTIFICATE", caCert.getEncoded());
+        } catch (CertificateEncodingException e) {
+            throw new RuntimeException("Failed to encode CA cert: " + e.getMessage(), e);
         }
     }
 
@@ -770,8 +772,8 @@ public class CertificateAuthority {
      * worth more than uniqueness for a private self-signed root.
      * <p>
      * Best-effort: if the new certificate cannot be persisted, the old one is kept, so
-     * the in-memory CA never disagrees with what containers are handed by
-     * {@link #caCertPem()}. A failure is not retried — {@code loadOrCreate()} runs several
+     * the in-memory CA, which {@link #caCertPem()} hands containers, never disagrees with
+     * {@code ca.crt} on disk, which the next process loads. A failure is not retried — {@code loadOrCreate()} runs several
      * times per command, and re-signing and re-warning on each would only add noise.
      */
     private static X509Certificate reissueWithSki(PrivateKey key, X509Certificate old) {

@@ -66,16 +66,11 @@ class SystemTrustTest {
         return CertificateAuthority.loadOrCreate();
     }
 
-    /** Not {@code caCertPem()}: that reads whichever CA the current {@code user.home} holds. */
-    private static String pem(CertificateAuthority ca) throws Exception {
-        return DerEncoder.toPem("CERTIFICATE", ca.caCert().getEncoded());
-    }
-
     @Test
     void trustsACaOnlyTheSystemBundleHolds() throws Exception {
         // Shaped like Fedora's tls-ca-bundle.pem: a comment before each certificate, ours not first
         var bundle = Files.writeString(temp.resolve("tls-ca-bundle.pem"),
-                "# Other CA\n" + pem(otherCa) + "\n# Inspecting CA\n" + pem(inspectingCa));
+                "# Other CA\n" + otherCa.caCertPem() + "\n# Inspecting CA\n" + inspectingCa.caCertPem());
         assertEquals(204, get(SystemTrust.sslContext(bundle, MacKeychainTrust.Trust.NONE)));
     }
 
@@ -87,7 +82,7 @@ class SystemTrustTest {
     @Test
     void addsTheBundleToTheJdkStoreRatherThanReplacingIt() throws Exception {
         // A CA a user imported into a JVM's cacerts must keep working
-        var bundle = Files.writeString(temp.resolve("cert.pem"), pem(otherCa));
+        var bundle = Files.writeString(temp.resolve("cert.pem"), otherCa.caCertPem());
         var jdk = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
         jdk.init((KeyStore) null);
         var expected = new HashSet<Certificate>(List.of(((X509TrustManager) jdk.getTrustManagers()[0]).getAcceptedIssuers()));
@@ -110,7 +105,7 @@ class SystemTrustTest {
     @Test
     void trustsACaTheKeychainTrusts() throws Exception {
         // macOS: the inspection CA is in the System keychain, not in /etc/ssl/cert.pem (#1467)
-        var bundle = Files.writeString(temp.resolve("cert.pem"), pem(otherCa));
+        var bundle = Files.writeString(temp.resolve("cert.pem"), otherCa.caCertPem());
         var keychain = new MacKeychainTrust.Trust(List.of(inspectingCa.caCert()), Set.of(), null);
         assertEquals(204, get(SystemTrust.sslContext(bundle, keychain)));
         assertEquals(List.of(otherCa.caCert(), inspectingCa.caCert()), SystemTrust.upstreamAnchors(bundle, keychain));
@@ -118,7 +113,7 @@ class SystemTrustTest {
 
     @Test
     void whatAnAdministratorDeniedIsTrustedFromNoSource() throws Exception {
-        var bundle = Files.writeString(temp.resolve("cert.pem"), pem(inspectingCa));
+        var bundle = Files.writeString(temp.resolve("cert.pem"), inspectingCa.caCertPem());
         var deniedInspecting = new MacKeychainTrust.Trust(List.of(), Set.of(MacKeychainTrust.sha1(inspectingCa.caCert())), null);
         assertThrows(SSLHandshakeException.class, () -> get(SystemTrust.sslContext(bundle, deniedInspecting)));
         // Nothing left for the proxy: refused, not an empty set Vert.x would replace with the JDK store
@@ -149,7 +144,7 @@ class SystemTrustTest {
 
     @Test
     void aDenyOfTheDefaultRootsLeavesOnlyWhatAnAdministratorTrusts() throws Exception {
-        var bundle = Files.writeString(temp.resolve("cert.pem"), pem(otherCa));
+        var bundle = Files.writeString(temp.resolve("cert.pem"), otherCa.caCertPem());
         var keychain = new MacKeychainTrust.Trust(List.of(inspectingCa.caCert()), Set.of(), true, null);
         assertEquals(List.of(inspectingCa.caCert()), SystemTrust.upstreamAnchors(bundle, keychain));
         assertEquals(1, SystemTrust.anchors(bundle, keychain).size());
