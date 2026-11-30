@@ -236,6 +236,6 @@ public final class VmAgentClient {
 
     /** The decision {@link #supportsOrphanDelete} makes from a probe reply; package-private for tests. */
     static boolean isOrphanDeleteSupported(Optional<String> reply) {
-        return reply.isPresent() && !"error: unknown verb".equals(reply.get());
+        return reply.isPresent() && "error: not a subvolume".equals(reply.get());
     }
 }
