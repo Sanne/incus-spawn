@@ -2296,8 +2296,8 @@ public class MitmProxy {
      * Sets the upstream head: the client's, with the credential for {@code upstreamHost} put in.
      * Completes false, having answered the client, when the credential could not be had.
      */
-    private Future<Boolean> prepareApiHead(HttpServerRequest clientReq, HttpClientRequest upReq, RequestContext ctx,
-                                           String upstreamHost, boolean isVertexRequest, boolean readsAnswer) {
+    Future<Boolean> prepareApiHead(HttpServerRequest clientReq, HttpClientRequest upReq, RequestContext ctx,
+                                   String upstreamHost, boolean isVertexRequest, boolean readsAnswer) {
         copyRequestHeaders(clientReq, upReq, ctx.domain());
         // A compressed answer would hide what the proxy reads of it (token usage, a pull request's number, a push's report)
         if (readsAnswer) upReq.putHeader("Accept-Encoding", "identity");
@@ -2715,15 +2715,16 @@ public class MitmProxy {
                 head = prepareApiHead(clientReq, upReq, ctx, requestOptions.getHost(), true, exchange != null);
             } catch (RuntimeException e) {
                 // A header Vert.x refuses: answer now, as the relay does, not at the idle timeout
-                upReq.reset();
-                ProxyLog.trace("Vertex request error (" + domain + "): " + e.getMessage());
-                sendError(clientResp, 502, "Proxy error");
-                return;
+                head = Future.failedFuture(e);
             }
-            head.onSuccess(ok -> {
+            head.onComplete(prepared -> {
                 // The token may take seconds: the client may have left, and its spool with it
-                if (!ok || watchdog.gone()) {
+                if (!prepared.succeeded() || !prepared.result() || watchdog.gone()) {
                     upReq.reset();
+                    if (prepared.failed() && !watchdog.gone()) {
+                        ProxyLog.trace("Vertex request error (" + domain + "): " + prepared.cause().getMessage());
+                        sendError(clientResp, 502, "Proxy error");
+                    }
                     return;
                 }
                 // The proxy answered the client's expectation itself; upstream gets the whole body at once

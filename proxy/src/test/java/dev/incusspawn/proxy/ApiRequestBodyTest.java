@@ -65,6 +65,8 @@ class ApiRequestBodyTest {
     static MitmProxy vertexProxy;
     /** Makes the Vertex proxy's token fetch fail, as gcloud does when its login has lapsed. */
     static volatile boolean gcloudFails;
+    /** Makes the Vertex proxy's {@code prepareApiHead} fail asynchronously. */
+    static volatile boolean prepareHeadFails;
     /** Makes the Vertex proxy's rewriter throw what it never should, in "accept" or at "end". */
     static volatile String rewriterFails;
     /** The response upstream streams on for a {@code hold-open} model call, until a test ends it. */
@@ -136,6 +138,21 @@ class ApiRequestBodyTest {
             String fetchGcloudToken() {
                 if (gcloudFails) throw new RuntimeException("gcloud auth print-access-token failed (exit 1): stub");
                 return "ya29.fresh";
+            }
+
+            // Stubbed whole: a request cannot make the head fail asynchronously, since injectHeaders answers a
+            // gcloud failure itself, and what is left (a throw once the token has come) no request provokes
+            @Override
+            io.vertx.core.Future<Boolean> prepareApiHead(HttpServerRequest clientReq,
+                                                         io.vertx.core.http.HttpClientRequest upReq,
+                                                         RequestContext ctx, String upstreamHost,
+                                                         boolean isVertexRequest, boolean readsAnswer) {
+                if (!prepareHeadFails) {
+                    return super.prepareApiHead(clientReq, upReq, ctx, upstreamHost, isVertexRequest, readsAnswer);
+                }
+                var p = io.vertx.core.Promise.<Boolean>promise();
+                vertx.runOnContext(v -> p.fail(new IllegalStateException("prepareApiHead failed")));
+                return p.future();
             }
         });
         vertexProxy.vertexToken.set(MitmProxy.VertexTokenEntry.resolved("ya29.stale"));
@@ -873,6 +890,22 @@ class ApiRequestBodyTest {
             });
         } finally {
             rewriterFails = null;
+        }
+    }
+
+    /** An async failure inside {@code prepareApiHead} answers 502 and releases the spool instead of hanging. */
+    @Test
+    void asyncPrepareHeadFailureOnVertexAnswers502AndReleasesSpool() throws Exception {
+        prepareHeadFails = true;
+        try {
+            withSpoolBudget(64 * 1024, () -> {
+                var body = "{\"model\":\"m\",\"messages\":[]}";
+                var reply = exchange(vertexProxy, "api.anthropic.com", head("POST", "api.anthropic.com", "/v1/messages",
+                        "Content-Length: " + body.length()) + body);
+                assertTrue(reply.startsWith("HTTP/1.1 502"), reply);
+            });
+        } finally {
+            prepareHeadFails = false;
         }
     }
 
