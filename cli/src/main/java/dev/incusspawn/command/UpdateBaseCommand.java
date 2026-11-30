@@ -52,13 +52,13 @@ public class UpdateBaseCommand extends BaseCommand {
         var minimal = ImageDef.loadTrusted().get(BaseImagePin.TEMPLATE);
         var unpinned = unpinnedMinimal();
         if (minimal == null || unpinned == null) {
-            BuildOutput.error("template tpl-minimal not found.");
+            BuildOutput.error("could not find the definition of tpl-minimal, the template every other is built on.");
             return CommandResult.valueOf(1);
         }
 
         releases = BaseImageReleases.fromImageUrl(unpinned.getImageUrl());
         if (releases == null) {
-            BuildOutput.error("template tpl-minimal has no trackable GitHub base image URL.");
+            BuildOutput.error("the base image of tpl-minimal does not come from a GitHub release, so isx update-base cannot list its releases.");
             return CommandResult.valueOf(1);
         }
 
@@ -67,7 +67,7 @@ public class UpdateBaseCommand extends BaseCommand {
             try {
                 available = releases.fetchReleases();
             } catch (IOException e) {
-                BuildOutput.error("could not fetch releases: " + failure(e));
+                BuildOutput.error("could not read the base image's releases: " + failure(e));
                 return CommandResult.valueOf(1);
             }
             outputFormat.print(BuildOutput.results(), releaseRecords(available, latestOf(available, unpinned),
@@ -90,13 +90,13 @@ public class UpdateBaseCommand extends BaseCommand {
         try {
             available = releases.fetchReleases();
         } catch (IOException e) {
-            BuildOutput.stepFail("Failed to fetch releases: " + e.getMessage());
+            BuildOutput.stepFail("Could not read the base image's releases: " + e.getMessage());
             return CommandResult.valueOf(1);
         }
         BuildOutput.stepDone();
 
         if (available.isEmpty()) {
-            BuildOutput.warn("No releases found.");
+            BuildOutput.warn("The base image's repository does not list any releases.");
             return CommandResult.SUCCESS;
         }
 
@@ -172,7 +172,7 @@ public class UpdateBaseCommand extends BaseCommand {
                 .findFirst()
                 .orElse(null);
         if (selected == null) {
-            BuildOutput.error("release '" + OutputFormat.oneLine(tag) + "' not found.");
+            BuildOutput.error("'" + OutputFormat.oneLine(tag) + "' is not a release of the base image.");
             printReleaseList(available, latestOf(available, current), current.getImageTag());
             return CommandResult.valueOf(1);
         }
@@ -224,7 +224,7 @@ public class UpdateBaseCommand extends BaseCommand {
 
         var prompts = Prompts.terminal();
         if (prompts == null) {
-            BuildOutput.error("no terminal to ask on.", "Use --latest or specify a tag.");
+            BuildOutput.error("'isx update-base' needs a terminal to ask in.", "Pass --latest, or name the release to pin.");
             return CommandResult.valueOf(1);
         }
         return askWhatToDo(prompts, latest, available, unpinned);
@@ -266,8 +266,8 @@ public class UpdateBaseCommand extends BaseCommand {
         // download unverified on the arch that has none.
         var vm = names.vmImageUrl() != null && BaseImageReleases.coversEveryArch(checksums.vm());
         if (!vm && names.vmImageUrl() != null) {
-            BuildOutput.warn("Release " + tag + " has no VM image this isx can use;"
-                    + " VM templates built on this pin start from the Incus image server instead.");
+            BuildOutput.warn("Release " + tag + " does not have a VM image this isx can use.",
+                    "VM templates built on this pin start from the Incus image server's image instead.");
         }
         var pin = new BaseImagePin(names.image(), names.imageUrl(), vm ? names.vmImageUrl() : null,
                 tag, new TreeMap<>(checksums.container()), vm ? new TreeMap<>(checksums.vm()) : null);

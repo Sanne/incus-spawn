@@ -6,6 +6,7 @@ import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.ResourceLimits;
 import dev.incusspawn.tool.DownloadCache;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.util.CpuInfo;
 import dev.incusspawn.util.HostLock;
 import dev.incusspawn.util.HostPath;
@@ -168,12 +169,12 @@ public final class VmManager {
             try {
                 int val = Integer.parseInt(env);
                 if (val < 1) {
-                    BuildOutput.warn("ISX_VM_CPUS=" + env + " is invalid, using 1");
+                    BuildOutput.warn("ISX_VM_CPUS=" + OutputFormat.oneLine(env) + " is less than 1, so the VM gets 1 CPU.");
                     return 1;
                 }
                 return val;
             } catch (NumberFormatException e) {
-                BuildOutput.warn("ISX_VM_CPUS=" + env + " is not a number, ignoring");
+                BuildOutput.warn("ISX_VM_CPUS=" + OutputFormat.oneLine(env) + " is not a number, so isx chooses the VM's CPUs itself.");
             }
         }
         if (Platform.isMacOS()) {
@@ -183,18 +184,22 @@ public final class VmManager {
         return Math.max(1, ResourceLimits.hostProcessorCount() - 2);
     }
 
+    /** The least memory the VM is given, whatever ISX_VM_MEMORY asks for. */
+    static final int MIN_MEMORY_MIB = 2048;
+
     public static int detectMemoryMiB() {
         var env = System.getenv("ISX_VM_MEMORY");
         if (env != null && !env.isBlank()) {
             try {
                 int val = Integer.parseInt(env);
-                if (val < 2048) {
-                    BuildOutput.warn("ISX_VM_MEMORY=" + env + " is below minimum, using 2048 MiB");
-                    return 2048;
+                if (val < MIN_MEMORY_MIB) {
+                    BuildOutput.warn("ISX_VM_MEMORY=" + OutputFormat.oneLine(env) + " is less than the " + MIN_MEMORY_MIB
+                            + " MiB the VM needs, so it gets " + MIN_MEMORY_MIB + " MiB.");
+                    return MIN_MEMORY_MIB;
                 }
                 return val;
             } catch (NumberFormatException e) {
-                BuildOutput.warn("ISX_VM_MEMORY=" + env + " is not a number, ignoring");
+                BuildOutput.warn("ISX_VM_MEMORY=" + OutputFormat.oneLine(env) + " is not a number, so isx chooses the VM's memory itself.");
             }
         }
         long totalBytes = ResourceLimits.totalMemoryBytes();
@@ -203,7 +208,7 @@ public final class VmManager {
         }
         int pct = Platform.isMacOS() ? 40 : 60;
         long limitMiB = totalBytes * pct / 100 / (1024 * 1024);
-        return (int) Math.max(2048, limitMiB);
+        return (int) Math.max(MIN_MEMORY_MIB, limitMiB);
     }
 
     public static String diskSize() {
@@ -251,8 +256,8 @@ public final class VmManager {
             if (latest != null) {
                 result = latest;
             } else {
-                BuildOutput.warn("could not query latest release from GitHub, "
-                        + "using fallback version " + LATEST_KNOWN_RELEASE);
+                BuildOutput.warn("Could not read the latest release from GitHub, so this development build uses the appliance of "
+                        + LATEST_KNOWN_RELEASE + ".");
                 result = LATEST_KNOWN_RELEASE;
             }
         }
@@ -986,8 +991,8 @@ public final class VmManager {
         // Determine which layer is wedged before attempting the wrong remedy.
         var layer = detectLayer.get();
         if (layer.isPresent() && layer.get() == LeakLayer.LAUNCHER) {
-            BuildOutput.warn("The host-side tunnel (the VM's launcher) is wedged — a forwarder restart cannot fix this.",
-                    "Run 'isx vm restart' to restore connectivity.");
+            BuildOutput.warn("The VM's launcher on this host has stopped passing connections to Incus, and restarting the forwarder in the VM cannot fix that.",
+                    "Run 'isx vm restart' to reach Incus again.");
             return false;
         }
 
@@ -1001,7 +1006,7 @@ public final class VmManager {
             }
             BuildOutput.stepBreak();
         } else {
-            BuildOutput.warn("The control agent did not confirm a forwarder restart.");
+            BuildOutput.warn("The VM's control agent did not confirm that it restarted the forwarder.");
         }
 
         // Bounded final probe; if this fails, ensureRunning() returns false and the caller surfaces
