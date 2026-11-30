@@ -179,7 +179,7 @@ public final class ProxyHealthCheck {
     public static boolean awaitHealthy(int maxWaitSeconds) {
         var addr = resolveHealthAddress();
         if (addr == null) {
-            BuildOutput.warn("Could not determine proxy health address; skipping health check.");
+            BuildOutput.warn("Could not find the proxy's address, so whether it answers is not checked.");
             return true;
         }
         if (isHealthy(addr)) return true;
@@ -577,25 +577,38 @@ public final class ProxyHealthCheck {
         var addr = healthAddress(incus);
         out.note("Proxy is not reachable, restarting service");
         // A restart refused until init runs has said why, and has nothing to wait for.
-        if (!ProxyService.restartIfUnhealthy(addr, out) && !Environment.hasBeenInitialized()) return false;
-        for (int i = 0; i < 30; i++) {
+        var restarted = ProxyService.restartIfUnhealthy(addr, out);
+        if (!restarted && !Environment.hasBeenInitialized()) return false;
+        return awaitRestart(restarted, 30, () -> isHealthy(addr), ProxyService::failedWithConfigError, out);
+    }
+
+    /**
+     * Wait for the proxy after {@link #tryAutoRestart}'s restart, polling {@code healthy} up to
+     * {@code polls} times half a second apart. Only a restart that happened is said to have
+     * happened (#2542): after a failed one, which has warned already, a proxy that comes up anyway is
+     * said to answer, and one that does not gets no second warning, a configuration error aside.
+     */
+    static boolean awaitRestart(boolean restarted, int polls, java.util.function.BooleanSupplier healthy,
+                                java.util.function.BooleanSupplier configError, Output out) {
+        for (int i = 0; i < polls; i++) {
             try { Thread.sleep(500); } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return false;
             }
-            if (isHealthy(addr)) {
+            if (healthy.getAsBoolean()) {
                 invalidateCache();
-                out.note("Proxy service restarted successfully.");
+                out.note(restarted ? "The proxy service restarted and answers." : "The proxy answers now.");
                 return true;
             }
         }
-        if (ProxyService.failedWithConfigError()) {
-            out.warn("Proxy service failed to start due to a configuration problem "
-                    + "(exit " + ProxyService.EXIT_CONFIG + ").",
-                    "systemctl --user status " + Environment.PROXY_SERVICE_NAME);
-        } else {
-            out.warn("Proxy service did not become healthy after restart.");
+        if (configError.getAsBoolean()) {
+            out.warn("The proxy service did not start: its configuration has a problem (exit " + ProxyService.EXIT_CONFIG + ").",
+                    "See why with: systemctl --user status " + Environment.PROXY_SERVICE_NAME);
+        } else if (restarted) {
+            out.warn("The proxy service restarted, but it does not answer.", ProxyService.notResponding());
         }
+        // A restart that failed has warned already, with where to look and how to start it again
+        // (ProxyService.notRestartedAdvice): one outcome, one warning
         return false;
     }
 
@@ -623,7 +636,8 @@ public final class ProxyHealthCheck {
                 return true;
             }
         }
-        out.warn("Proxy DNS overrides were not configured within 60 seconds.");
+        out.warn("The proxy did not set up its DNS overrides within 60 seconds.",
+                "Until it does, requests from instances reach their services without the credentials the proxy adds.");
         return false;
     }
 

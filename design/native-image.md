@@ -98,7 +98,7 @@ So the second command finds the proxy healthy and does nothing.
 
 `installMacOs`'s failure message depends on *why* the reinstall's restart failed, which `isActive()` alone cannot say.
 A job still being unloaded when the install's own teardown timed out, and a job that loaded fine but is failing to come up (bad config, VM unreachable), both leave the job loaded.
-`LaunchdJob.start`/`restart` therefore return an `Outcome` (`RUNNING`/`STILL_UNLOADING`/`FAILED`/`EXITED`) instead of a boolean, so `installMacOs` can report "the previous job had not finished unloading" only for the first case and fall through to the ordinary "not responding" message, which points at logs, for the second.
+`LaunchdJob.start`/`restart` therefore return an `Outcome` (`RUNNING`/`STILL_UNLOADING`/`FAILED`/`EXITED`) instead of a boolean, so `installMacOs` can report that launchd "had not finished unloading the earlier proxy service" only for the first case and fall through to the ordinary "not responding" message, which points at logs, for the second.
 
 `Outcome` also keeps "launchctl refused" (`FAILED`) apart from "launchctl did it and the job did not stay up" (`EXITED`).
 Only `RUNNING` is success, for `restart` as before (#916).

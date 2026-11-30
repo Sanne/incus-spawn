@@ -4088,7 +4088,7 @@ public class Tui {
                 try {
                     // Why a restart failed to the log; the status line says that it did
                     if (ProxyHealthCheck.tryAutoRestart(incus, drawing)) {
-                        setStatusMessage("Proxy restarted, waiting to set up DNS");
+                        setStatusMessage("Proxy answers, waiting to set up DNS");
                     } else if (!Environment.hasBeenInitialized()) {
                         // The restart was refused, not failed: it would only start a proxy that refuses to (#1048).
                         setStatusMessage("Proxy not restarted: run 'isx init' first.");

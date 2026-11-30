@@ -298,6 +298,14 @@ public final class ProxyConfig {
         thread.start();
     }
 
+    /**
+     * What a person does about an override or a redirect rule that removing the proxy left behind.
+     * Only {@code isx reset} and {@code isx proxy uninstall} clear them, and each clears them again
+     * on every run, so the advice is to run the same command again.
+     */
+    private static final String STAYS_UNTIL_REMOVED = "It stays until a later run of this command removes it."
+            + " Run it again once its cause is fixed.";
+
     /** Removes isx's overrides from the bridge's dnsmasq config; false, with a warning, when they could not be. */
     public static boolean clearBridgeDns(IncusClient incus) {
         try {
@@ -308,7 +316,7 @@ public final class ProxyConfig {
             }
             return true;
         } catch (Exception e) {
-            BuildOutput.warn("could not clear bridge DNS overrides: " + e.getMessage());
+            BuildOutput.warn("Could not remove isx's DNS overrides from the Incus bridge: " + e.getMessage(), STAYS_UNTIL_REMOVED);
             return false;
         }
     }
@@ -376,7 +384,7 @@ public final class ProxyConfig {
             return true;
         } catch (Exception e) {
             BuildOutput.abandonStep();
-            BuildOutput.warn("could not remove firewalld redirect rule: " + e.getMessage());
+            BuildOutput.warn("Could not remove isx's redirect rule from firewalld: " + e.getMessage(), STAYS_UNTIL_REMOVED);
             return false;
         }
     }
@@ -397,8 +405,8 @@ public final class ProxyConfig {
             var content = read.output();
             if (read.exit() != 0) {
                 if (Files.exists(FIREWALLD_DIRECT_XML)) {
-                    BuildOutput.warn("could not read " + FIREWALLD_DIRECT_XML
-                            + " — persistent redirect rules may remain.");
+                    BuildOutput.warn("Could not read " + FIREWALLD_DIRECT_XML
+                            + ", so isx's redirect rule may stay in firewalld's saved rules.", STAYS_UNTIL_REMOVED);
                     return false;
                 }
                 return true;
@@ -428,7 +436,7 @@ public final class ProxyConfig {
             return true;
         } catch (Exception e) {
             BuildOutput.abandonStep();
-            BuildOutput.warn("could not clean persistent firewalld redirect rule: " + e.getMessage());
+            BuildOutput.warn("Could not remove isx's redirect rule from firewalld's saved rules: " + e.getMessage(), STAYS_UNTIL_REMOVED);
             return false;
         }
     }
@@ -468,7 +476,7 @@ public final class ProxyConfig {
             return true;
         } catch (Exception e) {
             BuildOutput.abandonStep();
-            BuildOutput.warn("could not remove UFW redirect rule: " + e.getMessage());
+            BuildOutput.warn("Could not remove isx's redirect rule from UFW: " + e.getMessage(), STAYS_UNTIL_REMOVED);
             return false;
         }
     }

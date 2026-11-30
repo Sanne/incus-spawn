@@ -271,7 +271,7 @@ class LaunchdJobTest {
 
         assertEquals(0, launchd.count("bootstrap"), "loading it again could only fail");
         assertEquals(LaunchdJob.UNLOAD_POLLS, pauses);
-        assertEquals(List.of("launchd is still unloading the proxy service; not loading it again."), out.warnings());
+        assertEquals(List.of("launchd is still unloading the proxy service, so isx does not load it again yet."), out.warnings());
     }
 
     /**

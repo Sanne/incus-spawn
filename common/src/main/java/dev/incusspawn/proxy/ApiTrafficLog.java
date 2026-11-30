@@ -137,7 +137,7 @@ public class ApiTrafficLog {
             Files.writeString(logDir.resolve(filename), sb.toString());
             BuildOutput.note("[debug] " + method + " " + (parts.length > 1 ? parts[1] : "") + " -> " + filename);
         } catch (IOException e) {
-            BuildOutput.warn("failed to write debug log: " + e.getMessage());
+            BuildOutput.warn("Could not write the debug log of a request: " + e.getMessage());
         }
     }
 

@@ -161,7 +161,7 @@ final class LaunchdJob {
     }
 
     private Outcome stillUnloading(Output out) {
-        out.warn("launchd is still unloading the proxy service; not loading it again.");
+        out.warn("launchd is still unloading the proxy service, so isx does not load it again yet.");
         return Outcome.STILL_UNLOADING;
     }
 

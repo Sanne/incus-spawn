@@ -320,7 +320,7 @@ class ProxyServiceTest {
         try {
             var recorded = RecordingOutput.during(() -> assertFalse(ProxyService.stopManualProxy(() -> 4242, () -> -1)));
             assertEquals(List.of(new RecordingOutput.Event(RecordingOutput.Kind.ERROR,
-                    "Could not stop the proxy (PID 4242); is it another user's?")),
+                    "Could not stop the proxy (PID 4242).", "It may belong to another user.")),
                     recorded.events(RecordingOutput.Kind.ERROR));
         } finally {
             ProxyService.replaceCommandRunner(saved);
