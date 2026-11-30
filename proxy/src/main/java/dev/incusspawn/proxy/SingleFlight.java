@@ -66,7 +66,20 @@ final class SingleFlight<K, V> {
         return inFlight.isEmpty();
     }
 
-    /** Whether work for {@code key} is already in flight. */
+    /**
+     * The result of the work in flight for {@code key}, joined and counted, or null when none is.
+     * It never starts work: a caller that must not start any unchecked, such as a throttled
+     * refresh, asks this first and decides for itself when it gets null. Checking for work
+     * and then {@link #join}ing would start fresh work whenever the running one ends between the two.
+     */
+    Future<V> joinRunning(K key) {
+        var running = inFlight.get(key);
+        if (running == null) return null;
+        joined.incrementAndGet();
+        return onCallersContext(running);
+    }
+
+    /** Whether work for {@code key} is in flight; a peek that joins nothing and decides nothing. */
     boolean isInFlight(K key) {
         return inFlight.containsKey(key);
     }
