@@ -4,6 +4,7 @@ import dev.incusspawn.DerEncoder;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.util.MacKeychainTrust;
 import org.junit.jupiter.api.AfterEach;
@@ -40,6 +41,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.spy;
 
 /**
@@ -720,6 +722,37 @@ class CertificateAuthorityTest {
         assertEquals(java.util.Set.of("isx-" + ca.caFingerprint() + ".crt"), current.files().keySet());
         assertEquals(current.files().keySet(), guest,
                 "an instance stamped with the current set must hold exactly it, without the removed " + xFile);
+    }
+
+    @Test
+    void fixContainerCaIfNeededWarnsAndReturnsFalseWhenIncusThrows() {
+        CertificateAuthority.loadOrCreate();
+        var daemon = new FakeIncusDaemon().container("dev-1", Map.of(Metadata.CA_FINGERPRINT, "deadbeef"));
+        var incus = spy(daemon.client());
+        doThrow(new IncusException("daemon unreachable\n" + "x".repeat(300)))
+                .when(incus).configSet(eq("dev-1"), eq(Metadata.CA_FINGERPRINT), any());
+
+        var warnings = new java.util.ArrayList<String>();
+        assertFalse(CertificateAuthority.fixContainerCaIfNeeded(incus, "dev-1", null, warnings::add));
+        assertEquals(1, warnings.size());
+        assertFalse(warnings.get(0).contains("daemon unreachable"),
+                "only the last line of the error is shown: " + warnings.get(0));
+        assertTrue(warnings.get(0).endsWith("x".repeat(200) + "..."),
+                "the line is cut at 200 characters: " + warnings.get(0));
+    }
+
+    @Test
+    void fixContainerCaIfNeededLetsAnUnexpectedFailurePropagate() {
+        CertificateAuthority.loadOrCreate();
+        var daemon = new FakeIncusDaemon().container("dev-1", Map.of(Metadata.CA_FINGERPRINT, "deadbeef"));
+        var incus = spy(daemon.client());
+        doThrow(new IllegalStateException("a bug, not a retryable failure"))
+                .when(incus).configSet(eq("dev-1"), eq(Metadata.CA_FINGERPRINT), any());
+
+        var warnings = new java.util.ArrayList<String>();
+        assertThrows(IllegalStateException.class,
+                () -> CertificateAuthority.fixContainerCaIfNeeded(incus, "dev-1", null, warnings::add));
+        assertEquals(List.of(), warnings);
     }
 
     // --- Helpers ---
