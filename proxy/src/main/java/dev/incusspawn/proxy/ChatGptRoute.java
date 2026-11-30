@@ -530,7 +530,10 @@ final class ChatGptRoute {
                 return usable ? Future.succeededFuture(Refreshed.ok(session))
                         : vertx.executeBlocking(() -> newerOrLater(session, waitMillis), false);
             }
-            return refreshes.join(tokenKey, () -> upstreamRefresh(req, session, request));
+            if (!usable) return refreshes.join(tokenKey, () -> upstreamRefresh(req, session, request));
+            // Started only, never joined: one another caller started since stays its alone
+            var started = refreshes.startIfIdle(tokenKey, () -> upstreamRefresh(req, session, request));
+            return started != null ? started : Future.succeededFuture(Refreshed.ok(session));
         }).onComplete(ar -> {
             if (ar.failed()) {
                 ProxyLog.warn("ChatGPT refresh failed: " + ar.cause().getMessage());
