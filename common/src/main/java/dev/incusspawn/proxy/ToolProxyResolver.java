@@ -107,8 +107,8 @@ public final class ToolProxyResolver {
                 var existing = namespaces.putIfAbsent(ns, toolName);
                 if (existing != null) {
                     // Once per channel: every selection resolved re-detects it (#891).
-                    dev.incusspawn.Warnings.warn("tool '" + toolName + "' shares config-namespace '"
-                            + ns + "' with tool '" + existing + "' — skipping");
+                    dev.incusspawn.Warnings.warn("The proxy skips the tool " + toolName + ": its config-namespace '"
+                            + ns + "' is already the tool " + existing + "'s.");
                     continue;
                 }
             }
@@ -188,9 +188,9 @@ public final class ToolProxyResolver {
         for (var label : items.keys()) {
             if (!ITEM_LABEL.matcher(label).matches()) {
                 // Never the label itself: a key typed by hand may be a pasted credential
-                dev.incusspawn.Warnings.warn(dev.incusspawn.util.OutputFormat.oneLine("tool '" + toolName
-                        + "': a " + listKey + " item's label is not a lowercase name of letters, digits,"
-                        + " '-' and '_' -- skipping it"));
+                dev.incusspawn.Warnings.warn(dev.incusspawn.util.OutputFormat.oneLine("An item of the tool " + toolName
+                        + "'s " + listKey + " list is skipped: its label must be a lowercase name of letters, digits,"
+                        + " '-' and '_'."));
                 continue;
             }
             var item = items.getField(label);
@@ -274,16 +274,16 @@ public final class ToolProxyResolver {
             values.putAll(item.values());
             var missing = referenced.stream().filter(key -> !values.containsKey(key)).distinct().toList();
             if (!missing.isEmpty()) {
-                dev.incusspawn.Warnings.warn(dev.incusspawn.util.OutputFormat.oneLine("tool '" + toolName
-                        + "': " + listKey + " item '" + item.label() + "' has no " + String.join(", ", missing)
-                        + " -- skipping it"));
+                dev.incusspawn.Warnings.warn(dev.incusspawn.util.OutputFormat.oneLine("The item '" + item.label()
+                        + "' of the tool " + toolName + "'s " + listKey + " list is skipped: it does not set "
+                        + String.join(", ", missing) + "."));
                 continue;
             }
             var label = item.label();
             // A lone reference would split a comma: an item names one host, never several
             if (extractDomainKeys(auth).stream().anyMatch(key -> values.get(key).contains(","))) {
-                dev.incusspawn.Warnings.warn(dev.incusspawn.util.OutputFormat.oneLine("tool '" + toolName
-                        + "': " + listKey + " item '" + label + "' names more than one host -- skipping it"));
+                dev.incusspawn.Warnings.warn(dev.incusspawn.util.OutputFormat.oneLine("The item '" + label
+                        + "' of the tool " + toolName + "'s " + listKey + " list is skipped: it names more than one host."));
                 continue;
             }
             java.util.function.Predicate<String> taken = servedElsewhere.or(host -> {
@@ -747,7 +747,7 @@ public final class ToolProxyResolver {
                         + "' in .incus-spawn/tools/ has proxy configuration, which the proxy does not read from a project."
                         + (trusted.containsKey(name)
                                 ? " The proxy serves the trusted tool of that name in its place."
-                                : " The proxy serves no tool of that name.")
+                                : " The proxy does not serve a tool of that name.")
                         + " To use it, move it to ~/.config/incus-spawn/tools/ or a configured search path.");
             }
         }
@@ -913,9 +913,9 @@ public final class ToolProxyResolver {
                 continue;
             }
             if (domain.contains("*")) {
-                dev.incusspawn.Warnings.warn(dev.incusspawn.util.OutputFormat.oneLine("tool '" + toolName
-                        + "': configured domain entry '" + domain + "' is a wildcard -- skipping it,"
-                        + " since a configured domain names its hosts exactly"));
+                dev.incusspawn.Warnings.warn(dev.incusspawn.util.OutputFormat.oneLine("The tool " + toolName
+                        + "'s domain '" + domain + "' is skipped: a domain that comes from config.yaml names its"
+                        + " hosts exactly, never with a wildcard."));
                 continue;
             }
             var template = domain;
@@ -940,12 +940,12 @@ public final class ToolProxyResolver {
                 if (name.isEmpty()) continue;
                 if (!CertStore.isHostname(name) || isNumericName(name)) {
                     // Never the value itself: a credential pasted in the wrong key would reach the log
-                    dev.incusspawn.Warnings.warn(dev.incusspawn.util.OutputFormat.oneLine("tool '" + toolName
-                            + "': a configured domain of entry '" + domain + "' is not a host name -- skipping it"));
+                    dev.incusspawn.Warnings.warn(dev.incusspawn.util.OutputFormat.oneLine("A domain that config.yaml"
+                            + " gives the tool " + toolName + "'s entry '" + domain + "' is skipped: it is not a host name."));
                 } else if (taken.test(name)) {
-                    dev.incusspawn.Warnings.warn(dev.incusspawn.util.OutputFormat.oneLine("tool '" + toolName
-                            + "': configured domain '" + name + "' is already served by isx, another tool"
-                            + " or another item of its list -- skipping it, so its credential is not sent there"));
+                    dev.incusspawn.Warnings.warn(dev.incusspawn.util.OutputFormat.oneLine("The tool " + toolName
+                            + "'s domain '" + name + "' is skipped, so its credential is not sent there: isx, another"
+                            + " tool or another item of its list already serves it."));
                 } else {
                     result.add(name);
                 }

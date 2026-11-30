@@ -65,9 +65,8 @@ public record ReadyTimeoutsConfig(String container, String vm, String proxy) {
         if (proxy == null) return defaultSeconds;
         var parsed = ArtifactCacheConfig.parseDuration(proxy);
         if (parsed == null) {
-            Warnings.warn("ready-timeouts.proxy: unreadable value '" + proxy
-                    + "', using default " + defaultSeconds + "s. "
-                    + "Durations need a unit: 30s, 1m, 2h.");
+            Warnings.warn("ready-timeouts.proxy in config.yaml is '" + dev.incusspawn.util.OutputFormat.oneLine(String.valueOf(proxy)) + "', which is not a duration,"
+                    + " so isx waits the default " + defaultSeconds + "s. Write it with a unit: 30s, 1m or 2h.");
             return defaultSeconds;
         }
         long seconds = parsed.toSeconds();

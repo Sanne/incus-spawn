@@ -105,9 +105,10 @@ public final class ChatGptStart {
         try {
             return store.read(account);
         } catch (RuntimeException unreadable) {
-            Warnings.warn("could not read the ChatGPT session of openai account '" + account + "' ("
-                    + unreadable.getMessage() + "), so this start serves it no session;"
-                    + " sign the account in again to restore it");
+            Warnings.warn("Could not read the ChatGPT session of the openai account '" + account + "', so Codex is not"
+                    + " signed in for this start: " + unreadable.getMessage()
+                    + ". To sign it in again, run 'isx account add openai', choose to replace the account '" + account
+                    + "', then choose 's'.");
             return null;
         }
     }
