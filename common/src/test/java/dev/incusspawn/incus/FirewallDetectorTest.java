@@ -210,7 +210,7 @@ class FirewallDetectorTest {
         assertTrue(banner.startsWith("firewalld has failed:"), banner);
         assertTrue(banner.contains("may still be in the kernel"), banner);
         assertTrue(banner.contains("sudo systemctl restart firewalld"), banner);
-        assertFalse(banner.contains("so containers cannot reach the internet"), banner);
+        assertFalse(banner.contains("so instances cannot reach the internet"), banner);
         assertFalse(banner.contains("enable --now"), banner);
     }
 

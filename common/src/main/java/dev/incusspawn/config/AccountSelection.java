@@ -265,7 +265,7 @@ public final class AccountSelection {
                     ? "the default account" : "account '" + chosen + "'";
             return "Instance '" + instance + "' was built for " + namespace + " '"
                     + wasBaked + "', but " + what + " is '"
-                    + entry.getValue() + "'. That is baked into the container at build time and"
+                    + entry.getValue() + "'. That is baked into the instance at build time and"
                     + " cannot be changed on a built instance -- branch from a template"
                     + " configured for '" + entry.getValue() + "' instead.";
         }

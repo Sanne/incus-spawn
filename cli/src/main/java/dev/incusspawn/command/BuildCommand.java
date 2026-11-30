@@ -1394,12 +1394,12 @@ public class BuildCommand extends BaseCommand {
         boolean oom = dmesg.lines().anyMatch(l ->
                 l.contains("oom-kill:") || l.contains("Out of memory") || l.contains("Memory cgroup out of memory"));
         if (oom) {
-            return "out of memory — the kernel killed the container because the VM ran out of RAM";
+            return "out of memory: the kernel stopped the build because the VM ran out of RAM";
         }
         boolean pidsLimit = dmesg.lines().anyMatch(l ->
                 l.contains("fork rejected by pids controller"));
         if (pidsLimit) {
-            return "process limit exceeded — the container hit the cgroup process (PID) limit";
+            return "too many processes: the build reached its cgroup process (PID) limit";
         }
         return null;
     }
@@ -1415,9 +1415,10 @@ public class BuildCommand extends BaseCommand {
             // +1: the container that just died isn't Running anymore but was consuming inotify instances
             long estimatedUsage = (running + 1) * IncusDiagnostics.INOTIFY_INSTANCES_PER_CONTAINER;
             if (estimatedUsage >= limit * 0.7) {
-                return "inotify instance limit likely exhausted — ~" + (running + 1)
-                        + " containers × ~" + IncusDiagnostics.INOTIFY_INSTANCES_PER_CONTAINER
-                        + " inotify instances each ≈ " + estimatedUsage
+                return "the inotify instance limit is likely used up: " + running
+                        + (running == 1 ? " running instance" : " running instances")
+                        + " and the failed build use ~" + IncusDiagnostics.INOTIFY_INSTANCES_PER_CONTAINER
+                        + " inotify instances each, ≈ " + estimatedUsage
                         + ", limit is " + limit
                         + ". Fix: sudo sysctl -w fs.inotify.max_user_instances=8192"
                         + " (or run 'isx init' to apply permanently)";
@@ -2489,7 +2490,7 @@ public class BuildCommand extends BaseCommand {
                 "systemctl enable systemd-networkd 2>/dev/null; " +
                 "systemctl restart systemd-networkd 2>/dev/null; " +
                 "true")
-                .assertSuccess("Failed to prepare container for package install");
+                .assertSuccess("Failed to prepare the build for installing packages");
     }
 
     private List<ResolvedTool> resolveTools(ImageDef imageDef) {

@@ -2122,27 +2122,44 @@ class BuildCommandTest {
         });
     }
 
+    // --- diagnoseInotifyExhaustion ---
+
+    @Test
+    void inotifyExhaustionCountsTheRunningInstancesApartFromTheFailedBuild() {
+        var incus = mock(IncusClient.class);
+        when(incus.list()).thenReturn(List.of(
+                Map.of("name", "a", "status", "Running"),
+                Map.of("name", "b", "status", "Running"),
+                Map.of("name", "c", "status", "Running"),
+                Map.of("name", "tpl-build", "status", "Stopped")));
+        when(incus.shellExec("a", "cat", "/proc/sys/fs/inotify/max_user_instances"))
+                .thenReturn(new IncusClient.ExecResult(0, "80\n", ""));
+        var cause = BuildCommand.diagnoseInotifyExhaustion(incus);
+        assertTrue(cause.startsWith("the inotify instance limit is likely used up: 3 running instances and the failed build"
+                + " use ~20 inotify instances each, ≈ 80, limit is 80."), cause);
+    }
+
     // --- diagnoseCrashCause ---
 
     @Test
     void diagnoseCrashCauseDetectsOom() {
         var dmesg = "[0.000000] oom-kill:constraint=CONSTRAINT_NONE,nodemask=...\n"
                 + "[0.000000] Out of memory: Killed process 1234";
-        assertEquals("out of memory — the kernel killed the container because the VM ran out of RAM",
+        assertEquals("out of memory: the kernel stopped the build because the VM ran out of RAM",
                 BuildCommand.diagnoseCrashCause(dmesg));
     }
 
     @Test
     void diagnoseCrashCauseDetectsMemoryCgroupOom() {
         var dmesg = "[0.000000] Memory cgroup out of memory: Killed process 456";
-        assertEquals("out of memory — the kernel killed the container because the VM ran out of RAM",
+        assertEquals("out of memory: the kernel stopped the build because the VM ran out of RAM",
                 BuildCommand.diagnoseCrashCause(dmesg));
     }
 
     @Test
     void diagnoseCrashCauseDetectsPidsLimit() {
         var dmesg = "[0.000000] cgroup: fork rejected by pids controller in /lxc.payload.tpl-build";
-        assertEquals("process limit exceeded — the container hit the cgroup process (PID) limit",
+        assertEquals("too many processes: the build reached its cgroup process (PID) limit",
                 BuildCommand.diagnoseCrashCause(dmesg));
     }
 
@@ -2156,7 +2173,7 @@ class BuildCommandTest {
     void diagnoseCrashCauseOomTakesPriorityOverPids() {
         var dmesg = "[0.000000] oom-kill:constraint=CONSTRAINT_NONE\n"
                 + "[0.000000] cgroup: fork rejected by pids controller in /lxc.payload.test";
-        assertEquals("out of memory — the kernel killed the container because the VM ran out of RAM",
+        assertEquals("out of memory: the kernel stopped the build because the VM ran out of RAM",
                 BuildCommand.diagnoseCrashCause(dmesg));
     }
 

@@ -114,7 +114,7 @@ public class VmCommand extends BaseCommand {
             if (skew != null) {
                 BuildOutput.step("Appliance update pending (" + skew.running() + " → " + skew.installed() + ").");
             }
-            BuildOutput.step("Running containers will be stopped.");
+            BuildOutput.step("Running instances will be stopped.");
             if (!CleanCommand.confirm("Restart the VM?", yes)) {
                 return CommandResult.SUCCESS;
             }
