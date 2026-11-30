@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
@@ -163,8 +164,9 @@ public class FlockInstanceLockManager implements InstanceLockManager {
                         releaseHeld(new HeldLock(channel, fileLock));
                         throw e;
                     }
-                    heldLocks.put(instanceName, new HeldLock(channel, fileLock));
-                    return Optional.<LockHandle>of(new FlockLockHandle(instanceName));
+                    var held = new HeldLock(channel, fileLock);
+                    heldLocks.put(instanceName, held);
+                    return Optional.<LockHandle>of(new FlockLockHandle(instanceName, held));
                 });
             } catch (IOException e) {
                 throw new UncheckedIOException("Failed to acquire lock for " + instanceName, e);
@@ -179,10 +181,14 @@ public class FlockInstanceLockManager implements InstanceLockManager {
             if (heldLocks.containsKey(instanceName)) {
                 return false;
             }
+            // A read-only check must not create lockDir or .global.lock when no lock file exists.
+            var lockFile = lockDir.resolve(instanceName + ".lock");
+            if (!Files.exists(lockFile)) {
+                return false;
+            }
 
             try {
                 return withGlobalLock(() -> {
-                    var lockFile = lockDir.resolve(instanceName + ".lock");
                     if (!Files.exists(lockFile)) {
                         return false;
                     }
@@ -208,20 +214,19 @@ public class FlockInstanceLockManager implements InstanceLockManager {
         }
     }
 
-    private void release(String instanceName) {
+    private void release(String instanceName, HeldLock expected) {
         validateName(instanceName);
         synchronized (lockFor(instanceName)) {
-            var held = heldLocks.remove(instanceName);
-            if (held != null) {
+            if (heldLocks.remove(instanceName, expected)) {
                 try {
                     withGlobalLock(() -> {
-                        releaseHeld(held);
+                        releaseHeld(expected);
                         Files.deleteIfExists(lockDir.resolve(instanceName + ".lock"));
                         return null;
                     });
                 } catch (IOException ignored) {
                 } finally {
-                    releaseHeld(held);
+                    releaseHeld(expected);
                 }
             }
         }
@@ -238,14 +243,19 @@ public class FlockInstanceLockManager implements InstanceLockManager {
 
     private class FlockLockHandle implements LockHandle {
         private final String instanceName;
+        private final HeldLock held;
+        private final AtomicBoolean closed = new AtomicBoolean();
 
-        FlockLockHandle(String instanceName) {
+        FlockLockHandle(String instanceName, HeldLock held) {
             this.instanceName = instanceName;
+            this.held = held;
         }
 
         @Override
         public void close() {
-            release(instanceName);
+            if (closed.compareAndSet(false, true)) {
+                release(instanceName, held);
+            }
         }
     }
 }
