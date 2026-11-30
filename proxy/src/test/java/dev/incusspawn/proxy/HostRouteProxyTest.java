@@ -376,6 +376,14 @@ class HostRouteProxyTest {
     }
 
     @Test
+    void aHostWhosePortDoesNotParseIsStillTheRoutesToRefuse() throws Exception {
+        // Vert.x reads no authority from it, but the proxy's own reading still names the route:
+        // refused here, never relayed to that name with the instance's secret
+        assertEquals(421, send("api.anthropic.com", WORK + ":x", "/report?x=1", withSecret(), null).status());
+        assertEquals(List.of(), seen);
+    }
+
+    @Test
     void aNameUnderARouteIsNotFound() throws Exception {
         assertEquals(404, send("x." + WORK, withSecret()).status());
         assertEquals(List.of(), seen);

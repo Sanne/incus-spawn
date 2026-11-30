@@ -260,7 +260,7 @@ Key design:
   Never block the event loop on the child: starting it runs in `executeBlocking`, its pipes on virtual threads.
   See `mcp.md`.
 - **Host routes are forwarded, never relayed (#936).**
-  `HostRouteRelay` answers every request whose `Host` or SNI is a `host-routes:` name or under one, checked in `routeRequest` before `mcp.isx.internal` and everything else: a second `Host` or secret header gets 400, both names must equal the route's name (421), a name under it gets 404, and a WebSocket to either is refused.
+  `HostRouteRelay` answers every request whose `Host` or SNI is a `host-routes:` name or under one (`claims`, or `claimsName` on the name `extractDomain` reads, for a `Host` whose port Vert.x cannot parse), checked in `routeRequest` before `mcp.isx.internal` and everything else: a second `Host` or secret header gets 400, both names must equal the route's name (421), a name under it gets 404, and a WebSocket to either is refused.
   The caller passes by `InstanceRegistry.identifyWithLineage` (address + secret, one throttled refresh on a refusal) and `HostRoutes.Route.admits` (its leaf template), and is refused before its body is read.
   Never admitted: a project-local instance (its type, `project` stamp or build source), and one that `Metadata.untrustedReason` calls untrusted, it or any ancestor in the listing.
   Nor a base template itself, which runs only to be built or updated and holds proofs while `isx update-all` runs its copy (#1743, #1760); only the caller is asked, so its branches are still admitted.
