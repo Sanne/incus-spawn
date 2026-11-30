@@ -150,6 +150,21 @@ class ToolDefTest {
     }
 
     @Test
+    void aLiteralAuthDomainIsLowercasedAndAReferenceKeepsItsCase() throws Exception {
+        // The proxy matches a request's name lowercased: a capital here would never match it
+        var def = ToolDef.loadFromStream(toStream("""
+                name: capitals
+                proxy:
+                  configuration:
+                    apiHost: {}
+                  auth:
+                    - domains: [API.Example.com, "*.CDN.Example.com", "${apiHost}"]
+                """));
+        assertEquals(List.of("api.example.com", "*.cdn.example.com", "${apiHost}"),
+                def.getProxy().getAuth().getFirst().getDomains());
+    }
+
+    @Test
     void emptyListItemsAreDroppedFromEveryList() throws Exception {
         // A bare '-' (or '~') arrives as null; no reader of these lists expects one
         var def = ToolDef.loadFromStream(toStream("""

@@ -582,7 +582,16 @@ public class ToolDef extends FingerprintCache {
         private String forEach;
 
         public List<String> getDomains() { return domains; }
-        public void setDomains(List<String> domains) { this.domains = items(domains); }
+        /**
+         * Literal names lowercased, as the proxy reads a request's name, so a definition that
+         * writes {@code API.Example.com} still matches it; a {@code ${configKey}} reference keeps
+         * its case, since keys have one, and its value is lowercased when it resolves.
+         */
+        public void setDomains(List<String> domains) {
+            this.domains = items(domains).stream()
+                    .map(d -> dev.incusspawn.proxy.ToolProxyResolver.isConfiguredDomain(d) ? d : d.toLowerCase(java.util.Locale.ROOT))
+                    .toList();
+        }
         public List<String> getPaths() { return paths; }
         // Not items(): dropping an empty path could leave none, which scopes the entry to every path;
         // ToolDefValidator.invalidPathScopes refuses the tool instead
