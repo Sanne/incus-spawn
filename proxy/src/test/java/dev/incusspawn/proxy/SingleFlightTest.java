@@ -53,6 +53,26 @@ class SingleFlightTest {
     }
 
     @Test
+    void startingOnlyNeverJoinsTheRunningWork() {
+        var flight = new SingleFlight<String, String>();
+        var work = Promise.<String>promise();
+        flight.join("k", work::future);
+        var started = new AtomicInteger();
+
+        assertNull(flight.startIfIdle("k", () -> {
+            started.incrementAndGet();
+            return Future.succeededFuture("other");
+        }));
+        assertEquals(0, started.get());
+        assertEquals(0, flight.joined());
+        work.complete("answer");
+
+        var next = flight.startIfIdle("k", () -> Future.succeededFuture("next"));
+        assertEquals("next", next.result());
+        assertTrue(flight.isEmpty());
+    }
+
+    @Test
     void joiningOnlyAfterTheWorkEndedStartsNothing() {
         // A caller that saw work in flight, whose work then ended before it joined: it must
         // get nothing to join, never fresh work started from its own request (#2821)

@@ -31,6 +31,21 @@ final class SingleFlight<K, V> {
             joined.incrementAndGet();
             return onCallersContext(running);
         }
+        return run(key, promise, work);
+    }
+
+    /**
+     * The result of {@code work}, started now, or null when work for {@code key} is already in
+     * flight. It never joins: a caller that must not share the running work's outcome, such as a
+     * refresh whose token still works, answers for itself when it gets null.
+     */
+    Future<V> startIfIdle(K key, Supplier<Future<V>> work) {
+        var promise = Promise.<V>promise();
+        if (inFlight.putIfAbsent(key, promise.future()) != null) return null;
+        return run(key, promise, work);
+    }
+
+    private Future<V> run(K key, Promise<V> promise, Supplier<Future<V>> work) {
         Future<V> started;
         try {
             started = work.get();

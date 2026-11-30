@@ -594,7 +594,10 @@ final class GoogleAuthRoute {
                 return usable ? Future.succeededFuture(Refreshed.ok(session))
                         : vertx.executeBlocking(() -> newerOrLater(session, waitMillis), false);
             }
-            return refreshes.join(tokenKey, () -> upstreamRefresh(req, session, form));
+            if (!usable) return refreshes.join(tokenKey, () -> upstreamRefresh(req, session, form));
+            // Started only, never joined: one another caller started since stays its alone
+            var started = refreshes.startIfIdle(tokenKey, () -> upstreamRefresh(req, session, form));
+            return started != null ? started : Future.succeededFuture(Refreshed.ok(session));
         }).onComplete(ar -> {
             if (ar.failed()) {
                 ProxyLog.warn("Google refresh failed: " + ar.cause().getMessage());
