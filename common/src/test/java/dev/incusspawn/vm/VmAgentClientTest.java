@@ -180,6 +180,9 @@ class VmAgentClientTest {
         assertFalse(VmAgentClient.isOrphanDeleteSupported(java.util.Optional.of("error: bad pool name")));
         assertFalse(VmAgentClient.isOrphanDeleteSupported(java.util.Optional.of("error: could not list projects")));
         assertFalse(VmAgentClient.isOrphanDeleteSupported(java.util.Optional.of("deleted")));
+        // The replies a working agent can give the probe past its subvolume check.
+        assertFalse(VmAgentClient.isOrphanDeleteSupported(java.util.Optional.of("error: still referenced by Incus")));
+        assertFalse(VmAgentClient.isOrphanDeleteSupported(java.util.Optional.of("error: could not list instances")));
     }
 
     @Test
