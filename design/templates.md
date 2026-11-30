@@ -499,6 +499,17 @@ A `distribution` parameter, which nobody has asked for.
 Why: Community Edition is under GPLv2 with the Classpath Exception and publishes a `.sha256` beside each archive, so the watch can move the pin by itself.
 It gives up Oracle GraalVM's extra optimizations, such as profile-guided optimization; a template that wants them overrides the tool with a same-name file in `~/.config/incus-spawn/tools/`.
 
+### The IntelliJ backend trusts every project
+
+`idea-backend` writes `-Didea.trust.all.projects=true` into the backend's `idea64.vmoptions`, so Gateway never asks whether a repository is trusted (#2798).
+The prompt guards against a project's build scripts running on open, which inside an instance protects nothing the agents there could not already reach: they run those scripts with full access.
+The property is read by the platform's `TrustedProjects.isTrustedCheckDisabled`, checked in the backend `idea-backend.yaml` pinned when this was added, and is not a documented setting.
+The upstream watch merges a backend bump by itself, so nothing checks that a newer backend still reads it; a person who sees the prompt again checks the property first.
+The remote-dev launcher's own `REMOTE_DEV_TRUST_PROJECTS` variable does the same, but Gateway starts the backend over SSH, where a variable from a login script is not certain to reach it, while the vmoptions file is read on every start.
+
+The line is written when the tool is installed, and nothing refreshes an inherited tool's vmoptions.
+So a template whose parent installed `idea-backend` before this change keeps the prompt until that parent is rebuilt.
+
 ## Tools declare the memory they need
 
 A tool's `resources.memory` says how much memory it needs (#2355): `resident`, held for as long as the tool runs, and `peak`, needed on top of that for a short while, such as an index or `graalvm`'s native build.
