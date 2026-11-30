@@ -705,4 +705,85 @@ class GoogleAuthRouteTest {
         assertEquals("a=1%2F%2Fx&b=y+z&c=", GoogleAuthRoute.encodeForm(form));
         assertTrue(GoogleAuthRoute.parseForm(Buffer.buffer("a=%zz")).isEmpty(), "a malformed body is nobody's request");
     }
+
+    @Test
+    void aMintedDigestFailsClosedWhileTheInstanceListingFailed() throws Exception {
+        var fail = new java.util.concurrent.atomic.AtomicBoolean();
+        listing = "[" + listed(INSTANCE, "127.0.0.1", SECRET, SECRET, null) + "]";
+        var registry = new InstanceRegistry(new IncusClient() {
+            @Override
+            public io.hyperfoil.tools.jjq.value.JqValue listJsonConfig() {
+                if (fail.get()) throw new dev.incusspawn.incus.IncusException("incus unreachable");
+                return JqValues.parse(listing);
+            }
+        });
+        assertTrue(registry.refresh());
+        proxy.useInstanceRegistry(registry);
+
+        var exchange = token(form(exchangeForm("4/0Aoutage")));
+        assertEquals(200, exchange.status(), exchange.body());
+        var minted = GooglePlaceholders.digestOf(json(exchange).pathText("access_token", ""));
+        assertNotNull(minted);
+        assertEquals(200, backend(GoogleAccounts.BACKEND, "POST", "/v1internal:loadCodeAssist",
+                GooglePlaceholders.accessToken(minted)).status());
+
+        // While Incus cannot be listed, the minted digest must not authorize requests on stale registry state.
+        fail.set(true);
+        assertFalse(registry.refresh());
+        assertEquals(401, backend(GoogleAccounts.BACKEND, "POST", "/v1internal:loadCodeAssist",
+                GooglePlaceholders.accessToken(minted)).status());
+
+        // Once Incus recovers, the same minted digest works again.
+        fail.set(false);
+        assertTrue(registry.refresh());
+        assertEquals(200, backend(GoogleAccounts.BACKEND, "POST", "/v1internal:loadCodeAssist",
+                GooglePlaceholders.accessToken(minted)).status());
+    }
+
+    @Test
+    void aHungListingStillServesAKnownProofAndAMintedDigest() throws Exception {
+        var now = new java.util.concurrent.atomic.AtomicLong(1_000_000);
+        var hang = new java.util.concurrent.atomic.AtomicBoolean();
+        var started = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        listing = "[" + listed(INSTANCE, "127.0.0.1", SECRET, SECRET, null) + "]";
+        var registry = new InstanceRegistry(new IncusClient() {
+            @Override
+            public io.hyperfoil.tools.jjq.value.JqValue listJsonConfig() {
+                if (hang.get()) {
+                    started.countDown();
+                    try {
+                        release.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                return JqValues.parse(listing);
+            }
+        }, now::get);
+        assertTrue(registry.refresh());
+        proxy.useInstanceRegistry(registry);
+
+        var exchange = token(form(exchangeForm("4/0Ahung")));
+        assertEquals(200, exchange.status(), exchange.body());
+        var minted = GooglePlaceholders.digestOf(json(exchange).pathText("access_token", ""));
+        assertNotNull(minted);
+
+        // A listing that hangs throws nothing: the snapshot keeps its proofs, as on every other route
+        hang.set(true);
+        var lister = new Thread(registry::refresh);
+        lister.start();
+        try {
+            assertTrue(started.await(10, java.util.concurrent.TimeUnit.SECONDS));
+            now.addAndGet(InstanceRegistry.LISTING_HUNG_AFTER_MS + 1);
+            assertTrue(registry.listingUnavailable(), "the listing under way has hung");
+            assertEquals(200, backend(GoogleAccounts.BACKEND, "POST", "/v1internal:loadCodeAssist",
+                    GooglePlaceholders.accessToken(digest())).status(), "a known proof");
+            assertEquals(200, backend(GoogleAccounts.BACKEND, "POST", "/v1internal:loadCodeAssist",
+                    GooglePlaceholders.accessToken(minted)).status(), "a minted digest");
+        } finally {
+            release.countDown();
+            lister.join(10_000);
+        }
+    }
 }

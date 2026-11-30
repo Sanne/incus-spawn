@@ -236,25 +236,6 @@ final class GoogleAuthRoute {
             refuseProof(resp, sourceAddress, "the placeholder is malformed");
             return;
         }
-        var minted = pending.get(digest);
-        if (minted != null) {
-            if (minted.expiresAt() < System.currentTimeMillis()) {
-                pending.remove(digest);
-            } else if (minted.address() == null || minted.address().equals(sourceAddress)) {
-                // Held to the instance that signed in: at an address the registry names, that
-                // instance on that account (a later instance given the address is not the run that
-                // signed in); at an address it does not name (macOS), that instance still running
-                var registry = proxy.instanceRegistry();
-                var known = registry == null ? null : registry.lookup(sourceAddress);
-                var still = known != null
-                        ? known.instanceName().equals(minted.instance()) && minted.account().equals(googleAccountOf(known))
-                        : registry != null && registry.incarnations().running().contains(minted.instance());
-                if (still) {
-                    then.accept(new Binding(minted.account(), digest, minted.instance()));
-                    return;
-                }
-            }
-        }
         var registry = proxy.instanceRegistry();
         if (registry == null) {
             refuseProof(resp, sourceAddress, "no instance is known to the proxy");
@@ -271,6 +252,23 @@ final class GoogleAuthRoute {
 
     /** The instance {@code digest} proves at {@code sourceAddress} and its Google account, or null. Non-blocking. */
     private Binding provenBinding(InstanceRegistry registry, String sourceAddress, String digest, boolean byProofAlone) {
+        var minted = pending.get(digest);
+        // A failed listing keeps the attribution the minted check reads but no proofs, so a minted
+        // digest waits for a listing too; a merely slow one still serves it, as prove serves known proofs
+        if (minted != null && !registry.listingFailed()) {
+            if (minted.expiresAt() < System.currentTimeMillis()) {
+                pending.remove(digest);
+            } else if (minted.address() == null || minted.address().equals(sourceAddress)) {
+                // Held to the instance that signed in: at an address the registry names, that
+                // instance on that account (a later instance given the address is not the run that
+                // signed in); at an address it does not name (macOS), that instance still running.
+                var known = registry.lookup(sourceAddress);
+                var still = known != null
+                        ? known.instanceName().equals(minted.instance()) && minted.account().equals(googleAccountOf(known))
+                        : registry.incarnations().running().contains(minted.instance());
+                if (still) return new Binding(minted.account(), digest, minted.instance());
+            }
+        }
         var caller = registry.prove(sourceAddress, Map.of(GoogleAccounts.NAMESPACE, List.of(digest)), byProofAlone);
         var account = caller == null ? null : googleAccountOf(caller.accounts());
         return account == null ? null : new Binding(account, digest, caller.accounts().instanceName());
