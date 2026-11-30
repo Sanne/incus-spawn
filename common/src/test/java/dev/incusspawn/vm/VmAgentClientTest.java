@@ -175,6 +175,14 @@ class VmAgentClientTest {
     }
 
     @Test
+    void isOrphanDeleteSupportedFailsClosedOnUnexpectedReplies() {
+        assertFalse(VmAgentClient.isOrphanDeleteSupported(java.util.Optional.of("")));
+        assertFalse(VmAgentClient.isOrphanDeleteSupported(java.util.Optional.of("error: bad pool name")));
+        assertFalse(VmAgentClient.isOrphanDeleteSupported(java.util.Optional.of("error: could not list projects")));
+        assertFalse(VmAgentClient.isOrphanDeleteSupported(java.util.Optional.of("deleted")));
+    }
+
+    @Test
     void supportsOrphanDeleteRejectsABadPoolNameWithoutAskingTheAgent() {
         assertFalse(VmAgentClient.supportsOrphanDelete("../x"));
     }
