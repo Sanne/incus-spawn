@@ -249,7 +249,7 @@ class AirgapGuardTest {
         InstanceLifecycle.restartForUse(incus, "box", MachineType.CONTAINER, false, listed, out);
 
         assertEquals(1, out.warnings().size(), out.lines().toString());
-        assertTrue(out.warnings().getFirst().startsWith("inbox directory not found: " + tmp.resolve("deleted")),
+        assertTrue(out.warnings().getFirst().startsWith("The inbox " + tmp.resolve("deleted") + " is no longer on the host"),
                 out.warnings().getFirst());
     }
 

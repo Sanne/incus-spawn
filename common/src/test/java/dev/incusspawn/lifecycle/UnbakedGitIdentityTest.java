@@ -489,7 +489,7 @@ class UnbakedGitIdentityTest {
                 Map.of("github", gh), Output.diagnosticsTo(warnings::add));
 
         assertEquals(1, warnings.size(), warnings.toString());
-        assertTrue(warnings.get(0).contains("could not update credential identity"), warnings.get(0));
+        assertTrue(warnings.get(0).contains("Could not update " + NAME + " for the accounts it now uses"), warnings.get(0));
         assertEquals(Metadata.ACCOUNT_IDENTITY_NONE,
                 daemon.instance(NAME).path("config").path(Metadata.accountIdentityKey("github")).asText());
     }

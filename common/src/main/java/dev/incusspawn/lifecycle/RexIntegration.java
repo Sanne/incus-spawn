@@ -154,7 +154,7 @@ public final class RexIntegration implements HostIntegration {
                     record(name, RETRY);
                     return;
                 }
-                out.warn("could not add " + shown + " to Rex: " + lastLine(added.output()),
+                out.warn("Could not add " + shown + " to Rex: " + lastLine(added.output()),
                         "Add it yourself: rex hosts add " + shown + " " + endpoint);
                 record(name, NOT_ADDED);
                 return;
@@ -163,7 +163,7 @@ public final class RexIntegration implements HostIntegration {
             // start's add would find the label taken and take isx's own host for the user's
             var id = listedIdOrNull(name, endpoint);
             if (id == null) {
-                out.warn("added " + shown + " to Rex, but could not read the id Rex gave it.",
+                out.warn("Added " + shown + " to Rex, but could not read the id Rex gave it.",
                         "isx does not remove it when the instance is destroyed: rex hosts remove " + shown);
                 record(name, NOT_ADDED);
                 return;
@@ -171,7 +171,7 @@ public final class RexIntegration implements HostIntegration {
             record(name, id);
             out.step("Added " + shown + " to Rex.");
         } catch (IOException | RuntimeException e) {
-            out.warn("could not add " + shown + " to Rex: " + e.getMessage());
+            out.warn("Could not add " + shown + " to Rex: " + e.getMessage());
         }
     }
 
@@ -196,7 +196,7 @@ public final class RexIntegration implements HostIntegration {
                 Files.createDirectories(orphan.getParent());
                 Files.writeString(orphan, name + "\n");
                 Files.deleteIfExists(record);
-                out.warn("could not remove " + shown + " from Rex: " + (host.onPath(TOOL)
+                out.warn("Could not remove " + shown + " from Rex: " + (host.onPath(TOOL)
                                 ? "the rex on the PATH did not answer as Superlogical's Rex." : "Superlogical's rex is not on the PATH."),
                         "Remove it yourself: rex hosts remove " + shown);
                 return false;
@@ -207,7 +207,7 @@ public final class RexIntegration implements HostIntegration {
                 if (label != null) {
                     var removed = rex("hosts", "remove", "--", label);
                     if (!removed.ok()) {
-                        out.warn("could not remove " + shown + " from Rex: " + lastLine(removed.output()),
+                        out.warn("Could not remove " + shown + " from Rex: " + lastLine(removed.output()),
                                 "Remove it yourself: rex hosts remove " + OutputFormat.oneLine(label));
                         return false;
                     }
@@ -220,11 +220,11 @@ public final class RexIntegration implements HostIntegration {
             if (removedHost) {
                 // The tool no longer lists it, so asking the user to remove it there would be wrong;
                 // the record left behind would keep a new instance of the name from being added
-                out.warn("removed " + shown + " from Rex, but could not delete isx's record of it: " + e.getMessage(),
+                out.warn("Removed " + shown + " from Rex, but could not delete isx's record of it: " + e.getMessage(),
                         "Delete it yourself, or a new instance named " + shown + " is not added to Rex: " + record);
                 return true;
             }
-            out.warn("could not remove " + shown + " from Rex: " + e.getMessage());
+            out.warn("Could not remove " + shown + " from Rex: " + e.getMessage());
             return false;
         }
     }
@@ -248,7 +248,7 @@ public final class RexIntegration implements HostIntegration {
                 Files.deleteIfExists(orphan);
             }
         } catch (IOException | RuntimeException e) {
-            out.warn("could not remove earlier instances' hosts from Rex: " + e.getMessage());
+            out.warn("Could not remove earlier instances' hosts from Rex: " + e.getMessage());
         }
     }
 
@@ -360,7 +360,7 @@ public final class RexIntegration implements HostIntegration {
         try {
             record(name, value);
         } catch (IOException | IllegalArgumentException e) {
-            out.warn("could not record that " + shown + " is not added to Rex: " + e.getMessage());
+            out.warn("Could not record that " + shown + " is not added to Rex: " + e.getMessage());
         }
     }
 

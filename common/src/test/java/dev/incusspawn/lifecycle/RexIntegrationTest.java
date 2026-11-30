@@ -162,7 +162,7 @@ class RexIntegrationTest {
         var first = started(rex, daemon, "ws");
         assertEquals(RexIntegration.NOT_ADDED, recorded("ws"), "recorded, so the next start does not add it again");
         assertEquals(1, first.events(RecordingOutput.Kind.WARN).size());
-        assertTrue(first.events(RecordingOutput.Kind.WARN).getFirst().msg().startsWith("added ws to Rex"));
+        assertTrue(first.events(RecordingOutput.Kind.WARN).getFirst().msg().startsWith("Added ws to Rex"));
 
         host.ran.clear();
         started(rex, daemon, "ws");
@@ -289,7 +289,7 @@ class RexIntegrationTest {
         assertFalse(host.hosts.containsKey("ws"));
         var warnings = recorded.events(RecordingOutput.Kind.WARN);
         assertEquals(1, warnings.size(), warnings.toString());
-        assertTrue(warnings.getFirst().msg().startsWith("removed ws from Rex, but could not delete isx's record of it"),
+        assertTrue(warnings.getFirst().msg().startsWith("Removed ws from Rex, but could not delete isx's record of it"),
                 warnings.getFirst().msg());
         assertFalse(warnings.getFirst().text().contains("rex hosts remove"), "no advice to remove a host that is gone");
     }
@@ -305,7 +305,7 @@ class RexIntegrationTest {
         host.onPath = false;
         var recorded = RecordingOutput.during(() -> rex.destroyed("ws", BuildOutput.bound()));
         assertEquals(List.of(new RecordingOutput.Event(RecordingOutput.Kind.WARN,
-                "could not remove ws from Rex: Superlogical's rex is not on the PATH.", "Remove it yourself: rex hosts remove ws")),
+                "Could not remove ws from Rex: Superlogical's rex is not on the PATH.", "Remove it yourself: rex hosts remove ws")),
                 recorded.events(RecordingOutput.Kind.WARN));
         assertFalse(Files.exists(records.resolve("ws")), "a new instance of the name is not taken as added");
         assertTrue(host.hosts.containsKey("ws"));
@@ -335,7 +335,7 @@ class RexIntegrationTest {
 
         var second = started(rex, daemon, "ws");
         assertEquals(List.of(new RecordingOutput.Event(RecordingOutput.Kind.WARN,
-                "could not add ws to Rex: Error: connecting to home: timed out", "Add it yourself: rex hosts add ws ssh://ws")),
+                "Could not add ws to Rex: Error: connecting to home: timed out", "Add it yourself: rex hosts add ws ssh://ws")),
                 second.events(RecordingOutput.Kind.WARN));
         assertEquals(RexIntegration.NOT_ADDED, recorded("ws"));
 

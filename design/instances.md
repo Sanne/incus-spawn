@@ -122,7 +122,7 @@ So the mark costs no request.
 Its first start through `ensureReady` -- `isx shell`, `isx run`, the TUI's shell, or MCP `start_instance` (`InstancePrep.prepare`) -- delivers the file, as for a repair (a start that does not go through it, such as `isx project update`'s bare `incus.start` or a plain `incus start`, boots it on DHCP with the same address until the next one that does).
 Without it such a VM stayed on DHCP for good, with the lease-expiry-over-sleep/wake problem static addresses exist to avoid (#1004).
 A started branch is not marked: it gets its file right after the start, and marking it would cost a write to clear.
-The mark is not a reassignment, so it does not bring back the "Static IP mismatch" banner, which only `fixStaticIpIfNeeded`'s actual reassignment shows.
+The mark is not a reassignment, so it does not bring back the "Network address moved" banner, which only `fixStaticIpIfNeeded`'s actual reassignment shows.
 The mark clears once the file is pushed and `networkctl reload` succeeded -- a failed reload leaves the guest on its dropped address, so it stays owed and the user is told -- or when there is no file to push (no readable MAC: DHCP covers the VM).
 A copy drops it with `static-ip`, since it is owed to the source's guest.
 The reload needs no interface name either: it re-reads the files and reconfigures every link whose file changed.

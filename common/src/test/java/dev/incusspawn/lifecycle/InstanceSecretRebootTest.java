@@ -257,7 +257,7 @@ class InstanceSecretRebootTest {
         InstanceLifecycle.ensureReady(incus, NAME, instance(daemon), MachineType.VM, RecordingOutput.into(said));
 
         assertEquals(1, said.size(), said::toString);
-        assertTrue(said.getFirst().contains("could not give " + NAME + " a new instance secret"), said.getFirst());
+        assertTrue(said.getFirst().contains("Could not connect " + NAME + " to the host's accounts for this start"), said.getFirst());
     }
 
     /** A running VM whose agent answers the probe with {@code stdout}, which FakeIncusDaemon cannot serve. */

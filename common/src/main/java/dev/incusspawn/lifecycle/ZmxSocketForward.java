@@ -143,9 +143,9 @@ public final class ZmxSocketForward {
             // Said first, so a failed write below still leaves why
             var why = e instanceof OwnDirectory.NotOwn ? "its directory " + e.getMessage()
                     : "could not make its directory: " + e;
-            out.warn("'" + name + "' shares no zmx sessions with the host: " + why,
-                    "isx keeps them only in a directory nobody else can change.",
-                    "Its next start through isx shares them, once that holds.");
+            out.warn("The zmx sessions of " + name + " are not shared with the host: " + why,
+                    "isx keeps them only in a directory that only you can change.",
+                    "Once that is fixed, its next start through isx shares them.");
             // Fails closed: a guest's sessions go nowhere others can reach
             if (!withheld) {
                 incus.updateFresh(name, new InstanceUpdate().removeDevice(DEVICE_NAME)
@@ -307,8 +307,8 @@ public final class ZmxSocketForward {
         try {
             link(dirs.zmx(), name, instanceDir, uid);
         } catch (OwnDirectory.NotOwn e) {
-            out.warn("host zmx cannot see the sessions of '" + name + "': the host zmx dir " + e.getMessage(),
-                    "isx links them only from a directory nobody else can change.",
+            out.warn("zmx on the host cannot see the sessions of " + name + ": its directory " + e.getMessage(),
+                    "isx links them only into a directory that only you can change.",
                     "Set ZMX_DIR to a directory of your own, or remove " + dirs.zmx() + " if it is not yours.");
         } catch (Exception ignored) {
         }
@@ -429,7 +429,7 @@ public final class ZmxSocketForward {
             uid = dirs.processUid().call();
         } catch (Exception e) {
             // Fails closed: no uid, no walk (id -u would fall back to a guess)
-            out.warn("zmx sessions of '" + name + "' left on the host: isx cannot tell which uid it runs as: "
+            out.warn("The zmx sessions of " + name + " stay on the host: could not read which user isx runs as: "
                     + e.getMessage());
             return;
         }
@@ -459,11 +459,11 @@ public final class ZmxSocketForward {
         } catch (OwnDirectory.NotOwn e) {
             // zmx/ gone since the stat above, as by a second cleanup: nothing left to say
             if (!Files.exists(instanceDir.getParent(), LinkOption.NOFOLLOW_LINKS)) return;
-            out.warn("zmx sessions of '" + name + "' left on the host: their directory " + e.getMessage(),
-                    "isx deletes them only through directories nobody else can change.");
+            out.warn("The zmx sessions of " + name + " stay on the host: their directory " + e.getMessage(),
+                    "isx deletes them only through directories that only you can change.");
             return;
         } catch (IOException | RuntimeException e) {
-            out.warn("zmx sessions of '" + name + "' left on the host: could not check their directory: " + e);
+            out.warn("The zmx sessions of " + name + " stay on the host: could not check their directory: " + e);
             return;
         }
         // zmx keeps its logs/ in the shared dir, so the tree goes, and no
@@ -471,7 +471,7 @@ public final class ZmxSocketForward {
         try {
             FileTrees.delete(instanceDir);
         } catch (IOException e) {
-            out.warn("could not remove zmx directory " + instanceDir + ": " + e.getMessage(),
+            out.warn("Could not remove the directory of the zmx sessions of " + name + ", " + instanceDir + ": " + e.getMessage(),
                     "A guest whose user is not yours on the host can leave files you cannot delete.",
                     "Remove what is left with: sudo rm -r " + instanceDir);
         }

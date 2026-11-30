@@ -102,7 +102,7 @@ class IpFilteringRearmTest {
 
         assertEquals("false", filtering(daemon));
         assertFalse(warnings.isEmpty());
-        assertTrue(String.join("\n", warnings).contains("impersonate each other's credential accounts"),
+        assertTrue(String.join("\n", warnings).contains(InstanceNetwork.SPOOFING_RISK),
                 warnings.toString());
     }
 }

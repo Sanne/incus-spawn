@@ -72,7 +72,7 @@ class BranchSetupWarningsTest {
 
         var warnings = branchWarnings(settingUp(daemon, false));
 
-        assertTrue(warnings.stream().anyMatch(w -> w.contains("Container setup may not be complete")),
+        assertTrue(warnings.stream().anyMatch(w -> w.contains("did not finish within")),
                 "warned " + warnings);
     }
 
@@ -88,7 +88,7 @@ class BranchSetupWarningsTest {
 
         var warnings = branchWarnings(settingUp(daemon, true));
 
-        assertTrue(warnings.stream().anyMatch(w -> w.contains("Failed to update SSH config")),
+        assertTrue(warnings.stream().anyMatch(w -> w.contains("Could not write the SSH entry for")),
                 "warned " + warnings);
     }
 
@@ -148,7 +148,7 @@ class BranchSetupWarningsTest {
 
         var warnings = branchWarnings(settingUp(daemon, true), notADirectory);
 
-        assertTrue(warnings.stream().anyMatch(w -> w.contains("is not a directory, skipping")),
+        assertTrue(warnings.stream().anyMatch(w -> w.contains("is not a directory, so it is not mounted")),
                 "warned " + warnings);
     }
 
@@ -166,8 +166,8 @@ class BranchSetupWarningsTest {
 
         // One warning, naming the instance and what it means
         assertEquals(1, warnings.size(), "warned " + warnings);
-        assertTrue(warnings.get(0).startsWith("could not enable IP spoofing protection on dev-1: "), warnings.get(0));
-        assertTrue(warnings.get(0).endsWith("; instances on this host can impersonate each other's credential accounts."),
+        assertTrue(warnings.get(0).startsWith("Could not turn on IP spoofing protection for dev-1: "), warnings.get(0));
+        assertTrue(warnings.get(0).endsWith("\n" + InstanceNetwork.SPOOFING_RISK),
                 warnings.get(0));
     }
 

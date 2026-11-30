@@ -113,6 +113,6 @@ class RunningInstanceSubnetMigrationTest {
 
         assertEquals(List.of(), daemon.stateActions());
         assertEquals(OLD_IP, daemon.instance("box").path("config").path(Metadata.STATIC_IP).asText());
-        assertTrue(warnings.stream().anyMatch(w -> w.contains("frozen")), warnings::toString);
+        assertTrue(warnings.stream().anyMatch(w -> w.contains("is paused")), warnings::toString);
     }
 }

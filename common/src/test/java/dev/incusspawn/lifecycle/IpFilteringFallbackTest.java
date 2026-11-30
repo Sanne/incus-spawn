@@ -77,9 +77,9 @@ class IpFilteringFallbackTest {
         InstanceLifecycle.startInstance(incus, NAME, RecordingOutput.into(warnings));
 
         assertEquals(1, warnings.size(), warnings.toString());
-        assertTrue(warnings.get(0).contains("cannot enforce IP spoofing protection, so it has been disabled on box"),
+        assertTrue(warnings.get(0).contains("cannot enforce IP spoofing protection, so box runs without it"),
                 warnings.get(0));
-        assertTrue(warnings.get(0).contains("impersonate each other's credential accounts"), warnings.get(0));
+        assertTrue(warnings.get(0).contains(InstanceNetwork.SPOOFING_RISK), warnings.get(0));
     }
 
     /**
@@ -93,8 +93,8 @@ class IpFilteringFallbackTest {
 
         var bound = RecordingOutput.during(() -> InstanceLifecycle.startInstance(incus, NAME));
 
-        assertEquals(List.of("this host cannot enforce IP spoofing protection, so it has been disabled"
-                + " on box: instances on this host can impersonate each other's credential accounts."), bound.warnings());
+        assertEquals(List.of("This host cannot enforce IP spoofing protection, so box runs without it.\n"
+                + InstanceNetwork.SPOOFING_RISK), bound.warnings());
     }
 
     /** To the caller's output, the loss of protection is one typed warning, never a progress line (#1703). */
@@ -108,9 +108,9 @@ class IpFilteringFallbackTest {
 
         assertEquals(out.lines(), out.warnings(), "nothing but the warning");
         assertEquals(1, out.warnings().size(), out.warnings().toString());
-        assertTrue(out.warnings().getFirst().startsWith("this host cannot enforce IP spoofing protection"),
+        assertTrue(out.warnings().getFirst().startsWith("This host cannot enforce IP spoofing protection"),
                 out.warnings().getFirst());
-        assertFalse(out.warnings().getFirst().contains("\n"), out.warnings().getFirst());
+        assertEquals(List.of(InstanceNetwork.SPOOFING_RISK), out.events(RecordingOutput.Kind.WARN).getFirst().details());
     }
 
     /**

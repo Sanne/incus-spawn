@@ -52,7 +52,7 @@ class StaleInboxTest {
                 daemon.instance(NAME).path("devices").toString());
         assertEquals(deleted.toString(),
                 daemon.instance(NAME).path("config").path(Metadata.INBOX_SOURCE).asText());
-        assertTrue(said.contains("recreate it; the next start of " + NAME + " does"), said);
+        assertTrue(said.contains("When the directory is back, the next start of " + NAME + " mounts it again."), said);
         assertFalse(said.contains("incus "), said);
     }
 
@@ -75,7 +75,7 @@ class StaleInboxTest {
         assertTrue(daemon.instance(NAME).path("config").path(Metadata.INBOX_SOURCE).isMissingNode(),
                 daemon.instance(NAME).path("config").toString());
         assertEquals(1, said.size(), said.toString());
-        assertTrue(said.get(0).contains("Inbox mounted again: " + inbox), said.get(0));
+        assertTrue(said.get(0).contains("The inbox " + inbox + " is back, so it is mounted again at ~/inbox"), said.get(0));
     }
 
     @Test
@@ -104,8 +104,8 @@ class StaleInboxTest {
         assertEquals(List.of(), bound.events());
         var warned = out.events(RecordingOutput.Kind.WARN);
         assertEquals(1, warned.size(), out.events()::toString);
-        assertTrue(warned.getFirst().msg().startsWith("inbox directory not found: "), warned.getFirst()::msg);
-        assertEquals(List.of("To mount it again, recreate it; the next start of " + NAME + " does."),
+        assertTrue(warned.getFirst().msg().startsWith("The inbox "), warned.getFirst()::msg);
+        assertEquals(List.of("When the directory is back, the next start of " + NAME + " mounts it again."),
                 warned.getFirst().details());
     }
 
