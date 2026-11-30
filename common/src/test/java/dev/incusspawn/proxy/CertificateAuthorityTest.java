@@ -119,10 +119,10 @@ class CertificateAuthorityTest {
         assertEquals(legacyFp, CertificateAuthority.supersededCaFingerprint(),
                 "the replaced cert must be recorded so images built against it are recognised");
         assertNotEquals(legacyFp, ca.caFingerprint());
-        // caCertPem() reads from disk while caFingerprint() reads memory: containers must
-        // not be handed a cert that disagrees with the fingerprint stamped on them.
+        // The re-issued cert must reach ca.crt, which the next process loads: the containers it
+        // stamps must not be handed a cert that disagrees with this one's fingerprint.
         var onDisk = (X509Certificate) CertificateFactory.getInstance("X.509")
-                .generateCertificate(new ByteArrayInputStream(ca.caCertPem().getBytes()));
+                .generateCertificate(new ByteArrayInputStream(Files.readAllBytes(tempHome.resolve(".config/incus-spawn/ca.crt"))));
         assertEquals(ca.caFingerprint(), fingerprint(onDisk));
     }
 
@@ -753,6 +753,14 @@ class CertificateAuthorityTest {
         assertThrows(IllegalStateException.class,
                 () -> CertificateAuthority.fixContainerCaIfNeeded(incus, "dev-1", null, warnings::add));
         assertEquals(List.of(), warnings);
+    }
+
+    @Test
+    void caCertPemEncodesThisInstanceCertificate() throws Exception {
+        var ca = CertificateAuthority.loadOrCreate();
+        var expected = ca.caCertPem();
+        Files.delete(tempHome.resolve(".config/incus-spawn/ca.crt"));
+        assertEquals(expected, ca.caCertPem());
     }
 
     // --- Helpers ---
