@@ -23,7 +23,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 
 /**
@@ -159,10 +158,8 @@ final class ChatGptRoute {
     private final MitmProxy proxy;
     private final Vertx vertx;
     private final ChatGptSessionStore store;
-    /** How many refreshes joined one already in flight; read by tests. */
-    final AtomicInteger joined = new AtomicInteger();
     /** One upstream refresh per session and generation at a time. */
-    private final Map<String, Future<Refreshed>> refreshes = new ConcurrentHashMap<>();
+    final SingleFlight<String, Refreshed> refreshes = new SingleFlight<>();
     /**
      * The tokens the backend refused, by session ({@link #sessionKey}) and generation: their session
      * may refresh now. Per generation, so a late 401 for a token a refresh has already replaced
@@ -513,13 +510,12 @@ final class ChatGptRoute {
             var due = expiresIn <= REFRESH_WINDOW_SECONDS || tokenRefused;
             if (!due) return Future.succeededFuture(Refreshed.ok(session));
             var usable = works(expiresIn, tokenRefused);
+            var tokenKey = tokenKey(session);
             // A token that no longer works waits for a refresh already upstream for it, whatever
             // the throttle would say; one that still works is never made to share its failure
-            var inFlight = refreshes.get(tokenKey(session));
-            if (inFlight != null) {
+            if (refreshes.isInFlight(tokenKey)) {
                 if (usable) return Future.succeededFuture(Refreshed.ok(session));
-                joined.incrementAndGet();
-                return inFlight;
+                return refreshes.join(tokenKey, () -> upstreamRefresh(req, session, request));
             }
             var last = lastUpstream.get(key);
             var waitMillis = last == null ? 0 : MIN_UPSTREAM_INTERVAL_MILLIS - (System.currentTimeMillis() - last);
@@ -531,11 +527,7 @@ final class ChatGptRoute {
                 return usable ? Future.succeededFuture(Refreshed.ok(session))
                         : vertx.executeBlocking(() -> newerOrLater(session, waitMillis), false);
             }
-            return refreshes.computeIfAbsent(tokenKey(session), k -> {
-                var started = upstreamRefresh(req, session, request);
-                started.onComplete(ar -> refreshes.remove(k));
-                return started;
-            });
+            return refreshes.join(tokenKey, () -> upstreamRefresh(req, session, request));
         }).onComplete(ar -> {
             if (ar.failed()) {
                 ProxyLog.warn("ChatGPT refresh failed: " + ar.cause().getMessage());

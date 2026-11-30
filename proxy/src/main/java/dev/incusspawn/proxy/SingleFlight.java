@@ -66,6 +66,11 @@ final class SingleFlight<K, V> {
         return inFlight.isEmpty();
     }
 
+    /** Whether work for {@code key} is already in flight. */
+    boolean isInFlight(K key) {
+        return inFlight.containsKey(key);
+    }
+
     /** How many callers joined work already in flight. */
     long joined() {
         return joined.get();

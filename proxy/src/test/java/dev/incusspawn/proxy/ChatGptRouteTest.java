@@ -936,21 +936,21 @@ class ChatGptRouteTest {
         bind(SECRET, sessionId);
         holdRefresh = new CompletableFuture<>();
         var token = proofs().refreshToken();
-        var joinedBefore = proxy.chatGpt.joined.get();
+        var joinedBefore = proxy.chatGpt.refreshes.joined();
         try (var pool = Executors.newFixedThreadPool(20)) {
             var replies = new ArrayList<java.util.concurrent.Future<Reply>>();
             replies.add(pool.submit(() -> refresh(token)));
             awaitRefreshes(1);
             for (int i = 0; i < 19; i++) replies.add(pool.submit(() -> refresh(token)));
             if (joins > 0) {
-                Eventually.holdsWithin(Duration.ofMillis(10000), () -> !(proxy.chatGpt.joined.get() - joinedBefore < joins));
+                Eventually.holdsWithin(Duration.ofMillis(10000), () -> !(proxy.chatGpt.refreshes.joined() - joinedBefore < joins));
             } else {
                 // Answered at once, while the first still waits upstream
                 for (var reply : replies.subList(1, replies.size())) {
                     assertEquals(200, reply.get(20, TimeUnit.SECONDS).status());
                 }
             }
-            assertEquals(joins, proxy.chatGpt.joined.get() - joinedBefore);
+            assertEquals(joins, proxy.chatGpt.refreshes.joined() - joinedBefore);
             holdRefresh.complete(null);
             for (var reply : replies) {
                 var answered = reply.get(20, TimeUnit.SECONDS);

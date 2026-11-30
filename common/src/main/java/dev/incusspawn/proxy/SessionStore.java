@@ -201,7 +201,7 @@ public abstract class SessionStore<T> {
         });
     }
 
-    /** Clears the record of an unfinished refresh of {@code session} that the provider refused. */
+    /** Clears the record of an unfinished refresh of {@code session} that the provider refused or, for Google, never answered. */
     public void abandonRefresh(Session<T> session) {
         locked(session.account(), () -> {
             var current = read(session.account());
