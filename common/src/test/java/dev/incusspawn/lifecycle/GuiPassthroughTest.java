@@ -178,7 +178,7 @@ class GuiPassthroughTest {
 
         GuiPassthrough.checkGuiHealth(daemon.client(), "box", Map.of(), out);
 
-        assertEquals(List.of(new Event(Kind.WARN, "GUI passthrough is enabled but no Wayland session detected.",
-                "GUI applications will not work in this session.")), out.events());
+        assertEquals(List.of(new Event(Kind.WARN, "box shows its windows on the host's Wayland desktop, but this terminal is not in a Wayland session.",
+                "Its graphical applications cannot open windows from this session.")), out.events());
     }
 }

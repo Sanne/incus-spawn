@@ -275,14 +275,14 @@ public final class GuiPassthrough {
         var waylandDisplay = env.get("WAYLAND_DISPLAY");
         var xdgRuntimeDir = env.get("XDG_RUNTIME_DIR");
         if (waylandDisplay == null || xdgRuntimeDir == null) {
-            out.warn("GUI passthrough is enabled but no Wayland session detected.",
-                    "GUI applications will not work in this session.");
+            out.warn(name + " shows its windows on the host's Wayland desktop, but this terminal is not in a Wayland session.",
+                    "Its graphical applications cannot open windows from this session.");
             return;
         }
         var socket = xdgRuntimeDir + "/" + waylandDisplay;
         if (!Files.exists(Path.of(socket))) {
-            out.warn("GUI passthrough is enabled but Wayland socket not found.",
-                    "GUI applications may not work. Try re-branching with --gui.");
+            out.warn(name + " shows its windows on the host's Wayland desktop, but the desktop's socket " + socket + " is not there.",
+                    "Its graphical applications may not open windows. A new branch made with --gui finds the current socket.");
         }
     }
 

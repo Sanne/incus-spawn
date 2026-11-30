@@ -92,7 +92,7 @@ class InstancePrepTest {
                 NAME, MachineType.CONTAINER, notices(RecordingOutput.into(warnings))));
 
         assertEquals("false", filtering(daemon));
-        assertTrue(String.join("\n", warnings).contains("impersonate each other's credential accounts"),
+        assertTrue(String.join("\n", warnings).contains("pose as one another and use one another's credential accounts"),
                 warnings.toString());
     }
 

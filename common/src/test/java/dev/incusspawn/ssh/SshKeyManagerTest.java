@@ -493,7 +493,7 @@ class SshKeyManagerTest {
         }
 
         assertEquals(1, warnings.size(), "the TUI's warning log, not stderr, must get it: " + warnings);
-        assertTrue(warnings.getFirst().startsWith("Failed to update SSH config"), warnings.getFirst());
+        assertTrue(warnings.getFirst().startsWith("Could not write the SSH entry for test-instance"), warnings.getFirst());
     }
 
     @Test
@@ -507,7 +507,7 @@ class SshKeyManagerTest {
         }
 
         assertEquals(1, warnings.size(), "the TUI's warning log, not stderr, must get it: " + warnings);
-        assertTrue(warnings.getFirst().startsWith("Failed to update ~/.ssh/config"), warnings.getFirst());
+        assertTrue(warnings.getFirst().startsWith("Could not add isx's Include line to ~/.ssh/config"), warnings.getFirst());
     }
 
     /** Read only: whether ~/.ssh/config includes isx's managed config before any Host block (#1720). */

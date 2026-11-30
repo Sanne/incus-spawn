@@ -103,7 +103,7 @@ public class ExecCommand extends BaseCommand {
                 try {
                     withStdoutOnStderr(() -> InstanceLifecycle.giveSecretIfMissing(incus, name, instance, BuildOutput.bound()));
                 } catch (RuntimeException e) {
-                    BuildOutput.warn("could not give " + shown + " a new instance secret: " + OutputFormat.oneLine(failure(e)));
+                    BuildOutput.warn(InstanceLifecycle.secretNotGiven(name, failure(e)), InstanceLifecycle.secretNotGivenAdvice(name));
                 }
             }
             var workdir = instance.path("config").path(Metadata.WORKDIR).asText("");

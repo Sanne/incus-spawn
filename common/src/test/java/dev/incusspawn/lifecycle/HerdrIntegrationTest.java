@@ -187,7 +187,7 @@ class HerdrIntegrationTest {
 
         var second = started(herdr, daemon, "ws");
         assertEquals(List.of(new RecordingOutput.Event(RecordingOutput.Kind.WARN,
-                "could not add ws to herdr: error: could not reach ws", "Add it yourself: herdr machine add ws.start.isx --label ws")),
+                "Could not add ws to herdr: error: could not reach ws", "Add it yourself: herdr machine add ws.start.isx --label ws")),
                 second.events(RecordingOutput.Kind.WARN));
         assertEquals(HerdrIntegration.NOT_ADDED, recorded("ws"));
         assertTrue(herdr.done("ws"));
@@ -298,7 +298,7 @@ class HerdrIntegrationTest {
         var recorded = started(herdr, daemon, "ws");
 
         assertEquals(List.of(new RecordingOutput.Event(RecordingOutput.Kind.WARN,
-                "could not replace ws in herdr: error: catalog is read-only",
+                "Could not replace ws in herdr: error: catalog is read-only",
                 "While it is stopped, herdr cannot reach it: start it with isx start ws")),
                 recorded.events(RecordingOutput.Kind.WARN));
         assertEquals(ID + "\nws", recorded("ws"));
@@ -453,7 +453,7 @@ class HerdrIntegrationTest {
         assertTrue(removed[0], "herdr no longer lists it, so the destroy says it removed it");
         var warnings = recorded.events(RecordingOutput.Kind.WARN);
         assertEquals(1, warnings.size(), warnings.toString());
-        assertTrue(warnings.getFirst().msg().startsWith("removed ws from herdr, but could not delete isx's record of it"),
+        assertTrue(warnings.getFirst().msg().startsWith("Removed ws from herdr, but could not delete isx's record of it"),
                 warnings.getFirst().msg());
         assertFalse(warnings.getFirst().text().contains("herdr machine remove"), "no advice to remove a machine that is gone");
     }
@@ -493,7 +493,7 @@ class HerdrIntegrationTest {
         assertTrue(Files.exists(records.resolve(".orphaned").resolve(ID)), "kept, by its machine id");
         assertFalse(herdr(host).done("ws"), "not under the name: a new ws is added (review of #1823)");
         assertEquals(List.of(new RecordingOutput.Event(RecordingOutput.Kind.WARN,
-                "could not remove ws from herdr: herdr is not on the PATH.", "Remove it yourself: herdr machine remove " + ID)),
+                "Could not remove ws from herdr: herdr is not on the PATH.", "Remove it yourself: herdr machine remove " + ID)),
                 recorded.events(RecordingOutput.Kind.WARN));
     }
 

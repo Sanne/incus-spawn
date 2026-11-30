@@ -127,7 +127,7 @@ public final class SshKeyManager {
             Files.writeString(Environment.sshPubKeyFile(), pubKey + "\n");
             Files.setPosixFilePermissions(Environment.sshPubKeyFile(),
                     PosixFilePermissions.fromString("rw-r--r--"));
-            BuildOutput.note("SSH public key recovered from existing private key.");
+            BuildOutput.note("Wrote the missing SSH public key again, from its private key.");
             return true;
         } catch (InterruptedException e) {
             throw e;
@@ -172,7 +172,8 @@ public final class SshKeyManager {
             writeAtomically(resolvedConfig, newContent);
             return true;
         } catch (IOException e) {
-            Warnings.warn("Failed to update ~/.ssh/config: " + e.getMessage());
+            Warnings.warn("Could not add isx's Include line to ~/.ssh/config, so 'ssh <instance>' does not reach"
+                    + " isx's instances: " + e.getMessage());
             return false;
         }
     }
@@ -299,7 +300,8 @@ public final class SshKeyManager {
             writeIfChanged(content, String.join("\n", blocks));
             return true;
         } catch (IOException | HostLock.HostLockException e) {
-            Warnings.warn("Failed to update SSH config: " + e.getMessage());
+            Warnings.warn("Could not write the SSH entry for " + host + ", so 'ssh " + host + "' does not reach it: "
+                    + e.getMessage());
             return false;
         }
     }
@@ -380,7 +382,8 @@ public final class SshKeyManager {
             writeIfChanged(file, content, pinned(content, instanceName, ip, keys));
             return true;
         } catch (IOException | HostLock.HostLockException e) {
-            Warnings.warn("Failed to pin the SSH host key of " + instanceName + ": " + e.getMessage());
+            Warnings.warn("Could not record the SSH host key of " + instanceName + ", so ssh trusts whatever key "
+                    + instanceName + " offers when it first connects: " + e.getMessage());
             return false;
         }
     }
@@ -474,7 +477,8 @@ public final class SshKeyManager {
                 writeIfChanged(knownHosts, content, unpinned(content, instanceName));
             }
         } catch (IOException | HostLock.HostLockException e) {
-            Warnings.warn("Failed to update SSH config: " + e.getMessage());
+            Warnings.warn("Could not remove " + instanceName + " from isx's SSH config, so 'ssh " + instanceName
+                    + "' still names it: " + e.getMessage());
         }
     }
 

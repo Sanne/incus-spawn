@@ -199,7 +199,7 @@ class SshProxyCommandTest {
         command.instance = "box";
         var recorded = RecordingOutput.during(() -> assertFalse(command.checkInstanceRunning(incus)));
         assertEquals(List.of(new RecordingOutput.Event(RecordingOutput.Kind.ERROR,
-                        "instance 'box' is not running (status: Stopped).", "Start it first: isx start box")),
+                        "'box' is not running: its status is Stopped.", "Start it with 'isx start box', then connect again.")),
                 recorded.events());
     }
 
@@ -312,7 +312,7 @@ class SshProxyCommandTest {
         assertEquals(List.of(), prepared, "never started");
         assertEquals(List.of(), locks.taken);
         assertEquals("Stopped", daemon.instance("box").path("status").asText());
-        assertEquals(List.of("instance 'box' is not running (status: Stopped)."),
+        assertEquals(List.of("'box' is not running: its status is Stopped."),
                 recorded.events(RecordingOutput.Kind.ERROR).stream().map(RecordingOutput.Event::msg).toList());
     }
 
@@ -479,7 +479,7 @@ class SshProxyCommandTest {
         var recorded = RecordingOutput.during(() -> assertFalse(assertDoesNotThrow(() ->
                 command.ensureRunning(new dev.incusspawn.incus.FakeIncusDaemon().client(), new StartStopCommandTest.Locks()))));
 
-        assertEquals(List.of("instance 'gone' not found or not accessible."),
+        assertEquals(List.of("no instance named 'gone' found."),
                 recorded.events(RecordingOutput.Kind.ERROR).stream().map(RecordingOutput.Event::msg).toList());
     }
 

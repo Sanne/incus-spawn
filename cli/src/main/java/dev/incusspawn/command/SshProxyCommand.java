@@ -100,7 +100,7 @@ public class SshProxyCommand extends BaseCommand {
             // One read: whether it exists, runs, and holds this boot's secret
             var read = incus.instanceMetadataOrThrow(instance);
             if (read == null) {
-                BuildOutput.error("instance '" + shown + "' not found or not accessible.");
+                BuildOutput.error("no instance named '" + shown + "' found.", "Run 'isx list' to see available instances.");
                 return false;
             }
             // Every connection runs this, git and scp included: one already up with this boot's secret,
@@ -173,12 +173,12 @@ public class SshProxyCommand extends BaseCommand {
             var read = incus.instanceMetadataOrThrow(instance);
             var status = read == null ? "" : read.path("status").asText("");
             if (status.isEmpty()) {
-                BuildOutput.error("instance '" + shown + "' not found or not accessible.");
+                BuildOutput.error("no instance named '" + shown + "' found.", "Run 'isx list' to see available instances.");
                 return false;
             }
             if (!"Running".equalsIgnoreCase(status)) {
-                BuildOutput.error("instance '" + shown + "' is not running (status: " + OutputFormat.oneLine(status) + ").",
-                        "Start it first: isx start " + shown);
+                BuildOutput.error("'" + shown + "' is not running: its status is " + OutputFormat.oneLine(status) + ".",
+                        "Start it with 'isx start " + shown + "', then connect again.");
                 return false;
             }
             // Restored running by Incus after a host reboot, it has an empty /run/isx: give it its
@@ -191,11 +191,11 @@ public class SshProxyCommand extends BaseCommand {
             try {
                 InstanceLifecycle.giveSecretIfMissing(incus, instance, read, out);
             } catch (RuntimeException e) {
-                out.warn("could not give " + shown + " a new instance secret: " + OutputFormat.oneLine(failure(e)));
+                out.warn(InstanceLifecycle.secretNotGiven(instance, failure(e)), InstanceLifecycle.secretNotGivenAdvice(instance));
             }
             return true;
         } catch (Exception e) {
-            BuildOutput.error("could not check instance status: " + OutputFormat.oneLine(failure(e)));
+            BuildOutput.error("could not read the status of '" + shown + "': " + OutputFormat.oneLine(failure(e)));
             return false;
         }
     }

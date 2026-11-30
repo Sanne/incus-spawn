@@ -156,8 +156,8 @@ public final class InstanceNetwork {
         try {
             releaseBuildAddress(incus, name);
         } catch (RuntimeException e) {
-            out.warn("Could not release " + name + "'s static IP: " + e.getMessage()
-                    + ". The template keeps it until it is next updated, rebuilt or removed.");
+            out.warn("Could not release the network address the build of " + name + " used: " + e.getMessage(),
+                    "The template keeps it until it is next updated, rebuilt or removed.");
         }
     }
 
@@ -371,6 +371,10 @@ public final class InstanceNetwork {
         return root.with("expanded_devices", expanded.build());
     }
 
+    /** What an instance without IP spoofing protection risks, under the warning that says so. */
+    static final String SPOOFING_RISK = "Without it, instances on this host can pose as one another"
+            + " and use one another's credential accounts.";
+
     /**
      * Pin the instance to the address it was allocated, so it cannot answer for another.
      *
@@ -390,8 +394,8 @@ public final class InstanceNetwork {
         try {
             incus.deviceConfigSet(name, nicDevice, "security.ipv4_filtering", "true");
         } catch (RuntimeException e) {
-            out.warn("could not enable IP spoofing protection on " + name + ": " + e.getMessage()
-                    + "; instances on this host can impersonate each other's credential accounts.");
+            out.warn("Could not turn on IP spoofing protection for " + name + ": " + e.getMessage(),
+                    SPOOFING_RISK);
         }
     }
 
@@ -432,8 +436,8 @@ public final class InstanceNetwork {
             // and that instance must not start without it: its failure stands (#1137)
             if (ProxyOnlyAcl.anyKey(nic.config())) return false;
             incus.deviceConfigSet(name, nic.name(), "security.ipv4_filtering", "false");
-            out.warn("this host cannot enforce IP spoofing protection, so it has been disabled on "
-                    + name + ": instances on this host can impersonate each other's credential accounts.");
+            out.warn("This host cannot enforce IP spoofing protection, so " + name + " runs without it.",
+                    SPOOFING_RISK);
             return true;
         } catch (RuntimeException ignored) {
             return false;
@@ -500,7 +504,8 @@ public final class InstanceNetwork {
             incus.filePushContent(content, name, NETWORK_FILE, "0", "0", "0644");
             return true;
         } catch (IOException | RuntimeException e) {
-            out.warn("failed to push static network config: " + e.getMessage());
+            out.warn("Could not write the network settings of " + name + ", so it may not reach the network: "
+                    + e.getMessage());
             return false;
         }
     }
@@ -545,8 +550,8 @@ public final class InstanceNetwork {
         if (!MAC.matcher(mac).matches()) {
             // A file matching no link is inert, and one matching every link would put the
             // address on a nested bridge too: leave the VM on DHCP, which gives it the same one.
-            out.warn("could not find the MAC address of " + name
-                    + "'s NIC; it keeps the address DHCP gives it");
+            out.warn("Could not find the MAC address of the network card of " + name
+                    + ", so it keeps the address DHCP gives it.");
             return VmPush.NOTHING_TO_PUSH;
         }
         return pushStaticNetworkConfig(incus, name, "PermanentMACAddress=" + mac, ip, gateway,
@@ -612,8 +617,9 @@ public final class InstanceNetwork {
             try {
                 ProxyOnlyAcl.write(incus, newGateway);
             } catch (RuntimeException e) {
-                output.warn("the proxy-only ACL could not be moved to " + newGateway + " (" + e.getMessage()
-                        + "): proxy-only instances reach nothing until the next proxy-only branch rewrites it");
+                output.warn("Could not move the network rule of proxy-only instances to the bridge's new address "
+                        + newGateway + ": " + e.getMessage(),
+                        "Proxy-only instances cannot reach anything until the next proxy-only branch writes it again.");
             }
         }
         var resolvedType = machineType != null ? machineType : incus.machineType(name);
@@ -658,20 +664,22 @@ public final class InstanceNetwork {
                     var status = listed.pathText("status", "");
                     if ("Frozen".equalsIgnoreCase(status)) {
                         // Paused on purpose, and a stop would wait on a guest that cannot answer
-                        output.warn(name + " is frozen and was not moved: resume it, then repair it again");
+                        output.warn(name + " is paused, so it stays on the bridge's old subnet.",
+                                "Once it is resumed and stopped, 'isx shell " + name + "' moves it.");
                         continue;
                     }
                     var running = "Running".equalsIgnoreCase(status);
                     if (running) {
-                        output.warn("Stopping " + name + " to move it onto the bridge's new subnet;"
-                                + " it is started again once moved");
+                        output.warn("Stopping " + name + " to move it onto the bridge's new subnet.",
+                                "It is started again once it is moved.");
                         try {
                             incus.stop(name);
                         } catch (RuntimeException e) {
                             // Never forced: a guest that ignores the shutdown is left running, and one
                             // that stops later is moved by its next shell
-                            output.warn(name + " did not stop in time and was not moved (" + e.getMessage()
-                                    + "): once it is stopped, repair it again");
+                            output.warn(name + " did not stop in time, so it stays on the bridge's old subnet: "
+                                    + e.getMessage(),
+                                    "Once it is stopped, 'isx shell " + name + "' moves it.");
                             continue;
                         }
                     }
@@ -684,11 +692,11 @@ public final class InstanceNetwork {
                         if (running) startAgain(incus, name, type, moved, bridge.get().prefixLen(), output);
                     }
                 } catch (Exception e) {
-                    output.warn("failed to migrate " + stale.getKey() + ": " + e.getMessage());
+                    output.warn("Could not move " + stale.getKey() + " onto the bridge's new subnet: " + e.getMessage());
                 }
             }
         } catch (Exception e) {
-            output.warn("could not list instances for migration: " + e.getMessage());
+            output.warn("Could not list the instances to move onto the bridge's new subnet: " + e.getMessage());
         }
         return fixed;
     }
@@ -708,8 +716,8 @@ public final class InstanceNetwork {
                 pushDeferredNetworkConfig(incus, name, incus.instanceMetadata(name), prefixLen, out);
             }
         } catch (Exception e) {
-            out.warn("could not start " + name + " again: " + e.getMessage()
-                    + "; 'isx shell " + name + "' finishes the repair");
+            out.warn("Could not start " + name + " again after moving it: " + e.getMessage(),
+                    "'isx shell " + name + "' starts it and finishes the move.");
         }
     }
 
@@ -732,8 +740,8 @@ public final class InstanceNetwork {
             case PUSHED -> {
                 if (execSucceeds(incus, name, "networkctl", "reload")) yield true;
                 // Still pending: its old address is dropped until a reboot applies the file
-                out.warn("could not apply the new network config in " + name
-                        + "; restart it, or the next shell tries again");
+                out.warn("Could not apply the new network settings in " + name + ".",
+                        "Restart it, or the next 'isx shell " + name + "' tries again.");
                 yield false;
             }
         };

@@ -51,7 +51,7 @@ public class InstancePrep {
     static void reportRefusal(String message) {
         var lines = message.lines().toList();
         if (lines.isEmpty()) {
-            BuildOutput.error("the instance could not be prepared.");
+            BuildOutput.error("could not prepare the instance.");
             return;
         }
         BuildOutput.error(lines.getFirst(), lines.subList(1, lines.size()).toArray(String[]::new));
@@ -164,10 +164,11 @@ public class InstancePrep {
         if (!"Stopped".equalsIgnoreCase(incus.getInstanceStatus(name))) return;
         try {
             if (InstanceNetwork.fixStaticIpIfNeeded(incus, name, out.output(), machineType)) {
-                out.repaired().accept("Static IP mismatch", "Reassigned to current bridge subnet.");
+                out.repaired().accept("Network address moved", name + " has an address on the bridge's current subnet now.");
             }
         } catch (Exception e) {
-            out.output().warn("could not repair static IP for " + name + ": " + e.getMessage());
+            out.output().warn("Could not move " + name + " to the bridge's current subnet: " + e.getMessage(),
+                    "It may not reach the network until it is moved. The next 'isx shell " + name + "' tries again.");
         }
     }
 
@@ -175,7 +176,7 @@ public class InstancePrep {
         if ("Stopped".equalsIgnoreCase(incus.getInstanceStatus(name))) return;
         try {
             if (ProxyConfig.fixResolvConfIfNeeded(incus, name)) {
-                out.repaired().accept("DNS configuration mismatch", "Updated /etc/resolv.conf automatically.");
+                out.repaired().accept("DNS settings updated", "/etc/resolv.conf in " + name + " names the bridge's DNS server now.");
             }
         } catch (Exception ignored) {
         }
@@ -192,7 +193,7 @@ public class InstancePrep {
 
         // The start's own read of the instance, when there was one: no need to read it again
         if (CertificateAuthority.fixContainerCaIfNeeded(incus, container, started, out.output()::warn)) {
-            out.repaired().accept("CA certificate mismatch", "Updated automatically.");
+            out.repaired().accept("Proxy certificate updated", container + " trusts the proxy's current certificate now.");
         }
     }
 }

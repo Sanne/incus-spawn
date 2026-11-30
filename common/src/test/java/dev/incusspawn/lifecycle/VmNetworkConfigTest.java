@@ -117,8 +117,8 @@ class VmNetworkConfigTest {
         // holds its old address, so the push stays owed, and the user is told
         assertEquals("true", daemon.instance("vm").path("config")
                 .path(Metadata.NETWORK_PUSH_PENDING).asText());
-        assertEquals(List.of("could not apply the new network config in vm;"
-                + " restart it, or the next shell tries again"), warnings);
+        assertEquals(List.of("Could not apply the new network settings in vm.\n"
+                + "Restart it, or the next 'isx shell vm' tries again."), warnings);
     }
 
     /**

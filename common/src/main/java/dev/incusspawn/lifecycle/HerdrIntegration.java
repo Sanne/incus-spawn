@@ -176,18 +176,18 @@ public final class HerdrIntegration implements HostIntegration {
             if (id == null || disabled(lines) || !usesStartAlias(name, lines) || !host.onPath(TOOL)) return;
             var disabled = host.run(QUICK, List.of(TOOL, "machine", "disable", id));
             if (!disabled.ok()) {
-                out.warn("could not disable " + shown + " in herdr: " + lastLine(disabled.output()),
+                out.warn("Could not disable " + shown + " in herdr: " + lastLine(disabled.output()),
                         "An open herdr may start it again; disable it yourself: herdr machine disable " + id);
                 return;
             }
             try {
                 record(name, lines.get(0) + "\n" + lines.get(1) + "\n" + DISABLED);
             } catch (IOException e) {
-                out.warn("could not record that " + shown + " is disabled in herdr: " + e.getMessage(),
+                out.warn("Could not record that " + shown + " is disabled in herdr: " + e.getMessage(),
                         "Enable it again after starting it: herdr machine enable " + id);
             }
         } catch (RuntimeException e) {
-            out.warn("could not disable " + shown + " in herdr: " + e.getMessage());
+            out.warn("Could not disable " + shown + " in herdr: " + e.getMessage());
         }
     }
 
@@ -197,7 +197,7 @@ public final class HerdrIntegration implements HostIntegration {
             var lines = lines(name);
             if (disabled(lines)) enable(name, lines, out);
         } catch (RuntimeException e) {
-            out.warn("could not enable " + OutputFormat.oneLine(name) + " in herdr: " + e.getMessage());
+            out.warn("Could not enable " + OutputFormat.oneLine(name) + " in herdr: " + e.getMessage());
         }
     }
 
@@ -211,17 +211,17 @@ public final class HerdrIntegration implements HostIntegration {
         try {
             record(name, lines.get(0) + "\n" + lines.get(1));
         } catch (IOException | RuntimeException e) {
-            out.warn("could not record that " + shown + " is enabled in herdr: " + e.getMessage());
+            out.warn("Could not record that " + shown + " is enabled in herdr: " + e.getMessage());
             return;
         }
         try {
             var enabled = host.run(QUICK, List.of(TOOL, "machine", "enable", id));
             if (!enabled.ok()) {
-                out.warn("could not enable " + shown + " in herdr: " + lastLine(enabled.output()),
+                out.warn("Could not enable " + shown + " in herdr: " + lastLine(enabled.output()),
                         "Enable it yourself: herdr machine enable " + id);
             }
         } catch (RuntimeException e) {
-            out.warn("could not enable " + shown + " in herdr: " + e.getMessage(),
+            out.warn("Could not enable " + shown + " in herdr: " + e.getMessage(),
                     "Enable it yourself: herdr machine enable " + id);
         }
     }
@@ -289,7 +289,7 @@ public final class HerdrIntegration implements HostIntegration {
                         record(name, RETRY);
                         return;
                     }
-                    out.warn("could not add " + shown + " to herdr: " + lastLine(added.output()),
+                    out.warn("Could not add " + shown + " to herdr: " + lastLine(added.output()),
                             "Add it yourself: herdr machine add " + OutputFormat.oneLine(target) + " --label " + shown);
                     record(name, NOT_ADDED);
                     return;
@@ -298,7 +298,7 @@ public final class HerdrIntegration implements HostIntegration {
                 out.step("Added " + shown + " to herdr.");
             }
         } catch (IOException | RuntimeException e) {
-            out.warn("could not add " + shown + " to herdr: " + e.getMessage());
+            out.warn("Could not add " + shown + " to herdr: " + e.getMessage());
         }
     }
 
@@ -310,7 +310,7 @@ public final class HerdrIntegration implements HostIntegration {
     private boolean removed(String id, String shown, Output out) {
         var removed = host.run(QUICK, List.of(TOOL, "machine", "remove", id));
         if (removed.ok()) return true;
-        out.warn("could not replace " + shown + " in herdr: " + lastLine(removed.output()),
+        out.warn("Could not replace " + shown + " in herdr: " + lastLine(removed.output()),
                 "While it is stopped, herdr cannot reach it: start it with isx start " + shown);
         return false;
     }
@@ -341,7 +341,7 @@ public final class HerdrIntegration implements HostIntegration {
                 Files.createDirectories(orphan.getParent());
                 Files.writeString(orphan, name + "\n");
                 Files.deleteIfExists(record);
-                out.warn("could not remove " + shown + " from herdr: herdr is not on the PATH.",
+                out.warn("Could not remove " + shown + " from herdr: herdr is not on the PATH.",
                         "Remove it yourself: herdr machine remove " + id);
                 return false;
             }
@@ -349,7 +349,7 @@ public final class HerdrIntegration implements HostIntegration {
             if (HERDR_ID_PATTERN.matcher(id).matches() && listed(id)) {
                 var removed = host.run(QUICK, List.of(TOOL, "machine", "remove", id));
                 if (!removed.ok()) {
-                    out.warn("could not remove " + shown + " from herdr: " + lastLine(removed.output()),
+                    out.warn("Could not remove " + shown + " from herdr: " + lastLine(removed.output()),
                             "Remove it yourself: herdr machine remove " + id);
                     return false;
                 }
@@ -361,11 +361,11 @@ public final class HerdrIntegration implements HostIntegration {
             if (removedMachine) {
                 // The tool no longer lists it, so asking the user to remove it there would be wrong;
                 // the record left behind would keep a new instance of the name from being added
-                out.warn("removed " + shown + " from herdr, but could not delete isx's record of it: " + e.getMessage(),
+                out.warn("Removed " + shown + " from herdr, but could not delete isx's record of it: " + e.getMessage(),
                         "Delete it yourself, or a new instance named " + shown + " is not added to herdr: " + record);
                 return true;
             }
-            out.warn("could not remove " + shown + " from herdr: " + e.getMessage());
+            out.warn("Could not remove " + shown + " from herdr: " + e.getMessage());
             return false;
         }
     }
@@ -390,7 +390,7 @@ public final class HerdrIntegration implements HostIntegration {
                 Files.deleteIfExists(orphan);
             }
         } catch (IOException | RuntimeException e) {
-            out.warn("could not remove earlier instances' machines from herdr: " + e.getMessage());
+            out.warn("Could not remove earlier instances' machines from herdr: " + e.getMessage());
         }
     }
 

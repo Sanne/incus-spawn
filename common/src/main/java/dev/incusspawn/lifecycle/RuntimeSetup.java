@@ -102,6 +102,9 @@ public final class RuntimeSetup {
         }
     }
 
+    /** How long a branch waits for its new instance to answer the setup script. */
+    static final int SETUP_WAIT_SECONDS = 30;
+
     /**
      * Post-start setup: home ownership, SSH keys. A proxy-only instance's network is restricted
      * on the host before it starts ({@link ProxyOnlyAcl}), so nothing here restricts it.
@@ -127,12 +130,12 @@ public final class RuntimeSetup {
         var sshKeys = prefetched.hasSshKeys() ? sshKeysToInject() : List.<String>of();
         var setupScript = buildSetupScript(prefetched, prefetched.buildSourceJson(), networkMode, sshKeys, secret != null,
                 GuestHostname.script(name, prefetched.instance()));
-        out.stepStart("Waiting for container");
+        out.stepStart("Waiting for the instance to start");
         var env = secret != null ? InstanceSecret.guestEnv(secret, mcpCaller, placeholders) : Map.<String, String>of();
-        var answer = incus.pollUntilReadyOutput(name, 30, env, "sh", "-c", setupScript);
+        var answer = incus.pollUntilReadyOutput(name, SETUP_WAIT_SECONDS, env, "sh", "-c", setupScript);
         if (answer == null) {
             out.stepBreak();
-            out.warn("Container setup may not be complete.");
+            out.warn("The start-up setup of " + name + " did not finish within " + SETUP_WAIT_SECONDS + " seconds, so it may not be complete.");
         } else {
             out.stepDone(null);
         }
@@ -416,7 +419,7 @@ public final class RuntimeSetup {
             SshKeyManager.pinHostKeys(name, staticIp, hostKeys);
             hostConfigured = SshKeyManager.addHostEntry(name, staticIp);
         } catch (RuntimeException e) {
-            out.warn("Failed to configure SSH host entry: " + e.getMessage());
+            out.warn(InstanceLifecycle.sshEntryNotWritten(name, e.getMessage()), InstanceLifecycle.sshEntryNotWrittenAdvice(name));
         }
 
         if (hostConfigured && includeConfigured) {

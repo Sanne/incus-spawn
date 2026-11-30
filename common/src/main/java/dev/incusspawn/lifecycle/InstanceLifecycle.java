@@ -25,6 +25,7 @@ import dev.incusspawn.ssh.SshKeyManager;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.HostLock;
 import dev.incusspawn.util.Output;
+import dev.incusspawn.util.OutputFormat;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -368,8 +369,9 @@ public final class InstanceLifecycle {
             // Best effort: a stale identity is a wrong commit author, not a broken instance,
             // and the next use tries again because the stamp is only updated on success.
             if (live[0]) out.abandonStep();
-            out.warn("could not update credential identity for " + name
-                    + ": " + e.getMessage());
+            out.warn("Could not update " + name + " for the accounts it now uses: " + e.getMessage(),
+                    "Its tools may still act as the earlier accounts, such as committing as their Git author.",
+                    "The next 'isx shell " + name + "' tries again.");
         }
         return restarts;
     }
@@ -620,7 +622,7 @@ public final class InstanceLifecycle {
                     Metadata.isMcpCaller(instance), out);
         } catch (HostLock.HostLockException | IncusException e) {
             // The wait or the re-read after it; a nesting bug (already held by this thread) still throws
-            out.warn("could not give " + name + " a new instance secret: " + e.getMessage());
+            out.warn(secretNotGiven(name, e.getMessage()), secretNotGivenAdvice(name));
             return false;
         }
     }
@@ -768,7 +770,7 @@ public final class InstanceLifecycle {
                 RuntimeSetup.ensureSshHostEntry(name, instance, answer[0]);
             } catch (RuntimeException e) {
                 // A convenience: the instance is up, and isx shell still reaches it
-                out.warn("failed to configure SSH host entry: " + e.getMessage());
+                out.warn(sshEntryNotWritten(name, e.getMessage()), sshEntryNotWrittenAdvice(name));
             }
         }
         return booted;
@@ -1069,8 +1071,31 @@ public final class InstanceLifecycle {
                 // Then the box stays without a secret until isx starts it: refused, which is safe
             }
         }
-        out.warn("could not give " + name + " a new instance secret: " + failure);
+        out.warn(secretNotGiven(name, failure), secretNotGivenAdvice(name));
         return false;
+    }
+
+    /**
+     * The warning for a start whose instance did not get its secret and proofs: what the person
+     * loses is the use of the host's accounts (and {@code isx mcp} and host routes with them).
+     */
+    public static String secretNotGiven(String name, String why) {
+        return "Could not connect " + OutputFormat.oneLine(name) + " to the host's accounts for this start: "
+                + OutputFormat.oneLine(String.valueOf(why));
+    }
+
+    public static String secretNotGivenAdvice(String name) {
+        return "Until it is, its tools cannot use them."
+                + " The next 'isx shell " + OutputFormat.oneLine(name) + "' tries again.";
+    }
+
+    /** The warning for an instance started without its {@code ssh <name>} entry: isx shell still reaches it. */
+    public static String sshEntryNotWritten(String name, String why) {
+        return "Could not add " + OutputFormat.oneLine(name) + " to isx's SSH config: " + OutputFormat.oneLine(String.valueOf(why));
+    }
+
+    public static String sshEntryNotWrittenAdvice(String name) {
+        return "'ssh " + OutputFormat.oneLine(name) + "' does not reach it; 'isx shell " + OutputFormat.oneLine(name) + "' does.";
     }
 
     /**
@@ -1210,8 +1235,8 @@ public final class InstanceLifecycle {
         var hostPath = HostResourceSetup.hostPathOfDeviceSource(source);
         if (hostPath == null || Files.isDirectory(hostPath)) return;
         incus.updateFresh(name, new InstanceUpdate().removeDevice(INBOX_DEVICE).config(Metadata.INBOX_SOURCE, source));
-        out.warn("inbox directory not found: " + hostPath + " (device removed, starting without ~/inbox).",
-                "To mount it again, recreate it; the next start of " + name + " does.");
+        out.warn("The inbox " + hostPath + " is no longer on the host, so " + name + " starts without ~/inbox.",
+                "When the directory is back, the next start of " + name + " mounts it again.");
     }
 
     /**
@@ -1228,7 +1253,7 @@ public final class InstanceLifecycle {
         incus.updateFresh(name, new InstanceUpdate().unset(Metadata.INBOX_SOURCE)
                 .replaceDevice(INBOX_DEVICE, Map.of("type", "disk", "source", source, "path", INBOX_PATH, "readonly", "true")));
         // A warning, not a note: a note is not kept off a terminal, and a mount is never silent
-        out.warn("Inbox mounted again: " + hostPath + " (read-only, ~/inbox).");
+        out.warn("The inbox " + hostPath + " is back, so it is mounted again at ~/inbox, read-only.");
     }
 
     /**
@@ -1264,7 +1289,7 @@ public final class InstanceLifecycle {
     public static void attachInbox(IncusClient incus, String name, Path inboxPath) {
         if (inboxPath == null) return;
         if (!java.nio.file.Files.isDirectory(inboxPath)) {
-            BuildOutput.warn("Inbox path '" + inboxPath + "' is not a directory, skipping.");
+            BuildOutput.warn("The inbox " + inboxPath + " is not a directory, so it is not mounted.");
             return;
         }
         BuildOutput.step("Mounting inbox: " + inboxPath.toAbsolutePath() + ".");

@@ -351,7 +351,7 @@ class ZmxSocketForwardTest {
 
         assertTrue(Files.exists(logs.resolve("zmx.log")), "cleanup walked a dir without knowing whose it is");
         assertTrue(Files.exists(symlink(), LinkOption.NOFOLLOW_LINKS), "session symlink removed from another uid's dir");
-        assertTrue(unreadable.warnings().getFirst().contains("cannot tell which uid"), unreadable.warnings().toString());
+        assertTrue(unreadable.warnings().getFirst().contains("could not read which user isx runs as"), unreadable.warnings().toString());
         assertTrue(another.warnings().getFirst().contains("which belongs to uid"), another.warnings().toString());
     }
 
@@ -375,7 +375,7 @@ class ZmxSocketForwardTest {
 
         assertEquals(containerDir().toString(), device().get("source"));
         assertFalse(Files.exists(symlink(), LinkOption.NOFOLLOW_LINKS), "linked from a dir others can write to");
-        assertTrue(out.warnings().getFirst().contains("host zmx cannot see the sessions of 'demo'"), out.warnings().toString());
+        assertTrue(out.warnings().getFirst().contains("zmx on the host cannot see the sessions of demo"), out.warnings().toString());
         assertTrue(out.warnings().getFirst().contains("which others can write to"), out.warnings().toString());
     }
 
@@ -458,7 +458,7 @@ class ZmxSocketForwardTest {
 
         assertFalse(daemon.instanceDevices(NAME).containsKey(DEVICE), "device mounted from a dir others can write to");
         assertEquals("true", daemon.instance(NAME).path("config").path("user.incus-spawn.zmx-withheld").asText(""));
-        assertTrue(refused.warnings().getFirst().contains("'demo' shares no zmx sessions with the host"),
+        assertTrue(refused.warnings().getFirst().contains("The zmx sessions of demo are not shared with the host"),
                 refused.warnings().toString());
         assertTrue(refused.warnings().getFirst().contains("which others can write to"), refused.warnings().toString());
 
