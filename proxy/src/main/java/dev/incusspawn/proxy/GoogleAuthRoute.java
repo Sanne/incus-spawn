@@ -203,7 +203,7 @@ final class GoogleAuthRoute {
     private boolean allowed(HttpServerRequest req, String domain, String sourceAddress) {
         var resp = req.response();
         if (!req.isEnded()) resp.putHeader("Connection", "close");
-        var problem = ChatGptRoute.shapeProblem(req.headers(), domain, req.uri(), ChatGptRoute.sni(req), SAFE_TARGET);
+        var problem = ChatGptRoute.shapeProblem(req.headers(), domain, req.uri(), CallerCheck.rawSni(req), SAFE_TARGET);
         if (problem != null) {
             refuse(resp, 400, "invalid_request", problem);
             return false;
@@ -341,7 +341,7 @@ final class GoogleAuthRoute {
             refuse(resp, 400, "invalid_request", "unrecognised token request");
             return;
         }
-        var problem = ChatGptRoute.shapeProblem(req.headers(), TOKEN, req.uri(), ChatGptRoute.sni(req), SAFE_TARGET);
+        var problem = ChatGptRoute.shapeProblem(req.headers(), TOKEN, req.uri(), CallerCheck.rawSni(req), SAFE_TARGET);
         if (problem != null) {
             refuse(resp, 400, "invalid_request", problem);
             return;
@@ -388,7 +388,7 @@ final class GoogleAuthRoute {
                 refuse(req.response(), 400, "invalid_request", "unrecognised code exchange");
                 return;
             }
-            var problem = ChatGptRoute.shapeProblem(req.headers(), TOKEN, req.uri(), ChatGptRoute.sni(req), SAFE_TARGET);
+            var problem = ChatGptRoute.shapeProblem(req.headers(), TOKEN, req.uri(), CallerCheck.rawSni(req), SAFE_TARGET);
             if (problem != null) {
                 refuse(req.response(), 400, "invalid_request", problem);
                 return;

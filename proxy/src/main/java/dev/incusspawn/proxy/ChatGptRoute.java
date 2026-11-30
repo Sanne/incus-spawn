@@ -19,8 +19,6 @@ import io.vertx.core.http.RequestOptions;
 import io.vertx.core.http.ServerWebSocketHandshake;
 import io.vertx.core.http.WebSocketConnectOptions;
 
-import javax.net.ssl.ExtendedSSLSession;
-import javax.net.ssl.SNIHostName;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -334,7 +332,7 @@ final class ChatGptRoute {
             // A refusal leaves the body unread (see stopReading): the connection is not reused
             resp.putHeader("Connection", "close");
         }
-        var shapeProblem = shapeProblem(req.headers(), domain, req.uri(), sni(req));
+        var shapeProblem = shapeProblem(req.headers(), domain, req.uri(), CallerCheck.rawSni(req));
         if (shapeProblem != null) {
             refuse(resp, 400, "invalid_request", shapeProblem);
             return null;
@@ -408,20 +406,6 @@ final class ChatGptRoute {
         // Fails closed: a claimed request with no TLS name is one this check cannot judge
         if (sni == null || !sni.equals(domain)) return "a TLS name that is not " + domain;
         if (!safeTarget(target, safeTarget)) return "a request target isx does not relay with a credential";
-        return null;
-    }
-
-    static String sni(HttpServerRequest req) {
-        var connection = req.connection();
-        return connection == null ? null : connection.indicatedServerName();
-    }
-
-    /** The TLS name a WebSocket's handshake asked for, or null when it sent none. */
-    private static String sni(ServerWebSocketHandshake ws) {
-        if (!(ws.sslSession() instanceof ExtendedSSLSession session)) return null;
-        for (var name : session.getRequestedServerNames()) {
-            if (name instanceof SNIHostName host) return host.getAsciiName();
-        }
         return null;
     }
 
@@ -740,7 +724,7 @@ final class ChatGptRoute {
     boolean handleWebSocket(ServerWebSocketHandshake ws, String domain, String sourceAddress, boolean byProofAlone,
                             java.util.function.Consumer<InstanceRegistry.Caller> identified, ApiActivity.Flow flow) {
         if (!claims(ws.headers())) return proxy.relayWebSocketWith(ws, domain, flow, Future.succeededFuture(options -> {}), status -> {});
-        var problem = shapeProblem(ws.headers(), domain, ws.uri(), sni(ws));
+        var problem = shapeProblem(ws.headers(), domain, ws.uri(), CallerCheck.rawSni(ws));
         if (problem != null) {
             warnOnce("Refusing a ChatGPT WebSocket from " + describe(sourceAddress) + ": " + problem);
             ws.reject(400);
