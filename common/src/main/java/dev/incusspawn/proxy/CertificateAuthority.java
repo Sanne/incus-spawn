@@ -11,6 +11,7 @@ import dev.incusspawn.Warnings;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.incus.InstanceNames;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.util.HostLock;
@@ -635,48 +636,58 @@ public class CertificateAuthority {
      * <p>
      * Containers without a stored fingerprint (pre-versioning) are skipped.
      * Returns true if a fix was applied, false if none was needed or it failed; a failure is
-     * reported to {@code warn}, since anchors it was to revoke may still be trusted.
+     * reported to {@code warn}, since anchors it was to revoke may still be trusted. A failure is
+     * the guest's script failing, an {@link IncusException} or the lock not acquired in time; any
+     * other exception propagates.
      */
     public static boolean fixContainerCaIfNeeded(IncusClient incus, String container, JqValue instance,
                                                  Consumer<String> warn) {
-        // Unlocked, and from the caller's read when it has one: a stamp is written only once the
-        // guest holds its set, and marked pending before anything there changes, so a match means
-        // the guest holds the current set and costs nothing more
-        var storedFp = instance != null
-                ? instance.getField("config").pathText(Metadata.CA_FINGERPRINT, "")
-                : incus.configGet(container, Metadata.CA_FINGERPRINT);
-        if (storedFp.isEmpty()) return false;
-        if (collectTrustAnchors().stamp().equals(storedFp)) return false;
-
-        try (var lock = lockTrust(container)) {
-            // The read above may predate another process's reconcile: read the stamp again
-            storedFp = incus.configGet(container, Metadata.CA_FINGERPRINT);
+        try {
+            // Unlocked, and from the caller's read when it has one: a stamp is written only once the
+            // guest holds its set, and marked pending before anything there changes, so a match means
+            // the guest holds the current set and costs nothing more
+            var storedFp = instance != null
+                    ? instance.getField("config").pathText(Metadata.CA_FINGERPRINT, "")
+                    : incus.configGet(container, Metadata.CA_FINGERPRINT);
             if (storedFp.isEmpty()) return false;
-            var trust = collectTrustAnchors();
-            var stamp = trust.stamp();
-            if (stamp.equals(storedFp)) return false;
+            if (collectTrustAnchors().stamp().equals(storedFp)) return false;
 
-            // Until the guest holds the new set its stamp matches no set: a reconcile that fails
-            // after removing the old anchors is retried, even once the set changes back. Not
-            // empty, which would read as "built before stamps" and never be checked again.
-            incus.configSet(container, Metadata.CA_FINGERPRINT, trust.caFingerprint() + "+pending");
-            var result = installTrustAnchors(incus, container, trust);
-            if (result.exitCode() != 0) {
-                var why = result.stderr().strip().lines().reduce((first, last) -> last).orElse("exit " + result.exitCode());
-                warn.accept(notUpdated(container, why.length() > 200 ? why.substring(0, 200) + "..." : why));
-                return false;
+            try (var lock = lockTrust(container)) {
+                // The read above may predate another process's reconcile: read the stamp again
+                storedFp = incus.configGet(container, Metadata.CA_FINGERPRINT);
+                if (storedFp.isEmpty()) return false;
+                var trust = collectTrustAnchors();
+                var stamp = trust.stamp();
+                if (stamp.equals(storedFp)) return false;
+
+                // Until the guest holds the new set its stamp matches no set: a reconcile that fails
+                // after removing the old anchors is retried, even once the set changes back. Not
+                // empty, which would read as "built before stamps" and never be checked again.
+                incus.configSet(container, Metadata.CA_FINGERPRINT, trust.caFingerprint() + "+pending");
+                var result = installTrustAnchors(incus, container, trust);
+                if (result.exitCode() != 0) {
+                    warn.accept(notUpdated(container, result.stderr(), "exit " + result.exitCode()));
+                    return false;
+                }
+                incus.configSet(container, Metadata.CA_FINGERPRINT, stamp);
+                return true;
             }
-            incus.configSet(container, Metadata.CA_FINGERPRINT, stamp);
-            return true;
-        } catch (HostLock.HostLockException e) {
-            // Nothing changed: the stamp still differs, so the next use tries again
-            warn.accept(notUpdated(container, e.getMessage()));
+        } catch (IncusException | HostLock.HostLockException e) {
+            // Incus unreachable or the lock not acquired in time: the stamp still differs from the
+            // set (or reads pending), so the next use tries again. Anything else, such as a CA that
+            // cannot be loaded, is not cured by retrying and propagates.
+            warn.accept(notUpdated(container, e.getMessage(), e instanceof HostLock.HostLockException
+                    ? "another isx process held the trust lock" : "the Incus request failed"));
             return false;
         }
     }
 
-    private static String notUpdated(String container, String why) {
-        return "could not update the trusted CAs in " + container + " (retried on next use): " + why;
+    /** {@code why}'s last line, at most 200 characters: an Incus error body or a script's stderr can run long. */
+    private static String notUpdated(String container, String why, String fallback) {
+        var line = why == null ? "" : why.strip().lines().reduce((first, last) -> last).orElse("");
+        if (line.isEmpty()) line = fallback;
+        if (line.length() > 200) line = line.substring(0, 200) + "...";
+        return "could not update the trusted CAs in " + container + " (retried on next use): " + line;
     }
 
     /** A {@link #lockTrust} hold, released by closing it. */
