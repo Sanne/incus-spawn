@@ -1394,7 +1394,7 @@ public class BuildCommand extends BaseCommand {
         boolean oom = dmesg.lines().anyMatch(l ->
                 l.contains("oom-kill:") || l.contains("Out of memory") || l.contains("Memory cgroup out of memory"));
         if (oom) {
-            return "out of memory: the kernel stopped the build because the VM ran out of RAM";
+            return "out of memory: the kernel stopped the build when memory ran out";
         }
         boolean pidsLimit = dmesg.lines().anyMatch(l ->
                 l.contains("fork rejected by pids controller"));

@@ -2145,14 +2145,14 @@ class BuildCommandTest {
     void diagnoseCrashCauseDetectsOom() {
         var dmesg = "[0.000000] oom-kill:constraint=CONSTRAINT_NONE,nodemask=...\n"
                 + "[0.000000] Out of memory: Killed process 1234";
-        assertEquals("out of memory: the kernel stopped the build because the VM ran out of RAM",
+        assertEquals("out of memory: the kernel stopped the build when memory ran out",
                 BuildCommand.diagnoseCrashCause(dmesg));
     }
 
     @Test
     void diagnoseCrashCauseDetectsMemoryCgroupOom() {
         var dmesg = "[0.000000] Memory cgroup out of memory: Killed process 456";
-        assertEquals("out of memory: the kernel stopped the build because the VM ran out of RAM",
+        assertEquals("out of memory: the kernel stopped the build when memory ran out",
                 BuildCommand.diagnoseCrashCause(dmesg));
     }
 
@@ -2173,7 +2173,7 @@ class BuildCommandTest {
     void diagnoseCrashCauseOomTakesPriorityOverPids() {
         var dmesg = "[0.000000] oom-kill:constraint=CONSTRAINT_NONE\n"
                 + "[0.000000] cgroup: fork rejected by pids controller in /lxc.payload.test";
-        assertEquals("out of memory: the kernel stopped the build because the VM ran out of RAM",
+        assertEquals("out of memory: the kernel stopped the build when memory ran out",
                 BuildCommand.diagnoseCrashCause(dmesg));
     }
 
