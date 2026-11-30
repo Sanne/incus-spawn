@@ -1832,14 +1832,13 @@ public class MitmProxy {
     }
 
     private String extractDomain(HttpServerRequest req) {
-        // Lowercased, as routeWebSocket and CallerCheck read it: every route matches lowercase names
+        // As routeWebSocket and CallerCheck read it: every route matches the name as DNS does
         var host = req.getHeader("Host");
         if (host != null) {
             var colon = host.indexOf(':');
-            return (colon > 0 ? host.substring(0, colon) : host).toLowerCase(java.util.Locale.ROOT);
+            return CallerCheck.hostName(colon > 0 ? host.substring(0, colon) : host);
         }
-        var sni = req.connection().indicatedServerName();
-        return (sni != null && !sni.isEmpty()) ? sni.toLowerCase(java.util.Locale.ROOT) : null;
+        return CallerCheck.sniOf(req);
     }
 
     // --- WebSocket passthrough ---
@@ -1909,8 +1908,7 @@ public class MitmProxy {
         try {
             var host = handshake.headers().get("Host");
             var colon = host == null ? -1 : host.indexOf(':');
-            var rawDomain = colon > 0 ? host.substring(0, colon) : host;
-            var domain = rawDomain == null ? null : rawDomain.toLowerCase(java.util.Locale.ROOT);
+            var domain = CallerCheck.hostName(colon > 0 ? host.substring(0, colon) : host);
             domainRef.set(domain);
             var caller = callerAt(address);
             var mcp = McpBridge.claims(handshake) || ProxyConfig.MCP_DOMAIN.equals(domain);

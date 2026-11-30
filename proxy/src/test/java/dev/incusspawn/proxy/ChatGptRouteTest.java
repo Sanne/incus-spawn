@@ -137,6 +137,10 @@ class ChatGptRouteTest {
         proxy.upstream.upstreamTrustAll = true;
         proxy.overrideUpstream(ChatGptRoute.CHATGPT, "127.0.0.1", stubPort);
         proxy.overrideUpstream(ChatGptRoute.AUTH, "127.0.0.1", stubPort);
+        // Where a Host spelled another way would be relayed, if the route did not take it
+        proxy.overrideUpstream("CHATGPT.COM", "127.0.0.1", stubPort);
+        proxy.overrideUpstream("chatgpt.com.", "127.0.0.1", stubPort);
+        proxy.overrideUpstream("chatgpt.com..", "127.0.0.1", stubPort);
         ContainerTls.startInBackground(proxy);
         mitmPort = proxy.mitmPort();
         wsClient = vertx.createWebSocketClient(new io.vertx.core.http.WebSocketClientOptions().setSsl(true).setTrustAll(true).setVerifyHost(false));
@@ -435,10 +439,12 @@ class ChatGptRouteTest {
         assertEquals(200, refresh(proofs.refreshToken()).status());
     }
 
-    @Test
-    void aHostInCapitalsIsStillChatGptsRoute() throws Exception {
-        // DNS names have no case: relayed as another host, the placeholder would leave for OpenAI
-        var reply = send(ChatGptRoute.CHATGPT, ChatGptRoute.CHATGPT, "POST /backend-api/codex/responses HTTP/1.1\r\nHost: CHATGPT.COM\r\n"
+    @ParameterizedTest
+    @ValueSource(strings = {"CHATGPT.COM", "chatgpt.com.", "chatgpt.com.."})
+    void aHostSpelledAnotherWayIsStillChatGptsRoute(String spelled) throws Exception {
+        // DNS reads both as chatgpt.com: relayed as another host, the placeholder would leave for
+        // OpenAI. Such a relay is dialled to the stub here (setup), so a regression stays local
+        var reply = send(ChatGptRoute.CHATGPT, ChatGptRoute.CHATGPT, "POST /backend-api/codex/responses HTTP/1.1\r\nHost: " + spelled + "\r\n"
                 + "Authorization: Bearer " + accessPlaceholder(proofs().access()) + "\r\nChatGPT-Account-Id: guest-says\r\n", "{}");
 
         // Taken by the route, whose shape check wants the Host spelled as the TLS name
