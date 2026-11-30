@@ -7,6 +7,8 @@ import org.junit.jupiter.api.Test;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SingleFlightTest {
@@ -33,7 +35,36 @@ class SingleFlightTest {
         assertEquals("answer", first.result());
         assertEquals("answer", second.result());
         assertTrue(flight.isEmpty());
-        assertTrue(!flight.isInFlight("k"));
+        assertFalse(flight.isInFlight("k"));
+    }
+
+    @Test
+    void joiningOnlyGetsTheRunningWorkAndCountsIt() {
+        var flight = new SingleFlight<String, String>();
+        var work = Promise.<String>promise();
+        var first = flight.join("k", work::future);
+
+        var joined = flight.joinRunning("k");
+        assertEquals(1, flight.joined());
+        work.complete("answer");
+
+        assertEquals("answer", first.result());
+        assertEquals("answer", joined.result());
+    }
+
+    @Test
+    void joiningOnlyAfterTheWorkEndedStartsNothing() {
+        // A caller that saw work in flight, whose work then ended before it joined: it must
+        // get nothing to join, never fresh work started from its own request (#2821)
+        var flight = new SingleFlight<String, String>();
+        var work = Promise.<String>promise();
+        flight.join("k", work::future);
+        assertTrue(flight.isInFlight("k"));
+        work.complete("answer");
+
+        assertNull(flight.joinRunning("k"));
+        assertEquals(0, flight.joined());
+        assertTrue(flight.isEmpty(), "joining only must not leave a key behind");
     }
 
     @Test

@@ -581,9 +581,12 @@ final class GoogleAuthRoute {
             if (secondsLeft > REFRESH_WINDOW_SECONDS && !tokenRefused) return Future.succeededFuture(Refreshed.ok(session));
             var usable = secondsLeft > 0 && !tokenRefused;
             var tokenKey = tokenKey(session);
-            if (refreshes.isInFlight(tokenKey)) {
-                if (usable) return Future.succeededFuture(Refreshed.ok(session));
-                return refreshes.join(tokenKey, () -> upstreamRefresh(req, session, form));
+            if (usable) {
+                if (refreshes.isInFlight(tokenKey)) return Future.succeededFuture(Refreshed.ok(session));
+            } else {
+                // Joined only, never started here: a refresh that ended since leaves the throttle to decide
+                var running = refreshes.joinRunning(tokenKey);
+                if (running != null) return running;
             }
             var last = lastUpstream.get(key);
             var waitMillis = last == null ? 0 : MIN_UPSTREAM_INTERVAL_MILLIS - (System.currentTimeMillis() - last);

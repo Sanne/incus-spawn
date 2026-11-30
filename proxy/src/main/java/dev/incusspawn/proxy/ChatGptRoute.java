@@ -513,9 +513,12 @@ final class ChatGptRoute {
             var tokenKey = tokenKey(session);
             // A token that no longer works waits for a refresh already upstream for it, whatever
             // the throttle would say; one that still works is never made to share its failure
-            if (refreshes.isInFlight(tokenKey)) {
-                if (usable) return Future.succeededFuture(Refreshed.ok(session));
-                return refreshes.join(tokenKey, () -> upstreamRefresh(req, session, request));
+            if (usable) {
+                if (refreshes.isInFlight(tokenKey)) return Future.succeededFuture(Refreshed.ok(session));
+            } else {
+                // Joined only, never started here: a refresh that ended since leaves the throttle to decide
+                var running = refreshes.joinRunning(tokenKey);
+                if (running != null) return running;
             }
             var last = lastUpstream.get(key);
             var waitMillis = last == null ? 0 : MIN_UPSTREAM_INTERVAL_MILLIS - (System.currentTimeMillis() - last);
