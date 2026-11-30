@@ -196,6 +196,13 @@ class VmManagerTest {
     }
 
     @Test
+    void parseDiskSizeRejectsZeroNegativeNullAndOverflow() {
+        for (String bad : new String[]{null, "", "   ", "0", "0G", "-1", "-10G", "999999999999999T", "9000000000G"}) {
+            assertThrows(VmException.class, () -> VmManager.parseDiskSize(bad), "expected rejection for: " + bad);
+        }
+    }
+
+    @Test
     void ensureDiskThrowsWhenNoCompressedImage() {
         var ex = assertThrows(VmException.class, VmManager::ensureDisk);
         assertTrue(ex.getMessage().contains("disk.img.gz"));
@@ -393,6 +400,20 @@ class VmManagerTest {
         VmManager.ensureDataDisk();
         var ex = assertThrows(VmException.class, () -> VmManager.resizeDataDisk(VmManager.diskSize()));
         assertTrue(ex.getMessage().contains("larger"));
+    }
+
+    @Test
+    void resizeDataDiskAcquiresVmLock() {
+        VmManager.ensureDataDisk();
+        long before = VmManager.dataDiskSizeBytes();
+        long targetGiB = (before * 2) / (1024L * 1024 * 1024);
+        // HostLock is non-reentrant, so holding vm.lock on this thread proves resizeDataDisk acquires it
+        // before inspecting or resizing the image.
+        try (var ignored = dev.incusspawn.util.HostLock.acquire(
+                Environment.vmStateDir().resolve("vm.lock"), "test", msg -> {})) {
+            assertThrows(IllegalStateException.class, () -> VmManager.resizeDataDisk(targetGiB + "G"));
+        }
+        assertEquals(before, VmManager.dataDiskSizeBytes());
     }
 
     // --- btrfs superblock validation ---
