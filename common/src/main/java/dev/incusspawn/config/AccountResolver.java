@@ -225,8 +225,8 @@ public final class AccountResolver {
      *
      * <p>The built-in Java tools are consulted first, because answering from them costs nothing
      * and they own every namespace but a YAML tool's. Only a namespace none of them declares
-     * scans for tool definitions -- the same set, feature gate and project-local rejection
-     * included, that the proxy resolves against.
+     * scans for tool definitions -- the same set and feature gate, never a project's
+     * {@code .incus-spawn/tools/}, that the proxy resolves against.
      */
     public static AccountShape shapeOf(SpawnConfig config, String namespace) {
         var builtIn = shapeAmong(dev.incusspawn.RuntimeConstants.CDI_TOOLS, namespace);

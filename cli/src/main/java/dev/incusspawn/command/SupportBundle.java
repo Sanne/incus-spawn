@@ -66,10 +66,10 @@ final class SupportBundle {
      * @param findingsJson the same findings, machine-readable
      */
     static SupportBundle collect(SpawnConfig config, String findingsText, String findingsJson) {
-        // The CLI already holds a loaded tool set; going through it avoids a second
-        // scan of every tool directory just to learn where secrets live.
+        // The CLI already holds a loaded tool set, trusted definitions included; going through
+        // it avoids a second scan of every tool directory just to learn where secrets live.
         var redaction = SecretRedactor.redactConfig(config,
-                SecretRegistry.locations(RuntimeServices.toolDefLoader().allToolSetups()));
+                SecretRegistry.locations(RuntimeServices.toolDefLoader()));
         var bundle = new SupportBundle(redaction.secretValues());
         bundle.redactedPaths = redaction.redactedPaths();
 

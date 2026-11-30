@@ -615,13 +615,13 @@ public final class AccountSelection {
      * <p>Built from {@link dev.incusspawn.proxy.ToolProxyResolver#proxyToolSetups}, which is
      * also what the proxy resolves against, so the two cannot disagree about which namespaces
      * exist. Loading the setups separately here would drop that method's feature gate and its
-     * project-local rejection, and offer the user a namespace the proxy will never serve.
+     * use of a project-local tool's trusted definition, and offer the user a namespace the proxy will never serve.
      *
      * <p>Discovering the setups scans the filesystem, so callers that need both this and
      * {@link #bakedIdentities} should pass the map rather than asking twice.
      */
     public static Map<String, ToolSetup> namespaceSetups(SpawnConfig config) {
-        return namespaceSetups(config, new dev.incusspawn.tool.ToolDefLoader());
+        return byNamespace(dev.incusspawn.proxy.ToolProxyResolver.proxyToolSetups(config));
     }
 
     /**

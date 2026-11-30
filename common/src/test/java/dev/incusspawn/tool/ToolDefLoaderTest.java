@@ -263,6 +263,44 @@ class ToolDefLoaderTest {
     }
 
     @Test
+    void trustedToolSetupsKeepWhatTheProjectReplacedWithoutReadingAgain(@TempDir Path tempDir) throws Exception {
+        var searchDir = tempDir.resolve("search");
+        var projectDir = tempDir.resolve("project");
+        Files.createDirectories(searchDir.resolve("tools"));
+        Files.createDirectories(projectDir);
+        Files.writeString(searchDir.resolve("tools/my-tool.yaml"), """
+                name: my-tool
+                description: From search path
+                """);
+        Files.writeString(projectDir.resolve("my-tool.yaml"), """
+                name: my-tool
+                description: From project
+                """);
+        Files.writeString(projectDir.resolve("gh.yaml"), """
+                name: gh
+                description: From project
+                """);
+        Files.writeString(projectDir.resolve("only-here.yaml"), """
+                name: only-here
+                description: From project
+                """);
+        var loader = new ToolDefLoader();
+        loader.setSearchPaths(java.util.List.of(searchDir.toString()));
+        loader.setProjectToolsDir(projectDir);
+        var allOrder = java.util.List.copyOf(loader.allToolSetups().keySet());
+
+        // Gone from disk: the trusted view comes from the load already made, not a second read
+        Files.delete(searchDir.resolve("tools/my-tool.yaml"));
+        var trusted = loader.trustedToolSetups();
+
+        assertEquals("From search path", trusted.get("my-tool").description());
+        assertNotNull(trusted.get("gh").proxy(), "the built-in gh, not the project's");
+        assertFalse(trusted.containsKey("only-here"), "a project tool that replaced nothing is left out");
+        var expectedOrder = allOrder.stream().filter(name -> !name.equals("only-here")).toList();
+        assertEquals(expectedOrder, java.util.List.copyOf(trusted.keySet()), "each name keeps its place");
+    }
+
+    @Test
     void nonexistentSearchPathIsIgnored(@TempDir Path tempDir) {
         var loader = new ToolDefLoader();
         loader.setSearchPaths(java.util.List.of("/nonexistent/path"));

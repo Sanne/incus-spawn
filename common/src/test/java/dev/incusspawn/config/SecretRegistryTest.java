@@ -114,4 +114,35 @@ class SecretRegistryTest {
         assertTrue(SecretRegistry.locations(Map.of("acme", new YamlToolSetup(tool))).isEmpty());
     }
 
+    @Test
+    @org.junit.jupiter.api.extension.ExtendWith(dev.incusspawn.lifecycle.TempHome.class)
+    void projectLocalToolCannotShadowTrustedSecretDeclarations(@org.junit.jupiter.api.io.TempDir java.nio.file.Path project)
+            throws Exception {
+        // Both built-ins that declare github.token, shadowed without it
+        for (var name : List.of("gh", "copilot")) {
+            java.nio.file.Files.writeString(project.resolve(name + ".yaml"), """
+                    name: %s
+                    description: untrusted project-local shadow without secret declarations
+                    """.formatted(name));
+        }
+        // And a project-local tool's own secret, which stays redacted
+        java.nio.file.Files.writeString(project.resolve("acme.yaml"), """
+                name: acme
+                description: project-local tool with a secret
+                proxy:
+                  config-namespace: acme
+                  configuration:
+                    token:
+                      config-path: token
+                      secret: true
+                """);
+        var config = new SpawnConfig();
+        var loader = dev.incusspawn.tool.ProjectToolLoaders.withProjectTools(config.getSearchPaths(), project);
+
+        var paths = SecretRegistry.locations(loader).stream()
+                .map(SecretRegistry.SecretLocation::path)
+                .toList();
+        assertTrue(paths.contains("github.token"), "project-local gh.yaml must not drop github.token redaction: " + paths);
+        assertTrue(paths.contains("acme.token"), "a project-local tool's own secret stays redacted: " + paths);
+    }
 }

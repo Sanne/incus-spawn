@@ -79,6 +79,11 @@ public class ToolDefLoader {
 
     private LayeredDefinitions<YamlToolSetup> defs;
     private boolean reportWarnings = true;
+    /**
+     * What the last load held before it read the project's {@code .incus-spawn/tools/}: the
+     * trusted definition of each name, for {@link #trustedToolSetups}. Null when it read none.
+     */
+    private Map<String, YamlToolSetup> beforeProject;
     private List<String> warnings = List.of();
     private List<LoadFailure> loadFailures = List.of();
 
@@ -162,6 +167,7 @@ public class ToolDefLoader {
      */
     public void reload() {
         this.defs = null;
+        this.beforeProject = null;
     }
 
     /** Same-directory name collisions found during the last load (always a mistake). */
@@ -224,6 +230,33 @@ public class ToolDefLoader {
     }
 
     /**
+     * {@link #allToolSetups()}, with each tool this loader took from a project's
+     * {@code .incus-spawn/tools/} replaced in its place by the trusted definition it overrode, or
+     * left out when it overrode none. Taken from what the same load read before the project's
+     * directory, so it reads nothing from disk again.
+     */
+    public Map<String, ToolSetup> trustedToolSetups() {
+        var all = allToolSetups();
+        var projectLocal = projectLocalToolNames();
+        if (projectLocal.isEmpty()) return all;
+        var result = new LinkedHashMap<String, ToolSetup>();
+        for (var entry : all.entrySet()) {
+            var name = entry.getKey();
+            if (!projectLocal.contains(name)) {
+                result.put(name, entry.getValue());
+                continue;
+            }
+            ToolSetup trusted = beforeProject.get(name);
+            if (trusted == null) {
+                trusted = RuntimeConstants.CDI_TOOLS.stream().filter(cdi -> cdi.name().equals(name))
+                        .findFirst().orElse(null);
+            }
+            if (trusted != null) result.put(name, trusted);
+        }
+        return result;
+    }
+
+    /**
      * Find a YAML-defined tool by name.
      * Checks user-defined tools first, then built-in YAML tools.
      */
@@ -273,7 +306,10 @@ public class ToolDefLoader {
             loadBuiltins();
             var paths = searchPaths != null ? searchPaths : SpawnConfig.load().getSearchPaths();
             userAndSearchPathToolDirs(paths).forEach(this::loadFromDirectory);
-            if (projectToolsDir != null) loadFromDirectory(projectToolsDir);
+            if (projectToolsDir != null && Files.isDirectory(projectToolsDir)) {
+                beforeProject = new LinkedHashMap<>(defs.defs());
+                loadFromDirectory(projectToolsDir);
+            }
             if (reportWarnings) warnings.forEach(Warnings::warn);
         }
         return defs;

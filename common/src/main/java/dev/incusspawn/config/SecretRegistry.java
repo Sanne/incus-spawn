@@ -33,7 +33,26 @@ public final class SecretRegistry {
 
     /** Declared secret locations across every tool in scope. */
     public static List<SecretLocation> locations() {
-        return locations(new ToolDefLoader().allToolSetups());
+        return locations(SpawnConfig.load());
+    }
+
+    /** As {@link #locations(ToolDefLoader)}, from a fresh loader over {@code config}'s search paths. */
+    public static List<SecretLocation> locations(SpawnConfig config) {
+        return locations(new ToolDefLoader(config.getSearchPaths()));
+    }
+
+    /**
+     * Declared secret locations across every tool {@code loader} holds, together with those of the
+     * trusted definition of each tool it took from a project's {@code .incus-spawn/tools/}. A
+     * location only adds redaction, so a project-local file still has its own redacted but cannot
+     * take away a trusted tool's (#765).
+     */
+    public static List<SecretLocation> locations(ToolDefLoader loader) {
+        var all = locations(loader.allToolSetups());
+        if (loader.projectLocalToolNames().isEmpty()) return all;
+        var result = new ArrayList<>(all);
+        result.addAll(locations(loader.trustedToolSetups()));
+        return result.stream().distinct().sorted(Comparator.comparing(SecretLocation::path)).toList();
     }
 
     /**
