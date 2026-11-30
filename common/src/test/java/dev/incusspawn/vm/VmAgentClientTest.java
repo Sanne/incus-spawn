@@ -183,6 +183,16 @@ class VmAgentClientTest {
     }
 
     @Test
+    void theOrphanDeleteProbeIsANameTheAgentTakesButIncusNeverGivesAnInstance() {
+        String probe = VmAgentClient.ORPHAN_DELETE_PROBE;
+        assertTrue(VmAgentClient.isSafeSubvolumeName(probe));
+        // Incus's validate.IsHostname allows only letters, digits and '-' in an instance name.
+        assertFalse(probe.matches("[A-Za-z0-9-]+"));
+        // A non-default project's subvolume is <project>_<name>, and project names forbid '_'.
+        assertFalse(probe.contains("_"));
+    }
+
+    @Test
     void supportsOrphanDeleteRejectsABadPoolNameWithoutAskingTheAgent() {
         assertFalse(VmAgentClient.supportsOrphanDelete("../x"));
     }

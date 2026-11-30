@@ -364,7 +364,9 @@ Four consumers use it, and each **fails open** when the pool cannot be listed (n
   It also confirms the path is still a *subvolume*, not "exists": Incus 6.23 recreates a plain directory with `backup.yaml` at a dangling record's path whenever it rewrites that record, and that directory is not the orphan's data.
   `subvolumeFindings` stays pure (no agent call) so it is unit-testable without a VM.
   `DoctorCommand.checkSubvolumes` is where the live action is wired in, replacing the finding's description and remediation only on macOS and only when there are orphans and `VmAgentClient.supportsOrphanDelete` confirms the appliance has the verb.
-  That probe sends a name no real subvolume has, so a supported appliance answers `error: not a subvolume` — never reaching the Incus re-check or a delete — while one built before the verb existed answers `error: unknown verb`.
+  That probe sends a name no instance's subvolume can have, so a supported appliance answers `error: not a subvolume` — never reaching the Incus re-check or a delete — while one built before the verb existed answers `error: unknown verb`.
+  The name holds a `.` and no `_` (`VmAgentClient.ORPHAN_DELETE_PROBE`): Incus allows only letters, digits and `-` in an instance name, and a non-default project's subvolume is `<project>_<name>`.
+  A probe with a valid instance name would delete a real orphan of that name before the user confirmed anything, and a live instance of that name would hide the remediation for every other orphan.
   Either way nothing is touched.
   Probing before offering, rather than discovering it after the user confirms, is what lets the remediation keep pointing at `isx vm reset` on an older appliance instead of a destructive action reporting, too late, that it cannot do what it just offered.
   `DoctorCommand.deleteOrphans` draws the same distinction on the delete calls themselves.
