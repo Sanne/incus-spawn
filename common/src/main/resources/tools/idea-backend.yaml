@@ -48,9 +48,19 @@ run:
 
 run_as_user:
   - |
-    IJ_CFG_DIR=~/.config/JetBrains/$(grep -o '"dataDirectoryName": "[^"]*"' /opt/idea/product-info.json | head -1 | cut -d'"' -f4)
+    # Write the heap and project trust into the backend's idea64.vmoptions
+    set -e
+    IJ_NAME=$(grep -o '"dataDirectoryName": "[^"]*"' /opt/idea/product-info.json | head -1 | cut -d'"' -f4)
+    # A pipeline's status is its last command's, so set -e alone would not stop a missing name
+    if [ -z "$IJ_NAME" ]; then echo "idea-backend: no dataDirectoryName in /opt/idea/product-info.json" >&2; exit 1; fi
+    IJ_CFG_DIR=~/.config/JetBrains/$IJ_NAME
     mkdir -p "$IJ_CFG_DIR"
-    printf -- '\n-Xmx${param_memory}\n' >> "$IJ_CFG_DIR/idea64.vmoptions"
+    VMOPTIONS="$IJ_CFG_DIR/idea64.vmoptions"
+    # Start on a line of its own when the file does not end with one
+    if [ -s "$VMOPTIONS" ] && [ -n "$(tail -c 1 "$VMOPTIONS")" ]; then printf '\n' >> "$VMOPTIONS"; fi
+    # The instance is the boundary, and the agents beside the IDE already run its build scripts,
+    # so the IDE trusts every project rather than asking on each instance's first open.
+    printf -- '-Xmx${param_memory}\n-Didea.trust.all.projects=true\n' >> "$VMOPTIONS"
   - /opt/idea/bin/remote-dev-server.sh registerBackendLocationForGateway
   - |
     set -e

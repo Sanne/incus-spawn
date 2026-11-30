@@ -633,6 +633,9 @@ tools:
 
 Claude Code must be installed first, in a parent template or earlier in the list, or the build fails.
 
+The IDE backend trusts every project it opens, so Gateway does not ask whether you trust a repository.
+The agents in the instance already run its build scripts, and the instance is what keeps them from your host.
+
 ### Agents from the host's herdr
 
 [herdr](https://herdr.dev) runs coding agents in terminal workspaces, on your machine or on SSH machines it lists.
