@@ -873,6 +873,9 @@ The guest holds a proof, never the repository's credential: a private entry name
 Only a request that proved that namespace reaches the cache (`MitmProxy.privateRepositoryCredential`, after `authorize`); any other is relayed as it came, its own credential and all, and never cached.
 The cache sees only the one header the relay would have injected (`ArtifactCacheHandler.Credential`), never the request context, so it still cannot choose a credential.
 Copies live apart per credential, under `.private/<partition>/` in the Maven cache, the partition an HMAC of the namespace, header and value under an owner-only random key (`PrivatePartitions`), so two accounts never share a copy, a confirmation or a single-flight key, and a hashed weak password cannot be tested against a directory name.
+The key is not used, and private repositories are relayed uncached with a warning, when `.private` is a link, not a directory, not the proxy's uid's, or writable by anyone else once the proxy has made it 0700.
+The same holds when `.key` is a link, anything but a regular file, not the proxy's uid's, readable by anyone else or not the size `PrivatePartitions` sets.
+The Maven cache around `.private` is not checked, so a link that moves it to another disk, or a shared group's write that a umask of 002 gives it, does not turn private caching off: nobody else can swap anything inside `.private`, whatever its parent.
 Every hit is confirmed first by a `HEAD` for the artifact itself carrying that credential, and served only on a `200` whose `X-Checksum-SHA1`, or for `etag-sha1` whose `ETag`, matches the copy.
 So upstream decides each serve: a revoked account is refused at once, and nothing is served while upstream cannot be asked, offline included.
 That is why a private entry must confirm by `checksum-header` or `etag-sha1`: a sidecar's answer shows that the credential may read the sidecar, not the artifact.
@@ -1073,6 +1076,10 @@ A ChatGPT proof reaches the user's conversations, so it matters more than most, 
 It is keyed with a secret the guest cannot read, rotated on every start and checked against a verifier no guest can forge, so an instance holds another's proof only if something hands it over.
 
 **The session:** `~/.config/incus-spawn/openai/<account>/session.json` (owner-only) holds the tokens, a `session_id` minted at sign-in, a `generation`, and `refreshing` while a refresh is out (`ChatGptSessionStore`, on the mechanics `SessionStore` shares with Google sign-ins, #2443).
+isx makes the session directories 0700, any missing config directory on the way included, so other users cannot list which accounts hold a session.
+isx and the proxy refuse a session file, saying why, when it is a link, anything but a regular file, not the user's or readable by anyone else.
+They refuse it as well when its directory or the namespace's is a link, not the user's or writable by others (group write on the namespace's only through the user's private group).
+These are the checks a host route's secret gets (`OwnDirectory.readOwnerOnly`, one copy for every host secret isx keeps in a file).
 `config.yaml` only names the account and its type.
 OpenAI rotates the refresh token on every use and refuses a reused one, so exactly one party may refresh: the proxy, relaying the guest Codex's own refresh request.
 

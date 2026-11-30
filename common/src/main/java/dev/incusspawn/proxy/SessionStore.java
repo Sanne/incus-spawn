@@ -12,18 +12,15 @@ import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
-import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Instant;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
@@ -84,8 +81,6 @@ public abstract class SessionStore<T> {
     }
 
     private static final int MAX_SESSION_BYTES = 1024 * 1024;
-    private static final Set<PosixFilePermission> OWNER_ONLY = PosixFilePermissions.fromString("rw-------");
-    private static final Set<PosixFilePermission> OWNER_ONLY_DIR = PosixFilePermissions.fromString("rwx------");
     private static final Map<Path, ReentrantLock> LOCKS = new ConcurrentHashMap<>();
 
     private final Supplier<Path> root;
@@ -127,30 +122,18 @@ public abstract class SessionStore<T> {
                 refreshing.isEmpty() ? null : Instant.parse(refreshing));
     }
 
-    /** Verifies directory ownership, regular-file type, owner UID and 0600 permissions before opening {@code file}. */
+    /**
+     * The session file's text, read only from directories of {@code uid}'s that nobody else can
+     * write to, and only when it is a regular file of theirs readable by them alone
+     * ({@link OwnDirectory#readOwnerOnly}).
+     */
     static String readVerified(Path rootDir, Path accountDir, Path file, Integer uid) throws IOException {
-        OwnDirectory.require(rootDir, uid, uid, "isx");
-        OwnDirectory.require(accountDir, uid, null, "isx");
-        if (Files.isSymbolicLink(file)) throw new IOException(file + " is a link, not a regular file");
-        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw new IOException(file + " is not a regular file");
-        if (uid != null && OwnDirectory.uidOf(file) != uid) {
-            throw new IOException(file + " belongs to uid " + OwnDirectory.uidOf(file) + ", not to uid " + uid);
-        }
-        if (isPosix(file)) {
-            var permissions = Files.getPosixFilePermissions(file, LinkOption.NOFOLLOW_LINKS);
-            if (!permissions.contains(PosixFilePermission.OWNER_READ)
-                    || permissions.stream().anyMatch(p -> !OWNER_ONLY.contains(p))) {
-                throw new IOException(file + " must be readable by its owner only (chmod 600 it)");
-            }
-        }
-        try (var channel = Files.newByteChannel(file, Set.of(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS))) {
-            var size = channel.size();
-            if (size > MAX_SESSION_BYTES) throw new IOException(file + " is too large to be a session");
-            var bytes = ByteBuffer.allocate((int) size);
-            while (bytes.hasRemaining() && channel.read(bytes) >= 0) {
-                // read it all
-            }
-            return new String(bytes.array(), 0, bytes.position(), StandardCharsets.UTF_8);
+        try {
+            OwnDirectory.require(rootDir, uid, uid, "isx");
+            OwnDirectory.require(accountDir, uid, null, "isx");
+            return new String(OwnDirectory.readOwnerOnly(file, uid, MAX_SESSION_BYTES, "isx"), StandardCharsets.UTF_8);
+        } catch (OwnDirectory.NotOwn e) {
+            throw new IOException(file + " " + e.getMessage(), e);
         }
     }
 
@@ -272,8 +255,8 @@ public abstract class SessionStore<T> {
         var temp = dir.resolve(file.getFileName() + ".tmp");
         try {
             Files.deleteIfExists(temp);
-            var created = isPosix(dir)
-                    ? Files.createFile(temp, PosixFilePermissions.asFileAttribute(OWNER_ONLY))
+            var created = OwnDirectory.isPosix(dir)
+                    ? Files.createFile(temp, PosixFilePermissions.asFileAttribute(OwnDirectory.OWNER_ONLY_FILE))
                     : Files.createFile(temp);
             try (var channel = FileChannel.open(created, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
                 var bytes = ByteBuffer.wrap(content.getBytes(StandardCharsets.UTF_8));
@@ -297,28 +280,17 @@ public abstract class SessionStore<T> {
         lock.lock();
         try {
             if (Files.isSymbolicLink(rootDir)) throw new IOException(OwnDirectory.isALink(rootDir, "isx"));
-            OwnDirectory.create(rootDir);
+            // 0700, as any missing directory on the way: other users must not list which accounts hold a session
+            OwnDirectory.createPrivate(dir);
             var uid = HostRouteSecret.ownUid(rootDir);
-            OwnDirectory.require(rootDir, uid, uid, "isx");
-            if (!Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) {
-                try {
-                    if (isPosix(rootDir)) {
-                        Files.createDirectory(dir, PosixFilePermissions.asFileAttribute(OWNER_ONLY_DIR));
-                    } else {
-                        Files.createDirectory(dir);
-                    }
-                } catch (FileAlreadyExistsException raced) {
-                    // Another process created it: verified below.
-                }
-            }
-            OwnDirectory.require(dir, uid, null, "isx");
             var lockFile = dir.resolve("lock");
-            if (Files.exists(lockFile, LinkOption.NOFOLLOW_LINKS)) {
-                if (Files.isSymbolicLink(lockFile)) throw new IOException(lockFile + " is a link, not a regular file");
-                if (!Files.isRegularFile(lockFile, LinkOption.NOFOLLOW_LINKS)) throw new IOException(lockFile + " is not a regular file");
-                if (uid != null && OwnDirectory.uidOf(lockFile) != uid) {
-                    throw new IOException(lockFile + " belongs to uid " + OwnDirectory.uidOf(lockFile) + ", not to uid " + uid);
-                }
+            try {
+                OwnDirectory.require(rootDir, uid, uid, "isx");
+                OwnDirectory.require(dir, uid, null, "isx");
+                // Its mode is not checked: it holds nothing, and older ones have the umask's
+                if (Files.exists(lockFile, LinkOption.NOFOLLOW_LINKS)) OwnDirectory.requireOwnFile(lockFile, uid, "isx");
+            } catch (OwnDirectory.NotOwn e) {
+                throw new IOException(lockFile + " " + e.getMessage(), e);
             }
             try (var channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
                  var ignored = channel.lock()) {
@@ -329,9 +301,5 @@ public abstract class SessionStore<T> {
         } finally {
             lock.unlock();
         }
-    }
-
-    private static boolean isPosix(Path path) {
-        return path.getFileSystem().supportedFileAttributeViews().contains("posix");
     }
 }

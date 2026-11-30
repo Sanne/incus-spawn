@@ -8,12 +8,14 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PrivatePartitionsTest {
 
@@ -38,7 +40,7 @@ class PrivatePartitionsTest {
     }
 
     @Test
-    void rejectsSymlinkedDirectoryAndParentWithoutFollowing() throws Exception {
+    void rejectsASymlinkedPrivateDirectoryWithoutFollowing() throws Exception {
         var realTarget = Files.createDirectory(temp.resolve("real-target"));
         var linkedDir = temp.resolve("parent/private");
         Files.createDirectories(linkedDir.getParent());
@@ -48,13 +50,34 @@ class PrivatePartitionsTest {
         assertNull(PrivatePartitions.loadOrCreateKey(linkedDir, warnings::add));
         assertFalse(warnings.isEmpty());
         assertFalse(Files.exists(realTarget.resolve(".key")), "must not create a key through a symlinked dir");
+    }
 
-        var linkedParent = temp.resolve("linked-parent");
-        Files.createSymbolicLink(linkedParent, realTarget);
-        warnings.clear();
-        assertNull(PrivatePartitions.loadOrCreateKey(linkedParent.resolve("private"), warnings::add));
-        assertFalse(warnings.isEmpty());
-        assertFalse(Files.exists(realTarget.resolve("private")), "must not create directories through a symlinked parent");
+    @Test
+    void aMavenCacheMovedElsewhereByALinkKeepsItsKey() throws Exception {
+        // The cache directory's path is fixed, so a link is how it moves to another disk
+        var elsewhere = Files.createDirectory(temp.resolve("other-disk"));
+        var cache = Files.createSymbolicLink(temp.resolve("maven-verified"), elsewhere);
+        var warnings = new ArrayList<String>();
+
+        var key = PrivatePartitions.loadOrCreateKey(cache.resolve(".private"), warnings::add);
+
+        assertNotNull(key, warnings.toString());
+        assertEquals(List.of(), warnings);
+        assertTrue(Files.isRegularFile(elsewhere.resolve(".private/.key")));
+    }
+
+    @Test
+    void aSharedGroupWritableCacheAndAGroupWritablePrivateDirectoryStillWork() throws Exception {
+        // A umask of 002 with a shared primary group makes the cache 0775, which is not a reason to refuse
+        var cache = Files.createDirectory(temp.resolve("maven-verified"));
+        Files.setPosixFilePermissions(cache, PosixFilePermissions.fromString("rwxrwxr-x"));
+        var dir = Files.createDirectory(cache.resolve(".private"));
+        Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwxrwxr-x"));
+        var warnings = new ArrayList<String>();
+
+        assertNotNull(PrivatePartitions.loadOrCreateKey(dir, warnings::add), warnings.toString());
+        assertEquals("rwx------", PosixFilePermissions.toString(Files.getPosixFilePermissions(dir)),
+                "the user's own .private is repaired, as before");
     }
 
     @Test
@@ -73,7 +96,7 @@ class PrivatePartitionsTest {
         // Wrong expected UID must be refused.
         var uid = OwnDirectory.uidOf(keyFile);
         warnings.clear();
-        assertNull(PrivatePartitions.loadOrCreateKey(dir, warnings::add, uid + 1, uid + 1));
+        assertNull(PrivatePartitions.loadOrCreateKey(dir, warnings::add, uid + 1));
         assertFalse(warnings.isEmpty());
 
         // Symlinked .key must be refused.
