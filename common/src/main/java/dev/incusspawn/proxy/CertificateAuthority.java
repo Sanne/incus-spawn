@@ -65,7 +65,7 @@ import static dev.incusspawn.DerEncoder.*;
  * and {@code ~/.config/incus-spawn/ca.crt} with owner-only permissions.
  * <p>
  * Per-domain certificates are generated on-the-fly using pure Java DER encoding,
- * signed by this CA, and held in memory only.
+ * signed by this CA, and cached on disk by {@link CertStore} across proxy restarts.
  */
 public class CertificateAuthority {
     private static final Pattern PEM_ARMOR = Pattern.compile("-----[A-Z ]+-----");
@@ -188,6 +188,11 @@ public class CertificateAuthority {
         }
     }
 
+    /**
+     * Fingerprint of the existing CA on disk, or empty when none exists.
+     * Loads the CA through {@link #loadOrCreate()}, which performs the one-time SKI upgrade on a
+     * pre-SKI certificate if needed.
+     */
     public static String currentCaFingerprint() {
         if (!exists()) return "";
         return loadOrCreate().caFingerprint();
