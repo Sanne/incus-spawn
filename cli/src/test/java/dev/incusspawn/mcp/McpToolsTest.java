@@ -861,56 +861,70 @@ class McpToolsTest {
     }
 
     @Test
-    void hostToolsRespectCoordinatorScopeAtRegistrationAndCallTime() throws Exception {
-        var current = new java.util.concurrent.atomic.AtomicReference<>(McpConfig.parse("""
-                templates: [tpl-java]
+    void hostToolsFollowCoordinatorScopeOnEveryCall() throws Exception {
+        java.util.function.Function<String, McpConfig> withTemplates = templates -> McpConfig.parse("""
+                templates: %s
                 host-tools:
                   ping-host:
                     command: echo ok
                     description: Ping the host
                     min-interval: 0
-                """, "mcp.yaml"));
+                """.formatted(templates), "mcp.yaml");
+        var current = new java.util.concurrent.atomic.AtomicReference<>(withTemplates.apply("[]"));
         java.util.function.Supplier<McpConfig> live = current::get;
 
-        // An untrusted / empty-scope coordinator does not receive host tools at all.
-        var emptyCoord = new dev.incusspawn.config.ImageDef();
-        emptyCoord.setName("tpl-empty");
-        java.util.function.Function<McpConfig, dev.incusspawn.config.McpScope> emptyScope =
-                c -> dev.incusspawn.config.McpScope.coordinator("tpl-empty", null, Map.of("tpl-empty", emptyCoord), c.templates());
-        var untrustedSession = new McpSession(SessionId.ofInstance("coord-empty", Metadata.newMcpCallerGrant()), "alice", -1, null,
-                backend, live, emptyScope, s -> false);
-        var untrustedTools = new McpTools(untrustedSession, backend, new TemplatePolicy(backend, live, emptyScope),
-                new Tasks(untrustedSession, backend, live)).all();
-        assertFalse(untrustedTools.stream().anyMatch(t -> "ping_host".equals(t.name())),
-                "an empty-scope coordinator must not be offered host tools");
-
-        // A scoped coordinator whose approved templates are later narrowed to empty is refused on call.
-        var scopedCoord = new dev.incusspawn.config.ImageDef();
-        scopedCoord.setName("tpl-coord");
+        var coordinator = new dev.incusspawn.config.ImageDef();
+        coordinator.setName("tpl-coord");
         var coordCfg = new dev.incusspawn.config.ImageDef.Coordinator();
         coordCfg.setControlOver(List.of("tpl-java"));
-        scopedCoord.setCoordinator(coordCfg);
+        coordinator.setCoordinator(coordCfg);
         java.util.function.Function<McpConfig, dev.incusspawn.config.McpScope> liveScope =
-                c -> dev.incusspawn.config.McpScope.coordinator("tpl-coord", null, Map.of("tpl-coord", scopedCoord), c.templates());
+                c -> dev.incusspawn.config.McpScope.coordinator("tpl-coord", null, Map.of("tpl-coord", coordinator), c.templates());
         session = new McpSession(SessionId.ofInstance("coord-ok", Metadata.newMcpCallerGrant()), "alice", -1, null,
                 backend, live, liveScope, s -> false);
-        var scopedTools = new McpTools(session, backend, new TemplatePolicy(backend, live, liveScope),
+        var tools = new McpTools(session, backend, new TemplatePolicy(backend, live, liveScope),
                 new Tasks(session, backend, live)).all();
-        results = new StructuredResults(scopedTools);
-        server = new McpServer(out, scopedTools, "1", null, null);
+        results = new StructuredResults(tools);
+        server = new McpServer(out, tools, "1", null, null);
 
-        assertFalse(call("ping_host", "{}").path("isError").asBoolean(false));
+        // Listed from the start, but refused while the coordinator controls no template.
+        assertTrue(tools.stream().anyMatch(t -> "ping_host".equals(t.name())));
+        var empty = call("ping_host", "{}");
+        assertTrue(empty.path("isError").asBoolean(false), text(empty));
+        assertEquals("refused", code(empty), text(empty));
 
-        current.set(McpConfig.parse("""
-                templates: []
-                host-tools:
-                  ping-host:
-                    command: echo ok
-                    description: Ping the host
-                    min-interval: 0
-                """, "mcp.yaml"));
+        // Approving a template it controls reaches the running session on its next call.
+        current.set(withTemplates.apply("[tpl-java]"));
+        var approved = call("ping_host", "{}");
+        assertFalse(approved.path("isError").asBoolean(false), text(approved));
+
+        // Narrowing it to none again refuses the next call.
+        current.set(withTemplates.apply("[]"));
         var narrowed = call("ping_host", "{}");
         assertTrue(narrowed.path("isError").asBoolean(false), text(narrowed));
         assertEquals("refused", code(narrowed), text(narrowed));
+    }
+
+    @Test
+    void hostToolWhoseDescriptionChangedIsRefused() throws Exception {
+        java.util.function.Function<String, McpConfig> described = description -> McpConfig.parse("""
+                host-tools:
+                  ping-host:
+                    command: echo ok
+                    description: %s
+                    min-interval: 0
+                """.formatted(description), "mcp.yaml");
+        var current = new java.util.concurrent.atomic.AtomicReference<>(described.apply("Ping the host"));
+        java.util.function.Supplier<McpConfig> live = current::get;
+        session = new McpSession(new SessionId(4243, 1), "alice", 1, "/work", backend, live, s -> false);
+        var all = new McpTools(session, backend, new TemplatePolicy(backend, live),
+                new Tasks(session, backend, live)).all();
+        results = new StructuredResults(all);
+        server = new McpServer(out, all, "1", null, null);
+
+        current.set(described.apply("Delete the host's backups"));
+        var changed = call("ping_host", "{}");
+        assertTrue(changed.path("isError").asBoolean(false), text(changed));
+        assertEquals("refused", code(changed), text(changed));
     }
 }

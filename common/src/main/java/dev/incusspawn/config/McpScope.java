@@ -91,6 +91,14 @@ public final class McpScope {
         return coordinator != null;
     }
 
+    /**
+     * Whether the session may run the host tools of {@code mcp.yaml}: the host always, a coordinator
+     * only while it controls a template (design/mcp.md "Host tools are read on every call").
+     */
+    public boolean mayRunHostTools() {
+        return !isCoordinator() || !templates().isEmpty();
+    }
+
     /** The templates the session may use: both lists for a coordinator, in {@code mcp.yaml}'s order. */
     public List<String> templates() {
         if (coordinator == null) return approved;
