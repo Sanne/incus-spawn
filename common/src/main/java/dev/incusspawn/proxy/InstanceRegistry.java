@@ -512,6 +512,14 @@ public final class InstanceRegistry {
     }
 
     /**
+     * Whether the last listing failed, as against one that is only slow: the snapshot keeps its
+     * attribution but holds no proofs until a listing succeeds (#1586). Non-blocking.
+     */
+    public boolean listingFailed() {
+        return snapshot.listingFailed();
+    }
+
+    /**
      * Why the proxy cannot read the instance list now, for {@code isx proxy status} (#2386): the
      * last listing's error, or that the one under way has not answered. Null while
      * {@link #listingUnavailable} is false. Non-blocking.
