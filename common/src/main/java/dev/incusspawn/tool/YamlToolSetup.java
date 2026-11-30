@@ -157,8 +157,8 @@ public class YamlToolSetup implements ToolSetup {
             if (exported.contains(placeholder.env())) {
                 own.add(placeholder);
             } else {
-                dev.incusspawn.Warnings.warn("tool '" + name() + "' declares " + placeholder.env()
-                        + " as a credential placeholder but does not export it; it gets no proof token");
+                dev.incusspawn.Warnings.warn("The tool " + name() + " declares " + placeholder.env()
+                        + " as a credential placeholder but does not export it, so the proxy does not add that credential.");
             }
         }
         return own;

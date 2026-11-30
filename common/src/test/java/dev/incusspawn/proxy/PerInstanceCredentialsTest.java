@@ -317,7 +317,7 @@ class PerInstanceCredentialsTest {
             ToolProxyResolver.resolveAcrossAccounts(config, tools);
         }
         assertEquals(1, reported.size(), reported.toString());
-        assertTrue(reported.getFirst().contains("shares config-namespace 'github'"), reported.getFirst());
+        assertTrue(reported.getFirst().contains("its config-namespace 'github' is already"), reported.getFirst());
     }
 
     /** A pre-accounts github block keeps working for the real tool too. */

@@ -293,7 +293,7 @@ public class ToolDefLoader {
             if (refused == null) {
                 map.put(entry.getKey(), new YamlToolSetup(entry.getValue()));
             } else {
-                Warnings.warn("a stored definition: " + refused + "; it is skipped");
+                Warnings.warn("A tool definition stored in a template is skipped: " + refused);
             }
         }
     }

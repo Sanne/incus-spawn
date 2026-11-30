@@ -184,7 +184,7 @@ class ChatGptStartTest {
         for (var key : Metadata.CHATGPT_KEYS) assertEquals("", updates.get(key), key);
         // And say so: without the warning, a file nobody can read logs every instance out with
         // no word about the sign-in being the fix
-        assertTrue(warnings.stream().anyMatch(w -> w.contains(ACCOUNT) && w.contains("sign the account in again")),
+        assertTrue(warnings.stream().anyMatch(w -> w.contains(ACCOUNT) && w.contains("To sign it in again, run 'isx account add openai', choose to replace the account '" + ACCOUNT + "'")),
                 String.join("\n", warnings));
     }
 }

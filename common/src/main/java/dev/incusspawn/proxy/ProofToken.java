@@ -160,7 +160,7 @@ public final class ProofToken {
             for (var placeholder : tool.placeholders()) {
                 var problem = placeholder.problem();
                 if (!problem.isEmpty()) {
-                    Warnings.warn("tool '" + tool.name() + "' declares a placeholder isx cannot fill: " + problem);
+                    Warnings.warn("The tool " + tool.name() + " declares a credential placeholder isx cannot fill: " + problem);
                     continue;
                 }
                 var earlier = byEnv.putIfAbsent(placeholder.env(), placeholder);
@@ -174,8 +174,8 @@ public final class ProofToken {
             }
         }
         for (var env : conflicting) {
-            Warnings.warn("tools declare " + env + " as the placeholder of different credentials;"
-                    + " no instance gets a proof token in it");
+            Warnings.warn("Several tools declare " + env + " as the placeholder of different credentials,"
+                    + " so isx does not fill it in any instance.");
             byEnv.remove(env);
         }
         return List.copyOf(byEnv.values());
@@ -225,8 +225,8 @@ public final class ProofToken {
         }).exceptionally(e -> {
             // A config that cannot even be loaded must not fail the start it rides on: it gets
             // no placeholders and no ChatGPT session, which is how an empty config.yaml reads
-            Warnings.warn("could not read the host's config, so this start gives no credential"
-                    + " placeholder a proof token and serves no ChatGPT session: " + e.getMessage());
+            Warnings.warn("Could not read config.yaml, so for this start the instance cannot use the host's"
+                    + " accounts or a ChatGPT session: " + e.getMessage());
             return new Declared(new SpawnConfig(), List.of());
         });
     }
@@ -241,8 +241,8 @@ public final class ProofToken {
             return declaredBy(ToolProxyResolver.proxyToolSetups(config,
                     ToolDefLoader.withoutProjectTools(config.getSearchPaths())).values());
         } catch (RuntimeException e) {
-            Warnings.warn("could not read the tools' credential placeholders, so this start"
-                    + " gives none of them a proof token: " + e.getMessage());
+            Warnings.warn("Could not read the tools' credential placeholders, so for this start the instance"
+                    + " cannot use the host's accounts: " + e.getMessage());
             return List.of();
         }
     }

@@ -118,6 +118,6 @@ class ReadyTimeoutsConfigTest {
             assertEquals(30, config.proxySeconds(30));
         }
         assertEquals(1, warnings.size());
-        assertTrue(warnings.getFirst().contains("Durations need a unit"), warnings.getFirst());
+        assertTrue(warnings.getFirst().contains("Write it with a unit: 30s, 1m or 2h."), warnings.getFirst());
     }
 }
