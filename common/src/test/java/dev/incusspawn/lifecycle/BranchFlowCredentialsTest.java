@@ -213,6 +213,8 @@ class BranchFlowCredentialsTest {
 
         assertEquals(List.of("tpl-dev: [Anthropic API key, OAuth token, or Vertex AI (isx account add claude)]"), asked);
         assertEquals("tpl-dev", preflight.request().source());
+        assertEquals("sk-ant-x", preflight.settings().getClaude().getApiKey(),
+                "preflight must keep the reloaded config.yaml so create() sees newly configured accounts");
     }
 
     /** A skipped account leaves today's refusal, naming the command. */

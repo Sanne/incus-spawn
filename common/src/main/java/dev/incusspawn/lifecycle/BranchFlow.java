@@ -490,7 +490,7 @@ public final class BranchFlow {
             }
         }
         if (!credError.isEmpty()) {
-            requireAccountsAfterAsking(missingAccounts, config, served, accounts, defs, loader);
+            config = requireAccountsAfterAsking(missingAccounts, config, served, accounts, defs, loader);
         }
         var defaults = defaultsFor(req.source(), sourceInstance, defs);
         return new Preflight(withMcpClient(req, defaults), defs, accounts.accounts(), accounts.origins(), config,
@@ -791,10 +791,11 @@ public final class BranchFlow {
     /**
      * Asks {@code missingAccounts} for what the branch lacks, last in {@link #preflight} so nothing
      * else refuses the branch after a secret was typed for it, and refuses for what is still missing.
+     * Returns the reloaded config when setup ran, or {@code config} unchanged otherwise.
      */
-    private static void requireAccountsAfterAsking(MissingAccounts missingAccounts, SpawnConfig config,
-                                                   Map<String, ToolSetup> served, ResolvedAccounts accounts,
-                                                   Map<String, ImageDef> defs, ToolDefLoader loader) {
+    private static SpawnConfig requireAccountsAfterAsking(MissingAccounts missingAccounts, SpawnConfig config,
+                                                          Map<String, ToolSetup> served, ResolvedAccounts accounts,
+                                                          Map<String, ImageDef> defs, ToolDefLoader loader) {
         if (askForMissing(missingAccounts, config, accounts, defs, loader.allToolSetups(), served)) {
             // What was just set up is in config.yaml, and so in what the proxy serves
             config = SpawnConfig.load();
@@ -803,6 +804,7 @@ public final class BranchFlow {
         var credError = missingCredentials(config, accounts.inherited(), accounts.accounts(), defs,
                 loader.allToolSetups(), served);
         if (!credError.isEmpty()) throw new BranchException(credError);
+        return config;
     }
 
     /** Asks {@code missingAccounts} for what the branch lacks: whether it set anything up. */
