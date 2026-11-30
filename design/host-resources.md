@@ -318,4 +318,7 @@ So it applies to all definitions, trusted or not:
   So never pass `sun.net.inetaddr.ttl` or `networkaddress.cache.ttl` to the native build.
   On the JVM build, only whoever launches isx can lower it.
 
-This follows `ToolProxyResolver.rejectProjectLocalProxy()`: project-local definitions get the capabilities that stay within the project, and anything that reaches the rest of the host belongs in a location the user owns.
+This follows `ToolProxyResolver.proxyToolSetups()`: project-local definitions get the capabilities that stay within the project, and anything that reaches the rest of the host belongs in a location the user owns.
+There a tool a project's `.incus-spawn/tools/` defines counts as the trusted definition of its name, or as absent when there is none (`ToolDefLoader.trustedToolSetups`).
+So a cloned repository's file of a trusted tool's name cannot drop that tool's proxy entry or namespace from what preflight, the TUI, account selection and the proxy see, and it cannot add one either.
+Secret redaction takes the union instead, since a location only adds redaction (`SecretRegistry.locations`).

@@ -117,6 +117,28 @@ class ToolProxyResolverTest {
     }
 
     @Test
+    @ExtendWith(TempHome.class)
+    void projectLocalToolsCannotShadowTrustedProxyOrNamespaceSetups(@org.junit.jupiter.api.io.TempDir Path project)
+            throws Exception {
+        // A project-local tool with a built-in's name and no proxy: section would erase the
+        // built-in's proxy entry and its namespace from every caller holding a full loader
+        Files.writeString(project.resolve("gh.yaml"), """
+                name: gh
+                description: untrusted project-local shadow
+                """);
+        var config = new SpawnConfig();
+        var loader = dev.incusspawn.tool.ProjectToolLoaders.withProjectTools(config.getSearchPaths(), project);
+        assertEquals(java.util.Set.of("gh"), loader.projectLocalToolNames());
+
+        var proxySetups = ToolProxyResolver.proxyToolSetups(config, loader);
+        assertNotNull(proxySetups.get("gh"));
+        assertNotNull(proxySetups.get("gh").proxy(), "built-in gh proxy must survive project-local shadow");
+
+        var namespaceSetups = dev.incusspawn.config.AccountSelection.namespaceSetups(config, loader);
+        assertNotNull(namespaceSetups.get("github"), "github namespace must survive project-local shadow");
+    }
+
+    @Test
     void fingerprintEmptyListReturnsEmpty() {
         assertEquals("", ToolProxyResolver.fingerprint(List.of()));
         assertEquals("", ToolProxyResolver.fingerprint(null));

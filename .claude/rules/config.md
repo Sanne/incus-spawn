@@ -23,7 +23,7 @@ Project-local templates' host-resources are confined to the project directory (`
 A `file://` base image URL in a project-local template gets the same check (`HostResourceSetup.requireConfinedBaseImages`), at build and in the template check `validate` and `templates new --from` share (`TemplateValidator`, #2095).
 Project-local templates get no host repo references and are skipped by `HostRepoRefresh.collectAllRepos()`.
 Their `image_url` may only replace an image their own project imported (`incus-spawn.project` image stamp; trusted builds refuse or re-import project-stamped images, `BuildCommand.requireImageTrustedFor`).
-Project-local tools cannot declare `proxy:` (`ToolProxyResolver.rejectProjectLocalProxy()`).
+Project-local tools cannot declare `proxy:`: wherever served tools are read (`ToolProxyResolver.proxyToolSetups()`), a project-local tool counts as the trusted definition of its name, or as absent, and only its warning is said (`warnProjectLocalProxy`).
 A local skill source (`./dir`, `/dir`) of a project-local template or tool is resolved against the project and confined to it on real paths, symlinks included, at build (`HostResourceSetup.confinedSkillSource`, `SkillInstaller.ProjectTools`, #2354).
 Any new capability that reaches host state outside the project, such as host paths, host-only sources, or credentials, needs the same gate.
 Host routes (#936) are one: only `config.yaml`'s `host-routes:` declares them, and a project-local instance never passes one.

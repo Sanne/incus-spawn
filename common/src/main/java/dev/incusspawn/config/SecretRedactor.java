@@ -93,7 +93,7 @@ public final class SecretRedactor {
     // ---- Structural config redaction ----
 
     public static Redaction redactConfig(SpawnConfig config) {
-        return redactConfig(config, SecretRegistry.locations());
+        return redactConfig(config, SecretRegistry.locations(config));
     }
 
     public static Redaction redactConfig(SpawnConfig config, List<SecretRegistry.SecretLocation> locations) {

@@ -431,7 +431,8 @@ public final class BranchFlow {
         // Resolve and validate the account selection before anything is created: a typo
         // should be reported now, not as a failed API call inside the container later.
         var config = SpawnConfig.load();
-        var loader = new ToolDefLoader();
+        // The full loader: the credential check follows a project-local tool's requires: too
+        var loader = new ToolDefLoader(config.getSearchPaths());
         var served = ToolProxyResolver.proxyToolSetups(config, loader);
         ResolvedAccounts accounts;
         var credError = "";

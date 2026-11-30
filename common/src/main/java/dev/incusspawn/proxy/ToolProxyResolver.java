@@ -7,6 +7,7 @@ import io.hyperfoil.tools.jjq.value.JqValue;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.tool.ToolDef;
 import dev.incusspawn.tool.ToolDefLoader;
+import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.tool.ToolSetup;
 
 import java.nio.charset.StandardCharsets;
@@ -53,14 +54,21 @@ public final class ToolProxyResolver {
      * {@link #resolve(SpawnConfig, Map, Map)} per request.
      */
     public static Map<String, ToolSetup> proxyToolSetups(SpawnConfig config) {
-        return proxyToolSetups(config, new ToolDefLoader(config.getSearchPaths()));
+        return proxyToolSetups(config, ToolDefLoader.withoutProjectTools(config.getSearchPaths()));
     }
 
-    /** As {@link #proxyToolSetups(SpawnConfig)}, from a loader the caller already holds. */
+    /**
+     * As {@link #proxyToolSetups(SpawnConfig)}, from a loader the caller already holds. A tool the
+     * loader took from a project's {@code .incus-spawn/tools/} counts as its trusted definition, or
+     * as absent when there is none, so a cloned repository's file of the same name cannot drop a
+     * trusted tool's proxy entry or namespace from what every caller sees (#765).
+     */
     public static Map<String, ToolSetup> proxyToolSetups(SpawnConfig config, ToolDefLoader loader) {
-        var filtered = filterByFeatureGate(config, loader.allToolSetups());
-        rejectProjectLocalProxy(loader.projectLocalToolNames(), filtered);
-        return filtered;
+        var projectLocal = loader.projectLocalToolNames();
+        if (projectLocal.isEmpty()) return filterByFeatureGate(config, loader.allToolSetups());
+        var trusted = loader.trustedToolSetups();
+        warnProjectLocalProxy(projectLocal, filterByFeatureGate(config, loader.allToolSetups()), trusted);
+        return filterByFeatureGate(config, trusted);
     }
 
     public static List<ResolvedToolProxy> resolve(SpawnConfig config, Map<String, ToolSetup> toolSetups) {
@@ -729,17 +737,18 @@ public final class ToolProxyResolver {
         return s != null ? s : "";
     }
 
-    private static void rejectProjectLocalProxy(Set<String> projectLocal, Map<String, ToolSetup> tools) {
-        var it = tools.entrySet().iterator();
-        while (it.hasNext()) {
-            var entry = it.next();
-            if (projectLocal.contains(entry.getKey()) && entry.getValue().proxy() != null) {
+    private static void warnProjectLocalProxy(Set<String> projectLocal, Map<String, ToolSetup> tools,
+                                              Map<String, ToolSetup> trusted) {
+        for (var entry : tools.entrySet()) {
+            var name = entry.getKey();
+            if (projectLocal.contains(name) && entry.getValue().proxy() != null) {
                 // Warnings, not stderr: the TUI's branch dialog reaches this via CredentialCheck.
-                dev.incusspawn.Warnings.warn("tool '" + entry.getKey()
-                        + "' has proxy configuration but is project-local (.incus-spawn/tools/)."
-                        + " The proxy daemon cannot see project-local tools —"
-                        + " move it to ~/.config/incus-spawn/tools/ or a configured search path.");
-                it.remove();
+                dev.incusspawn.Warnings.warn("tool '" + OutputFormat.oneLine(name)
+                        + "' in .incus-spawn/tools/ has proxy configuration, which the proxy does not read from a project."
+                        + (trusted.containsKey(name)
+                                ? " The proxy serves the trusted tool of that name in its place."
+                                : " The proxy serves no tool of that name.")
+                        + " To use it, move it to ~/.config/incus-spawn/tools/ or a configured search path.");
             }
         }
     }
