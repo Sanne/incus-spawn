@@ -2990,7 +2990,11 @@ public class MitmProxy {
                 throw new RuntimeException("gcloud auth print-access-token returned an empty token");
             }
             return stdout;
-        } catch (IOException | InterruptedException e) {
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException("Failed to obtain GCP access token: " + e.getMessage() +
+                    ". Ensure 'gcloud' is installed and 'gcloud auth login' has been run.", e);
+        } catch (IOException e) {
             throw new RuntimeException("Failed to obtain GCP access token: " + e.getMessage() +
                     ". Ensure 'gcloud' is installed and 'gcloud auth login' has been run.", e);
         }
