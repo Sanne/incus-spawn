@@ -45,7 +45,12 @@ final class TemplatePolicy {
 
     /** What this session may use now, from the config as it is now. */
     McpScope scope() {
-        return scope.apply(config.get());
+        return scope(config.get());
+    }
+
+    /** What this session may use under a config the caller already read. */
+    McpScope scope(McpConfig current) {
+        return scope.apply(current);
     }
 
     /** The approved templates that are defined and trusted, built or not. */

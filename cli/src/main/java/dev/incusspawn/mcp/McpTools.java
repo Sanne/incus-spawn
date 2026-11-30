@@ -360,15 +360,21 @@ final class McpTools {
         for (var t : tools) builtInNames.add(t.name());
         java.util.Map<String, dev.incusspawn.config.McpConfig.HostTool> hostTools;
         try {
-            hostTools = session.config().hostTools(msg -> BuildOutput.warn(msg));
+            var current = session.config();
+            var scope = policy.scope(current);
+            // A coordinator whose scope controls nothing (untrusted lineage, project-local
+            // template, or empty control-over) must not see or invoke host commands.
+            if (scope.isCoordinator() && scope.templates().isEmpty()) return;
+            hostTools = current.hostTools(msg -> BuildOutput.warn(msg));
         } catch (RuntimeException e) {
             BuildOutput.warn("isx mcp: could not load host-tools from mcp.yaml: " + e.getMessage());
             return;
         }
         for (var entry : hostTools.entrySet()) {
+            var configKey = entry.getKey();
             var tool = entry.getValue();
             if (builtInNames.contains(tool.toolName())) {
-                throw new IllegalStateException("mcp.yaml: host tool '" + entry.getKey()
+                throw new IllegalStateException("mcp.yaml: host tool '" + configKey
                         + "' has tool name '" + tool.toolName() + "' which conflicts with a built-in tool");
             }
             tools.add(new McpTool(tool.toolName(),
@@ -376,11 +382,25 @@ final class McpTools {
                     Schema.object().build(),
                     OutputSchemas.hostTool(),
                     McpTool.annotations(false, false, true),
-                    (args, ctx) -> runHostTool(tool, ctx)));
+                    (args, ctx) -> runHostTool(configKey, tool.toolName(), ctx)));
         }
     }
 
-    private ToolResult runHostTool(dev.incusspawn.config.McpConfig.HostTool tool, ToolContext ctx) {
+    private ToolResult runHostTool(String configKey, String toolName, ToolContext ctx) {
+        // Re-read mcp.yaml on every call so removing a host tool, narrowing scope, or breaking
+        // mcp.yaml takes effect immediately on running sessions, failing closed.
+        var currentConfig = session.config();
+        var scope = policy.scope(currentConfig);
+        if (scope.isCoordinator() && scope.templates().isEmpty()) {
+            var reasons = scope.mismatches();
+            var why = reasons.isEmpty() ? "this coordinator controls no template." : String.join(" ", reasons);
+            throw new ToolError(ToolError.Code.REFUSED, "this coordinator may not run host tool '" + toolName + "': " + why);
+        }
+        var tool = currentConfig.hostTools(McpLog::log).get(configKey);
+        if (tool == null) {
+            throw new ToolError(ToolError.Code.REFUSED, "host tool '" + toolName
+                    + "' is no longer configured in " + McpScope.MCP_YAML + ". Ask the user if it should be re-enabled.");
+        }
         var result = hostToolRunner.run(tool, ctx);
         McpAuditLog.record(session.id, "host_tool:" + tool.toolName(), null, tool.command(), result.durationMs(),
                 "exit=" + result.exitCode() + (ctx.cancelled() ? " cancelled" : ""));
