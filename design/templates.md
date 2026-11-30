@@ -920,6 +920,15 @@ On every platform the cache is a custom Incus storage volume (`dnf-cache`) on th
 VMs are included because each VM build otherwise re-downloads the full repo metadata on its first dnf run (~20s).
 The volume is attached before the build instance starts (`attachDnfCache`; see design/host-resources.md "Devices are attached before start"), which keeps it out of a VM's 8 hotplug slots.
 It also means incus-agent has mounted it before the first exec, so no dnf run can race an asynchronous hot-plug mount and fill the image's own cache dir.
+The volume is an idmapped mount (`security.shifted=true`, `DnfCacheDevice.VOLUME_CONFIG`), so each container sees its files under its own ID mapping (#2817).
+Without it Incus rewrites the files' ownership for the one container that mounts them.
+It then refuses to start a container whose mapping differs while another still holds the volume, a stopped failed build included, and a full `isx build` failed on its first template.
+A volume an older isx created gets the setting at the next build's attach, and Incus maps its files back to the host's IDs at their first idmapped mount, so the cache is kept.
+When Incus refuses that change, because a running instance holds the volume, the build goes on without the cache and says why.
+Incus accepts the setting on a host that cannot idmap the mount and fails only the start.
+So a start that Incus fails on the cache device removes the device and starts once more without it (`InstanceLifecycle.startInstance`, `DnfCacheDevice.failedStart`), and any other start failure stands.
+What this gives up: on such a host every build starts twice and runs without the cache, with a warning each time.
+A failed or interrupted build kept for inspection tries the device's removal again once it is stopped, and its warning says when it still holds the cache, since `isx clean dnf` cannot delete the volume while it does.
 The package **install/upgrade** paths (and the VM rootfs dependency install, which runs only when `growpart`/`resize2fs`/`xfs_growfs` are missing: the prebaked VM image ships them, and a no-op dnf install still costs seconds of metadata loading) use `--setopt=keepcache=true` so downloaded RPMs persist, `--setopt=metadata_expire=3600` (1 hour) so repeated builds within that window skip metadata downloads, and `--setopt=max_parallel_downloads` (scaled to `CpuInfo.logicalCores()`, capped at dnf's practical max of 20) to parallelize the download phase.
 The rpm transaction itself is serial.
 These shared flags are centralized in `BuildProgress.DNF_BASE_OPTS` and spliced on by `dnfCommand(...)`.

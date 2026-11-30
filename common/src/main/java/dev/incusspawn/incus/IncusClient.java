@@ -2503,18 +2503,36 @@ public class IncusClient {
     }
 
     /**
-     * Ensure a custom storage volume exists in the given pool.
-     * Does nothing if the volume already exists.
+     * Ensure a custom storage volume exists in the given pool with {@code config}: created with it,
+     * or given whichever of its values an existing volume lacks, in one PATCH, which merges (#2817).
+     * Incus's refusal to change it, such as a setting a running instance holds the volume against,
+     * is thrown with its reason.
      */
-    public void ensureStorageVolume(String pool, String volumeName) {
+    public void ensureStorageVolume(String pool, String volumeName, Map<String, String> config) {
+        var path = "/1.0/storage-pools/" + pool + "/volumes/custom/" + volumeName;
+        IncusApi.ApiResponse existing = null;
         try {
-            if (storageVolumeExists(pool, volumeName)) return;
+            existing = http().get(path);
         } catch (IncusException e) {
             // Could not tell: try to create it, which fails on its own if it does exist
         }
+        if (existing != null && existing.isSuccess()) {
+            var current = existing.body().path("metadata").path("config");
+            var missing = new LinkedHashMap<String, String>();
+            config.forEach((key, value) -> {
+                if (!value.equals(current.path(key).asText(""))) missing.put(key, value);
+            });
+            if (missing.isEmpty()) return;
+            var patchResp = http().requestAndWait("PATCH", path, Map.of("config", missing));
+            if (!patchResp.isSuccess()) {
+                throw new IncusException("Failed to configure storage volume " + volumeName + " in pool " + pool
+                        + ": " + patchResp.body().pathText("error", "unknown error"));
+            }
+            return;
+        }
         var createResp = http().requestAndWait("POST",
                 "/1.0/storage-pools/" + pool + "/volumes",
-                Map.of("name", volumeName, "type", "custom"));
+                Map.of("name", volumeName, "type", "custom", "config", config));
         if (!createResp.isSuccess()) {
             var detail = createResp.body().path("error").asText("");
             throw new IncusException("Failed to create storage volume " + volumeName + " in pool " + pool

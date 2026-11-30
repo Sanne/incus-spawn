@@ -14,6 +14,7 @@ import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.incus.MachineType;
+import dev.incusspawn.lifecycle.DnfCacheDevice;
 import dev.incusspawn.tool.AntigravitySetup;
 import dev.incusspawn.tool.ClaudeSetup;
 import dev.incusspawn.tool.CodexSetup;
@@ -51,8 +52,6 @@ public class GuestProvisioning {
     GuestProvisioning(IncusClient incus) {
         this.incus = incus;
     }
-
-    private static final String DNF_CACHE_DEVICE = "dnf-cache";
 
     static void removePackages(Container container, ImageDef imageDef) {
         var pkgs = imageDef.getRemovePackages();
@@ -632,7 +631,7 @@ public class GuestProvisioning {
      * metadata and downloaded packages across builds, avoiding redundant
      * downloads when building a parent→child image chain.
      */
-    static final String DNF_CACHE_VOLUME = "dnf-cache";
+    static final String DNF_CACHE_VOLUME = DnfCacheDevice.NAME;
 
     static final String DNF_CACHE_PATH = "/var/cache/libdnf5";
 
@@ -656,8 +655,8 @@ public class GuestProvisioning {
         try {
             var pool = incus.findCowPool();
             if (pool == null) return null;
-            incus.ensureStorageVolume(pool, DNF_CACHE_VOLUME);
-            incus.deviceAdd(container, DNF_CACHE_DEVICE, "disk",
+            incus.ensureStorageVolume(pool, DNF_CACHE_VOLUME, DnfCacheDevice.VOLUME_CONFIG);
+            incus.deviceAdd(container, DnfCacheDevice.NAME, "disk",
                     "pool=" + pool,
                     "source=" + DNF_CACHE_VOLUME,
                     "path=" + DNF_CACHE_PATH);
@@ -669,7 +668,7 @@ public class GuestProvisioning {
 
     static void warnDnfCacheUnavailable(String reason) {
         // Incus's reason runs long, so it is its own detail, wrapped to the build's frame (#2588)
-        if (reason != null) Lines.warnWrapped("Could not mount the DNF cache, so builds are slower.", OutputFormat.oneLine(reason));
+        DnfCacheDevice.warnUnavailable(BuildOutput.bound(), reason);
     }
 
     void unmountDnfCache(String container, MachineType machineType) {
@@ -681,7 +680,7 @@ public class GuestProvisioning {
         }
         // Safe even if mountDnfCache was skipped: deviceRemove is a read-modify-write
         // that filters the device map — a missing device is a no-op, not an error.
-        incus.deviceRemove(container, DNF_CACHE_DEVICE);
+        incus.deviceRemove(container, DnfCacheDevice.NAME);
     }
 
     private static final String CODEX_CONFIG_PATH = CodexSetup.CONFIG_PATH;

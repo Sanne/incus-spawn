@@ -123,6 +123,7 @@ The reasons:
   The pre-start repair also re-adds a device from before that change, which costs no request when the device is already optional.
 - **The attach is quiet.**
   It runs inside the "Launching…"/"Deriving…" progress line, so the per-resource "Mounted …" notes and warnings come from `applyForBuild` after start, and a DNF cache failure is returned by `attachDnfCache` and printed once the step is done.
+  A start that Incus fails on the DNF cache is warned about by the start itself, inside the step, as the IP-filtering fallback is (design/templates.md "DNF cache sharing").
 - **The agent's home may already exist.**
   A mount under `/home/agentuser` makes Incus (or incus-agent) create the directory, as root, before a from-scratch build on an image without `agentuser` gets to `useradd -m`.
   `useradd` then succeeds but silently skips `/etc/skel`, and a `chown -R` of the home fails on the read-only mount.

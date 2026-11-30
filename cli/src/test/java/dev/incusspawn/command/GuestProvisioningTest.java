@@ -1123,7 +1123,8 @@ class GuestProvisioningTest {
         var incus = mock(IncusClient.class);
         assertNull(dnfCacheCommand(incus).attachDnfCache("b"));
 
-        verify(incus).ensureStorageVolume("cow", GuestProvisioning.DNF_CACHE_VOLUME);
+        verify(incus).ensureStorageVolume("cow", GuestProvisioning.DNF_CACHE_VOLUME,
+                Map.of("security.shifted", "true"));
         verify(incus).deviceAdd(eq("b"), eq("dnf-cache"), eq("disk"),
                 eq("pool=cow"), eq("source=" + GuestProvisioning.DNF_CACHE_VOLUME),
                 eq("path=" + GuestProvisioning.DNF_CACHE_PATH));
@@ -1134,7 +1135,7 @@ class GuestProvisioningTest {
     @Test
     void attachDnfCacheReportsFailureInsteadOfPrintingInsideTheLaunchStep() {
         var incus = mock(IncusClient.class);
-        doThrow(new RuntimeException("pool gone")).when(incus).ensureStorageVolume(anyString(), anyString());
+        doThrow(new RuntimeException("pool gone")).when(incus).ensureStorageVolume(anyString(), anyString(), anyMap());
 
         assertEquals("pool gone", dnfCacheCommand(incus).attachDnfCache("b"));
         verify(incus, never()).deviceAdd(anyString(), anyString(), anyString(), any(String[].class));
