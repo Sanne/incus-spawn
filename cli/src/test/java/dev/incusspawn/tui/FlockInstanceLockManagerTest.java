@@ -165,6 +165,33 @@ class FlockInstanceLockManagerTest {
         next.get().close();
     }
 
+    @Test
+    void doubleClosingAStaleHandleDoesNotReleaseAReacquiredLock() {
+        var mgr = new FlockInstanceLockManager(lockDir);
+        var first = mgr.tryAcquire("reused", "op1").orElseThrow();
+        first.close();
+
+        var second = mgr.tryAcquire("reused", "op2").orElseThrow();
+        // Closing the stale first handle again must not release the second holder's lock.
+        first.close();
+        assertTrue(mgr.tryAcquire("reused", "op3").isEmpty(),
+                "second lock must still be held after stale handle is closed again");
+        assertTrue(Files.exists(lockDir.resolve("reused.lock")),
+                "second lock file must not be deleted by stale handle close");
+        second.close();
+    }
+
+    @Test
+    void isHeldByOtherDoesNotCreateMissingLockDirOrGlobalLock() {
+        var absentDir = lockDir.resolve("does-not-exist");
+        var mgr = new FlockInstanceLockManager(absentDir);
+
+        assertFalse(mgr.isHeldByOther("some-instance"));
+        assertFalse(Files.exists(absentDir), "read-only check must not create lockDir");
+        assertFalse(Files.exists(absentDir.resolve(".global.lock")),
+                "read-only check must not create .global.lock");
+    }
+
     /** Helper main class for cross-process lock testing. */
     public static class LockProbe {
         public static void main(String[] args) {
