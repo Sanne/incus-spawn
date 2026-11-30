@@ -39,7 +39,9 @@ class GuestProvisioningOutputTest {
 
         var warnings = recorded.events(RecordingOutput.Kind.WARN);
         assertEquals(1, warnings.size(), recorded.events().toString());
-        assertTrue(warnings.getFirst().msg().startsWith("Could not update /home/agentuser/.claude.json: "), warnings.getFirst().msg());
+        assertEquals("Claude Code may ask whether to trust the template's repositories: could not update"
+                + " /home/agentuser/.claude.json", warnings.getFirst().msg());
+        assertEquals(1, warnings.getFirst().details().size(), warnings.getFirst().toString());
     }
 
     /** Masking services is work the build did, so a live step that ends in its ✓ (#1791). */

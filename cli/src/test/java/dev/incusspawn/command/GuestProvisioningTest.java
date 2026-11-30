@@ -182,7 +182,7 @@ class GuestProvisioningTest {
         var said = RecordingOutput.during(() -> GuestProvisioning.enablePackageRepos(
                 new Container(incus, "test"), imageDef, List.of(), List.of(), Map.of()));
 
-        assertEquals(List.of("Unknown package_repos type 'ppa' for 'owner/project', skipping it"), said.warnings());
+        assertEquals(List.of("The package repository owner/project is skipped: its type 'ppa' is not one isx knows.\n" + "Set its type to copr, the one type isx enables, in the template or tool that declares it."), said.warnings());
         verifyNoInteractions(incus);
     }
 
@@ -195,7 +195,7 @@ class GuestProvisioningTest {
         var said = RecordingOutput.during(() -> GuestProvisioning.enablePackageRepos(
                 new Container(incus, "test"), imageDef, List.of(), List.of(), Map.of()));
 
-        assertEquals(List.of("package_repos entry 'owner/project' has no type, skipping it"), said.warnings());
+        assertEquals(List.of("The package repository owner/project is skipped: it does not set a type.\n" + "Set its type to copr, the one type isx enables, in the template or tool that declares it."), said.warnings());
         verifyNoInteractions(incus);
     }
 
@@ -207,7 +207,7 @@ class GuestProvisioningTest {
         var said = RecordingOutput.during(() -> GuestProvisioning.enablePackageRepos(
                 new Container(incus, "test"), imageDef, List.of(), List.of(), Map.of()));
 
-        assertEquals(List.of("A package_repos entry of type 'copr' has no name, skipping it"), said.warnings());
+        assertEquals(List.of("A package_repos entry of type 'copr' is skipped: it does not set a name.\n" + "Give it the repository's name in the template or tool that declares it."), said.warnings());
         verifyNoInteractions(incus);
     }
 
@@ -764,7 +764,7 @@ class GuestProvisioningTest {
 
         assertNull(capturedWrite(incus, AGY_SETTINGS));
         assertEquals(1, said.warnings().size());
-        assertTrue(said.warnings().get(0).startsWith("Could not update " + AGY_SETTINGS), said.warnings().toString());
+        assertTrue(said.warnings().get(0).startsWith("Antigravity CLI may ask whether to trust the template's repositories: could not update " + AGY_SETTINGS), said.warnings().toString());
     }
 
     @Test
@@ -1308,7 +1308,7 @@ class GuestProvisioningTest {
         var ex = new dev.incusspawn.incus.IncusException[1];
         var said = RecordingOutput.during(() -> ex[0] = assertThrows(dev.incusspawn.incus.IncusException.class,
                 () -> GuestProvisioning.enablePackageRepos(new Container(incus, "test"), imageDef, List.of(), List.of(), Map.of())));
-        assertTrue(said.warnings().contains("Unknown package_repos type 'x ]0;pwned ' for 'a b', skipping it"), said.warnings().toString());
+        assertTrue(said.warnings().contains("The package repository a b is skipped: its type 'x ]0;pwned ' is not one isx knows.\n" + "Set its type to copr, the one type isx enables, in the template or tool that declares it."), said.warnings().toString());
         // Everything reported, a live step's progress, the failed COPR step and its output included, shows the names as text
         said.events().stream().map(RecordingOutput.Event::text).filter(java.util.Objects::nonNull).forEach(w -> assertEquals(dev.incusspawn.util.TerminalLink.plainText(w), w, w.replace("\033", "ESC")));
         assertTrue(ex[0].getMessage().startsWith("Failed to enable COPR repo "), ex[0].getMessage());

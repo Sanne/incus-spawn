@@ -281,7 +281,8 @@ class ClaudeCallTimeTokenTest {
     void aMergeThatCannotReadTheFileSaysWhy() {
         var recorded = dev.incusspawn.util.RecordingOutput.during(() -> ClaudeSetup.mergeClaudeJson(
                 new IncusClient.ExecResult(0, "{\"mcpServers\": {\"a\": \"\\q\"}}", ""), FRESH_CLAUDE_JSON));
-        assertEquals(List.of(ClaudeSetup.CLAUDE_JSON_PATH + " is not valid JSON: Invalid escape '\\q' at line 1, column 24;"
-                + " rewriting it drops what earlier layers put there"), recorded.warnings());
+        assertEquals(List.of(ClaudeSetup.CLAUDE_JSON_PATH + " is not valid JSON: Invalid escape '\\q' at line 1, column 24\n"
+                + "The file is written anew, so it drops what the templates this one is built on put there."),
+                recorded.warnings());
     }
 }

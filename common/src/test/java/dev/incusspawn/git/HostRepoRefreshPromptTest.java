@@ -44,7 +44,7 @@ class HostRepoRefreshPromptTest {
         assertTrue(System.nanoTime() - start < 30_000_000_000L, "fails fast");
 
         var warning = said.events(RecordingOutput.Kind.WARN).stream()
-                .filter(w -> w.msg().contains("Fetch failed for releases")).findFirst().orElseThrow();
+                .filter(w -> w.msg().contains("Could not fetch releases")).findFirst().orElseThrow();
         assertFalse(warning.msg().contains("Permission denied"), "isx's warning holds none of Git's words: " + warning);
         var lines = warning.details();
         int quoted = lines.indexOf("Git's output:");

@@ -586,7 +586,7 @@ public class ClaudeSetup implements ToolSetup {
                 why = Jjq.brief(e);
             }
         }
-        BuildOutput.warn(why + "; rewriting it drops what earlier layers put there");
+        BuildOutput.warn(why, "The file is written anew, so it drops what the templates this one is built on put there.");
         return isxJson;
     }
 

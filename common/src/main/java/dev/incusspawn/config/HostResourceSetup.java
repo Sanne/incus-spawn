@@ -254,7 +254,7 @@ public final class HostResourceSetup {
             throw new HostPathOutsideProjectException("Tool '" + shown(tool) + "' is project-local,\n"
                     + "  so the host paths it uses must stay inside the project directory " + shown(root) + ",\n"
                     + "  but skill source '" + shown(source) + "' " + shown(escape) + ".\n"
-                    + "  A cloned repository must not be able to copy your files into a container.\n"
+                    + "  A cloned repository must not be able to copy your files into an instance.\n"
                     + "  If you trust this tool, move it to ~/.config/incus-spawn/tools/ or a configured search path.");
         }
         return realPathOfExistingPrefix(root.resolve(source).normalize(), new int[1]).toString();
@@ -274,7 +274,7 @@ public final class HostResourceSetup {
                 + "  so the host paths it uses must stay inside the project directory "
                 + shown(realPath(def.getProjectRoot())) + ",\n"
                 + "  but " + shown(what) + " " + shown(escape) + ".\n"
-                + "  A cloned repository must not be able to copy or mount your files into a container.\n"
+                + "  A cloned repository must not be able to copy or mount your files into an instance.\n"
                 + "  If you trust this template, move it to " + ImageDef.userImagesDir()
                 + " or a configured search path.");
     }
@@ -288,8 +288,8 @@ public final class HostResourceSetup {
         if (hr.getConfinedTo() == null) return;
         var escape = findEscape(Path.of(hr.getSource()), Path.of(hr.getConfinedTo()), hr.getMode());
         if (escape != null) {
-            throw new HostPathOutsideProjectException("Host-resource '" + shown(hr.getSource())
-                    + "' comes from a project-local template and must stay inside " + shown(hr.getConfinedTo())
+            throw new HostPathOutsideProjectException("The host resource " + shown(hr.getSource())
+                    + " comes from a project-local template, so it must stay inside " + shown(hr.getConfinedTo())
                     + ", but it " + shown(escape) + ".");
         }
     }
@@ -429,8 +429,9 @@ public final class HostResourceSetup {
                     applyOverlay(container, hr);
                     overlayEntries.add(hr);
                 }
-                default -> BuildOutput.warn("unknown host-resource mode '" + shown(hr.getMode())
-                        + "' for " + shown(hr.getSource()) + ", skipping.");
+                default -> BuildOutput.warn("The host resource " + shown(hr.getSource()) + " is skipped: its mode '"
+                        + shown(hr.getMode()) + "' is not one isx knows.",
+                        "Set its mode to copy, readonly or overlay in the template's definition.");
             }
         }
         if (!overlayEntries.isEmpty()) {
@@ -452,13 +453,15 @@ public final class HostResourceSetup {
                 verifyConfined(hr);
             } catch (HostPathOutsideProjectException e) {
                 removeExistingDevice(incus, container, deviceNameForMode(hr));
-                out.warn(e.getMessage() + " (device removed)");
+                out.warn(e.getMessage(), container + " starts without it.");
                 continue;
             }
             var expandedSource = expandHostTilde(hr.getSource());
             if (!Files.exists(Path.of(expandedSource))) {
                 removeExistingDevice(incus, container, deviceNameForMode(hr));
-                out.warn("host-resource source not found: " + shown(hr.getSource()) + " (device removed)");
+                out.warn("The host resource " + shown(hr.getSource()) + " is no longer on the host, so "
+                        + container + " starts without it.",
+                        "A branch made after it is back mounts it again.");
             }
         }
     }
@@ -493,7 +496,7 @@ public final class HostResourceSetup {
                     verifyConfined(hr);
                 } catch (HostPathOutsideProjectException e) {
                     removeExistingDevice(incus, container, deviceNameForMode(hr));
-                    BuildOutput.warn(e.getMessage() + " (skipping)");
+                    BuildOutput.warn(e.getMessage(), container + " is made without it.");
                     continue;
                 }
             }
@@ -529,7 +532,8 @@ public final class HostResourceSetup {
                 }
                 incus.deviceRemove(container, deviceNameForMode(hr));
             } catch (Exception e) {
-                BuildOutput.warn("failed to remove build device: " + shown(e.getMessage()));
+                BuildOutput.warn("Could not detach the host resource " + shown(hr.getSource()) + " from the build: "
+                        + shown(e.getMessage()));
             }
         }
     }
@@ -558,7 +562,8 @@ public final class HostResourceSetup {
             }
             return result;
         } catch (RuntimeException e) {
-            out.warn("could not parse host-resources metadata: " + shown(e.getMessage()));
+            out.warn("Could not read the host resources the template recorded, so they are skipped: "
+                    + shown(e.getMessage()));
             return List.of();
         }
     }
@@ -594,7 +599,7 @@ public final class HostResourceSetup {
     /** Warns and returns true when the resource's host source is gone, so the caller skips it. */
     private static boolean warnIfMissing(ImageDef.HostResource hr) {
         if (sourceExists(hr)) return false;
-        BuildOutput.warn("host-resource source not found: " + shown(hr.getSource()) + " (skipping)");
+        BuildOutput.warn("The host resource " + shown(hr.getSource()) + " is not on the host, so it is skipped.");
         return true;
     }
 
@@ -626,7 +631,8 @@ public final class HostResourceSetup {
                 chownHomeParents(container, containerPath);
                 BuildOutput.note("Copied " + shown(hr.getSource()) + " -> " + shown(containerPath));
             } catch (IOException e) {
-                BuildOutput.warn("failed to download " + shown(hr.getSource()) + ": " + shown(e.getMessage()));
+                BuildOutput.warn("Could not download the host resource " + shown(hr.getSource()) + ", so it is skipped: "
+                        + shown(e.getMessage()));
             }
         } else {
             if (warnIfMissing(hr)) return;
@@ -692,8 +698,8 @@ public final class HostResourceSetup {
                 + "mount -t overlay overlay -o \"lowerdir=$1,upperdir=$2,workdir=$3,metacopy=off\" \"$4\"",
                 "sh", lowerDir, upperDir, workDir, containerPath);
         if (!mountResult.success()) {
-            BuildOutput.warn("overlay mount failed for " + shown(hr.getSource())
-                    + ": " + shown(mountResult.stderr().strip()));
+            BuildOutput.warn("Could not mount the host resource " + shown(hr.getSource()) + " as an overlay, so it is skipped: "
+                    + shown(mountResult.stderr().strip()));
             return;
         }
 

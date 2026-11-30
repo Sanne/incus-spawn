@@ -62,7 +62,8 @@ final class GuestUpdate {
                         result.stderr().strip());
             }
         } catch (RuntimeException e) {
-            BuildOutput.warn("Could not empty /tmp in " + name + ": " + e.getMessage());
+            BuildOutput.warn("Could not empty /tmp in " + name + "; what is left there stays in the template.",
+                    String.valueOf(e.getMessage()));
         }
     }
 
