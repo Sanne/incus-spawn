@@ -121,9 +121,8 @@ final class GoogleAuthRoute {
     private final MitmProxy proxy;
     private final io.vertx.core.Vertx vertx;
     private final GoogleSessionStore store;
-    /** How many refreshes joined one already in flight; read by tests. */
-    final java.util.concurrent.atomic.AtomicInteger joined = new java.util.concurrent.atomic.AtomicInteger();
-    private final Map<String, Future<Refreshed>> refreshes = new ConcurrentHashMap<>();
+    /** One upstream refresh per session and generation at a time. */
+    final SingleFlight<String, Refreshed> refreshes = new SingleFlight<>();
     /** The sessions whose token the backend refused, by {@link #sessionKey} and generation. */
     private final Map<String, Set<Long>> refused = new ConcurrentHashMap<>();
     private final Map<String, Long> lastUpstream = new ConcurrentHashMap<>();
@@ -581,11 +580,10 @@ final class GoogleAuthRoute {
             var tokenRefused = isRefused(session);
             if (secondsLeft > REFRESH_WINDOW_SECONDS && !tokenRefused) return Future.succeededFuture(Refreshed.ok(session));
             var usable = secondsLeft > 0 && !tokenRefused;
-            var inFlight = refreshes.get(tokenKey(session));
-            if (inFlight != null) {
+            var tokenKey = tokenKey(session);
+            if (refreshes.isInFlight(tokenKey)) {
                 if (usable) return Future.succeededFuture(Refreshed.ok(session));
-                joined.incrementAndGet();
-                return inFlight;
+                return refreshes.join(tokenKey, () -> upstreamRefresh(req, session, form));
             }
             var last = lastUpstream.get(key);
             var waitMillis = last == null ? 0 : MIN_UPSTREAM_INTERVAL_MILLIS - (System.currentTimeMillis() - last);
@@ -593,11 +591,7 @@ final class GoogleAuthRoute {
                 return usable ? Future.succeededFuture(Refreshed.ok(session))
                         : vertx.executeBlocking(() -> newerOrLater(session, waitMillis), false);
             }
-            return refreshes.computeIfAbsent(tokenKey(session), k -> {
-                var started = upstreamRefresh(req, session, form);
-                started.onComplete(ar -> refreshes.remove(k));
-                return started;
-            });
+            return refreshes.join(tokenKey, () -> upstreamRefresh(req, session, form));
         }).onComplete(ar -> {
             if (ar.failed()) {
                 ProxyLog.warn("Google refresh failed: " + ar.cause().getMessage());
@@ -630,7 +624,12 @@ final class GoogleAuthRoute {
                             e -> {
                                 ProxyLog.warn("Google refresh for gemini account '" + session.account()
                                         + "' got no answer: " + e.getMessage());
-                                return Future.failedFuture(e);
+                                // Google does not rotate refresh tokens, so a failed or unanswered
+                                // request leaves nothing half-rotated: clear the refreshing marker.
+                                return vertx.executeBlocking(() -> {
+                                    store.abandonRefresh(session);
+                                    return (Refreshed) null;
+                                }, false).transform(ignored -> Future.failedFuture(e));
                             });
         });
     }

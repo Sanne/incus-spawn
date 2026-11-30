@@ -21,6 +21,7 @@ class SingleFlightTest {
             started.incrementAndGet();
             return work.future();
         });
+        assertTrue(flight.isInFlight("k"));
         var second = flight.join("k", () -> {
             started.incrementAndGet();
             return Future.succeededFuture("other");
@@ -32,6 +33,7 @@ class SingleFlightTest {
         assertEquals("answer", first.result());
         assertEquals("answer", second.result());
         assertTrue(flight.isEmpty());
+        assertTrue(!flight.isInFlight("k"));
     }
 
     @Test

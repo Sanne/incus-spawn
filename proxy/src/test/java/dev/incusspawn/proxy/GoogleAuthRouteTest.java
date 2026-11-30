@@ -64,6 +64,7 @@ class GoogleAuthRouteTest {
     static volatile String mintedEmail = "user@example.invalid";
     static volatile long mintedTtlSeconds = 3599;
     static volatile boolean mintRefreshToken = true;
+    static volatile boolean dropTokenConnection;
 
     @BeforeAll
     static void start() throws Exception {
@@ -118,6 +119,7 @@ class GoogleAuthRouteTest {
         mintedEmail = "user@example.invalid";
         mintedTtlSeconds = 3599;
         mintRefreshToken = true;
+        dropTokenConnection = false;
         proxy.clearAuthError();
         proxy.googleAuth.forgetMinted();
         proxy.proofIdentifies = (remote, local) -> false;
@@ -203,6 +205,10 @@ class GoogleAuthRouteTest {
             if (GoogleAccounts.TOKEN.equals(host) && req.path().equals("/token")) {
                 tokenRequests.incrementAndGet();
                 tokenBodies.add(body.toString());
+                if (dropTokenConnection) {
+                    req.connection().close();
+                    return;
+                }
                 if (tokenError != null) {
                     resp.setStatusCode(tokenErrorStatus).end("{\"error\":\"" + tokenError + "\",\"error_description\":\"stub\"}");
                     return;
@@ -645,6 +651,16 @@ class GoogleAuthRouteTest {
         assertNotNull(proxy.authError, "the default account's standing error is reported");
         assertTrue(proxy.authError.contains("gemini account 'home'"), proxy.authError);
         assertNull(store.read(ACCOUNT).refreshing(), "the abandoned attempt leaves no record");
+    }
+
+    @Test
+    void aFailedUpstreamSendAbandonsTheRefreshingMarker() throws Exception {
+        store.create(ACCOUNT, real(-10));
+        dropTokenConnection = true;
+        var reply = token(form(refreshForm(GooglePlaceholders.refreshToken(digest()))));
+
+        assertEquals(502, reply.status(), reply.body());
+        assertNull(store.read(ACCOUNT).refreshing(), "send failure must clear the refreshing marker");
     }
 
     @Test
