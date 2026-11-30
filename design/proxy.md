@@ -1182,6 +1182,7 @@ agy keeps its token in the OS keyring, and without one, as no instance has, in `
 A missing file is seeded with the look-alikes and an expiry in the past, in a home agy is configured in (its directory exists; agy's `/logout` removes the file alone), so agy's first request is a refresh: answered from the session, or refused with a message when the account has not signed in, which makes agy show its sign-in.
 The proxy holds no credential seed, so at the exchange it cannot mint the instance's proof: it mints a digest for that run, honoured from memory for a day and bound to the instance that signed in (at an address the registry names, that instance on that account; on macOS, that instance still running), and the next login's script replaces it with the proof.
 A proxy restart forgets it; agy's refresh is then refused and the next login shell repairs the file.
+While the last instance listing failed, a minted digest is refused like every proof, since that binding rests on the stale listing; a listing that is only slow still serves it, as it serves known proofs.
 
 **Refreshes ride the guest's own request.**
 Google's token endpoint wants the client secret on a refresh too, so the proxy sends agy's request with the real refresh token in place of the placeholder, when the real token is within five minutes of expiry or the backend refused it, else it answers from the session.
