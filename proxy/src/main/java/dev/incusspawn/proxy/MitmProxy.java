@@ -1430,7 +1430,8 @@ public class MitmProxy {
             var caller = callerAt(address);
             var routes = configState.hostRoutes();
             // The route, decided once: which branch authorizes also decides how the flow is counted
-            var hostRoute = domain != null && HostRouteRelay.claims(routes, clientReq);
+            var hostRoute = domain != null
+                    && (HostRouteRelay.claims(routes, clientReq) || HostRouteRelay.claimsName(routes, domain));
             // By its name as extractDomain reads it too: a Host whose port Vert.x cannot parse has
             // no authority, and isx mcp then answers it 421 rather than it being relayed
             var mcp = McpBridge.claims(clientReq) || ProxyConfig.MCP_DOMAIN.equals(domain);
@@ -1912,7 +1913,8 @@ public class MitmProxy {
             domainRef.set(domain);
             var caller = callerAt(address);
             var mcp = McpBridge.claims(handshake) || ProxyConfig.MCP_DOMAIN.equals(domain);
-            var hostOrMcp = mcp || HostRouteRelay.claims(configState.hostRoutes(), handshake);
+            var routes = configState.hostRoutes();
+            var hostOrMcp = mcp || HostRouteRelay.claims(routes, handshake) || HostRouteRelay.claimsName(routes, domain);
             if (!hostOrMcp && domain != null && chatGpt.handles(domain)) {
                 // ChatGPT's own route (#1332): it rejects a claimed handshake itself, or relays it
                 var byProof = caller == null && proofIdentifiesCaller(handshake.remoteAddress(), handshake.localAddress());

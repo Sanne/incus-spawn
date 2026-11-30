@@ -102,6 +102,15 @@ final class HostRouteRelay {
         return !routes.isEmpty() && (isRouted(routes, CallerCheck.hostOf(ws)) || isRouted(routes, CallerCheck.sniOf(ws)));
     }
 
+    /**
+     * Whether {@code name}, a request's name as {@code MitmProxy.extractDomain} reads it, is a
+     * route's or under one: a {@code Host} whose port Vert.x cannot parse has no authority for
+     * {@link #claims} to read, and such a request must still be the relay's to refuse, never relayed.
+     */
+    static boolean claimsName(Map<String, Served> routes, String name) {
+        return !routes.isEmpty() && isRouted(routes, name);
+    }
+
     private static boolean isRouted(Map<String, Served> routes, String name) {
         return name != null && routes.keySet().stream()
                 .anyMatch(route -> name.equals(route) || HostRoutes.isUnder(name, route));
