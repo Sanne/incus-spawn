@@ -802,8 +802,8 @@ class Upstream {
 
         private void check() {
             if (over) return;
-            // Not a stall
-            if (uploading || holdingResponse) touch();
+            // Not a stall: either the client is uploading, or a sink (client or cache disk) holds upstream back
+            if (uploading || holdingResponse || (upResp != null && upResp.isHeld())) touch();
             var left = silenceLeftMillis(clientActive);
             if (left > 0) {
                 timer = vertx.setTimer(left, id -> check());
@@ -1079,16 +1079,17 @@ class Upstream {
                 && status != 204 && status != 304 && (status < 100 || status >= 200)) {
             clientResp.setChunked(true);
         }
+        var clientHold = upResp.newLease();
         upResp.handler(chunk -> {
             if (tap != null) tap.accept(chunk);
             clientResp.write(chunk);
             if (watchdog != null) watchdog.touch();
             if (clientResp.writeQueueFull()) {
-                upResp.hold();
+                clientHold.hold();
                 if (watchdog != null) watchdog.holdingResponse(true);
                 clientResp.drainHandler(v -> {
                     if (watchdog != null) watchdog.holdingResponse(false);
-                    upResp.release();
+                    clientHold.release();
                 });
             }
         });

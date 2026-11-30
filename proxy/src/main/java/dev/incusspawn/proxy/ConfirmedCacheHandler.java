@@ -268,11 +268,17 @@ final class ConfirmedCacheHandler {
             }
             var headers = storedHeaders(resp);
             var etag = resp.getHeader("ETag");
-            // A slow disk holds upstream back as a slow client does, so the object never queues in the heap
+            var diskHold = hold.newLease();
+            fill.onFailure(diskHold::release);
+            // A slow disk holds its own lease on upstream independently of the client response's lease,
+            // so draining one sink never resumes upstream while the other is still full.
             upstream.relayResponse(req, host, hold, started, chunk -> {
                 fill.write(chunk);
-                holdWhileFull(fill, hold);
-            }, v -> fill.end(etag, length, headers));
+                holdWhileFull(fill, diskHold);
+            }, v -> {
+                diskHold.release();
+                fill.end(etag, length, headers);
+            });
         });
     }
 
@@ -335,16 +341,20 @@ final class ConfirmedCacheHandler {
                     fill.abandon();
                     hold.reset();
                 });
+                var diskHold = hold.newLease();
+                fill.onFailure(diskHold::release);
                 hold.handler(chunk -> {
                     fill.write(chunk);
-                    holdWhileFull(fill, hold);
+                    holdWhileFull(fill, diskHold);
                 });
                 hold.endHandler(v -> {
                     vertx.cancelTimer(deadline);
+                    diskHold.release();
                     fill.end(etag, length, stored).onComplete(done -> filling.remove(object, token));
                 });
                 hold.exceptionHandler(err -> {
                     vertx.cancelTimer(deadline);
+                    diskHold.release();
                     filling.remove(object, token);
                     fill.abandon();
                 });
@@ -354,10 +364,10 @@ final class ConfirmedCacheHandler {
     }
 
     /** Holds upstream's response back while the fill's file has more queued than it takes. */
-    private static void holdWhileFull(Fill fill, ResponseHold hold) {
-        if (!fill.file.writeQueueFull()) return;
-        hold.hold();
-        fill.file.drainHandler(v -> hold.release());
+    private static void holdWhileFull(Fill fill, ResponseHold.Lease lease) {
+        if (fill.over || fill.failed || !fill.file.writeQueueFull()) return;
+        lease.hold();
+        fill.file.drainHandler(v -> lease.release());
     }
 
     private static void copyHeaders(List<Map.Entry<String, String>> headers, HttpClientRequest upReq, String host) {
@@ -451,13 +461,22 @@ final class ConfirmedCacheHandler {
         boolean failed;
         boolean over;
         boolean released;
+        Runnable failureHook;
 
         Fill(Path object, Path temp, AsyncFile file, long reserved) {
             this.object = object;
             this.temp = temp;
             this.file = file;
             this.reserved = reserved;
-            file.exceptionHandler(err -> failed = true);
+            file.exceptionHandler(err -> {
+                failed = true;
+                if (failureHook != null) failureHook.run();
+            });
+        }
+
+        void onFailure(Runnable hook) {
+            this.failureHook = hook;
+            if (failed && hook != null) hook.run();
         }
 
         /** Gives the reservation back: as written when the copy stayed on disk, else as never written. */
