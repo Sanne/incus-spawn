@@ -2889,7 +2889,8 @@ public class MitmProxy {
                         return true;
                     })
                     .recover(e -> {
-                        if (ctx.usesDefaultCredentials()) setAuthError(e.getMessage(), VERTEX_AUTH_HINT);
+                        // An interrupted fetch says nothing about the login: it records no auth error
+                        if (ctx.usesDefaultCredentials() && !interruptedFetch(e)) setAuthError(e.getMessage(), VERTEX_AUTH_HINT);
                         return Future.succeededFuture(false);
                     });
         } else if (ANTHROPIC_DOMAINS.contains(domain)) {
@@ -2972,9 +2973,9 @@ public class MitmProxy {
 
     /** The token from {@code gcloud}; overridable so tests need none. */
     String fetchGcloudToken() {
+        Process process = null;
         try {
-            var pb = new ProcessBuilder("gcloud", "auth", "print-access-token");
-            var process = pb.start();
+            process = new ProcessBuilder("gcloud", "auth", "print-access-token").start();
             if (!process.waitFor(GCLOUD_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
                 process.destroyForcibly();
                 throw new RuntimeException("gcloud auth print-access-token timed out after "
@@ -2991,13 +2992,22 @@ public class MitmProxy {
             }
             return stdout;
         } catch (InterruptedException e) {
+            // Interrupted, not refused: gcloud is stopped and its login is not blamed
+            process.destroyForcibly();
             Thread.currentThread().interrupt();
-            throw new RuntimeException("Failed to obtain GCP access token: " + e.getMessage() +
-                    ". Ensure 'gcloud' is installed and 'gcloud auth login' has been run.", e);
+            throw new RuntimeException("Interrupted while waiting for gcloud auth print-access-token", e);
         } catch (IOException e) {
             throw new RuntimeException("Failed to obtain GCP access token: " + e.getMessage() +
                     ". Ensure 'gcloud' is installed and 'gcloud auth login' has been run.", e);
         }
+    }
+
+    /** Whether {@code e} is a token fetch that was interrupted, not one gcloud refused. */
+    static boolean interruptedFetch(Throwable e) {
+        for (var cause = e; cause != null; cause = cause.getCause()) {
+            if (cause instanceof InterruptedException) return true;
+        }
+        return false;
     }
 
     boolean hasFreshVertexToken() {
@@ -3105,7 +3115,9 @@ public class MitmProxy {
         }
         acquireVertexAccessToken()
                 .onSuccess(token -> clearAuthError())
-                .onFailure(e -> recordProbeAuthError(e.getMessage()))
+                .onFailure(e -> {
+                    if (!interruptedFetch(e)) recordProbeAuthError(e.getMessage());
+                })
                 .onComplete(ar -> {
                     releaseAuthRevalidation();
                     sendHealthResponse(req);
