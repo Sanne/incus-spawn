@@ -3,13 +3,12 @@ package dev.incusspawn.proxy;
 import dev.incusspawn.OwnDirectory;
 
 import java.io.IOException;
-import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.GeneralSecurityException;
@@ -29,7 +28,6 @@ final class PrivatePartitions {
 
     private static final String KEY_FILE = ".key";
     private static final int KEY_BYTES = 32;
-    private static final Set<PosixFilePermission> OWNER_ONLY = PosixFilePermissions.fromString("rw-------");
     private static final Set<PosixFilePermission> OWNER_ONLY_DIR = PosixFilePermissions.fromString("rwx------");
 
     private PrivatePartitions() {}
@@ -56,52 +54,51 @@ final class PrivatePartitions {
     static byte[] loadOrCreateKey(Path dir, Consumer<String> warn) {
         try {
             var parent = dir.toAbsolutePath().getParent();
-            if (parent != null) {
-                if (Files.isSymbolicLink(parent)) throw new IOException(OwnDirectory.isALink(parent, "the proxy"));
-                OwnDirectory.create(parent);
-            }
-            var uid = HostRouteSecret.ownUid(parent != null ? parent : dir);
-            return loadOrCreateKey(dir, warn, uid, uid);
+            Files.createDirectories(parent);
+            // Probed here, never cached: the cache may be on another disk, whose uids are not the config's
+            return loadOrCreateKey(dir, warn, HostRouteSecret.probedUid(parent));
         } catch (IOException | RuntimeException e) {
             warn.accept("Cannot use the private Maven cache's key: " + e.getMessage());
             return null;
         }
     }
 
-    /** Testable overload with explicit expected {@code uid} and {@code privateGroup} for parent directory checks. */
-    static byte[] loadOrCreateKey(Path dir, Consumer<String> warn, Integer uid, Integer privateGroup) {
+    /**
+     * As above, with {@code .private} and the key required to belong to {@code uid}: tests name
+     * another. The Maven cache around {@code dir} is not checked, so it may be a link that puts it
+     * on another disk, or writable by a shared group: {@code .private} is the proxy's user's alone
+     * to change, so nothing in it can be swapped whatever its parent is.
+     */
+    static byte[] loadOrCreateKey(Path dir, Consumer<String> warn, Integer uid) {
         var file = dir.resolve(KEY_FILE);
         try {
-            if (Files.isSymbolicLink(dir)) throw new IOException(OwnDirectory.isALink(dir, "the proxy"));
-            var parent = dir.toAbsolutePath().getParent();
-            if (parent != null) {
-                if (Files.isSymbolicLink(parent)) throw new IOException(OwnDirectory.isALink(parent, "the proxy"));
-                OwnDirectory.create(parent);
-                OwnDirectory.require(parent, uid, privateGroup, "the proxy");
-            }
-            if (!Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) {
-                try {
-                    if (isPosix(parent != null ? parent : dir)) {
-                        Files.createDirectory(dir, PosixFilePermissions.asFileAttribute(OWNER_ONLY_DIR));
-                    } else {
-                        Files.createDirectory(dir);
-                    }
-                } catch (FileAlreadyExistsException raced) {
-                    // Another proxy made it: verified below.
+            try {
+                if (OwnDirectory.isPosix(dir)) {
+                    Files.createDirectory(dir, PosixFilePermissions.asFileAttribute(OWNER_ONLY_DIR));
+                } else {
+                    Files.createDirectory(dir);
                 }
+            } catch (FileAlreadyExistsException exists) {
+                // Made earlier, or by another proxy just now: checked below like any existing one
+            }
+            if (Files.isSymbolicLink(dir)) throw new IOException(OwnDirectory.isALink(dir, "the proxy"));
+            // Before the repair, which opens it: a FIFO there would block the open, and a file is no directory
+            if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) throw new IOException(dir + " is not a directory");
+            if (uid != null && OwnDirectory.uidOf(dir) != uid) {
+                throw new IOException(dir + " belongs to uid " + OwnDirectory.uidOf(dir) + ", not to uid " + uid
+                        + ", whom the proxy runs as (chown it)");
+            }
+            if (OwnDirectory.isPosix(dir)) {
+                // Repaired before it is checked, never through a link
+                Files.getFileAttributeView(dir, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS)
+                        .setPermissions(OWNER_ONLY_DIR);
             }
             OwnDirectory.require(dir, uid, null, "the proxy");
-            if (isPosix(dir)) {
-                var dirPerms = Files.getPosixFilePermissions(dir, LinkOption.NOFOLLOW_LINKS);
-                if (!OWNER_ONLY_DIR.equals(dirPerms)) {
-                    Files.setPosixFilePermissions(dir, OWNER_ONLY_DIR);
-                }
-            }
             if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
                 var key = new byte[KEY_BYTES];
                 new SecureRandom().nextBytes(key);
-                var temporary = isPosix(dir)
-                        ? Files.createTempFile(dir, KEY_FILE, ".tmp", PosixFilePermissions.asFileAttribute(OWNER_ONLY))
+                var temporary = OwnDirectory.isPosix(dir)
+                        ? Files.createTempFile(dir, KEY_FILE, ".tmp", PosixFilePermissions.asFileAttribute(OwnDirectory.OWNER_ONLY_FILE))
                         : Files.createTempFile(dir, KEY_FILE, ".tmp");
                 try {
                     Files.write(temporary, key);
@@ -112,32 +109,17 @@ final class PrivatePartitions {
                     Files.deleteIfExists(temporary);
                 }
             }
-            if (Files.isSymbolicLink(file)) throw new IOException(file + " is a symbolic link");
-            if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw new IOException(file + " is not a regular file");
-            if (uid != null && OwnDirectory.uidOf(file) != uid) {
-                throw new IOException(file + " belongs to uid " + OwnDirectory.uidOf(file) + ", not to uid " + uid);
-            }
-            if (isPosix(file) && !OWNER_ONLY.equals(Files.getPosixFilePermissions(file, LinkOption.NOFOLLOW_LINKS))) {
-                throw new IOException(file + " is readable by others");
-            }
             byte[] key;
-            try (var channel = Files.newByteChannel(file, Set.of(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS))) {
-                if (channel.size() != KEY_BYTES) throw new IOException(file + " does not hold a key");
-                var buf = ByteBuffer.allocate(KEY_BYTES);
-                while (buf.hasRemaining() && channel.read(buf) >= 0) {
-                    // read it all
-                }
-                if (buf.position() != KEY_BYTES) throw new IOException(file + " does not hold a key");
-                key = buf.array();
+            try {
+                key = OwnDirectory.readOwnerOnly(file, uid, KEY_BYTES, "the proxy");
+            } catch (OwnDirectory.NotOwn e) {
+                throw new IOException(file + " " + e.getMessage(), e);
             }
+            if (key.length != KEY_BYTES) throw new IOException(file + " does not hold a key");
             return key;
         } catch (IOException | UnsupportedOperationException e) {
             warn.accept("Cannot use the private Maven cache's key: " + e.getMessage());
             return null;
         }
-    }
-
-    private static boolean isPosix(Path path) {
-        return path.getFileSystem().supportedFileAttributeViews().contains("posix");
     }
 }

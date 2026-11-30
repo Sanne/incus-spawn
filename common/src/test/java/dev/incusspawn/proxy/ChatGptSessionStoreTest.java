@@ -40,6 +40,17 @@ class ChatGptSessionStoreTest {
     }
 
     @Test
+    void aMissingSessionRootIsMadeSoOtherUsersCannotListItsAccounts() throws Exception {
+        var config = root.resolve("config");
+        var store = new ChatGptSessionStore(() -> config.resolve("openai"));
+        store.create("sso", tokens("a"));
+
+        for (var dir : new Path[] {config, config.resolve("openai")}) {
+            assertEquals("rwx------", PosixFilePermissions.toString(Files.getPosixFilePermissions(dir)), dir.toString());
+        }
+    }
+
+    @Test
     void aRefreshCommitsOnlyToTheSessionAndGenerationItStartedFrom() {
         var store = store();
         var session = store.create("sso", tokens("a"));

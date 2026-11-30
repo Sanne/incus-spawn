@@ -9,10 +9,7 @@ import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
-import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
-import java.util.Set;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
@@ -44,7 +41,6 @@ public final class HostRouteSecret {
     private static final int MAX_BYTES = 4096;
     /** At least 32 characters (a generated one is 64 hex), and only what a header value carries unchanged. */
     private static final Pattern USABLE = Pattern.compile("[A-Za-z0-9._~+/=-]{32,256}");
-    private static final Set<PosixFilePermission> OWNER_ONLY = PosixFilePermissions.fromString("rw-------");
 
     private HostRouteSecret() {}
 
@@ -172,7 +168,7 @@ public final class HostRouteSecret {
         if (!Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) {
             OwnDirectory.create(dir.getParent());
             try {
-                if (isPosix(dir.getParent())) {
+                if (OwnDirectory.isPosix(dir.getParent())) {
                     Files.createDirectory(dir, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
                 } else {
                     Files.createDirectory(dir);
@@ -194,8 +190,8 @@ public final class HostRouteSecret {
         // Written whole under another name, owner-only from the start, then linked into place,
         // which never replaces: a controller never reads a half-written file, and two proxies
         // creating it at once agree on the one that landed first (a rename would replace it)
-        var tmp = isPosix(dir)
-                ? Files.createTempFile(dir, TEMPORARY, ".tmp", PosixFilePermissions.asFileAttribute(OWNER_ONLY))
+        var tmp = OwnDirectory.isPosix(dir)
+                ? Files.createTempFile(dir, TEMPORARY, ".tmp", PosixFilePermissions.asFileAttribute(OwnDirectory.OWNER_ONLY_FILE))
                 : Files.createTempFile(dir, TEMPORARY, ".tmp");
         try {
             Files.writeString(tmp, InstanceSecret.generate() + "\n", StandardCharsets.US_ASCII);
@@ -237,26 +233,11 @@ public final class HostRouteSecret {
      * in between. The open does not follow a link either way.
      */
     static String read(Path file, Integer uid) throws IOException {
-        if (Files.isSymbolicLink(file)) throw new Unusable("is a link, not a regular file");
-        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw new Unusable("is not a regular file");
-        if (uid != null && OwnDirectory.uidOf(file) != uid) {
-            throw new Unusable("belongs to uid " + OwnDirectory.uidOf(file) + ", not to uid " + uid + ", whom the proxy runs as (chown it)");
-        }
-        if (isPosix(file)) {
-            var permissions = Files.getPosixFilePermissions(file, LinkOption.NOFOLLOW_LINKS);
-            if (!permissions.contains(PosixFilePermission.OWNER_READ)
-                    || permissions.stream().anyMatch(p -> !OWNER_ONLY.contains(p))) {
-                throw new Unusable("must be readable by its owner only (chmod 600 it)");
-            }
-        }
         String secret;
-        try (var channel = Files.newByteChannel(file, Set.of(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS))) {
-            if (channel.size() > MAX_BYTES) throw new Unusable("is too large to be a secret");
-            var bytes = java.nio.ByteBuffer.allocate((int) channel.size());
-            while (bytes.hasRemaining() && channel.read(bytes) >= 0) {
-                // read it all
-            }
-            secret = new String(bytes.array(), 0, bytes.position(), StandardCharsets.US_ASCII).strip();
+        try {
+            secret = new String(OwnDirectory.readOwnerOnly(file, uid, MAX_BYTES, "the proxy"), StandardCharsets.US_ASCII).strip();
+        } catch (OwnDirectory.NotOwn e) {
+            throw new Unusable(e.getMessage());
         }
         if (!USABLE.matcher(secret).matches()) {
             throw new Unusable("must hold 32 to 256 characters of [A-Za-z0-9._~+/=-] (delete it for a new one)");
@@ -267,10 +248,6 @@ public final class HostRouteSecret {
     /** The uid this process runs as, for tests that name another. */
     static Integer ownUidForTest(Path configDir) throws IOException {
         return ownUid(configDir);
-    }
-
-    private static boolean isPosix(Path file) {
-        return file.getFileSystem().supportedFileAttributeViews().contains("posix");
     }
 
 }
