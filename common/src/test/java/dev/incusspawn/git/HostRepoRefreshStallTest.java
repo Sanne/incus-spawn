@@ -40,7 +40,7 @@ class HostRepoRefreshStallTest {
                     RecordingOutput.during(() -> HostRepoRefresh.refresh(List.of(repo), Map.of(), config)));
 
             var warnings = said.events(RecordingOutput.Kind.WARN).stream().map(RecordingOutput.Event::msg).toList();
-            assertTrue(warnings.stream().anyMatch(w -> w.contains("Fetch failed for releases") && w.contains("stalled")),
+            assertTrue(warnings.stream().anyMatch(w -> w.contains("Could not fetch releases") && w.contains("stalled")),
                     "warning names the stall: " + said.events());
             assertEquals(head, git(host, "rev-parse", "origin/main"), "the existing checkout is untouched");
             assertEquals(List.of(), gitDescendants(), "no Git process survives the stall");

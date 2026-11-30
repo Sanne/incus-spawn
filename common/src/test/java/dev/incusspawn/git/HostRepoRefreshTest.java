@@ -122,7 +122,7 @@ class HostRepoRefreshTest {
         assertTrue(HostRepoRefresh.formatFetchLine(task, progress, 0).contains("details below"));
         var said = RecordingOutput.during(() -> HostRepoRefresh.reportPlain(task, progress));
         assertEquals(List.of(new RecordingOutput.Event(RecordingOutput.Kind.WARN,
-                "Fetch failed for myrepo at /tmp/myrepo; keeping the existing checkout",
+                "Could not fetch myrepo at /tmp/myrepo, so its checkout stays as it was",
                 "isx ran Git without prompts.", "Git's output:", "  | fatal: could not read Username")), said.events());
     }
 

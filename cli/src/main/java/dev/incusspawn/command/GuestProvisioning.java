@@ -212,9 +212,12 @@ public class GuestProvisioning {
         }
         for (var key : allRepos) {
             if (key.name() == null) {
-                BuildOutput.warn(key.type() == null ? "A package_repos entry has no name or type, skipping it"
+                BuildOutput.warn(key.type() == null ? "A package_repos entry is skipped: it sets neither a name nor a type."
                         : "A package_repos entry of type '" + OutputFormat.oneLine(key.type())
-                                + "' has no name, skipping it");
+                                + "' is skipped: it does not set a name.",
+                        key.type() == null
+                                ? "Give it the repository's name and the type copr in the template or tool that declares it."
+                                : "Give it the repository's name in the template or tool that declares it.");
                 continue;
             }
             // A template, project-local included, names its repositories: shown as text (#1610).
@@ -225,9 +228,10 @@ public class GuestProvisioning {
                         state -> state.set(0, stepFrom(
                                 container.exec("dnf", "copr", "enable", "-y", key.name()))));
                 default -> BuildOutput.warn(key.type() == null
-                        ? "package_repos entry '" + shownName + "' has no type, skipping it"
-                        : "Unknown package_repos type '" + OutputFormat.oneLine(key.type())
-                                + "' for '" + shownName + "', skipping it");
+                        ? "The package repository " + shownName + " is skipped: it does not set a type."
+                        : "The package repository " + shownName + " is skipped: its type '"
+                                + OutputFormat.oneLine(key.type()) + "' is not one isx knows.",
+                        "Set its type to copr, the one type isx enables, in the template or tool that declares it.");
             }
         }
     }
@@ -732,7 +736,8 @@ public class GuestProvisioning {
         var path = AntigravitySetup.SETTINGS_PATH;
         var read = container.sh("[ ! -f " + path + " ] || cat " + path);
         if (!read.success()) {
-            BuildOutput.warn("Could not read " + path);
+            BuildOutput.warn("Antigravity CLI may ask whether to trust the template's repositories:"
+                    + " could not read " + path);
             return;
         }
         if (read.stdout().isBlank()) return;
@@ -743,7 +748,8 @@ public class GuestProvisioning {
             container.writeFile(path, updated);
             container.chown(path, "agentuser:agentuser");
         } catch (Exception e) {
-            BuildOutput.warn("Could not update " + path + ": " + BaseCommand.failure(e));
+            BuildOutput.warn("Antigravity CLI may ask whether to trust the template's repositories:"
+                    + " could not update " + path, BaseCommand.failure(e));
         }
     }
 
@@ -759,7 +765,8 @@ public class GuestProvisioning {
 
         var catResult = container.exec("cat", CLAUDE_JSON_PATH);
         if (!catResult.success()) {
-            BuildOutput.warn("Could not read " + CLAUDE_JSON_PATH);
+            BuildOutput.warn("Claude Code may ask whether to trust the template's repositories:"
+                    + " could not read " + CLAUDE_JSON_PATH);
             return;
         }
 
@@ -827,7 +834,8 @@ public class GuestProvisioning {
             container.writeFile(CLAUDE_JSON_PATH, updatedJson);
             container.chown(CLAUDE_JSON_PATH, "agentuser:agentuser");
         } catch (Exception e) {
-            BuildOutput.warn("Could not update " + CLAUDE_JSON_PATH + ": " + BaseCommand.failure(e));
+            BuildOutput.warn("Claude Code may ask whether to trust the template's repositories:"
+                    + " could not update " + CLAUDE_JSON_PATH, BaseCommand.failure(e));
         }
     }
 

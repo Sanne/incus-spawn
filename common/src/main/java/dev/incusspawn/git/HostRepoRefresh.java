@@ -170,8 +170,8 @@ public final class HostRepoRefresh {
     /** isx's reason on the warning's line, its explanation and Git's quoted output under it. */
     static void warnFailed(FetchTask task, TaskProgress progress) {
         var detail = progress.detail() == null || progress.detail().isEmpty() ? "" : " (" + progress.detail() + ")";
-        BuildOutput.warn("Fetch failed for " + task.repoName() + " at " + task.hostPath() + detail
-                + "; keeping the existing checkout", progress.details().toArray(String[]::new));
+        BuildOutput.warn("Could not fetch " + task.repoName() + " at " + task.hostPath() + detail
+                + ", so its checkout stays as it was", progress.details().toArray(String[]::new));
     }
 
     static List<ImageDef.RepoEntry> deduplicateByUrl(List<ImageDef.RepoEntry> repos) {

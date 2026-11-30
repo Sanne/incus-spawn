@@ -41,8 +41,8 @@ public final class MachineId {
             // The format systemd itself writes: a random v4 UUID, lowercase, without dashes
             incus.filePushContent(UUID.randomUUID().toString().replace("-", "") + "\n", name, PATH, "0", "0", "0444");
         } catch (IOException | RuntimeException e) {
-            BuildOutput.warn("failed to give " + name + " a machine-id of its own, it may share its source's: "
-                    + e.getMessage());
+            BuildOutput.warn("Could not give " + name + " a machine ID of its own, so it may share the ID of the"
+                    + " instance it was copied from: " + e.getMessage());
         }
     }
 }

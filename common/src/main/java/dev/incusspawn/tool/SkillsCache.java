@@ -2,6 +2,7 @@ package dev.incusspawn.tool;
 
 import dev.incusspawn.RuntimeConstants;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.OutputFormat;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -52,8 +53,9 @@ public class SkillsCache {
             result = downloadSkillMd(ownerRepo, skillName, http, existingEtag);
         } catch (IOException e) {
             if (hasCached) {
-                BuildOutput.warn("could not refresh skill '" + skillName
-                        + "' from " + ownerRepo + " (offline?), using cached version.");
+                BuildOutput.warn("Could not refresh the skill " + OutputFormat.oneLine(skillName) + " from "
+                        + OutputFormat.oneLine(ownerRepo) + ", so the build uses the copy fetched earlier.",
+                        OutputFormat.oneLine(e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()));
                 return Files.readString(cached);
             }
             throw e;

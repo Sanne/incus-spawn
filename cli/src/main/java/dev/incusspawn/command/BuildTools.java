@@ -456,12 +456,12 @@ public final class BuildTools {
                 effective.add(tool);
             } else if (!tool.implied() && !tool.explicit() && ancestorTool.explicit()
                     && !ancestorTool.parameters().equals(tool.parameters())) {
-                Warnings.warn("Tool '" + tool.name() + "' is set up by template '"
+                Warnings.warn("The tool " + tool.name() + " keeps the parameters "
+                        + OutputFormat.oneLine(String.valueOf(ancestorTool.parameters())) + " that template "
                         + OutputFormat.oneLine(ancestorTemplateNames.get(tool.name()))
-                        + "' with " + OutputFormat.oneLine(String.valueOf(ancestorTool.parameters()))
-                        + ", which beats the " + OutputFormat.oneLine(String.valueOf(tool.parameters()))
-                        + " a requires entry asks for; add an explicit '" + tool.name()
-                        + "' entry to this template to change it.");
+                        + " set up, not the " + OutputFormat.oneLine(String.valueOf(tool.parameters()))
+                        + " a requires entry asks for. To change them, list " + tool.name()
+                        + " in this template's tools.");
             } else if (!tool.implied() && !ancestorTool.parameters().equals(tool.parameters())) {
                 // An implied tool is only required to be installed, and an ancestor installed it: keep its parameters
                 var paramDefs = tool.setup().parameters();

@@ -320,8 +320,8 @@ class BuildToolsTest {
     void anAncestorsExplicitPinOverATransitiveDependencyIsWarnedAbout() {
         var recorded = RecordingOutput.during(() -> childReachingPinnedSshd(true,
                 new ToolDef.ToolRef("sshd", java.util.Map.of("model", "other"))));
-        assertEquals(List.of("Tool 'sshd' is set up by template 'tpl-p' with {model=pinned}, which beats the"
-                + " {model=other} a requires entry asks for; add an explicit 'sshd' entry to this template to change it."),
+        assertEquals(List.of("The tool sshd keeps the parameters {model=pinned} that template tpl-p set up, not the"
+                + " {model=other} a requires entry asks for. To change them, list sshd in this template's tools."),
                 recorded.warnings());
     }
 

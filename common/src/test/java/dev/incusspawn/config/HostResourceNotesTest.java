@@ -85,10 +85,10 @@ class HostResourceNotesTest {
     void missingSourceWarningQuotesTheSourceOnOneLine() {
         for (var mode : List.of("readonly", "copy", "overlay")) {
             assertQuoted(warningsOf(() -> HostResourceSetup.applyForBuild(incus, build,
-                    List.of(collect(mode)), MachineType.CONTAINER)), "host-resource source not found: ");
+                    List.of(collect(mode)), MachineType.CONTAINER)), "The host resource ", " is not on the host");
         }
         assertQuoted(warningsOf(() -> HostResourceSetup.applyForInstance(incus, "i", List.of(collect("readonly")),
-                MachineType.CONTAINER)), "host-resource source not found: ");
+                MachineType.CONTAINER)), "The host resource ", " is not on the host");
     }
 
     @Test
@@ -99,7 +99,7 @@ class HostResourceNotesTest {
                 .build();
         var out = new RecordingOutput();
         HostResourceSetup.removeStaleDevices(incus, "i", metadata, out);
-        assertQuoted(String.join("\n", out.warnings()), "host-resource source not found: ");
+        assertQuoted(String.join("\n", out.warnings()), "The host resource ", " is no longer on the host");
     }
 
     @Test
@@ -113,6 +113,12 @@ class HostResourceNotesTest {
     }
 
     /** One line of {@code out} starts with {@code prefix} and quotes the source; none is forged. */
+    /** As below, for a warning that also says {@code what}: its own words, not a prefix other warnings share. */
+    private static void assertQuoted(String out, String prefix, String what) {
+        assertQuoted(out, prefix);
+        assertTrue(out.lines().anyMatch(l -> l.strip().startsWith(prefix) && l.contains(what)), out);
+    }
+
     private static void assertQuoted(String out, String prefix) {
         assertFalse(out.contains("\u001b[2J"), out);
         assertTrue(out.lines().noneMatch(l -> l.startsWith("Template is valid.")), out);

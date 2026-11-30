@@ -201,7 +201,7 @@ class RepoCloner {
                 for (int idx : attached) releasePrepared(idx);
                 attached.clear();
             } catch (Exception e) {
-                BuildOutput.warn("Could not remove the reference device: " + e.getMessage());
+                BuildOutput.warn("Could not detach the repositories' prepared copies from the build: " + e.getMessage());
             }
         }
     }
@@ -380,7 +380,7 @@ class RepoCloner {
             cleanupDeferred.forEach(idx -> BuildOutput.note(labels.get(idx) + ": Git staging cleanup deferred"));
             // isx's words, then Git's quoted: the step lines hold one line each.
             preparationFailures.forEach((idx, failed) -> BuildOutput.warn(labels.get(idx)
-                    + ": " + failed.getMessage() + (repos.get(idx).isHostSource() ? "." : "; falling back to a clone in the guest."),
+                    + ": " + failed.getMessage() + (repos.get(idx).isHostSource() ? "." : "; it is cloned inside the build instead."),
                     failed.details().toArray(String[]::new)));
             preparationNotRetained.forEach((idx, why) -> BuildOutput.warn(labels.get(idx) + ": " + why));
             for (int i = 0; i < checkoutProblems.length; i++) {
@@ -1082,7 +1082,7 @@ class RepoCloner {
         }
         if (!errors.isEmpty()) {
             throw new IncusException("Failed to " + verb + " " + errors.size()
-                    + " repo(s):\n  " + String.join("\n  ", errors))
+                    + (errors.size() == 1 ? " repository" : " repositories") + ":\n  " + String.join("\n  ", errors))
                     .withStepOutput(output.toString());
         }
     }

@@ -389,8 +389,8 @@ final class SkillInstaller {
         try {
             return resolveSkillSource(entry, repo);
         } catch (IllegalArgumentException e) {
-            BuildOutput.error(e.getMessage() + " (declared by " + source + ")",
-                    "Use the fully qualified form 'owner/repo@skill-name', or set 'skills.repo' in the " + source + ".");
+            BuildOutput.error(e.getMessage() + " (declared by " + source + ").",
+                    "Name it as 'owner/repo@skill-name', or set 'skills.repo' in the " + source + ".");
             throw new BuildFailedException();
         }
     }
@@ -404,7 +404,8 @@ final class SkillInstaller {
         }
         if (skillsRepo == null || skillsRepo.isBlank()) {
             throw new IllegalArgumentException(
-                    "Skill '" + skill + "' is a short name but no skills.repo is defined.");
+                    "The skill '" + skill + "' is named without its repository, and the definition does not set skills.repo"
+                    + " to say which one it is in");
         }
         return skillsRepo + "@" + skill;
     }
