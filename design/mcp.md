@@ -563,6 +563,9 @@ The pieces, and why each is the way it is:
   `mcp.isx.internal` is a built-in intercepted domain, so bridge DNS sends it to the gateway, the 443 redirect to the proxy, and it works in proxy-only mode, whose rules allow only the gateway.
   No new port, and no new service to install on either platform.
   `.internal` is reserved for private use, so no real host answers to it; the proxy answers it itself and never relays it.
+  A request is claimed when either its `Host` or its TLS name is `mcp.isx.internal`, and served only when both are, else 421, as for a host route.
+  A connection opened for a credential domain then cannot carry a request to `isx mcp`, nor the reverse.
+  More than one `Host` or secret header is a 400, so the secret checked is the only one the request carries.
 - *What serves it: a host `isx mcp` per instance.*
   The MCP server lives in the CLI, which the proxy (a separate binary, the only one with Vert.x) cannot run in process; moving it would move most of `cli` into `common`.
   So `McpBridge` speaks MCP's Streamable HTTP and runs `isx mcp --caller-instance <name>` per session, bridging each POSTed message to a line on its stdin and each line back to the POST that asked, by JSON-RPC id.

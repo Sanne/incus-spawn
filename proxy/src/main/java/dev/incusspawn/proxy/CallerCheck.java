@@ -2,7 +2,11 @@ package dev.incusspawn.proxy;
 
 import io.vertx.core.Vertx;
 import io.vertx.core.http.HttpServerRequest;
+import io.vertx.core.http.ServerWebSocketHandshake;
 
+import javax.net.ssl.ExtendedSSLSession;
+import javax.net.ssl.SNIHostName;
+import java.util.Locale;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -29,11 +33,23 @@ final class CallerCheck {
      * Within the throttle's interval the caller is asked again once it has passed, from a listing
      * that started after the refusal, not refused: a branch signals the proxy just before it
      * starts the instance, so the snapshot is that young when the instance first calls, and it
-     * predates the secret (#1800). Whatever {@code then} throws on that path answers 502, as it
-     * would from the request handler.
+     * predates the secret (#1800). Whatever {@code then} throws on that path, or a retry that
+     * failed, answers 502, as it would from the request handler.
      */
     static <T> void identify(Vertx vertx, HttpServerRequest req, InstanceRegistry registry,
                              Function<InstanceRegistry, T> identify, Consumer<T> then) {
+        identify(vertx, registry, identify, then, e -> {
+            ProxyLog.warn("Request to " + req.authority() + " failed: " + e.getMessage());
+            refuse(req, 502, "Internal proxy error");
+        });
+    }
+
+    /**
+     * As above, for any caller, a WebSocket handshake included: {@code failed} answers instead
+     * of the 502.
+     */
+    static <T> void identify(Vertx vertx, InstanceRegistry registry, Function<InstanceRegistry, T> identify,
+                             Consumer<T> then, Consumer<RuntimeException> failed) {
         var caller = identify.apply(registry);
         if (caller != null) {
             then.accept(caller);
@@ -43,35 +59,43 @@ final class CallerCheck {
         var wanted = registry.nextListing();
         var wait = registry.missRefreshDelayMillis();
         if (wait == 0) {
-            refreshAndRetry(vertx, req, registry, identify, then, wanted);
+            refreshAndRetry(vertx, registry, identify, then, failed, wanted);
             return;
         }
         // Each refused request waits once, and a listing is still taken at most once an interval:
         // one that started after the refusal meanwhile is the answer
         vertx.setTimer(wait, id -> {
-            var again = identify.apply(registry);
-            if (again != null || registry.listedFrom(wanted)) answer(req, then, again);
-            else refreshAndRetry(vertx, req, registry, identify, then, wanted);
+            T again;
+            try {
+                again = identify.apply(registry);
+            } catch (RuntimeException e) {
+                failed.accept(e);
+                return;
+            }
+            if (again != null || registry.listedFrom(wanted)) answer(then, failed, again);
+            else refreshAndRetry(vertx, registry, identify, then, failed, wanted);
         });
     }
 
-    private static <T> void refreshAndRetry(Vertx vertx, HttpServerRequest req, InstanceRegistry registry,
-                                            Function<InstanceRegistry, T> identify, Consumer<T> then, long wanted) {
+    private static <T> void refreshAndRetry(Vertx vertx, InstanceRegistry registry, Function<InstanceRegistry, T> identify,
+                                            Consumer<T> then, Consumer<RuntimeException> failed, long wanted) {
         vertx.executeBlocking(() -> {
             // Not refresh(): the request path schedules one for the same miss, which may be listing
             // already, and from before the start that rotated the secret
             registry.refreshFrom(wanted, REFRESH_WAIT_MILLIS);
             return identify.apply(registry);
-        }, false).onComplete(ar -> answer(req, then, ar.succeeded() ? ar.result() : null));
+        }, false).onComplete(ar -> {
+            if (ar.failed()) failed.accept(ar.cause() instanceof RuntimeException e ? e : new IllegalStateException(ar.cause()));
+            else answer(then, failed, ar.result());
+        });
     }
 
-    /** {@code then} told {@code caller}, off the request handler: what it throws answers 502. */
-    private static <T> void answer(HttpServerRequest req, Consumer<T> then, T caller) {
+    /** {@code then} told {@code caller}, off the handler: what it throws goes to {@code failed}. */
+    private static <T> void answer(Consumer<T> then, Consumer<RuntimeException> failed, T caller) {
         try {
             then.accept(caller);
         } catch (RuntimeException e) {
-            ProxyLog.warn("Request to " + req.authority() + " failed: " + e.getMessage());
-            refuse(req, 502, "Internal proxy error");
+            failed.accept(e);
         }
     }
 
@@ -95,5 +119,37 @@ final class CallerCheck {
         } catch (IllegalStateException ignored) {
             // the client went away meanwhile
         }
+    }
+
+    // One reading of the two names a connection gives, for every route that claims by either:
+    // two copies of it could drift apart, and a mismatch is what lets a route be reached by the other name
+
+    /** The name {@code req}'s {@code Host} gives, lowercased, or null. */
+    static String hostOf(HttpServerRequest req) {
+        return lower(req.authority() == null ? null : req.authority().host());
+    }
+
+    /** The TLS name {@code req}'s connection asked for, lowercased, or null. */
+    static String sniOf(HttpServerRequest req) {
+        var connection = req.connection();
+        return connection == null ? null : lower(connection.indicatedServerName());
+    }
+
+    /** As above, for a WebSocket handshake. */
+    static String hostOf(ServerWebSocketHandshake ws) {
+        return lower(ws.authority() == null ? null : ws.authority().host());
+    }
+
+    /** As above, for a WebSocket handshake. */
+    static String sniOf(ServerWebSocketHandshake ws) {
+        if (!(ws.sslSession() instanceof ExtendedSSLSession session)) return null;
+        for (var name : session.getRequestedServerNames()) {
+            if (name instanceof SNIHostName host) return lower(host.getAsciiName());
+        }
+        return null;
+    }
+
+    private static String lower(String name) {
+        return name == null || name.isEmpty() ? null : name.toLowerCase(Locale.ROOT);
     }
 }

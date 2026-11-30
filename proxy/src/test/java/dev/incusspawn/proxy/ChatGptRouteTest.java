@@ -436,6 +436,26 @@ class ChatGptRouteTest {
     }
 
     @Test
+    void aWebSocketRightAfterItsInstanceStartedIsCheckedAgainOnAFreshListing() throws Exception {
+        // The instance restarted just after the registry listed (#1800: a branch signals the
+        // proxy just before the start), so the throttle's interval has not passed: the socket
+        // waits for the next listing rather than being refused
+        listing = listing(OTHER_SECRET, sessionId, OTHER_SECRET, ACCOUNT);
+        var proofs = ChatGptProof.derive(OTHER_SECRET, ACCOUNT, sessionId);
+
+        var echoed = new CompletableFuture<String>();
+        var options = webSocket("/backend-api/codex/responses", "Bearer " + accessPlaceholder(proofs.access()));
+        wsClient.connect(options).onSuccess(ws -> {
+            ws.textMessageHandler(msg -> {
+                echoed.complete(msg);
+                ws.close();
+            });
+            ws.writeTextMessage("ping");
+        }).onFailure(echoed::completeExceptionally);
+        assertEquals("echo:ping", echoed.get(10, TimeUnit.SECONDS));
+    }
+
+    @Test
     void theModelsListTakesOnlyTheClientVersionQuery() throws Exception {
         var bearer = accessPlaceholder(proofs().access());
         assertEquals(200, backend("GET", "/backend-api/codex/models?client_version=0.162.1", bearer).status());

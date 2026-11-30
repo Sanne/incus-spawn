@@ -110,6 +110,20 @@ final class McpBridge {
     }
 
     /**
+     * Whether this request is {@code isx mcp}'s to answer: its {@code Host} or TLS SNI, read by
+     * {@link CallerCheck#hostName}, is {@link ProxyConfig#MCP_DOMAIN}. Claiming both sides ensures
+     * a connection opened for {@code mcp.isx.internal} cannot target a credential domain or vice versa.
+     */
+    static boolean claims(HttpServerRequest req) {
+        return ProxyConfig.MCP_DOMAIN.equals(CallerCheck.hostOf(req)) || ProxyConfig.MCP_DOMAIN.equals(CallerCheck.sniOf(req));
+    }
+
+    /** As above, for a WebSocket handshake, which {@code isx mcp} refuses. */
+    static boolean claims(io.vertx.core.http.ServerWebSocketHandshake ws) {
+        return ProxyConfig.MCP_DOMAIN.equals(CallerCheck.hostOf(ws)) || ProxyConfig.MCP_DOMAIN.equals(CallerCheck.sniOf(ws));
+    }
+
+    /**
      * Serve one request to {@link ProxyConfig#MCP_DOMAIN}; with {@code bySecretAlone}, a caller
      * whose address is no instance may be identified by its secret ({@link InstanceRegistry#identify(String, String, boolean)}).
      * {@code identified} is told who the caller is, null for nobody, once that is decided, stamped or not.
@@ -117,11 +131,26 @@ final class McpBridge {
     void handle(HttpServerRequest req, String address, boolean bySecretAlone,
                 Consumer<InstanceRegistry.Caller> identified) {
         req.pause();
+        if (req.headers().getAll("Host").size() > 1) {
+            refuse(req, 400, "more than one Host header");
+            return;
+        }
+        var secrets = req.headers().getAll(InstanceSecret.HEADER);
+        if (secrets.size() > 1 || secrets.stream().anyMatch(v -> v.contains(","))) {
+            refuse(req, 400, "more than one " + InstanceSecret.HEADER + " header");
+            return;
+        }
+        var host = CallerCheck.hostOf(req);
+        var sni = CallerCheck.sniOf(req);
+        if (host == null || !host.equals(sni)) {
+            refuse(req, 421, "this connection is for " + sni + ", not " + host);
+            return;
+        }
         if (!PATH.equals(req.path())) {
             refuse(req, 404, "isx mcp is served at https://" + ProxyConfig.MCP_DOMAIN + PATH);
             return;
         }
-        var secret = req.getHeader(InstanceSecret.HEADER);
+        var secret = secrets.isEmpty() ? null : secrets.getFirst();
         var current = registry.get();
         if (current == null) {
             refuse(req, 503, "the proxy cannot tell instances apart yet; try again shortly");
