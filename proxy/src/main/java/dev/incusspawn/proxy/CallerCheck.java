@@ -124,32 +124,41 @@ final class CallerCheck {
     // One reading of the two names a connection gives, for every route that claims by either:
     // two copies of it could drift apart, and a mismatch is what lets a route be reached by the other name
 
-    /** The name {@code req}'s {@code Host} gives, lowercased, or null. */
+    /** The name {@code req}'s {@code Host} gives, as {@link #hostName} reads it, or null. */
     static String hostOf(HttpServerRequest req) {
-        return lower(req.authority() == null ? null : req.authority().host());
+        return hostName(req.authority() == null ? null : req.authority().host());
     }
 
-    /** The TLS name {@code req}'s connection asked for, lowercased, or null. */
+    /** The TLS name {@code req}'s connection asked for, as {@link #hostName} reads it, or null. */
     static String sniOf(HttpServerRequest req) {
         var connection = req.connection();
-        return connection == null ? null : lower(connection.indicatedServerName());
+        return connection == null ? null : hostName(connection.indicatedServerName());
     }
 
     /** As above, for a WebSocket handshake. */
     static String hostOf(ServerWebSocketHandshake ws) {
-        return lower(ws.authority() == null ? null : ws.authority().host());
+        return hostName(ws.authority() == null ? null : ws.authority().host());
     }
 
     /** As above, for a WebSocket handshake. */
     static String sniOf(ServerWebSocketHandshake ws) {
         if (!(ws.sslSession() instanceof ExtendedSSLSession session)) return null;
         for (var name : session.getRequestedServerNames()) {
-            if (name instanceof SNIHostName host) return lower(host.getAsciiName());
+            if (name instanceof SNIHostName host) return hostName(host.getAsciiName());
         }
         return null;
     }
 
-    private static String lower(String name) {
-        return name == null || name.isEmpty() ? null : name.toLowerCase(Locale.ROOT);
+    /**
+     * {@code name} as every route matches it: lowercased, less its trailing dots, or null when
+     * nothing is left. DNS reads {@code CHATGPT.COM} and {@code chatgpt.com.} as {@code chatgpt.com},
+     * and a resolver may read {@code chatgpt.com..} so too, so a name spelled any of these ways must
+     * reach the same route, never be relayed as another host.
+     */
+    static String hostName(String name) {
+        if (name == null) return null;
+        var end = name.length();
+        while (end > 0 && name.charAt(end - 1) == '.') end--;
+        return end == 0 ? null : name.substring(0, end).toLowerCase(Locale.ROOT);
     }
 }
