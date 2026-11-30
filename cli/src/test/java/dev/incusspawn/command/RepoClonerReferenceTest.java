@@ -258,4 +258,53 @@ class RepoClonerReferenceTest {
         assertTrue(build.output().contains("could not use the host reference: not mounted in the guest within 30s"), build.output());
         assertEquals(List.of(), referenceDevices(build));
     }
+
+    @Test
+    void aPreAttachExceptionNeverCallsDetachOrOverReleasesHotplugPermits() throws IOException {
+        IsolatedHome.seed("host-paths:\n  - " + checkouts + "\n");
+        var repos = new ArrayList<ImageDef.RepoEntry>();
+        for (int i = 0; i < 3; i++) {
+            var url = "https://github.com/owner/boom" + i + ".git";
+            var git = Files.createDirectories(checkouts.resolve("boom" + i).resolve(".git"));
+            Files.writeString(git.resolve("config"), "[remote \"origin\"]\n\turl = " + url + "\n");
+            var repo = new ImageDef.RepoEntry();
+            repo.setUrl(url);
+            repo.setPath("~/boom" + i);
+            repos.add(repo);
+        }
+        var imageDef = new ImageDef();
+        imageDef.setName("tpl-vm");
+        imageDef.setRepos(repos);
+
+        var daemon = new FakeIncusDaemon()
+                .instance(VM, "virtual-machine", "Running", Map.of())
+                .hotplugSlots(1);
+        var incus = spy(daemon.client());
+        var removed = java.util.Collections.synchronizedList(new ArrayList<String>());
+        doAnswer(inv -> {
+            removed.add(inv.getArgument(1));
+            return inv.callRealMethod();
+        }).when(incus).deviceRemove(eq(VM), anyString());
+        doReturn(OK).when(incus).shellExec(eq(VM), any(String[].class));
+        doReturn(OK).when(incus).execInContainer(eq(VM), eq("agentuser"), anyString());
+
+        var cmd = spy(new RepoCloner(incus));
+        var preparation = mock(dev.incusspawn.git.GitPreparation.class);
+        when(preparation.readRemote(anyString(), any(), any())).thenAnswer(readRemote);
+        doReturn(preparation).when(cmd).preparation(any());
+        doAnswer(inv -> {
+            int idx = inv.getArgument(3);
+            if (idx == 0) throw new RuntimeException("boom before attach");
+            RepoCloner.RepoReference ref = inv.getArgument(1);
+            return RepoClonerTest.reference(ref.deviceName(), ref.containerPath(), ref.source(), null);
+        }).when(cmd).prepareReference(any(), any(), any(), anyInt(), any(), any());
+        doReturn(3).when(cmd).repoConcurrency(anyInt());
+
+        assertThrows(RuntimeException.class, () ->
+                cmd.cloneRepos(new Container(incus, VM), imageDef, Map.of(), MachineType.VM));
+        assertFalse(removed.contains("ref-boom0"),
+                "repo 0 threw before attach and must never call deviceRemove: " + removed);
+        assertEquals(List.of(), referenceDevices(new Build(daemon, List.of(), new AtomicInteger(),
+                new AtomicInteger(), "", List.of())));
+    }
 }

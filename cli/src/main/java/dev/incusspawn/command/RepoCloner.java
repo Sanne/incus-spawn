@@ -179,6 +179,7 @@ class RepoCloner {
         }
 
         public synchronized boolean detach(int idx) {
+            if (!attached.contains(idx)) return true;
             try {
                 incus.deviceRemove(container.name(), refs[idx].deviceName());
                 attached.remove(idx);
@@ -475,6 +476,7 @@ class RepoCloner {
             }
         } finally { accessChecked.countDown(); }
         awaitUninterruptibly(accessChecked);
+        var attached = false;
         try {
             limiter.acquireUninterruptibly();
             try {
@@ -487,7 +489,10 @@ class RepoCloner {
                     if (ref.prepared() != null) prepared.put(idx, ref.prepared());
                 }
                 long attaching = System.nanoTime();
-                if (hasReference && ref.hasDevice()) ref = mounts.attach(idx, ref);
+                if (hasReference && ref.hasDevice()) {
+                    ref = mounts.attach(idx, ref);
+                    attached = ref.hasDevice();
+                }
                 long attachMillis = (System.nanoTime() - attaching) / 1_000_000;
                 long start = System.nanoTime();
                 // Never leave a preparation phase or its frozen progress up while the guest clones.
@@ -505,7 +510,7 @@ class RepoCloner {
             if (hasReference) {
                 try {
                     long detaching = System.nanoTime();
-                    if (ref.hasDevice()) {
+                    if (attached) {
                         // False until the removal answers: a detach that throws leaves the device mounted
                         detachedOk = false;
                         detachedOk = mounts.detach(idx);
@@ -1266,7 +1271,7 @@ class RepoCloner {
                 + " else " + git + " config remote.origin.fetch " + TAG_REFSPEC + "; fi"
                 + (repo.hasBranch()
                         ? " && " + namingBranchOrTag(git + NO_AUTO_GC + " fetch --quiet --depth " + repo.getDepth() + " origin")
-                                + " && " + checkoutBranchOrTag(git, "[ -n \"$k\" ]", null)
+                                + " && " + checkoutBranchOrTag(git, "[ -n \"$k\" ]")
                         : " && " + git + NO_AUTO_GC + " fetch --quiet --depth " + repo.getDepth() + " origin"
                                 + " && " + checkoutTracking(git))
                 // Drop what the clone took over from the host checkout (its own branch, which may
@@ -1352,11 +1357,11 @@ class RepoCloner {
 
     /**
      * Check out a configured {@code $b} as {@code clone --branch} does: a branch tracking origin's
-     * when {@code isBranch} succeeds, else the tag detached, once {@code isTag} (or null) has.
+     * when {@code isBranch} succeeds, else the tag detached.
      */
-    private static String checkoutBranchOrTag(String git, String isBranch, String isTag) {
+    private static String checkoutBranchOrTag(String git, String isBranch) {
         return "if " + isBranch + "; then " + checkoutTracking(git) + ";"
-                + " else " + (isTag == null ? "" : isTag + " && ") + git + " checkout -q --detach \"refs/tags/$b\"; fi";
+                + " else " + git + " checkout -q --detach \"refs/tags/$b\"; fi";
     }
 
     /**
