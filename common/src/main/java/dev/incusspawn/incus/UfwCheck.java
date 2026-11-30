@@ -62,7 +62,7 @@ public final class UfwCheck {
             "UFW is not active:",
             "Possible cause: UFW is installed but not active.\n"
             + "Firewall rules (masquerading, FORWARD, PREROUTING redirect) are not\n"
-            + "loaded into the kernel, so containers cannot reach the internet.\n\n"
+            + "loaded into the kernel, so instances cannot reach the internet.\n\n"
             + "Fix:\n"
             + "  sudo ufw enable\n"
             + "  isx init");

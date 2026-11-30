@@ -87,7 +87,7 @@ class AccountsModalTest {
         var modal = modal(CLAUDE);
         press(modal, RIGHT, RIGHT);
         modal.setError("Instance 'review-1' was built for claude 'oauth', but account 'acme' is 'api-key'."
-                + " That is baked into the container at build time and cannot be changed on a built"
+                + " That is baked into the instance at build time and cannot be changed on a built"
                 + " instance -- branch from a template configured for 'api-key' instead.");
         var screen = TuiSnapshot.toText(TuiSnapshot.render(90, 20, f -> modal.render(f, f.area())));
         assertTrue(screen.contains("was built for claude 'oauth'"), screen);

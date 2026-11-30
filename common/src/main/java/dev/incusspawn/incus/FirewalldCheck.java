@@ -108,7 +108,7 @@ public final class FirewalldCheck {
             "firewalld is not running:",
             "Possible cause: firewalld is installed but not running.\n"
             + "Firewall rules (masquerading, FORWARD, PREROUTING redirect) are not\n"
-            + "loaded into the kernel, so containers cannot reach the internet.\n\n"
+            + "loaded into the kernel, so instances cannot reach the internet.\n\n"
             + "Fix:\n"
             + "  sudo systemctl enable --now firewalld\n"
             + "  isx init");
@@ -122,7 +122,7 @@ public final class FirewalldCheck {
             "firewalld has failed:",
             "Possible cause: firewalld crashed or exited with an error (systemd reports it failed).\n"
             + "If it ran before failing, the rules it installed (masquerading, FORWARD,\n"
-            + "PREROUTING redirect) may still be in the kernel, so containers may keep working\n"
+            + "PREROUTING redirect) may still be in the kernel, so instances may keep working\n"
             + "until the next reboot or firewall reload. Otherwise they cannot reach the internet.\n\n"
             + "Fix:\n"
             + "  sudo systemctl restart firewalld\n"
