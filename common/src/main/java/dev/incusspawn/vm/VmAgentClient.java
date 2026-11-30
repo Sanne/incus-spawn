@@ -214,24 +214,36 @@ public final class VmAgentClient {
         // A-Za-z0-9._- strings, and the agent's own mirrored check closes the same gap on its
         // side, but this one must agree or a client-side-only name could still reach it some
         // other way in the future (review on #874).
-        if (name == null || name.startsWith(".") || name.startsWith("-")
-                || !SAFE_NAME.matcher(name).matches()) return Optional.empty();
+        if (!isSafeSubvolumeName(name)) return Optional.empty();
         return send("btrfs-orphan-delete " + poolName + " " + kindDir + " " + name);
     }
+
+    /** The subvolume names {@link #btrfsOrphanDelete} sends; mirrors the agent's check. */
+    static boolean isSafeSubvolumeName(String name) {
+        return name != null && !name.startsWith(".") && !name.startsWith("-")
+                && SAFE_NAME.matcher(name).matches();
+    }
+
+    /**
+     * The name {@link #supportsOrphanDelete} probes with: one the agent accepts and no instance's
+     * subvolume can have, so the probe never reaches a delete (design/storage.md "Orphaned
+     * subvolumes and dangling records").
+     */
+    static final String ORPHAN_DELETE_PROBE = "isx.orphan-delete.probe";
 
     /**
      * Whether this appliance's agent recognizes {@code btrfs-orphan-delete} at all, so a caller
      * can offer that remediation only where it can work and keep {@code isx vm reset} as the
-     * only option on an older appliance (review on #874). Probes with a name no real subvolume
-     * has: on a supported appliance that reaches {@code btrfs subvolume show}, which fails and
-     * replies {@code error: not a subvolume}, never the delete itself. {@code false} on any
-     * reply this probe did not expect, including a timeout, so a flaky agent does not get offered
-     * the destructive remediation either.
+     * only option on an older appliance (review on #874). Probes with {@link #ORPHAN_DELETE_PROBE},
+     * a name Incus never gives an instance's subvolume: on a supported appliance that reaches
+     * {@code btrfs subvolume show}, which fails and replies {@code error: not a subvolume}, never
+     * the Incus re-check or the delete. {@code false} on any reply this probe did not expect,
+     * including a timeout, so a flaky agent does not get offered the destructive remediation either.
      */
     public static boolean supportsOrphanDelete(String poolName) {
         if (!dev.incusspawn.incus.BtrfsUsage.isSafePoolName(poolName)) return false;
         return isOrphanDeleteSupported(
-                send("btrfs-orphan-delete " + poolName + " containers isx-orphan-delete-probe"));
+                send("btrfs-orphan-delete " + poolName + " containers " + ORPHAN_DELETE_PROBE));
     }
 
     /** The decision {@link #supportsOrphanDelete} makes from a probe reply; package-private for tests. */
