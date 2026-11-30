@@ -376,6 +376,31 @@ class McpConfigTest {
     }
 
     @Test
+    void hostToolNonIntegralOrOverflowingLimitsAreDropped() {
+        for (var bad : List.of(".nan", ".inf", "-.inf", "0.5", "1.5", "4294967296", "4294967306", "-1")) {
+            var timeoutWarnings = hostToolWarnings("""
+                    host-tools:
+                      check:
+                        command: echo ok
+                        description: A check
+                        timeout: %s
+                    """.formatted(bad));
+            assertEquals(1, timeoutWarnings.size(), "timeout=" + bad + ": " + timeoutWarnings);
+            assertTrue(timeoutWarnings.get(0).contains("timeout"), "timeout=" + bad + ": " + timeoutWarnings);
+
+            var intervalWarnings = hostToolWarnings("""
+                    host-tools:
+                      check:
+                        command: echo ok
+                        description: A check
+                        min-interval: %s
+                    """.formatted(bad));
+            assertEquals(1, intervalWarnings.size(), "min-interval=" + bad + ": " + intervalWarnings);
+            assertTrue(intervalWarnings.get(0).contains("min-interval"), "min-interval=" + bad + ": " + intervalWarnings);
+        }
+    }
+
+    @Test
     void hostToolsDoNotMakeUnknownKeysRefuseTheFile() {
         var mcp = parse("""
                 templates: [tpl-dev]

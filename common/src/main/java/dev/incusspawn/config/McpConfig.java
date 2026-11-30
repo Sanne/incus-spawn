@@ -9,6 +9,7 @@ import io.hyperfoil.tools.jjq.mapper.JqMapped;
 import io.hyperfoil.tools.jjq.mapper.JqName;
 
 import java.io.IOException;
+import java.math.BigInteger;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
@@ -241,9 +242,13 @@ public class McpConfig extends McpUndeclaredKeys {
     }
 
     private static Integer asPositiveInt(Object value) {
-        if (value instanceof Number n) {
-            var i = n.intValue();
-            return i >= 0 ? i : null;
+        if (value instanceof Integer i) return i >= 0 ? i : null;
+        if (value instanceof Long l) return l >= 0 && l <= Integer.MAX_VALUE ? l.intValue() : null;
+        if (value instanceof Short s) return s >= 0 ? s.intValue() : null;
+        if (value instanceof Byte b) return b >= 0 ? b.intValue() : null;
+        if (value instanceof BigInteger bi) {
+            return bi.signum() >= 0 && bi.compareTo(BigInteger.valueOf(Integer.MAX_VALUE)) <= 0
+                    ? bi.intValueExact() : null;
         }
         return null;
     }
