@@ -186,7 +186,10 @@ for (const page of all) {
     if (old !== id) page.oldIds.set(old, id);
     // Only h2 and h3 in the TOC: h1 is the title, h4 and below are too granular
     if (level === 2 || level === 3) page.tocItems.push({ level, id, text: t });
-    return '<' + tag + ' id="' + id + '">' + inner + '</' + tag + '>';
+    // A section's heading links to itself, so a reader can copy the address of any section; the
+    // page's title and a heading that holds a link of its own (an <a> cannot nest) stay as they are
+    const linked = level > 1 && !/<a[\s>]/.test(inner) ? '<a class="heading-link" href="#' + id + '">' + inner + '</a>' : inner;
+    return '<' + tag + ' id="' + id + '">' + linked + '</' + tag + '>';
   });
   page.consumedIds = [];
   page.body = rewriteLinks(copyBoxes(tabs(body, page.consumedIds)), page);

@@ -1036,6 +1036,33 @@ kbd {
   text-decoration-color: currentColor;
 }
 
+/* A section's heading is a link to itself (render.js): it reads as a heading, and shows a # on
+   hover or focus, always on a touch screen, which has no hover */
+.docs-content a.heading-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.docs-content a.heading-link::after {
+  content: "#";
+  margin-left: 0.35em;
+  color: var(--accent);
+  font-weight: 400;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.docs-content a.heading-link:hover::after,
+.docs-content a.heading-link:focus-visible::after {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .docs-content a.heading-link::after {
+    opacity: 0.4;
+  }
+}
+
 .docs-content ul, .docs-content ol {
   margin-bottom: 1.1rem;
   padding-left: 1.4rem;
