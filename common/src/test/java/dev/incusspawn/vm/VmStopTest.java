@@ -19,6 +19,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Comparator;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -184,10 +185,10 @@ class VmStopTest {
     }
 
     @Test
-    void aGuestThatDoesNotShutDownIsReportedAsSignalled() {
+    void aGuestThatDoesNotShutDownIsReportedAsSignalled() throws InterruptedException {
         // No agent and no control socket to ask: the launcher gets SIGTERM (#881)
         assertEquals(VmManager.StopResult.SIGNALLED, VmManager.stop());
-        assertFalse(vm.isAlive());
+        assertExited();
     }
 
     /** A guest agent that answers one {@code shutdown} with {@code reply}, then runs {@code then}. */
@@ -208,7 +209,7 @@ class VmStopTest {
     }
 
     @Test
-    void aGuestAskedThroughItsAgentShutsDownByItself() throws IOException {
+    void aGuestAskedThroughItsAgentShutsDownByItself() throws Exception {
         // Before #881 this guest was signalled at once. Its agent takes a
         // moment to bring it down, as rcK does, and stop() waits for that.
         agentAnswering("shutting down", () -> {
@@ -218,26 +219,26 @@ class VmStopTest {
 
         assertEquals(VmManager.StopResult.SHUT_DOWN, VmManager.stop());
         assertEquals("shutdown", asked.get());
-        assertFalse(vm.isAlive());
+        assertExited();
     }
 
     @Test
-    void anApplianceWithoutTheVerbIsStoppedAsBefore() throws IOException {
+    void anApplianceWithoutTheVerbIsStoppedAsBefore() throws Exception {
         agentAnswering("error: unknown verb", () -> {});
 
         assertEquals(VmManager.StopResult.SIGNALLED, VmManager.stop());
         assertEquals("shutdown", asked.get());
-        assertFalse(vm.isAlive());
+        assertExited();
     }
 
     @Test
-    void aGuestThatAgreesButNeverGoesDownIsSignalledAfterTheWait() throws IOException {
+    void aGuestThatAgreesButNeverGoesDownIsSignalledAfterTheWait() throws Exception {
         var wait = VmManager.guestShutdownWait;
         VmManager.guestShutdownWait = Duration.ofMillis(300);
         try {
             agentAnswering("shutting down", () -> {});
             assertEquals(VmManager.StopResult.SIGNALLED, VmManager.stop());
-            assertFalse(vm.isAlive());
+            assertExited();
         } finally {
             VmManager.guestShutdownWait = wait;
         }
@@ -257,11 +258,11 @@ class VmStopTest {
      * signalled, as SIGTERM would be.
      */
     @Test
-    void aGuestTheLauncherStopsIsAskedOnItsControlSocketAndReportedAsSignalled() throws IOException {
+    void aGuestTheLauncherStopsIsAskedOnItsControlSocketAndReportedAsSignalled() throws Exception {
         launcherAnswering(vm.pid());
         assertEquals(VmManager.StopResult.SIGNALLED, VmManager.stop());
         assertEquals("stop", controlAsked.get());
-        assertFalse(vm.isAlive());
+        assertExited();
     }
 
     /**
@@ -269,12 +270,12 @@ class VmStopTest {
      * of this VM signals it and never asks that one to stop.
      */
     @Test
-    void aStopNeverAsksALauncherThatIsAnotherProcess() throws IOException {
+    void aStopNeverAsksALauncherThatIsAnotherProcess() throws Exception {
         launcherAnswering(vm.pid() + 100_000);
 
         assertEquals(VmManager.StopResult.SIGNALLED, VmManager.stop());
         assertNotEquals("stop", controlAsked.get());
-        assertFalse(vm.isAlive());
+        assertExited();
     }
 
     /** A fake launcher on the control socket: {@code state} names {@code pid}, {@code stop} ends the VM. */
@@ -451,7 +452,7 @@ class VmStopTest {
     /** `isx vm stop` of a vfkit VM whose pid file was lost stops it, rather than saying "not running". */
     @Test
     @org.junit.jupiter.api.condition.DisabledOnOs(OS.MAC)
-    void aStopReachesAVfkitVmThePidFileLost() throws IOException {
+    void aStopReachesAVfkitVmThePidFileLost() throws Exception {
         stopStandIn();
         var home = Files.createTempDirectory(Path.of("/tmp"), "isxvm");
         tempHome = home;
@@ -465,7 +466,7 @@ class VmStopTest {
                 "--device", "virtio-blk,path=" + Environment.vmDiskImage()));
 
         assertEquals(VmManager.StopResult.SIGNALLED, VmManager.stopToDelete());
-        assertFalse(vm.isAlive());
+        assertExited();
     }
 
     @Test
@@ -540,19 +541,30 @@ class VmStopTest {
      * (#2031). It must pass for the running VM, so no launcher is started beside it, and stop.
      */
     @Test
-    void aVmAnOlderIsxStartedUnderVfkitIsRunningAndStops() throws IOException {
+    void aVmAnOlderIsxStartedUnderVfkitIsRunningAndStops() throws Exception {
         stopStandIn();
         startStandIn("vfkit");
 
         assertTrue(VmManager.runsUnderLegacyHypervisor());
         assertEquals("vfkit", VmManager.state().launcher());
         assertEquals(VmManager.StopResult.SIGNALLED, VmManager.stop());
-        assertFalse(vm.isAlive());
+        assertExited();
     }
 
     @Test
     void aVmThatIsNotRunningSaysSo() throws IOException {
         Files.delete(Environment.vmPidFile());
         assertEquals(VmManager.StopResult.NOT_RUNNING, VmManager.stop());
+    }
+
+    /**
+     * {@code stop()} promises the process is gone when it returns, since {@code restart()} needs that, so
+     * it is checked as production sees it. The test's own {@code Process} records the exit a moment later,
+     * as the reaper catches up with one {@code stop()} already saw, so only that is waited for.
+     */
+    private void assertExited() throws InterruptedException {
+        assertFalse(ProcessHandle.of(vm.pid()).map(ProcessHandle::isAlive).orElse(false),
+                "stop() returned while the VM process was still running");
+        assertTrue(vm.waitFor(10, TimeUnit.SECONDS), "the stand-in VM process never recorded its exit");
     }
 }
