@@ -175,3 +175,9 @@ after these changes, with the first paint at about 0.9 s.
 A code block in `README.md`, `docs/*.md` or `docs/guides/*.md` gets the homepage's Copy button by the rule in `.claude/rules/writing.md` "A code block".
 `site/render.js` wraps that block in a `.copy-box`, and `site/copy.js`, shared with the homepage's install box, adds the button.
 `copy.js` is versioned by content hash like `style.css` (`build.sh`), so browsers may keep it.
+
+## Section links
+
+Every heading below a page's title on the docs and guide pages carries the id GitHub gives it, and `site/render.js` makes its text a link to that id.
+A reader copies a section's address from the heading itself, which shows a `#` on hover, and always on a touch screen.
+A heading that holds a link of its own keeps its plain text, since a link cannot hold another.
