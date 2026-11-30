@@ -1459,10 +1459,9 @@ public class MitmProxy {
                 // Answered here, never relayed: it names no host outside this machine. Checked
                 // by Host or SNI before provider routes so a mismatched SNI cannot reach them.
                 mcpBridge.handle(clientReq, address, byTokenAlone, identified -> begin(flow, identified));
-            } else if (chatGpt.handles(domain)) {
+            } else if (chatGptRoute) {
                 // ChatGPT's own route (#1332): it identifies its caller by address and proof itself, by proof alone on macOS (#2497)
                 // On macOS its flow is the instance's the proof names, counted once it does
-                if (caller != null) begin(flow, caller);
                 chatGpt.handle(clientReq, domain, address, byTokenAlone, identified -> begin(flow, identified), started);
             } else if (googleAuth.handles(domain)) {
                 // Google sign-ins (#2443): likewise, by address and the digest a placeholder carries
