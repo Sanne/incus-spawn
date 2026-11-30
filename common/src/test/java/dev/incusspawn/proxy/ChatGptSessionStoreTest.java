@@ -118,4 +118,46 @@ class ChatGptSessionStoreTest {
         assertEquals(SessionStore.Commit.GONE, store.commit(created, tokens("b")));
         assertFalse(store.move("absent", "elsewhere"));
     }
+
+    @Test
+    void readAndWriteRejectSymlinksLoosePermissionsAndWrongOwner() throws Exception {
+        var store = store();
+        store.create("sso", tokens("a"));
+        var file = store.file("sso");
+        var accountDir = file.getParent();
+
+        // Loose file permissions (0644) must be rejected on read.
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r--r--"));
+        org.junit.jupiter.api.Assertions.assertThrows(java.io.UncheckedIOException.class, () -> store.read("sso"));
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-------"));
+        assertNotNull(store.read("sso"));
+
+        // Wrong owner UID must be rejected by readVerified.
+        var uid = dev.incusspawn.OwnDirectory.uidOf(file);
+        org.junit.jupiter.api.Assertions.assertThrows(java.io.IOException.class,
+                () -> SessionStore.readVerified(root, accountDir, file, uid + 1));
+
+        // Symlinked session.json must be rejected without following.
+        var target = Files.writeString(root.resolve("elsewhere.json"), "{}");
+        Files.delete(file);
+        Files.createSymbolicLink(file, target);
+        org.junit.jupiter.api.Assertions.assertThrows(java.io.UncheckedIOException.class, () -> store.read("sso"));
+        Files.delete(file);
+
+        // Symlinked lock file must be rejected before opening.
+        var lockFile = accountDir.resolve("lock");
+        Files.deleteIfExists(lockFile);
+        Files.createSymbolicLink(lockFile, target);
+        org.junit.jupiter.api.Assertions.assertThrows(java.io.UncheckedIOException.class,
+                () -> store.create("sso", tokens("b")));
+        Files.delete(lockFile);
+
+        // Symlinked root directory must be rejected on both read and write.
+        var linkRoot = root.resolve("root-link");
+        Files.createSymbolicLink(linkRoot, accountDir);
+        var linkedStore = new ChatGptSessionStore(() -> linkRoot);
+        org.junit.jupiter.api.Assertions.assertThrows(java.io.UncheckedIOException.class, () -> linkedStore.read("sso"));
+        org.junit.jupiter.api.Assertions.assertThrows(java.io.UncheckedIOException.class,
+                () -> linkedStore.create("sso", tokens("c")));
+    }
 }

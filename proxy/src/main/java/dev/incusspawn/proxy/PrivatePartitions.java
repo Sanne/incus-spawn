@@ -1,11 +1,15 @@
 package dev.incusspawn.proxy;
 
+import dev.incusspawn.OwnDirectory;
+
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.GeneralSecurityException;
@@ -50,15 +54,55 @@ final class PrivatePartitions {
      * when it cannot be used. <strong>Blocks</strong> on the file system.
      */
     static byte[] loadOrCreateKey(Path dir, Consumer<String> warn) {
+        try {
+            var parent = dir.toAbsolutePath().getParent();
+            if (parent != null) {
+                if (Files.isSymbolicLink(parent)) throw new IOException(OwnDirectory.isALink(parent, "the proxy"));
+                OwnDirectory.create(parent);
+            }
+            var uid = HostRouteSecret.ownUid(parent != null ? parent : dir);
+            return loadOrCreateKey(dir, warn, uid, uid);
+        } catch (IOException | RuntimeException e) {
+            warn.accept("Cannot use the private Maven cache's key: " + e.getMessage());
+            return null;
+        }
+    }
+
+    /** Testable overload with explicit expected {@code uid} and {@code privateGroup} for parent directory checks. */
+    static byte[] loadOrCreateKey(Path dir, Consumer<String> warn, Integer uid, Integer privateGroup) {
         var file = dir.resolve(KEY_FILE);
         try {
-            Files.createDirectories(dir);
-            if (Files.isSymbolicLink(dir)) throw new IOException(dir + " is a symbolic link");
-            Files.setPosixFilePermissions(dir, OWNER_ONLY_DIR);
+            if (Files.isSymbolicLink(dir)) throw new IOException(OwnDirectory.isALink(dir, "the proxy"));
+            var parent = dir.toAbsolutePath().getParent();
+            if (parent != null) {
+                if (Files.isSymbolicLink(parent)) throw new IOException(OwnDirectory.isALink(parent, "the proxy"));
+                OwnDirectory.create(parent);
+                OwnDirectory.require(parent, uid, privateGroup, "the proxy");
+            }
+            if (!Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) {
+                try {
+                    if (isPosix(parent != null ? parent : dir)) {
+                        Files.createDirectory(dir, PosixFilePermissions.asFileAttribute(OWNER_ONLY_DIR));
+                    } else {
+                        Files.createDirectory(dir);
+                    }
+                } catch (FileAlreadyExistsException raced) {
+                    // Another proxy made it: verified below.
+                }
+            }
+            OwnDirectory.require(dir, uid, null, "the proxy");
+            if (isPosix(dir)) {
+                var dirPerms = Files.getPosixFilePermissions(dir, LinkOption.NOFOLLOW_LINKS);
+                if (!OWNER_ONLY_DIR.equals(dirPerms)) {
+                    Files.setPosixFilePermissions(dir, OWNER_ONLY_DIR);
+                }
+            }
             if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
                 var key = new byte[KEY_BYTES];
                 new SecureRandom().nextBytes(key);
-                var temporary = Files.createTempFile(dir, KEY_FILE, ".tmp", PosixFilePermissions.asFileAttribute(OWNER_ONLY));
+                var temporary = isPosix(dir)
+                        ? Files.createTempFile(dir, KEY_FILE, ".tmp", PosixFilePermissions.asFileAttribute(OWNER_ONLY))
+                        : Files.createTempFile(dir, KEY_FILE, ".tmp");
                 try {
                     Files.write(temporary, key);
                     Files.createLink(file, temporary);
@@ -68,16 +112,32 @@ final class PrivatePartitions {
                     Files.deleteIfExists(temporary);
                 }
             }
+            if (Files.isSymbolicLink(file)) throw new IOException(file + " is a symbolic link");
             if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw new IOException(file + " is not a regular file");
-            if (!OWNER_ONLY.equals(Files.getPosixFilePermissions(file, LinkOption.NOFOLLOW_LINKS))) {
+            if (uid != null && OwnDirectory.uidOf(file) != uid) {
+                throw new IOException(file + " belongs to uid " + OwnDirectory.uidOf(file) + ", not to uid " + uid);
+            }
+            if (isPosix(file) && !OWNER_ONLY.equals(Files.getPosixFilePermissions(file, LinkOption.NOFOLLOW_LINKS))) {
                 throw new IOException(file + " is readable by others");
             }
-            var key = Files.readAllBytes(file);
-            if (key.length != KEY_BYTES) throw new IOException(file + " does not hold a key");
+            byte[] key;
+            try (var channel = Files.newByteChannel(file, Set.of(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS))) {
+                if (channel.size() != KEY_BYTES) throw new IOException(file + " does not hold a key");
+                var buf = ByteBuffer.allocate(KEY_BYTES);
+                while (buf.hasRemaining() && channel.read(buf) >= 0) {
+                    // read it all
+                }
+                if (buf.position() != KEY_BYTES) throw new IOException(file + " does not hold a key");
+                key = buf.array();
+            }
             return key;
         } catch (IOException | UnsupportedOperationException e) {
             warn.accept("Cannot use the private Maven cache's key: " + e.getMessage());
             return null;
         }
+    }
+
+    private static boolean isPosix(Path path) {
+        return path.getFileSystem().supportedFileAttributeViews().contains("posix");
     }
 }
