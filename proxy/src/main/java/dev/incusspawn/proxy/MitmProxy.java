@@ -1832,13 +1832,14 @@ public class MitmProxy {
     }
 
     private String extractDomain(HttpServerRequest req) {
+        // Lowercased, as routeWebSocket and CallerCheck read it: every route matches lowercase names
         var host = req.getHeader("Host");
         if (host != null) {
             var colon = host.indexOf(':');
-            return colon > 0 ? host.substring(0, colon) : host;
+            return (colon > 0 ? host.substring(0, colon) : host).toLowerCase(java.util.Locale.ROOT);
         }
         var sni = req.connection().indicatedServerName();
-        return (sni != null && !sni.isEmpty()) ? sni : null;
+        return (sni != null && !sni.isEmpty()) ? sni.toLowerCase(java.util.Locale.ROOT) : null;
     }
 
     // --- WebSocket passthrough ---

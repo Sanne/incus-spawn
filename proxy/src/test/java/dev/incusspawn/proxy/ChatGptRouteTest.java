@@ -436,6 +436,17 @@ class ChatGptRouteTest {
     }
 
     @Test
+    void aHostInCapitalsIsStillChatGptsRoute() throws Exception {
+        // DNS names have no case: relayed as another host, the placeholder would leave for OpenAI
+        var reply = send(ChatGptRoute.CHATGPT, ChatGptRoute.CHATGPT, "POST /backend-api/codex/responses HTTP/1.1\r\nHost: CHATGPT.COM\r\n"
+                + "Authorization: Bearer " + accessPlaceholder(proofs().access()) + "\r\nChatGPT-Account-Id: guest-says\r\n", "{}");
+
+        // Taken by the route, whose shape check wants the Host spelled as the TLS name
+        assertEquals(400, reply.status(), reply.body());
+        assertNull(lastBackend, "nothing was relayed");
+    }
+
+    @Test
     void aWebSocketRightAfterItsInstanceStartedIsCheckedAgainOnAFreshListing() throws Exception {
         // The instance restarted just after the registry listed (#1800: a branch signals the
         // proxy just before the start), so the throttle's interval has not passed: the socket
