@@ -867,12 +867,16 @@ public class IncusClient {
      *         (#820). {@code false} when the daemon cannot be asked.
      */
     public boolean hasApiExtension(String extension) {
-        var resp = http().get("/1.0");
-        if (!resp.isSuccess()) return false;
-        for (var ext : resp.body().path("metadata").getField("api_extensions").asList()) {
-            if (extension.equals(ext.asText())) return true;
+        try {
+            var resp = http().get("/1.0");
+            if (!resp.isSuccess()) return false;
+            for (var ext : resp.body().path("metadata").getField("api_extensions").asList()) {
+                if (extension.equals(ext.asText())) return true;
+            }
+            return false;
+        } catch (IncusException e) {
+            return false;
         }
-        return false;
     }
 
     /**

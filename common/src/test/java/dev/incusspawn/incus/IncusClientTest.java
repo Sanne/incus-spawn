@@ -96,6 +96,9 @@ class IncusClientTest {
         // Incus 6.x, as Fedora and Ubuntu package it, predates the extension (#820)
         var older = new FakeIncusDaemon().apiExtensions("storage");
         assertFalse(older.client().hasApiExtension("storage_create_options"));
+        // Unreachable daemon returns false rather than throwing IncusException.
+        var unreachable = new IncusClient(new IncusApi(new UnixSocketTransport("/nonexistent-incus-socket-for-test.sock")));
+        assertFalse(unreachable.hasApiExtension("storage_create_options"));
     }
 
     @Test

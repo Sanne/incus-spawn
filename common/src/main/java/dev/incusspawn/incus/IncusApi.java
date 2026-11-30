@@ -925,6 +925,8 @@ class IncusApi {
                 return execWebSocket(exec, stdout, stderr, null);
             }
             var outDst = stdout != null ? stdout : OutputStream.nullOutputStream();
+            Thread dataThread = null;
+            Thread teardown = null;
             try (var controlWs = transport.openWebSocket(wsUrl(exec, "control"));
                  var dataWs    = transport.openWebSocket(wsUrl(exec, "0"))) {
 
@@ -932,39 +934,47 @@ class IncusApi {
                 var dataAlive = startKeepalive(dataWs);
 
                 var lastData = new java.util.concurrent.atomic.AtomicLong(drainClock.nanoTime());
-                var dataThread = Thread.ofVirtual().start(() -> wsWriteTo(dataWs, outDst, lastData));
+                var reader = Thread.ofVirtual().start(() -> wsWriteTo(dataWs, outDst, lastData));
+                dataThread = reader;
 
-                assertAllFdsConnected(exec.fds, Set.of("0", "control"));
+                try {
+                    assertAllFdsConnected(exec.fds, Set.of("0", "control"));
 
-                // Completion for an INTERACTIVE op cannot be taken from waitForExecOp the way the
-                // non-interactive execWebSocket does: the daemon does not finalize an interactive
-                // operation until the fd "0" websocket is torn down, and over a lossy vsock tunnel
-                // (vfkit's was one) the daemon's fd "0" close frame is not reliably delivered. Gating the teardown on
-                // op-finalization (as execWebSocket does) therefore deadlocks — the client waits
-                // for the op to finish while the daemon waits for the client to close fd "0".
-                //
-                // So a watcher thread detects process exit from the control fd closing (the daemon
-                // closes control when the process exits — the same signal execPty relies on), then
-                // drains and force-closes fd "0" locally so the daemon can finalize. The main
-                // thread meanwhile blocks in waitForExecOp, which returns the authoritative exit
-                // code once the daemon finalizes. Keeping waitForExecOp on the main thread
-                // preserves its MAX_EXEC_WAIT_SECONDS ceiling as a hard backstop: if the control
-                // close is itself lost, the watcher parks in drainQuietly but the main thread
-                // still gives up after the ceiling (returning -1 with a warning) rather than
-                // hanging forever.
-                var teardown = Thread.ofVirtual().start(() -> {
-                    drainQuietly(controlWs);          // blocks until the daemon closes control (process exited)
+                    // Completion for an INTERACTIVE op cannot be taken from waitForExecOp the way the
+                    // non-interactive execWebSocket does: the daemon does not finalize an interactive
+                    // operation until the fd "0" websocket is torn down, and over a lossy vsock tunnel
+                    // (vfkit's was one) the daemon's fd "0" close frame is not reliably delivered. Gating the teardown on
+                    // op-finalization (as execWebSocket does) therefore deadlocks — the client waits
+                    // for the op to finish while the daemon waits for the client to close fd "0".
+                    //
+                    // So a watcher thread detects process exit from the control fd closing (the daemon
+                    // closes control when the process exits — the same signal execPty relies on), then
+                    // drains and force-closes fd "0" locally so the daemon can finalize. The main
+                    // thread meanwhile blocks in waitForExecOp, which returns the authoritative exit
+                    // code once the daemon finalizes. Keeping waitForExecOp on the main thread
+                    // preserves its MAX_EXEC_WAIT_SECONDS ceiling as a hard backstop: if the control
+                    // close is itself lost, the watcher parks in drainQuietly but the main thread
+                    // still gives up after the ceiling (returning -1 with a warning) rather than
+                    // hanging forever.
+                    teardown = Thread.ofVirtual().start(() -> {
+                        drainQuietly(controlWs);          // blocks until the daemon closes control (process exited)
+                        dataAlive.stop();
+                        awaitDrain(lastData, new DataReader(reader, dataWs));
+                        dataWs.close();                   // force-close fd "0" so the daemon can finalize the op
+                        joinQuietly(reader);
+                    });
+
+                    return waitForExecOp(exec, 0, null, null);
+                } finally {
+                    keepalive.stop();
                     dataAlive.stop();
-                    awaitDrain(lastData, new DataReader(dataThread, dataWs));
-                    dataWs.close();                   // force-close fd "0" so the daemon can finalize the op
-                    joinQuietly(dataThread);
-                });
-
-                int exitCode = waitForExecOp(exec, 0, null, null);
-                keepalive.stop();
-                return exitCode;
+                }
             } catch (IOException e) {
                 throw new IncusException("Failed to open exec WebSocket", e);
+            } finally {
+                // Both WebSockets are closed now so teardown and dataThread unblock promptly; join
+                // before returning so no background write can touch stdout after execStream returns.
+                joinQuietly(teardown, dataThread);
             }
         });
     }
@@ -1517,25 +1527,6 @@ class IncusApi {
         }
     }
 
-    /**
-     * Connect a WebSocket, read/discard all frames with keepalive pings until it closes,
-     * and set connectionLost if the socket died due to an I/O error (used by execPty for
-     * reconnect logic).
-     */
-    private void wsDiscardTrackedWithKeepalive(String opPath, String secret,
-                                               java.util.concurrent.atomic.AtomicBoolean connectionLost) {
-        try (var ws = transport.openWebSocket(opPath + "/websocket?secret=" + secret)) {
-            var keepalive = startKeepalive(ws);
-            try {
-                while (ws.readPayload() != null) {}
-            } finally {
-                keepalive.stop();
-            }
-        } catch (IOException e) {
-            connectionLost.set(true);
-        }
-    }
-
     /** Connect a WebSocket and immediately send a close frame. */
     private void wsCloseOnly(String opPath, String secret) {
         try (var ws = transport.openWebSocket(opPath + "/websocket?secret=" + secret)) {
@@ -1747,6 +1738,7 @@ class IncusApi {
 
     private static void joinQuietly(Thread... threads) {
         for (var t : threads) {
+            if (t == null) continue;
             try { t.join(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
         }
     }
