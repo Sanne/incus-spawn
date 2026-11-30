@@ -83,6 +83,12 @@ public final class FakeIncusDaemon implements IncusTransport {
     /** Each pool's {@code space} as its {@code /resources} answers it, {used, total}; unset is a 404. */
     private final Map<String, long[]> poolSpace = new LinkedHashMap<>();
     private final java.util.Set<String> customVolumes = new java.util.LinkedHashSet<>();
+    /** Each custom volume's config, as created and patched. */
+    private final Map<String, JqObject> customVolumeConfigs = new LinkedHashMap<>();
+    private RawResponse volumeUpdateRefusal;
+    /** A device whose start fails, and the error the start's operation fails with. */
+    private final Map<String, String> failingDeviceStarts = new LinkedHashMap<>();
+    private final Map<String, String> failedOperations = new LinkedHashMap<>();
     private RawResponse volumeCreationRefusal;
     private RawResponse customVolumeFailure;
     private String subvolumeListing;
@@ -285,6 +291,37 @@ public final class FakeIncusDaemon implements IncusTransport {
     /** A custom volume, such as the shared DNF cache, on {@code pool}. */
     public synchronized FakeIncusDaemon customVolume(String pool, String name) {
         customVolumes.add(pool + "/" + name);
+        return this;
+    }
+
+    /** A custom volume with {@code config}, as an older isx or a person created it. */
+    public synchronized FakeIncusDaemon customVolume(String pool, String name, Map<String, String> config) {
+        customVolume(pool, name);
+        var object = JqObject.EMPTY;
+        for (var entry : config.entrySet()) object = object.with(entry.getKey(), JqString.of(entry.getValue()));
+        customVolumeConfigs.put(pool + "/" + name, object);
+        return this;
+    }
+
+    /** The custom volume's config, as created and patched; empty for one without any. */
+    public synchronized Map<String, String> customVolumeConfig(String pool, String name) {
+        var config = new LinkedHashMap<String, String>();
+        customVolumeConfigs.getOrDefault(pool + "/" + name, JqObject.EMPTY).asMap().forEach((k, v) -> config.put(k, v.asText("")));
+        return config;
+    }
+
+    /** Refuse every change to a custom volume's config, as Incus does to one a running instance holds. */
+    public synchronized FakeIncusDaemon refuseVolumeUpdate(int status, String error) {
+        volumeUpdateRefusal = error(status, error);
+        return this;
+    }
+
+    /**
+     * Fail the start of any instance holding the device {@code device} as Incus does: the start's
+     * operation fails with {@code error}, and the instance stays stopped.
+     */
+    public synchronized FakeIncusDaemon failStartWithDevice(String device, String error) {
+        failingDeviceStarts.put(device, error);
         return this;
     }
 
@@ -932,8 +969,10 @@ public final class FakeIncusDaemon implements IncusTransport {
             }
         }
         if (path.startsWith("/1.0/operations/") && method.equals("GET")) {
-            var status = operationStatuses.poll();
             var id = path.substring("/1.0/operations/".length()).split("[/?]", 2)[0];
+            var failure = failedOperations.get(id);
+            if (failure != null) return sync(JqObject.ofEntries("status", "Failure", "err", failure));
+            var status = operationStatuses.poll();
             var result = operationResults.get(id);
             if (result != null) {
                 return sync(JqObject.ofEntries("status", status != null ? status : "Success", "metadata", result));
@@ -955,14 +994,29 @@ public final class FakeIncusDaemon implements IncusTransport {
             if (customVolumeFailure != null) return customVolumeFailure;
             var key = path.substring("/1.0/storage-pools/".length()).replace("/volumes/custom/", "/");
             if (method.equals("GET")) {
-                return customVolumes.contains(key) ? sync(JqObject.of("name", key)) : notFound();
+                return customVolumes.contains(key) ? sync(JqObject.ofEntries("name", key,
+                        "config", customVolumeConfigs.getOrDefault(key, JqObject.EMPTY))) : notFound();
             }
+            customVolumeConfigs.remove(key);
             return customVolumes.remove(key) ? sync(JqObject.EMPTY) : notFound();
+        }
+        if (path.startsWith("/1.0/storage-pools/") && path.contains("/volumes/custom/") && method.equals("PATCH")) {
+            var key = path.substring("/1.0/storage-pools/".length()).replace("/volumes/custom/", "/");
+            if (!customVolumes.contains(key)) return notFound();
+            if (volumeUpdateRefusal != null) return volumeUpdateRefusal;
+            // Incus merges a PATCH's config into the volume's
+            var merged = customVolumeConfigs.getOrDefault(key, JqObject.EMPTY);
+            for (var entry : object(parse(body).path("config")).asMap().entrySet()) merged = merged.with(entry.getKey(), entry.getValue());
+            customVolumeConfigs.put(key, merged);
+            return sync(JqObject.EMPTY);
         }
         if (path.startsWith("/1.0/storage-pools/") && path.endsWith("/volumes") && method.equals("POST")) {
             if (volumeCreationRefusal != null) return volumeCreationRefusal;
             var pool = path.substring("/1.0/storage-pools/".length(), path.length() - "/volumes".length());
-            customVolumes.add(pool + "/" + parse(body).path("name").asText(""));
+            var request = parse(body);
+            var key = pool + "/" + request.path("name").asText("");
+            customVolumes.add(key);
+            customVolumeConfigs.put(key, object(request.path("config")));
             return sync(JqObject.EMPTY);
         }
         if (path.equals("/1.0/storage-pools") && method.equals("GET")) {
@@ -1207,6 +1261,14 @@ public final class FakeIncusDaemon implements IncusTransport {
                 set(name, "status", "Stopped");
                 qmpLogs.put(name, killedOnStartLog.getOrDefault(name, HOST_QUIT_QMP_LOG));
                 return async();
+            }
+            if (action.equals("start")) {
+                for (var failing : failingDeviceStarts.entrySet()) {
+                    if (instance.path("devices").path(failing.getKey()).isMissingNode()) continue;
+                    var id = "op-" + nextOperation++;
+                    failedOperations.put(id, failing.getValue());
+                    return async(id, null);
+                }
             }
             hotplugged.remove(name);
             if (action.equals("start") || action.equals("restart")) {

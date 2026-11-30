@@ -1,0 +1,69 @@
+package dev.incusspawn.lifecycle;
+
+import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.util.Output;
+import dev.incusspawn.util.OutputFormat;
+
+import java.util.Map;
+
+/**
+ * The disk device that mounts the shared DNF cache volume into a build (#2817). The cache only
+ * saves downloads, so an instance starts without it when Incus cannot mount it, rather than not
+ * at all.
+ */
+public final class DnfCacheDevice {
+
+    private DnfCacheDevice() {}
+
+    /** The device's name on a build instance, which is also the custom volume's name. */
+    public static final String NAME = "dnf-cache";
+
+    /**
+     * What the volume is created with, and set to on one an older isx created: an idmapped mount,
+     * so every container sees the files as its own ID mapping needs. Without it Incus rewrites the
+     * files' ownership for one container's mapping and refuses to start another container whose
+     * mapping differs while the first still holds the volume, a stopped failed build included.
+     */
+    public static final Map<String, String> VOLUME_CONFIG = Map.of("security.shifted", "true");
+
+    /** How wide the warning's detail lines are: the build's frame (#2588). */
+    private static final int DETAIL_WIDTH = 56;
+
+    /**
+     * Whether a start failed on this device: Incus names the device in quotes when it cannot
+     * start it ({@code Failed to start device "dnf-cache"}) or set up its mount ({@code Failed to
+     * setup device mount "dnf-cache"}), which no other device's failure does.
+     */
+    static boolean failedStart(Throwable e) {
+        for (var cause = e; cause != null; cause = cause.getCause()) {
+            var message = cause.getMessage();
+            if (message != null && (message.contains("device \"" + NAME + "\"")
+                    || message.contains("device mount \"" + NAME + "\""))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * After a start that failed on this device, remove it from {@code name} and say so. Returns
+     * whether it was removed, so the caller starts once more; a removal that fails leaves the start's
+     * own failure to stand.
+     */
+    static boolean dropAfterFailedStart(IncusClient incus, String name, Throwable failure, Output out) {
+        try {
+            incus.deviceRemove(name, NAME);
+        } catch (RuntimeException e) {
+            return false;
+        }
+        warnUnavailable(out, failure.getMessage());
+        return true;
+    }
+
+    /** Say that a build goes on without the cache, and Incus's reason, wrapped to the frame. */
+    public static void warnUnavailable(Output out, String reason) {
+        if (reason == null) return;
+        out.warn("Could not mount the DNF cache, so builds are slower.",
+                OutputFormat.wrap(OutputFormat.oneLine(reason), DETAIL_WIDTH).toArray(String[]::new));
+    }
+}

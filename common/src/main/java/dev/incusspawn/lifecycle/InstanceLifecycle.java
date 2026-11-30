@@ -1141,11 +1141,25 @@ public final class InstanceLifecycle {
      * caller was given, which is the TUI's warning log when the TUI starts while it owns the terminal.
      */
     static void startInstance(IncusClient incus, String name, Output out) {
-        try {
-            incus.start(name);
-        } catch (RuntimeException e) {
-            if (!InstanceNetwork.looksLikeIpFilteringFailure(e) || !InstanceNetwork.disableIpFiltering(incus, name, out)) throw e;
-            incus.start(name);
+        // Each fallback is taken at most once, so a start that fails on the DNF cache and then on
+        // IP filtering, or the other way round, still gets both
+        boolean droppedCache = false, droppedFiltering = false;
+        while (true) {
+            try {
+                incus.start(name);
+                return;
+            } catch (RuntimeException e) {
+                // The shared DNF cache only saves downloads: a start Incus failed on it goes on without it (#2817)
+                if (!droppedCache && DnfCacheDevice.failedStart(e)) {
+                    if (!DnfCacheDevice.dropAfterFailedStart(incus, name, e, out)) throw e;
+                    droppedCache = true;
+                } else if (!droppedFiltering && InstanceNetwork.looksLikeIpFilteringFailure(e)) {
+                    if (!InstanceNetwork.disableIpFiltering(incus, name, out)) throw e;
+                    droppedFiltering = true;
+                } else {
+                    throw e;
+                }
+            }
         }
     }
 

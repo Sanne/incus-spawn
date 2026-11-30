@@ -260,6 +260,43 @@ class BuildCommandTest {
     }
 
     /**
+     * #2817: a failed or interrupted build kept for inspection used to keep the shared DNF cache
+     * when removing the device failed while it ran, which blocked the cache's cleanup. The removal
+     * is tried again once the build is stopped, and a cache still held is named.
+     */
+    @Test
+    void aFailedBuildLetsGoOfTheDnfCacheOnceItIsStopped(@TempDir Path tmp) {
+        for (boolean releasedWhenStopped : new boolean[] {true, false}) {
+            InitCommandTest.withHome(tmp, () -> {
+                var incus = mock(IncusClient.class);
+                var removal = doThrow(new IncusException("Failed to update instance: device is busy"));
+                (releasedWhenStopped ? removal.doNothing() : removal)
+                        .when(incus).deviceRemove("tpl-minimal-rebuilding", "dnf-cache");
+                when(incus.getInstanceStatus("tpl-minimal-rebuilding")).thenReturn("Running");
+                when(incus.instanceMetadataOrThrow("tpl-minimal-rebuilding")).thenReturn(instance("container", Map.of()));
+                var cmd = spy(new BuildCommand());
+                cmd.incus = incus;
+                cmd.yes = true;
+                doThrow(new IncusException("a build step failed")).when(cmd).buildInto(any(), any(), anyString());
+                var imageDef = new ImageDef();
+                imageDef.setName("tpl-minimal");
+
+                var out = RecordingOutput.during(() -> assertThrows(BuildCommand.BuildFailedException.class,
+                        () -> cmd.buildSingleImage(imageDef, Map.of("tpl-minimal", imageDef))));
+
+                var order = inOrder(incus);
+                order.verify(incus).deviceRemove("tpl-minimal-rebuilding", "dnf-cache");
+                order.verify(incus).forceStop("tpl-minimal-rebuilding");
+                order.verify(incus).deviceRemove("tpl-minimal-rebuilding", "dnf-cache");
+                order.verify(incus).rename("tpl-minimal-rebuilding", "tpl-minimal-failed-build");
+                var kept = out.events().stream().filter(e -> e.msg() != null && e.msg().contains("kept the failed build")).findFirst().orElseThrow();
+                assertEquals(!releasedWhenStopped, String.join(" ", kept.details()).contains("still holds the shared DNF cache"),
+                        kept.details().toString());
+            });
+        }
+    }
+
+    /**
      * A build that fails before its container exists, the base image's download say (#1439), has
      * nothing to inspect: the report is the error and where it was saved, with no container
      * status, no in-container copy, no promotion and no manual cleanup of a container never made.

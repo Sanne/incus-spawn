@@ -27,6 +27,7 @@ import dev.incusspawn.incus.ResourceLimits;
 import dev.incusspawn.incus.VmAgentFailure;
 import dev.incusspawn.lifecycle.AgentGitIdentity;
 import dev.incusspawn.lifecycle.BuildAccounts;
+import dev.incusspawn.lifecycle.DnfCacheDevice;
 import dev.incusspawn.lifecycle.HostSideStart;
 import dev.incusspawn.lifecycle.InstanceLifecycle;
 import dev.incusspawn.lifecycle.InstanceNetwork;
@@ -1462,10 +1463,13 @@ public class BuildCommand extends BaseCommand {
             BuildAccounts.revoke(incus, buildName);
             ProxyService.signalAccountRefresh();
             incus.deleteIfExists(promotedName);
-            try { new GuestProvisioning(incus).unmountDnfCache(buildName, machineType); } catch (Exception ignored) {}
+            var cache = new GuestProvisioning(incus);
+            var cacheHeld = !detached(() -> cache.unmountDnfCache(buildName, machineType));
             if (!"Stopped".equalsIgnoreCase(incus.getInstanceStatus(buildName))) {
                 incus.forceStop(buildName);
             }
+            // A running instance's device removal can fail where a stopped one's does not (#2817)
+            if (cacheHeld) cacheHeld = !detached(() -> incus.deviceRemove(buildName, DnfCacheDevice.NAME));
             incus.rename(buildName, promotedName);
             // Untrusted since its first request, until trustBuilt after a swap this build never
             // reached; this only says why. Should this write fail, it still is
@@ -1479,6 +1483,9 @@ public class BuildCommand extends BaseCommand {
             if (!savedHostReport && savedFailureSummary) {
                 details.add("Its report is in ~/inbox/BUILD_FAILURE.txt inside the instance.");
             }
+            if (cacheHeld) {
+                details.add("It still holds the shared DNF cache, which 'isx clean dnf' cannot delete until this instance is destroyed.");
+            }
             details.add("'isx destroy " + shown(promotedName) + "' deletes it.");
             // A warning, like the failure it follows: the instance to inspect is where to look next
             BuildOutput.warn("isx kept the failed build as the instance " + shown(promotedName)
@@ -1486,6 +1493,16 @@ public class BuildCommand extends BaseCommand {
         } catch (Exception promoteError) {
             BuildOutput.warn("Could not keep the failed build as an instance: " + shown(BaseCommand.failure(promoteError)),
                     "Its instance " + shown(buildName) + " may still exist, for you to delete.");
+        }
+    }
+
+    /** Whether {@code detach} removed the DNF cache device without failing. */
+    private static boolean detached(Runnable detach) {
+        try {
+            detach.run();
+            return true;
+        } catch (RuntimeException e) {
+            return false;
         }
     }
 

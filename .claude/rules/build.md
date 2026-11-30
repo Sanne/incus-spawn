@@ -113,6 +113,8 @@ Do not reintroduce a VM exclusion: without the volume every VM build re-download
 Two invariants protect the volume, which every build shares: (1) the volume is attached before the build instance starts (`attachDnfCache`), so a VM's incus-agent has mounted it before the first dnf run (no polling), and `unmountDnfCache` unmounts in the guest *before* `deviceRemove`; (2) `cleanCaches` must never `dnf clean`/`rm -rf` the cache path while it is a mount point in the build instance -- cleaning through a live mount would wipe the volume for every later build.
 The check is per-instance and that is sufficient: another build attaching the volume to *its* instance cannot make it a mount point here.
 `BuildCommandTest` covers both invariants (the cleanup guard by running the real script against stubbed `mountpoint`/`dnf`).
+The volume is an idmapped mount (`DnfCacheDevice.VOLUME_CONFIG`, #2817): never create or attach it without `security.shifted=true`, or Incus shifts its files for one container and refuses to start any other whose ID mapping differs.
+A start failure that names the device is the only one that drops it (`DnfCacheDevice.failedStart`, `DnfCacheStartFallbackTest`); see design/templates.md "DNF cache sharing".
 
 # Agent Context File
 
