@@ -1833,13 +1833,7 @@ public class MitmProxy {
     }
 
     private String extractDomain(HttpServerRequest req) {
-        // As routeWebSocket and CallerCheck read it: every route matches the name as DNS does
-        var host = req.getHeader("Host");
-        if (host != null) {
-            var colon = host.indexOf(':');
-            return CallerCheck.hostName(colon > 0 ? host.substring(0, colon) : host);
-        }
-        return CallerCheck.sniOf(req);
+        return CallerCheck.domainOf(req);
     }
 
     // --- WebSocket passthrough ---

@@ -39,7 +39,8 @@ final class CallerCheck {
     static <T> void identify(Vertx vertx, HttpServerRequest req, InstanceRegistry registry,
                              Function<InstanceRegistry, T> identify, Consumer<T> then) {
         identify(vertx, registry, identify, then, e -> {
-            ProxyLog.warn("Request to " + req.authority() + " failed: " + e.getMessage());
+            // The name it was routed by: a Host whose port does not parse has no authority
+            ProxyLog.warn("Request to " + domainOf(req) + " failed: " + e.getMessage());
             refuse(req, 502, "Internal proxy error");
         });
     }
@@ -145,8 +146,18 @@ final class CallerCheck {
 
     /** The TLS name {@code req}'s connection asked for, as {@link #hostName} reads it, or null. */
     static String sniOf(HttpServerRequest req) {
-        var connection = req.connection();
-        return connection == null ? null : hostName(connection.indicatedServerName());
+        return hostName(rawSni(req));
+    }
+
+    /**
+     * The name a request is routed by: its {@code Host} before any port, read as text, so a port
+     * Vert.x cannot parse still leaves the name, else its TLS name; as {@link #hostName} reads it.
+     */
+    static String domainOf(HttpServerRequest req) {
+        var host = req.getHeader("Host");
+        if (host == null) return sniOf(req);
+        var colon = host.indexOf(':');
+        return hostName(colon > 0 ? host.substring(0, colon) : host);
     }
 
     /** As above, for a WebSocket handshake. */
@@ -156,9 +167,23 @@ final class CallerCheck {
 
     /** As above, for a WebSocket handshake. */
     static String sniOf(ServerWebSocketHandshake ws) {
+        return hostName(rawSni(ws));
+    }
+
+    /**
+     * The TLS name {@code req}'s connection asked for, as the client sent it, or null. Shape checks
+     * (ChatGPT's, Google's) compare it unchanged, so a name spelled another way is refused there.
+     */
+    static String rawSni(HttpServerRequest req) {
+        var connection = req.connection();
+        return connection == null ? null : connection.indicatedServerName();
+    }
+
+    /** As above, for a WebSocket handshake. */
+    static String rawSni(ServerWebSocketHandshake ws) {
         if (!(ws.sslSession() instanceof ExtendedSSLSession session)) return null;
         for (var name : session.getRequestedServerNames()) {
-            if (name instanceof SNIHostName host) return hostName(host.getAsciiName());
+            if (name instanceof SNIHostName host) return host.getAsciiName();
         }
         return null;
     }
