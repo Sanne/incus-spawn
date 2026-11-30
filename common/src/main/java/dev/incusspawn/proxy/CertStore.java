@@ -172,7 +172,8 @@ public class CertStore {
         } catch (Exception e) {
             // Best-effort: an in-memory cert still serves this run; it just won't
             // have a stable notBefore across restarts until persistence succeeds.
-            BuildOutput.warn("could not persist cert for " + domain + ": " + e.getMessage());
+            BuildOutput.warn("Could not save the proxy's certificate for " + domain + ": " + e.getMessage(),
+                    "The proxy serves it from memory, and makes a new one after a restart.");
         }
     }
 

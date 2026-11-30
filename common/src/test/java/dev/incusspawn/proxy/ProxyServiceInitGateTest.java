@@ -84,6 +84,27 @@ class ProxyServiceInitGateTest {
         assertEquals(List.of(), bound.events(), "nothing reported past the caller's output");
     }
 
+    /**
+     * A failed automatic restart prints one warning, the one {@link ProxyHealthCheck#awaitRestart}
+     * leaves alone, so it carries where to look (#2542).
+     */
+    @Test
+    void aFailedAutomaticRestartSaysWhereToLook() throws Exception {
+        Files.createDirectories(Environment.configDir());
+        Files.writeString(Environment.initCompleteMarker(), String.valueOf(Environment.INIT_VERSION));
+        var saved = ProxyService.replaceServiceRestart((out, forceReload) -> false);
+        try {
+            var log = new RecordingOutput();
+            assertFalse(ProxyService.restartIfUnhealthy("127.0.0.1", unusedPort(), log));
+
+            var warned = log.events(RecordingOutput.Kind.WARN);
+            assertEquals(List.of(ProxyService.NOT_RESTARTED), warned.stream().map(RecordingOutput.Event::msg).toList());
+            assertTrue(warned.getFirst().details().contains(ProxyService.CHECK_LOGS), warned.getFirst().details()::toString);
+        } finally {
+            ProxyService.replaceServiceRestart(saved);
+        }
+    }
+
     @Test
     void restartIfUnhealthyRefusesWithAMarkerFromAnOlderInit() throws Exception {
         markerFromAnOlderInit();

@@ -340,7 +340,7 @@ public final class ProxyService {
     /** {@link #initComplete()}, reporting the refusal to {@code out} as an error: the TUI's paths reach this. */
     public static boolean initComplete(Output out) {
         if (Environment.hasBeenInitialized()) return true;
-        out.error("incus-spawn is not initialized for this version of isx. Run 'isx init' first.");
+        out.error("this host is not set up for this version of isx yet. Run 'isx init' first.");
         return false;
     }
 
@@ -359,7 +359,7 @@ public final class ProxyService {
             OwnDirectory.create(Environment.proxyServiceFile().getParent());
             Files.writeString(Environment.proxyServiceFile(), serviceContent);
         } catch (IOException e) {
-            BuildOutput.error("Failed to write service file: " + e.getMessage());
+            BuildOutput.error("Could not write the proxy's systemd unit: " + e.getMessage());
             return false;
         }
 
@@ -455,7 +455,7 @@ public final class ProxyService {
             Files.deleteIfExists(Environment.proxyServiceFile());
             Files.deleteIfExists(proxyStartScript());
         } catch (IOException e) {
-            BuildOutput.error("Failed to remove service files: " + e.getMessage());
+            BuildOutput.error("Could not remove the proxy's systemd unit or its start script: " + e.getMessage());
             return false;
         }
 
@@ -504,7 +504,8 @@ public final class ProxyService {
 
     /** {@link #restartIfUnhealthy(String, Output)} against a given port, for tests. */
     static boolean restartIfUnhealthy(String healthAddr, int healthPort, Output out) {
-        return restartIfUnhealthy(healthAddr, healthPort, () -> restartLocked(out));
+        // Its warning is the one a failed automatic restart prints, so it carries the advice (#2542)
+        return restartIfUnhealthy(healthAddr, healthPort, () -> restartLocked(out, false, ProxyService::notRestartedAdvice));
     }
 
     /**
@@ -518,10 +519,6 @@ public final class ProxyService {
             if (ProxyHealthCheck.isHealthy(healthAddr, healthPort)) return true;
             return restart.getAsBoolean();
         }
-    }
-
-    private static boolean restartLocked(Output out) {
-        return restartLocked(out, false);
     }
 
     private static boolean restartLocked(Output out, boolean forceReload) {
@@ -544,6 +541,33 @@ public final class ProxyService {
         if (!initComplete(out)) return false;
         ProxyLog.info("Service restarting");
         out.note("Restarting proxy service");
+        if (serviceRestart.restart(out, forceReload)) {
+            out.note("Proxy service restarted.");
+            return true;
+        }
+        warnNotRestarted(out, advice.get());
+        return false;
+    }
+
+    /** Restarts the service itself, launchd's job or systemd's unit; whether it is up or starting. */
+    @FunctionalInterface
+    interface ServiceRestart {
+        boolean restart(Output out, boolean forceReload);
+    }
+
+    private static ServiceRestart serviceRestart = ProxyService::restartService;
+
+    /**
+     * What {@link #restartLocked} runs to restart the service. Replaceable so a test can see what a
+     * restart that left the service down reports, without restarting the machine's own service.
+     */
+    static ServiceRestart replaceServiceRestart(ServiceRestart restart) {
+        var previous = serviceRestart;
+        serviceRestart = restart;
+        return previous;
+    }
+
+    private static boolean restartService(Output out, boolean forceReload) {
         boolean restarted;
         if (Platform.isMacOS()) {
             // Refresh a stale plist before loading it: a plist from an older build — one whose
@@ -571,12 +595,7 @@ public final class ProxyService {
             // that is not yet a failure, and the callers wait for an answer (#2619).
             restarted = isActiveOrStarting();
         }
-        if (restarted) {
-            out.note("Proxy service restarted.");
-            return true;
-        }
-        warnNotRestarted(out, advice.get());
-        return false;
+        return restarted;
     }
 
     /** The warning of a restart that left the service down. */
@@ -677,7 +696,7 @@ public final class ProxyService {
                 return true;
             }
             BuildOutput.stepBreak();
-            BuildOutput.error("Could not stop the proxy (PID " + pid + "); is it another user's?");
+            BuildOutput.error("Could not stop the proxy (PID " + pid + ").", "It may belong to another user.");
             return false;
         }
 
@@ -809,7 +828,7 @@ public final class ProxyService {
 
             return changed;
         } catch (IOException e) {
-            BuildOutput.warn("Could not update proxy service files: " + e.getMessage());
+            BuildOutput.warn("Could not update the proxy's systemd unit: " + e.getMessage());
             return false;
         }
     }
@@ -1471,7 +1490,7 @@ public final class ProxyService {
             Files.writeString(proxyPlistFile(), generateProxyPlist(proxyBin));
             return true;
         } catch (IOException e) {
-            out.warn("Could not update proxy plist: " + e.getMessage());
+            out.warn("Could not update the proxy's launch agent: " + e.getMessage());
             return false;
         }
     }
@@ -1502,7 +1521,7 @@ public final class ProxyService {
     public static boolean installMacOs() {
         var isxPath = resolveIsxPath();
         if (isxPath == null) {
-            BuildOutput.error("Could not find 'isx' in PATH.");
+            BuildOutput.error("Could not find 'isx' on the PATH.");
             return false;
         }
 
@@ -1541,7 +1560,7 @@ public final class ProxyService {
                     """.formatted(VM_LABEL, isxPath, path, logDir, logDir);
             Files.writeString(vmPlistFile(), vmPlist);
         } catch (IOException e) {
-            BuildOutput.error("Failed to write launchd plist: " + e.getMessage());
+            BuildOutput.error("Could not write the VM's launch agent: " + e.getMessage());
             return false;
         }
 
@@ -1561,7 +1580,8 @@ public final class ProxyService {
             // outright — the proxy agent below is unaffected and still worth installing — but say
             // so, since nothing else here would otherwise reveal that no VM login agent is loaded.
             BuildOutput.stepBreak();
-            BuildOutput.warn("VM service did not reinstall cleanly.", "Run 'isx doctor' or retry 'isx init'.");
+            BuildOutput.warn("launchd did not load the VM's launch agent again, so the VM does not start at login.",
+                    "Run 'isx init' again, or 'isx doctor' to see why.");
         } else {
             BuildOutput.stepDone();
         }
@@ -1585,8 +1605,8 @@ public final class ProxyService {
             BuildOutput.stepDone();
         } catch (Exception e) {
             BuildOutput.stepBreak();
-            BuildOutput.warn("Could not configure bridge DNS: " + e.getMessage(),
-                    "Is the VM running? The proxy will retry DNS at startup.");
+            BuildOutput.warn("Could not set up the bridge's DNS overrides: " + e.getMessage(),
+                    "The proxy sets them up when it starts, once the VM runs.");
         }
 
         BuildOutput.stepStart("Installing proxy service");
@@ -1597,7 +1617,7 @@ public final class ProxyService {
             Files.writeString(proxyPlistFile(), generateProxyPlist(proxyBin));
         } catch (IOException e) {
             BuildOutput.stepBreak();
-            BuildOutput.error("Failed to write proxy plist: " + e.getMessage());
+            BuildOutput.error("Could not write the proxy's launch agent: " + e.getMessage());
             return false;
         }
         // A reinstall over a loaded job is a restart with a new plist, with the same teardown
@@ -1612,8 +1632,9 @@ public final class ProxyService {
             // would read the same way and report as generic "not responding" below (review on
             // #916) — wrong, since nothing here was actually loaded when the install started.
             ProxyLog.info("Service installed, restart did not complete");
-            BuildOutput.error("Services installed, but the previous job had not finished unloading.",
-                    "It may not come back on its own; check: isx proxy status");
+            BuildOutput.error("The services are installed, but launchd had not finished unloading the earlier proxy service,"
+                            + " so the proxy did not start.",
+                    "It may not start on its own. Check it with: isx proxy status");
             return false;
         }
         if (isActive()) {
@@ -1627,7 +1648,7 @@ public final class ProxyService {
                 return true;
             }
             ProxyLog.info("Service installed but not healthy");
-            BuildOutput.error("Services installed but proxy is not responding.", notResponding());
+            BuildOutput.error("The services are installed, but the proxy does not answer.", notResponding());
             return false;
         } else {
             ProxyLog.info("Service installed (waiting for VM)");
@@ -1646,7 +1667,7 @@ public final class ProxyService {
             try {
                 Files.deleteIfExists(plist);
             } catch (IOException e) {
-                BuildOutput.error("Failed to remove the launch agent " + plist + ": " + e.getMessage());
+                BuildOutput.error("Could not remove the launch agent " + plist + ": " + e.getMessage());
                 removed = false;
             }
         }

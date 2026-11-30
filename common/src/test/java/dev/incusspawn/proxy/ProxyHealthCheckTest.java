@@ -532,4 +532,35 @@ class ProxyHealthCheckTest {
         var restarted = ProxyHealthCheck.driftWarning(info, new ProxyHealthCheck.DriftReport(report.drifts(), null), true, true, cli);
         assertEquals(List.of("Proxy is 0.9 (abcdef0), isx is 1.0 (1234567).", "Restarting the proxy."), restarted.lines());
     }
+
+    /** A restart that failed has already said so: the wait after it never claims it happened (#2542). */
+    @Test
+    void aFailedRestartIsNotSaidToHaveRestarted() {
+        var out = new RecordingOutput();
+
+        assertFalse(ProxyHealthCheck.awaitRestart(false, 0, () -> true, () -> false, out));
+
+        assertEquals(List.of(), out.events(RecordingOutput.Kind.WARN), "the failed restart has warned already");
+    }
+
+    /** A proxy that comes up after a failed restart, as systemd's own Restart= can bring it, answers: it was not restarted here. */
+    @Test
+    void aProxyAnsweringAfterAFailedRestartIsNotSaidToHaveRestarted() {
+        var out = new RecordingOutput();
+
+        assertTrue(ProxyHealthCheck.awaitRestart(false, 1, () -> true, () -> false, out));
+
+        assertEquals(List.of("The proxy answers now."),
+                out.events(RecordingOutput.Kind.NOTE).stream().map(RecordingOutput.Event::msg).toList());
+    }
+
+    @Test
+    void aRestartThatHappenedButDoesNotAnswerSaysItRestarted() {
+        var out = new RecordingOutput();
+
+        assertFalse(ProxyHealthCheck.awaitRestart(true, 0, () -> true, () -> false, out));
+
+        assertEquals(List.of("The proxy service restarted, but it does not answer."),
+                out.events(RecordingOutput.Kind.WARN).stream().map(RecordingOutput.Event::msg).toList());
+    }
 }

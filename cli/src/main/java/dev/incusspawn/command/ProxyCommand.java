@@ -623,8 +623,8 @@ public class ProxyCommand extends BaseCommand {
             if (!Files.exists(logFile())) {
                 var fallback = showFallbackLogs();
                 if (fallback != null) return fallback;
-                BuildOutput.error("No proxy log file found at " + logFile(),
-                        "The proxy has not been started yet, or logs have been cleared.");
+                BuildOutput.error("the proxy's log " + logFile() + " is not there.",
+                        "The proxy has not started on this host yet, or its logs were removed.");
                 return CommandResult.valueOf(1);
             }
 
@@ -689,7 +689,7 @@ public class ProxyCommand extends BaseCommand {
                 var proxy = new DumpProxy(port, debugLog);
                 proxy.start();
             } catch (IOException e) {
-                BuildOutput.error("Failed to start dump proxy: " + e.getMessage());
+                BuildOutput.error("could not start the dump proxy: " + e.getMessage());
                 return CommandResult.valueOf(1);
             }
             return CommandResult.SUCCESS;
