@@ -368,6 +368,14 @@ class HostRouteProxyTest {
     }
 
     @Test
+    void aSecondSecretHeaderIsRefusedBeforeTheCallerIsChecked() throws Exception {
+        // The caller is identified by the only secret the request carries, never by the first of two
+        assertEquals(400, send(WORK, withSecret().add(InstanceSecret.HEADER, "b".repeat(64))).status());
+        assertEquals(400, send(WORK, MultiMap.caseInsensitiveMultiMap().add(InstanceSecret.HEADER, SECRET + "," + SECRET)).status());
+        assertEquals(List.of(), seen);
+    }
+
+    @Test
     void aNameUnderARouteIsNotFound() throws Exception {
         assertEquals(404, send("x." + WORK, withSecret()).status());
         assertEquals(List.of(), seen);

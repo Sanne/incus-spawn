@@ -253,14 +253,14 @@ Key design:
   See design/accounts.md "Proof tokens".
 - **`mcp.isx.internal` is answered, not relayed (#915).**
   `routeRequest` hands a request whose `Host` or SNI is `ProxyConfig.MCP_DOMAIN` (`McpBridge.claims`, or the name `extractDomain` reads, which still has it when Vert.x cannot parse the `Host`'s port) to `McpBridge`, after host routes and before every provider route (a WebSocket claimed either way is refused).
-  `McpBridge` answers 400 for more than one `Host` or `X-Isx-Instance-Secret` header (a comma-joined secret included) and 421 unless the `Host` and the SNI are both that name, before the path or the caller is checked; host routes and `McpBridge` read both names through `CallerCheck.hostOf`/`sniOf`, never their own copies.
+  `McpBridge` answers 400 for more than one `Host` or `X-Isx-Instance-Secret` header (a comma-joined secret included) and 421 unless the `Host` and the SNI are both that name, before the path or the caller is checked; host routes and `McpBridge` share `CallerCheck.repeatedHeader` and read both names through `CallerCheck.hostOf`/`sniOf`, never their own copies.
   It serves `isx mcp` over MCP's Streamable HTTP for an instance stamped `mcp-caller`, identified by `InstanceRegistry.identifyWithLineage()` with `mcpCaller()` (address + secret + stamp; an unstamped caller it identifies is refused but its traffic counted as its own; one throttled refresh on a refusal, as for `identify()`).
   Each session is a child `isx mcp --caller-instance <name>` (the `isx` beside `isx-proxy`, else `~/.local/bin/isx`, else PATH; tests swap the command with `useMcpCommand`), one per instance.
   The keepalive tick (30 s, under the 120 s idle timeout) also ends sessions whose instance lost the stamp, and `stop()` ends them all.
   Never block the event loop on the child: starting it runs in `executeBlocking`, its pipes on virtual threads.
   See `mcp.md`.
 - **Host routes are forwarded, never relayed (#936).**
-  `HostRouteRelay` answers every request whose `Host` or SNI is a `host-routes:` name or under one, checked in `routeRequest` before `mcp.isx.internal` and everything else: both must equal the route's name (421), a name under it gets 404, and a WebSocket to either is refused.
+  `HostRouteRelay` answers every request whose `Host` or SNI is a `host-routes:` name or under one, checked in `routeRequest` before `mcp.isx.internal` and everything else: a second `Host` or secret header gets 400, both names must equal the route's name (421), a name under it gets 404, and a WebSocket to either is refused.
   The caller passes by `InstanceRegistry.identifyWithLineage` (address + secret, one throttled refresh on a refusal) and `HostRoutes.Route.admits` (its leaf template), and is refused before its body is read.
   Never admitted: a project-local instance (its type, `project` stamp or build source), and one that `Metadata.untrustedReason` calls untrusted, it or any ancestor in the listing.
   Nor a base template itself, which runs only to be built or updated and holds proofs while `isx update-all` runs its copy (#1743, #1760); only the caller is asked, so its branches are still admitted.

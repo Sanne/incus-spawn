@@ -1557,6 +1557,7 @@ Each entry is checked separately and dropped with a warning naming it, failing c
 
 These details keep a route to its own name:
 - the request is routed only when its SNI and its `Host` are both the route's name, else 421, so a connection opened for a credential domain cannot carry a request for a route, nor the other way round, and this is checked before anything else, `mcp.isx.internal` included;
+- a request with more than one `Host` or `X-Isx-Instance-Secret` header, a comma-joined secret included, gets 400, so the caller is identified by the only secret the request carries;
 - dnsmasq resolves names under a route too, and those get 404 instead of a relay;
 - a WebSocket is refused in this version: a controller can long-poll or send server-sent events, which stream through the request path.
 
