@@ -49,7 +49,8 @@ final class ResponseHold {
     private Handler<Buffer> handler;
     private Handler<Void> endHandler;
     private Handler<Throwable> exceptionHandler;
-    private boolean holding;
+    private int holds;
+    private final Lease defaultLease = new Lease();
     // This hold turned the socket's reading off, and has yet to turn it back on
     private boolean readsOff;
     // Vert.x has delivered the end, or the error: the connection is no longer this response's
@@ -58,6 +59,40 @@ final class ResponseHold {
     // The end or error was handed on, or the response let go: nothing more is
     private boolean finished;
     private boolean delivering;
+
+    /**
+     * An independent backpressure lease on this response: repeated {@link #hold()} calls on the
+     * same lease are idempotent, and upstream resumes only once every active lease has released.
+     */
+    final class Lease {
+        private boolean held;
+
+        void hold() {
+            if (held) return;
+            held = true;
+            acquireHold();
+        }
+
+        void release() {
+            if (!held) return;
+            held = false;
+            releaseHold();
+        }
+
+        boolean isHeld() {
+            return held;
+        }
+    }
+
+    /** Creates an independent backpressure lease for a consumer of this response. */
+    Lease newLease() {
+        return new Lease();
+    }
+
+    /** Whether any lease currently holds upstream back. */
+    boolean isHeld() {
+        return holds > 0;
+    }
 
     ResponseHold(HttpClientResponse response) {
         this.response = response;
@@ -121,23 +156,33 @@ final class ResponseHold {
 
     /** Stops handing on the body, and reading it, until {@link #release}. */
     void hold() {
-        if (channel == null) {
-            response.pause();
-            return;
-        }
-        holding = true;
-        stopReading();
+        defaultLease.hold();
     }
 
     /** Hands on what is held, the end or error behind it, then reads on, unless a handler held it again. */
     void release() {
+        defaultLease.release();
+    }
+
+    private void acquireHold() {
+        holds++;
+        if (channel == null) {
+            if (holds == 1) response.pause();
+            return;
+        }
+        stopReading();
+    }
+
+    private void releaseHold() {
+        if (holds <= 0) return;
+        holds--;
+        if (holds > 0) return;
         if (channel == null) {
             response.resume();
             return;
         }
-        holding = false;
         deliver();
-        if (!holding) startReading();
+        if (holds == 0) startReading();
     }
 
     /**
@@ -169,10 +214,10 @@ final class ResponseHold {
 
     private void arrived(Buffer chunk) {
         if (finished) return;
-        if (holding || delivering || !held.isEmpty()) {
+        if (holds > 0 || delivering || !held.isEmpty()) {
             held.add(chunk);
             // Vert.x turns reading back on once its own queue empties, if it ever turned it off
-            if (holding) stopReading();
+            if (holds > 0) stopReading();
         } else if (handler != null) {
             handler.handle(chunk);
         }
@@ -182,11 +227,11 @@ final class ResponseHold {
         if (delivering) return;
         delivering = true;
         try {
-            while (!holding && !finished && !held.isEmpty()) {
+            while (holds == 0 && !finished && !held.isEmpty()) {
                 var chunk = held.poll();
                 if (handler != null) handler.handle(chunk);
             }
-            if (holding || finished || !held.isEmpty()) return;
+            if (holds > 0 || finished || !held.isEmpty()) return;
             if (ended) {
                 finished = true;
                 if (endHandler != null) endHandler.handle(null);
