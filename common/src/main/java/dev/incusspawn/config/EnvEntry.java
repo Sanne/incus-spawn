@@ -1,7 +1,5 @@
 package dev.incusspawn.config;
 
-import io.hyperfoil.tools.jjq.mapper.JqName;
-
 import java.util.List;
 
 /**
@@ -21,10 +19,10 @@ import java.util.List;
 public class EnvEntry extends MappedDefinition {
 
     public enum Strategy {
-        @JqName("set") SET("set"),
-        @JqName("set-if-unset") SET_IF_UNSET("set-if-unset"),
-        @JqName("prepend") PREPEND("prepend"),
-        @JqName("append") APPEND("append");
+        SET("set"),
+        SET_IF_UNSET("set-if-unset"),
+        PREPEND("prepend"),
+        APPEND("append");
 
         private final String wireName;
 
