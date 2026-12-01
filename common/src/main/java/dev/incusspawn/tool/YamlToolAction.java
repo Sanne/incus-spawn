@@ -120,7 +120,8 @@ public class YamlToolAction implements ToolAction {
     public ActionResult executeWithoutPrompting(ActionContext context) {
         // These take the terminal over; nothing that does not own it may run them.
         if (TYPE_COMMAND.equals(entry.getType()) || TYPE_SHELL.equals(entry.getType())) {
-            return ActionResult.error("'" + entry.getLabel() + "' runs in the terminal; use isx run or the TUI");
+            return ActionResult.error("'" + label() + "' takes over the terminal, so it cannot run from this menu."
+                    + " Run it with 'isx run' or from the TUI.");
         }
         return run(context, null);
     }
@@ -129,22 +130,22 @@ public class YamlToolAction implements ToolAction {
     private ActionResult run(ActionContext context, UnaryOperator<String> ask) {
         var type = entry.getType();
         if (type == null || type.isBlank()) {
-            return ActionResult.error("Missing action type for tool: " + toolName);
+            return ActionResult.error("The action '" + label() + "' of the tool " + toolName + " does not set a type.");
         }
 
         return switch (type) {
             case TYPE_URL -> executeUrl(context, ask);
             case TYPE_COMMAND -> executeCommand(context);
-            case TYPE_SHELL -> ActionResult.error("Missing command for shell action: " + entry.getLabel());
+            case TYPE_SHELL -> ActionResult.error("The shell action '" + label() + "' does not set a command.");
             case TYPE_COPY_TO_CLIPBOARD -> executeCopyToClipboard(context);
-            default -> ActionResult.error("Unknown action type: " + type);
+            default -> ActionResult.error("The action '" + label() + "' has the type '" + type + "', which isx does not know.");
         };
     }
 
     private ActionResult executeUrl(ActionContext context, UnaryOperator<String> ask) {
         var url = interpolate(entry.getUrl(), context);
         if (url == null || url.isBlank()) {
-            return ActionResult.error("Missing URL for action: " + entry.getLabel());
+            return ActionResult.error("The action '" + label() + "' does not set a URL.");
         }
 
         var prereq = checkUrlPrerequisites(url, ask);
@@ -160,7 +161,7 @@ public class YamlToolAction implements ToolAction {
         if (dev.incusspawn.Platform.openUrl(url)) {
             return ActionResult.ok("Opened " + url);
         } else {
-            return ActionResult.error("Could not open URL (no handler found): " + url);
+            return ActionResult.error("Could not open " + url + ": the program that opens links on this host did not open it.");
         }
     }
 
@@ -190,12 +191,12 @@ public class YamlToolAction implements ToolAction {
                 if (p.exitValue() == 0) {
                     return ActionResult.ok("Opened " + folderUri);
                 }
-                return ActionResult.error("VS Code CLI exited with code " + p.exitValue());
+                return ActionResult.error("VS Code's 'code' command failed with exit code " + p.exitValue() + ", so the folder did not open.");
             }
             return ActionResult.ok("Opened " + folderUri);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return ActionResult.error("VS Code CLI execution interrupted");
+            return ActionResult.error("Interrupted while VS Code was opening the folder.");
         } catch (IOException e) {
             return null;
         }
@@ -212,34 +213,34 @@ public class YamlToolAction implements ToolAction {
     private ActionResult executeCommand(ActionContext context) {
         var cmd = interpolate(entry.getCommand(), context);
         if (cmd == null || cmd.isBlank()) {
-            return ActionResult.error("Missing command for action: " + entry.getLabel());
+            return ActionResult.error("The action '" + label() + "' does not set a command.");
         }
         try {
             BuildOutput.releaseTerminal();
             var process = new ProcessBuilder("sh", "-c", cmd).inheritIO().start();
             var exitCode = process.waitFor();
             if (exitCode == 0) {
-                return ActionResult.ok("Command completed successfully");
+                return ActionResult.ok("'" + label() + "' finished");
             } else {
-                return ActionResult.error("Command failed with exit code " + exitCode + ": " + cmd);
+                return ActionResult.error("'" + label() + "' failed with exit code " + exitCode + ": " + cmd);
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return ActionResult.error("Command execution interrupted: " + cmd);
+            return ActionResult.error("'" + label() + "' was interrupted: " + cmd);
         } catch (IOException e) {
-            return ActionResult.error("Failed to execute command '" + cmd + "': " + e.getMessage());
+            return ActionResult.error("Could not start '" + label() + "' (" + cmd + "): " + e.getMessage());
         }
     }
 
     private ActionResult executeCopyToClipboard(ActionContext context) {
         var text = interpolate(entry.getText(), context);
         if (text == null || text.isBlank()) {
-            return ActionResult.error("Missing text for action: " + entry.getLabel());
+            return ActionResult.error("The action '" + label() + "' does not set a text to copy.");
         }
         if (Clipboard.copy(text)) {
             return ActionResult.ok("Copied to clipboard");
         } else {
-            return ActionResult.ok("Text: " + text);
+            return ActionResult.ok("Copy this text: " + text);
         }
     }
 
@@ -304,23 +305,23 @@ public class YamlToolAction implements ToolAction {
         var codePath = probe.cli();
         if (codePath == null && !probe.installed()) {
             return ActionResult.error(
-                    "VS Code does not appear to be installed.\n" +
-                    "Install it from: https://code.visualstudio.com/");
+                    "Could not find VS Code on this host.\n" +
+                    "Install it from https://code.visualstudio.com/, then try the action again.");
         }
 
         if (codePath != null && url.contains("vscode-remote/ssh-remote")) {
             if (!probe.hasExtension(codePath, "ms-vscode-remote.remote-ssh")) {
-                var notInstalled = ActionResult.error("VS Code's 'Remote - SSH' extension is not installed: "
-                        + "install ms-vscode-remote.remote-ssh, then retry");
+                var notInstalled = ActionResult.error("VS Code's 'Remote - SSH' extension is not installed."
+                        + " Install ms-vscode-remote.remote-ssh, then try the action again.");
                 if (ask == null) return notInstalled;
                 BuildOutput.step(
-                        "The VS Code 'Remote - SSH' extension is required for this action but is not installed.");
+                        "This action needs VS Code's 'Remote - SSH' extension, which is not installed.");
                 // EOF is nobody confirming: open nothing (#1786)
-                if (ask.apply("Press Enter to open VS Code and install it...") == null) return notInstalled;
+                if (ask.apply("Press Enter to open the extension in VS Code, where you install it:") == null) return notInstalled;
                 // Nothing opened is no installation to wait for
                 if (!probe.open("vscode:extension/ms-vscode-remote.remote-ssh")) return notInstalled;
                 return ActionResult.error(
-                        "Please retry this action after the extension installation completes.");
+                        "Once VS Code has installed the extension, try the action again.");
             }
         }
 
@@ -330,8 +331,8 @@ public class YamlToolAction implements ToolAction {
     private static ActionResult checkGatewayPrerequisites() {
         if (!isSchemeHandlerAvailable("jetbrains-gateway")) {
             return ActionResult.error(
-                    "JetBrains Gateway does not appear to be installed.\n" +
-                    "Install it from: https://www.jetbrains.com/remote-development/gateway/");
+                    "Could not find JetBrains Gateway on this host.\n" +
+                    "Install it from https://www.jetbrains.com/remote-development/gateway/, then try the action again.");
         }
         return null;
     }

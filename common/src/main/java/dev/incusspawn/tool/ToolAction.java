@@ -98,6 +98,6 @@ public interface ToolAction {
      * {@link #execute} would make that guarantee depend on every future action remembering it.
      */
     default ActionResult executeWithoutPrompting(ActionContext context) {
-        return ActionResult.error("'" + label() + "' cannot run from here; use isx run or the TUI");
+        return ActionResult.error("'" + label() + "' cannot run from this menu. Run it with 'isx run' or from the TUI.");
     }
 }

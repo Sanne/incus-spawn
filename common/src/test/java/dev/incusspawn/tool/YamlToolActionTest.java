@@ -56,7 +56,7 @@ class YamlToolActionTest {
         assertEquals("", action.resolveUrl(context));
         var result = action.execute(context);
         assertFalse(result.success());
-        assertTrue(result.message().contains("Missing URL"));
+        assertTrue(result.message().contains("does not set a URL"));
     }
 
     @Test
@@ -123,7 +123,7 @@ class YamlToolActionTest {
         var result = action.execute(context);
 
         assertFalse(result.success());
-        assertTrue(result.message().contains("Missing URL"));
+        assertTrue(result.message().contains("does not set a URL"));
     }
 
     @Test
@@ -141,7 +141,7 @@ class YamlToolActionTest {
         var result = action.execute(context);
 
         assertFalse(result.success());
-        assertTrue(result.message().contains("Missing command"));
+        assertTrue(result.message().contains("does not set a command"));
     }
 
     @Test
@@ -159,7 +159,7 @@ class YamlToolActionTest {
         var result = action.execute(context);
 
         assertFalse(result.success());
-        assertTrue(result.message().contains("Missing text"));
+        assertTrue(result.message().contains("does not set a text to copy"));
     }
 
     @Test
@@ -176,7 +176,7 @@ class YamlToolActionTest {
         var result = action.execute(context);
 
         assertFalse(result.success());
-        assertTrue(result.message().contains("Missing action type"));
+        assertTrue(result.message().contains("does not set a type"));
     }
 
     @Test
@@ -193,7 +193,7 @@ class YamlToolActionTest {
         var result = action.execute(context);
 
         assertFalse(result.success());
-        assertTrue(result.message().contains("Unknown action type"));
+        assertTrue(result.message().contains("which isx does not know"));
     }
 
     @Test
@@ -315,7 +315,7 @@ class YamlToolActionTest {
                 Set.of(), List.of(),
                 new ActionContext.InstanceState("10.0.0.1", "RUNNING", "tpl", "host")));
         assertFalse(result.success());
-        assertTrue(result.message().contains("Missing command"));
+        assertTrue(result.message().contains("does not set a command"));
     }
 
     @Test
@@ -386,7 +386,7 @@ class YamlToolActionTest {
             printed = dev.incusspawn.util.RecordingOutput.during(() -> {
                 var result = YamlToolAction.checkVscodePrerequisites(REMOTE_SSH_URL, null, missingRemoteSsh(opened));
                 assertFalse(result.success());
-                assertTrue(result.message().contains("install ms-vscode-remote.remote-ssh, then retry"), result.message());
+                assertTrue(result.message().contains("Install ms-vscode-remote.remote-ssh, then try the action again."), result.message());
                 assertFalse(result.message().contains("\n"));
             });
         } finally {
@@ -405,11 +405,11 @@ class YamlToolActionTest {
             var result = YamlToolAction.checkVscodePrerequisites(REMOTE_SSH_URL,
                     question -> { asked.add(question); return null; }, missingRemoteSsh(opened));
             assertFalse(result.success());
-            assertTrue(result.message().contains("install ms-vscode-remote.remote-ssh, then retry"), result.message());
+            assertTrue(result.message().contains("Install ms-vscode-remote.remote-ssh, then try the action again."), result.message());
         });
-        assertEquals(List.of("Press Enter to open VS Code and install it..."), asked);
+        assertEquals(List.of("Press Enter to open the extension in VS Code, where you install it:"), asked);
         assertEquals(List.of(new dev.incusspawn.util.RecordingOutput.Event(dev.incusspawn.util.RecordingOutput.Kind.STEP,
-                "The VS Code 'Remote - SSH' extension is required for this action but is not installed.")), printed.events());
+                "This action needs VS Code's 'Remote - SSH' extension, which is not installed.")), printed.events());
         assertEquals(List.of(), opened);
     }
 
@@ -419,7 +419,7 @@ class YamlToolActionTest {
         dev.incusspawn.util.RecordingOutput.during(() -> {
             var result = YamlToolAction.checkVscodePrerequisites(REMOTE_SSH_URL, question -> "", missingRemoteSsh(opened));
             assertFalse(result.success());
-            assertTrue(result.message().contains("after the extension installation completes"), result.message());
+            assertTrue(result.message().contains("Once VS Code has installed the extension, try the action again."), result.message());
         });
         assertEquals(List.of("vscode:extension/ms-vscode-remote.remote-ssh"), opened);
     }
@@ -435,7 +435,7 @@ class YamlToolActionTest {
         dev.incusspawn.util.RecordingOutput.during(() -> {
             var result = YamlToolAction.checkVscodePrerequisites(REMOTE_SSH_URL, question -> "", probe);
             assertFalse(result.success());
-            assertTrue(result.message().contains("install ms-vscode-remote.remote-ssh, then retry"), result.message());
+            assertTrue(result.message().contains("Install ms-vscode-remote.remote-ssh, then try the action again."), result.message());
         });
     }
 
