@@ -32,6 +32,9 @@ import java.util.regex.Pattern;
  */
 public class EnvResolver {
 
+    /** Where the build writes the script {@link #resolve} entries become, sourced by every login shell. */
+    public static final String GUEST_PATH = "/etc/profile.d/isx-env.sh";
+
     record SourcedEntry(EnvEntry entry, String source) {}
 
     private final List<SourcedEntry> entries = new ArrayList<>();

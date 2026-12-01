@@ -12,6 +12,7 @@ These tools ship with isx; a template's `tools:` list names them.
 |------|-------------|
 | `claude` | Claude Code: AI coding assistant |
 | `gh` | GitHub: a token for Git and gh |
+| `gh-enterprise` | GitHub Enterprise Server: a token for Git and gh on your organisation's server ([GitHub accounts](GITHUB.md#github-enterprise-server)) |
 | `pi` | Pi: AI coding assistant |
 | `opencode` | opencode: AI coding assistant |
 | `gemini-cli` | Gemini CLI: Google coding assistant (proxied Gemini API key) |
@@ -251,7 +252,7 @@ env:
 
 A tool can register domains with the [MITM proxy](../README.md#credential-isolation), which adds the credentials as the requests leave the instance.
 This gives any HTTPS API authentication without a secret inside the instance.
-The built-in `claude`, `gh`, `bob`, `codex`, `copilot`, `gemini-cli` and `atlassian-mcp` tools use this mechanism, and your own tools can declare the same.
+The built-in `claude`, `gh`, `gh-enterprise`, `bob`, `codex`, `copilot`, `gemini-cli` and `atlassian-mcp` tools use this mechanism, and your own tools can declare the same.
 
 A `proxy:` block declares four keys.
 

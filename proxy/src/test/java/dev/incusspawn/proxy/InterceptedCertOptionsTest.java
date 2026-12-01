@@ -133,7 +133,10 @@ class InterceptedCertOptionsTest {
         for (var setup : new ToolDefLoader().allToolSetups().values()) {
             var proxyDef = setup.proxy();
             if (proxyDef == null || proxyDef.getAuth() == null) continue;
-            for (var auth : proxyDef.getAuth()) toolDomains.addAll(auth.getDomains());
+            for (var auth : proxyDef.getAuth()) {
+                // A ${key} domain is a name config.yaml gives, which no shipped definition knows
+                auth.getDomains().stream().filter(d -> !ToolProxyResolver.isConfiguredDomain(d)).forEach(toolDomains::add);
+            }
         }
         return ProxyConfig.interceptedDomains(toolDomains);
     }

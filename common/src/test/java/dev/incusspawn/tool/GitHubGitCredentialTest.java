@@ -119,6 +119,56 @@ class GitHubGitCredentialTest {
         assertNotEquals(0, overridden.exit(), "an explicit reset of the helper list takes precedence");
     }
 
+    private void installEnterprise(String host) throws Exception {
+        var script = GitHubGitCredential.enterpriseInstallScript(host)
+                .replace("git config --system", "git config --file " + Container.shellQuote(config().toString()))
+                .replace(InstanceSecret.PROOFS_PATH, proofs().toString());
+        assertEquals(0, run(List.of("sh", "-c", script), "", Map.of()).exit());
+    }
+
+    private String deliverBoth(String seed) throws Exception {
+        var github = new ProofToken.Placeholder("GH_TOKEN", "gho_", "github");
+        var enterprise = new ProofToken.Placeholder(GhEnterpriseSetup.TOKEN_ENV, "gho_", GhEnterpriseSetup.NAMESPACE);
+        var profile = InstanceSecret.guestEnv(new InstanceSecret.Delivery(seed, seed), false, List.of(github, enterprise))
+                .get(InstanceSecret.PROOFS_DELIVERY_ENV);
+        Files.writeString(proofs(), profile);
+        return enterprise.tokenFor(seed);
+    }
+
+    @Test
+    void theEnterpriseServerGetsItsOwnProofAndGitHubComKeepsItsOwn() throws Exception {
+        install();
+        installEnterprise("github.acme.test");
+        var enterprise = deliverBoth("11".repeat(32));
+        var credential = fill("https://github.acme.test/acme/proj.git", Map.of());
+        assertEquals(0, credential.exit(), credential.error());
+        assertTrue(credential.output().contains("password=" + enterprise + "\n"), credential.output());
+
+        credential = fill("https://github.com/owner/private.git", Map.of());
+        assertEquals(0, credential.exit(), credential.error());
+        assertFalse(credential.output().contains(enterprise), "github.com never gets the enterprise proof");
+        for (var url : List.of("https://ghe.other.test/repo", "http://github.acme.test/repo",
+                "https://github.acme.test.evil.example/repo")) {
+            assertNotEquals(0, fill(url, Map.of()).exit(), url);
+        }
+    }
+
+    @Test
+    void anotherServerReplacesTheEarlierOneAndNoneRemovesIt() throws Exception {
+        installEnterprise("github.acme.test");
+        installEnterprise("ghe.other.test");
+        installEnterprise("ghe.other.test");
+        deliverBoth("11".repeat(32));
+        assertNotEquals(0, fill("https://github.acme.test/acme/proj.git", Map.of()).exit(),
+                "the earlier server is not served once the account names another");
+        assertEquals(0, fill("https://ghe.other.test/o/r.git", Map.of()).exit());
+        var helpers = run(List.of("git", "config", "--get-all", "credential.https://ghe.other.test.helper"), "", Map.of());
+        assertEquals(1, helpers.output().lines().count(), helpers.output());
+
+        installEnterprise(null);
+        assertFalse(Files.readString(config()).contains(GitHubGitCredential.ENTERPRISE_FUNCTION));
+    }
+
     private Result fill(String url, Map<String, String> env) throws Exception {
         return run(List.of("git", "credential", "fill"), "url=" + url + "\n\n", env);
     }

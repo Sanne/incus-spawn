@@ -595,6 +595,41 @@ The deeper fix would be to stop telling the container which mode it is in at all
 So dropping `CLAUDE_CODE_USE_VERTEX` and always baking the standard placeholder would make all three Claude types environmentally identical and every swap live.
 The open risks are Vertex model-ID mapping and the non-messages endpoints that currently fall through to `api.anthropic.com`; both want measuring against a real Vertex project rather than arguing about.
 
+## A GitHub Enterprise Server is a namespace of its own (#2835)
+
+A GitHub Enterprise Server account is held by the `gh-enterprise` tool in the `ghes` namespace (`GhEnterpriseSetup`), never as a host on a `github` account.
+Each account names its server in `host` and holds a token in `token`.
+
+The namespace follows gh.
+gh reads github.com's token from `GH_TOKEN` and an Enterprise Server's from `GH_ENTERPRISE_TOKEN`, so each variable carries its own namespace's proof.
+An instance can then hold a github.com account and an Enterprise Server account at once, and gh picks the token by the host it talks to.
+A `host` on each `github` account would have given an instance one server or the other, and the `github` namespace's static domains would have had to be switched off for an account that names another host.
+
+The server's host is a configured domain (`${host}` in the auth entry), so the proxy checks it as it checks any other (proxy.md "A tool's domains can come from config.yaml").
+A value of `github.com`, or a name under it, is dropped, so the Enterprise token never goes to github.com.
+Each instance is served its own account's host alone, since credentials resolve per caller: a request to another account's server from it is relayed without a credential.
+The one auth entry is Basic with the token as password, since Git and the API (`/api/v3`, `/api/graphql`) share the server's host and both accept it.
+
+The build writes the host into the guest twice, both read from the proxy's own resolution (`GhEnterpriseSetup.servedHost`), so the guest never names a host the proxy refused.
+Git gets a system credential helper scoped to `https://<host>` that presents the `GH_ENTERPRISE_TOKEN` proof, beside github.com's (`GitHubGitCredential.enterpriseInstallScript`).
+gh gets the host and github.com in `hosts.yml` with no token, since gh refuses a clone whose host it does not know, and takes its only known host as the default.
+The account's `host` is the namespace's baked identity, read from the account alone, since it is computed on every shell and start, where loading the tool definitions would cost a disk read.
+An account that names no server (no host, no token, or `inherit`) bakes the `<none>` marker, never nothing, since a blank identity is not compared with the stamp.
+A build with the tool and no Git helper for any server is stamped `<none>` too (`lacksBakedIdentity`).
+So adding an account after the build, a move to another server and a move to none all differ from the stamp, and the next use re-derives (`rebakeForAccount`), only in an instance built with the tool.
+Accounts on one server stay interchangeable.
+A re-derive replaces Git's helper; gh keeps an earlier server in `hosts.yml`, which holds no token, so gh only goes on listing it.
+
+Given up, for now:
+- A server with subdomain isolation serves some content from `raw.<host>`, `uploads.<host>` and the like, which get no credential.
+  A comma separated `host` sends the token to each name it lists, but the guest is told only of the first.
+- GitHub Enterprise Cloud with data residency (`<name>.ghe.com`) is not served: gh reads its token from `GH_TOKEN`, which carries the github.com proof.
+- Commits take their author from the `github` account or `git-identity:`, never from the Enterprise account.
+- The event log records pushes and pull requests on github.com alone, and Copilot, skill pinning and `isx overview`'s pull request states read github.com alone.
+- A nested isx on `inherit` gets no Git helper or gh host for the server: the server's name is in the parent's config.yaml, which the nested isx cannot read.
+- Removing every `ghes` account leaves an instance's helper in place, since the namespace then bakes nothing; the proxy no longer adds the token there.
+- isx init has no step of its own for it: `isx account add ghes` asks for the host and the token, and cannot check the token, since a check may be sent only to a domain the definition writes.
+
 ## A Git identity no account supplies (#2410)
 
 Without a GitHub account an agent has no name to commit under, since only `gh` writes one.

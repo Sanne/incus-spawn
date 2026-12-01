@@ -110,6 +110,7 @@ class CredentialSetup {
             case "openai" -> "OpenAI";
             case "gemini" -> "Gemini";
             case "github" -> "GitHub";
+            case "ghes" -> "GitHub Enterprise Server";
             case "bob" -> "IBM Bob";
             default -> OutputFormat.oneLine(namespace);
         };
