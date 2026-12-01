@@ -1261,14 +1261,6 @@ public class ImageDef extends DefinitionOrigin {
     }
 
     /**
-     * @deprecated Use {@link #loadAll()} instead.
-     */
-    @Deprecated
-    public static Map<String, ImageDef> loadBuiltins() {
-        return loadAll();
-    }
-
-    /**
      * Find an image definition by name.
      */
     public static ImageDef findByName(String name, Map<String, ImageDef> defs) {
