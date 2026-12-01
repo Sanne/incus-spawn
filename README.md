@@ -144,7 +144,7 @@ What the proxy can sign in as:
 | OpenAI API key | Codex CLI (`codex`), Pi (`pi`), opencode (`opencode`) | the key |
 | Gemini API key, or a Google account for Antigravity CLI | Gemini CLI (`gemini-cli`), Antigravity CLI (`antigravity`), Pi (`pi`), opencode (`opencode`) | the key, or the session of a sign-in made from an instance |
 | IBM API key | Bob Shell (`bob`) | the key |
-| GitHub token | `gh`, `git`, GitHub Copilot CLI (`copilot`) | the token |
+| GitHub token | `gh`, `git`, GitHub Copilot CLI (`copilot`); for [GitHub Enterprise Server](docs/GITHUB.md#github-enterprise-server), `gh-enterprise` | the token; for GitHub Enterprise Server, your server's address too |
 | Atlassian API token | the `atlassian-mcp` tool, for Jira and Confluence | your account email and the token |
 | A service of your own | whatever your tool YAML installs | its credential, declared in the YAML's `proxy:` block ([Proxy Credentials](docs/TOOLS.md#proxy-credentials)) |
 
@@ -165,7 +165,7 @@ The proxy adds an instance's credentials only to requests carrying its proof tok
 The tokens stay the same across stops, starts and reboots, so a nested service you configured with one keeps working.
 
 Only what runs in the instance's login environment receives the proof tokens, so a nested container gets none unless you pass one in.
-Plain Git is the exception: for its HTTPS requests to `github.com`, a credential helper isx installs presents the GitHub proof token even outside a login shell.
+Plain Git is the exception: for its HTTPS requests to `github.com`, or to the server a GitHub Enterprise Server account names, a credential helper isx installs presents the proof token even outside a login shell.
 
 [Credential proofs](docs/CREDENTIAL-PROOFS.md) says how to share or revoke proof tokens, and what to do after an upgrade.
 

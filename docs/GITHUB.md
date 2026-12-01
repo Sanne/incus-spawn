@@ -98,6 +98,34 @@ Enter the code gh prints at https://github.com/login/device, in the window signe
 Run `gh auth switch`, so that gh on your computer acts as you again.
 Then paste the output of `gh auth token --user <login>`, with the agent account's login, into `isx account add github`.
 
+## GitHub Enterprise Server
+
+The `gh-enterprise` tool lets an agent work on your organisation's own GitHub server, beside github.com.
+Add it to a template's `tools:`, which also installs `gh`.
+Then run `isx account add ghes`, which asks for the server's address and a personal access token you create on that server.
+Its accounts are kept under `ghes`, GitHub's short name for GitHub Enterprise Server.
+
+```yaml
+ghes:
+  default: acme
+  accounts:
+    acme:
+      host: github.acme.com
+      token: ghp_...
+```
+
+isx adds the token only to requests to that server, so it never reaches github.com.
+In the instance, `git` and `gh` use it for that server and keep using the `github` account for github.com.
+Each account names one server, and a template or an instance chooses its account as for any credential.
+
+Some things still work only with github.com:
+
+- Commits take their author from the `github` account, or from `git-identity:` in `config.yaml`.
+- `isx overview` does not show pushes or pull requests on the server.
+- Copilot CLI uses the `github` account.
+- A server that serves files from separate addresses, such as `raw.github.acme.com`, gets no token on those addresses.
+- GitHub Enterprise Cloud on a `ghe.com` address does not work with this tool.
+
 ## Related pages
 
 - [Configuration](CONFIGURATION.md#credential-accounts): several GitHub accounts in isx, and which instance uses which.

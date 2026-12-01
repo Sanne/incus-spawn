@@ -131,7 +131,7 @@ class ZshCompletionTest {
         assertEquals("isx shell box1 ", completeWith("isx shell bo", "box1\n"));
         assertEquals("isx templates edit base ", completeWith("isx templates edit ", "base\n"));
         assertEquals("isx tools show claude ", completeWith("isx tools show ", "claude\tAnthropic's agent\n"));
-        assertEquals("isx account add gh ", complete("isx account add gh"));
+        assertEquals("isx account add claude ", complete("isx account add cla"));
     }
 
     @Test

@@ -342,7 +342,7 @@ public class GuestProvisioning {
         TRUST_ENV.forEach((name, value) -> resolver.add(EnvEntry.setIfUnset(name, value), "built-in trust"));
 
         var script = resolver.resolve();
-        container.writeFile("/etc/profile.d/isx-env.sh", script);
+        container.writeFile(dev.incusspawn.config.EnvResolver.GUEST_PATH, script);
     }
 
     /**
