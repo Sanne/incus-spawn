@@ -662,14 +662,17 @@ Every timing is kept under `--out`.
 
 `slow-disk-build.sh` times a whole template chain built from scratch on emulated slow disks,
 with the guest's flushes and without them (#2861). The pool sits on a dm-delay device whose
-flushes wait 5 ms (`sata`) or 20 ms (`poor`), its throughput capped at 400 or 100 MB/s by
-Incus's root disk limits; `none` is the same stack with no delay and no cap. The pool is either straight on the
-device (`block`) or a loop file in ext4 on it (`loopfile`), as `isx init` makes it without a
-spare disk, and builds run as containers or VMs. Without flushes, every command isx runs as root
-in the build has the host's libeatmydata preloaded through the default profile, and the time then
-includes the `sync -f` on the pool such a build would need before it counts as built. With
-`--git-repo=<bare repository>` it also times clones of that repository in a copy of the built
-template on the same pool, with Git's default flushes and with `core.fsync=none`.
+flushes wait the profile's delay (`sata` or `poor`, whose values the script's header lists), its
+throughput capped by cgroup io.max (Incus's root disk limits for containers, io.max on
+`incus.service` for VMs, since Incus cannot apply its limits to the virtio-blk root of an isx
+VM); `none` is the same stack with no delay and no cap. The pool is either straight on the device (`block`) or a loop file in
+ext4 on it (`loopfile`), as `isx init` makes it without a spare disk, and builds run as
+containers or VMs. Without flushes, every command isx runs as root in the build has the host's
+libeatmydata preloaded through the default profile (in a VM, every command started once the
+share is mounted). In both modes the time includes the `sync -f` on the pool that a build
+without flushes would need before it counts as built. With `--git-repo=<bare repository>` it also
+times clones of that repository in a copy of the built template on the same pool, with Git's
+default flushes and with `core.fsync=none`.
 
 ```shell
 bench/slow-disk-build.sh tpl-java                                     # sata and poor, block pool, containers
@@ -677,9 +680,11 @@ bench/slow-disk-build.sh tpl-java --disks=none,sata,poor --layouts=block,loopfil
 bench/slow-disk-build.sh tpl-java --git-repo=$HOME/quarkus.git          # adds the clone rows
 ```
 
-It needs root on the block layer: a scratch VM or the Linux CI server, never an isx container,
-and its pool must be the only copy-on-write pool, which it empties between disks. The script's
-header lists the setup. Every build's log and timing is kept under `--out`.
+It needs root on the block layer and the kernel's dm-delay target: a scratch Fedora VM or the
+Linux CI server, never an isx container. An isx VM's kernel has no device-mapper either, so from
+one it runs in a Fedora Cloud VM nested inside it. Its pool must be the only copy-on-write
+pool, which it empties between disks. The script's header lists the setup. Every build's log and
+timing is kept under `--out`.
 
 ## The Mac's VM Under vfkit and Under `isx-vm` (`vm-launcher-compare.sh`)
 
