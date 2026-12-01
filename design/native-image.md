@@ -187,6 +187,9 @@ Two things that look like they should help and do not, both measured:
   Note the option *replaces* that default rather than extending it, so anything added must re-state `AVX,AVX2`.
 - **Raising to `x86-64-v4`** gives no gain and costs all non-AVX-512 hardware.
 
+We asked GraalVM to include these features in its defaults on both architectures ([oracle/graal#15261](https://github.com/oracle/graal/issues/15261)).
+If it does, these flags become redundant on a GraalVM that has the new defaults, but they still pin the target for older ones.
+
 ## aarch64: `+aes`
 
 GraalVM's aarch64 default, `armv8.1-a`, has the same gap: it includes neither AES nor PMULL, so until #1144 the aarch64 proxy also encrypted TLS in software.
