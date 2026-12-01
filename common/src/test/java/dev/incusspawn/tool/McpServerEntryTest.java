@@ -189,6 +189,9 @@ class McpServerEntryTest {
         assertTrue(gemini.toJsonString().contains("\"theme\":\"x\""));
         var http = ((JqObject) servers.get("atlassian")).toJsonString();
         assertTrue(http.contains("\"httpUrl\"") && http.contains("Bearer ${ATLASSIAN_MCP_AUTH}"), http);
+        // Bob Shell expands only ${env:VAR} and would send a bare ${VAR} as written (#2870)
+        var bob = ((JqObject) McpClients.bobEntry(HTTP).get("headers")).get(McpClients.AUTHORIZATION);
+        assertEquals("\"Bearer ${env:ATLASSIAN_MCP_AUTH}\"", bob.toJsonString());
         var copilot = JqValues.parse(McpClients.mergeServers("{}", "p", List.of(STDIO, HTTP), List.of(),
                 McpClients::copilotEntry)).toJsonString();
         assertTrue(copilot.contains("\"type\":\"local\"") && copilot.contains("\"type\":\"http\"")

@@ -809,7 +809,7 @@ Root records what it registered in `/var/lib/isx/mcp-servers`, one `<agent> <ser
 A stdio command not on agentuser's PATH fails the build, since every agent would list a server that cannot start and say so only when a session tries it.
 
 **A credential never enters an entry.**
-An HTTP server reaches one only through `bearer-token-env`, a variable each agent reads when it connects: Claude Code's `headersHelper`, Codex's and Pi's `--bearer-token-env-var`, opencode's `{env:...}`, and `Bearer ${VAR}` in the header of Gemini CLI, Bob Shell and Copilot, which resolve it when they connect.
+An HTTP server reaches one only through `bearer-token-env`, a variable each agent reads when it connects: Claude Code's `headersHelper`, Codex's and Pi's `--bearer-token-env-var`, opencode's `{env:...}`, and `Bearer ${VAR}` in the header of Gemini CLI and Copilot and `Bearer ${env:VAR}` in Bob Shell's, which resolve it when they connect.
 Pointed at the tool's proof placeholder, as `atlassian-mcp`'s is, that variable carries a proof the proxy checks before it injects the account's credential, as for any other tool.
 The loader refuses a `bearer-token-env` that is not one of the tool's own exported `proxy.placeholders`, or a URL whose host is none of its `proxy.auth` domains, so every token a server receives is a proof the proxy checks.
 An entry with `for-each:` is registered once per item of a `proxy.configuration` list, only for an item whose host the proxy serves through a `for-each` auth entry over the same list, which its URL's host must name; the build takes those items from the proxy's own resolution for the template's accounts (design/proxy.md "One entry per server: `for-each` lists").
