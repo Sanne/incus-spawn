@@ -510,6 +510,25 @@ The remote-dev launcher's own `REMOTE_DEV_TRUST_PROJECTS` variable does the same
 The line is written when the tool is installed, and nothing refreshes an inherited tool's vmoptions.
 So a template whose parent installed `idea-backend` before this change keeps the prompt until that parent is rebuilt.
 
+### The IntelliJ backend indexes the repositories whose prime asks
+
+The first Gateway session in a new instance imports and indexes its project, which takes minutes on a large repository, and every branch of the template would pay it again (#2828).
+`idea-backend` installs `idea-warm-up [dir]`, which runs the backend's own headless `remote-dev-server.sh warm-up`, and a repository opts in by listing it in its `prime`.
+The indexes land in `~/.cache/JetBrains/<product>/`, where Gateway's backend reads them, so every branch starts with them through copy-on-write.
+The connection is one command name beside the repository it applies to: isx learns nothing about IDEs, and the tool nothing about repositories.
+A child template opts an inherited repository in with a path-only entry (design/git.md "One clone per destination").
+
+Each run holds a `flock` on `/tmp/idea-warm-up.lock`, since repositories prime in parallel, and two IDE runs on one config directory conflict; it also keeps memory to one IDE at a time.
+A warm-up waiting for the lock still holds the repository preparation slot its prime took (`RepoCloner.primeAndFinish`), so with several indexed repositories in one layer, the waiting ones leave fewer slots to that layer's other clones and primes.
+That costs only build time, and taking the lock before the slot would need isx to know which commands index, which is what the command name keeps out of it.
+The warm-up opens the project as Gateway would, so it writes the IDE's files (`.idea/`, `*.iml`) into the working tree, and every branch would start with them as untracked changes.
+So the command adds to the clone's `.git/info/exclude` exactly the untracked paths the run added, anchored to the clone's root; what was untracked before stays shown, and nothing is excluded in another clone or in the repository's own `.gitignore`.
+IDE files the repository tracks, such as a committed `.idea/misc.xml`, are not excluded: when the warm-up rewrites one, every branch starts with that change.
+A path Git still quotes, one holding a double quote, a backslash or a control character, is not excluded either, so it shows as untracked in every branch.
+Indexing is not free: it takes minutes and leaves hundreds of megabytes in the cache (docs/dev/PERFORMANCE-NOTES.md "The IntelliJ backend's warm-up of one repository"), and it downloads what the project's import needs, so it is a per-repository choice and never the tool's default.
+
+Considered and not chosen: a tool parameter that indexes every repository of the chain, with no way to choose; one that lists repository paths, which must then be validated against the chain and go stale when a path changes; labels on repositories that tools select by, the most mechanism for a single use.
+
 ## Tools declare the memory they need
 
 A tool's `resources.memory` says how much memory it needs (#2355): `resident`, held for as long as the tool runs, and `peak`, needed on top of that for a short while, such as an index or `graalvm`'s native build.
