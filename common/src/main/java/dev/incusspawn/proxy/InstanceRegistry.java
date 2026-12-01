@@ -255,7 +255,7 @@ public final class InstanceRegistry {
      * digest is the right kind for the call is the caller's to check against the binding.
      * Non-blocking.
      */
-    public ChatGptCaller chatGptCaller(String sourceAddress, boolean byProofAlone, java.util.Collection<String> digests) {
+    public ChatGptCaller chatGptCaller(String sourceAddress, java.util.Collection<String> digests, boolean byProofAlone) {
         if (sourceAddress == null || sourceAddress.isBlank()) return null;
         var view = snapshot;
         var current = view.parsed();
