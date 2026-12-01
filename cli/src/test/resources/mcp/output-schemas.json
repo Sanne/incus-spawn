@@ -130,9 +130,9 @@
         "type" : "string"
       },
       "network_mode" : {
-        "description" : "Effective network isolation mode",
+        "description" : "Network isolation mode recorded by isx",
         "type" : "string",
-        "enum" : [ "full", "airgap", "proxy-only" ]
+        "enum" : [ "full", "airgap", "proxy-only", "unknown" ]
       },
       "instance_type" : {
         "description" : "Effective instance type",
@@ -326,7 +326,7 @@
             },
             "network_mode" : {
               "type" : "string",
-              "enum" : [ "full", "airgap", "proxy-only" ]
+              "enum" : [ "full", "airgap", "proxy-only", "unknown" ]
             },
             "instance_type" : {
               "type" : "string",

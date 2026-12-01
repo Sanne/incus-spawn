@@ -47,15 +47,12 @@ final class McpSession {
 
     /** An instance this session holds (or is creating); {@code key} is its idempotency key, null for none. */
     record Owned(String name, String template, boolean supportsDelegate, String purpose, Instant created,
-                 boolean ready, boolean kept, String key, String networkMode, String instanceType) {
-        Owned asReady(String networkMode, String instanceType) {
-            return new Owned(name, template, supportsDelegate, purpose, created, true, kept, key, networkMode, instanceType);
-        }
+                 boolean ready, boolean kept, String key) {
         Owned asReady() {
-            return new Owned(name, template, supportsDelegate, purpose, created, true, kept, key, networkMode, instanceType);
+            return new Owned(name, template, supportsDelegate, purpose, created, true, kept, key);
         }
         Owned asKept() {
-            return new Owned(name, template, supportsDelegate, purpose, created, ready, true, key, networkMode, instanceType);
+            return new Owned(name, template, supportsDelegate, purpose, created, ready, true, key);
         }
     }
 
@@ -118,7 +115,7 @@ final class McpSession {
         return others(backend.mcpInstances());
     }
 
-    private Map<String, Orphans.Other> others(Map<String, Map<String, String>> listing) {
+    Map<String, Orphans.Other> others(Map<String, Map<String, String>> listing) {
         var others = Orphans.othersOf(listing, owner, id, alive);
         synchronized (this) {
             others.keySet().removeIf(owned::containsKey);
@@ -260,7 +257,7 @@ final class McpSession {
                         + InstanceNames.MAX_LENGTH + " characters; use a shorter name_hint");
             }
             owned.put(name, new Owned(name, template.name(), template.supportsDelegate(), purpose,
-                    Instant.now(), false, false, key, null, null));
+                    Instant.now(), false, false, key));
             letGo.remove(name);
             return name;
         }
@@ -304,17 +301,24 @@ final class McpSession {
      * The instance this user made under idempotency key {@code key}, from {@code listing}: its
      * name and config, or null. A race between sessions can leave two, until the later one
      * gives way: the one {@link #FIRST_MADE} is the answer. A copy a session that has since
-     * died never finished (it has no address, which the branch gives it after the copy) is
-     * not an instance a create promised, and never counts; the orphan sweep removes it.
+     * died never configured lacks an address or, for airgap, its own creation stamp.
+     * Such a copy does not count; the orphan sweep removes it.
      */
     Map.Entry<String, Map<String, String>> keyed(Listing listing, String key) {
         return listing.instances().entrySet().stream()
                 .filter(e -> owner.equals(e.getValue().get(Metadata.MCP_OWNER))
                         && key.equals(keyOf(e.getValue().get(Metadata.MCP_IDEMPOTENCY_KEY))))
-                .filter(e -> !e.getValue().getOrDefault(Metadata.STATIC_IP, "").isEmpty()
+                .filter(e -> configured(e.getValue())
                         || SessionId.parse(e.getValue().get(Metadata.MCP_SESSION))
                                 .filter(h -> h.equals(id) || alive.test(h)).isPresent())
                 .min(FIRST_MADE).orElse(null);
+    }
+
+    private static boolean configured(Map<String, String> config) {
+        if ("airgap".equals(networkModeOf(config))) {
+            return !config.getOrDefault(Metadata.CREATED, "").isEmpty();
+        }
+        return !config.getOrDefault(Metadata.STATIC_IP, "").isEmpty();
     }
 
     /**
@@ -366,10 +370,6 @@ final class McpSession {
     static ToolError stillUnderWay(String key) {
         return new ToolError(ToolError.Code.BUSY, "a call with idempotency_key '" + key + "' is still under way in this "
                 + "session; call again once it has returned, which gives its result.");
-    }
-
-    synchronized void created(String name, String networkMode, String instanceType) {
-        owned.computeIfPresent(name, (k, o) -> o.asReady(networkMode, instanceType));
     }
 
     synchronized void created(String name) {
@@ -448,6 +448,11 @@ final class McpSession {
      */
     Map<String, String> requireRunning(String name) {
         var metadata = requireOwned(name);
+        requireRunning(name, metadata);
+        return metadata;
+    }
+
+    void requireRunning(String name, Map<String, String> metadata) {
         if (InstanceBackend.stopped(metadata)) {
             throw new ToolError(ToolError.Code.WRONG_STATE, "'" + name + "' is stopped. Start it with start_instance first.");
         }
@@ -457,8 +462,9 @@ final class McpSession {
         }
         // Restarted outside isx (a host reboot), its /run/isx is empty: no proofs, so every model call is refused
         backend.giveSecretIfMissing(name, metadata);
-        return metadata;
     }
+
+    record Adoption(Owned instance, boolean airgapped) {}
 
     /**
      * Take over one of this host user's instances from the session that held it. Refused for an
@@ -469,7 +475,7 @@ final class McpSession {
      * still stopping when the wait for its mark runs out is held, but refused {@code busy}:
      * reported adopted, it would be stopped under its new holder.
      */
-    Owned adopt(String name, boolean force) {
+    Adoption adopt(String name, boolean force) {
         Owned held;
         synchronized (this) {
             held = owned.get(name);
@@ -478,8 +484,7 @@ final class McpSession {
         if (held != null && !held.ready()) throw new ToolError(ToolError.Code.WRONG_STATE, "'" + name + "' is still being created.");
         if (held != null) {
             // Outside the lock: a round trip to Incus must not hold up every other call.
-            requireOwned(name);
-            return held;
+            return new Adoption(held, "airgap".equals(networkModeOf(requireOwned(name))));
         }
         var metadata = backend.metadata(name);
         if (metadata == null) throw new ToolError(ToolError.Code.NOT_FOUND, "'" + name + "' does not exist.");
@@ -513,7 +518,7 @@ final class McpSession {
         after = settled(name, after);
         var adopted = register(name, template, supportsDelegate(template), after);
         if (Metadata.OP_STOPPING.equals(Metadata.pendingOp(after))) throw stillStopping(name);
-        return adopted;
+        return new Adoption(adopted, "airgap".equals(networkModeOf(after)));
     }
 
     private static ToolError stillStopping(String name) {
@@ -553,15 +558,14 @@ final class McpSession {
         return backend.template(template).map(InstanceBackend.TemplateInfo::supportsDelegate).orElse(false);
     }
 
-    /** Hold {@code name}, ready, as {@code metadata} describes it: the way back into the registry. */
     static String networkModeOf(Map<String, String> config) {
-        if (config == null) return "full";
-        var mode = config.get(Metadata.NETWORK_MODE);
-        if (mode == null || mode.isBlank()) return "full";
-        if (dev.incusspawn.config.NetworkMode.AIRGAP.name().equalsIgnoreCase(mode) || "airgap".equalsIgnoreCase(mode)) return "airgap";
-        if (dev.incusspawn.config.NetworkMode.PROXY_ONLY.name().equalsIgnoreCase(mode) || "proxy".equalsIgnoreCase(mode) || "proxy-only".equalsIgnoreCase(mode)) return "proxy-only";
-        if (dev.incusspawn.config.NetworkMode.FULL.name().equalsIgnoreCase(mode) || "full".equalsIgnoreCase(mode)) return "full";
-        return "full";
+        if (config == null) return "unknown";
+        return switch (config.getOrDefault(Metadata.NETWORK_MODE, "FULL")) {
+            case "FULL" -> "full";
+            case "AIRGAP" -> "airgap";
+            case "PROXY_ONLY" -> "proxy-only";
+            default -> "unknown";
+        };
     }
 
     static String instanceTypeOf(Map<String, String> config) {
@@ -570,10 +574,10 @@ final class McpSession {
         return type != null && !type.isBlank() ? type : "container";
     }
 
+    /** Hold {@code name}, ready, as {@code metadata} describes it: the way back into the registry. */
     private Owned register(String name, String template, boolean delegate, Map<String, String> metadata) {
         var held = new Owned(name, template, delegate, metadata.get(Metadata.MCP_PURPOSE),
-                createdOf(metadata), true, false, keyOf(metadata.get(Metadata.MCP_IDEMPOTENCY_KEY)),
-                networkModeOf(metadata), instanceTypeOf(metadata));
+                createdOf(metadata), true, false, keyOf(metadata.get(Metadata.MCP_IDEMPOTENCY_KEY)));
         synchronized (this) {
             owned.put(name, held);
             letGo.remove(name);

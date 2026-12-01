@@ -172,14 +172,6 @@ final class IncusInstanceBackend implements InstanceBackend {
     public CreatedInstance fork(TemplateInfo lineage, String source, String name, Map<String, String> stamps, NetworkMode networkMode) {
         // BranchFlow resolves a branch of a branch already: the leaf template from PROFILE, the
         // source's own pins on top of the template's.
-        if (networkMode == null) {
-            var meta = incus.instanceMetadata(source);
-            if (NetworkMode.isAirgapped(meta)) {
-                networkMode = NetworkMode.AIRGAP;
-            } else if (NetworkMode.isProxyOnly(meta)) {
-                networkMode = NetworkMode.PROXY_ONLY;
-            }
-        }
         return branch(lineage, source, name, stamps, networkMode);
     }
 

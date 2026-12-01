@@ -108,12 +108,9 @@ class FakeBackend implements InstanceBackend {
         var template = info.name();
         if (createFailure != null) throw createFailure;
         var config = copy(template, name, stamps);
-        if (networkMode == NetworkMode.AIRGAP) {
-            config.put(Metadata.NETWORK_MODE, "AIRGAP");
-        } else if (networkMode == NetworkMode.FULL) {
-            config.put(Metadata.NETWORK_MODE, "FULL");
-        }
+        if (networkMode != NetworkMode.FULL) config.put(Metadata.NETWORK_MODE, networkMode.name());
         if (onCreate != null) onCreate.run();
+        if (networkMode == NetworkMode.FULL) config.remove(Metadata.NETWORK_MODE);
         var ip = networkMode == NetworkMode.AIRGAP ? null : "10.0.0.2";
         configure(config, template, ip);
         config.put(Metadata.PROFILE, template); // every copy of a template carries it
@@ -133,6 +130,7 @@ class FakeBackend implements InstanceBackend {
         config.remove(Metadata.STATIC_IP);
         config.keySet().removeIf(k -> Metadata.isMcpKey(k) && !stamps.containsKey(k));
         layOver(config, stamps);
+        if (stamps.containsKey(Metadata.MCP_IDEMPOTENCY_KEY)) config.remove(Metadata.CREATED);
         config.put(Metadata.TYPE, Metadata.TYPE_CLONE);
         instances.put(name, config);
         made(name);
@@ -142,6 +140,7 @@ class FakeBackend implements InstanceBackend {
     /** configureBranch: its parent and its own address. */
     private static void configure(Map<String, String> config, String parent, String ip) {
         config.put(Metadata.PARENT, parent);
+        config.put(Metadata.CREATED, Metadata.now());
         if (ip != null) {
             config.put(Metadata.STATIC_IP, ip);
         } else {
@@ -160,24 +159,9 @@ class FakeBackend implements InstanceBackend {
         if (createFailure != null) throw createFailure;
         forkStamps.add(Map.copyOf(stamps));
         var config = copy(source, name, stamps);
-        if (networkMode == null) {
-            var sourceMode = McpSession.networkModeOf(instances.get(source));
-            if ("airgap".equals(sourceMode)) {
-                networkMode = NetworkMode.AIRGAP;
-            } else if ("proxy-only".equals(sourceMode)) {
-                networkMode = NetworkMode.PROXY_ONLY;
-            } else {
-                networkMode = NetworkMode.FULL;
-            }
-        }
-        if (networkMode == NetworkMode.AIRGAP) {
-            config.put(Metadata.NETWORK_MODE, "AIRGAP");
-        } else if (networkMode == NetworkMode.PROXY_ONLY) {
-            config.put(Metadata.NETWORK_MODE, "PROXY_ONLY");
-        } else if (networkMode == NetworkMode.FULL) {
-            config.put(Metadata.NETWORK_MODE, "FULL");
-        }
+        if (networkMode != NetworkMode.FULL) config.put(Metadata.NETWORK_MODE, networkMode.name());
         if (onCreate != null) onCreate.run();
+        if (networkMode == NetworkMode.FULL) config.remove(Metadata.NETWORK_MODE);
         var ip = networkMode == NetworkMode.AIRGAP ? null : "10.0.0.3";
         configure(config, source, ip);
         forks.add(source + " -> " + name);

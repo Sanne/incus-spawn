@@ -1,5 +1,6 @@
 package dev.incusspawn.mcp;
 
+import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.config.McpConfig;
 import dev.incusspawn.incus.Metadata;
 import org.junit.jupiter.api.Test;
@@ -36,7 +37,7 @@ class McpSessionTest {
 
     private static String create(McpSession session, FakeBackend backend) {
         var name = session.reserve(TEMPLATE, null, null, null, null);
-        backend.create(TEMPLATE, name, session.stamps(null, null));
+        backend.create(TEMPLATE, name, session.stamps(null, null), NetworkMode.FULL);
         session.created(name);
         return name;
     }
@@ -88,7 +89,7 @@ class McpSessionTest {
     void anInstanceStillBeingCreatedCannotBeAdoptedIntoReadiness() {
         var s = session(3);
         var name = s.reserve(TEMPLATE, null, null, null, null);
-        backend.create(TEMPLATE, name, s.stamps(null, null)); // the copy exists and carries our stamp
+        backend.create(TEMPLATE, name, s.stamps(null, null), NetworkMode.FULL); // the copy exists and carries our stamp
         assertThrows(ToolError.class, () -> s.adopt(name, false));
         var e = assertThrows(ToolError.class, () -> s.requireOwned(name));
         assertTrue(e.getMessage().contains("still being created"), e.getMessage());
@@ -135,7 +136,7 @@ class McpSessionTest {
     void anAdoptionTheSweepBacksOffFromIsHeld() {
         // The sweep read the holder after the stamp: it takes its mark back, and the adoption stands.
         var s = adoptWhileASweepMarks(() -> backend.instances.get("worker").remove(Metadata.PENDING_OP));
-        assertEquals("worker", s.adopt("worker", false).name());
+        assertEquals("worker", s.adopt("worker", false).instance().name());
         assertTrue(s.holds("worker"), "never left stamped as ours without being held");
     }
 
@@ -292,7 +293,7 @@ class McpSessionTest {
                 Metadata.MCP_ORPHANED, "2026-09-28T10:00:00Z");
         var s = session(3);
         s.clientName("coordinator");
-        var adopted = s.adopt("mcp-dev-870-impl-abcde", false);
+        var adopted = s.adopt("mcp-dev-870-impl-abcde", false).instance();
         assertEquals("tpl-dev", adopted.template());
         assertEquals("#870 implement", adopted.purpose());
         assertTrue(adopted.supportsDelegate());
@@ -301,7 +302,7 @@ class McpSessionTest {
         assertEquals("coordinator", config.get(Metadata.MCP_CLIENT));
         assertNull(config.get(Metadata.MCP_ORPHANED), "an adopted instance is no longer an orphan");
         s.requireOwned("mcp-dev-870-impl-abcde");
-        assertEquals(adopted, s.adopt("mcp-dev-870-impl-abcde", false), "adopting twice is harmless");
+        assertEquals(adopted, s.adopt("mcp-dev-870-impl-abcde", false).instance(), "adopting twice is harmless");
     }
 
     @Test
@@ -382,7 +383,7 @@ class McpSessionTest {
         // A fork's PARENT is the instance it was branched from; its lineage is PROFILE (#1013).
         other("mcp-dev-fork-abcde", DEAD, "alice", Metadata.PARENT, "mcp-dev-src-fghij",
                 Metadata.PROFILE, "tpl-dev", Metadata.MCP_ORPHANED, "2026-09-28T10:00:00Z");
-        var adopted = session(3).adopt("mcp-dev-fork-abcde", false);
+        var adopted = session(3).adopt("mcp-dev-fork-abcde", false).instance();
         assertEquals("tpl-dev", adopted.template());
         assertTrue(adopted.supportsDelegate());
     }
@@ -675,7 +676,7 @@ class McpSessionTest {
         var name = s.reserve(TEMPLATE, null, null, "k1", null);
         var again = assertThrows(ToolError.class, () -> s.reserve(TEMPLATE, null, null, "k1", null));
         assertEquals(ToolError.Code.BUSY, again.code);
-        backend.create(TEMPLATE, name, s.stamps(null, "k1"));
+        backend.create(TEMPLATE, name, s.stamps(null, "k1"), NetworkMode.FULL);
         // Listed already, as Incus lists a copy from the start: still the create in flight.
         var listing = s.listing();
         var found = s.keyed(listing, "k1");

@@ -1,5 +1,6 @@
 package dev.incusspawn.mcp;
 
+import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.incus.Metadata;
@@ -34,8 +35,8 @@ class IncusInstanceBackendTest {
         var info = new InstanceBackend.TemplateInfo("tpl-dev", "", true, false, java.util.List.of(), null, false,
                 java.util.Map.of());
         var stamps = java.util.Map.of(Metadata.MCP_OWNER, "alice", Metadata.MCP_CALLER, "now");
-        assertThrows(IllegalArgumentException.class, () -> backend.create(info, "mcp-x", stamps));
-        assertThrows(IllegalArgumentException.class, () -> backend.fork(info, "mcp-src", "mcp-x", stamps));
+        assertThrows(IllegalArgumentException.class, () -> backend.create(info, "mcp-x", stamps, NetworkMode.FULL));
+        assertThrows(IllegalArgumentException.class, () -> backend.fork(info, "mcp-src", "mcp-x", stamps, NetworkMode.FULL));
         org.mockito.Mockito.verifyNoInteractions(incus);
     }
 
@@ -331,7 +332,7 @@ class IncusInstanceBackendTest {
         when(incus.exists("dev")).thenReturn(true);
         var info = new InstanceBackend.TemplateInfo("tpl-a", "", true, false, java.util.List.of(), null, false,
                 java.util.Map.of());
-        var e = assertThrows(ToolError.class, () -> backend.create(info, "dev", java.util.Map.of()));
+        var e = assertThrows(ToolError.class, () -> backend.create(info, "dev", java.util.Map.of(), NetworkMode.FULL));
         assertEquals(ToolError.Code.REFUSED, e.code);
         assertTrue(e.getMessage().contains("already exists"), e.getMessage());
     }

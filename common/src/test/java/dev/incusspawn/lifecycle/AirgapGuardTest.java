@@ -66,16 +66,24 @@ class AirgapGuardTest {
     void anAirgappedCopyIsMaskedFromItsCopyRequestOnEvenIfNothingAfterItRuns() {
         // A branch killed right after its copy runs no cleanup (#2014): the configuration write
         // fails, and so does the delete, which leaves the copy as a kill would
-        var daemon = template();
+        var sourceCreated = "2026-10-01T12:00:00";
+        var daemon = new FakeIncusDaemon().container("tpl-dev", Map.of(Metadata.TYPE, Metadata.TYPE_BASE,
+                Metadata.PROFILE, "tpl-dev", Metadata.CREATED, sourceCreated));
         daemon.device("tpl-dev", "eth1", Map.of("type", "nic", "nictype", "macvlan", "parent", "enp1s0"));
         daemon.refuseWritesContaining("limits.memory").refuseDeletes();
 
-        assertThrows(RuntimeException.class, () -> branch(daemon, "tpl-dev", NetworkMode.AIRGAP));
+        var request = BranchFlow.Request.defaults("tpl-dev", "dev-2", NetworkMode.AIRGAP)
+                .withExtraConfig(Map.of(Metadata.MCP_IDEMPOTENCY_KEY, "key"));
+        assertThrows(RuntimeException.class,
+                () -> BranchFlow.create(daemon.client(), BranchFlow.preflight(daemon.client(), request, Map.of())));
 
         assertTrue(daemon.client().exists("dev-2"), "precondition: the copy was left");
         var copy = daemon.instance("dev-2");
         assertEquals(NetworkMode.AIRGAP.name(), copy.path("config").path(Metadata.NETWORK_MODE).asText(),
                 "an isx start must know it is airgapped");
+        assertEquals("", copy.path("config").path(Metadata.CREATED).asText(""),
+                "a keyed replay must ignore the copy before it is configured");
+        assertEquals(sourceCreated, daemon.instance("tpl-dev").path("config").path(Metadata.CREATED).asText());
         // So is an 'incus start', which knows nothing of the stamp
         for (var device : List.of("eth0", "eth1")) {
             assertEquals("none", copy.path("expanded_devices").path(device).path("type").asText(),
