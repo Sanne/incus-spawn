@@ -5,7 +5,7 @@ What an instance is, how a branch is made and configured, and how its lifecycle 
 ## Container Model
 
 - **System containers** by default (lightweight, full init system), with a template of `type: vm` for KVM VMs (stronger isolation, separate kernel)
-- Containers don't drop capabilities (`lxc.cap.drop =`) and the host kernel relaxes `perf_event_paranoid` to `-1` so profilers work without restrictions; `ptrace_scope` is unrestricted (Yama is not compiled in) and `ping_group_range` is wide by default
+- Containers don't drop capabilities (`lxc.cap.drop =`) and the host kernel relaxes `perf_event_paranoid` to `-1` so profilers work without restrictions; `ptrace_scope` is unrestricted (Yama is not compiled in) and the base image opens `ping_group_range` to the groups a Fedora system creates
 - No GUI unless the template asks for it (`gui: true`); Wayland + GPU passthrough available at branch time
 - Three network modes at branch time: full internet (default), proxy-only, or airgapped
 - Container user: `agentuser` (UID 1000, passwordless sudo)
@@ -25,7 +25,7 @@ However, clones are instant and near-zero cost with CoW storage, which is the co
 
 ## No capability dropping (`lxc.cap.drop =`)
 Standard Incus containers drop many Linux capabilities for defense-in-depth.
-We don't, because the container *is* the security boundary and developers expect `ping`, `strace`, `perf`, raw sockets, and `dmesg` to work.
+We don't, because the container *is* the security boundary and developers expect `strace`, `perf`, raw sockets, and `dmesg` to work.
 The risk is that a container escape exploit has more host capabilities to abuse.
 For the strongest isolation, use a template with `type: vm`: a separate kernel under KVM, so a kernel exploit inside the guest does not reach the host kernel.
 
@@ -238,7 +238,15 @@ Init leaves KSM alone when `ksmtuned` is active, since that daemon owns the knob
 
 These are host-wide because they are not namespace-aware.
 `kernel.dmesg_restrict = 0` and `kernel.yama.ptrace_scope = 0` hold by default (`dmesg_restrict`'s default is 0; Yama is not compiled into the appliance kernel, so ptrace is unrestricted).
-`ping_group_range` is wide in modern kernels and further ensured by not dropping `CAP_NET_RAW`.
+
+**Unprivileged ping** (`net.ipv4.ping_group_range`): the range is per network namespace, not host-wide, and the kernel's default (`1 0`, read as `65534 65534` in a container) admits no group.
+Fedora's `ping` carries no `cap_net_raw` and relies on that range, while `CAP_NET_RAW` in the container helps only root.
+Fedora's `50-default.conf` opens the range to every group ID, but in a container the kernel accepts only a range whose first and last group IDs are both in the container's ID map, so that write fails and is ignored.
+The base image sets `0 65535` instead (`/etc/sysctl.d/60-isx-ping.conf`, `fedora/configure-base.sh` in incus-spawn-images), which covers every user and group Fedora creates and stays well inside the map's size (`security.idmap.size` in `BuildCommand`).
+It does not take the map's exact size, which is set in this repository, so the range holds as long as the map keeps at least 65536 IDs.
+Its line has no `-`, so if the map ever shrinks below that, `systemd-sysctl.service` fails and the instance shows degraded rather than `ping` failing silently.
+Writing the range at every start would fix older instances without a rebuild, but it adds work to the start path for a setting that belongs to the image.
+`setcap cap_net_raw+p` on `ping` is not used: a file capability in an unprivileged container is tied to the namespace's root ID, and it gives every user raw sockets rather than ICMP echo.
 
 **DNS**: systemd-resolved disabled, `/etc/resolv.conf` points at Incus bridge gateway (`incusbr0`), immutable via `chattr +i`.
 
