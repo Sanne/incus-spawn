@@ -1,0 +1,355 @@
+#!/bin/bash
+# bench/slow-disk-build.sh — Whole template builds on an emulated slow disk, with and without the guest's flushes (#2861)
+#
+# A build's dnf steps flush: rpm ends every transaction with a syncfs, and issues about one
+# fdatasync per package. On a fast NVMe that costs about 0.3 s per transaction, which says nothing
+# about the old laptop a template build is meant to be bearable on. This emulates slower disks and
+# times a whole template chain built from scratch on them:
+#
+#   disk      the pool's block device: a dm-delay device whose flushes wait --flush-ms, read and
+#             written at most --mbps through Incus's limits.read and limits.write on the default
+#             profile's root disk (containers: the cgroup's io.max; VMs: QEMU's throttling).
+#             Profiles: `sata` (400 MB/s, 5 ms per flush), `poor` (100 MB/s, 20 ms per flush),
+#             `none` (the same loop and dm-delay stack with no delay and no cap, as the baseline).
+#   layout    `block`: the btrfs pool straight on that device.
+#             `loopfile`: an ext4 filesystem on the device holding a file, with the btrfs pool on
+#             a loop device over it, as `isx init` makes the pool on a host without a spare disk.
+#             Every guest flush then also goes through ext4's journal.
+#   type      `container` or `vm`: `isx build --type`.
+#   mode      `flushes`: as builds run today.
+#             `eatmydata`: every command isx runs in the build instance has libeatmydata
+#             preloaded, so fsync, fdatasync, sync_file_range and syncfs return at once. The
+#             library is the host's, shared read-only into every instance by a disk device on the
+#             default profile and preloaded by `environment.LD_PRELOAD` there, so no isx change is
+#             needed. It reaches every command isx execs as root, dnf and rpm included, but not
+#             one run as the user through `su -`, which starts from a clean environment, so the
+#             build's own clones keep their flushes in both modes.
+#             The container and VM rows may not drop the same flushes: a container's init gets
+#             the variable too, so its services run preloaded, while in a VM only the agent's
+#             execs do, and an exec that starts before the share is mounted runs without it.
+#   clone     with --git-repo, a clone of that bare repository (`git clone --no-local`, so it
+#             writes a pack) in a copy of the built template, as root, on the same slow pool:
+#             with Git's default flushes and with `core.fsync=none`, each followed by `sync -f`.
+#             This is the Git half of the question, which the build rows cannot answer.
+#
+# Each row is a cold `isx build <template> --with-parents --yes` (every layer from the base
+# image), whose time includes the closing stop, followed by `sync -f` on the pool, which a build
+# that skipped the guest's flushes would need before it counts as built. The total is the two
+# together, in both modes. The first build of each disk, layout and type is a warm-up that is not
+# counted: it imports the base image onto the new pool and fills the DNF cache volume, so the
+# timed runs download nothing the warm-up did not. The modes alternate within each run, and the
+# host's caches are dropped before every build.
+#
+# Meant for a disposable Linux host where it has root on the block layer: a scratch VM or the
+# Linux CI server, never an isx container (no device-mapper, loop or KVM there). It replaces the
+# host's storage: the pool it makes has to be the only copy-on-write pool, since isx builds on the
+# first one it finds, and it deletes everything on that pool between disks.
+#
+# Requires: Linux, passwordless sudo, Incus with the incus-admin group (run it through
+#           `sg incus-admin -c ...`), `isx` and `isx-proxy` on PATH and `isx proxy start` running,
+#           the kernel's dm-delay target, dmsetup, losetup, mkfs.btrfs, mkfs.ext4, jq,
+#           libeatmydata (Fedora's package of that name) on the host, and no copy-on-write pool
+#           (btrfs, zfs, lvm) other than the one this makes. From a fresh Fedora VM:
+#             ./install.sh && scripts/local-incus.sh
+#             sg incus-admin -c "isx proxy start" &      # alone, in the background
+#             sg incus-admin -c "incus profile device set default root pool=default"   # if `default` is a dir pool
+#             sg incus-admin -c "incus storage delete cow"   # after deleting what is on it
+#
+# Usage:
+#   bench/slow-disk-build.sh tpl-java
+#   bench/slow-disk-build.sh tpl-java --disks=none,sata,poor --layouts=block,loopfile --types=container,vm --runs=3
+#   bench/slow-disk-build.sh tpl-java --git-repo=$HOME/quarkus.git      # adds the clone rows
+# Results: a table on stdout and every build's log and timing under --out (default /tmp/slow-disk-build).
+set -euo pipefail
+export LC_ALL=C
+
+DISKS="sata,poor"
+LAYOUTS="block"
+TYPES="container"
+MODES="flushes,eatmydata"
+RUNS=2
+SIZE_GIB=80
+BACKING_DIR=/var/tmp
+OUT=/tmp/slow-disk-build
+POOL=isx-slow
+DM=isx-slow
+LIB_DIR=/opt/isx-bench-eatmydata
+GIT_REPO=
+
+die() { echo "Error: $*" >&2; exit 2; }
+usage="Usage: bench/slow-disk-build.sh <template> [--disks=none,sata,poor] [--layouts=block,loopfile] [--types=container,vm] [--modes=flushes,eatmydata] [--runs=N] [--size-gib=N] [--backing-dir=DIR] [--git-repo=DIR] [--out=DIR]"
+
+TEMPLATE="${1:-}"
+[ -n "$TEMPLATE" ] && [ "${TEMPLATE#--}" = "$TEMPLATE" ] || die "$usage"
+shift
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --disks=*) DISKS="${1#*=}" ;;
+        --layouts=*) LAYOUTS="${1#*=}" ;;
+        --types=*) TYPES="${1#*=}" ;;
+        --modes=*) MODES="${1#*=}" ;;
+        --runs=*) RUNS="${1#*=}" ;;
+        --size-gib=*) SIZE_GIB="${1#*=}" ;;
+        --backing-dir=*) BACKING_DIR="${1#*=}" ;;
+        --out=*) OUT="${1#*=}" ;;
+        --git-repo=*) GIT_REPO="${1#*=}" ;;
+        *) die "unknown argument $1; $usage" ;;
+    esac
+    shift
+done
+for d in ${DISKS//,/ }; do case "$d" in none|sata|poor) ;; *) die "unknown disk $d" ;; esac; done
+for l in ${LAYOUTS//,/ }; do case "$l" in block|loopfile) ;; *) die "unknown layout $l" ;; esac; done
+for t in ${TYPES//,/ }; do case "$t" in container|vm) ;; *) die "unknown type $t" ;; esac; done
+for m in ${MODES//,/ }; do case "$m" in flushes|eatmydata) ;; *) die "unknown mode $m" ;; esac; done
+if [ -n "$GIT_REPO" ]; then
+    GIT_REPO=$(realpath "$GIT_REPO")
+    [ -f "$GIT_REPO/HEAD" ] && [ -d "$GIT_REPO/objects" ] || die "--git-repo must be a bare repository: $GIT_REPO"
+fi
+
+# The disk profiles: MB/s (0: no cap) and ms per flush.
+disk_mbps() { case "$1" in sata) echo 400 ;; poor) echo 100 ;; none) echo 0 ;; esac; }
+disk_flush_ms() { case "$1" in sata) echo 5 ;; poor) echo 20 ;; none) echo 0 ;; esac; }
+
+[ "$(uname -s)" = Linux ] || die "Linux only"
+sudo -n true 2>/dev/null || die "needs passwordless sudo"
+for c in incus isx jq dmsetup losetup mkfs.btrfs mkfs.ext4; do
+    command -v "$c" >/dev/null || die "needs $c"
+done
+incus info >/dev/null 2>&1 || die "cannot reach Incus; run this through: sg incus-admin -c '...'"
+isx proxy status >/dev/null 2>&1 || die "the isx proxy is not running; start it alone: sg incus-admin -c 'isx proxy start' &"
+sudo modprobe dm-delay 2>/dev/null || true
+grep -q '^delay' <<<"$(sudo dmsetup targets)" || die "the kernel has no dm-delay target"
+EATMYDATA=$(ls /usr/lib64/libeatmydata.so* /usr/lib/*/libeatmydata.so* 2>/dev/null | head -n1 || true)
+case ",$MODES," in *,eatmydata,*) [ -n "$EATMYDATA" ] || die "needs libeatmydata on the host (dnf install libeatmydata)" ;; esac
+other_cow=$(incus storage list -f json | jq -r --arg p "$POOL" '.[] | select(.name != $p and (.driver == "btrfs" or .driver == "zfs" or .driver == "lvm")) | .name')
+[ -z "$other_cow" ] || die "isx builds on the first copy-on-write pool, and this host has another: $other_cow. Delete it first (this is meant for a disposable host)"
+incus storage show "$POOL" >/dev/null 2>&1 && die "pool $POOL exists from an earlier run; delete it, or run teardown by hand"
+mkdir -p "$OUT"
+
+# Restore the default profile however the run ends: the eatmydata device and variable and the
+# disk limits must never reach anything after the bench. A run that was killed before its trap
+# ran leaves them there, and saving that profile as the original would keep them for good.
+profile=$(incus profile show default)
+if grep -qE 'isx-bench-eatmydata|environment\.LD_PRELOAD|limits\.(read|write)' <<<"$profile"; then
+    die "the default profile still holds the bench's preload or disk limits, likely from a killed run; remove the isx-bench-eatmydata device, environment.LD_PRELOAD and the root disk's limits.read and limits.write first"
+fi
+printf '%s\n' "$profile" > "$OUT/default-profile.yaml"
+LOOPS=()
+MOUNTED=
+cleanup() {
+    set +e
+    teardown_pool
+}
+trap cleanup EXIT
+
+now() { echo "$EPOCHREALTIME"; }
+since() { awk -v a="$1" -v b="$(now)" 'BEGIN { printf "%.2f\n", b - a }'; }
+median() { sort -g | awk '{ v[NR] = $1 } END { if (NR == 0) print "-"; else if (NR % 2) print v[(NR + 1) / 2]; else print (v[NR / 2] + v[NR / 2 + 1]) / 2 }'; }
+host_drop() { sync; echo 3 | sudo tee /proc/sys/vm/drop_caches >/dev/null; }
+
+# Everything on the pool goes: the templates the builds made, the DNF cache volume, the imported
+# images. Then the pool, the loop devices and the device-mapper device under it.
+teardown_pool() {
+    # Incus refuses to move the profile's root disk off a pool while instances use it, and to
+    # delete a pool a profile still names: so the pool is emptied first, then the default profile
+    # goes back, then the pool goes.
+    if incus storage show "$POOL" >/dev/null 2>&1; then
+        incus storage volume list "$POOL" -f json | jq -r '.[] | "\(.type) \(.name)"' |
+        while read -r type name; do
+            case "$type" in
+                container|virtual-machine) incus delete -f "${name%%/*}" >/dev/null 2>&1 ;;
+                image) incus image delete "$name" >/dev/null 2>&1 ;;
+                custom) incus storage volume delete "$POOL" "$name" >/dev/null 2>&1 ;;
+            esac
+        done
+    fi
+    incus profile edit default < "$OUT/default-profile.yaml"
+    if incus storage show "$POOL" >/dev/null 2>&1; then
+        incus storage delete "$POOL" || echo "Warning: could not delete pool $POOL" >&2
+    fi
+    local i
+    for ((i = ${#LOOPS[@]} - 1; i >= 0; i--)); do
+        # The pool's loop device sits on the mount, so it goes before the umount.
+        [ "${LOOPS[i]}" = umount ] && { sudo umount "$MOUNTED"; continue; }
+        sudo losetup -d "${LOOPS[i]}" 2>/dev/null
+    done
+    LOOPS=()
+    sudo dmsetup remove "$DM" 2>/dev/null
+    sudo rm -f "$BACKING_DIR/isx-slow.img"
+    [ -z "$MOUNTED" ] || sudo rmdir "$MOUNTED" 2>/dev/null
+    MOUNTED=
+}
+
+# The slow device: a sparse file on a loop device with direct I/O (so the host's page cache does
+# not absorb what the emulation slows down), under dm-delay with the profile's flush delay.
+make_pool() {   # $1 = disk, $2 = layout
+    local flush_ms backing loop sectors pool_dev
+    flush_ms=$(disk_flush_ms "$1")
+    backing="$BACKING_DIR/isx-slow.img"
+    sudo truncate -s "${SIZE_GIB}G" "$backing"
+    loop=$(sudo losetup -f --show --direct-io=on "$backing")
+    LOOPS+=("$loop")
+    sectors=$(sudo blockdev --getsz "$loop")
+    # delay <dev> <off> <read ms> <write dev> <off> <write ms> <flush dev> <off> <flush ms>
+    sudo dmsetup create "$DM" --table "0 $sectors delay $loop 0 0 $loop 0 0 $loop 0 $flush_ms"
+    pool_dev=/dev/mapper/$DM
+    if [ "$2" = loopfile ]; then
+        MOUNTED=/mnt/isx-slow
+        sudo mkfs.ext4 -q -F "$pool_dev"
+        sudo mkdir -p "$MOUNTED"
+        sudo mount "$pool_dev" "$MOUNTED"
+        LOOPS+=(umount)
+        sudo truncate -s "$((SIZE_GIB - 4))G" "$MOUNTED/pool.img"
+        # Incus attaches its own loop pools with direct I/O, as isx init's pool has it.
+        pool_dev=$(sudo losetup -f --show --direct-io=on "$MOUNTED/pool.img")
+        LOOPS+=("$pool_dev")
+    fi
+    incus storage create "$POOL" btrfs source="$pool_dev" >/dev/null
+}
+
+# The default profile's root disk on the pool, capped at the profile's throughput.
+set_limits() {   # $1 = disk
+    local mbps
+    mbps=$(disk_mbps "$1")
+    incus profile device set default root pool="$POOL"
+    if [ "$mbps" -gt 0 ]; then
+        incus profile device set default root limits.read="${mbps}MB" limits.write="${mbps}MB"
+    else
+        incus profile device unset default root limits.read 2>/dev/null || true
+        incus profile device unset default root limits.write 2>/dev/null || true
+    fi
+}
+
+set_mode() {   # $1 = mode
+    incus profile device remove default isx-bench-eatmydata >/dev/null 2>&1 || true
+    incus profile unset default environment.LD_PRELOAD 2>/dev/null || true
+    [ "$1" = eatmydata ] || return 0
+    sudo mkdir -p "$OUT/eatmydata"
+    sudo cp "$EATMYDATA" "$OUT/eatmydata/libeatmydata.so"
+    sudo chmod 0755 "$OUT/eatmydata" && sudo chmod 0644 "$OUT/eatmydata/libeatmydata.so"
+    incus profile device add default isx-bench-eatmydata disk source="$OUT/eatmydata" path="$LIB_DIR" readonly=true >/dev/null
+    incus profile set default environment.LD_PRELOAD="$LIB_DIR/libeatmydata.so"
+}
+
+# Starts a copy of the template just built and waits until exec answers and, when asked, the
+# shared library is there (a VM's agent answers before it has mounted the share).
+start_probe() {   # $1 = name, $2 = path that must exist, or empty
+    incus copy "$TEMPLATE" "$1" >/dev/null
+    incus start "$1"
+    for _ in $(seq 1 120); do
+        incus exec "$1" -- test -e "${2:-/}" >/dev/null 2>&1 && return 0
+        sleep 1
+    done
+    die "$1 did not come up with ${2:-/} within two minutes"
+}
+
+# Proves, on a probe of the given type, that the preload reaches an exec'd command and, for a
+# container, that the profile's throughput cap reached its cgroup's io.max. A VM's cap is QEMU's
+# throttle, which this does not read, so the VM rows rest on Incus applying it.
+check_probe() {   # $1 = type, $2 = disk
+    local probe=isx-slow-probe maps iomax
+    start_probe "$probe" "$LIB_DIR/libeatmydata.so"
+    maps=$(incus exec "$probe" -- cat /proc/self/maps 2>&1 || true)
+    iomax=
+    if [ "$1" = container ] && [ "$(disk_mbps "$2")" -gt 0 ]; then
+        iomax=$(sudo find /sys/fs/cgroup -maxdepth 3 -path "*lxc.payload.$probe*" -name io.max -exec cat {} + 2>/dev/null || true)
+    fi
+    incus delete -f "$probe" >/dev/null
+    grep -q libeatmydata <<<"$maps" || die "a $1 did not preload libeatmydata; the eatmydata rows would measure nothing"
+    if [ "$1" = container ] && [ "$(disk_mbps "$2")" -gt 0 ]; then
+        grep -q 'wbps=[0-9]' <<<"$iomax" || die "the $2 throughput cap did not reach the container's io.max; the $2 rows would differ from none only by the flush delay"
+    fi
+}
+
+# Times clones of --git-repo in a copy of the template, with Git's default flushes and with
+# core.fsync=none, alternating which goes first. Prints CSV rows.
+clone_rows() {   # $1 = disk, $2 = layout, $3 = type
+    local probe=isx-slow-clone run gmodes gmode t0 c s fsync_args
+    start_probe "$probe" ""
+    incus config device add "$probe" isx-bench-repo disk source="$GIT_REPO" path=/srv/bench-repo.git readonly=true >/dev/null
+    for _ in $(seq 1 120); do incus exec "$probe" -- test -f /srv/bench-repo.git/HEAD >/dev/null 2>&1 && break; sleep 1; done
+    for run in $(seq 1 "$RUNS"); do
+        gmodes="flushes nofsync"
+        (( run % 2 )) || gmodes="nofsync flushes"
+        for gmode in $gmodes; do
+            fsync_args=()
+            [ "$gmode" = nofsync ] && fsync_args=(-c core.fsync=none)
+            incus exec "$probe" -- rm -rf /root/bench-clone
+            host_drop
+            t0=$(now)
+            # The share belongs to another user as the guest sees it, so Git is told to trust it.
+            incus exec "$probe" -- git -c safe.directory='*' "${fsync_args[@]}" clone -q --no-local \
+                file:///srv/bench-repo.git /root/bench-clone >&2
+            c=$(since "$t0")
+            s=$(pool_sync)
+            echo "clone,$1,$2,$3,$gmode,$run,$c,$s,$(awk -v a="$c" -v b="$s" 'BEGIN { printf "%.2f\n", a + b }')"
+            echo "  $3 clone $gmode run $run: clone ${c}s, sync ${s}s" >&2
+        done
+    done
+    incus delete -f "$probe" >/dev/null
+}
+
+build() {   # $1 = type, $2 = log; prints the build's seconds
+    local t0 type_args=()
+    [ "$1" = vm ] && type_args=(--type vm)
+    t0=$(now)
+    isx build "$TEMPLATE" --with-parents --yes "${type_args[@]}" > "$2" 2>&1 \
+        || { echo "Error: the build failed, see $2" >&2; return 1; }
+    since "$t0"
+}
+
+pool_sync() {   # prints the seconds `sync -f` on the pool takes
+    local t0
+    t0=$(now)
+    sudo sync -f "/var/lib/incus/storage-pools/$POOL"
+    since "$t0"
+}
+
+RESULTS="$OUT/results.csv"
+echo "step,disk,layout,type,mode,run,time_s,sync_s,total_s" > "$RESULTS"
+for disk in ${DISKS//,/ }; do
+    for layout in ${LAYOUTS//,/ }; do
+        echo "==> $disk disk, $layout pool"
+        make_pool "$disk" "$layout"
+        set_limits "$disk"
+        for type in ${TYPES//,/ }; do
+            echo "  warm-up build ($type)"
+            set_mode flushes
+            build "$type" "$OUT/$disk-$layout-$type-warmup.log" >/dev/null
+            pool_sync >/dev/null
+            case ",$MODES," in *,eatmydata,*) set_mode eatmydata; check_probe "$type" "$disk" ;; esac
+            for run in $(seq 1 "$RUNS"); do
+                # Alternate which mode goes first, so neither always follows the other's build.
+                modes=${MODES//,/ }
+                (( run % 2 )) || modes=$(tr ' ' '\n' <<<"$modes" | tac | tr '\n' ' ')
+                for mode in $modes; do
+                    set_mode "$mode"
+                    host_drop
+                    b=$(build "$type" "$OUT/$disk-$layout-$type-$mode-$run.log")
+                    s=$(pool_sync)
+                    total=$(awk -v a="$b" -v c="$s" 'BEGIN { printf "%.2f\n", a + c }')
+                    echo "build,$disk,$layout,$type,$mode,$run,$b,$s,$total" >> "$RESULTS"
+                    echo "  $type $mode run $run: build ${b}s, sync ${s}s"
+                done
+            done
+            if [ -n "$GIT_REPO" ]; then
+                set_mode flushes
+                clone_rows "$disk" "$layout" "$type" >> "$RESULTS"
+            fi
+        done
+        # Best effort, with errexit off inside: a step that fails here must not stop the rest
+        # of the teardown, and a device left behind fails the check below instead.
+        teardown_pool || true
+        if sudo dmsetup info "$DM" >/dev/null 2>&1; then die "could not remove $DM; tear it down by hand"; fi
+    done
+done
+
+echo
+echo "Medians of $RUNS runs, seconds; total is the build or clone plus sync -f on the pool:"
+printf '%-6s %-6s %-9s %-10s %-10s %8s %8s %8s\n' step disk layout type mode time sync total
+tail -n +2 "$RESULTS" | cut -d, -f1-5 | sort -u | while IFS=, read -r st d l t m; do
+    rows=$(awk -F, -v st="$st" -v d="$d" -v l="$l" -v t="$t" -v m="$m" '$1 == st && $2 == d && $3 == l && $4 == t && $5 == m' "$RESULTS")
+    printf '%-6s %-6s %-9s %-10s %-10s %8s %8s %8s\n' "$st" "$d" "$l" "$t" "$m" \
+        "$(cut -d, -f7 <<<"$rows" | median)" "$(cut -d, -f8 <<<"$rows" | median)" "$(cut -d, -f9 <<<"$rows" | median)"
+done
+echo "Raw timings: $RESULTS"
