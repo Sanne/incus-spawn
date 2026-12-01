@@ -1,6 +1,7 @@
 package dev.incusspawn.mcp;
 
 import dev.incusspawn.config.ImageDef;
+import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.lifecycle.TemplateLock;
 
 import java.io.InputStream;
@@ -109,19 +110,31 @@ interface InstanceBackend {
      * {@code isx branch} would, with {@code stamps} written by the copy itself. Throws
      * {@link ToolError} on refusal.
      */
-    CreatedInstance create(TemplateInfo template, String name, Map<String, String> stamps);
+    CreatedInstance create(TemplateInfo template, String name, Map<String, String> stamps, NetworkMode networkMode);
+
+    default CreatedInstance create(TemplateInfo template, String name, Map<String, String> stamps) {
+        return create(template, name, stamps, NetworkMode.FULL);
+    }
 
     /**
      * Branch the instance {@code source}, which descends from {@code lineage}, into {@code name}
      * exactly as {@code isx branch <name> --from <source>} would: the source's account pins and
-     * files, every other setting at its default (full network, as every agent's instance has),
-     * with {@code stamps} written by the copy itself. Throws
+     * files, every other setting at its default, with {@code stamps} written by the copy itself. Throws
      * {@link ToolError} on refusal.
      */
-    CreatedInstance fork(TemplateInfo lineage, String source, String name, Map<String, String> stamps);
+    CreatedInstance fork(TemplateInfo lineage, String source, String name, Map<String, String> stamps, NetworkMode networkMode);
+
+    default CreatedInstance fork(TemplateInfo lineage, String source, String name, Map<String, String> stamps) {
+        return fork(lineage, source, name, stamps, NetworkMode.FULL);
+    }
 
     /** {@code accounts} are the credential account pins the branch stamped, by namespace. */
-    record CreatedInstance(String name, String ip, String workdir, Map<String, String> accounts) {}
+    record CreatedInstance(String name, String ip, String workdir, Map<String, String> accounts,
+                           String networkMode, String instanceType) {
+        public CreatedInstance(String name, String ip, String workdir, Map<String, String> accounts) {
+            this(name, ip, workdir, accounts, "full", "container");
+        }
+    }
 
     /**
      * Delete an instance known to exist, as {@code isx destroy} does. Does not tell the proxy:

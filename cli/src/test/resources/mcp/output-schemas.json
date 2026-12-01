@@ -129,6 +129,16 @@
       "ip" : {
         "type" : "string"
       },
+      "network_mode" : {
+        "description" : "Effective network isolation mode",
+        "type" : "string",
+        "enum" : [ "full", "airgap", "proxy-only" ]
+      },
+      "instance_type" : {
+        "description" : "Effective instance type",
+        "type" : "string",
+        "enum" : [ "container", "virtual-machine" ]
+      },
       "permission_mode" : {
         "type" : "string"
       },
@@ -313,6 +323,14 @@
             },
             "delegate_model" : {
               "type" : "string"
+            },
+            "network_mode" : {
+              "type" : "string",
+              "enum" : [ "full", "airgap", "proxy-only" ]
+            },
+            "instance_type" : {
+              "type" : "string",
+              "enum" : [ "container", "virtual-machine" ]
             },
             "tasks" : {
               "description" : "This session's tasks in it",
