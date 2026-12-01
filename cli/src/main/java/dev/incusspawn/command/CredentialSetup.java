@@ -3204,7 +3204,7 @@ class CredentialSetup {
                             ? dev.incusspawn.config.AccountResolver.value(configTree, namespace, target.name(), key)
                             : "";
                 } else {
-                    existing = ToolProxyResolver.navigateConfigPath(configTree, fullPath);
+                    existing = dev.incusspawn.config.AccountResolver.navigate(configTree, fullPath);
                 }
                 boolean hasExisting = configDef.isConfirm() ? "true".equals(existing) : !existing.isBlank();
                 if (hasExisting) {

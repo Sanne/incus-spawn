@@ -207,53 +207,53 @@ class ToolProxyResolverTest {
                 ToolProxyResolver.fingerprint(List.of(a, b)));
     }
 
-    // --- navigateConfigPath tests ---
+    // --- AccountResolver.navigate tests ---
 
     @Test
     void navigateConfigPathSimpleDotPath() {
         var tree = JqValues.parse("{\"github\":{\"token\":\"ghp_abc123\"}}");
-        assertEquals("ghp_abc123", ToolProxyResolver.navigateConfigPath(tree, "github.token"));
+        assertEquals("ghp_abc123", dev.incusspawn.config.AccountResolver.navigate(tree, "github.token"));
     }
 
     @Test
     void navigateConfigPathTopLevelKey() {
         var tree = JqValues.parse("{\"apiKey\":\"sk-test\"}");
-        assertEquals("sk-test", ToolProxyResolver.navigateConfigPath(tree, "apiKey"));
+        assertEquals("sk-test", dev.incusspawn.config.AccountResolver.navigate(tree, "apiKey"));
     }
 
     @Test
     void navigateConfigPathMissingIntermediateReturnsEmpty() {
         var tree = JqValues.parse("{\"other\":\"value\"}");
-        assertEquals("", ToolProxyResolver.navigateConfigPath(tree, "github.token"));
+        assertEquals("", dev.incusspawn.config.AccountResolver.navigate(tree, "github.token"));
     }
 
     @Test
     void navigateConfigPathMissingLeafReturnsEmpty() {
         var tree = JqValues.parse("{\"github\":{\"user\":\"octocat\"}}");
-        assertEquals("", ToolProxyResolver.navigateConfigPath(tree, "github.token"));
+        assertEquals("", dev.incusspawn.config.AccountResolver.navigate(tree, "github.token"));
     }
 
     @Test
     void navigateConfigPathNumberLeafReturnsText() {
         var tree = JqValues.parse("{\"github\":{\"count\":42}}");
-        assertEquals("42", ToolProxyResolver.navigateConfigPath(tree, "github.count"));
+        assertEquals("42", dev.incusspawn.config.AccountResolver.navigate(tree, "github.count"));
     }
 
     @Test
     void navigateConfigPathBooleanLeafReturnsText() {
         var tree = JqValues.parse("{\"bob\":{\"licenseConsent\":true}}");
-        assertEquals("true", ToolProxyResolver.navigateConfigPath(tree, "bob.licenseConsent"));
+        assertEquals("true", dev.incusspawn.config.AccountResolver.navigate(tree, "bob.licenseConsent"));
     }
 
     @Test
     void navigateConfigPathNullTreeReturnsEmpty() {
-        assertEquals("", ToolProxyResolver.navigateConfigPath(null, "github.token"));
+        assertEquals("", dev.incusspawn.config.AccountResolver.navigate(null, "github.token"));
     }
 
     @Test
     void navigateConfigPathObjectLeafReturnsEmpty() {
         var tree = JqValues.parse("{\"github\":{\"nested\":{\"deep\":\"value\"}}}");
-        assertEquals("", ToolProxyResolver.navigateConfigPath(tree, "github.nested"));
+        assertEquals("", dev.incusspawn.config.AccountResolver.navigate(tree, "github.nested"));
     }
 
     // --- resolveDomains tests ---
