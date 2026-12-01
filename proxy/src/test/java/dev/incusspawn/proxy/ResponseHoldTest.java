@@ -86,7 +86,10 @@ class ResponseHoldTest {
             var diskLeaseRef = new AtomicReference<ResponseHold.Lease>();
             var sawFirstChunk = new CompletableFuture<Void>();
 
-            client.request(HttpMethod.GET, port, "127.0.0.1", "/")
+            // Wired on the event loop, so the response's handlers are set as it arrives (#2824).
+            // From this thread, a response that came first would reach onSuccess only as a later
+            // task, after Vert.x had dropped its body and end for want of a handler.
+            vertx.runOnContext(start -> client.request(HttpMethod.GET, port, "127.0.0.1", "/")
                     .compose(req -> req.send())
                     .onSuccess(resp -> {
                         var hold = new ResponseHold(resp);
@@ -110,14 +113,21 @@ class ResponseHoldTest {
 
                         // Releasing only the client lease must keep the response held while diskLease is active.
                         clientLease.release();
-                        assertTrue(hold.isHeld());
+                        if (!hold.isHeld()) {
+                            done.completeExceptionally(new AssertionError("released client lease resumed the response"));
+                            return;
+                        }
                         vertx.setTimer(50, id -> {
-                            assertTrue(hold.isHeld());
-                            assertEquals(0, received.length(), "nothing delivered while disk lease is held");
+                            try {
+                                assertTrue(hold.isHeld());
+                                assertEquals(0, received.length(), "nothing delivered while disk lease is held");
+                            } catch (AssertionError e) {
+                                done.completeExceptionally(e);
+                            }
                             diskLease.release();
                         });
                     })
-                    .onFailure(done::completeExceptionally);
+                    .onFailure(done::completeExceptionally));
 
             done.get(10, TimeUnit.SECONDS);
             assertFalse(deliveredWhileHeld.get(), "chunks must not be delivered while any lease is held");
