@@ -191,9 +191,9 @@ public final class HostRepoRefresh {
      */
     public static List<ImageDef.RepoEntry> collectAllRepos(ImageDef imageDef, Map<String, ImageDef> defs) {
         var repos = new ArrayList<ImageDef.RepoEntry>();
-        if (imageDef.getProjectRoot() == null) repos.addAll(imageDef.getRepos());
+        if (imageDef.getProjectRoot() == null) repos.addAll(imageDef.clonedRepos());
         for (var ancestor : ImageDef.ancestors(imageDef, defs)) {
-            if (ancestor.getProjectRoot() == null) repos.addAll(ancestor.getRepos());
+            if (ancestor.getProjectRoot() == null) repos.addAll(ancestor.clonedRepos());
         }
         return repos;
     }
@@ -213,7 +213,7 @@ public final class HostRepoRefresh {
      */
     public static Map<String, Integer> hostDepths(Map<String, ImageDef> defs) {
         return hostDepths(defs.values().stream().filter(d -> d.getProjectRoot() == null)
-                .flatMap(d -> d.getRepos().stream()).toList());
+                .flatMap(d -> d.clonedRepos().stream()).toList());
     }
 
     static Map<String, Integer> hostDepths(List<ImageDef.RepoEntry> repos) {

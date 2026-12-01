@@ -297,7 +297,7 @@ public class ActionResolver {
         // One per destination, as the build clones them (#1394).
         var seen = new java.util.HashSet<String>();
         for (var def : chain) {
-            for (var repo : def.getRepos()) {
+            for (var repo : def.clonedRepos()) {
                 var path = repo.getPath();
                 if (path == null || !seen.add(ImageDef.repoDestination(repo))) continue;
                 var repoPath = path.startsWith("~/")

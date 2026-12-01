@@ -261,6 +261,7 @@ final class TemplateDetailView {
 
         // One per destination: a descendant repeating an inherited repo reuses its checkout (#1394).
         var allRepos = ImageDef.chainRepos(current, source.imageDefs()).stream().map(ImageDef.ChainRepo::repo).toList();
+        var addedPrimes = ImageDef.addedPrimes(current, source.imageDefs());
         if (allRepos.isEmpty()) {
             lines.add(Line.from(List.of(Span.styled("Repos: ", labelStyle), Span.styled("(none)", dimStyle))));
         } else {
@@ -271,6 +272,12 @@ final class TemplateDetailView {
                     lines.add(Line.from(List.of(
                             Span.styled("    prime: ", labelStyle),
                             Span.styled(repo.primeText(), lineStyle))));
+                }
+                for (var added : addedPrimes) {
+                    if (!java.util.Objects.equals(ImageDef.repoDestination(added.repo()), ImageDef.repoDestination(repo))) continue;
+                    lines.add(Line.from(List.of(
+                            Span.styled("    prime (" + added.template() + "): ", labelStyle),
+                            Span.styled(added.repo().primeText(), lineStyle))));
                 }
                 var hostMatch = repo.isHostSource() ? repo.getHostSource() : source.hostRepoMatch(repo.getUrl());
                 lines.add(Line.styled(hostMatch != null
@@ -567,6 +574,16 @@ final class TemplateDetailView {
             }
 
             for (var repo : def.getRepos()) {
+                if (repo.addsToInherited()) {
+                    lines.add(Line.from(List.of(
+                            Span.styled(contentIndent + "Repo: ", labelStyle),
+                            Span.styled(repo.getPath(), lineStyle),
+                            Span.styled("  (inherited clone)", dimStyle))));
+                    lines.add(Line.from(List.of(
+                            Span.styled(contentIndent + "  prime: ", labelStyle),
+                            Span.styled(repo.primeText(), lineStyle))));
+                    continue;
+                }
                 lines.add(Line.from(List.of(
                         Span.styled(contentIndent + "Repo: ", labelStyle),
                         Span.styled(repo.sourceDescription() + " → " + repo.getPath(), lineStyle))));

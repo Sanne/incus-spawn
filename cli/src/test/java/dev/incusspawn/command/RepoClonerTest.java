@@ -586,6 +586,37 @@ class RepoClonerTest {
     }
 
     @Test
+    void aPathAloneRunsItsPrimeInTheInheritedCloneAndClonesNothing() {
+        // #2828: the child's commands run in the parent's clone; the parent's prime does not run again.
+        var incus = mock(IncusClient.class);
+        var container = new Container(incus, "test");
+        when(incus.execInContainer(eq("test"), anyString(), anyString())).thenReturn(OK);
+
+        var parent = new ImageDef();
+        parent.setName("tpl-parent");
+        parent.setRepos(List.of(repo("https://github.com/owner/shared.git", "~/shared", "parent-prime")));
+        var added = new ImageDef.RepoEntry();
+        added.setPath("~/shared");
+        added.setPrime(List.of("idea-warm-up", "child-prime"));
+        var child = new ImageDef();
+        child.setName("tpl-child");
+        child.setParent("tpl-parent");
+        child.setRepos(List.of(added, repo("https://github.com/owner/own.git", "~/own", null)));
+
+        String shown = shown(() -> cloner(incus).cloneRepos(container, child,
+                java.util.Map.of("tpl-parent", parent, "tpl-child", child), MachineType.CONTAINER));
+
+        var inOrder = inOrder(incus);
+        inOrder.verify(incus).execInContainer("test", "agentuser", "cd '/home/agentuser/shared' && idea-warm-up");
+        inOrder.verify(incus).execInContainer("test", "agentuser", "cd '/home/agentuser/shared' && child-prime");
+        verify(incus, never()).execInContainer(eq("test"), eq("agentuser"), contains("parent-prime"));
+        verify(incus, never()).execInContainer(eq("test"), eq("agentuser"), contains("git clone -- 'https://github.com/owner/shared"));
+        verify(incus).execInContainer("test", "agentuser",
+                "git clone -- 'https://github.com/owner/own.git' '/home/agentuser/own'");
+        assertTrue(shown.contains("in the inherited clone"), shown);
+    }
+
+    @Test
     void failedPrimeCarriesStepOutputOnException() {
         var incus = mock(IncusClient.class);
         var container = new Container(incus, "test");

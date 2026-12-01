@@ -1709,6 +1709,97 @@ class ImageDefTest {
                         + " remove one declaration or make them identical (an inherited repo cannot be overridden)",
                 ImageDef.repoConflict(defs.get("tpl-child"), defs));
     }
+    private static ImageDef.RepoEntry pathOnly(String path, String... prime) {
+        var repo = new ImageDef.RepoEntry();
+        repo.setPath(path);
+        repo.setPrime(List.of(prime));
+        return repo;
+    }
+
+    @Test
+    void aPathAloneAddsPrimeCommandsToTheCloneAParentMade() throws Exception {
+        // #2828: the child names the inherited repo by its path and lists more commands.
+        var child = Jjq.imageDef("""
+                name: tpl-child
+                parent: tpl-parent
+                repos:
+                  - path: ~/quarkus/
+                    prime:
+                      - idea-warm-up
+                """);
+        var added = child.getRepos().getFirst();
+        assertTrue(added.addsToInherited());
+        assertNull(ImageDef.repoProblem(added, false));
+        assertEquals("quarkus", added.sourceName());
+        var parent = new ImageDef();
+        parent.setName("tpl-parent");
+        parent.setRepos(List.of(repoEntry("https://github.com/o/quarkus.git", "~/quarkus", null, null, "mvn")));
+        var grandchild = new ImageDef();
+        grandchild.setName("tpl-grandchild");
+        grandchild.setParent("tpl-child");
+        grandchild.setRepos(List.of(pathOnly("/home/agentuser/quarkus", "make docs")));
+        var defs = Map.of("tpl-parent", parent, "tpl-child", child, "tpl-grandchild", grandchild);
+
+        assertNull(ImageDef.repoConflict(grandchild, defs));
+        // Not a clone of its own: everything that reads the chain's clones sees the parent's alone.
+        assertEquals(List.of("tpl-parent"), ImageDef.chainRepos(grandchild, defs).stream().map(ImageDef.ChainRepo::template).toList());
+        assertEquals(List.of(), child.clonedRepos());
+        assertEquals(List.of("tpl-child", "tpl-grandchild"),
+                ImageDef.addedPrimes(grandchild, defs).stream().map(ImageDef.ChainRepo::template).toList());
+        // A change to the added commands changes what the child is built from.
+        var fingerprint = child.contentFingerprint(Map.of());
+        added.setPrime(List.of("idea-warm-up", "true"));
+        assertNotEquals(fingerprint, child.contentFingerprint(Map.of()));
+    }
+
+    @Test
+    void aPathAloneMustNameACloneAParentMade() {
+        var nothingInherited = parentAndChild(List.of(), List.of(pathOnly("~/quarkus", "idea-warm-up")));
+        assertEquals("repo ~/quarkus: template 'tpl-child' names it by its path alone, which adds prime commands to a"
+                        + " repository a parent template clones there, and no parent template clones one there",
+                ImageDef.repoConflict(nothingInherited.get("tpl-child"), nothingInherited));
+
+        var ownClone = parentAndChild(List.of(), List.of(
+                repoEntry("https://github.com/o/quarkus.git", "~/quarkus", null, null, null),
+                pathOnly("~/quarkus", "idea-warm-up")));
+        assertTrue(ImageDef.repoConflict(ownClone.get("tpl-child"), ownClone)
+                .endsWith("and it is this template's own; add the commands to its prime"));
+        // The same when the path alone comes before the template's own clone.
+        var ownCloneAfter = parentAndChild(List.of(), List.of(
+                pathOnly("~/quarkus", "idea-warm-up"),
+                repoEntry("https://github.com/o/quarkus.git", "~/quarkus", null, null, null)));
+        assertTrue(ImageDef.repoConflict(ownCloneAfter.get("tpl-child"), ownCloneAfter)
+                .endsWith("and it is this template's own; add the commands to its prime"));
+
+        var twice = parentAndChild(List.of(repoEntry("https://github.com/o/quarkus.git", "~/quarkus", null, null, null)),
+                List.of(pathOnly("~/quarkus", "a"), pathOnly("~/quarkus", "b")));
+        assertEquals("repo ~/quarkus: template 'tpl-child' names it by its path alone twice; list all its commands under one entry",
+                ImageDef.repoConflict(twice.get("tpl-child"), twice));
+    }
+
+    @Test
+    void aRedeclarationThatOnlyChangesThePrimeNamesThePathAloneForm() {
+        var defs = parentAndChild(List.of(repoEntry("https://github.com/o/quarkus.git", "~/quarkus", null, null, "mvn")),
+                List.of(repoEntry("https://github.com/o/quarkus.git", "~/quarkus", null, null, "idea-warm-up")));
+        assertEquals("repo ~/quarkus: template 'tpl-child' redeclares it from 'tpl-parent' with a different prime"
+                        + " (mvn vs idea-warm-up); remove one declaration or make them identical (an inherited repo cannot be"
+                        + " overridden); to run more commands in the inherited clone, give the entry only its path and those commands",
+                ImageDef.repoConflict(defs.get("tpl-child"), defs));
+    }
+
+    @Test
+    void aPathAloneCarriesPrimeCommandsAndNothingElse() {
+        assertEquals("repo ~/quarkus: a path alone adds prime commands to the repository a parent template clones there,"
+                        + " and this entry lists none; add them, or a url to clone a repository",
+                ImageDef.repoProblem(pathOnly("~/quarkus"), false));
+        var branched = pathOnly("~/quarkus", "idea-warm-up");
+        branched.setBranch("main");
+        branched.setDepth(1);
+        assertEquals("repo ~/quarkus: a path alone adds prime commands to the repository a parent template clones there,"
+                        + " and its branch and depth stay the parent's; remove them from this entry",
+                ImageDef.repoProblem(branched, false));
+    }
+
     @Test void hostSourceRoundTripsAndChangesFingerprint() throws Exception {
         var def = Jjq.imageDef("""
                 name: tpl-private
