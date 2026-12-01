@@ -15,10 +15,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Phase 1 (incus-spawn-jjq-migration): {@code ValueConverter} for a YAML/JSON
- * array of tool references, mirroring {@link ToolRef#deserializeList} exactly
- * (same accepted shapes, same error strings). Each entry is either a plain
- * string ({@code - maven-3}) or a single-key map
+ * {@code ValueConverter} for a YAML/JSON array of tool references. Each entry
+ * is either a plain string ({@code - maven-3}) or a single-key map
  * ({@code - idea-backend: {memory: "8g"}}).
  *
  * <p>Wired via {@code @JqConverter} on the owning fields; the union shapes live
@@ -38,7 +36,6 @@ public class ToolRefListConverter implements ValueConverter<List<ToolRef>> {
     }
 
     @Override
-    @SuppressWarnings("unchecked")
     public List<ToolRef> fromJqValue(JqValue value) {
         if (value == null || value.isNull()) return List.of();
         if (!value.isArray()) {

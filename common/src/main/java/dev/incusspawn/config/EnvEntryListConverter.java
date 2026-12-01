@@ -7,15 +7,14 @@ import io.hyperfoil.tools.jjq.value.JqObject;
 import io.hyperfoil.tools.jjq.value.JqValue;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
-import java.util.Map;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
- * Phase 1 (incus-spawn-jjq-migration): {@code ValueConverter} for a list of
- * structured env entries, mirroring {@code EnvEntry.ListDeserializer} exactly
- * (same accepted shape, same error strings). A plain shell string such as
- * {@code export FOO=bar} is rejected with the structured equivalent.
+ * {@code ValueConverter} for a list of structured env entries. A plain shell
+ * string such as {@code export FOO=bar} is rejected with the structured equivalent.
  */
 public class EnvEntryListConverter implements ValueConverter<List<EnvEntry>> {
 
@@ -23,15 +22,11 @@ public class EnvEntryListConverter implements ValueConverter<List<EnvEntry>> {
     static final Pattern VALID_NAME = Pattern.compile(NAME_REGEX);
     private static final Pattern EXPORT_LINE =
             Pattern.compile("\\s*(?:export\\s+)?(" + NAME_REGEX + ")=(.*)");
-
-    private static final Map<String, EnvEntry.Strategy> STRATEGY_MAP = Map.of(
-            "set", EnvEntry.Strategy.SET,
-            "set-if-unset", EnvEntry.Strategy.SET_IF_UNSET,
-            "prepend", EnvEntry.Strategy.PREPEND,
-            "append", EnvEntry.Strategy.APPEND);
+    private static final String EXPECTED_STRATEGIES = Arrays.stream(EnvEntry.Strategy.values())
+            .map(EnvEntry.Strategy::wireName)
+            .collect(Collectors.joining(", "));
 
     @Override
-    @SuppressWarnings("unchecked")
     public List<EnvEntry> fromJqValue(JqValue value) {
         if (value == null || value.isNull()) return List.of();
         if (!value.isArray()) {
@@ -68,10 +63,10 @@ public class EnvEntryListConverter implements ValueConverter<List<EnvEntry>> {
                 case "value" -> entryValue = field.getValue().isNull() ? "" : Jjq.text(field.getValue());
                 case "strategy" -> {
                     var strategyStr = field.getValue().isNull() ? "" : field.getValue().asText();
-                    var resolved = STRATEGY_MAP.get(strategyStr);
+                    var resolved = EnvEntry.Strategy.fromWireName(strategyStr);
                     if (resolved == null) {
                         throw new JqMapperException("Unknown env strategy '" + strategyStr
-                                + "'; expected one of: set, set-if-unset, prepend, append");
+                                + "'; expected one of: " + EXPECTED_STRATEGIES);
                     }
                     strategy = resolved;
                 }
@@ -126,12 +121,7 @@ public class EnvEntryListConverter implements ValueConverter<List<EnvEntry>> {
             var obj = JqObject.builder(4);
             obj.put("name", entry.getName());
             obj.put("value", entry.getValue());
-            obj.put("strategy", switch (entry.getStrategy()) {
-                case SET -> "set";
-                case SET_IF_UNSET -> "set-if-unset";
-                case PREPEND -> "prepend";
-                case APPEND -> "append";
-            });
+            obj.put("strategy", entry.getStrategy().wireName());
             obj.put("separator", entry.getSeparator());
             builder.add(obj.build());
         }

@@ -21,10 +21,28 @@ import java.util.List;
 public class EnvEntry extends MappedDefinition {
 
     public enum Strategy {
-        @JqName("set") SET,
-        @JqName("set-if-unset") SET_IF_UNSET,
-        @JqName("prepend") PREPEND,
-        @JqName("append") APPEND
+        @JqName("set") SET("set"),
+        @JqName("set-if-unset") SET_IF_UNSET("set-if-unset"),
+        @JqName("prepend") PREPEND("prepend"),
+        @JqName("append") APPEND("append");
+
+        private final String wireName;
+
+        Strategy(String wireName) {
+            this.wireName = wireName;
+        }
+
+        public String wireName() {
+            return wireName;
+        }
+
+        public static Strategy fromWireName(String value) {
+            if (value == null) return null;
+            for (var s : values()) {
+                if (s.wireName.equals(value)) return s;
+            }
+            return null;
+        }
     }
 
     private String name;
