@@ -1,5 +1,6 @@
 package dev.incusspawn.mcp;
 
+import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.command.IsolatedHome;
 import dev.incusspawn.config.McpConfig;
 import dev.incusspawn.incus.Metadata;
@@ -86,7 +87,7 @@ class InstanceSessionTest {
 
     private String create(McpSession session) {
         var name = session.reserve(TEMPLATE, null, null, null, null);
-        backend.create(TEMPLATE, name, session.stamps(null, null));
+        backend.create(TEMPLATE, name, session.stamps(null, null), NetworkMode.FULL);
         session.created(name);
         return name;
     }
@@ -320,7 +321,7 @@ class InstanceSessionTest {
         var later = Instant.now().plus(Duration.ofHours(2));
         assertEquals(List.of(worker), Orphans.sweep(backend, SELF, "alice", alive, windows(Duration.ofHours(1)), later,
                 n -> Orphans.Use.NOBODY).destroyed());
-        backend.create(TEMPLATE, worker, connect().stamps(null, null));
+        backend.create(TEMPLATE, worker, connect().stamps(null, null), NetworkMode.FULL);
         backend.stamp(worker, Metadata.MCP_ORPHANED, Orphans.orphanedStamp(Instant.now(), SELF.toString()));
         // And it stays released: approving the template again does not hand it back silently.
         config.setTemplates(List.of("tpl-dev"));

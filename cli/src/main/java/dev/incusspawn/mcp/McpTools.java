@@ -8,6 +8,7 @@ import io.hyperfoil.tools.jjq.value.JqArray;
 import io.hyperfoil.tools.jjq.value.JqBoolean;
 import io.hyperfoil.tools.jjq.value.JqObject;
 import io.hyperfoil.tools.jjq.value.JqValue;
+import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.util.BuildOutput;
 
@@ -108,8 +109,9 @@ final class McpTools {
                                 + "(1-16 chars of a-z, 0-9, '-'), e.g. '870-impl'", false)
                         .string("purpose", "What the instance is for, shown by list_instances to you and to "
                                 + "later sessions (one line, e.g. '#870 implement')", false)
-                        .choice("network_mode", "Network isolation mode: 'airgap' (isolated without external "
-                                + "network) or 'full' (default, internet access via proxy)", false, "full", "airgap")
+                        .choice("network_mode", "Use airgap to isolate the instance from the network, "
+                                + "or full for unrestricted network access. A template defaults to full. "
+                                + "A fork inherits its source's mode.", false, "full", "airgap")
                         .string("idempotency_key", IDEMPOTENCY_KEY + " (the same template or from_instance). "
                                 + "The key is your instances', across sessions: one another live session holds "
                                 + "is refused, and an orphan is adopted.", false)
@@ -575,12 +577,21 @@ final class McpTools {
         return ToolResult.json(node.build(), "Review the changes with get_diff; continue this conversation with send_message.");
     }
 
-
-    private static dev.incusspawn.config.NetworkMode parseNetworkMode(String mode) {
+    private static NetworkMode parseNetworkMode(String mode) {
         if (mode == null || mode.isBlank()) return null;
-        if ("full".equalsIgnoreCase(mode)) return dev.incusspawn.config.NetworkMode.FULL;
-        if ("airgap".equalsIgnoreCase(mode)) return dev.incusspawn.config.NetworkMode.AIRGAP;
+        if ("full".equalsIgnoreCase(mode)) return NetworkMode.FULL;
+        if ("airgap".equalsIgnoreCase(mode)) return NetworkMode.AIRGAP;
         throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "network_mode must be 'full' or 'airgap'");
+    }
+
+    private static NetworkMode inheritedNetworkMode(String source, java.util.Map<String, String> metadata) {
+        return switch (McpSession.networkModeOf(metadata)) {
+            case "full" -> NetworkMode.FULL;
+            case "airgap" -> NetworkMode.AIRGAP;
+            case "proxy-only" -> NetworkMode.PROXY_ONLY;
+            default -> throw new ToolError(ToolError.Code.WRONG_STATE,
+                    "isx could not determine the network mode of '" + source + "'. Ask the user to check it.");
+        };
     }
 
     private ToolResult createInstance(McpTool.Args args, ToolContext ctx) {
@@ -591,7 +602,7 @@ final class McpTools {
         var key = McpSession.checkKey(args.string("idempotency_key"));
         var hint = args.string("name_hint");
         var purpose = args.string("purpose");
-        return underKey(key, made -> instanceReplayed(made, key, template, source, networkMode), listing -> {
+        return underKey(key, (made, listing) -> instanceReplayed(made, key, template, source, networkMode, listing), listing -> {
             InstanceBackend.TemplateInfo info;
             InstanceBackend.CreatedInstance created;
             if (template != null) {
@@ -599,7 +610,8 @@ final class McpTools {
                 policy.requireListed(template);
                 try (var held = backend.holdTemplate(template)) {
                     info = policy.require(template);
-                    created = newInstance(info, hint, purpose, key, networkMode != null ? networkMode : dev.incusspawn.config.NetworkMode.FULL, listing, ctx);
+                    var effectiveMode = networkMode == null ? NetworkMode.FULL : networkMode;
+                    created = newInstance(info, hint, purpose, key, effectiveMode, listing, ctx);
                 }
             } else {
                 var metadata = session.requireOwned(source);
@@ -609,13 +621,7 @@ final class McpTools {
                             + "fork copies its files as they are, and a running instance's are still changing.");
                 }
                 info = policy.requireLineage(McpSession.templateOf(metadata));
-                var effectiveMode = networkMode;
-                if (effectiveMode == null) {
-                    var sourceMode = McpSession.networkModeOf(metadata);
-                    if ("airgap".equals(sourceMode)) effectiveMode = dev.incusspawn.config.NetworkMode.AIRGAP;
-                    else if ("proxy-only".equals(sourceMode)) effectiveMode = dev.incusspawn.config.NetworkMode.PROXY_ONLY;
-                    else effectiveMode = dev.incusspawn.config.NetworkMode.FULL;
-                }
+                var effectiveMode = networkMode == null ? inheritedNetworkMode(source, metadata) : networkMode;
                 created = fork(info, source, hint, purpose, key, effectiveMode, listing, ctx);
             }
             // As stored, so it matches what list_instances reports.
@@ -641,7 +647,8 @@ final class McpTools {
         if (instanceType != null) node.put("instance_type", instanceType);
         node.put("workdir", workdir);
         node.put("tools", tools.build());
-        describeAgents(node, info);
+        if ("airgap".equals(networkMode)) node.put("supports_delegate", false);
+        else describeAgents(node, info);
         return node.build();
     }
 
@@ -654,19 +661,20 @@ final class McpTools {
      * another create under it made its copy first: then {@code replay}'s answer for that one.
      */
     private ToolResult underKey(String key,
-                                java.util.function.Function<java.util.Map.Entry<String, java.util.Map<String, String>>, ToolResult> replay,
+                                java.util.function.BiFunction<java.util.Map.Entry<String, java.util.Map<String, String>>, McpSession.Listing, ToolResult> replay,
                                 java.util.function.Function<McpSession.Listing, Made> make) {
         McpSession.Listing listing = null;
         if (key != null) {
             // The listing the reservation reads anyway: looking for the key costs no request.
             listing = session.listing();
             var made = session.keyed(listing, key);
-            if (made != null) return replay.apply(made);
+            if (made != null) return replay.apply(made, listing);
         }
         var made = make.apply(listing);
         if (key != null) {
-            var first = firstMadeUnder(key, made.instance().name());
-            if (first != null) return replay.apply(first);
+            var current = session.listing();
+            var first = firstMadeUnder(key, made.instance().name(), current);
+            if (first != null) return replay.apply(first, current);
         }
         return made.result().get();
     }
@@ -678,12 +686,12 @@ final class McpTools {
      * than that create did.
      */
     private ToolResult instanceReplayed(java.util.Map.Entry<String, java.util.Map<String, String>> made, String key,
-                                        String template, String source, dev.incusspawn.config.NetworkMode networkMode) {
+                                        String template, String source, NetworkMode networkMode, McpSession.Listing listing) {
         var name = made.getKey();
         var config = made.getValue();
         var adopt = session.replayable(name, config, key);
         var info = policy.requireLineage(McpSession.templateOf(config));
-        requireSameInstance(key, name, config, template, source, networkMode);
+        requireSameInstance(key, name, config, template, source, networkMode, listing);
         if (adopt) adoptForReplay(name, config, key);
         McpAuditLog.record(session.id, "create_instance", name, null, 0, "replayed key=" + key);
         var node = instanceNode(name, info, config.get(Metadata.MCP_PURPOSE), forkedFrom(config),
@@ -707,12 +715,22 @@ final class McpTools {
     }
 
     private static void requireSameInstance(String key, String name, java.util.Map<String, String> config,
-                                            String template, String source, dev.incusspawn.config.NetworkMode networkMode) {
+                                     String template, String source, NetworkMode networkMode, McpSession.Listing listing) {
         requireSameInstance(key, name, config, template, source);
         var actualMode = McpSession.networkModeOf(config);
-        var expectedMode = networkMode == dev.incusspawn.config.NetworkMode.AIRGAP ? "airgap"
-                : (networkMode == dev.incusspawn.config.NetworkMode.PROXY_ONLY ? "proxy-only" : "full");
-        if (!actualMode.equals(expectedMode)) {
+        var expectedMode = switch (networkMode) {
+            case AIRGAP -> "airgap";
+            case PROXY_ONLY -> "proxy-only";
+            case FULL -> "full";
+            case null -> {
+                if (source == null) yield "full";
+                var sourceConfig = listing.instances().get(source);
+                // The fork can outlive its source. Its stamp is then the only record of its mode.
+                yield sourceConfig != null && java.util.Objects.equals(config.get(Metadata.MCP_OWNER),
+                        sourceConfig.get(Metadata.MCP_OWNER)) ? McpSession.networkModeOf(sourceConfig) : actualMode;
+            }
+        };
+        if ("unknown".equals(actualMode) || !actualMode.equals(expectedMode)) {
             throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "idempotency_key '" + key + "' made '" + name + "' in "
                     + actualMode + " network mode; a call repeating it must ask for the same isolation mode. Use a new key for a different instance.");
         }
@@ -749,8 +767,8 @@ final class McpTools {
      * died while Incus went on copying -- and the later of the two gives way, by the comparison
      * every session uses ({@link McpSession#FIRST_MADE}). One more listing, keyed creates only.
      */
-    private java.util.Map.Entry<String, java.util.Map<String, String>> firstMadeUnder(String key, String name) {
-        var first = session.keyed(session.listing(), key);
+    private java.util.Map.Entry<String, java.util.Map<String, String>> firstMadeUnder(String key, String name, McpSession.Listing listing) {
+        var first = session.keyed(listing, key);
         if (first == null || first.getKey().equals(name)) return null;
         try {
             session.destroy(name);
@@ -766,7 +784,7 @@ final class McpTools {
 
     private InstanceBackend.CreatedInstance newInstance(InstanceBackend.TemplateInfo template, String hint,
                                                         String purpose, String key,
-                                                        dev.incusspawn.config.NetworkMode networkMode,
+                                                        NetworkMode networkMode,
                                                         McpSession.Listing listing,
                                                         ToolContext ctx) {
         return provision(template, hint, purpose, key, listing, ctx, name -> "Creating " + name + " from " + template.name(),
@@ -776,7 +794,7 @@ final class McpTools {
     /** A fork of {@code source}, which descends from {@code lineage}: as {@link #newInstance}, without the source's tasks. */
     private InstanceBackend.CreatedInstance fork(InstanceBackend.TemplateInfo lineage, String source, String hint,
                                                  String purpose, String key,
-                                                 dev.incusspawn.config.NetworkMode networkMode,
+                                                 NetworkMode networkMode,
                                                  McpSession.Listing listing, ToolContext ctx) {
         return provision(lineage, hint, purpose, key, listing, ctx, name -> "Forking " + source + " into " + name, source, "forked",
                 (name, stamps) -> {
@@ -824,7 +842,7 @@ final class McpTools {
                     "failed: " + e.getMessage());
             throw e;
         }
-        session.created(name, created.networkMode(), created.instanceType());
+        session.created(name);
         McpAuditLog.record(session.id, "create_instance", name, from, millisSince(start), outcome);
         return created;
     }
@@ -834,6 +852,7 @@ final class McpTools {
         var templates = new java.util.HashMap<String, java.util.Optional<InstanceBackend.TemplateInfo>>();
         // One exec per instance with a running task, as task_status would: a state shown is not a stale one.
         var known = tasks.allRefreshed();
+        var listing = session.listing().instances();
         for (var o : session.instances()) {
             var owned = JqArray.arrayBuilder();
             known.stream().filter(t -> t.instance().equals(o.name())).forEach(t -> {
@@ -848,14 +867,22 @@ final class McpTools {
             node.put("created", o.created().toString());
             node.put("state", o.ready() ? "ready" : "creating");
             node.put("kept", o.kept());
-            if (o.networkMode() != null) node.put("network_mode", o.networkMode());
-            if (o.instanceType() != null) node.put("instance_type", o.instanceType());
-            templates.computeIfAbsent(o.template(), backend::template).ifPresent(t -> describeAgents(node, t));
+            var config = o.ready() ? listing.get(o.name()) : null;
+            var networkMode = McpSession.networkModeOf(config);
+            node.put("network_mode", networkMode);
+            if (config != null) {
+                node.put("instance_type", McpSession.instanceTypeOf(config));
+                if ("airgap".equals(networkMode)) {
+                    node.put("supports_delegate", false);
+                } else {
+                    templates.computeIfAbsent(o.template(), backend::template).ifPresent(t -> describeAgents(node, t));
+                }
+            }
             node.put("tasks", owned.build());
             list.add(node.build());
         }
         var windows = Orphans.Windows.of(session.config());
-        for (var other : session.others().values()) {
+        for (var other : session.others(listing).values()) {
             var config = other.config();
             var node = JqObject.builder(9)
                     .put("instance", other.name())
@@ -893,7 +920,8 @@ final class McpTools {
     private ToolResult adoptInstance(McpTool.Args args, ToolContext ctx) {
         var name = args.requireString("instance");
         var start = System.nanoTime();
-        var adopted = session.adopt(name, args.bool("force"));
+        var adoption = session.adopt(name, args.bool("force"));
+        var adopted = adoption.instance();
         // Also on a repeat: a session that already holds it may not have started it yet.
         var waking = System.nanoTime();
         try {
@@ -915,8 +943,8 @@ final class McpTools {
                 .put("instance", adopted.name())
                 .put("template", adopted.template());
         if (adopted.purpose() != null) node.put("purpose", adopted.purpose());
-        backend.template(adopted.template()).ifPresent(t -> describeAgents(node, t));
-        node.put("supports_delegate", adopted.supportsDelegate());
+        if (!adoption.airgapped()) backend.template(adopted.template()).ifPresent(t -> describeAgents(node, t));
+        node.put("supports_delegate", adopted.supportsDelegate() && !adoption.airgapped());
         node.put("tasks", ids.build());
         if (warning != null) node.put("warning", warning);
         McpAuditLog.record(session.id, "adopt_instance", name, null, millisSince(start),
@@ -1118,7 +1146,7 @@ final class McpTools {
         var activity = McpSession.checkActivity(args.string("activity"));
         var cwd = args.string("cwd");
         if (template != null) {
-            return underKey(key, made -> {
+            return underKey(key, (made, listing) -> {
                 var adopt = session.replayable(made.getKey(), made.getValue(), key);
                 requireSameInstance(key, made.getKey(), made.getValue(), template, null);
                 policy.requireLineage(template);
@@ -1140,7 +1168,7 @@ final class McpTools {
                             name -> "Creating " + name + " from " + template, template, "created", (name, stamps) -> {
                                 var withAgent = new java.util.HashMap<>(stamps);
                                 withAgent.put(Metadata.MCP_DELEGATE_AGENT, agent.id);
-                                return backend.create(info, name, withAgent);
+                                return backend.create(info, name, withAgent, NetworkMode.FULL);
                             });
                     return new Made(created, () -> startDelegate(created.name(), info.name(),
                             created.accounts().get(agent.namespace), cwd, created.workdir(), prompt, chosen, true, key, agent,
@@ -1156,7 +1184,12 @@ final class McpTools {
 
     private ToolResult delegateIn(String name, String cwd, Brief prompt, Tasks.Profile profile, String key, String requested,
                                   String activity) {
-        var metadata = session.requireRunning(name);
+        var metadata = session.requireOwned(name);
+        if ("airgap".equals(McpSession.networkModeOf(metadata))) {
+            throw new ToolError(ToolError.Code.WRONG_STATE,
+                    "'" + name + "' is air-gapped and cannot reach a model.");
+        }
+        session.requireRunning(name, metadata);
         var template = McpSession.templateOf(metadata);
         var replayed = key == null ? null : tasks.keyed(name, Tasks.AGENT, key);
         if (replayed != null) {

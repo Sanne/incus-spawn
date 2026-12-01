@@ -359,8 +359,18 @@ Either is the last word for the task: the watcher tombstones its id, so a `task_
 Instances are created through `BranchFlow` with `Request.defaults()`: account pins, KVM and resource defaults, no GUI, no inbox.
 `create_instance` accepts an optional `network_mode` (`"full"` or `"airgap"`; #2872).
 An air-gapped instance gets no network devices and bypasses proxy checks, while PCI and USB passthrough devices are refused before creation.
-`create_instance` and `list_instances` return the host-verified `network_mode` (`"full"`, `"airgap"`, `"proxy-only"`) and `instance_type` (`"container"`, `"virtual-machine"`).
-Repeating a keyed create verifies that the requested network isolation matches what was provisioned.
+`create_instance` returns the network mode isx stamped and the instance type.
+`list_instances` reads both from the current Incus listing.
+An instance without a network mode stamp has `"full"` networking.
+The other recognized modes are `"airgap"` and `"proxy-only"`.
+An unrecognized stamp, a missing listing entry or an instance still being created is reported as `"unknown"`.
+The instance type is `"container"` or `"virtual-machine"`.
+The tools omit `delegate_agents` for an air-gapped instance, and `delegate` refuses it because the agent cannot reach a model.
+Repeating a keyed create checks the requested network mode against the instance's stamp.
+A keyed fork without an explicit mode checks against its source's current mode while the source exists.
+After the source is deleted, the fork's own stamp supplies the mode for an omitted argument.
+For air-gapped instances, replay uses the creation stamp to distinguish a configured instance from an unfinished copy.
+The copy request clears the source's stamp so only the new branch's own configuration can supply it.
 Template approval lives in `~/.config/incus-spawn/mcp.yaml`, read on every call; a template must be listed, not built from a project-local definition (`BuildSource.usedProjectLocal()`), and built.
 Definitions come from `ImageDef.loadTrusted()`, which leaves out the working directory's `.incus-spawn/`.
 `isx mcp` runs in whatever repository the agent was started in, and a definition there must not reach an agent's instance even by overriding a parent of an approved template (which would decide, among other things, which credential accounts it gets).

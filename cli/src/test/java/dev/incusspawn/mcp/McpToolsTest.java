@@ -940,6 +940,7 @@ class McpToolsTest {
         assertFalse(airgapRes.path("isError").asBoolean(false), text(airgapRes));
         var airgapStruct = airgapRes.path("structuredContent");
         assertEquals("airgap", airgapStruct.path("network_mode").asText());
+        assertFalse(airgapStruct.has("delegate_agents"));
         assertEquals("container", airgapStruct.path("instance_type").asText());
         var airgapName = airgapStruct.path("instance").asText();
         assertEquals("AIRGAP", backend.instances.get(airgapName).get(Metadata.NETWORK_MODE));
@@ -950,7 +951,7 @@ class McpToolsTest {
         assertEquals("full", fullStruct.path("network_mode").asText());
         assertEquals("container", fullStruct.path("instance_type").asText());
         var fullName = fullStruct.path("instance").asText();
-        assertEquals("FULL", backend.instances.get(fullName).get(Metadata.NETWORK_MODE));
+        assertFalse(backend.instances.get(fullName).containsKey(Metadata.NETWORK_MODE));
 
         var listed = call("list_instances", "{}").path("structuredContent").path("instances");
         var byName = new HashMap<String, JqValue>();
@@ -1003,6 +1004,86 @@ class McpToolsTest {
         var forkedFull = fork(source, ",\"network_mode\":\"full\"");
         assertFalse(forkedFull.path("isError").asBoolean(false), text(forkedFull));
         assertEquals("full", forkedFull.path("structuredContent").path("network_mode").asText());
+    }
+
+    @Test
+    void keyedForkReplaysWithInheritedNetworkMode() throws Exception {
+        var created = call("create_instance", "{\"template\":\"tpl-java\",\"network_mode\":\"airgap\"}");
+        var source = created.path("structuredContent").path("instance").asText();
+        call("stop_instance", "{\"instance\":\"" + source + "\"}");
+
+        for (var stamp : List.of("AIRGAP", "PROXY_ONLY")) {
+            backend.instances.get(source).put(Metadata.NETWORK_MODE, stamp);
+            var key = ",\"idempotency_key\":\"" + stamp + "\"";
+            var first = fork(source, key);
+            assertFalse(first.path("isError").asBoolean(false), text(first));
+            var replay = fork(source, key);
+            assertFalse(replay.path("isError").asBoolean(false), text(replay));
+            assertEquals(first.path("structuredContent").path("instance"), replay.path("structuredContent").path("instance"));
+            assertTrue(replay.path("structuredContent").path("replayed").asBoolean(false));
+            assertEquals("invalid_argument", code(fork(source, key + ",\"network_mode\":\"full\"")));
+        }
+        assertEquals("invalid_argument", code(fork(source, ",\"idempotency_key\":\"AIRGAP\"")));
+
+        call("destroy_instance", "{\"instance\":\"" + source + "\"}");
+        var replay = fork(source, ",\"idempotency_key\":\"AIRGAP\"");
+        assertFalse(replay.path("isError").asBoolean(false), text(replay));
+        assertTrue(replay.path("structuredContent").path("replayed").asBoolean(false));
+        assertEquals(2, backend.forks.size());
+    }
+
+    @Test
+    void aLaterSessionReplaysAConfiguredAirgapFork() throws Exception {
+        var created = call("create_instance", "{\"template\":\"tpl-java\",\"network_mode\":\"airgap\"}");
+        var source = created.path("structuredContent").path("instance").asText();
+        call("stop_instance", "{\"instance\":\"" + source + "\"}");
+
+        var key = ",\"idempotency_key\":\"k-air\"";
+        backend.onCreate = () -> {
+            backend.onCreate = null;
+            throw new IllegalStateException("killed before configuring the fork");
+        };
+        assertTrue(fork(source, key).path("isError").asBoolean(false));
+        session.release();
+        wire(new SessionId(5151, 2), s -> false);
+        call("adopt_instance", "{\"instance\":\"" + source + "\"}");
+
+        var completed = fork(source, key).path("structuredContent");
+        assertFalse(completed.has("replayed"));
+        assertEquals("airgap", completed.path("network_mode").asText());
+        assertFalse(completed.has("ip"));
+        session.release();
+        wire(new SessionId(5252, 3), s -> false);
+
+        var replay = fork(source, key).path("structuredContent");
+        assertTrue(replay.path("replayed").asBoolean(false));
+        assertEquals(completed.path("instance"), replay.path("instance"));
+        assertEquals(1, backend.forks.size());
+    }
+
+    @Test
+    void listingAndDelegateUseCurrentNetworkMode() throws Exception {
+        var created = call("create_instance", "{\"template\":\"tpl-java\"}").path("structuredContent");
+        var name = created.path("instance").asText();
+        assertFalse(created.path("delegate_agents").asList().isEmpty());
+
+        var config = backend.instances.get(name);
+        config.put(Metadata.NETWORK_MODE, "airgap");
+        var malformed = call("list_instances", "{}").path("structuredContent").path("instances").asList().getFirst();
+        assertEquals("unknown", malformed.path("network_mode").asText());
+
+        config.put(Metadata.NETWORK_MODE, "AIRGAP");
+        var airgap = call("list_instances", "{}").path("structuredContent").path("instances").asList().getFirst();
+        assertEquals("airgap", airgap.path("network_mode").asText());
+        assertFalse(airgap.has("delegate_agents"));
+
+        var adopted = call("adopt_instance", "{\"instance\":\"" + name + "\"}").path("structuredContent");
+        assertFalse(adopted.path("supports_delegate").asBoolean(true));
+        assertFalse(adopted.has("delegate_agents"));
+
+        var delegated = call("delegate", "{\"instance\":\"" + name + "\",\"instruction\":\"Run the tests\"}");
+        assertEquals("wrong_state", code(delegated), text(delegated));
+        assertTrue(text(delegated).contains("cannot reach a model"), text(delegated));
     }
 
     @Test
