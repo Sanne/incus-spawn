@@ -282,9 +282,9 @@ final class InteractiveShell {
             if (attempt == 0) {
                 // The guest's last line may be unfinished: start the notice on a line of its own
                 TerminalStreams.out().println();
-                BuildOutput.warn("Connection lost — reconnecting...");
+                BuildOutput.warn("The connection to the instance dropped. Reconnecting.");
             } else {
-                BuildOutput.note("Still reconnecting (attempt " + (attempt + 1) + " of " + MAX_RECONNECT_ATTEMPTS + ")");
+                BuildOutput.note("Reconnecting, attempt " + (attempt + 1) + " of " + MAX_RECONNECT_ATTEMPTS);
             }
             if (!pause.sleep(Math.min(1000L << attempt, LONGEST_WAIT_MS))) return;
             attempt++;
