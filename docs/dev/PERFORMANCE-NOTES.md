@@ -1733,3 +1733,36 @@ Measured 2026-12-01 in an isx instance (tpl-isx-agent, LXC, Fedora 45, x86_64, 3
 Neither read a lost connection.
 A session of `sleep 30` through a `socat` relay whose connections were killed after about 8 s ended in 4.8 s, and Incus logged "Failed getting exec control websocket reader, killing command".
 Its operation ended `Success` with return 137, so the change read it as an exit, as designed.
+
+## Transparent huge pages: the kernel, and JVM builds on Linux (issue #2858)
+
+Measured 2026-12-01 in an isx instance (tpl-isx-agent, LXC, Fedora 45, x86_64, 32 threads, 51 GiB RAM) on a host kernel 7.3.4 in `madvise` mode, with `defrag` at `madvise`.
+The JVM was OpenJDK 25.0.5, and native-image Oracle GraalVM 25.0.5.0.3.
+Each build was of this repository at `35ece5d7`, offline with a warm Maven repository, the two modes alternating.
+Without the flag `thp_fault_alloc` did not move, so no process of the build got a huge page.
+
+`mvn clean package -DskipTests`, the flag in `JAVA_TOOL_OPTIONS`, four runs each:
+
+| Flag | Wall, s | User CPU, s | Peak RSS of one process |
+|---|---|---|---|
+| off | 16.1, 16.9, 14.6, 14.6 | 80.5, 83.8, 79.2, 78.2 | 1.84 to 2.09 GiB |
+| on | 16.1, 14.4, 14.1, 15.3 | 80.3, 78.4, 78.3, 78.1 | 1.91 to 2.17 GiB |
+
+The JVM got about 1.8 GiB of huge pages a run, and the build spent about 2% less user CPU, within the noise of its wall time.
+
+`mvn package -Dnative -DskipTests -pl proxy -am`, the flag given to the builder as `NATIVE_IMAGE_OPTIONS=-J-XX:+UseTransparentHugePages`, three runs each:
+
+| Flag | Wall, s | System CPU, s | Builder peak RSS | GC share |
+|---|---|---|---|---|
+| off | 61.7, 64.1, 63.1 | 16.5, 16.8, 17.8 | 7.54 to 7.89 GiB | 9.7 to 9.9% |
+| on | 66.6, 84.0, 61.6 | 114.9, 75.0, 82.8 | 8.92 to 9.31 GiB | 12.5 to 16.4% |
+
+`JAVA_TOOL_OPTIONS` does not reach the builder: native-image starts it with an environment of its own, and its system CPU did not change.
+With the flag the builder was no faster, spent four to seven times the system CPU and peaked 1.4 GiB higher.
+One more run with the flag counted 9,598 direct compaction stalls, 9,418 of which failed, 3,379 huge pages allocated and 7,951 faults that fell back to small pages.
+The host's free memory was fragmented, most of it in single pages, so each fault in a marked region tried to compact first and mostly failed.
+This is the compaction stall the `madvise` mode keeps to the processes that ask; a freshly booted VM with less fragmented memory may fare differently, which these runs do not show.
+
+The kernel side was measured under QEMU on both arches.
+A 64 MB region marked `MADV_HUGEPAGE` was backed whole by huge pages, and an unmarked one of the same size got none.
+Transparent huge pages cost the kernel image about 49 KB on x86_64 and about 45 KB of the xz-compressed aarch64 image.
