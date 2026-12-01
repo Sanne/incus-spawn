@@ -90,7 +90,7 @@ class InstallScriptGraalVmTest {
                 for (var job : jobs.entrySet()) {
                     var where = file.getFileName() + " job " + job.getKey();
                     for (var step : job.getValue().path("steps").asList()) {
-                        if (!step.pathText("uses", "").startsWith("graalvm/setup-graalvm@")) {
+                        if (!step.pathText("uses", "").equals(WorkflowGraalVmSetupRetryTest.RETRYING)) {
                             continue;
                         }
                         var version = step.path("with").pathText("version", "");

@@ -29,11 +29,11 @@ class ReleasePgoWorkflowTest {
 
     private static String graalVmOf(JqValue job) {
         for (var step : job.path("steps").asList()) {
-            if (step.pathText("uses", "").startsWith("graalvm/setup-graalvm@")) {
+            if (step.pathText("uses", "").equals(WorkflowGraalVmSetupRetryTest.RETRYING)) {
                 return step.path("with").pathText("version", "");
             }
         }
-        return fail("no graalvm/setup-graalvm step in the profiles job");
+        return fail("no GraalVM setup step in the profiles job");
     }
 
     @Test

@@ -166,10 +166,14 @@ A `uses:` of a repository's action is `owner/repo[/path]@<40 hex> # vX.Y.Z`, nev
 `WorkflowActionsPinnedTest` fails a tag, a missing tag comment, a file with a use that the manifest's `github-actions` item does not list, and an action that is not one of its members.
 The watch opens one issue when a member has a newer release; a box writes the bump with `upstream/engine/upstream.sh apply github-actions <version>`, and `upstream-verify` re-reads each tag.
 A new action is added as a member, its file to the item's `files`, and its commit taken from `git ls-remote --tags`, never from a log.
+`upstream-verify` reads the item's `files` from `main`'s manifest, so a new file that will hold a member's only uses is listed in a PR merged before the one that moves them there (#2873).
 
 **An artifact a later job or the release needs is uploaded through `.github/actions/upload-artifact-retry`**, which tries once more when the first attempt fails (#1672, design/testing.md "Testing").
 Diagnostic uploads (`if: always()` or `failure()`) call `actions/upload-artifact` directly.
 `WorkflowArtifactUploadRetryTest` fails when a deliverable upload bypasses the action, or the action stops retrying.
+
+**A workflow sets up GraalVM through `.github/actions/setup-graalvm-retry`, never `graalvm/setup-graalvm` directly**, which tries once more, after a pause, when Oracle's download fails (#2873, design/testing.md "Testing").
+`WorkflowGraalVmSetupRetryTest` fails when a workflow bypasses the action, or the action stops retrying or passing its inputs through unchanged.
 
 **A runner installs Ubuntu packages with `sudo .github/scripts/apt-install.sh <package>...`, never `apt-get` directly** (#1993, design/testing.md "Testing").
 It bounds the update and the download, moves past a stalled mirror, and runs dpkg only on what it downloaded, so a crawling Azure mirror fails or recovers in minutes instead of eating the job.

@@ -54,6 +54,14 @@ A local action keeps the pair in one place with no third-party dependency in the
 Diagnostic uploads keep a single attempt, since nothing downloads them.
 `WorkflowArtifactUploadRetryTest` checks both the action and that no deliverable upload bypasses it.
 
+**GraalVM's setup is retried once.**
+Oracle's GraalVM download has answered `Unexpected HTTP response: 500` for longer than `setup-graalvm`'s own three tries, about 30 seconds, failing a job before any build step ran (#2873).
+So every workflow sets GraalVM up through the local composite action `.github/actions/setup-graalvm-retry`, the same shape as the artifact upload's.
+Its first attempt continues on error, and a second one runs only when it failed, after the pause the action sets, with the same pinned action and the same inputs.
+The retry downloads and checks exactly what the first attempt would have, so no check is loosened, and two failures still fail the job.
+A cache of the distribution was the alternative: it would serve a restored copy that no attempt of the action had checked, and the runner's own cache is gone with the runner.
+`WorkflowGraalVmSetupRetryTest` checks both the action and that no workflow calls `setup-graalvm` directly.
+
 **A runner installs packages within a time bound.**
 A hosted Ubuntu runner reads its archive from a mirror list, Azure's mirror first.
 One afternoon that mirror crawled at about 90 kB/s, and every apt step took 4 to 19 minutes with no output; `macos-role` ran into its 20-minute timeout with no test run (#1993).

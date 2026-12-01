@@ -112,7 +112,7 @@ class LinuxRunnerTest {
         for (var step : parsed.path("jobs").path("unit-tests").path("steps").asList()) {
             var uses = step.pathText("uses", "");
             var run = step.pathText("run", "");
-            if (uses.startsWith("graalvm/setup-graalvm@") || uses.startsWith("actions/cache@") || run.contains("apt-install.sh")) {
+            if (uses.equals(WorkflowGraalVmSetupRetryTest.RETRYING) || uses.startsWith("actions/cache@") || run.contains("apt-install.sh")) {
                 assertEquals(HOSTED_ONLY, step.pathText("if", ""), step.pathText("name", ""));
                 hostedOnly.add(step.pathText("name", ""));
             }
