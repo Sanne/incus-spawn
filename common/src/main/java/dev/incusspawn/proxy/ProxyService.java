@@ -1601,7 +1601,7 @@ public final class ProxyService {
         // local network access from ad-hoc-signed binaries under launchd.
         BuildOutput.stepStart("Configuring bridge DNS");
         try {
-            ProxyConfig.configureBridgeDns(new IncusClient(), SpawnConfig.load());
+            ProxyConfig.writeBridgeDns(new IncusClient(), SpawnConfig.load());
             BuildOutput.stepDone();
         } catch (Exception e) {
             BuildOutput.stepBreak();
