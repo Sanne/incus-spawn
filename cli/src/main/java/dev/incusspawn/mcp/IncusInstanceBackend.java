@@ -8,6 +8,7 @@ import dev.incusspawn.command.InstanceStart;
 import dev.incusspawn.config.AccountResolver;
 import dev.incusspawn.config.BuildSource;
 import dev.incusspawn.config.ImageDef;
+import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
@@ -163,25 +164,33 @@ final class IncusInstanceBackend implements InstanceBackend {
     }
 
     @Override
-    public CreatedInstance create(TemplateInfo info, String name, Map<String, String> stamps) {
-        return branch(info, info.name(), name, stamps);
+    public CreatedInstance create(TemplateInfo info, String name, Map<String, String> stamps, NetworkMode networkMode) {
+        return branch(info, info.name(), name, stamps, networkMode);
     }
 
     @Override
-    public CreatedInstance fork(TemplateInfo lineage, String source, String name, Map<String, String> stamps) {
+    public CreatedInstance fork(TemplateInfo lineage, String source, String name, Map<String, String> stamps, NetworkMode networkMode) {
         // BranchFlow resolves a branch of a branch already: the leaf template from PROFILE, the
         // source's own pins on top of the template's.
-        return branch(lineage, source, name, stamps);
+        if (networkMode == null) {
+            var meta = incus.instanceMetadata(source);
+            if (NetworkMode.isAirgapped(meta)) {
+                networkMode = NetworkMode.AIRGAP;
+            } else if (NetworkMode.isProxyOnly(meta)) {
+                networkMode = NetworkMode.PROXY_ONLY;
+            }
+        }
+        return branch(lineage, source, name, stamps, networkMode);
     }
 
-    private CreatedInstance branch(TemplateInfo info, String template, String name, Map<String, String> stamps) {
-        // Exactly `isx branch <name> --from <template>`: the template's network mode, accounts,
-        // KVM and resource defaults; no GUI, no inbox. The agent chooses none of it.
+    private CreatedInstance branch(TemplateInfo info, String template, String name, Map<String, String> stamps, NetworkMode networkMode) {
+        // Exactly `isx branch <name> --from <template>`: the requested network mode, accounts,
+        // KVM and resource defaults; no GUI, no inbox.
         // Nor may it make another coordinator (#915): only `isx branch --mcp-client` grants that.
         if (stamps.containsKey(Metadata.MCP_CALLER)) {
             throw new IllegalArgumentException("an instance made through isx mcp may not call isx mcp");
         }
-        var request = BranchFlow.Request.defaults(template, name).withExtraConfig(stamps);
+        var request = BranchFlow.Request.defaults(template, name, networkMode).withExtraConfig(stamps);
         BranchFlow.Preflight preflight;
         try {
             // The trusted definitions the template was just checked against, not a second load.
@@ -209,7 +218,11 @@ final class IncusInstanceBackend implements InstanceBackend {
         }
         // The request starts it, so the runtime config read before the start is always there.
         var ip = runtime.staticIp();
-        return new CreatedInstance(name, ip.isEmpty() ? null : ip, workdir(runtime.workdir()), preflight.accounts());
+        var mode = preflight.request().networkMode();
+        var networkModeStr = mode == NetworkMode.AIRGAP ? "airgap" : mode == NetworkMode.PROXY_ONLY ? "proxy-only" : "full";
+        var instanceTypeStr = preflight.defaults().machineType().incusApiType();
+        return new CreatedInstance(name, ip.isEmpty() ? null : ip, workdir(runtime.workdir()), preflight.accounts(),
+                networkModeStr, instanceTypeStr);
     }
 
     @Override

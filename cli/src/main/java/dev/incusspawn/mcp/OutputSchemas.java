@@ -76,6 +76,8 @@ final class OutputSchemas {
                 .string("purpose", null, false)
                 .string("forked_from", "The instance it was forked from", false)
                 .string("ip", null, false)
+                .choice("network_mode", "Effective network isolation mode", false, "full", "airgap", "proxy-only")
+                .choice("instance_type", "Effective instance type", false, "container", "virtual-machine")
                 .string("permission_mode", null, false)
                 .string("delegate_model", null, false)
                 .string("workdir", null, true)
@@ -118,6 +120,8 @@ final class OutputSchemas {
                 .string("summary_agent", null, false)
                 .string("permission_mode", null, false)
                 .string("delegate_model", null, false)
+                .choice("network_mode", null, false, "full", "airgap", "proxy-only")
+                .choice("instance_type", null, false, "container", "virtual-machine")
                 .list("tasks", "This session's tasks in it", true, task);
         return Schema.object().list("instances", null, true, instance).build();
     }

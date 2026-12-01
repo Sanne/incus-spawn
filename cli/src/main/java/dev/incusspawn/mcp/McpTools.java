@@ -108,6 +108,8 @@ final class McpTools {
                                 + "(1-16 chars of a-z, 0-9, '-'), e.g. '870-impl'", false)
                         .string("purpose", "What the instance is for, shown by list_instances to you and to "
                                 + "later sessions (one line, e.g. '#870 implement')", false)
+                        .choice("network_mode", "Network isolation mode: 'airgap' (isolated without external "
+                                + "network) or 'full' (default, internet access via proxy)", false, "full", "airgap")
                         .string("idempotency_key", IDEMPOTENCY_KEY + " (the same template or from_instance). "
                                 + "The key is your instances', across sessions: one another live session holds "
                                 + "is refused, and an orphan is adopted.", false)
@@ -574,14 +576,22 @@ final class McpTools {
     }
 
 
+    private static dev.incusspawn.config.NetworkMode parseNetworkMode(String mode) {
+        if (mode == null || mode.isBlank()) return null;
+        if ("full".equalsIgnoreCase(mode)) return dev.incusspawn.config.NetworkMode.FULL;
+        if ("airgap".equalsIgnoreCase(mode)) return dev.incusspawn.config.NetworkMode.AIRGAP;
+        throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "network_mode must be 'full' or 'airgap'");
+    }
+
     private ToolResult createInstance(McpTool.Args args, ToolContext ctx) {
         var template = blankToNull(args.string("template"));
         var source = blankToNull(args.string("from_instance"));
         if ((template == null) == (source == null)) throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "give exactly one of template or from_instance");
+        var networkMode = parseNetworkMode(args.string("network_mode"));
         var key = McpSession.checkKey(args.string("idempotency_key"));
         var hint = args.string("name_hint");
         var purpose = args.string("purpose");
-        return underKey(key, made -> instanceReplayed(made, key, template, source), listing -> {
+        return underKey(key, made -> instanceReplayed(made, key, template, source, networkMode), listing -> {
             InstanceBackend.TemplateInfo info;
             InstanceBackend.CreatedInstance created;
             if (template != null) {
@@ -589,7 +599,7 @@ final class McpTools {
                 policy.requireListed(template);
                 try (var held = backend.holdTemplate(template)) {
                     info = policy.require(template);
-                    created = newInstance(info, hint, purpose, key, listing, ctx);
+                    created = newInstance(info, hint, purpose, key, networkMode != null ? networkMode : dev.incusspawn.config.NetworkMode.FULL, listing, ctx);
                 }
             } else {
                 var metadata = session.requireOwned(source);
@@ -599,26 +609,36 @@ final class McpTools {
                             + "fork copies its files as they are, and a running instance's are still changing.");
                 }
                 info = policy.requireLineage(McpSession.templateOf(metadata));
-                created = fork(info, source, hint, purpose, key, listing, ctx);
+                var effectiveMode = networkMode;
+                if (effectiveMode == null) {
+                    var sourceMode = McpSession.networkModeOf(metadata);
+                    if ("airgap".equals(sourceMode)) effectiveMode = dev.incusspawn.config.NetworkMode.AIRGAP;
+                    else if ("proxy-only".equals(sourceMode)) effectiveMode = dev.incusspawn.config.NetworkMode.PROXY_ONLY;
+                    else effectiveMode = dev.incusspawn.config.NetworkMode.FULL;
+                }
+                created = fork(info, source, hint, purpose, key, effectiveMode, listing, ctx);
             }
             // As stored, so it matches what list_instances reports.
             return new Made(created, () -> ToolResult.json(instanceNode(created.name(), info, McpSession.checkPurpose(purpose),
-                    source, created.ip(), created.workdir()), "Run commands with exec. Destroy the instance with "
+                    source, created.ip(), created.workdir(), created.networkMode(), created.instanceType()), "Run commands with exec. Destroy the instance with "
                     + "destroy_instance when you are done: it outlives this session."));
         });
     }
 
     /** What {@code create_instance} says about an instance, made now or by an earlier call with its key. */
     private JqObject instanceNode(String name, InstanceBackend.TemplateInfo info,
-            String purpose, String forkedFrom, String ip, String workdir) {
+            String purpose, String forkedFrom, String ip, String workdir,
+            String networkMode, String instanceType) {
         var tools = JqArray.arrayBuilder();
         info.tools().forEach(tools::add);
-        var node = JqObject.builder(8)
+        var node = JqObject.builder(10)
                 .put("instance", name)
                 .put("template", info.name());
         if (purpose != null) node.put("purpose", purpose);
         if (forkedFrom != null) node.put("forked_from", forkedFrom);
         if (ip != null && !ip.isEmpty()) node.put("ip", ip);
+        if (networkMode != null) node.put("network_mode", networkMode);
+        if (instanceType != null) node.put("instance_type", instanceType);
         node.put("workdir", workdir);
         node.put("tools", tools.build());
         describeAgents(node, info);
@@ -658,16 +678,17 @@ final class McpTools {
      * than that create did.
      */
     private ToolResult instanceReplayed(java.util.Map.Entry<String, java.util.Map<String, String>> made, String key,
-                                        String template, String source) {
+                                        String template, String source, dev.incusspawn.config.NetworkMode networkMode) {
         var name = made.getKey();
         var config = made.getValue();
         var adopt = session.replayable(name, config, key);
-        requireSameInstance(key, name, config, template, source);
         var info = policy.requireLineage(McpSession.templateOf(config));
+        requireSameInstance(key, name, config, template, source, networkMode);
         if (adopt) adoptForReplay(name, config, key);
         McpAuditLog.record(session.id, "create_instance", name, null, 0, "replayed key=" + key);
         var node = instanceNode(name, info, config.get(Metadata.MCP_PURPOSE), forkedFrom(config),
-                config.get(Metadata.STATIC_IP), IncusInstanceBackend.workdir(config));
+                config.get(Metadata.STATIC_IP), IncusInstanceBackend.workdir(config),
+                McpSession.networkModeOf(config), McpSession.instanceTypeOf(config));
         node = node.with("replayed", JqBoolean.TRUE);
         return ToolResult.json(node, "An earlier call with this idempotency_key made it; this call did not make another.");
     }
@@ -678,10 +699,23 @@ final class McpTools {
         var forkedFrom = forkedFrom(config);
         var same = source != null ? source.equals(forkedFrom)
                 : forkedFrom == null && template.equals(McpSession.templateOf(config));
-        if (same) return;
-        throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "idempotency_key '" + key + "' made '" + name + "' "
-                + (forkedFrom != null ? "as a fork of " + forkedFrom : "from " + McpSession.templateOf(config))
-                + "; a call repeating it must ask for the same. Use a new key for a different instance.");
+        if (!same) {
+            throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "idempotency_key '" + key + "' made '" + name + "' "
+                    + (forkedFrom != null ? "as a fork of " + forkedFrom : "from " + McpSession.templateOf(config))
+                    + "; a call repeating it must ask for the same. Use a new key for a different instance.");
+        }
+    }
+
+    private static void requireSameInstance(String key, String name, java.util.Map<String, String> config,
+                                            String template, String source, dev.incusspawn.config.NetworkMode networkMode) {
+        requireSameInstance(key, name, config, template, source);
+        var actualMode = McpSession.networkModeOf(config);
+        var expectedMode = networkMode == dev.incusspawn.config.NetworkMode.AIRGAP ? "airgap"
+                : (networkMode == dev.incusspawn.config.NetworkMode.PROXY_ONLY ? "proxy-only" : "full");
+        if (!actualMode.equals(expectedMode)) {
+            throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "idempotency_key '" + key + "' made '" + name + "' in "
+                    + actualMode + " network mode; a call repeating it must ask for the same isolation mode. Use a new key for a different instance.");
+        }
     }
 
     /** The instance an instance was forked from; null for one made from its template. */
@@ -731,18 +765,22 @@ final class McpTools {
     }
 
     private InstanceBackend.CreatedInstance newInstance(InstanceBackend.TemplateInfo template, String hint,
-                                                        String purpose, String key, McpSession.Listing listing,
+                                                        String purpose, String key,
+                                                        dev.incusspawn.config.NetworkMode networkMode,
+                                                        McpSession.Listing listing,
                                                         ToolContext ctx) {
         return provision(template, hint, purpose, key, listing, ctx, name -> "Creating " + name + " from " + template.name(),
-                template.name(), "created", (name, stamps) -> backend.create(template, name, stamps));
+                template.name(), "created", (name, stamps) -> backend.create(template, name, stamps, networkMode));
     }
 
     /** A fork of {@code source}, which descends from {@code lineage}: as {@link #newInstance}, without the source's tasks. */
     private InstanceBackend.CreatedInstance fork(InstanceBackend.TemplateInfo lineage, String source, String hint,
-                                                 String purpose, String key, McpSession.Listing listing, ToolContext ctx) {
+                                                 String purpose, String key,
+                                                 dev.incusspawn.config.NetworkMode networkMode,
+                                                 McpSession.Listing listing, ToolContext ctx) {
         return provision(lineage, hint, purpose, key, listing, ctx, name -> "Forking " + source + " into " + name, source, "forked",
                 (name, stamps) -> {
-                    var created = backend.fork(lineage, source, name, stamps);
+                    var created = backend.fork(lineage, source, name, stamps, networkMode);
                     try {
                         // The copy brought the source's task records, ids included: adopting the
                         // fork would claim the source's tasks.
@@ -786,7 +824,7 @@ final class McpTools {
                     "failed: " + e.getMessage());
             throw e;
         }
-        session.created(name);
+        session.created(name, created.networkMode(), created.instanceType());
         McpAuditLog.record(session.id, "create_instance", name, from, millisSince(start), outcome);
         return created;
     }
@@ -803,13 +841,15 @@ final class McpTools {
                 if (t.agent() != null) tn.put("agent", t.agent().id);
                 owned.add(tn.put("state", t.state()).build());
             });
-            var node = JqObject.builder(7)
+            var node = JqObject.builder(9)
                     .put("instance", o.name())
                     .put("template", o.template());
             if (o.purpose() != null) node.put("purpose", o.purpose());
             node.put("created", o.created().toString());
             node.put("state", o.ready() ? "ready" : "creating");
             node.put("kept", o.kept());
+            if (o.networkMode() != null) node.put("network_mode", o.networkMode());
+            if (o.instanceType() != null) node.put("instance_type", o.instanceType());
             templates.computeIfAbsent(o.template(), backend::template).ifPresent(t -> describeAgents(node, t));
             node.put("tasks", owned.build());
             list.add(node.build());
@@ -817,13 +857,14 @@ final class McpTools {
         var windows = Orphans.Windows.of(session.config());
         for (var other : session.others().values()) {
             var config = other.config();
-            var node = JqObject.builder(7)
+            var node = JqObject.builder(9)
                     .put("instance", other.name())
                     .put("template", McpSession.templateOf(config));
             var purpose = config.get(Metadata.MCP_PURPOSE);
             if (purpose != null) node.put("purpose", purpose);
-            // othersOf leaves kept instances out today; read from the stamp, the field cannot lie if that changes.
             node.put("kept", config.containsKey(Metadata.MCP_KEPT));
+            node.put("network_mode", McpSession.networkModeOf(config));
+            node.put("instance_type", McpSession.instanceTypeOf(config));
             if (other.orphaned()) {
                 node.put("state", "orphaned");
                 var since = Orphans.orphanedSince(config);

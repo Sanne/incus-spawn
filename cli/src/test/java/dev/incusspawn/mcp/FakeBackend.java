@@ -1,5 +1,6 @@
 package dev.incusspawn.mcp;
 
+import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.incus.Metadata;
 
 import java.io.InputStream;
@@ -103,15 +104,23 @@ class FakeBackend implements InstanceBackend {
     }
 
     @Override
-    public CreatedInstance create(TemplateInfo info, String name, Map<String, String> stamps) {
+    public CreatedInstance create(TemplateInfo info, String name, Map<String, String> stamps, NetworkMode networkMode) {
         var template = info.name();
         if (createFailure != null) throw createFailure;
         var config = copy(template, name, stamps);
+        if (networkMode == NetworkMode.AIRGAP) {
+            config.put(Metadata.NETWORK_MODE, "AIRGAP");
+        } else if (networkMode == NetworkMode.FULL) {
+            config.put(Metadata.NETWORK_MODE, "FULL");
+        }
         if (onCreate != null) onCreate.run();
-        configure(config, template, "10.0.0.2");
+        var ip = networkMode == NetworkMode.AIRGAP ? null : "10.0.0.2";
+        configure(config, template, ip);
         config.put(Metadata.PROFILE, template); // every copy of a template carries it
+        var type = McpSession.instanceTypeOf(config);
+        var modeStr = McpSession.networkModeOf(config);
         createdAccounts.forEach((ns, account) -> config.put(Metadata.accountKey(ns), account));
-        return new CreatedInstance(name, "10.0.0.2", "/home/agentuser", Map.copyOf(createdAccounts));
+        return new CreatedInstance(name, ip, "/home/agentuser", Map.copyOf(createdAccounts), modeStr, type);
     }
 
     /**
@@ -133,7 +142,11 @@ class FakeBackend implements InstanceBackend {
     /** configureBranch: its parent and its own address. */
     private static void configure(Map<String, String> config, String parent, String ip) {
         config.put(Metadata.PARENT, parent);
-        config.put(Metadata.STATIC_IP, ip);
+        if (ip != null) {
+            config.put(Metadata.STATIC_IP, ip);
+        } else {
+            config.remove(Metadata.STATIC_IP);
+        }
     }
 
     /** Every fork, as {@code source -> name}. */
@@ -143,18 +156,38 @@ class FakeBackend implements InstanceBackend {
 
     /** As Incus's copy and configureBranch: the source's config, its mcp-* keys replaced by the stamps. */
     @Override
-    public CreatedInstance fork(TemplateInfo lineage, String source, String name, Map<String, String> stamps) {
+    public CreatedInstance fork(TemplateInfo lineage, String source, String name, Map<String, String> stamps, NetworkMode networkMode) {
         if (createFailure != null) throw createFailure;
         forkStamps.add(Map.copyOf(stamps));
         var config = copy(source, name, stamps);
+        if (networkMode == null) {
+            var sourceMode = McpSession.networkModeOf(instances.get(source));
+            if ("airgap".equals(sourceMode)) {
+                networkMode = NetworkMode.AIRGAP;
+            } else if ("proxy-only".equals(sourceMode)) {
+                networkMode = NetworkMode.PROXY_ONLY;
+            } else {
+                networkMode = NetworkMode.FULL;
+            }
+        }
+        if (networkMode == NetworkMode.AIRGAP) {
+            config.put(Metadata.NETWORK_MODE, "AIRGAP");
+        } else if (networkMode == NetworkMode.PROXY_ONLY) {
+            config.put(Metadata.NETWORK_MODE, "PROXY_ONLY");
+        } else if (networkMode == NetworkMode.FULL) {
+            config.put(Metadata.NETWORK_MODE, "FULL");
+        }
         if (onCreate != null) onCreate.run();
-        configure(config, source, "10.0.0.3");
+        var ip = networkMode == NetworkMode.AIRGAP ? null : "10.0.0.3";
+        configure(config, source, ip);
         forks.add(source + " -> " + name);
         var accounts = new LinkedHashMap<String, String>();
         config.forEach((k, v) -> {
             if (k.startsWith(Metadata.ACCOUNT_PREFIX)) accounts.put(k.substring(Metadata.ACCOUNT_PREFIX.length()), v);
         });
-        return new CreatedInstance(name, "10.0.0.3", "/home/agentuser", accounts);
+        var type = McpSession.instanceTypeOf(config);
+        var modeStr = McpSession.networkModeOf(config);
+        return new CreatedInstance(name, ip, "/home/agentuser", accounts, modeStr, type);
     }
 
     @Override

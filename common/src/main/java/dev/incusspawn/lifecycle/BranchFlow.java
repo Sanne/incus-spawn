@@ -105,7 +105,11 @@ public final class BranchFlow {
          * the template's {@code coordinator:} says.
          */
         public static Request defaults(String source, String name) {
-            return new Request(source, name, false, null, NetworkMode.FULL, null, null, null,
+            return defaults(source, name, NetworkMode.FULL);
+        }
+
+        public static Request defaults(String source, String name, NetworkMode networkMode) {
+            return new Request(source, name, false, null, networkMode != null ? networkMode : NetworkMode.FULL, null, null, null,
                     null, List.of(), true, Map.of(), false);
         }
 

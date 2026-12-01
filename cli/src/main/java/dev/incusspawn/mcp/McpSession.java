@@ -47,9 +47,16 @@ final class McpSession {
 
     /** An instance this session holds (or is creating); {@code key} is its idempotency key, null for none. */
     record Owned(String name, String template, boolean supportsDelegate, String purpose, Instant created,
-                 boolean ready, boolean kept, String key) {
-        Owned asReady() { return new Owned(name, template, supportsDelegate, purpose, created, true, kept, key); }
-        Owned asKept() { return new Owned(name, template, supportsDelegate, purpose, created, ready, true, key); }
+                 boolean ready, boolean kept, String key, String networkMode, String instanceType) {
+        Owned asReady(String networkMode, String instanceType) {
+            return new Owned(name, template, supportsDelegate, purpose, created, true, kept, key, networkMode, instanceType);
+        }
+        Owned asReady() {
+            return new Owned(name, template, supportsDelegate, purpose, created, true, kept, key, networkMode, instanceType);
+        }
+        Owned asKept() {
+            return new Owned(name, template, supportsDelegate, purpose, created, ready, true, key, networkMode, instanceType);
+        }
     }
 
     /** One listing of this user's instances, with the names this session had ready before it was read. */
@@ -253,7 +260,7 @@ final class McpSession {
                         + InstanceNames.MAX_LENGTH + " characters; use a shorter name_hint");
             }
             owned.put(name, new Owned(name, template.name(), template.supportsDelegate(), purpose,
-                    Instant.now(), false, false, key));
+                    Instant.now(), false, false, key, null, null));
             letGo.remove(name);
             return name;
         }
@@ -359,6 +366,10 @@ final class McpSession {
     static ToolError stillUnderWay(String key) {
         return new ToolError(ToolError.Code.BUSY, "a call with idempotency_key '" + key + "' is still under way in this "
                 + "session; call again once it has returned, which gives its result.");
+    }
+
+    synchronized void created(String name, String networkMode, String instanceType) {
+        owned.computeIfPresent(name, (k, o) -> o.asReady(networkMode, instanceType));
     }
 
     synchronized void created(String name) {
@@ -543,9 +554,26 @@ final class McpSession {
     }
 
     /** Hold {@code name}, ready, as {@code metadata} describes it: the way back into the registry. */
+    static String networkModeOf(Map<String, String> config) {
+        if (config == null) return "full";
+        var mode = config.get(Metadata.NETWORK_MODE);
+        if (mode == null || mode.isBlank()) return "full";
+        if (dev.incusspawn.config.NetworkMode.AIRGAP.name().equalsIgnoreCase(mode) || "airgap".equalsIgnoreCase(mode)) return "airgap";
+        if (dev.incusspawn.config.NetworkMode.PROXY_ONLY.name().equalsIgnoreCase(mode) || "proxy".equalsIgnoreCase(mode) || "proxy-only".equalsIgnoreCase(mode)) return "proxy-only";
+        if (dev.incusspawn.config.NetworkMode.FULL.name().equalsIgnoreCase(mode) || "full".equalsIgnoreCase(mode)) return "full";
+        return "full";
+    }
+
+    static String instanceTypeOf(Map<String, String> config) {
+        if (config == null) return "container";
+        var type = config.get(InstanceBackend.TYPE);
+        return type != null && !type.isBlank() ? type : "container";
+    }
+
     private Owned register(String name, String template, boolean delegate, Map<String, String> metadata) {
         var held = new Owned(name, template, delegate, metadata.get(Metadata.MCP_PURPOSE),
-                createdOf(metadata), true, false, keyOf(metadata.get(Metadata.MCP_IDEMPOTENCY_KEY)));
+                createdOf(metadata), true, false, keyOf(metadata.get(Metadata.MCP_IDEMPOTENCY_KEY)),
+                networkModeOf(metadata), instanceTypeOf(metadata));
         synchronized (this) {
             owned.put(name, held);
             letGo.remove(name);

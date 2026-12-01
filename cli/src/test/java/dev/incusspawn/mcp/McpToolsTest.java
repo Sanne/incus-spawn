@@ -927,4 +927,93 @@ class McpToolsTest {
         assertTrue(changed.path("isError").asBoolean(false), text(changed));
         assertEquals("refused", code(changed), text(changed));
     }
+
+    @Test
+    void createInstanceReportsNetworkModeAndInstanceType() throws Exception {
+        var defaultRes = call("create_instance", "{\"template\":\"tpl-java\"}");
+        assertFalse(defaultRes.path("isError").asBoolean(false), text(defaultRes));
+        var defaultStruct = defaultRes.path("structuredContent");
+        assertEquals("full", defaultStruct.path("network_mode").asText());
+        assertEquals("container", defaultStruct.path("instance_type").asText());
+
+        var airgapRes = call("create_instance", "{\"template\":\"tpl-java\",\"network_mode\":\"airgap\"}");
+        assertFalse(airgapRes.path("isError").asBoolean(false), text(airgapRes));
+        var airgapStruct = airgapRes.path("structuredContent");
+        assertEquals("airgap", airgapStruct.path("network_mode").asText());
+        assertEquals("container", airgapStruct.path("instance_type").asText());
+        var airgapName = airgapStruct.path("instance").asText();
+        assertEquals("AIRGAP", backend.instances.get(airgapName).get(Metadata.NETWORK_MODE));
+
+        var fullRes = call("create_instance", "{\"template\":\"tpl-java\",\"network_mode\":\"full\"}");
+        assertFalse(fullRes.path("isError").asBoolean(false), text(fullRes));
+        var fullStruct = fullRes.path("structuredContent");
+        assertEquals("full", fullStruct.path("network_mode").asText());
+        assertEquals("container", fullStruct.path("instance_type").asText());
+        var fullName = fullStruct.path("instance").asText();
+        assertEquals("FULL", backend.instances.get(fullName).get(Metadata.NETWORK_MODE));
+
+        var listed = call("list_instances", "{}").path("structuredContent").path("instances");
+        var byName = new HashMap<String, JqValue>();
+        listed.asList().forEach(i -> byName.put(i.path("instance").asText(), i));
+        assertEquals("full", byName.get(defaultStruct.path("instance").asText()).path("network_mode").asText());
+        assertEquals("airgap", byName.get(airgapName).path("network_mode").asText());
+        assertEquals("full", byName.get(fullName).path("network_mode").asText());
+        assertEquals("container", byName.get(airgapName).path("instance_type").asText());
+    }
+
+    @Test
+    void createInstanceWithInvalidNetworkModeIsRefused() throws Exception {
+        var invalid = call("create_instance", "{\"template\":\"tpl-java\",\"network_mode\":\"bridged\"}");
+        assertTrue(invalid.path("isError").asBoolean(false));
+        assertEquals("invalid_argument", code(invalid));
+        assertTrue(text(invalid).contains("full") && text(invalid).contains("airgap"), text(invalid));
+    }
+
+    @Test
+    void keyedCreateEnforcesMatchingNetworkMode() throws Exception {
+        var airgap = call("create_instance", "{\"template\":\"tpl-java\",\"idempotency_key\":\"k-air\",\"network_mode\":\"airgap\"}");
+        assertFalse(airgap.path("isError").asBoolean(false), text(airgap));
+        assertEquals("airgap", airgap.path("structuredContent").path("network_mode").asText());
+
+        var replaySame = call("create_instance", "{\"template\":\"tpl-java\",\"idempotency_key\":\"k-air\",\"network_mode\":\"airgap\"}");
+        assertFalse(replaySame.path("isError").asBoolean(false), text(replaySame));
+        assertTrue(replaySame.path("structuredContent").path("replayed").asBoolean(false));
+        assertEquals("airgap", replaySame.path("structuredContent").path("network_mode").asText());
+
+        var replayDifferent = call("create_instance", "{\"template\":\"tpl-java\",\"idempotency_key\":\"k-air\",\"network_mode\":\"full\"}");
+        assertTrue(replayDifferent.path("isError").asBoolean(false));
+        assertEquals("invalid_argument", code(replayDifferent));
+        assertTrue(text(replayDifferent).contains("airgap"), text(replayDifferent));
+
+        var replayDefaultMismatch = call("create_instance", "{\"template\":\"tpl-java\",\"idempotency_key\":\"k-air\"}");
+        assertTrue(replayDefaultMismatch.path("isError").asBoolean(false));
+        assertEquals("invalid_argument", code(replayDefaultMismatch));
+    }
+
+    @Test
+    void forkInheritsOrOverridesNetworkMode() throws Exception {
+        var airgap = call("create_instance", "{\"template\":\"tpl-java\",\"network_mode\":\"airgap\"}");
+        var source = airgap.path("structuredContent").path("instance").asText();
+        call("stop_instance", "{\"instance\":\"" + source + "\"}");
+
+        var forkedDefault = fork(source, "");
+        assertFalse(forkedDefault.path("isError").asBoolean(false), text(forkedDefault));
+        assertEquals("airgap", forkedDefault.path("structuredContent").path("network_mode").asText());
+
+        var forkedFull = fork(source, ",\"network_mode\":\"full\"");
+        assertFalse(forkedFull.path("isError").asBoolean(false), text(forkedFull));
+        assertEquals("full", forkedFull.path("structuredContent").path("network_mode").asText());
+    }
+
+    @Test
+    void vmInstanceTypeIsReported() throws Exception {
+        backend.template("tpl-vm", true);
+        backend.instances.get("tpl-vm").put(InstanceBackend.TYPE, "virtual-machine");
+        config.setTemplates(List.of("tpl-java", "tpl-vm"));
+
+        var vmRes = call("create_instance", "{\"template\":\"tpl-vm\",\"network_mode\":\"airgap\"}");
+        assertFalse(vmRes.path("isError").asBoolean(false), text(vmRes));
+        assertEquals("virtual-machine", vmRes.path("structuredContent").path("instance_type").asText());
+        assertEquals("airgap", vmRes.path("structuredContent").path("network_mode").asText());
+    }
 }

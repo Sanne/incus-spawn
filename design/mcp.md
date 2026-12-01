@@ -355,8 +355,12 @@ Which of the two is not asked of Incus when the session has already let go.
 Every place that drops an instance knows why (`destroy_instance` and a 404 mean gone, another session's stamp means adopted) and the session remembers it, since by the time a poll round asks, an instance destroyed a moment earlier would read as merely not held.
 Either is the last word for the task: the watcher tombstones its id, so a `task_status` or poll that read the task just before and reports just after cannot tell the client the session still has it.
 
-**The agent gets `isx branch`, not options.**
-Instances are created through `BranchFlow` with `Request.defaults()`: the template's network mode, account pins, KVM and resource defaults, no GUI, no inbox.
+**The agent gets `isx branch`, not arbitrary options (#2872).**
+Instances are created through `BranchFlow` with `Request.defaults()`: account pins, KVM and resource defaults, no GUI, no inbox.
+`create_instance` accepts an optional `network_mode` (`"full"` or `"airgap"`; #2872).
+An air-gapped instance gets no network devices and bypasses proxy checks, while PCI and USB passthrough devices are refused before creation.
+`create_instance` and `list_instances` return the host-verified `network_mode` (`"full"`, `"airgap"`, `"proxy-only"`) and `instance_type` (`"container"`, `"virtual-machine"`).
+Repeating a keyed create verifies that the requested network isolation matches what was provisioned.
 Template approval lives in `~/.config/incus-spawn/mcp.yaml`, read on every call; a template must be listed, not built from a project-local definition (`BuildSource.usedProjectLocal()`), and built.
 Definitions come from `ImageDef.loadTrusted()`, which leaves out the working directory's `.incus-spawn/`.
 `isx mcp` runs in whatever repository the agent was started in, and a definition there must not reach an agent's instance even by overriding a parent of an approved template (which would decide, among other things, which credential accounts it gets).
@@ -417,7 +421,7 @@ What this gives up: a coordinator meant only for host chores must still control 
 **Forks: prepare once, try N things (#1013).**
 A review that builds a PR once and then runs several specialist reviewers wants each in an identical, warm environment -- the built checkout, the primed `~/.m2`, the compiled `target/` -- without rebuilding per specialist or sharing one `target/` and one failure domain.
 `create_instance(from_instance)` is `isx branch --from <instance>` through the same `BranchFlow`, which already resolves a branch of a branch: the leaf template from `PROFILE`, the source's account pins on top of the template's, credentials checked against the source's recorded build.
-So the trust boundary does not move: the source must be held by this session, its lineage must still be approved and trusted (`TemplatePolicy.requireLineage`, which, like adoption, does not need the template built: a fork copies the instance, not the image), and network mode and accounts are still never arguments.
+So the trust boundary does not move: the source must be held by this session, its lineage must still be approved and trusted (`TemplatePolicy.requireLineage`, which, like adoption, does not need the template built: a fork copies the instance, not the image), accounts are resolved from policy, and `network_mode` inherits the source's unless specified (#2872).
 The source must be **stopped**.
 A running instance can be copied, but only crash-consistently (a half-written `target/`, a live lock in `.m2`).
 So `stop_instance` and `start_instance` exist, and `stop_instance` is refused while a task runs unless `force`, which cancels the tasks first so none stays recorded as running in an instance nobody can ask.

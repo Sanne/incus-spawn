@@ -72,7 +72,8 @@ A `ToolError` is an `isError` result for the model; JSON-RPC errors are for prot
 Definitions come from `ImageDef.loadTrusted()` only -- `isx mcp` runs in the agent's repository, whose `.incus-spawn/` must not even override a parent of an approved template -- and are passed to `BranchFlow.preflight`.
 Templates: listed in `templates` in `mcp.yaml`, not built from a project-local definition (`BuildSource.usedProjectLocal()`), `TYPE_BASE`, built (`TemplatePolicy`); config re-read on every call.
 Policy: `McpMain.policy()` reads the host user's `~/.config/incus-spawn/mcp.yaml` (`McpConfig.load()`) on every call; missing or empty approves nothing, and `McpConfig.Invalid` (unreadable, malformed, unknown key, bad value) is a `refused` error, never a fallback to an earlier policy, to defaults or to the unread `mcp:` section of `config.yaml`, whose presence with no `mcp.yaml`, or a `config.yaml` that does not parse, is itself `Invalid` (#1331).
-Instances: created only through `BranchFlow` with `Request.defaults()` -- never expose network mode, accounts, GUI, KVM, inbox or resources as tool arguments.
+Instances: created only through `BranchFlow` with `Request.defaults()` -- never expose accounts, GUI, KVM, inbox or resources as tool arguments.
+`create_instance` accepts an optional `network_mode` ("full" or "airgap"; #2872).
 Forks (`create_instance(from_instance)`, #1013): the source must be held and stopped, its lineage passes `TemplatePolicy.requireLineage` (listed, trusted, not project-local; need not be built), and it goes through `BranchFlow` with the source instance as `source`.
 The fork's task records are cleared (`TaskScripts.clear()`) or the fork is removed.
 An instance's template is `McpSession.templateOf()` -- `PROFILE`, falling back to `PARENT`, which for a fork names its source.
