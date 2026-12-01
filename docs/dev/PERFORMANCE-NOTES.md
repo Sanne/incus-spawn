@@ -928,6 +928,36 @@ The Maven build is a cold offline `mvn -q package -DskipTests` of incus-spawn it
 
 What this does not cover: bare metal, ZFS (which Incus also runs on `writeback`) and aarch64.
 
+## Guest flushes during a template build, on a fast NVMe (issue #2861)
+
+**On a top-end NVMe, dropping the guest's own flushes saves about 0.3 s per dnf transaction and nothing on a clone; this does not say what a slow disk saves.**
+- **dnf:** the flush that costs anything here is the `syncfs` rpm issues at the end of every transaction (`rpmtsRun`), about 0.26 s for 415 MiB, about 1.6 GB/s.
+  The 20 `fdatasync` and 3 `fsync` calls of the same transaction took 6 ms together, 0.26 ms each.
+  `eatmydata` drops them all, and the install took 0.31 s less (13%).
+- **The flush count grows with the transaction:** about nine `fdatasync` calls, plus one per package, and one `syncfs`.
+  A root layer's system upgrade of a few hundred packages issues a few hundred flushes, nothing on this disk.
+- **git:** a full clone of Quarkus (313 MiB of packs) made 3 `fsync` calls, 2 ms in all, since Git's default `core.fsync` hardens only pack files and a clone writes one.
+  `core.fsync=none` made no difference beyond the runs' spread.
+
+Measured on 2026-12-01 in an isx container on a btrfs pool on the host's PCIe 5 NVMe disk: AMD Ryzen 9 9950X3D2 (32 threads), 51 GiB, Fedora 45, kernel 7.3.4, rpm 6.1.0, dnf5 5.4.8, git 2.56.1.
+The install was an offline `dnf install` of 10 local rpms (clang, golang and their missing dependencies, 415 MiB installed), removed after each run, with `sync` before each; the clone was `git clone --no-local` of a local Quarkus checkout.
+Flush calls were counted with `strace -f -c`; times are medians of 5 alternating runs for dnf and 3 for git, in seconds:
+
+| step | today | without the guest's flushes | saved |
+|---|---|---|---|
+| `dnf install`, 415 MiB | 2.29 (2.23-2.34) | 1.98 with `eatmydata` (1.95-2.03) | 0.31 |
+| `git clone`, 313 MiB of packs | 9.92 (9.90-10.19) | 10.08 with `core.fsync=none` (9.70-10.12) | none |
+
+| packages in the dnf transaction | `fdatasync` | `fsync` | `syncfs` |
+|---|---|---|---|
+| 1 | 10 | 2 | 1 |
+| 4 | 14 | 3 | 1 |
+| 10 | 20 | 3 | 1 |
+
+What this does not cover: a slower disk, a pool on a loop file (whose flushes also go through the host filesystem's journal), a VM build, a whole template build rather than one install, and a large clone on a slow disk.
+#2198's VM figures were taken on fast hardware too, so they do not bound a VM build on an old laptop or Mac.
+`bench/slow-disk-build.sh` times whole builds on emulated SATA and poor disks, a loop-file pool and VMs; it needs root on the block layer, which an isx container does not have.
+
 ## Branch setup: the static address (issue #801)
 
 A branch's setup script used to wait for systemd-networkd to configure the static address isx had already written into `/etc/systemd/network/10-eth0.network`.

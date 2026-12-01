@@ -802,6 +802,17 @@ So do the `tar`, `unzip` and `chmod` that tool setup runs on the host (`YamlTool
 Out of that group, the Ctrl+C that does end isx no longer stops them, so `OwnSession.start` has a shutdown hook stop them and their helpers, SIGTERM then SIGKILL, as `GitProcess` does after a stall, in one bounded pass (a process even SIGKILL cannot end, on a hung mount, must not hold the exit), and stops at once one that a still-running build thread starts meanwhile; a SIGKILL of isx leaves them to finish alone.
 Turning off the terminal's own SIGINT (`stty -isig`) and reading Ctrl+C from stdin was rejected: the bytes are just as ambiguous, and a crash would leave the terminal without Ctrl+C.
 
+## Guest flushes in a template build
+
+A template build runs `dnf` and `git` with their usual flushes today, though a failed build is thrown away and a template is copied only once it is built.
+Dropping them during the build, with `eatmydata` for dnf, is meant for the people whose builds are slowest: on an old laptop's disk, a template build is where most of the preparation time goes (#2861).
+It would need a step before a build counts as built: a clean stop and a flush of the pool, so that a host crash cannot leave a corrupt template that looks built.
+It would also need the setting removed before any branch, so an instance a person uses keeps normal durability.
+Whether that is worth it is decided from whole builds on emulated slow disks (`bench/slow-disk-build.sh`), not yet measured.
+Measured on a fast PCIe NVMe only, the saving is about 0.3 s per dnf transaction, nearly all of it the `syncfs` that ends each rpm transaction (docs/dev/PERFORMANCE-NOTES.md "Guest flushes during a template build, on a fast NVMe").
+That number holds for that disk alone: both the `syncfs` and the one `fdatasync` rpm issues per package wait for the disk, which a SATA SSD or a laptop NVMe without a DRAM cache makes many times slower.
+Git is undecided as well: a clone flushes only its pack files, three `fsync` calls, which cost 2 ms on that disk, and the bench's clone rows time a large clone on the slow disks with and without them.
+
 ## A template with no definition here is never rebuilt
 
 A built template keeps living after its definition leaves scope: renaming its `name:`, deleting its file, or leaving the project that holds it (#2057).
