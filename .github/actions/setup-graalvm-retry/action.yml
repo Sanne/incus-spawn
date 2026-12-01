@@ -1,0 +1,39 @@
+# graalvm/setup-graalvm, tried once more when the first attempt fails (#2873).
+# Oracle's download sometimes answers "Unexpected HTTP response: 500" for a while; the action's own
+# three tries span about 30 seconds, so the job failed before any build step ran. The retry runs the
+# same action with the same inputs, so it downloads and checks exactly what the first attempt would
+# have, and does not continue on error, so two failures still fail the job.
+name: Set up GraalVM, retried once
+description: graalvm/setup-graalvm with one retry on failure
+inputs:
+  version:
+    description: GraalVM version, as graalvm/setup-graalvm takes it
+    required: true
+  java-version:
+    description: Java version, as graalvm/setup-graalvm takes it
+    required: true
+  distribution:
+    description: GraalVM distribution, as graalvm/setup-graalvm takes it
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: setup
+      continue-on-error: true
+      uses: graalvm/setup-graalvm@60e76998d25690099182b796e99b8804da582d90 # v1.6.10
+      with:
+        version: ${{ inputs.version }}
+        java-version: ${{ inputs.java-version }}
+        distribution: ${{ inputs.distribution }}
+
+    # The download fails for longer than the action's own tries cover; wait out a minute of it.
+    - if: steps.setup.outcome == 'failure'
+      shell: bash
+      run: sleep 60
+
+    - if: steps.setup.outcome == 'failure'
+      uses: graalvm/setup-graalvm@60e76998d25690099182b796e99b8804da582d90 # v1.6.10
+      with:
+        version: ${{ inputs.version }}
+        java-version: ${{ inputs.java-version }}
+        distribution: ${{ inputs.distribution }}

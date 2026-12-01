@@ -430,6 +430,7 @@ items:
         wrangler-action: cloudflare/wrangler-action
     # Every file with a uses: of a repository's action; WorkflowActionsPinnedTest fails when one is missing.
     files:
+      - .github/actions/setup-graalvm-retry/action.yml
       - .github/actions/upload-artifact-retry/action.yml
       - .github/workflows/build-appliance.yml
       - .github/workflows/docs-gates.yml
