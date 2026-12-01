@@ -45,6 +45,28 @@ downloads:
 
 run:
   - ln -snf /opt/idea-IU-* /opt/idea
+  # idea-warm-up [dir] indexes a project the way Gateway's first session would, for a repo's prime.
+  - |
+    cat > /usr/local/bin/idea-warm-up << 'WARMUP'
+    #!/bin/bash
+    # Indexes a project for the IntelliJ backend: idea-warm-up [dir], the current directory by default.
+    set -e
+    dir=$(cd "${1:-.}" && pwd)
+    # Untracked paths under $dir, from the repository's root and unquoted, as exclude patterns anchor them.
+    untracked() { git -C "$dir" -c core.quotePath=false ls-files --others --exclude-standard --directory --full-name 2>/dev/null | LC_ALL=C sort; }
+    before=$(untracked)
+    # One run at a time: repos prime in parallel, and two IDE runs on one config directory conflict.
+    flock /tmp/idea-warm-up.lock /opt/idea/bin/remote-dev-server.sh warm-up "$dir"
+    # The untracked files the IDE added in the working tree (.idea/, *.iml) stay out of git status in every branch.
+    exclude=$(git -C "$dir" rev-parse --path-format=absolute --git-path info/exclude 2>/dev/null) || exit 0
+    added=$(LC_ALL=C comm -13 <(printf '%s\n' "$before") <(untracked))
+    if [ -n "$added" ]; then
+      mkdir -p "$(dirname "$exclude")"
+      # A name git still quotes is left out; the pattern characters of the others are escaped.
+      printf '%s\n' "$added" | grep -v '^"' | sed -e 's/[][*?\\!#]/\\&/g' -e 's/ $/\\ /' -e 's|^|/|' >> "$exclude"
+    fi
+    WARMUP
+    chmod 755 /usr/local/bin/idea-warm-up
 
 run_as_user:
   - |
@@ -87,7 +109,7 @@ run_as_user:
       claude mcp add --transport http --scope user intellij-index http://127.0.0.1:29170/index-mcp/streamable-http
     fi
 
-verify: test -x /opt/idea/bin/remote-dev-server.sh && if [ "${param_index-mcp}" = "true" ]; then ls -d ~/.local/share/JetBrains/*/plugins/jetbrains-index-mcp-plugin >/dev/null; fi
+verify: test -x /opt/idea/bin/remote-dev-server.sh && test -x /usr/local/bin/idea-warm-up && if [ "${param_index-mcp}" = "true" ]; then ls -d ~/.local/share/JetBrains/*/plugins/jetbrains-index-mcp-plugin >/dev/null; fi
 
 actions:
   - label: "Open repo '${repo_name}' in Gateway"
