@@ -219,7 +219,11 @@ public class Container {
     /** Default heredoc delimiter; lengthened if the content itself contains it. */
     private static final String HEREDOC_MARKER = "INCUS_EOF";
 
-    /** Write content to a file inside the container. */
+    /**
+     * Write content to a file inside the container, creating parent directories if needed.
+     * Leading and trailing whitespace is stripped, and the file is written with a single
+     * trailing newline.
+     */
     public void writeFile(String path, String content) {
         sh(heredoc("mkdir -p \"$(dirname " + shellQuote(path) + ")\" && cat > " + shellQuote(path),
                 content.strip()))

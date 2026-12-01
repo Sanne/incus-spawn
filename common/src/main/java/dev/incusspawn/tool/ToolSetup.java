@@ -422,12 +422,6 @@ public interface ToolSetup {
     default java.util.List<ToolDef.ActionEntry> actions() { return java.util.List.of(); }
 
     /**
-     * Environment variable declarations contributed by this tool.
-     * Returned entries are collected by the build system, merged with template
-     * env entries, validated for conflicts, and written to
-     * {@code /etc/profile.d/isx-env.sh}.
-     */
-    /**
      * Environment for a build that selected particular credential accounts.
      *
      * <p>Only tools whose baked environment depends on which account is in use need this --
@@ -451,6 +445,12 @@ public interface ToolSetup {
         install(container, resolvedParams);
     }
 
+    /**
+     * Environment variable declarations contributed by this tool.
+     * Returned entries are collected by the build system, merged with template
+     * env entries, validated for conflicts, and written to
+     * {@code /etc/profile.d/isx-env.sh}.
+     */
     default java.util.List<EnvEntry> envEntries(java.util.Map<String, String> resolvedParams) {
         return java.util.List.of();
     }
