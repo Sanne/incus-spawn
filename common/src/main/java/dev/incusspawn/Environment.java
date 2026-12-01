@@ -321,6 +321,16 @@ public final class Environment {
         return vmStateDir().resolve("isx-vm.log");
     }
 
+    /**
+     * Which {@code isx-vm} binary the running VM's launcher was started from: its real path, size
+     * and modification time, written at each launch and removed with the VM's other files once it
+     * stops. Compared with the installed launcher to tell a person when a restart would use a new
+     * one ({@code VmManager.launcherSkew}).
+     */
+    public static Path vmLauncherRecord() {
+        return vmStateDir().resolve("vm.launcher");
+    }
+
     /** The launcher's control socket: its state, its relays' counts, and a stop (#2031). */
     public static Path vmControlSocket() {
         return vmStateDir().resolve("vm.control.sock");

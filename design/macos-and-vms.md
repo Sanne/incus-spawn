@@ -712,6 +712,28 @@ A second writer appending to the same file corrupts both — the launcher's own 
 A separate file also keeps `vm.log`'s absence a reliable signal of a first launch, which gates the one-time TCC permissions note.
 Before the split, a perl failure still created `vm.log` (the append-mode redirect creates the file as soon as the process starts), so a retry after a perl failure saw `vm.log` already there and silently dropped the note.
 
+## A running launcher outlives an upgrade
+
+The launcher runs for as long as the VM does, so an upgrade of isx does not replace the `isx-vm` that is running.
+`ensureAppBundle` links the bundle to the installed binary only at the next start of the VM.
+Until then every fix to the launcher is installed and not in use.
+After #2863 stopped `isx-vm` cutting every connection on a wake from sleep (#2851), a person installed it, rebuilt templates and instances, and still lost every shell on wake: the old launcher was still relaying, and nothing said so.
+
+isx tells the person instead of restarting the VM itself.
+A restart stops every running instance, and an upgrade can land while agents are working in them, so only the person can choose when.
+The hint is a reason to restart like the appliance's (`VmManager.restartReasons`, `RestartReason`), so it reaches the same places: `isx vm status` and its `launcher_pending` field, `isx vm check-version`, which `install.sh` runs after an install, `isx doctor` with the restart as its remedy, the TUI's header, and a warning at most once per `SKEW_WARN_INTERVAL_MS` when a command finds the VM running.
+
+Each launch records the binary it runs in `Environment.vmLauncherRecord()`: its real path, size and modification time.
+A check compares that record with what `findLauncher` finds now, and any difference is skew.
+Homebrew installs each version under a Cellar directory of its own, which changes the real path; `install.sh` rebuilds the binary in place, which changes its size or its modification time.
+The check reads files alone, with no Incus request and no process started, since it runs on the shell's path.
+A stop removes the record with the VM's other files, and the next launch writes it again, so a restart clears the hint.
+
+What the check gives up: a VM started by an isx from before the record has none, so its launcher is never flagged, whatever it is.
+isx does not read the running process's executable instead: it names the app bundle's link, not the binary behind it.
+A VM still running under vfkit has its own hint, and the record does not apply to it.
+A binary replaced by one of the same path, size and modification time is not seen, which no install does.
+
 ## VM Appliance
 
 A minimal Alpine Linux VM image with Incus pre-installed, providing CI integration testing and macOS support.

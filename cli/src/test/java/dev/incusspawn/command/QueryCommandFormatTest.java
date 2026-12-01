@@ -491,7 +491,7 @@ class QueryCommandFormatTest {
     @Test
     void vmStatusOfARunningVm() {
         var state = new VmManager.State(true, 4242, "isx-vm", "/home/u/vm.control.sock", "/home/u/vm.log",
-                "2026.10.1", "2026.10.2", 3);
+                "2026.10.1", "2026.10.2", 3, "/opt/homebrew/Cellar/incus-spawn/0.7.0/bin/isx-vm");
         assertEquals("""
                 {
                   "running" : true,
@@ -505,12 +505,13 @@ class QueryCommandFormatTest {
                   "incus_error" : null,
                   "vsock_connections_high" : false,
                   "launcher" : "isx-vm",
-                  "control_socket" : "/home/u/vm.control.sock"
+                  "control_socket" : "/home/u/vm.control.sock",
+                  "launcher_pending" : "/opt/homebrew/Cellar/incus-spawn/0.7.0/bin/isx-vm"
                 }
                 """, json(VmCommand.Status.record(state, null)));
         assertEquals("""
                 VM running (pid=4242)
-                  Launcher: isx-vm
+                  Launcher: isx-vm  (the installed one changed since the VM started — restart to use it)
                   Log: /home/u/vm.log
                   Appliance: 2026.10.1  (installed: 2026.10.2 — restart to apply)
                   vsock forwarder connections: 3""", state.render());
@@ -518,14 +519,14 @@ class QueryCommandFormatTest {
 
     @Test
     void vmStatusSaysWhenTheForwarderLooksLeaky() {
-        var leaky = new VmManager.State(true, 1, null, null, "/l", null, null, VmManager.VSOCK_CONN_WARN_THRESHOLD + 1);
+        var leaky = new VmManager.State(true, 1, null, null, "/l", null, null, VmManager.VSOCK_CONN_WARN_THRESHOLD + 1, null);
         assertEquals(true, VmCommand.Status.record(leaky, null).get("vsock_connections_high"));
     }
 
     @Test
     void vmStatusOfAStoppedVm() {
-        var state = new VmManager.State(false, -1, null, null, null, null, null, -1);
-        assertEquals("false\t-\t-\t-\t-\t-\t-\tfalse\tno socket\t-\t-\t-\n",
+        var state = new VmManager.State(false, -1, null, null, null, null, null, -1, null);
+        assertEquals("false\t-\t-\t-\t-\t-\t-\tfalse\tno socket\t-\t-\t-\t-\n",
                 plain(List.of(VmCommand.Status.record(state, "no socket"))));
     }
 

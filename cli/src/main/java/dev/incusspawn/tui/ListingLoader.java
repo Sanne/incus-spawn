@@ -469,9 +469,8 @@ final class ListingLoader {
         Thread.ofVirtual().name("tui-appliance-skew").start(() -> {
             try {
                 var prev = tui.applianceSkewMessage;
-                var skew = VmManager.applianceSkew();
-                var next = skew == null ? null
-                        : "Appliance " + skew.running() + ": restart VM for " + skew.installed();
+                var reasons = VmManager.restartReasons();
+                var next = reasons.isEmpty() ? null : reasons.getFirst().banner();
                 tui.applianceSkewMessage = next;
                 if (!java.util.Objects.equals(prev, next)) tui.needsRepaint.set(true);
             } catch (Exception e) {
