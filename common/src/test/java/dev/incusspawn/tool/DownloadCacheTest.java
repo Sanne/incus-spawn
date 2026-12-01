@@ -135,6 +135,33 @@ class DownloadCacheTest {
     }
 
     @Test
+    void remoteDownloadReportsProgressWithoutAllowingLocalFiles(@TempDir Path tempDir) throws IOException {
+        var local = Files.writeString(tempDir.resolve("local.bin"), "local");
+        var cache = new DownloadCache(tempDir.resolve("cache"), uri -> false);
+        var listener = new RecordingListener();
+        assertThrows(IOException.class, () -> cache.download(local.toUri().toString(), null, listener));
+
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/asset", ex -> {
+            var body = "payload".getBytes(StandardCharsets.UTF_8);
+            ex.sendResponseHeaders(200, body.length);
+            ex.getResponseBody().write(body);
+            ex.close();
+        });
+        server.start();
+        try {
+            var url = "http://127.0.0.1:" + server.getAddress().getPort() + "/asset";
+            var sha = DownloadCache.computeSha256(Files.writeString(tempDir.resolve("expected.bin"), "payload"));
+            var result = cache.download(url, sha, listener);
+            assertEquals("payload", Files.readString(result));
+            assertEquals(List.of("received", "verifying"), listener.events);
+            assertEquals(7, listener.lastBytes);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
     void hostLocalAddressesAreRecognized() {
         for (var url : List.of("http://localhost/x", "http://127.0.0.1/x", "http://127.8.9.10:8080/x",
                 "http://[::1]/x", "http://[::ffff:127.0.0.1]/x", "http://0.0.0.0/x", "http://[::]/x",

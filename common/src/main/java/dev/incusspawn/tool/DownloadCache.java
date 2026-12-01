@@ -216,7 +216,12 @@ public class DownloadCache {
      * checked hop by hop, since a public URL could otherwise redirect to one of those.
      */
     public Path download(String url, String sha256) throws IOException {
-        return download(url, sha256, false);
+        return download(url, sha256, Listener.NONE);
+    }
+
+    /** As {@link #download(String, String)}, reporting progress to {@code listener}. */
+    public Path download(String url, String sha256, Listener listener) throws IOException {
+        return download(url, sha256, false, listener);
     }
 
     /**
@@ -231,10 +236,6 @@ public class DownloadCache {
     /** As {@link #downloadAllowingLocalFile(String, String)}, reporting progress to {@code listener}. */
     public Path downloadAllowingLocalFile(String url, String sha256, Listener listener) throws IOException {
         return download(url, sha256, true, listener);
-    }
-
-    private Path download(String url, String sha256, boolean allowLocalFile) throws IOException {
-        return download(url, sha256, allowLocalFile, Listener.NONE);
     }
 
     private Path download(String url, String sha256, boolean allowLocalFile, Listener listener) throws IOException {
