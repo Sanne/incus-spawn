@@ -1647,3 +1647,7 @@ The same eight clones, copied with their mtimes, their indexes refreshed after a
 Quarkus alone: 657 ms by default, 184 ms with `core.checkStat=minimal`, of which the index refresh is 9 ms.
 In the instance as branched, with no settled index, the change takes the read from 0.82 s to 0.52 s on 32 CPUs and to 0.78 s on two, by its overlap alone, at the same CPU time.
 
+## The IntelliJ backend's warm-up of one repository (issue #2828)
+
+The backend's `remote-dev-server.sh warm-up` on tamboui, a Gradle project, with `idea-backend` 2026.3, exited 0 after 152 s and indexed 200,299 files, the JDK's included (as reported on the issue; host not recorded).
+It left 560 MB in `~/.cache/JetBrains`, which every branch of the template then shares through copy-on-write.

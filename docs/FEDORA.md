@@ -30,6 +30,7 @@ Some come from isx at build time, some from the `tpl-minimal` template, and some
 | With Gemini CLI, an isx extension | Gemini CLI loads the extension's context beside your own `~/.gemini/GEMINI.md`, which stays yours | `~/.gemini/extensions/isx/`, a manifest and a copy written by the `gemini-cli` tool |
 | With Claude Code, its managed policy | Claude Code loads it before your own `CLAUDE.md` files, which stay yours | `/etc/claude-code/CLAUDE.md`, a link from the `claude` tool |
 | With Rex, agentuser lingers and its Rex server starts at boot with a session | The host's Rex finds the instance's server and a session in it, and both outlive every login | `/var/lib/systemd/linger/agentuser`, `rex.socket` and `isx-rex-session.service` enabled globally in `/etc/systemd/user/` by the `rex` tool |
+| With the IntelliJ backend, a clone whose prime runs `idea-warm-up` ignores the IDE's project files | The warm-up opens the project as Gateway would, and its `.idea/` and `*.iml` files would show as changes in every branch | that clone's `.git/info/exclude`, written by `idea-warm-up` from the `idea-backend` tool |
 | With `git-identity` in `config.yaml`, a system Git identity | Agents with no GitHub account have a name to commit under; a GitHub account's identity in `~/.gitconfig` overrides it | `/etc/gitconfig`, written by the build |
 | A VM's `dnf` refuses kernel packages | The VM boots the image's own kernel | `/etc/dnf/libdnf5.conf.d/isx-kernel.conf` |
 

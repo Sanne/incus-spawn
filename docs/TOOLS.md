@@ -636,6 +636,24 @@ Claude Code must be installed first, in a parent template or earlier in the list
 The IDE backend trusts every project it opens, so Gateway does not ask whether you trust a repository.
 The agents in the instance already run its build scripts, and the instance is what keeps them from your host.
 
+The first Gateway session in an instance imports and indexes the project, which can take minutes on a large repository.
+To index a repository once, when the template is built, add `idea-warm-up` to its `prime`:
+
+```yaml
+tools:
+  - idea-backend
+repos:
+  - url: https://github.com/quarkusio/quarkus.git
+    prime:
+      - ./mvnw -B -q dependency:go-offline
+      - idea-warm-up
+  - url: https://github.com/example/small-lib.git   # not indexed
+```
+
+Every instance branched from the template then starts with the indexes.
+Indexing adds build time and template size, so list it only for the repositories you open in the IDE.
+To index a repository a parent template clones, see [More prime commands in a child template](TEMPLATES.md#more-prime-commands-in-a-child-template).
+
 ### Agents from the host's herdr
 
 [herdr](https://herdr.dev) runs coding agents in terminal workspaces, on your machine or on SSH machines it lists.
