@@ -3117,7 +3117,7 @@ public class InitCommand extends BaseCommand {
         var hostAddress = ProxyConfig.bridgeDnsHostAddress(config, gatewayIp);
         for (int attempt = 1; ; attempt++) {
             try {
-                ProxyConfig.configureBridgeDns(incus, domains, gatewayIp, hostAddress);
+                ProxyConfig.writeBridgeDns(incus, domains, gatewayIp, hostAddress);
                 // For the log the first run names, not for the screen (#2528)
                 dev.incusspawn.ClientLog.debug("DNS overrides: " + domains.size() + " domains -> " + gatewayIp + " (via bridge dnsmasq)");
                 return;

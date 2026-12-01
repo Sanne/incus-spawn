@@ -256,7 +256,7 @@ class BridgeDnsTest {
         when(incus.networkConfigGet("incusbr0", "raw.dnsmasq")).thenReturn(GITHUB_BLOCK);
 
         var out = RecordingOutput.during(
-                () -> ProxyConfig.configureBridgeDns(incus, Set.of("github.com"), "10.0.0.1", null));
+                () -> ProxyConfig.writeBridgeDns(incus, Set.of("github.com"), "10.0.0.1", null));
 
         assertEquals(List.of(), out.lines());
     }

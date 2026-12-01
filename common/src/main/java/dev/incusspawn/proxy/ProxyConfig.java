@@ -212,23 +212,6 @@ public final class ProxyConfig {
         return macOS ? vmLink.get() : gatewayIp;
     }
 
-    /** Write the overrides for every domain {@code config} intercepts, pointing at the bridge's gateway. */
-    public static void configureBridgeDns(IncusClient incus, SpawnConfig config) {
-        var gatewayIp = resolveGatewayIp(incus);
-        configureBridgeDns(incus, bridgeDnsDomains(config), gatewayIp, bridgeDnsHostAddress(config, gatewayIp));
-    }
-
-    /**
-     * Write the overrides for {@code allDomains}, pointing at {@code gatewayIp}, and
-     * {@link dev.incusspawn.config.ExposedHostPorts#HOST_NAME} at {@code hostAddress} unless it is null.
-     */
-    public static void configureBridgeDns(IncusClient incus, Set<String> allDomains, String gatewayIp,
-                                          String hostAddress) {
-        // Silent: what was written is for a log, not for the person setting up (#2528). The
-        // proxy logs "DNS overrides configured" in its own lifecycle log, and init in the client log
-        writeBridgeDns(incus, allDomains, gatewayIp, hostAddress);
-    }
-
     /**
      * Rewrite isx's block of bridge DNS overrides for {@code config}, as a CLI writer does; see
      * {@link BridgeDns} for the layout.
@@ -243,6 +226,9 @@ public final class ProxyConfig {
      * address it listens on, which {@code --gateway-ip} may have decided (#892). The block sends
      * {@link dev.incusspawn.config.ExposedHostPorts#HOST_NAME} to {@code hostAddress}, and leaves
      * it out when that is null: every writer says which, so none drops it by omission.
+     * <p>
+     * Silent: what was written is for a log, not for the person setting up (#2528). The proxy
+     * logs "DNS overrides configured" in its own lifecycle log, and init in the client log.
      */
     public static void writeBridgeDns(IncusClient incus, Set<String> allDomains, String gatewayIp,
                                       String hostAddress) {

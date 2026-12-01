@@ -543,7 +543,7 @@ Key design:
   The pre-block layout is detected by its `::` lines and migrated.
   Anything that rewrites the block takes its domains from `ToolProxyResolver.resolvedDomains()` (all accounts, as the proxy does), never the default account alone.
   Writing `raw.dnsmasq` restarts the bridge's dnsmasq; Incus refuses and reverts the update when the new one does not stay up, so `isx init`'s DNS step tries three times, on both platforms, and on Linux the proxy retries in the background (on macOS it tries once and keeps the install-time block) (#1376).
-  A CLI writer gets them, built-ins included, from `ProxyConfig.bridgeDnsDomains(config)` or `configureBridgeDns(incus, config)`.
+  A CLI writer gets them, built-ins included, from `ProxyConfig.bridgeDnsDomains(config)` or `ProxyConfig.writeBridgeDns(incus, config)`.
   Never add a writer that takes no domains: `isx init` once rewrote the block with the built-in ones alone after the proxy's reload, and builds got 401 from GitHub until the proxy restarted (#1354).
   `writeBridgeDns` refuses an empty set; `clearBridgeDns()` is the only way to remove the block.
   On Linux the proxy points the block at the gateway it already resolved and listens on (`ProxyMain.Addresses`, whose writers startup uses and `MitmProxy` is handed for reloads; `--gateway-ip` sets it, and must be a unicast IPv4 address in canonical form or the proxy exits `EXIT_CONFIG`; design/network.md says why), never a second bridge lookup, which ignored the override and failed on a bridge with no address (#892).

@@ -295,7 +295,7 @@ public class ProxyMain implements QuarkusApplication {
 
         /** Write the bridge DNS block at startup, and say where it points. */
         void configureBridgeDns(IncusClient incus, java.util.Set<String> domains, java.util.List<Integer> exposedPorts) {
-            ProxyConfig.configureBridgeDns(incus, domains, bridgeDnsTarget(incus), hostAddress(exposedPorts));
+            ProxyConfig.writeBridgeDns(incus, domains, bridgeDnsTarget(incus), hostAddress(exposedPorts));
         }
 
         /**
