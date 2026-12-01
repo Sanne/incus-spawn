@@ -325,6 +325,20 @@ public final class FakeIncusDaemon implements IncusTransport {
         return this;
     }
 
+    /** Incus's {@code used_by} of the custom volume {@code pool/name}: every instance with a disk device on it. */
+    private JqArray volumeUsers(String key) {
+        var users = new ArrayList<JqValue>();
+        for (var entry : instances.entrySet()) {
+            for (var device : deviceMaps(entry.getValue().path("devices")).values()) {
+                if (key.equals(device.get("pool") + "/" + device.get("source"))) {
+                    users.add(JqString.of("/1.0/instances/" + entry.getKey()));
+                    break;
+                }
+            }
+        }
+        return JqArray.of(users);
+    }
+
     public synchronized boolean hasCustomVolume(String pool, String name) {
         return customVolumes.contains(pool + "/" + name);
     }
@@ -995,7 +1009,8 @@ public final class FakeIncusDaemon implements IncusTransport {
             var key = path.substring("/1.0/storage-pools/".length()).replace("/volumes/custom/", "/");
             if (method.equals("GET")) {
                 return customVolumes.contains(key) ? sync(JqObject.ofEntries("name", key,
-                        "config", customVolumeConfigs.getOrDefault(key, JqObject.EMPTY))) : notFound();
+                        "config", customVolumeConfigs.getOrDefault(key, JqObject.EMPTY),
+                        "used_by", volumeUsers(key))) : notFound();
             }
             customVolumeConfigs.remove(key);
             return customVolumes.remove(key) ? sync(JqObject.EMPTY) : notFound();

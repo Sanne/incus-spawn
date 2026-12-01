@@ -12,6 +12,15 @@ import static org.junit.jupiter.api.Assertions.*;
 class IncusClientTest {
 
     @Test
+    void aVolumeHolderIsAnInstanceItsUsedByNamesNeverASnapshotOrAProfile() {
+        assertEquals("tpl-x-failed-build", IncusClient.instanceOfUrl("/1.0/instances/tpl-x-failed-build"));
+        assertEquals("box", IncusClient.instanceOfUrl("/1.0/instances/box?project=default"));
+        assertNull(IncusClient.instanceOfUrl("/1.0/instances/box/snapshots/snap0"));
+        assertNull(IncusClient.instanceOfUrl("/1.0/profiles/default"));
+        assertNull(IncusClient.instanceOfUrl("/1.0/instances/"));
+    }
+
+    @Test
     void rootDiskPoolFromProfileInheritedDevice() {
         var devices = JqValues.parse("{\"root\":{\"type\":\"disk\",\"path\":\"/\",\"pool\":\"cow\"}}");
 
