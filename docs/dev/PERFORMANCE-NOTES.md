@@ -1835,3 +1835,25 @@ With the flag the native build was about 4% faster (122.4 s against 127.4 s on a
 The JVM build of this small app was about 3% faster, which at four seconds is close to its noise.
 The memory in use in the instance after each build was 20 to 27 MB in both modes.
 The JVM build's `quarkus-run.jar` was byte-identical in all six runs; the native executable differed between every two runs, with or without the flag, so its output is not reproducible here either way.
+
+## The launcher's machine keeps its connections across a sleep, on a Mac (issue #2851)
+
+Measured 2026-12-01 on the Mac runner (Apple silicon, macOS 27.2, the isx-vm launcher with 2 CPUs and 6.5 GB) on a native build of `75fba954`, appliance 0.6.0, with one running `tpl-minimal` branch.
+Logging out of a fresh `isx shell` in a pseudo-terminal, ten times, timed from `exit` to the end of `isx shell`: 14 or 15 ms each, 97 to 188 ms from the start of `isx shell` to its end.
+None printed "The connection to the instance dropped. Reconnecting.", so the `/wait` after a clean end of control never read a logout as a cut.
+An `isx shell` in a pseudo-terminal ran `sleep 900; echo survived` while the Mac slept for 153 s (`pmset relative wake 150`, `pmset sleepnow`).
+The same shell printed `survived` 150 s after the 900 s it was due, the time the guest was stopped, with no reconnect line.
+The launcher's log said `woke after 149 s asleep` and `set the guest's clock`, and nothing was dropped.
+`bench/vm-launcher-compare.sh --rounds=1 --sleep`, against an isx 0.5.2 built from its tag, which runs vfkit, on the same appliance:
+
+| Asleep | Side | `wake_still_open` | `wake_streams_delivered` | `wake_shell_survived` | `wake_api_ms` | `wake_clock_off_s` |
+|---|---|---|---|---|---|---|
+| 63 s, 62 s | vfkit | 20 | 20 | 1 | 21 | -1 |
+| | isx-vm | 20 | 20 | 1 | 23 | -1 |
+| 603 s, 602 s | vfkit | 20 | 20 | 1 | 24 | -1 |
+| | isx-vm | 20 | 20 | 1 | 42 | -1 |
+
+The launcher now keeps every connection held across a sleep, as vfkit did, and every stream still delivers.
+A clock 1 s off is the reading's own rounding: it was -1 before the sleep too.
+The API answers within tens of milliseconds of the wake on both sides; one sample each does not separate 24 ms from 42 ms.
+In the 600 s run's load phase vfkit's tunnel wedged after the third burst of 70 connections, so its held and burst rows are missing; isx-vm refused none.
