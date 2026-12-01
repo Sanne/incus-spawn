@@ -13,6 +13,7 @@ Some come from isx at build time, some from the `tpl-minimal` template, and some
 | `/tmp` is on disk | Instances restart often and agents clone into `/tmp`, so a `/tmp` in memory would lose their clones at each restart | `tmp.mount` masked in `tpl-minimal` |
 | `agentuser` has passwordless sudo | The agent must be free to install what it needs | `/etc/sudoers.d/agentuser` |
 | systemd-networkd with a static address | A branch has its address as soon as it boots, and the proxy identifies the branch by that address | `/etc/systemd/network/10-eth0.network`, `isx-network-watchdog.timer` |
+| Unprivileged ICMP sockets are open to the group IDs inside the container's ID map, not to every group | Fedora's range names group IDs a container cannot map, so the kernel keeps its default and `ping` works only for root | `/etc/sysctl.d/60-isx-ping.conf` |
 | isx writes `/etc/resolv.conf` and drops `resolve` from `nsswitch.conf` | Names resolve at the bridge address, `.local` names included | `/etc/resolv.conf`, `/etc/nsswitch.conf` |
 | About twenty units are masked | An instance has no use for time sync, TPM, boot and update units | base image |
 | SELinux is off | The filesystem is unlabelled; a VM that enforces SELinux blocks the Incus agent, so isx cannot reach the VM | `/etc/selinux/config` |
@@ -192,6 +193,18 @@ An instance keeps its base image as long as it exists, so to get the fix, rebuil
 
 Nothing in the instance manages `/etc/resolv.conf`: isx writes it, naming the bridge address as the one nameserver, and checks it on use.
 The `resolve` entry is removed from `/etc/nsswitch.conf`, so `.local` names go to the DNS at the bridge address instead of multicast DNS.
+
+`ping` works for `agentuser` because the base image sets `net.ipv4.ping_group_range` to `0 65535` in `/etc/sysctl.d/60-isx-ping.conf`.
+Fedora's `ping` has no raw socket capability and uses the ICMP sockets this range opens to ordinary groups.
+Stock Fedora opens them to every group ID, which a container refuses, since the range's last ID is not mapped into it.
+
+A VM has its own kernel and no ID map, so Fedora's own range would work there too, but the same file applies and the range is `0 65535` in a VM as well.
+
+On a base image without this file, `ping` run by `agentuser` fails with `socket: Operation not permitted`, and `sudo ping` works.
+Rebuild the template and branch it again to get the fix.
+Until then, `echo "0 65535" | sudo tee /proc/sys/net/ipv4/ping_group_range` fixes the running instance until it restarts.
+
+A base image pinned by an `isx update-base <tag>` from before this file keeps the old behaviour until `isx update-base <tag>` pins a newer one, or `isx update-base --latest` unpins it.
 
 ## Masked units
 

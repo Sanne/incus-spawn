@@ -256,7 +256,7 @@ isx branch <name> [options]
 | `--kvm` | Enable nested virtualization: the instance gets `/dev/kvm`. Linux only: refused on macOS |
 | `--no-kvm` | Disable nested virtualization, even if the template was built with `type: kvm` |
 | `--airgap` | Run the instance without any network: every NIC, InfiniBand device and outbound `proxy` device is masked, and `pci`/`usb` passthrough is refused |
-| `--proxy-only` | Restrict the instance's network to the isx proxy and DNS on the host's bridge |
+| `--proxy-only` | Restrict the instance's network to the isx proxy and DNS on the host's bridge. A ping reaches only the bridge address and times out for any other, while HTTPS still works to the domains the proxy serves |
 | `--inbox <dir>` | Host directory to mount read-only at `~/inbox` inside the instance |
 | `--cpu <N>` | CPU core limit; any count from 1 up to the host's CPUs, so `--cpu 16` gives a VM 16 on a host with at least 16. Default: unlimited for a container; for a VM the host's CPUs minus 2, at most 8, and on a hybrid host at most its top tier's physical cores |
 | `--memory <size>` | Memory limit, such as `8GB`. Default: 60% of the host's RAM for a container; for a VM a quarter of it, between 4 GiB and 16 GiB. Either is raised to what a trusted template's tools need, at most 60% of the host's RAM |
