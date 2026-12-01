@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://isx.run/schema/tool.json
 name: jasolo
-description: jasolo 0.2.0, an MCP server that reads the Java sources of dependencies
+description: jasolo 0.3.0, an MCP server that reads the Java sources of dependencies
 parameters:
   git_roots:
     type: string
@@ -8,8 +8,8 @@ parameters:
     description: "Comma-separated directories jasolo scans for git clones; by default the template's repositories"
 
 downloads:
-  - url: https://github.com/mkouba/jasolo/releases/download/0.2.0/jasolo-0.2.0-runner.jar
-    sha256: 70527551945d240649b306ccd175a09f9ecf5ae5c29d19ba452abfe9329cb157
+  - url: https://github.com/mkouba/jasolo/releases/download/0.3.0/jasolo-0.3.0-runner.jar
+    sha256: 10fd9c6f91b2ee86d3792bc48a15267ed4092af1b69dd9b831ac73998ac54f16
     destination_file: /opt/jasolo/jasolo.jar
 
 # jasolo refuses to start without its Maven repository, which nothing creates before a first build
