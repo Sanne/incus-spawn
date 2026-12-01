@@ -20,7 +20,9 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -200,8 +202,13 @@ public class ProxyMain implements QuarkusApplication {
             ProxyLog.info("SIGUSR1 handler not available: " + e.getMessage());
         }
 
+        var stopping = new AtomicBoolean();
+        var dnsRetry = new AtomicReference<ProxyConfig.RetryHandle>();
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             ProxyLog.stdout("", "Stopping proxy...");
+            stopping.set(true);
+            var retry = dnsRetry.getAndSet(null);
+            if (retry != null) retry.close();
             configWatcher.stop();
             var forceExit = new Thread(() -> {
                 // Past stop()'s own budget, which says what it could not close
@@ -228,8 +235,17 @@ public class ProxyMain implements QuarkusApplication {
                 proxy.setDnsConfigured(true);
             };
         } else {
-            dnsCallback = () -> ProxyConfig.configureBridgeDnsWithRetry(
-                    () -> addresses.configureBridgeDns(incus, proxy.allInterceptedDomains(), proxy.exposedHostPorts()), () -> proxy.setDnsConfigured(true));
+            dnsCallback = () -> {
+                if (stopping.get()) return;
+                var handle = ProxyConfig.configureBridgeDnsWithRetry(
+                        () -> addresses.configureBridgeDns(incus, proxy.allInterceptedDomains(), proxy.exposedHostPorts()),
+                        () -> { if (!stopping.get()) proxy.setDnsConfigured(true); });
+                dnsRetry.set(handle);
+                if (stopping.get()) {
+                    var pending = dnsRetry.getAndSet(null);
+                    if (pending != null) pending.close();
+                }
+            };
         }
         try {
             proxy.start(dnsCallback);
@@ -238,6 +254,10 @@ public class ProxyMain implements QuarkusApplication {
                     "Is another proxy already running? Check ports " + port + " and " + healthPort + ".",
                     "If the iptables redirect rule is missing, re-run 'isx init'.");
             return 1;
+        } finally {
+            stopping.set(true);
+            var retry = dnsRetry.getAndSet(null);
+            if (retry != null) retry.close();
         }
         return exitCode.get();
     }

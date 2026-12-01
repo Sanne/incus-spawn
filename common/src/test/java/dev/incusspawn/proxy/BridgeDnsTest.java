@@ -260,4 +260,21 @@ class BridgeDnsTest {
 
         assertEquals(List.of(), out.lines());
     }
+
+    @Test
+    void configureBridgeDnsWithRetryStopsBackgroundThreadWhenClosed() throws Exception {
+        var configured = new java.util.concurrent.atomic.AtomicInteger();
+        try (var immediate = ProxyConfig.configureBridgeDnsWithRetry(() -> {}, configured::incrementAndGet)) {
+            assertEquals(1, configured.get());
+        }
+
+        var handle = ProxyConfig.configureBridgeDnsWithRetry(() -> {
+            throw new IllegalStateException("daemon not ready");
+        }, configured::incrementAndGet);
+        var threadHandle = assertInstanceOf(ProxyConfig.ThreadRetryHandle.class, handle);
+        handle.close();
+        assertTrue(dev.incusspawn.util.Eventually.holdsWithin(java.time.Duration.ofSeconds(5),
+                () -> !threadHandle.isAlive()), "closing the retry handle must stop the background thread");
+        assertEquals(1, configured.get(), "a closed retry must never report DNS configured");
+    }
 }
