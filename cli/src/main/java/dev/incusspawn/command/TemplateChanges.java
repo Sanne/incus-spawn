@@ -41,7 +41,7 @@ public final class TemplateChanges {
                         : toolLabel(x) + " → " + toolLabel(y),
                 tool -> inheritedFrom(tool, now, defs));
         addChanges(changes, "repo", list(built.getRepos()), list(now.getRepos()),
-                r -> r.sourceDescription() + " → " + r.getPath(), r -> r.sourceDescription() + " → " + r.getPath(),
+                TemplateChanges::repoLabel, TemplateChanges::repoLabel,
                 TemplateChanges::repoSettingsChange, k -> "");
         return changes;
     }
@@ -118,7 +118,12 @@ public final class TemplateChanges {
         if (!built.getPrime().equals(now.getPrime())) {
             what.add("prime " + orElse(built.primeText(), "(none)") + " → " + orElse(now.primeText(), "(none)"));
         }
-        return what.isEmpty() ? null : now.sourceDescription() + " → " + now.getPath() + " (" + String.join(", ", what) + ")";
+        return what.isEmpty() ? null : repoLabel(now) + " (" + String.join(", ", what) + ")";
+    }
+
+    /** {@code url → path}, or for an entry adding prime commands to an inherited clone, its path and so. */
+    private static String repoLabel(ImageDef.RepoEntry repo) {
+        return repo.addsToInherited() ? repo.getPath() + " (inherited clone)" : repo.sourceDescription() + " → " + repo.getPath();
     }
 
     private static String orElse(Object value, String fallback) {

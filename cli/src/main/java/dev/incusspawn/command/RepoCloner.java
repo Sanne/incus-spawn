@@ -249,6 +249,11 @@ class RepoCloner {
                 BuildOutput.ok("Inherited " + repoDisplayName(resolved.repo()) + " (from " + resolved.template() + ")");
             }
         }
+        // Prime commands this layer adds to a clone an ancestor made (#2828): that clone is in the
+        // copy, or this build's earlier layer made it, and its own prime already ran there.
+        for (var repo : imageDef.getRepos()) {
+            if (repo.addsToInherited()) repos.add(repo);
+        }
         if (repos.isEmpty()) return;
         preparationTimings.clear();
         cleanupDeferred.clear();
@@ -269,6 +274,7 @@ class RepoCloner {
             for (int i = 0; i < repos.size(); i++) {
                 var repo = repos.get(i);
                 if (repo.sourceProblem() != null) throw new IncusException(repo.sourceProblem());
+                if (repo.addsToInherited()) continue;
                 if (repo.isHostSource()) {
                     if (projectLocal) throw new IncusException("project-local templates cannot prepare host repositories");
                     try {
@@ -337,7 +343,7 @@ class RepoCloner {
             // finishes rather than waiting at a barrier for the whole clone batch.
             var states = new AtomicReferenceArray<StepProgress>(repos.size());
             for (int i = 0; i < repos.size(); i++) {
-                states.set(i, StepProgress.running("Cloning"));
+                states.set(i, StepProgress.running(repos.get(i).addsToInherited() ? "Waiting to prime" : "Cloning"));
             }
             int concurrency = repoConcurrency(repos.size());
             // Bounded here rather than by TerminalProgress: a worker waiting for the references to
@@ -451,6 +457,14 @@ class RepoCloner {
                             AtomicReferenceArray<StepProgress> states, int idx, AtomicBoolean failureSeen,
                             java.util.concurrent.Semaphore limiter, java.util.concurrent.CountDownLatch referencesDetached,
                             ReferenceMounts mounts, java.util.concurrent.CountDownLatch accessChecked) {
+        if (repo.addsToInherited()) {
+            // Nothing to clone, so nothing to check; its prime still waits for every other repo's check.
+            accessChecked.countDown();
+            awaitUninterruptibly(accessChecked);
+            primeAndFinish(container, repo, states, idx, failureSeen, limiter, referencesDetached,
+                    "in the inherited clone", false);
+            return;
+        }
         var clone = CloneResult.FAILED;
         var detachedOk = true;
         var ref = planned;
@@ -548,6 +562,16 @@ class RepoCloner {
                     : "via " + ref.prepared().strategy() + (withoutCheckout ? "; host checkout not used" : "")
                 : reason != null ? reason : repo.getDepth() != null ? "via remote (shallow, depth " + repo.getDepth() + ")" : null;
         boolean highlight = reason != null || withoutCheckout;
+        primeAndFinish(container, repo, states, idx, failureSeen, limiter, referencesDetached, note, highlight);
+    }
+
+    /**
+     * Primes a repo whose clone is in place, once every raw shallow reference is detached, and
+     * records it done with {@code note}, or the failure; another repo's failure skips the prime.
+     */
+    private void primeAndFinish(Container container, ImageDef.RepoEntry repo, AtomicReferenceArray<StepProgress> states,
+                                int idx, AtomicBoolean failureSeen, java.util.concurrent.Semaphore limiter,
+                                java.util.concurrent.CountDownLatch referencesDetached, String note, boolean highlight) {
         if (repo.hasPrime()) {
             if (referencesDetached.getCount() > 0) {
                 states.set(idx, StepProgress.running("Waiting to prime"));

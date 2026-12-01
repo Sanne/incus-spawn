@@ -148,6 +148,12 @@ public class TemplateValidator {
      * {@code host-source}, a {@code url} beside one, or a {@code depth} beside one or below 1.
      */
     private static String repoKeyAtFault(ImageDef.RepoEntry repo, boolean projectLocal) {
+        if (repo.pathAlone()) {
+            if (!repo.hasPrime()) return ".prime";
+            if (repo.getBranch() != null) return ".branch";
+            if (repo.getDepth() != null) return ".depth";
+            return repo.getRemote() != null ? ".remote" : ".remotes";
+        }
         if (!repo.isHostSource()) {
             if (repo.getDepth() != null && repo.getDepth() < 1) return ".depth";
             return remoteKeyAtFault(repo);

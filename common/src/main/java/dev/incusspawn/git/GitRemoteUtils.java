@@ -222,7 +222,7 @@ public final class GitRemoteUtils {
             var allDefs = ImageDef.loadAll();
             var leaf = allDefs.get(templateName);
             if (leaf != null) {
-                for (var current : ImageDef.chain(leaf, allDefs).reversed()) repos.addAll(current.getRepos());
+                for (var current : ImageDef.chain(leaf, allDefs).reversed()) repos.addAll(current.clonedRepos());
             }
         } catch (Exception e) {
             // Instance might not have parent metadata — that's fine
