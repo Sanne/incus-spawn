@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 /**
@@ -112,8 +113,8 @@ final class GoogleAuthRoute {
      */
     private record Pending(String account, String instance, String address, long expiresAt) {}
 
-    /** The caller a claimed request was verified as: its instance and account, and the digest it presented. */
-    private record Binding(String account, String digest, String instance) {}
+    /** The caller a claimed request was verified as: its instance and account, the digest it presented, and its registry identity. */
+    private record Binding(String account, String digest, String instance, InstanceRegistry.Caller caller) {}
 
     /** An instance that proved itself and found its Google account without a session: the one a sign-in may be for. */
     private record SigningIn(String account, long expiresAt) {}
@@ -160,9 +161,11 @@ final class GoogleAuthRoute {
     /**
      * @param byProofAlone whether a caller at this address may be identified by what it presents
      *                     alone (macOS, #1582), as {@code MitmProxy.routeRequest} decides it
+     * @param identified   told the instance a proof or sign-in named, so its flow is counted as that instance's
      * @param started      when the client last heard from the proxy, as {@code Upstream.relayRequest} counts it
      */
-    void handle(HttpServerRequest req, String domain, String sourceAddress, boolean byProofAlone, long started) {
+    void handle(HttpServerRequest req, String domain, String sourceAddress, boolean byProofAlone,
+                Consumer<InstanceRegistry.Caller> identified, long started) {
         if (domain.equals(TOKEN) && req.method() == HttpMethod.POST
                 && (req.path().equals("/token") || req.path().equals("/revoke"))) {
             // A token request is never this large; one relayed unread would be the one way an
@@ -172,7 +175,7 @@ final class GoogleAuthRoute {
                 ChatGptRoute.tooLarge(req);
                 return;
             }
-            ChatGptRoute.readTokenRequest(req).onSuccess(body -> handleTokenRequest(req, body, sourceAddress, byProofAlone));
+            ChatGptRoute.readTokenRequest(req).onSuccess(body -> handleTokenRequest(req, body, sourceAddress, byProofAlone, identified));
             return;
         }
         var digest = GooglePlaceholders.digestOf(ChatGptRoute.bearer(req.getHeader("Authorization")));
@@ -187,7 +190,7 @@ final class GoogleAuthRoute {
             return;
         }
         if (Upstream.hasBody(req)) req.pause();
-        proven(req, sourceAddress, byProofAlone, digest, binding -> forward(req, domain, binding, sourceAddress, started));
+        proven(req, sourceAddress, byProofAlone, identified, digest, binding -> forward(req, domain, binding, sourceAddress, started));
     }
 
     /** Whether any {@code Authorization} header claims an isx placeholder, well-formed or not. */
@@ -228,8 +231,9 @@ final class GoogleAuthRoute {
      * may come from a registry listing that predates it, so it gets {@link CallerCheck}'s one
      * throttled refresh and one more try.
      */
-    private void proven(HttpServerRequest req, String sourceAddress, boolean byProofAlone, String digest,
-                        java.util.function.Consumer<Binding> then) {
+    private void proven(HttpServerRequest req, String sourceAddress, boolean byProofAlone,
+                        Consumer<InstanceRegistry.Caller> identified, String digest,
+                        Consumer<Binding> then) {
         var resp = req.response();
         if (digest == null) {
             refuseProof(resp, sourceAddress, "the placeholder is malformed");
@@ -242,6 +246,7 @@ final class GoogleAuthRoute {
         }
         CallerCheck.identify(vertx, req, registry, r -> provenBinding(r, sourceAddress, digest, byProofAlone), binding -> {
             if (binding != null) {
+                identified.accept(binding.caller());
                 then.accept(binding);
             } else {
                 refuseProof(resp, sourceAddress, "the proof is not this instance's current one, or its gemini account is not a Google one");
@@ -261,16 +266,29 @@ final class GoogleAuthRoute {
                 // Held to the instance that signed in: at an address the registry names, that
                 // instance on that account (a later instance given the address is not the run that
                 // signed in); at an address it does not name (macOS), that instance still running.
-                var known = registry.lookup(sourceAddress);
-                var still = known != null
-                        ? known.instanceName().equals(minted.instance()) && minted.account().equals(googleAccountOf(known))
-                        : registry.incarnations().running().contains(minted.instance());
-                if (still) return new Binding(minted.account(), digest, minted.instance());
+                var resolved = registry.resolve(sourceAddress);
+                if (resolved != null) {
+                    var known = resolved.accounts();
+                    if (known.instanceName().equals(minted.instance()) && minted.account().equals(googleAccountOf(known))) {
+                        return new Binding(minted.account(), digest, minted.instance(), resolved);
+                    }
+                } else {
+                    var incarnations = registry.incarnations();
+                    if (incarnations.running().contains(minted.instance())) {
+                        return new Binding(minted.account(), digest, minted.instance(), callerFor(minted.instance(), incarnations));
+                    }
+                }
             }
         }
         var caller = registry.prove(sourceAddress, Map.of(GoogleAccounts.NAMESPACE, List.of(digest)), byProofAlone);
         var account = caller == null ? null : googleAccountOf(caller.accounts());
-        return account == null ? null : new Binding(account, digest, caller.accounts().instanceName());
+        return account == null ? null : new Binding(account, digest, caller.accounts().instanceName(), caller);
+    }
+
+    /** A caller view for an instance identified by name on macOS, using the registry's current incarnation map. */
+    private static InstanceRegistry.Caller callerFor(String instance, InstanceRegistry.Incarnations incarnations) {
+        return new InstanceRegistry.Caller(new InstanceRegistry.InstanceAccounts(instance, Map.of()),
+                incarnations.byName().getOrDefault(instance, ""), incarnations.view());
     }
 
     /** {@code instance}'s effective {@code gemini} account when it is a Google one, else null. */
@@ -309,7 +327,8 @@ final class GoogleAuthRoute {
     // --- Token requests ---
 
     /** A token request whose body is read: agy's code exchange, a claimed refresh or revocation, or somebody else's, relayed. */
-    private void handleTokenRequest(HttpServerRequest req, Buffer body, String sourceAddress, boolean byProofAlone) {
+    private void handleTokenRequest(HttpServerRequest req, Buffer body, String sourceAddress, boolean byProofAlone,
+                                    Consumer<InstanceRegistry.Caller> identified) {
         var form = parseForm(body);
         if (req.path().equals("/revoke")) {
             var token = form.getOrDefault("token", queryValue(req, "token"));
@@ -325,7 +344,7 @@ final class GoogleAuthRoute {
         }
         var grant = form.getOrDefault("grant_type", "");
         if (grant.equals("authorization_code")) {
-            signIn(req, body, form, sourceAddress, byProofAlone);
+            signIn(req, body, form, sourceAddress, byProofAlone, identified);
             return;
         }
         if (!GooglePlaceholders.claims(form.get("refresh_token"))) {
@@ -346,7 +365,7 @@ final class GoogleAuthRoute {
             return;
         }
         var digest = GooglePlaceholders.digestOf(form.get("refresh_token"));
-        proven(req, sourceAddress, byProofAlone, digest, binding -> refresh(req, form, binding));
+        proven(req, sourceAddress, byProofAlone, identified, digest, binding -> refresh(req, form, binding));
     }
 
     /**
@@ -355,7 +374,7 @@ final class GoogleAuthRoute {
      * own sign-in this is.
      */
     private void signIn(HttpServerRequest req, Buffer body, Map<String, String> form, String sourceAddress,
-                        boolean byProofAlone) {
+                        boolean byProofAlone, Consumer<InstanceRegistry.Caller> identified) {
         if (!AGY_CLIENT_ID.equals(form.get("client_id"))) {
             proxy.upstream.relayBuffered(req, TOKEN, body);
             return;
@@ -378,6 +397,7 @@ final class GoogleAuthRoute {
                 refuse(req.response(), 403, "forbidden", signIn.why());
                 return;
             }
+            identified.accept(signIn.caller());
             // agy's exchange from an instance on a Google account is kept here or refused, never
             // relayed: relayed, Google's real tokens would land in the guest, which is what the
             // account exists to prevent. A shape this release of isx does not know is refused.
@@ -403,11 +423,11 @@ final class GoogleAuthRoute {
      * for an address it does not know on Linux: a known instance on a key account is relayed at
      * once, not after a registry refresh.
      */
-    private record SignIn(String account, String instance, String why) {
-        static SignIn refused(String why) { return new SignIn("", null, why); }
+    private record SignIn(String account, String instance, InstanceRegistry.Caller caller, String why) {
+        static SignIn refused(String why) { return new SignIn("", null, null, why); }
     }
 
-    private static final SignIn RELAY = new SignIn(null, null, null);
+    private static final SignIn RELAY = new SignIn(null, null, null, null);
 
     /**
      * The account a sign-in from {@code sourceAddress} is for. At an address the registry names:
@@ -420,15 +440,16 @@ final class GoogleAuthRoute {
      * tokens into whichever instance sent it, and on macOS the proxy cannot tell which one that was.
      */
     private SignIn signInAccount(InstanceRegistry registry, String sourceAddress, boolean byProofAlone) {
-        var instance = registry.lookup(sourceAddress);
-        if (instance != null) {
-            var account = googleAccountOf(instance);
-            return account == null ? RELAY : new SignIn(account, instance.instanceName(), null);
+        var resolved = registry.resolve(sourceAddress);
+        if (resolved != null) {
+            var account = googleAccountOf(resolved.accounts());
+            return account == null ? RELAY : new SignIn(account, resolved.accounts().instanceName(), resolved, null);
         }
         if (!byProofAlone) return null;
         var now = System.currentTimeMillis();
         signingIn.values().removeIf(s -> s.expiresAt() < now);
-        var running = registry.incarnations().running();
+        var incarnations = registry.incarnations();
+        var running = incarnations.running();
         var asked = signingIn.entrySet().stream().filter(e -> running.contains(e.getKey())).toList();
         if (asked.isEmpty()) {
             return SignIn.refused("the proxy cannot tell which instance this sign-in is for: open a new login shell in"
@@ -439,7 +460,7 @@ final class GoogleAuthRoute {
                     .sorted().collect(java.util.stream.Collectors.joining(", ")) + "); sign in from one at a time");
         }
         var only = asked.getFirst();
-        return new SignIn(only.getValue().account(), only.getKey(), null);
+        return new SignIn(only.getValue().account(), only.getKey(), callerFor(only.getKey(), incarnations), null);
     }
 
     /** {@code binding}'s instance proved itself and its account has no session: a sign-in from it may follow. */
