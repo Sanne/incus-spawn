@@ -276,6 +276,9 @@ Kernel updates arrive with a new base image.
 The root filesystem is found by its GPT partition name (`PARTLABEL=isx-root`) and there is no `/boot/efi` mount: Linux never mounts the EFI partition.
 The image's `/etc/systemd/network/enp5s0.network` asks for DHCP on the first NIC; isx's static file, matched by MAC, takes precedence.
 
+The root is mounted `noatime`, so reading a file in a branch does not write its metadata to the branch's disk.
+In exchange, the cleanup of `/var/tmp`, and of `/tmp` where a template keeps it on disk as `tpl-minimal` does, counts a file's age from its last change, not its last read.
+
 A stock VM keeps the hostname `fedora`, since Incus sets the hostname of a container only.
 isx sets a VM's hostname to the instance's name every time it starts the VM or gives it new credentials after a reboot.
 
