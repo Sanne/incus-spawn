@@ -19,7 +19,7 @@ class ExampleTemplateTest {
     void everyAgentsTemplateLoadsAndValidates() throws Exception {
         var agents = AgentCommand.agents(RuntimeConstants.CDI_TOOLS);
         assertFalse(agents.isEmpty());
-        var known = ImageDef.loadBuiltins();
+        var known = ImageDef.loadAll();
         for (var agent : agents) {
             var text = ExampleTemplate.text(agent);
             assertTrue(text.startsWith("# yaml-language-server: $schema=https://isx.run/schema/template.json\n"), text);
@@ -41,7 +41,7 @@ class ExampleTemplateTest {
     /** The first run's answer to an agent's own question is the agent's parameter, and validates (#2536). */
     @Test
     void anAgentsAnswerIsItsParameter() throws Exception {
-        var known = ImageDef.loadBuiltins();
+        var known = ImageDef.loadAll();
         for (var agent : AgentCommand.agents(RuntimeConstants.CDI_TOOLS)) {
             var question = agent.firstRunQuestion();
             if (question == null) continue;
@@ -74,7 +74,7 @@ class ExampleTemplateTest {
         var claude = AgentCommand.agents(RuntimeConstants.CDI_TOOLS).stream().filter(a -> a.name().equals("claude")).findFirst().orElseThrow();
         var with = ImageDef.parseYaml(ExampleTemplate.text(claude, true));
         assertEquals(List.of("claude", "gh"), with.getTools().stream().map(t -> t.getName()).toList());
-        var result = TemplateValidator.validate(ExampleTemplate.text(claude, true), ExampleTemplate.file(), ImageDef.loadBuiltins());
+        var result = TemplateValidator.validate(ExampleTemplate.text(claude, true), ExampleTemplate.file(), ImageDef.loadAll());
         assertFalse(result.hasErrors(), result.errors().toString());
         var without = ImageDef.parseYaml(ExampleTemplate.text(claude, false));
         assertEquals(List.of("claude"), without.getTools().stream().map(t -> t.getName()).toList());

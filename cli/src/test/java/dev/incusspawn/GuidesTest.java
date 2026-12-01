@@ -138,7 +138,7 @@ class GuidesTest {
             }
         }
         assertFalse(templates.isEmpty(), "no guide shows a template, so this test checks nothing");
-        var known = new HashMap<>(ImageDef.loadBuiltins());
+        var known = new HashMap<>(ImageDef.loadAll());
         known.put("tpl-agent", new ImageDef());
         for (var template : templates) known.put(ImageDef.parseYaml(template.getValue()).getName(), new ImageDef());
         var tools = DocsListsTest.builtInTools().keySet();
