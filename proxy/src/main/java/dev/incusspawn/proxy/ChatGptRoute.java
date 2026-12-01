@@ -799,7 +799,7 @@ final class ChatGptRoute {
      */
     private InstanceRegistry.ChatGptCaller named(InstanceRegistry registry, String sourceAddress, boolean byProofAlone,
                                                  java.util.Collection<String> digests) {
-        var named = registry == null ? null : registry.chatGptCaller(sourceAddress, byProofAlone, digests);
+        var named = registry == null ? null : registry.chatGptCaller(sourceAddress, digests, byProofAlone);
         if (named == null) return null;
         var binding = named.binding();
         var caller = named.accounts();

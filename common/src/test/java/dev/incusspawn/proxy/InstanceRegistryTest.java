@@ -842,13 +842,13 @@ class InstanceRegistryTest {
         var a = ChatGptProof.derive(secretA, "work", "s1");
         var b = ChatGptProof.derive(secretB, "work", "s1");
 
-        assertEquals("a", registry.chatGptCaller("10.166.11.2", true, java.util.List.of(a.access())).accounts().instanceName());
-        assertEquals("b", registry.chatGptCaller("10.166.11.2", true, java.util.List.of(b.refresh())).binding().instanceName());
-        assertNull(registry.chatGptCaller("10.166.11.2", true, java.util.List.of(a.access(), b.access())), "two instances' proofs");
-        assertNull(registry.chatGptCaller("10.166.11.2", true, java.util.List.of()), "no proof");
-        assertNull(registry.chatGptCaller("10.166.11.2", true, java.util.List.of(ChatGptProof.verifier(a.access()))), "a verifier");
-        assertNull(registry.chatGptCaller("10.166.11.2", false, java.util.List.of(a.access())), "Linux never goes by proof alone");
-        assertEquals("a", registry.chatGptCaller("10.0.0.5", false, java.util.List.of()).accounts().instanceName());
+        assertEquals("a", registry.chatGptCaller("10.166.11.2", java.util.List.of(a.access()), true).accounts().instanceName());
+        assertEquals("b", registry.chatGptCaller("10.166.11.2", java.util.List.of(b.refresh()), true).binding().instanceName());
+        assertNull(registry.chatGptCaller("10.166.11.2", java.util.List.of(a.access(), b.access()), true), "two instances' proofs");
+        assertNull(registry.chatGptCaller("10.166.11.2", java.util.List.of(), true), "no proof");
+        assertNull(registry.chatGptCaller("10.166.11.2", java.util.List.of(ChatGptProof.verifier(a.access())), true), "a verifier");
+        assertNull(registry.chatGptCaller("10.166.11.2", java.util.List.of(a.access()), false), "Linux never goes by proof alone");
+        assertEquals("a", registry.chatGptCaller("10.0.0.5", java.util.List.of(), false).accounts().instanceName());
     }
 
     @Test
@@ -860,6 +860,6 @@ class InstanceRegistryTest {
         var registry = new InstanceRegistry(daemon.client());
         assertTrue(registry.refresh());
 
-        assertNull(registry.chatGptCaller("10.166.11.2", true, java.util.List.of(ChatGptProof.derive(secret, "work", "s1").access())));
+        assertNull(registry.chatGptCaller("10.166.11.2", java.util.List.of(ChatGptProof.derive(secret, "work", "s1").access()), true));
     }
 }
