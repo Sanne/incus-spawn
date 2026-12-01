@@ -39,7 +39,7 @@ class McpServerEntryTest {
         var setup = new YamlToolSetup(tool);
         var resolved = ParameterResolver.resolve(setup.parameters(), Map.of()).resolvedValues();
         var server = setup.mcpServers(resolved).getFirst().expandRepos("/home/agentuser/a,/home/agentuser/b");
-        assertEquals(List.of("srv", "--root", "/home/agentuser/a,/home/agentuser/b"), server.command());
+        assertEquals(List.of("srv", "--root", "/home/agentuser/a", "/home/agentuser/b"), server.command());
         // An empty value is a variable not set
         assertEquals(Map.of("ROOTS", "/home/agentuser/a,/home/agentuser/b"), server.env());
     }
@@ -194,7 +194,7 @@ class McpServerEntryTest {
         var bobServers = (JqObject) ((JqObject) bob).get("mcpServers");
         var bobHttp = ((JqObject) bobServers.get("atlassian")).toJsonString();
         assertTrue(bobHttp.contains("\"url\"") && !bobHttp.contains("\"httpUrl\"")
-                && bobHttp.contains("Bearer ${ATLASSIAN_MCP_AUTH}"), bobHttp);
+                && bobHttp.contains("Bearer ${env:ATLASSIAN_MCP_AUTH}"), bobHttp);
         var copilot = JqValues.parse(McpClients.mergeServers("{}", "p", List.of(STDIO, HTTP), List.of(),
                 McpClients::copilotEntry)).toJsonString();
         assertTrue(copilot.contains("\"type\":\"local\"") && copilot.contains("\"type\":\"http\"")

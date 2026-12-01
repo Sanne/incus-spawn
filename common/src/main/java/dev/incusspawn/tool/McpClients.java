@@ -165,9 +165,16 @@ public final class McpClients {
             stdio(entry, server);
         } else {
             entry.put("url", server.url());
-            bearerHeader(entry, server);
+            bobBearerHeader(entry, server);
         }
         return entry.build();
+    }
+
+    /** Bob's bearer token as {@code ${env:VAR}}, the syntax Bob resolves when it connects. */
+    private static void bobBearerHeader(JqObject.Builder entry, McpServer server) {
+        if (server.bearerTokenEnv() == null) return;
+        entry.put("headers", JqObject.builder(1)
+                .put(AUTHORIZATION, "Bearer ${env:" + server.bearerTokenEnv() + "}").build());
     }
 
     static JqObject geminiEntry(McpServer server) {

@@ -122,7 +122,16 @@ public record McpServer(String name, String description, List<String> command, M
             var value = sub.apply(v);
             if (!value.isEmpty()) expanded.put(k, value);
         });
-        return new McpServer(name, description, command.stream().map(sub).toList(), expanded, url, bearerTokenEnv);
+        var expandedCommand = new java.util.ArrayList<String>();
+        for (var arg : command) {
+            if (arg.equals(REPO_PATHS) && !repoPaths.isEmpty()) {
+                // Split into one argument per path so stdio servers receive separate arguments
+                expandedCommand.addAll(List.of(repoPaths.split(",")));
+            } else {
+                expandedCommand.add(sub.apply(arg));
+            }
+        }
+        return new McpServer(name, description, expandedCommand, expanded, url, bearerTokenEnv);
     }
 
     /**
