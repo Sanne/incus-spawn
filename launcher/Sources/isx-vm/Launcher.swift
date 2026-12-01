@@ -190,15 +190,12 @@ final class Launcher: NSObject, VZVirtualMachineDelegate, @unchecked Sendable {
 
     // Once the machine runs, so a start that failed leaves no socket that answers nobody.
     @MainActor private func serve() {
-        // A copy has the watch's start, and that is all a stamp reads.
-        let clocks = watch
         for socket in spec.sockets {
             let path = socket.path, port = socket.port
             let relay = Relay(
                 dial: { self.dial(port: port) },
                 hangUp: { self.connections.hangUp($0) },
                 log: { complain("\(path): \($0)") },
-                stamp: { clocks.ahead() },
                 room: room)
             let listener: Int32
             do {
@@ -250,21 +247,15 @@ final class Launcher: NSObject, VZVirtualMachineDelegate, @unchecked Sendable {
         }
     }
 
-    // A host that slept: a connection may have died on either side meanwhile, so every one
-    // accepted before the sleep is ended on both sides and isx makes new ones. And the guest
-    // did not run, so its clock is behind by the time asleep.
+    // A host that slept: the guest did not run, so its clock is behind by the time asleep.
     //
-    // The wake is seen up to two and a half seconds late, and a connection isx made in that
-    // time is kept: its stamp says it was accepted after the sleep.
-    //
-    // What dropping gives up: a connection that would have survived a short sleep, an open
-    // `isx shell` say, is cut on every wake.
+    // Its connections are left alone (#2851): an open `isx shell` survives the sleep, and its
+    // agent with it, since Incus kills a command whose control connection ends. One that died
+    // on either side meanwhile is found by isx, which pings its shells and event streams and
+    // cuts a silent one, and retries a stale pooled connection.
     @MainActor private func wakeIfSlept() {
         guard let asleep = watch.slept() else { return }
-        let limit = watch.wakeLimit
-        var dropped = 0
-        for one in served { dropped += one.relay.dropAll(stampedBefore: limit) }
-        say("woke after \(asleep.components.seconds) s asleep, dropped \(dropped) connections")
+        say("woke after \(asleep.components.seconds) s asleep")
         guard let port = spec.clockPort else { return }
         // In turn: a second wake while the clock is being set waits for that to end, and then
         // sets it again, since the guest stood still once more.

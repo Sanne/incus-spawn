@@ -285,6 +285,7 @@ The same held for sleep and resume: the half-open streams of P4 might have been 
 Both were measured on a Mac with `isx-vm`, whose relay does close (#2031, stages 2 and 3).
 A host-side close reached the guest, and every tunnel check passed.
 Across a sleep, the launcher ended all 20 connections held before it, and the API answered 40 ms after the wake, where vfkit had kept all 20 open (docs/dev/PERFORMANCE-NOTES.md "The launcher's machine after a sleep, with the agent fixed, on a Mac").
+That measurement did not ask whether the 20 would still have worked, and since #2851 the launcher ends none on a wake (see "The launcher's machine").
 
 ### What follows
 
@@ -469,13 +470,14 @@ It needs no certificate, key or Apple account, and CI makes it.
 vfkit's entitlements file also lists the two network entitlements of the App Sandbox, which mean nothing to a program outside that sandbox.
 The build script reads the entitlements back from the signature and fails unless they are exactly that one.
 
-**On a wake the launcher ends every connection it accepted before the sleep and sets the guest's clock.**
-A connection may have died on either side while the host slept, and neither side is told, so each one is ended on both sides (`Relay.dropAll(stampedBefore:)`) and isx makes new ones.
-What this gives up: a connection that would have survived a short sleep, an open `isx shell` for one, is cut on every wake.
-A connection isx makes after the wake, before the launcher has noticed it, is kept.
-The relay stamps each connection when it accepts it with how far the clock that counts the time asleep is ahead of the other.
-That lead grows only in a sleep, so a stamp more than half a second below the lead read at the wake was taken before the sleep, or before the last one of several.
-The stamp is taken before the guest is dialled, so a connection whose dial the sleep interrupted counts as made before it, and is ended when that dial returns.
+**On a wake the launcher sets the guest's clock and leaves every connection open** (#2851).
+An open `isx shell` therefore survives a sleep, and so does the agent in it: Incus kills a command whose control connection ends, so ending the connections on a wake killed every agent in a shell.
+That is what the launcher did from #2031 until #2851, on the reasoning that a connection may have died on either side while the host slept.
+No measurement showed a benefit: the API answered as fast after a wake under vfkit, which ended nothing, as under the launcher that ended every connection (docs/dev/PERFORMANCE-NOTES.md "The launcher's machine after a sleep, with the agent fixed, on a Mac").
+A connection that did die is found by isx as before: shells and event streams are cut after `EXEC_SILENCE_LIMIT_MS` and `EVENTS_SILENCE_LIMIT_MS` without even a pong, requests have watchdogs, and a stale pooled connection is retried.
+What this gives up: a connection left half-open by a sleep is noticed only after that silence limit, where it was cut at once; the shell then reconnects, and its agent survives only inside zmx or tmux.
+An `isx ssh-proxy` stream has no silence limit of its own, so a half-open one lasts until the person ends `ssh`, as it did under vfkit.
+Whether every connection survives a long sleep under `isx-vm` is what `bench/vm-launcher-compare.sh --sleep` measures (`wake_streams_delivered`, `wake_shell_survived`).
 The guest does not run while its host sleeps, so its clock is behind by the time asleep.
 The launcher sends the host's time to the guest agent (`guest-set-time`), on a connection of its own for each wake, tried up to five times a second apart since the guest is waking too.
 vfkit kept one connection for all wakes and stopped setting the clock for good when that one could not be made.
