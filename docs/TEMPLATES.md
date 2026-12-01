@@ -282,7 +282,7 @@ repos:
 |-------|--------------|---------|
 | `url` | Git clone URL (HTTPS, for proxy compatibility); use either `url` or `host-source` | |
 | `host-source` | An absolute host repository path or `~/...`, in trusted templates only; exports local branches and tags without contacting its remote (see [Host sources](#host-sources)) | |
-| `path` | Target directory; `~` expands to agentuser's home | `~/<repo name>` |
+| `path` | Target directory; `~` expands to agentuser's home; alone with `prime`, a repository a parent template clones (see [More prime commands in a child template](#more-prime-commands-in-a-child-template)) | `~/<repo name>` |
 | `branch` | Branch or tag to check out | the repo's default branch |
 | `depth` | A positive number of commits to keep: the clone is shallow and follows only its branch | full history |
 | `prime` | Shell command, or a list of them, to run inside the repo directory after cloning, typically to pre-fetch dependencies, such as `mvn dependency:go-offline` or `gradle dependencies` | |
@@ -329,6 +329,31 @@ Without a GitHub account, the remote's URL keeps `{github.login}`, which names n
 isx does not create forks on GitHub.
 The agent instructions tell the agent to check that the fork exists before pushing there, and to run `gh repo fork` when it does not.
 If you push by hand, run `gh repo fork` once.
+
+### More prime commands in a child template
+
+A child template can run more commands in a repository its parent clones.
+Name the repository by its `path` alone and list the commands under `prime`:
+
+```yaml
+name: tpl-quarkus-ide
+parent: tpl-quarkus
+tools:
+  - idea-backend
+repos:
+  - path: ~/quarkus
+    prime:
+      - idea-warm-up
+```
+
+The child's build runs these commands in the clone it inherited.
+It does not clone again, and it does not run the parent's prime again, whose results are already in the parent template.
+A grandchild can add more commands the same way.
+
+The entry may hold only `path` and `prime`, since the clone's branch, depth and remotes stay the parent's.
+A child cannot remove or replace the parent's prime commands.
+The build refuses an entry whose path no parent template clones.
+Repeating the parent's whole entry with a different `prime` is refused too.
 
 ### Runtimes a prime downloads
 

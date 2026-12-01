@@ -3157,8 +3157,8 @@ public class BuildCommand extends BaseCommand {
             }
         }
         for (var def : chain) {
-            if (!def.getRepos().isEmpty()) {
-                return expandHome(def.getRepos().get(0).getPath());
+            if (!def.clonedRepos().isEmpty()) {
+                return expandHome(def.clonedRepos().get(0).getPath());
             }
         }
         return null;

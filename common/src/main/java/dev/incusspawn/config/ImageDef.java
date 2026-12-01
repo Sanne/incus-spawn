@@ -195,6 +195,8 @@ public class ImageDef extends DefinitionOrigin {
     public List<ToolDef.ToolRef> getTools() { return tools; }
     public void setTools(List<ToolDef.ToolRef> tools) { this.tools = items(tools); }
     public List<RepoEntry> getRepos() { return repos; }
+    /** The repos this template clones: {@link #getRepos} less those only adding prime commands to an inherited clone. */
+    public List<RepoEntry> clonedRepos() { return repos.stream().filter(r -> !r.addsToInherited()).toList(); }
     public void setRepos(List<RepoEntry> repos) { this.repos = items(repos); }
     public SkillsDef getSkills() { return skills; }
     public void setSkills(SkillsDef skills) { this.skills = skills; }
@@ -346,7 +348,20 @@ public class ImageDef extends DefinitionOrigin {
         public void setHostSource(String hostSource) { this.hostSource = hostSource; }
         public boolean isHostSource() { return hostSource != null; }
         public String sourceDescription() { return isHostSource() ? hostSource : url; }
+        /** A {@code path} with no {@code url} or {@code host-source}: it names an inherited clone, and is refused without a prime. */
+        public boolean pathAlone() {
+            return url == null && hostSource == null && path != null && !path.isBlank();
+        }
+        /**
+         * A path and prime commands alone: no clone of its own, but those commands run in the
+         * clone a parent template made at that path (#2828).
+         */
+        public boolean addsToInherited() { return pathAlone() && hasPrime(); }
         public String sourceName() {
+            if (pathAlone()) {
+                var filename = Path.of(path.strip()).getFileName();
+                return filename == null ? "" : filename.toString();
+            }
             if (!isHostSource()) return dev.incusspawn.git.GitRemoteUtils.repoNameFromUrl(url);
             var filename = Path.of(hostSource).getFileName();
             var name = filename == null ? "" : filename.toString();
@@ -748,15 +763,27 @@ public class ImageDef extends DefinitionOrigin {
     /**
      * The repos the chain of {@code start} clones, root-first, one per destination (#1394): a
      * redeclaration of a destination, in a descendant or in the same template, reuses the first
-     * checkout. Entries with no path are skipped: nothing is cloned for them.
+     * checkout. Entries with no path are skipped: nothing is cloned for them, and so are those
+     * that only add prime commands to an inherited clone ({@link RepoEntry#addsToInherited}).
      */
     public static List<ChainRepo> chainRepos(ImageDef start, Map<String, ImageDef> defs) {
         var seen = new java.util.HashSet<String>();
         var result = new ArrayList<ChainRepo>();
         for (var layer : chain(start, defs)) {
-            for (var repo : layer.getRepos()) {
+            for (var repo : layer.clonedRepos()) {
                 var destination = repoDestination(repo);
                 if (destination != null && seen.add(destination)) result.add(new ChainRepo(repo, layer.getName()));
+            }
+        }
+        return result;
+    }
+
+    /** The entries of the chain of {@code start} that add prime commands to an inherited clone, root-first (#2828). */
+    public static List<ChainRepo> addedPrimes(ImageDef start, Map<String, ImageDef> defs) {
+        var result = new ArrayList<ChainRepo>();
+        for (var layer : chain(start, defs)) {
+            for (var repo : layer.getRepos()) {
+                if (repo.addsToInherited()) result.add(new ChainRepo(repo, layer.getName()));
             }
         }
         return result;
@@ -766,14 +793,35 @@ public class ImageDef extends DefinitionOrigin {
      * The first redeclaration in the chain of {@code start} that disagrees with the first
      * declaration of its destination, as a message naming the destination, both templates and the
      * differing fields; null when every redeclaration is identical. Overriding an inherited
-     * repo is not supported, so such a chain cannot be built.
+     * repo is not supported, so such a chain cannot be built. An entry with a path alone must
+     * name a destination an ancestor clones, once per template (#2828).
      */
     public static String repoConflict(ImageDef start, Map<String, ImageDef> defs) {
         var first = new java.util.HashMap<String, ChainRepo>();
         for (var layer : chain(start, defs)) {
+            var added = new java.util.HashSet<String>();
+            // Whatever the entries' order, a path alone naming this template's own clone says so.
+            var own = layer.clonedRepos().stream().map(ImageDef::repoDestination).collect(java.util.stream.Collectors.toSet());
             for (var repo : layer.getRepos()) {
                 var destination = repoDestination(repo);
                 if (destination == null) continue;
+                if (repo.addsToInherited()) {
+                    var inherited = first.get(destination);
+                    var ownClone = own.contains(destination)
+                            && (inherited == null || inherited.template().equals(layer.getName()));
+                    if (inherited == null || ownClone) {
+                        return "repo " + shown(repo.getPath()) + ": template '" + layer.getName()
+                                + "' names it by its path alone, which adds prime commands to a repository a parent"
+                                + " template clones there, and " + (ownClone
+                                        ? "it is this template's own; add the commands to its prime"
+                                        : "no parent template clones one there");
+                    }
+                    if (!added.add(destination)) {
+                        return "repo " + shown(repo.getPath()) + ": template '" + layer.getName()
+                                + "' names it by its path alone twice; list all its commands under one entry";
+                    }
+                    continue;
+                }
                 var earlier = first.putIfAbsent(destination, new ChainRepo(repo, layer.getName()));
                 if (earlier == null) continue;
                 var differences = repoDifferences(earlier.repo(), repo);
@@ -781,9 +829,15 @@ public class ImageDef extends DefinitionOrigin {
                 var where = earlier.template().equals(layer.getName())
                         ? "template '" + layer.getName() + "' declares it twice"
                         : "template '" + layer.getName() + "' redeclares it from '" + earlier.template() + "'";
+                // Only the prime differs, in a child: what the path-only entry is for.
+                var addPrime = differences.size() == 1 && differences.get(0).startsWith("prime ")
+                        && !earlier.template().equals(layer.getName())
+                        ? "; to run more commands in the inherited clone, give the entry only its path and those commands"
+                        : "";
                 return "repo " + shown(repo.getPath()) + ": " + where + " with a different "
                         + String.join(", ", differences)
-                        + "; remove one declaration or make them identical (an inherited repo cannot be overridden)";
+                        + "; remove one declaration or make them identical (an inherited repo cannot be overridden)"
+                        + addPrime;
             }
         }
         return null;
@@ -1305,6 +1359,7 @@ public class ImageDef extends DefinitionOrigin {
      * and {@code TemplateValidator} reports, so the check never passes what the loader skips.
      */
     public static String repoProblem(RepoEntry repo, boolean projectLocal) {
+        if (repo.pathAlone()) return inheritedRepoProblem(repo);
         if (repo.isHostSource() && projectLocal) {
             return "project-local templates cannot prepare host repositories; declare host-source in a trusted template";
         }
@@ -1317,6 +1372,26 @@ public class ImageDef extends DefinitionOrigin {
         var remotes = dev.incusspawn.git.RepoRemotes.problem(repo);
         if (remotes != null) return "repo " + OutputFormat.oneLine(String.valueOf(repo.sourceDescription())) + ": " + remotes;
         return null;
+    }
+
+    /**
+     * Why an entry with a path alone ({@link RepoEntry#pathAlone}) is refused, or null: it
+     * adds prime commands, and the inherited clone's branch, depth and remotes stay the parent's.
+     */
+    private static String inheritedRepoProblem(RepoEntry repo) {
+        var what = "repo " + OutputFormat.oneLine(repo.getPath()) + ": a path alone adds prime commands to the repository"
+                + " a parent template clones there";
+        if (!repo.hasPrime()) return what + ", and this entry lists none; add them, or a url to clone a repository";
+        var set = new ArrayList<String>();
+        if (repo.getBranch() != null) set.add("branch");
+        if (repo.getDepth() != null) set.add("depth");
+        if (repo.getRemote() != null) set.add("remote");
+        if (!repo.getRemotes().isEmpty()) set.add("remotes");
+        if (set.isEmpty()) return null;
+        var keys = set.size() == 1 ? set.get(0)
+                : String.join(", ", set.subList(0, set.size() - 1)) + " and " + set.getLast();
+        return what + ", and its " + keys + (set.size() == 1 ? " stays" : " stay") + " the parent's; remove "
+                + (set.size() == 1 ? "it" : "them") + " from this entry";
     }
 
     /**

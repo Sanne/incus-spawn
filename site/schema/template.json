@@ -127,7 +127,7 @@
           },
           "path": {
             "type": "string",
-            "description": "Where to clone it. Defaults to ~/<repo name>."
+            "description": "Where to clone it. Defaults to ~/<repo name>. Given with prime alone, no url or host-source, it names a repository a parent template clones there, and the prime commands run in that clone."
           },
           "branch": {
             "type": ["string", "number"],
