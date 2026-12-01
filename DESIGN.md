@@ -219,6 +219,7 @@ Measurements, with the conditions they were taken under, are in [docs/dev/PERFOR
   - The launcher's relay
   - The launcher's machine
   - The macOS VM outlives whatever started it
+  - A running launcher outlives an upgrade
   - VM Appliance
   - The VM image's boot chain (#1255)
   - The VM base image's own kernel (#1255)

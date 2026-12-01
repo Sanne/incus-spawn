@@ -639,6 +639,91 @@ class VmManagerTest {
         assertTrue(Files.exists(marker));
     }
 
+    /** #2851: an upgrade replaces isx-vm, and the launcher that runs the VM is still the old one. */
+    @Test
+    void aLauncherReplacedSinceTheStartIsSkew() throws IOException {
+        var record = tempHome.resolve("vm.launcher");
+        var cellar = tempHome.resolve("Cellar");
+        var old = Files.createDirectories(cellar.resolve("0.6.0")).resolve("isx-vm");
+        Files.writeString(old, "old launcher");
+        VmManager.recordLauncher(record, old);
+        assertNull(VmManager.launcherSkew(record, old), "the binary it started from");
+
+        // Homebrew: a new Cellar directory, and the link beside isx moved to it
+        var upgraded = Files.createDirectories(cellar.resolve("0.7.0")).resolve("isx-vm");
+        Files.writeString(upgraded, "new launcher");
+        var link = Files.createSymbolicLink(tempHome.resolve("isx-vm"), upgraded);
+        var skew = VmManager.launcherSkew(record, link);
+        assertEquals(new VmManager.LauncherSkew(old.toRealPath().toString(), upgraded.toRealPath().toString()), skew);
+        assertTrue(skew.message().contains("'isx vm restart'"), skew.message());
+    }
+
+    /** install.sh rebuilds isx-vm in place: the same path, another size or time. */
+    @Test
+    void aLauncherRebuiltInPlaceIsSkew() throws IOException {
+        var record = tempHome.resolve("vm.launcher");
+        var launcher = tempHome.resolve("isx-vm");
+        Files.writeString(launcher, "built once");
+        VmManager.recordLauncher(record, launcher);
+
+        Files.setLastModifiedTime(launcher, java.nio.file.attribute.FileTime.fromMillis(
+                Files.getLastModifiedTime(launcher).toMillis() + 60_000));
+        assertNotNull(VmManager.launcherSkew(record, launcher), "a new modification time");
+
+        VmManager.recordLauncher(record, launcher);
+        assertNull(VmManager.launcherSkew(record, launcher), "the next start records it again");
+        var recordedTime = Files.getLastModifiedTime(launcher);
+        Files.writeString(launcher, "built again, longer");
+        Files.setLastModifiedTime(launcher, recordedTime);
+        assertNotNull(VmManager.launcherSkew(record, launcher), "a new size");
+    }
+
+    /** A VM an older isx started has no record: not known, so no hint. */
+    @Test
+    void noRecordIsNoSkew() throws IOException {
+        var launcher = tempHome.resolve("isx-vm");
+        Files.writeString(launcher, "launcher");
+        assertNull(VmManager.launcherSkew(tempHome.resolve("vm.launcher"), launcher));
+        var garbled = Files.writeString(tempHome.resolve("garbled"), "not a record");
+        assertNull(VmManager.launcherSkew(garbled, launcher));
+        VmManager.recordLauncher(tempHome.resolve("vm.launcher"), launcher);
+        assertNull(VmManager.launcherSkew(tempHome.resolve("vm.launcher"), null), "no launcher installed");
+        assertNull(VmManager.launcherSkew(tempHome.resolve("vm.launcher"), tempHome.resolve("gone")), "unreadable");
+    }
+
+    @Test
+    void aRecordReadsBackAsWritten() {
+        var identity = new VmManager.LauncherIdentity("/Applications/x y/isx-vm", 123, 456);
+        assertEquals(identity, VmManager.LauncherIdentity.parse(identity.serialize()));
+        assertNull(VmManager.LauncherIdentity.parse("/a\n1\n"));
+        assertNull(VmManager.LauncherIdentity.parse("/a\n1\nx\n"));
+    }
+
+    /** A stopped VM keeps no record, so the next start's is the only one. */
+    @Test
+    void theRecordGoesWithTheStoppedVmsFiles() throws IOException {
+        var record = Environment.vmLauncherRecord();
+        Files.createDirectories(record.getParent());
+        Files.writeString(record, "/a\n1\n2\n");
+        VmManager.cleanupStaleFiles();
+        assertFalse(Files.exists(record));
+        assertNull(VmManager.launcherSkew(), "no record, no skew");
+    }
+
+    @Test
+    void theLauncherHintIsARestartReasonWarnedLikeTheAppliances() throws IOException {
+        var seen = new ArrayList<String>();
+        var skew = new VmManager.LauncherSkew("/old/isx-vm", "/new/isx-vm");
+        var marker = tempHome.resolve("vm").resolve(skew.warnedMarker());
+        try (var ignored = BuildOutput.bind(Output.diagnosticsTo(seen::add))) {
+            VmManager.warnOfSkew(skew, marker);
+            VmManager.warnOfSkew(skew, marker);
+        }
+        assertEquals(List.of(skew.message()), seen);
+        assertNotEquals(new VmManager.ApplianceSkew("1", "2").warnedMarker(), skew.warnedMarker(),
+                "one kind's warning does not quiet the other's");
+    }
+
     /** The usual start adds nothing to its line: an empty detail printed "Starting VM (4 CPUs, 8 GB memory) ()" (#2528). */
     @Test
     void theVmStartLineHasNoDetailWhenTheVmHasItsOwnSession() {

@@ -312,6 +312,8 @@ public class DoctorCommand extends BaseCommand {
             incusUp = incusFinding.status() == Status.OK;
             findings.add(forwarderFinding);
             findings.add(checkApplianceVersion());
+            findings.add(launcherFinding(VmManager.launcherSkew(),
+                    Files.exists(dev.incusspawn.Environment.vmLauncherRecord())));
             findings.add(checkVmDiskHeadroom());
         }
 
@@ -1619,6 +1621,22 @@ public class DoctorCommand extends BaseCommand {
                 "running " + running + ", installed " + skew.installed(),
                 new Remediation("Restart the VM to apply appliance " + skew.installed()
                         + ", which stops the running instances", true, DoctorCommand::restartVm));
+    }
+
+    /**
+     * Whether the VM runs the installed {@code isx-vm}: {@code skew} is the launcher's, and
+     * {@code recorded} says whether this VM's start recorded its launcher, which a start by an
+     * isx from before the record did not.
+     */
+    static Finding launcherFinding(VmManager.LauncherSkew skew, boolean recorded) {
+        if (skew == null) {
+            return Finding.ok("VM launcher", recorded ? "the installed isx-vm"
+                    : "(unknown: the VM was started by an isx that did not record its launcher)");
+        }
+        return Finding.warn("VM launcher outdated",
+                "started from " + skew.running() + ", which an install has replaced",
+                new Remediation("Restart the VM to use the installed isx-vm, which stops the running instances",
+                        true, DoctorCommand::restartVm));
     }
 
     private Finding checkVmDiskHeadroom() {

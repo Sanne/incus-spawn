@@ -865,12 +865,15 @@ public final class VmManager {
     /**
      * What {@code isx vm status} reports, read once, for its text ({@link #render}) and the fields
      * of its {@code --format=plain|json}. A fact that is not known is {@code null}, or -1 for a
-     * number; a VM that is not running knows none.
+     * number; a VM that is not running knows none. {@code launcherInstalled} is the installed
+     * {@code isx-vm} a restart would start in place of the running one, {@code null} when it is
+     * the same binary or that is not known.
      */
     public record State(boolean running, long pid, String launcher, String controlSocket, String log,
-                        String appliance, String applianceInstalled, int vsockConnections) {
+                        String appliance, String applianceInstalled, int vsockConnections,
+                        String launcherInstalled) {
 
-        static final State NOT_RUNNING = new State(false, -1, null, null, null, null, null, -1);
+        static final State NOT_RUNNING = new State(false, -1, null, null, null, null, null, -1, null);
 
         public String render() {
             if (!running) return "VM not running";
@@ -880,6 +883,8 @@ public final class VmManager {
                 sb.append("\n  Launcher: ").append(launcher);
                 if (LEGACY_HYPERVISOR.equals(launcher)) {
                     sb.append("  (started by an older isx — 'isx vm restart' moves it to ").append(LAUNCHER).append(")");
+                } else if (launcherInstalled != null) {
+                    sb.append("  (the installed one changed since the VM started — restart to use it)");
                 }
             }
             sb.append("\n  Log: ").append(log);
@@ -910,9 +915,11 @@ public final class VmManager {
         var control = Environment.vmControlSocket();
         var appliance = runningApplianceVersion();
         var skew = applianceSkew(appliance);
+        var launcherSkew = launcherSkew();
         return new State(true, pid, launcher, Files.exists(control) ? control.toString() : null,
                 Environment.vmLogFile().toString(), appliance,
-                skew == null ? null : skew.installed(), vsockForwarderConnectionCount());
+                skew == null ? null : skew.installed(), vsockForwarderConnectionCount(),
+                launcherSkew == null ? null : launcherSkew.installed());
     }
 
     /**
@@ -1067,7 +1074,7 @@ public final class VmManager {
     private static boolean ensureRunningLocked() {
         if (isRunning()) {
             if (IncusClient.isReachable()) {
-                warnIfApplianceStale();
+                warnIfRestartWouldUpdate();
                 return true;
             }
             // A step: a blip usually clears within the grace period, and the failures after it warn
@@ -1107,17 +1114,88 @@ public final class VmManager {
         return diskVer.isEmpty() ? null : diskVer;
     }
 
+    /**
+     * Something installed that the running VM does not use yet, and that restarting it would: the
+     * appliance, or the launcher. Every "restart the VM" hint is one, from {@link #restartReasons}.
+     */
+    public sealed interface RestartReason permits ApplianceSkew, LauncherSkew {
+        /** The hint, with the command that clears it. */
+        String message();
+
+        /** The same hint, short enough for the TUI's header row. */
+        String banner();
+
+        /** The file whose age keeps {@link #warnOfSkew} to one warning per interval for this kind. */
+        String warnedMarker();
+    }
+
     /** The running appliance differs from the installed one, and restarting the VM would apply it. */
-    public record ApplianceSkew(String running, String installed) {
+    public record ApplianceSkew(String running, String installed) implements RestartReason {
         public String message() {
             return "VM is running appliance " + running + "; " + installed
                     + " is installed — run 'isx vm restart' to apply it.";
         }
+
+        public String banner() {
+            return "Appliance " + running + ": restart VM for " + installed;
+        }
+
+        static final String WARNED_MARKER = ".appliance-skew-warned";
+
+        public String warnedMarker() {
+            return WARNED_MARKER;
+        }
+    }
+
+    /**
+     * The running launcher was started from another {@code isx-vm} than the one installed now:
+     * an upgrade replaced it, and the old one runs the VM until the VM restarts. {@code running}
+     * and {@code installed} are the two binaries' real paths, the same path when it was rebuilt
+     * in place.
+     */
+    public record LauncherSkew(String running, String installed) implements RestartReason {
+        public String message() {
+            return "The installed " + LAUNCHER + " launcher changed since the VM started;"
+                    + " run 'isx vm restart' to use it.";
+        }
+
+        public String banner() {
+            return LAUNCHER + " changed: restart VM to use it";
+        }
+
+        static final String WARNED_MARKER = ".launcher-skew-warned";
+
+        public String warnedMarker() {
+            return WARNED_MARKER;
+        }
+    }
+
+    /**
+     * Every reason to restart the VM, the appliance's first; empty when a restart would change
+     * nothing that is known. Every "restart the VM" hint goes through here.
+     */
+    public static List<RestartReason> restartReasons() {
+        var reasons = new ArrayList<RestartReason>();
+        var appliance = applianceSkew();
+        if (appliance != null) reasons.add(appliance);
+        var launcher = launcherSkew();
+        if (launcher != null) reasons.add(launcher);
+        return reasons;
+    }
+
+    /** {@link #restartReasons()} for a caller that already read {@link #runningApplianceVersion()}. */
+    public static List<RestartReason> restartReasons(String runningAppliance) {
+        var reasons = new ArrayList<RestartReason>();
+        var appliance = applianceSkew(runningAppliance);
+        if (appliance != null) reasons.add(appliance);
+        var launcher = launcherSkew();
+        if (launcher != null) reasons.add(launcher);
+        return reasons;
     }
 
     /**
      * The skew between the running appliance and the installed one, or {@code null} when there
-     * is none a restart would clear. Every "restart the VM" hint goes through here.
+     * is none a restart would clear. One of the {@link #restartReasons}.
      */
     public static ApplianceSkew applianceSkew() {
         var installed = applianceVersion();
@@ -1158,13 +1236,98 @@ public final class VmManager {
         return installed.equals(diskVersion);
     }
 
-    private static void warnIfApplianceStale() {
+    /**
+     * The launcher's {@link LauncherSkew}, or {@code null} when there is none or it is not known:
+     * the VM is not running, runs under {@link #LEGACY_HYPERVISOR} (which has a hint of its own),
+     * was started by an isx that wrote no record, or no {@code isx-vm} is installed. File reads
+     * alone, with no Incus request and no process started, since it runs on the shell's path.
+     */
+    public static LauncherSkew launcherSkew() {
+        var record = Environment.vmLauncherRecord();
+        if (!Files.exists(record) || !LAUNCHER.equals(runningLauncher(readPid()))) return null;
+        Path installed;
         try {
-            var marker = Environment.vmStateDir().resolve(".appliance-skew-warned");
-            if (isSkewWarningThrottled(marker)) return;
-            var skew = applianceSkew();
-            if (skew == null) return;
-            warnOfSkew(skew, marker);
+            installed = findLauncher();
+        } catch (VmException e) {
+            return null;
+        }
+        return launcherSkew(record, installed);
+    }
+
+    /**
+     * Compares the identity {@code record} holds with {@code installed}'s now: another real path
+     * (Homebrew installs each version in a Cellar directory of its own), size or modification time
+     * ({@code install.sh} rebuilds in place) is skew. A missing or unreadable record, or an
+     * installed binary that cannot be read, is not known, and gets no hint.
+     */
+    static LauncherSkew launcherSkew(Path record, Path installed) {
+        LauncherIdentity recorded;
+        try {
+            recorded = LauncherIdentity.parse(Files.readString(record));
+        } catch (IOException e) {
+            return null;
+        }
+        if (recorded == null || installed == null) return null;
+        LauncherIdentity current;
+        try {
+            current = LauncherIdentity.of(installed);
+        } catch (IOException e) {
+            return null;
+        }
+        return recorded.equals(current) ? null : new LauncherSkew(recorded.path(), current.path());
+    }
+
+    /** What identifies an {@code isx-vm} binary across an upgrade: real path, size and modification time. */
+    record LauncherIdentity(String path, long size, long modifiedMillis) {
+        static LauncherIdentity of(Path launcher) throws IOException {
+            var real = launcher.toRealPath();
+            var attributes = Files.readAttributes(real, java.nio.file.attribute.BasicFileAttributes.class);
+            return new LauncherIdentity(real.toString(), attributes.size(), attributes.lastModifiedTime().toMillis());
+        }
+
+        String serialize() {
+            return path + "\n" + size + "\n" + modifiedMillis + "\n";
+        }
+
+        /** The identity {@link #serialize} wrote, or {@code null} for text it did not write. */
+        static LauncherIdentity parse(String text) {
+            var lines = text.lines().toList();
+            if (lines.size() != 3 || lines.get(0).isEmpty() || !text.endsWith("\n")) return null;
+            try {
+                return new LauncherIdentity(lines.get(0), Long.parseLong(lines.get(1)), Long.parseLong(lines.get(2)));
+            } catch (NumberFormatException e) {
+                return null;
+            }
+        }
+    }
+
+    /**
+     * Records which binary a launch is about to run, in place of the last record, so the record
+     * names what runs. A record that cannot be written is left absent: the skew is then not
+     * known, which gives no hint, never a wrong one.
+     */
+    static void recordLauncher(Path record, Path launcher) {
+        try {
+            Files.deleteIfExists(record);
+            Files.writeString(record, LauncherIdentity.of(launcher).serialize());
+        } catch (IOException e) {
+            dev.incusspawn.ClientLog.debug("Could not record " + LAUNCHER + " in " + record + ": " + e.getMessage());
+        }
+    }
+
+    // Each kind's throttle is read before its check: the appliance's asks the guest's agent.
+    private static void warnIfRestartWouldUpdate() {
+        try {
+            var applianceMarker = Environment.vmStateDir().resolve(ApplianceSkew.WARNED_MARKER);
+            if (!isSkewWarningThrottled(applianceMarker)) {
+                var skew = applianceSkew();
+                if (skew != null) warnOfSkew(skew, applianceMarker);
+            }
+            var launcherMarker = Environment.vmStateDir().resolve(LauncherSkew.WARNED_MARKER);
+            if (!isSkewWarningThrottled(launcherMarker)) {
+                var skew = launcherSkew();
+                if (skew != null) warnOfSkew(skew, launcherMarker);
+            }
         } catch (Exception ignored) {
             // Best-effort; never block a command for a stale-version warning.
         }
@@ -1177,11 +1340,11 @@ public final class VmManager {
     }
 
     /**
-     * Report a skew at most once per {@link #SKEW_WARN_INTERVAL_MS}, tracked by {@code marker}.
-     * Through {@link Warnings}: bare {@code isx} runs this before its TUI opens, and the TUI would
-     * draw over a line printed straight to stderr (#1154).
+     * Report a reason to restart at most once per {@link #SKEW_WARN_INTERVAL_MS}, tracked by
+     * {@code marker}. Through {@link Warnings}: bare {@code isx} runs this before its TUI opens,
+     * and the TUI would draw over a line printed straight to stderr (#1154).
      */
-    static void warnOfSkew(ApplianceSkew skew, Path marker) throws IOException {
+    static void warnOfSkew(RestartReason skew, Path marker) throws IOException {
         if (isSkewWarningThrottled(marker)) return;
         Warnings.warn(lines(skew.message()));
         Files.createDirectories(marker.getParent());
@@ -1259,6 +1422,8 @@ public final class VmManager {
 
     private static void startLauncher(Path launcher, int cpus, int memoryMiB, boolean swapNosync) throws IOException {
         var cmd = launcherCommand(ensureAppBundle(Environment.vmAppBundle(), launcher), cpus, memoryMiB, swapNosync);
+        // Before the launch: a launcher that outlives an upgrade is found by this record (launcherSkew).
+        recordLauncher(Environment.vmLauncherRecord(), launcher);
 
         // The launcher's own output goes to launcherLogFile(), never vmLogFile(): the launcher
         // opens that one itself, non-append, for the VM's console, and a second, append-mode
@@ -1883,8 +2048,9 @@ public final class VmManager {
     }
 
 
-    private static void cleanupStaleFiles() {
+    static void cleanupStaleFiles() {
         try { Files.deleteIfExists(Environment.vmPidFile()); } catch (IOException ignored) {}
+        try { Files.deleteIfExists(Environment.vmLauncherRecord()); } catch (IOException ignored) {}
         try { Files.deleteIfExists(Environment.vmControlSocket()); } catch (IOException ignored) {}
         for (var legacy : LEGACY_FILES) {
             try { Files.deleteIfExists(Environment.vmStateDir().resolve(legacy)); } catch (IOException ignored) {}

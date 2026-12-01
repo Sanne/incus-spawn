@@ -102,7 +102,7 @@ public class VmCommand extends BaseCommand {
 
     @CommandDefinition(
             name = "restart",
-            description = "Stop and restart the VM, or start it if it is not running: running instances stop, every instance is kept, and a pending appliance update is applied",
+            description = "Stop and restart the VM, or start it if it is not running: running instances stop, every instance is kept, and a pending appliance or isx-vm launcher update is applied",
             generateHelp = true
     )
     public static class Restart extends BaseCommand {
@@ -122,9 +122,13 @@ public class VmCommand extends BaseCommand {
                     return VmManager.start() ? CommandResult.SUCCESS : CommandResult.valueOf(1);
                 }
             }
-            var skew = VmManager.applianceSkew();
-            if (skew != null) {
-                BuildOutput.step(format("Appliance update pending (%s → %s).", line(skew.running()), line(skew.installed())));
+            for (var reason : VmManager.restartReasons()) {
+                switch (reason) {
+                    case VmManager.ApplianceSkew skew -> BuildOutput.step(
+                            format("Appliance update pending (%s → %s).", line(skew.running()), line(skew.installed())));
+                    case VmManager.LauncherSkew ignored ->
+                            BuildOutput.step("Launcher update pending (the installed isx-vm changed since the VM started).");
+                }
             }
             BuildOutput.step("Running instances will be stopped.");
             if (!confirm("Restart the VM?", yes)) {
@@ -194,7 +198,9 @@ public class VmCommand extends BaseCommand {
          * leaking streams ({@code isx vm restart} clears them). {@code rest_api} is always
          * {@code null} since the launcher replaced vfkit (#2031); {@code launcher} names the program
          * running the VM ({@code isx-vm}, or {@code vfkit} for a VM an older isx started) and
-         * {@code control_socket} the launcher's control socket.
+         * {@code control_socket} the launcher's control socket. {@code launcher_pending} is the
+         * real path of the installed {@code isx-vm} a restart would start in place of the running
+         * one, {@code null} when it is the one running or that is not known.
          */
         static Map<String, Object> record(VmManager.State state, String incusError) {
             var record = new LinkedHashMap<String, Object>();
@@ -211,6 +217,7 @@ public class VmCommand extends BaseCommand {
                     : state.vsockConnections() > VmManager.VSOCK_CONN_WARN_THRESHOLD);
             record.put("launcher", state.launcher());
             record.put("control_socket", state.controlSocket());
+            record.put("launcher_pending", state.launcherInstalled());
             return record;
         }
     }
@@ -474,12 +481,12 @@ public class VmCommand extends BaseCommand {
 
     @CommandDefinition(
             name = "check-version",
-            description = "Check whether the running appliance matches the installed version",
+            description = "Check whether the VM runs the installed appliance and isx-vm launcher",
             generateHelp = true
     )
     public static class CheckVersion extends BaseCommand {
         @Option(name = "quiet", shortName = 'q', hasValue = false,
-                description = "Print only when a restart would change the appliance (what install.sh asks)")
+                description = "Print only when a restart would change the appliance or the launcher (what install.sh asks)")
         boolean quiet;
 
         @Override
@@ -492,6 +499,9 @@ public class VmCommand extends BaseCommand {
             var line = line(quiet, running, version, skew);
             // install.sh reads it: the command's answer
             if (line != null) BuildOutput.results().println(line);
+            // The launcher an install just replaced keeps running the VM until it restarts.
+            var launcher = running ? VmManager.launcherSkew() : null;
+            if (launcher != null) BuildOutput.results().println(launcher.message());
             return CommandResult.SUCCESS;
         }
 
