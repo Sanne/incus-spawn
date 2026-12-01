@@ -456,12 +456,6 @@ public final class Metadata {
         return LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME);
     }
 
-    /** @deprecated Use {@link #now()} instead. */
-    @Deprecated
-    public static String today() {
-        return now();
-    }
-
     /**
      * A {@link #now()} stamp, which is local time, as ISO-8601 with the offset that makes it an
      * instant, to the second: what machine-readable output shows. A legacy date-only stamp (isx

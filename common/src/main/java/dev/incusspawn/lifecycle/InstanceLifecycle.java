@@ -163,7 +163,7 @@ public final class InstanceLifecycle {
 
         update.config(Metadata.TYPE, Metadata.TYPE_CLONE);
         update.config(Metadata.PARENT, settings.parent());
-        update.config(Metadata.CREATED, Metadata.today());
+        update.config(Metadata.CREATED, Metadata.now());
         if (!settings.accounts().isEmpty()) {
             update.config(AccountSelection.stampUpdates(settings.accounts(), settings.accountOrigins(),
                     AccountSelection.fromConfig(instance.path("config"))));
@@ -1167,7 +1167,7 @@ public final class InstanceLifecycle {
         incus.configSetAll(name, Map.of(
                 Metadata.TYPE, type,
                 Metadata.PARENT, parent,
-                Metadata.CREATED, Metadata.today()));
+                Metadata.CREATED, Metadata.now()));
     }
 
     /**
