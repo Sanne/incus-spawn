@@ -50,8 +50,13 @@ set -uo pipefail
 # --old and --new builds that resolve the same appliance version: two development builds (each
 # resolves the latest release), or two builds of one version.
 #
-# --sleep, once per build after the rounds: a minute of sleep with 20 connections held, then how
-# soon the API answers, what the host still holds and the guest's clock (needs sudo -n pmset).
+# --sleep, once per build after the rounds: SLEEP_FOR seconds (60) of sleep with 20 event streams
+# and an interactive exec held, then how soon the API answers, what the host still holds, the
+# guest's clock, and whether what was held still works (#2851; needs sudo -n pmset; SLEEP_FOR is
+# at least 30, since a sleep is told from 20 s missing between two readings):
+#   wake_streams_delivered  held streams that carried an event the bench caused after the wake
+#   wake_shell_survived     1 when an interactive `incus exec` begun before the sleep finished
+#                           its command after it; Incus kills the command when its connection ends
 #
 # Prints a table of every metric: each build's median, its range and its sample count, and
 # whether the new build is worse by more than a tenth (a regression to look at). Writes the raw
@@ -93,6 +98,8 @@ IDLE_WINDOW="${IDLE_WINDOW:-60}"
 TRACES="${TRACES:-5}"
 EXECS="${EXECS:-20}"
 IO_MIB="${IO_MIB:-512}"
+SLEEP_FOR="${SLEEP_FOR:-60}"
+[ "$SLEEP_FOR" -ge 30 ] 2> /dev/null || { echo "SLEEP_FOR must be at least 30 seconds" >&2; exit 2; }
 # The first 100 MiB of a kernel tarball from kernel.org's CDN (served whole, the range asked of it):
 # a large static file any client may fetch. speed.cloudflare.com's test URL answers 403 from the VM.
 NET_URL="${NET_URL:-https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.12.tar.xz}"
@@ -342,39 +349,89 @@ print(json.load(open(sys.argv[1]))["metadata"]["memory"]["used"] // 1024)' "$mem
     return "$rc"
 }
 
-# A minute of sleep with 20 event streams held; then the API's answer, what is still held, the clock.
+# A sleep with 20 event streams and a shell held; then the API's answer, what is still held, the
+# clock, and whether the streams and the shell still work.
 clock_off() {
     local guest
     guest="$(curl -sI --max-time 10 --unix-socket "$STATE/vm.incus.sock" http://localhost/1.0 | tr -d '\r' | sed -n 's/^[Dd]ate: //p')"
     python3 -c 'import email.utils, sys, time
 print(round(email.utils.parsedate_to_datetime(sys.argv[1]).timestamp() - time.time()))' "$guest" 2> /dev/null
 }
+# A sleep test that ends early: let go of the streams and the shell, and destroy its instance,
+# so the other build's test does not find it still there.
+sleep_given_up() {
+    exec 8>&- 9>&-
+    [ -z "$3" ] || { kill "$3" 2> /dev/null; wait "$3" 2> /dev/null; }
+    wait "$2" 2> /dev/null
+    [ -z "$PROBE" ] || "$1" destroy "$PROBE" --skip-confirmation > /dev/null 2>&1
+    PROBE=""
+}
 sleep_wake() {
-    local side="$1" isx="$2" dir="$OUT/sleep-$1" t gone asleep="" holder
+    local side="$1" isx="$2" dir="$OUT/sleep-$1" t gone asleep="" holder shell=""
     sudo -n pmset -g > /dev/null 2>&1 || { say "sudo -n pmset is refused: no sleep test"; return 1; }
-    mkdir -p "$dir"; rm -f "$dir/hold.in"; mkfifo "$dir/hold.in"
+    mkdir -p "$dir"; rm -f "$dir/hold.in" "$dir/shell.in"; mkfifo "$dir/hold.in" "$dir/shell.in"
     perl "$ROOT/appliance/tunnel-hold.pl" "$STATE/vm.incus.sock" 20 > "$dir/hold.out" 2> /dev/null < "$dir/hold.in" &
     holder=$!
     exec 8> "$dir/hold.in"
     for _ in $(seq 1 60); do grep -q '^held ' "$dir/hold.out" && break; sleep 1; done
+    # The shell: an interactive exec, as isx shell's, whose command outlasts the sleep and the
+    # wake. Its input is a pipe held open, so it waits as a shell nobody types into does.
+    CURRENT="$isx"
+    PROBE="compare-$side-0-$$"
+    local ready=0
+    if "$isx" branch --from "$TEMPLATE" "$PROBE" --format=plain < /dev/null > "$dir/probe.log" 2>&1; then
+        for _ in $(seq 1 30); do in_probe true 2> /dev/null && { ready=1; break; }; sleep 1; done
+    fi
+    if [ "$ready" = 1 ]; then
+        INCUS_CONF="$CONF" incus exec --force-interactive "isx-appliance:$PROBE" -- \
+            sh -c "sleep $((SLEEP_FOR + 60)); echo shell-survived" < "$dir/shell.in" > "$dir/shell.out" 2>&1 &
+        shell=$!
+        exec 9> "$dir/shell.in"
+    else
+        say "no instance answered for the shell: its survival is not measured"
+        [ -z "$PROBE" ] || "$isx" destroy "$PROBE" --skip-confirmation > /dev/null 2>&1
+        PROBE=""
+    fi
     note "$side" sleep sleep_clock_off_before_s "$(clock_off)"
-    if ! sudo -n pmset relative wake 60; then exec 8>&-; wait "$holder"; say "no wake could be scheduled"; return 1; fi
+    if ! sudo -n pmset relative wake "$SLEEP_FOR"; then sleep_given_up "$isx" "$holder" "$shell"; say "no wake could be scheduled"; return 1; fi
     pmset sleepnow
     for _ in $(seq 1 60); do
         t=$(date +%s); sleep 2; gone=$(( $(date +%s) - t ))
         if [ "$gone" -ge 20 ]; then asleep=$gone; break; fi
     done
-    [ -n "$asleep" ] || { exec 8>&-; wait "$holder"; say "the Mac did not sleep"; return 1; }
+    [ -n "$asleep" ] || { sleep_given_up "$isx" "$holder" "$shell"; say "the Mac did not sleep"; return 1; }
     local woke; woke=$(now_ms)
     while [ $(( $(now_ms) - woke )) -lt 120000 ]; do
         if api_up "$isx"; then note "$side" sleep wake_api_ms $(( $(now_ms) - woke )); break; fi
         sleep 0.5
     done
     sleep 10
+    # Delivery after the wake: count afresh, cause a lifecycle event every stream is sent, count.
+    kill -USR1 "$holder"; sleep 1
+    if [ -n "$PROBE" ]; then
+        INCUS_CONF="$CONF" incus config set "isx-appliance:$PROBE" user.bench-wake="$(date +%s)" > /dev/null 2>&1
+    fi
+    sleep 3
+    kill -USR1 "$holder"; sleep 1
     exec 8>&-; wait "$holder" 2> /dev/null
     note "$side" sleep wake_asleep_s "$asleep"
     note "$side" sleep wake_still_open "$(sed -n 's/^open //p' "$dir/hold.out")"
+    [ -z "$PROBE" ] || note "$side" sleep wake_streams_delivered "$(sed -n 's/^delivered //p' "$dir/hold.out" | tail -1)"
     note "$side" sleep wake_clock_off_s "$(clock_off)"
+    if [ -n "$shell" ]; then
+        # Its command ends SLEEP_FOR + 60 s after it began, if Incus did not kill it.
+        local waited=0
+        while kill -0 "$shell" 2> /dev/null && [ "$waited" -lt $((SLEEP_FOR + 120)) ]; do sleep 1; waited=$((waited + 1)); done
+        exec 9>&-
+        kill "$shell" 2> /dev/null; wait "$shell" 2> /dev/null
+        if grep -q shell-survived "$dir/shell.out"; then
+            note "$side" sleep wake_shell_survived 1
+        else
+            note "$side" sleep wake_shell_survived 0
+        fi
+        "$isx" destroy "$PROBE" --skip-confirmation > /dev/null 2>&1
+        PROBE=""
+    fi
 }
 
 for round in $(seq 1 "$ROUNDS"); do
@@ -440,7 +497,7 @@ if not old_known and not new_known:
 elif old_known != new_known or len(old_known) > 1:
     print("The two builds did not run one appliance: the idle and guest rows compare guests as much as launchers.")
 # Higher is better for these; lower for everything else.
-higher = ("_mbs", "_accepted", "_still_open")
+higher = ("_mbs", "_accepted", "_still_open", "_delivered", "_survived")
 print("| metric | old (vfkit) median [min-max] n | new (isx-vm) median [min-max] n | new vs old | |")
 print("|---|---|---|---|---|")
 def cell(v):
