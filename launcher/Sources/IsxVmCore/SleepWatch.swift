@@ -17,21 +17,6 @@ public struct SleepWatch: Sendable {
         self.threshold = threshold
     }
 
-    /// How far the clock that goes on is ahead now: all the time this host has slept since the
-    /// watch was made. It only grows, and only in a sleep, so it stamps a moment as before or
-    /// after one. Of a copy of the watch too, which has the same start.
-    public func ahead() -> Duration {
-        startedContinuous.duration(to: .now) - startedSuspending.duration(to: .now)
-    }
-
-    /// The stamp that parts what happened before the sleep `slept` last reported from what
-    /// happened after it. Half the threshold below the lead: what was stamped after the wake
-    /// has the lead but for the clocks' own difference, and what was stamped before it is
-    /// lower by the whole sleep, or by the last one when the host slept twice between two calls.
-    public var wakeLimit: Duration {
-        lead - threshold / 2
-    }
-
     /// How long the host slept since the last call, or nil when it did not.
     public mutating func slept() -> Duration? {
         slept(continuous: startedContinuous.duration(to: .now), suspending: startedSuspending.duration(to: .now))

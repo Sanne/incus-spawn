@@ -32,47 +32,6 @@ final class SleepWatchTests: XCTestCase {
         XCTAssertEqual(watch.slept(continuous: .seconds(3618), suspending: .seconds(8)), .seconds(10))
     }
 
-    // What parts a connection accepted before a sleep from one accepted after it: the stamp
-    // of the first is the lead before the sleep, of the second the lead after it.
-    func testTheWakeLimitIsJustBelowTheLeadAfterTheSleep() {
-        var watch = SleepWatch()
-        XCTAssertNil(watch.slept(continuous: .seconds(2), suspending: .seconds(2)))
-        let before = watch.lead
-
-        XCTAssertEqual(watch.slept(continuous: .seconds(64), suspending: .seconds(4)), .seconds(60))
-        XCTAssertEqual(watch.wakeLimit, .milliseconds(59_500))
-        XCTAssertLessThan(before, watch.wakeLimit, "accepted before the sleep")
-        XCTAssertGreaterThanOrEqual(watch.lead, watch.wakeLimit, "accepted after the wake, before it was seen")
-        // The two clocks are read one after the other, so a stamp is a little off the lead.
-        XCTAssertGreaterThanOrEqual(watch.lead - .milliseconds(3), watch.wakeLimit)
-
-        // A second sleep: what was accepted after the first is before this one.
-        let after = watch.lead
-        XCTAssertEqual(watch.slept(continuous: .seconds(76), suspending: .seconds(6)), .seconds(10))
-        XCTAssertLessThan(after, watch.wakeLimit)
-    }
-
-    // Asleep for a minute, awake for a second, asleep for ten more, all between two readings:
-    // what was accepted in that second is before a sleep, the last one.
-    func testTwoSleepsBetweenTwoReadingsPartAtTheLastOne() {
-        var watch = SleepWatch()
-        XCTAssertNil(watch.slept(continuous: .seconds(2), suspending: .seconds(2)))
-        let betweenTheTwo: Duration = .seconds(60)
-
-        XCTAssertEqual(watch.slept(continuous: .seconds(74), suspending: .seconds(4)), .seconds(70))
-        XCTAssertLessThan(betweenTheTwo, watch.wakeLimit)
-    }
-
-    func testACopyOfTheWatchReadsTheSameLead() {
-        let watch = SleepWatch()
-        let copy = watch
-        usleep(20_000)
-        // Neither slept, and each reads its two clocks one after the other.
-        let apart = watch.ahead() - copy.ahead()
-        XCTAssertLessThan(apart < .zero ? .zero - apart : apart, .milliseconds(500))
-        XCTAssertLessThan(watch.ahead(), .milliseconds(500), "a process that only runs has no lead")
-    }
-
     func testAProcessThatOnlyRunsIsNotAsleep() {
         var watch = SleepWatch()
         XCTAssertNil(watch.slept())

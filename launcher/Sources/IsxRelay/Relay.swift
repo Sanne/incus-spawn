@@ -160,17 +160,12 @@ public final class Relay: Sendable {
     private let dial: @Sendable () -> Int32
     private let hangUp: @Sendable (Int32) -> Void
     private let log: @Sendable (String) -> Void
-    private let stamp: @Sendable () -> Duration
     private let room: GuestRoom?
     private struct State {
         var counts = Counts()
-        /// The guest's descriptor of every connection being relayed, and the stamp taken when
-        /// the host's was accepted, by the host's descriptor. An entry leaves here before
-        /// either descriptor is closed, so both are open while it is here.
-        var live: [Int32: (guest: Int32, stamp: Duration)] = [:]
-        /// The highest limit `dropAll` was given: a connection stamped before it whose dial
-        /// had not returned then is ended when it does.
-        var dropBefore: Duration?
+        /// The guest's descriptor of every connection being relayed, by the host's descriptor.
+        /// An entry leaves here before either descriptor is closed, so both are open while it is here.
+        var live: [Int32: Int32] = [:]
     }
     private let state = Mutex(State())
 
@@ -182,48 +177,35 @@ public final class Relay: Sendable {
     ///     close to its main queue, so `held` may fall a moment before the descriptor is free.
     ///     Called once for each, after the relay has shut it down and let go of it.
     ///   - log: where an accept failure is reported, and a room that is full.
-    ///   - stamp: read once for each host connection, when it is accepted and before the guest
-    ///     is dialled. `dropAll(stampedBefore:)` compares it. Called on the connection's thread.
     ///   - room: when given, `dial` is called only with room taken in it, which is given back
     ///     after `hangUp` returned or when the dial failed. Without one, every connection is
     ///     dialled as it is accepted.
     public init(dial: @escaping @Sendable () -> Int32,
                 hangUp: @escaping @Sendable (Int32) -> Void,
                 log: @escaping @Sendable (String) -> Void = { _ in },
-                stamp: @escaping @Sendable () -> Duration = { .zero },
                 room: GuestRoom? = nil) {
         self.dial = dial
         self.hangUp = hangUp
         self.log = log
-        self.stamp = stamp
         self.room = room
     }
 
     public var counts: Counts { state.withLock { $0.counts } }
 
     /// Ends the connections being relayed now, as if both of their sides had closed, and
-    /// returns how many it ended. For a host that slept: a connection may have died on either
-    /// side meanwhile without this relay being told, and one that isx still holds would then
-    /// wait on a guest that no longer knows it. A connection still waiting in `dial` is left alone.
-    ///
-    /// With a limit only the connections stamped before it are ended, so that one accepted
-    /// after the wake, in the time the launcher took to notice it, is kept. Without one, all.
-    /// One stamped before the limit and still waiting in `dial` is not counted here, and is
-    /// ended as soon as its dial returns: the sleep came between its two halves.
+    /// returns how many it ended. A connection still waiting in `dial` is left alone. Nothing
+    /// in the launcher calls it since a wake no longer ends connections (#2851); a test ends
+    /// with it what it left open.
     @discardableResult
-    public func dropAll(stampedBefore limit: Duration? = nil) -> Int {
+    public func dropAll() -> Int {
         state.withLock { state in
-            if let limit { state.dropBefore = max(state.dropBefore ?? limit, limit) }
             // Shut down, not closed: each connection's own thread wakes from poll(), sees the
             // end and closes its two descriptors, once, as for any other end.
-            var dropped = 0
-            for (client, one) in state.live {
-                if let limit, one.stamp >= limit { continue }
+            for (client, guest) in state.live {
                 shutdown(client, Int32(SHUT_RDWR))
-                shutdown(one.guest, Int32(SHUT_RDWR))
-                dropped += 1
+                shutdown(guest, Int32(SHUT_RDWR))
             }
-            return dropped
+            return state.live.count
         }
     }
 
@@ -374,8 +356,6 @@ public final class Relay: Sendable {
     // held a connection the guest had closed until the host closed it too.
     private func relay(_ client: Int32) {
         state.withLock { $0.counts.waiting += 1 }
-        // Before the dial: a guest connection asked for before a sleep counts as made before it.
-        let accepted = stamp()
         if let room {
             // One whose host side ended while it waited is not dialled: what it had sent would
             // reach the guest long after its sender gave up on the answer. And it stops
@@ -400,13 +380,7 @@ public final class Relay: Sendable {
             $0.counts.waiting -= 1
             $0.counts.held += 1
             $0.counts.total += 1
-            $0.live[client] = (guest, accepted)
-            // `dropAll` ran while this one was in `dial`: ended as it would have been there, and
-            // closed below as for any other end.
-            if let limit = $0.dropBefore, accepted < limit {
-                shutdown(client, Int32(SHUT_RDWR))
-                shutdown(guest, Int32(SHUT_RDWR))
-            }
+            $0.live[client] = guest
         }
         Relay.noSigPipe(client)
         Relay.noSigPipe(guest)
