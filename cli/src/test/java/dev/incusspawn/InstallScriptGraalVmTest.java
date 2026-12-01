@@ -42,8 +42,8 @@ class InstallScriptGraalVmTest {
             Pattern.compile("^\\s*GRAALVM_BASE=\"([^\"]+)\"", Pattern.MULTILINE);
     private static final Pattern GRAALVM_LINE =
             Pattern.compile("^\\s*GRAALVM_LINE=\"([^\"]+)\"", Pattern.MULTILINE);
-    /** The case arm of the step that takes the Linux runner's GraalVM: <code>*&#47;graalvm-X.Y.*)</code>. */
-    private static final Pattern RUNNER_HOME_GLOB = Pattern.compile("\\*/graalvm-([0-9.]+)\\.\\*\\)");
+    /** The case arm of the step that takes the Linux runner's GraalVM, on its release file's version: {@code X.Y|X.Y.*)}. */
+    private static final Pattern RUNNER_VERSION_ARM = Pattern.compile("([0-9.]+)\\|\\1\\.\\*\\)");
     /** Its error names the line it wanted: {@code has no GraalVM X.Y}. */
     private static final Pattern RUNNER_HOME_ERROR = Pattern.compile("has no GraalVM ([0-9.]+) ");
     private static final String RUNNER_GRAALVM_STEP = "Use the instance's GraalVM";
@@ -122,8 +122,9 @@ class InstallScriptGraalVmTest {
 
     /**
      * The project's Linux runner skips setup-graalvm and takes the GraalVM its template baked in, so
-     * the step that checks {@code GRAALVM_HOME} names the line in a shell glob. A bump that misses it
-     * fails only on that runner, and only after the template is rebuilt.
+     * the step that checks the {@code GRAALVM_VERSION} of its home's release file names the line in a
+     * shell case arm. A bump that misses it fails only on that runner, and only after the template is
+     * rebuilt.
      */
     @Test
     void theLinuxRunnersGraalVmCheckWantsTheReleasedLine() throws IOException {
@@ -139,10 +140,12 @@ class InstallScriptGraalVmTest {
                             continue;
                         }
                         var run = step.pathText("run", "");
-                        var glob = RUNNER_HOME_GLOB.matcher(run);
-                        assertTrue(glob.find(), where + ": the step must match GRAALVM_HOME against */graalvm-X.Y.*");
-                        assertEquals(linux, glob.group(1), where
-                                + ": the runner's GRAALVM_HOME must be the Linux graalvm-version of release.yml");
+                        assertTrue(run.contains("GRAALVM_VERSION") && run.contains("/release"),
+                                where + ": the step must read GRAALVM_VERSION from $GRAALVM_HOME/release");
+                        var arm = RUNNER_VERSION_ARM.matcher(run);
+                        assertTrue(arm.find(), where + ": the step must match the version against X.Y|X.Y.*)");
+                        assertEquals(linux, arm.group(1), where
+                                + ": the runner's GraalVM must be the Linux graalvm-version of release.yml");
                         var error = RUNNER_HOME_ERROR.matcher(run);
                         assertTrue(error.find(), where + ": the step's error must name the line it wants");
                         assertEquals(linux, error.group(1), where + ": the step's error must name the released line");
