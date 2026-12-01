@@ -488,6 +488,36 @@ class IncusApiLossyTunnelTest {
         assertTrue(server.pings("control") >= 10, "pinged throughout: " + server.pings("control"));
     }
 
+    @Test
+    @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD) // a hung session ignores interrupts
+    void aShellWhoseControlEndsWhileItsCommandRunsIsALostConnection() throws IOException {
+        // Control ends as it does when the shell exits, but the operation still runs: the link
+        // was cut on its way, by a wake or a restart, and the shell must reconnect (#2851).
+        server.cutsControl = true;
+        server.runningWaits = 1;
+        assertTrue(shell(), "a control socket cut under a running command is a lost connection");
+        assertEquals(1, server.waits.get(), "the operation was asked once whether the command finished");
+    }
+
+    @Test
+    @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD) // a hung session ignores interrupts
+    void aShellWhoseOperationWentWithItsDaemonIsALostConnection() throws IOException {
+        // A restarted daemon or VM knows no operation of the session's: 404, with the instance up.
+        server.cutsControl = true;
+        server.waitHttpStatus = 404;
+        assertTrue(shell(), "an operation the daemon lost under a running instance is a lost connection");
+    }
+
+    @Test
+    @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD) // a hung session ignores interrupts
+    void aShellWhoseInstanceStoppedUnderItEndsWithoutReconnecting() throws IOException {
+        // `poweroff` in the shell takes the operation with the instance: no reconnect to a stopped box.
+        server.cutsControl = true;
+        server.waitHttpStatus = 404;
+        server.instanceStatus = "Stopped";
+        assertFalse(shell(), "a shell whose instance stopped has ended, not lost its connection");
+    }
+
     /** Runs an interactive session, holding control open until {@code stdout} receives the guest's output. */
     private String runPty(boolean clearScreen, String term) throws IOException {
         var api = new IncusApi(new UnixSocketTransport(server.socketPath()), 50);

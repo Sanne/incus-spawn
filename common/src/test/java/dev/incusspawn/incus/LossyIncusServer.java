@@ -107,6 +107,11 @@ final class LossyIncusServer implements AutoCloseable {
      * closing both, unless it {@link #runsForever}.
      */
     volatile boolean interactive = false;
+    /**
+     * An interactive exec's control connection ends with no close frame while the command runs on,
+     * as when a link on its way is cut: what the client reads is the same as for a shell that exited.
+     */
+    volatile boolean cutsControl = false;
     /** When non-null on an interactive exec, control stays open until this latch opens (or 5 s). */
     volatile CountDownLatch interactiveCloseGate = null;
     /**
@@ -468,6 +473,10 @@ final class LossyIncusServer implements AutoCloseable {
 
     private void runCommand() {
         if (runsForever) return; // only a signal, if anything, ends it
+        if (interactive && cutsControl) { // the operation stays Running
+            execFds.get("control").drop();
+            return;
+        }
         try {
             if (runMillis > 0) Thread.sleep(runMillis);
             if (interactive) { // the shell exited: Incus closes control, and the client hangs up fd "0"
@@ -475,7 +484,7 @@ final class LossyIncusServer implements AutoCloseable {
                 awaitPings(runsUntilPinged);
                 var gate = interactiveCloseGate;
                 if (gate != null) gate.await(PING_WAIT_MS, TimeUnit.MILLISECONDS);
-                execFds.get("control").closeWithFrame();
+                execFds.get("control").drop(); // as Incus does: no close frame
                 return;
             }
             awaitPings(runsUntilPinged);

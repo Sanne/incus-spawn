@@ -97,6 +97,7 @@ A `KeepAliveConnection` keeps its one read-ahead for life, since bytes read past
   Two fan-outs at once on a Mac can fill that room, and the next connection then waits in the launcher (docs/dev/PERFORMANCE-NOTES.md "The overview's reads against the connection cap, on a Mac").
   With guests that answer, that only slows the second command; with hung guests a connection can wait past the 10 s Incus gives an exec's websockets to connect, and that read comes back `unknown`.
   `execPty` (`isx shell`) has no `/wait` to end it, so its control keepalive closes control at its first ping after `EXEC_SILENCE_LIMIT_MS` (50s) with nothing received, not even a pong, and returns as a lost connection, which the reconnect loop retries (#1996).
+  Never read a clean end of control as the shell's exit by itself: Incus ends a session that way, and a cut link ends the same way, so `commandFinished` asks the operation in one bounded `/wait` after fd "0" is closed (#2851).
   Only control is watched: fd "0"'s reader also blocks on the terminal.
 - **Bulk exec streams are framed large (#1643).**
   Stdin goes in frames of up to `IncusApi.STDIN_CHUNK` (64 KiB), each masked a word at a time and written in one write (`wsSendMasked`), and frames are parsed from a read-ahead that grows from 4 to 64 KiB once a read fills it or a frame wants more.
