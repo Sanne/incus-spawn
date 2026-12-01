@@ -405,6 +405,10 @@ The state clears on the first listing that succeeds.
 It was found on a Mac whose proxy launchd started before the VM's Incus answered: the proxy's one `IncusClient` kept that failed connection for life, and every proof was refused until a restart.
 The client now connects again after `IncusClient.RECONNECT_INTERVAL_MS` and keeps a connection once made (`.claude/rules/incus.md`).
 
+**An unreadable `config.yaml` in `/health`** (#2848): a proxy that could not parse the file reads it as empty, so it serves no account at all, which a person sees only as missing credentials.
+So `/health` says why to host callers (`configUnreadable`, the loaded config's `unreadableReason`), `isx proxy status` flags it and reports it as `config_unreadable`, and the TUI adds it to its warnings.
+The proxy keeps running rather than stopping, since its file watcher reloads it once the file is fixed.
+
 **Version drift detection**: The proxy health check (run before builds, branches, and shell access) compares the running proxy's version against the CLI version.
 If they differ and the proxy runs as a service, the service is restarted, whether or not instances are running.
 A proxy run in the foreground only gets a warning with the command to restart it.

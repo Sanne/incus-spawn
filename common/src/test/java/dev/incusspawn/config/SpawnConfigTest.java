@@ -30,6 +30,42 @@ class SpawnConfigTest {
         }
     }
 
+    /**
+     * A config.yaml that does not parse is said to the person, once however often it is read,
+     * and with why: read as empty in silence, it dropped every template search path (#2848).
+     */
+    @Test
+    void anUnreadableFileIsWarnedOfOnce(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        var file = dir.resolve("config.yaml");
+        java.nio.file.Files.writeString(file, "searchPaths:\n- /tpls\nsearchPaths: []\n");
+        SpawnConfig.useBenchFile(file);
+        try {
+            var warned = dev.incusspawn.util.RecordingOutput.during(() -> {
+                SpawnConfig.load();
+                SpawnConfig.load();
+            }).events(dev.incusspawn.util.RecordingOutput.Kind.WARN_ASIDE);
+            assertEquals(1, warned.size(), warned.toString());
+            var message = warned.get(0).msg();
+            assertTrue(message.startsWith("config.yaml cannot be read, so isx ignores every setting in it"), message);
+            assertTrue(message.contains("config.yaml:3: duplicate key 'searchPaths'"), message);
+        } finally {
+            SpawnConfig.useBenchFile(null);
+        }
+    }
+
+    /** A file that parses is not warned of. */
+    @Test
+    void aReadableFileIsNotWarnedOf(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        var file = dir.resolve("config.yaml");
+        java.nio.file.Files.writeString(file, "searchPaths:\n- /tpls\n");
+        SpawnConfig.useBenchFile(file);
+        try {
+            assertEquals(java.util.List.of(), dev.incusspawn.util.RecordingOutput.during(SpawnConfig::load).events());
+        } finally {
+            SpawnConfig.useBenchFile(null);
+        }
+    }
+
     /** A file that parses is saved as before: the guard is only for one that did not. */
     @Test
     void aReadableFileIsSaved(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {

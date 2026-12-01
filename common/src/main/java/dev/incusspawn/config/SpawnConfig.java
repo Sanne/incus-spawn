@@ -1017,6 +1017,10 @@ public class SpawnConfig extends UnreadableFile {
      * config.yaml, or an empty configuration when it cannot be read or parsed. That empty one
      * refuses {@link #save}, since saving it would replace every account in the file (#2523): a
      * caller that changes the file reads it with {@link #loadToChange} instead.
+     * <p>
+     * The empty stand-in drops every setting, so the person is told (#2848): through
+     * {@link dev.incusspawn.Warnings}, once per output however often a command reads the file, to
+     * stderr on a terminal, to the TUI's warnings while it draws and to the proxy's log.
      */
     public static SpawnConfig load() {
         try {
@@ -1024,10 +1028,16 @@ public class SpawnConfig extends UnreadableFile {
         } catch (IOException e) {
             var reason = YamlErrors.friendly("config.yaml", e);
             ClientLog.warn(reason);
+            dev.incusspawn.Warnings.warn(notReadWarning(reason));
             var empty = new SpawnConfig();
             empty.unreadable = reason;
             return empty;
         }
+    }
+
+    /** What {@link #load} warns when config.yaml could not be read: {@code reason} is why. */
+    static String notReadWarning(String reason) {
+        return "config.yaml cannot be read, so isx ignores every setting in it, accounts and search paths included: " + reason;
     }
 
     /**
