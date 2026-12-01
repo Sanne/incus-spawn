@@ -4,7 +4,9 @@ import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.util.Output;
 import dev.incusspawn.util.OutputFormat;
 
+import java.util.ArrayList;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
  * The disk device that mounts the shared DNF cache volume into a build (#2817). The cache only
@@ -60,10 +62,32 @@ public final class DnfCacheDevice {
         return true;
     }
 
-    /** Say that a build goes on without the cache, and Incus's reason, wrapped to the frame. */
+    /**
+     * Incus's refusal to share the volume between two ID mappings:
+     * {@code Idmaps of container "x" and storage volume "dnf-cache" are not identical}.
+     */
+    private static final Pattern IDMAP_CLASH = Pattern.compile(
+            "Idmaps of container \"([^\"]+)\" and storage volume \"" + NAME + "\" are not identical");
+
+    /**
+     * Say that a build goes on without the cache, and why, wrapped to the frame. Incus's own words
+     * follow a plain explanation when the reason is an ID mapping clash. Incus names any other
+     * container on the volume whose mapping differs, a build of another template still running, a
+     * template or an instance in use included, so the advice destroys it only if it is a failed
+     * build the user no longer needs. The command is isx's, since the host may have no incus CLI,
+     * and on a line of its own so that it copies whole.
+     */
     public static void warnUnavailable(Output out, String reason) {
         if (reason == null) return;
-        out.warn("Could not mount the DNF cache, so builds are slower.",
-                OutputFormat.wrap(OutputFormat.oneLine(reason), DETAIL_WIDTH).toArray(String[]::new));
+        var clash = IDMAP_CLASH.matcher(reason);
+        var lines = new ArrayList<String>();
+        if (clash.find()) {
+            var holder = OutputFormat.oneLine(clash.group(1));
+            lines.addAll(OutputFormat.wrap("The instance " + holder + " also uses the cache, with a different ID"
+                    + " mapping. If it is a failed build you no longer need, this frees the cache:", DETAIL_WIDTH));
+            lines.add("isx destroy " + holder);
+        }
+        lines.addAll(OutputFormat.wrap(OutputFormat.oneLine(reason), DETAIL_WIDTH));
+        out.warn("Could not mount the DNF cache, so builds are slower.", lines.toArray(String[]::new));
     }
 }

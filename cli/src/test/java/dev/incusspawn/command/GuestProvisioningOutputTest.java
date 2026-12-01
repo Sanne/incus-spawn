@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -123,5 +124,23 @@ class GuestProvisioningOutputTest {
         });
         assertEquals(List.of(new RecordingOutput.Event(RecordingOutput.Kind.WARN,
                 "Could not mount the DNF cache, so builds are slower.", List.of("no pool"))), recorded.events());
+    }
+
+    /**
+     * An ID mapping clash names the other instance on the cache and how to free it, before Incus's
+     * words, without calling it a leftover: it can be another template's build still running.
+     */
+    @Test
+    void anIdMappingClashNamesTheInstanceHoldingTheDnfCache() {
+        var reason = "Failed to start device \"dnf-cache\": Idmaps of container \"tpl-firefox-rebuilding\""
+                + " and storage volume \"dnf-cache\" are not identical";
+        var recorded = RecordingOutput.during(() -> GuestProvisioning.warnDnfCacheUnavailable(reason));
+        var details = recorded.events().getFirst().details();
+        var text = String.join(" ", details);
+        assertTrue(details.getFirst().startsWith("The instance tpl-firefox-rebuilding also uses the cache"), details.toString());
+        assertTrue(text.contains("If it is a failed build you no longer need, this frees the cache:"), text);
+        assertTrue(details.contains("isx destroy tpl-firefox-rebuilding"), details.toString());
+        assertFalse(text.contains("still holds"), text);
+        assertTrue(text.contains("are not identical"), text);
     }
 }

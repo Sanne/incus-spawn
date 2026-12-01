@@ -57,6 +57,19 @@ class DnfCacheStartFallbackTest {
         }
     }
 
+    /** On the start path, where the whole start failure is the reason, a clash names the other instance. */
+    @Test
+    void aStartThatFailsOnAnIdMappingClashNamesTheOtherInstance() {
+        var out = new RecordingOutput();
+
+        InstanceLifecycle.startInstance(withCache(IDMAP_CONFLICT).client(), NAME, out);
+
+        var details = out.events().stream().filter(e -> e.kind() == RecordingOutput.Kind.WARN)
+                .findFirst().orElseThrow().details();
+        assertTrue(details.getFirst().startsWith("The instance dev-rebuilding also uses the cache"), details.toString());
+        assertTrue(String.join(" ", details).contains("If it is a failed build you no longer need"), details.toString());
+    }
+
     @Test
     void aStartThatFailsOnAnotherDeviceKeepsTheCacheAndFails() {
         var daemon = new FakeIncusDaemon().container(NAME, Map.of())
