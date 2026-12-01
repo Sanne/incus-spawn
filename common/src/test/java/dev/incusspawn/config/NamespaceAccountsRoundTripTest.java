@@ -39,8 +39,7 @@ class NamespaceAccountsRoundTripTest {
         var reloaded = Jjq.spawnConfig(out);
         var tree = reloaded.tree();
         assertEquals("acme", AccountResolver.effectiveAccount(reloaded, "github", null));
-        assertEquals("ghp_personal", dev.incusspawn.proxy.ToolProxyResolver
-                .navigateConfigPath(tree, "github.accounts.personal.token"));
+        assertEquals("ghp_personal", AccountResolver.navigate(tree, "github.accounts.personal.token"));
     }
 
     @Test

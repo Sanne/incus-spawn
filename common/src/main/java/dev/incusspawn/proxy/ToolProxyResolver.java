@@ -830,7 +830,7 @@ public final class ToolProxyResolver {
         }
         var fullPath = proxyDef.fullConfigPath(configDef);
         if (!fullPath.isBlank()) {
-            return navigateConfigPath(configTree, fullPath);
+            return AccountResolver.navigate(configTree, fullPath);
         }
         return "";
     }
@@ -1010,11 +1010,6 @@ public final class ToolProxyResolver {
             candidate = dot < 0 ? null : candidate.substring(dot + 1);
         }
         return false;
-    }
-
-    /** @deprecated use {@link AccountResolver#navigate} -- kept for existing callers. */
-    public static String navigateConfigPath(JqValue tree, String path) {
-        return AccountResolver.navigate(tree, path);
     }
 
     static String sha256(String input) {
