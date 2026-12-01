@@ -156,16 +156,29 @@ public final class McpClients {
     /** Gemini CLI: {@code mcpServers} in its {@code settings.json}, which expands {@code ${VAR}} when it loads the file. */
     public static final McpClient GEMINI = jsonFile("gemini", GeminiSetup.CONFIG_PATH, false, McpClients::geminiEntry);
 
-    /** Bob Shell, a Gemini CLI fork: the same {@code mcpServers} in {@code ~/.bob/settings/settings.json}. */
-    public static final McpClient BOB = jsonFile("bob", BobSetup.SETTINGS_PATH, false, McpClients::geminiEntry);
+    /**
+     * Bob Shell, a Gemini CLI fork: the same {@code mcpServers} in {@code ~/.bob/settings/settings.json},
+     * except that it expands a variable in a header only as {@code ${env:VAR}} and sends a bare
+     * {@code ${VAR}} as written (#2870).
+     */
+    public static final McpClient BOB = jsonFile("bob", BobSetup.SETTINGS_PATH, false, McpClients::bobEntry);
 
     static JqObject geminiEntry(McpServer server) {
+        return geminiForm(server, "${");
+    }
+
+    static JqObject bobEntry(McpServer server) {
+        return geminiForm(server, "${env:");
+    }
+
+    /** Gemini CLI's entry, its bearer token's variable opened by {@code variableOpening}. */
+    private static JqObject geminiForm(McpServer server, String variableOpening) {
         var entry = JqObject.builder(4);
         if (server.stdio()) {
             stdio(entry, server);
         } else {
             entry.put("httpUrl", server.url());
-            bearerHeader(entry, server);
+            bearerHeader(entry, server, variableOpening);
         }
         return entry.build();
     }
@@ -221,7 +234,7 @@ public final class McpClients {
             stdio(entry, server);
         } else {
             entry.put("type", "http").put("url", server.url());
-            bearerHeader(entry, server);
+            bearerHeader(entry, server, "${");
         }
         return entry.put("tools", JqArray.arrayBuilder().add("*").build()).build();
     }
@@ -234,11 +247,14 @@ public final class McpClients {
         entry.put("command", server.command().getFirst()).put("args", args.build()).put("env", env.build());
     }
 
-    /** The bearer token as a reference to its variable, which the agent resolves when it connects. */
-    private static void bearerHeader(JqObject.Builder entry, McpServer server) {
+    /**
+     * The bearer token as a reference to its variable, the name between {@code variableOpening}
+     * and a closing brace, which the agent resolves when it connects.
+     */
+    private static void bearerHeader(JqObject.Builder entry, McpServer server, String variableOpening) {
         if (server.bearerTokenEnv() == null) return;
         entry.put("headers", JqObject.builder(1)
-                .put(AUTHORIZATION, "Bearer ${" + server.bearerTokenEnv() + "}").build());
+                .put(AUTHORIZATION, "Bearer " + variableOpening + server.bearerTokenEnv() + "}").build());
     }
 
     /**
