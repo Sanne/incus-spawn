@@ -157,27 +157,31 @@ public final class McpClients {
     public static final McpClient GEMINI = jsonFile("gemini", GeminiSetup.CONFIG_PATH, false, McpClients::geminiEntry);
 
     /**
-     * Bob Shell, a Gemini CLI fork: the same {@code mcpServers} in {@code ~/.bob/settings/settings.json},
-     * except that it expands a variable in a header only as {@code ${env:VAR}} and sends a bare
-     * {@code ${VAR}} as written (#2870).
+     * Bob Shell, a Gemini CLI fork that reads its servers from {@code mcpServers} in
+     * {@code ~/.bob/settings/mcp.json}, never from its {@code settings.json} (#2868), a remote one
+     * under {@code url}, and expands a variable in a header only as {@code ${env:VAR}}, sending a
+     * bare {@code ${VAR}} as written (#2870).
      */
-    public static final McpClient BOB = jsonFile("bob", BobSetup.SETTINGS_PATH, false, McpClients::bobEntry);
+    public static final McpClient BOB = jsonFile("bob", BobSetup.MCP_PATH, true, McpClients::bobEntry);
 
     static JqObject geminiEntry(McpServer server) {
-        return geminiForm(server, "${");
+        return geminiForm(server, "httpUrl", "${");
     }
 
     static JqObject bobEntry(McpServer server) {
-        return geminiForm(server, "${env:");
+        return geminiForm(server, "url", "${env:");
     }
 
-    /** Gemini CLI's entry, its bearer token's variable opened by {@code variableOpening}. */
-    private static JqObject geminiForm(McpServer server, String variableOpening) {
+    /**
+     * Gemini CLI's entry, a remote server's address under {@code urlKey} and its bearer token's
+     * variable opened by {@code variableOpening}.
+     */
+    private static JqObject geminiForm(McpServer server, String urlKey, String variableOpening) {
         var entry = JqObject.builder(4);
         if (server.stdio()) {
             stdio(entry, server);
         } else {
-            entry.put("httpUrl", server.url());
+            entry.put(urlKey, server.url());
             bearerHeader(entry, server, variableOpening);
         }
         return entry.build();
