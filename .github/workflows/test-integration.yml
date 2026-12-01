@@ -81,14 +81,17 @@ jobs:
           java-version: '25'
           distribution: 'graalvm'
 
-      # The template's GraalVM, of the line setup-graalvm installs on GitHub's runner
+      # The template's GraalVM, of the line setup-graalvm installs on GitHub's runner. The line is
+      # read from the home's release file, as install.sh does, not from its path: isx's built-in
+      # graalvm tool (Community Edition) lives at /opt/graalvm, which names no version (#2730).
       - name: Use the instance's GraalVM
         if: runner.environment != 'github-hosted'
         run: |
           echo "The project's Linux runner, in an isx instance of $(uname -n)"
-          case "${GRAALVM_HOME:-}" in
-            */graalvm-25.6.*) ;;
-            *) echo "::error::The runner's template has no GraalVM 25.6 (GRAALVM_HOME=${GRAALVM_HOME:-unset}): rebuild it (docs/dev/LINUX-CI-SETUP.md)"; exit 1 ;;
+          version=$(sed -n 's/^GRAALVM_VERSION="\(.*\)"$/\1/p' "${GRAALVM_HOME:-/nonexistent}/release" 2>/dev/null || true)
+          case "$version" in
+            25.6|25.6.*) echo "GraalVM $version at $GRAALVM_HOME" ;;
+            *) echo "::error::The runner's template has no GraalVM 25.6 (GRAALVM_HOME=${GRAALVM_HOME:-unset}, GRAALVM_VERSION=${version:-none}): rebuild it (docs/dev/LINUX-CI-SETUP.md)"; exit 1 ;;
           esac
           echo "JAVA_HOME=$GRAALVM_HOME" >> "$GITHUB_ENV"
           echo "$GRAALVM_HOME/bin" >> "$GITHUB_PATH"

@@ -442,3 +442,24 @@ That instance still lacks `/etc/profile.d/isx-zz-antigravity.sh`, so after a pro
 
 `incus config get <template> user.incus-spawn.account-identity.gemini` prints `google` or `api-key`.
 In a new instance on a Google account, `~/.gemini/antigravity-cli/settings.json` has no `modelProvider`, and `/etc/profile.d/isx-zz-antigravity.sh` exists.
+
+## A Linux CI runner whose template took GraalVM from incus-spawn-templates
+
+Since issue 2730, `tpl-isx-ci-linux` takes isx's built-in `graalvm` tool, GraalVM Community Edition.
+docs/dev/LINUX-CI-SETUP.md used to list `~/incus-spawn-templates` in `searchPaths` beside the runner's definitions.
+A search path's `graalvm` overrides the built-in without a warning, so a server set up that way still builds the template on that repository's GraalVM.
+
+### How to tell
+
+```shell
+isx tools show graalvm   # its source is built-in, not tools/graalvm.yaml
+```
+
+### Migration
+
+Remove `~/incus-spawn-templates` from `searchPaths`, or pull a checkout of it that no longer defines `graalvm`.
+Then rebuild the template with `isx build tpl-isx-ci-linux`.
+
+### How to verify
+
+A `unit-tests` job on the server prints `/opt/graalvm` as its GraalVM home in its "Use the instance's GraalVM" step.

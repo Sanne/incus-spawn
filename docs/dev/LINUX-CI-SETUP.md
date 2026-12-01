@@ -27,13 +27,14 @@ The token never enters an instance: each job gets a just-in-time runner configur
 
 ## 2. The template
 
-1. Add the definitions to `searchPaths` in `~/.config/incus-spawn/config.yaml`, beside the `incus-spawn-templates` checkout that defines `graalvm`:
+1. Add the definitions to `searchPaths` in `~/.config/incus-spawn/config.yaml`:
 
    ```yaml
    searchPaths:
-     - ~/incus-spawn-templates
      - ~/incus-spawn/.github/linux-runner
    ```
+
+   The template's `graalvm` is isx's built-in tool, so no other search path may define one.
 
    Build it from a checkout of `main`: the template's definition is read from that directory when it builds.
 2. Build it:
@@ -121,7 +122,7 @@ Use "Re-run all jobs" instead, which routes again.
 | What you see | What it means |
 |---|---|
 | unit-tests failed in "Set up job" with "The project's Linux runner refused this job" | The hook refused untrusted code, as it should; the log says why. |
-| unit-tests failed at "Use the instance's GraalVM" | The template's GraalVM is not the line the workflow expects: rebuild the template after the `graalvm` tool moves. |
+| unit-tests failed at "Use the instance's GraalVM" | The template's GraalVM is not the line the workflow expects: rebuild the template with an isx whose built-in `graalvm` is on that line. |
 | Every unit-tests job runs on `ubuntu-26.04` | The heartbeat is off or stale: check the variable, the "Linux runner heartbeat" runs and `journalctl --user -u isx-ci-runner@1`. |
 | The journal repeats "could not register a runner" | The token is missing, expired or lacks Administration write. |
 | A routed unit-tests job waits for a runner | The service stopped after the route chose the server. Start it, or cancel the run and "Re-run all jobs". |

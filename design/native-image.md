@@ -350,6 +350,10 @@ A `GRAALVM_HOME` you set is the only home checked, and the script refuses it whe
 Without one it looks in `JAVA_HOME`, then in what `java_home -V` lists, then in SDKMAN's JDKs, which `java_home` does not list.
 Another line fails late and obscurely: GraalVM 25.0.4 stops at "[1/8] Initializing..." with a `NoSuchMethodError` from Quarkus's generated `Feature`, and Homebrew's `graalvm-jdk@25`, which the script used to suggest, is the 25.0 line.
 `InstallScriptGraalVmTest` keeps the copies equal.
+The project's Linux runner is the one exception to Oracle (#2730): its template takes isx's built-in `graalvm`, GraalVM Community Edition, so its `unit-tests` jobs run on Community Edition of the same line.
+The workflow's "Use the instance's GraalVM" step reads that line from the `release` file's `GRAALVM_VERSION`, since the built-in's `/opt/graalvm` names no version, and refuses any other.
+This gives up the same distribution for tests and releases, in exchange for a runner that needs no Oracle download.
+The built-in moves with the upstream watch, not with this line, so the runner keeps working only while the isx that built its template ships a built-in on the line.
 The native proxy is a TLS MITM built from the JDK's `javax.net.ssl`, `java.net` and `java.security`, so a JDK advisory against them is a reason to move the line, as the advisory of 2026-10-20 moved it from 25.4 to 25.5 (#2105).
 The move to 25.6 had no advisory behind it.
 Oracle stops updating an innovation release once the next one ships, so 25.5 gets no further patches, and the next advisory would find the builds on a line with no fix.
