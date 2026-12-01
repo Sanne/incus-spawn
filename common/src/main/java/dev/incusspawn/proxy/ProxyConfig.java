@@ -17,6 +17,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
 /**
@@ -245,35 +246,71 @@ public final class ProxyConfig {
         incus.networkConfigSet("incusbr0", "raw.dnsmasq", dnsmasqConfig);
     }
 
-    /** Run {@code configure} until it succeeds, retrying in the background, then {@code onDnsConfigured}. */
-    public static void configureBridgeDnsWithRetry(Runnable configure, Runnable onDnsConfigured) {
+    /** A handle to a background bridge-DNS retry loop; closing it stops any further retries. */
+    public interface RetryHandle extends AutoCloseable {
+        @Override
+        void close();
+    }
+
+    static final class ThreadRetryHandle implements RetryHandle {
+        private final AtomicBoolean cancelled;
+        private final Thread thread;
+
+        ThreadRetryHandle(AtomicBoolean cancelled, Thread thread) {
+            this.cancelled = cancelled;
+            this.thread = thread;
+        }
+
+        @Override
+        public void close() {
+            cancelled.set(true);
+            thread.interrupt();
+        }
+
+        boolean isAlive() {
+            return thread.isAlive();
+        }
+    }
+
+    /**
+     * Run {@code configure} until it succeeds, retrying in the background, then {@code onDnsConfigured}.
+     * Returns a handle whose {@link RetryHandle#close()} stops the background retry thread.
+     */
+    public static RetryHandle configureBridgeDnsWithRetry(Runnable configure, Runnable onDnsConfigured) {
         try {
             configure.run();
             ProxyLog.info("DNS overrides configured");
             if (onDnsConfigured != null) onDnsConfigured.run();
-            return;
+            return () -> {};
         } catch (Exception e) {
             ProxyLog.warn("DNS override failed, will retry in background: " + e.getMessage());
         }
 
+        var cancelled = new AtomicBoolean();
         var thread = new Thread(() -> {
             long delaySec = 2;
             long maxDelaySec = 60;
             int attempt = 1;
-            while (true) {
+            while (!cancelled.get()) {
                 try {
                     Thread.sleep(delaySec * 1000);
                 } catch (InterruptedException ie) {
                     Thread.currentThread().interrupt();
                     return;
                 }
+                if (cancelled.get()) return;
                 attempt++;
                 try {
                     configure.run();
+                    // close() only interrupts: an attempt already writing finishes, but a stopping
+                    // proxy is not marked configured
+                    if (cancelled.get()) return;
                     ProxyLog.info("DNS overrides configured (attempt " + attempt + ")");
                     if (onDnsConfigured != null) onDnsConfigured.run();
                     return;
                 } catch (Exception e) {
+                    // No retry follows a close, so none is announced
+                    if (cancelled.get()) return;
                     ProxyLog.warn("DNS retry " + attempt + " failed (next in "
                             + Math.min(delaySec * 2, maxDelaySec) + "s): " + e.getMessage());
                     delaySec = Math.min(delaySec * 2, maxDelaySec);
@@ -282,6 +319,7 @@ public final class ProxyConfig {
         }, "dns-override-retry");
         thread.setDaemon(true);
         thread.start();
+        return new ThreadRetryHandle(cancelled, thread);
     }
 
     /**
