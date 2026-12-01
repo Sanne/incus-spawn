@@ -477,7 +477,7 @@ No measurement showed a benefit: the API answered as fast after a wake under vfk
 A connection that did die is found by isx as before: shells and event streams are cut after `EXEC_SILENCE_LIMIT_MS` and `EVENTS_SILENCE_LIMIT_MS` without even a pong, requests have watchdogs, and a stale pooled connection is retried.
 What this gives up: a connection left half-open by a sleep is noticed only after that silence limit, where it was cut at once; the shell then reconnects, and its agent survives only inside zmx or tmux.
 An `isx ssh-proxy` stream has no silence limit of its own, so a half-open one lasts until the person ends `ssh`, as it did under vfkit.
-Whether every connection survives a long sleep under `isx-vm` is what `bench/vm-launcher-compare.sh --sleep` measures (`wake_streams_delivered`, `wake_shell_survived`).
+Whether every connection survives a long sleep under `isx-vm` is what `bench/vm-launcher-compare.sh --sleep` measures (`wake_streams_delivered`, `wake_shell_survived`): on a Mac all 20 streams and an open shell survived 60 s and 600 s of sleep, as under vfkit (docs/dev/PERFORMANCE-NOTES.md "The launcher's machine keeps its connections across a sleep, on a Mac").
 The guest does not run while its host sleeps, so its clock is behind by the time asleep.
 The launcher sends the host's time to the guest agent (`guest-set-time`), on a connection of its own for each wake, tried up to five times a second apart since the guest is waking too.
 vfkit kept one connection for all wakes and stopped setting the clock for good when that one could not be made.
