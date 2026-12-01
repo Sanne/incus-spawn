@@ -40,15 +40,25 @@ public final class ProxyHealthCheck {
      * {@code incusError} says why the proxy cannot read the instance list from Incus, which
      * refuses every credential proof until it can; empty when it can, or from a container or an
      * older proxy, which do not say (#2386).
+     * {@code configUnreadable} says why the proxy could not read config.yaml, so it serves with
+     * none of its accounts; empty when it could, and from a container or an older proxy (#2848).
      */
     public record ProxyInfo(String version, String gitSha, String runtime, String caFingerprint,
                             boolean configDrifted, boolean dnsConfigured, String authError,
                             long pid, String displayVersion, List<Integer> unboundHostPorts,
-                            String incusError) {
+                            String incusError, String configUnreadable) {
         public ProxyInfo {
             if (displayVersion == null || displayVersion.isBlank()) displayVersion = version;
             unboundHostPorts = unboundHostPorts == null ? List.of() : List.copyOf(unboundHostPorts);
             if (incusError == null) incusError = "";
+            if (configUnreadable == null) configUnreadable = "";
+        }
+
+        public ProxyInfo(String version, String gitSha, String runtime, String caFingerprint,
+                         boolean configDrifted, boolean dnsConfigured, String authError, long pid,
+                         String displayVersion, List<Integer> unboundHostPorts, String incusError) {
+            this(version, gitSha, runtime, caFingerprint, configDrifted, dnsConfigured, authError, pid,
+                    displayVersion, unboundHostPorts, incusError, "");
         }
 
         public ProxyInfo(String version, String gitSha, String runtime, String caFingerprint,
@@ -78,12 +88,22 @@ public final class ProxyHealthCheck {
         public boolean isLegacy() { return version == null || version.isEmpty(); }
         public boolean hasAuthError() { return authError != null && !authError.isEmpty(); }
         public boolean hasIncusError() { return !incusError.isEmpty(); }
+        public boolean hasConfigUnreadable() { return !configUnreadable.isEmpty(); }
         public String authRemediationHint() {
             if (authError == null) return "isx init";
             if (authError.contains("gcloud")) return "gcloud auth login";
             return authError.contains("OAuth") ? OAUTH_AUTH_HINT : "isx init";
         }
     }
+
+    /** What a person is told when the proxy could not read config.yaml (#2848). */
+    public static String configUnreadableWarning(ProxyInfo info) {
+        return CONFIG_UNREADABLE + ": " + info.configUnreadable();
+    }
+
+    /** The proxy's state when it could not read config.yaml, before the reason. */
+    public static final String CONFIG_UNREADABLE =
+            "The proxy is running without config.yaml, so it does not add any account's credentials";
 
     /** What refreshes an expired Claude OAuth token: the one Claude credential step. */
     public static final String OAUTH_AUTH_HINT = "isx account add " + dev.incusspawn.config.SpawnConfig.ClaudeConfig.NAMESPACE;
@@ -362,7 +382,8 @@ public final class ProxyHealthCheck {
                     Jjq.longOr(node.getField("pid"), -1),
                     textOrEmpty(node, "displayVersion"),
                     unboundHostPorts(node),
-                    textOrEmpty(node, "incusError"));
+                    textOrEmpty(node, "incusError"),
+                    textOrEmpty(node, "configUnreadable"));
         } catch (Exception e) {
             return new ProxyInfo("", "", "", "", false, true, "");
         }

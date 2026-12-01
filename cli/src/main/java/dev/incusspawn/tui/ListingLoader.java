@@ -419,6 +419,11 @@ final class ListingLoader {
         proxyAuthCheckMs = now;
         try {
             tui.proxyInfo = ProxyHealthCheck.fetchProxyInfo(ProxyHealthCheck.healthAddress(tui.incus), 500);
+            var info = tui.proxyInfo;
+            // Once per reason in the warnings, as for any other configuration problem (#2848)
+            if (info != null && info.hasConfigUnreadable()) {
+                dev.incusspawn.Warnings.warn(ProxyHealthCheck.configUnreadableWarning(info));
+            }
         } catch (Exception e) {
             tui.proxyInfo = null;
         }

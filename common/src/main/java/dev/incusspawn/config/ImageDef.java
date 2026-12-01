@@ -1145,6 +1145,7 @@ public class ImageDef extends DefinitionOrigin {
         var defs = new LayeredDefinitions<ImageDef>("image");
         loadBuiltins(defs, warnings);
         loadFromDirectory(userImagesDir(), defs, warnings, null);
+        SearchPaths.problems(searchPaths).forEach(warnings);
         for (var searchPath : searchPaths) {
             var expandedPath = HostResourceSetup.expandHostTilde(searchPath);
             loadFromDirectory(Path.of(expandedPath).resolve("images"), defs, warnings, null);

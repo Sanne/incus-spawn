@@ -13,6 +13,10 @@ This page says where they live, how a credential gets several accounts that temp
 | `.incus-spawn/images/*.yaml` | Project-local template definitions, the ones a cloned repository ships in its `.incus-spawn/` directory |
 | `.incus-spawn/tools/*.yaml` | Project-local tool definitions |
 
+When `config.yaml` does not parse, isx runs as though it were empty, without accounts or search paths, and warns you with the line that broke it.
+A command that changes the file refuses until you fix it, so it never saves over your settings.
+`isx doctor` reports the error, and `isx proxy status` says when the proxy runs without the file.
+
 ## Editor completion
 
 Each of these YAML files has a JSON Schema, which editors that run the YAML language server use to complete keys, show what each one does and underline a mistake.
@@ -277,6 +281,9 @@ my-templates/
   tools/
     gradle.yaml
 ```
+
+isx reads only those two subdirectories, so it does not load a `.yaml` file at the top of a search path.
+Whenever isx loads templates, it warns of a search path that has neither subdirectory or does not exist, and `isx doctor` lists it.
 
 isx loads definitions in this order, and a later source overrides an earlier definition with the same name:
 

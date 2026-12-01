@@ -3182,10 +3182,18 @@ public class MitmProxy {
                 + (isHostCaller(req) ? unboundHostPortsJson() : "")
                 // Host-only: the reason names host paths, such as the VM's vsock socket
                 + (isHostCaller(req) ? incusErrorJson() : "")
+                // Host-only: why config.yaml could not be read, so the proxy serves without it (#2848)
+                + (isHostCaller(req) ? configUnreadableJson() : "")
                 + "}";
         req.response()
                 .putHeader("Content-Type", "application/json")
                 .end(body);
+    }
+
+    /** {@code ,"configUnreadable":"..."}: why the config.yaml in use could not be read, or nothing. */
+    private String configUnreadableJson() {
+        var reason = configState.config().unreadableReason();
+        return reason == null ? "" : ",\"configUnreadable\":\"" + escapeJson(reason) + "\"";
     }
 
     /**

@@ -9,6 +9,8 @@ paths:
 
 - `SpawnConfig` is the global config, read from `~/.config/incus-spawn/config.yaml`.
   `load()` reads a file that does not parse as empty, and that empty config refuses `save()`, which would drop every account in the file (#2523).
+  `load()` itself warns of such a file through `Warnings`, once per output, so a caller never adds a warning of its own (#2848).
+  A search path with neither `images/` nor `tools/`, or one that does not exist, is warned of by `SearchPaths.problems` whenever templates load, and `isx doctor` lists it.
   Code that changes and saves the file reads it with `SpawnConfig.loadToChange(again)`, which stops with `YamlErrors.friendly` before anything is asked and leaves the file as it is.
 - A file holding secrets (`config.yaml`, `mcp.yaml`, the CA's `ca.key`) is written through `OwnerOnlyFile.replace`, never in place: a `0600` temporary file renamed over the link's target, so no reader sees half a file and no other user sees a byte.
 - `ImageDef.loadAll()`: discovers all image definitions across resolution layers

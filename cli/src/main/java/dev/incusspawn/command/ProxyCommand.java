@@ -161,6 +161,11 @@ public class ProxyCommand extends BaseCommand {
                     ownInfo.incusError().lines().filter(line -> !line.isBlank())
                             .forEach(line -> out.println(FIELD_INDENT.repeat(3) + OutputFormat.oneLine(line.strip())));
                 }
+                if (ownInfo.hasConfigUnreadable()) {
+                    out.println(flagged(urgent, ProxyHealthCheck.CONFIG_UNREADABLE + ":"));
+                    out.println(FIELD_INDENT.repeat(3) + OutputFormat.oneLine(ownInfo.configUnreadable()));
+                    out.println(FIELD_INDENT.repeat(3) + "The proxy reads the file again when it changes.");
+                }
             }
             out.println(field("Health endpoint", "http://" + healthIp + ":" + ProxyConfig.DEFAULT_HEALTH_PORT + "/health"));
             out.println(field("MITM port", ProxyConfig.DEFAULT_MITM_PORT));
@@ -299,6 +304,8 @@ public class ProxyCommand extends BaseCommand {
             record.put("display_version", known ? info.displayVersion() : null);
             // Why the proxy cannot read instances from Incus, refusing every proof meanwhile (#2386)
             record.put("incus_error", info != null && info.hasIncusError() ? info.incusError() : null);
+            // Why the proxy could not read config.yaml, serving none of its accounts meanwhile (#2848)
+            record.put("config_unreadable", info != null && info.hasConfigUnreadable() ? info.configUnreadable() : null);
             return record;
         }
     }

@@ -72,6 +72,24 @@ class StatusCommandOutputTest {
                 ProxyCommand.Status.record(ProxyStatus.RUNNING, info, "10.0.0.1", true, "systemd", null).get("incus_error"));
     }
 
+    /** A proxy that could not read config.yaml serves no accounts, and its report says so with why (#2848). */
+    @Test
+    void aProxyWithoutItsConfigSaysItAddsNoCredentials() {
+        var build = BuildInfo.instance();
+        var info = new ProxyInfo(build.version(), build.gitSha(), "native", null, false, true, null, -1,
+                build.version(), List.of(), "", "config.yaml:5: duplicate key 'searchPaths'");
+        var recorded = new RecordingOutput();
+
+        assertEquals(0, ProxyCommand.Status.reportRunning(ProxyStatus.RUNNING, info, "10.0.0.1", null, true, false,
+                recorded.results()));
+        var lines = recorded.resultLines();
+        var flag = lines.indexOf("  >>> " + dev.incusspawn.proxy.ProxyHealthCheck.CONFIG_UNREADABLE + ":");
+        assertTrue(flag > 0, lines.toString());
+        assertEquals("      config.yaml:5: duplicate key 'searchPaths'", lines.get(flag + 1));
+        assertEquals("config.yaml:5: duplicate key 'searchPaths'",
+                ProxyCommand.Status.record(ProxyStatus.RUNNING, info, "10.0.0.1", true, "systemd", null).get("config_unreadable"));
+    }
+
     @Test
     void proxyDownIsReportedOnStdoutWithItsExitCode() {
         assertEquals(1, ProxyCommand.Status.reportDown(ProxyStatus.NOT_RUNNING, false, false, outStream));

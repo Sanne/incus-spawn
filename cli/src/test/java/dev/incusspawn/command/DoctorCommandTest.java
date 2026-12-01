@@ -1530,4 +1530,16 @@ class DoctorCommandTest {
         });
         assertEquals(List.of(), output.events(RecordingOutput.Kind.STEP_START));
     }
+
+    /** A search path isx reads nothing from is a warning of its own (#2848). */
+    @Test
+    void aSearchPathWithoutImagesOrToolsIsWarnedOf(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
+        Files.createDirectories(dir.resolve("good/images"));
+        var config = new dev.incusspawn.config.SpawnConfig();
+        config.setSearchPaths(List.of(dir.resolve("good").toString(), dir.resolve("missing").toString()));
+        var findings = DoctorCommand.searchPathFindings(config);
+        assertEquals(1, findings.size(), findings.toString());
+        assertEquals(DoctorCommand.Status.WARN, findings.get(0).status());
+        assertTrue(findings.get(0).detail().contains(dir.resolve("missing") + " in config.yaml does not exist"), findings.get(0).detail());
+    }
 }

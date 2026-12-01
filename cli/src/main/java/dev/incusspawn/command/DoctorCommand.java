@@ -391,7 +391,11 @@ public class DoctorCommand extends BaseCommand {
         findings.addAll(checkCredentials());
         try {
             // With no config.yaml, checkConfigFile already says to run 'isx init', which asks each of them
-            if (Files.exists(SpawnConfig.file())) findings.addAll(notSetUp(SpawnConfig.loadStrict()));
+            if (Files.exists(SpawnConfig.file())) {
+                var config = SpawnConfig.loadStrict();
+                findings.addAll(notSetUp(config));
+                findings.addAll(searchPathFindings(config));
+            }
         } catch (IOException e) {
             // An unreadable config.yaml reads as empty: checkConfigFile already says it is invalid
         }
@@ -423,6 +427,13 @@ public class DoctorCommand extends BaseCommand {
             // Said by the MCP checks
         }
         return findings;
+    }
+
+    /** A warning for each search path isx does not read any definitions from (#2848). */
+    static List<Finding> searchPathFindings(SpawnConfig config) {
+        return dev.incusspawn.config.SearchPaths.problems(config.getSearchPaths()).stream()
+                .map(problem -> Finding.warn("Template search path", "(" + problem + ")", null))
+                .toList();
     }
 
     /**
