@@ -3,6 +3,7 @@
 # three tries span about 30 seconds, so the job failed before any build step ran. The retry runs the
 # same action with the same inputs, so it downloads and checks exactly what the first attempt would
 # have, and does not continue on error, so two failures still fail the job.
+# Every workflow sets up GraalVM through here (WorkflowGraalVmSetupRetryTest).
 name: Set up GraalVM, retried once
 description: graalvm/setup-graalvm with one retry on failure
 inputs:
