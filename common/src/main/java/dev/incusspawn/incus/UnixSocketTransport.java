@@ -25,8 +25,10 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.regex.Pattern;
 
 /**
- * Unix-socket-based transport for the Incus REST API (Linux).
- * Opens a fresh Unix domain socket connection per request/WebSocket.
+ * Unix-socket-based transport for the Incus REST API: the daemon's socket on Linux, the VM's
+ * vsock relay socket on macOS.
+ * Reuses keep-alive connections via {@link ConnectionPool#global()} for {@link #requestPooled},
+ * and opens a fresh Unix domain socket connection for one-shot requests and WebSockets.
  */
 class UnixSocketTransport implements IncusTransport {
     private static final Pattern QUERY = Pattern.compile("\\?.*");
@@ -58,11 +60,12 @@ class UnixSocketTransport implements IncusTransport {
     // What a timeout most likely means, for its message: not every peer is the Incus daemon.
     private final String timeoutHint;
 
-    // Diagnostics: track how many transport connections are open at once. Every
-    // request and every WebSocket opens a fresh connection (we intentionally do not
-    // pool), and on macOS each one is a vsock stream held by the launcher's relay until
-    // either side closes it. A climbing high-water mark is the signature of the socat
-    // forwarder leaking streams, so this is the cheapest way to see it accumulate.
+    // Diagnostics: track how many transport connections are open at once. This counts every one:
+    // one-shot requests, WebSockets, and ConnectionPool's keep-alive connections, whether in use
+    // or parked (KeepAliveConnection counts itself here; the pool keeps no count of its own). On
+    // macOS each one is a vsock stream held by the launcher's relay until either side closes it.
+    // A climbing high-water mark is the signature of streams leaking, so this is the cheapest way
+    // to see them accumulate.
     private static final java.util.concurrent.atomic.AtomicInteger OPEN_CONNECTIONS =
             new java.util.concurrent.atomic.AtomicInteger();
     private static volatile int peakConnections = 0;
