@@ -818,6 +818,7 @@ A project-local tool gains nothing by it: a stdio server runs inside the guest, 
 
 **`${isx_repo_paths}`** in an entry's `command` or `env` becomes the paths of the chain's repositories, comma-separated, when the step runs, after every layer's clones.
 So jasolo scans the clones the template made for it with no configuration, and a child template that adds a repository rebuilds into a server that sees it.
+A `command` argument after the program that is the placeholder alone becomes one argument per path, as a server taking its roots as arguments wants, and none when there are none (#2871).
 A variable left empty is not set, which is what an unset parameter means to a server.
 
 **Alternatives:**

@@ -878,8 +878,13 @@ mcp:
 
 A server is either a stdio `command` with an optional `env`, or an `https://` `url`.
 The command must be on agentuser's `PATH` when the build ends, or the build fails.
+
 `${isx_repo_paths}` in `command` or `env` becomes the paths of the template's repositories, separated by commas.
 A variable whose value ends up empty is not set.
+
+A `command` argument after the program that is the placeholder alone becomes one argument per path, and none without repositories.
+So write a flag's value as `--root=${isx_repo_paths}`, which keeps the paths in one argument.
+As its own argument after `--root`, the paths follow the flag as separate words, and the flag gets no value when there are none.
 
 An HTTP server gets its credential from `bearer-token-env`, the variable each agent reads when it connects, as `Authorization: Bearer`.
 It must be one of the tool's own `proxy.placeholders`, and the URL's host one of its `proxy.auth` domains, as in `atlassian-mcp`.
