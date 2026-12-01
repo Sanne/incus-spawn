@@ -994,8 +994,8 @@ class IncusApi {
     /**
      * Interactive PTY exec — bridges System.in/out to the container PTY.
      * Sets the local terminal to raw mode for the duration.
-     * Returns true if the session ended due to a connection loss (for reconnect logic).
-     * Returns immediately after the shell exits without waiting for Incus operation finalization.
+     * Returns true if the session ended due to a connection loss (for reconnect logic): an I/O
+     * error, a silent link, or a control socket that ended while the command had not finished.
      */
     boolean execPty(String instance, List<String> command,
                     Integer uid, Integer gid, String cwd, Map<String, String> env,
@@ -1056,9 +1056,10 @@ class IncusApi {
         //   fd "0" — muxed stdin+stdout
         //   "control" — REQUIRED by wait-for-websocket; Incus closes it when the process exits.
         //
-        // When control closes (process exited), the watcher below closes fd "0" to end the session
-        // and we return immediately. We do NOT call waitForExecOp — that waits ~8s for Incus to
-        // finalize the operation. For interactive logout, instant detach is the right behavior.
+        // When control closes (process exited), the watcher below closes fd "0" to end the session.
+        // A control that ended cleanly is then checked against the operation (commandFinished):
+        // a connection cut on its way ends control the same way. That is one bounded /wait, never
+        // waitForExecOp, whose ceiling is hours.
         var controlLostConnection = new java.util.concurrent.atomic.AtomicBoolean(false);
 
         IncusTransport.WsConnection controlWs;
@@ -1186,7 +1187,33 @@ class IncusApi {
             controlWs.close();
         }
 
-        return controlLostConnection.get();
+        if (controlLostConnection.get()) return true;
+        // Interrupted, isx is leaving: the /wait would fail at once and read as a cut, and the
+        // reconnect loop would announce a reconnect it then does not make.
+        return !Thread.currentThread().isInterrupted() && !commandFinished(exec);
+    }
+
+    /** How long a shell whose control socket ended waits for Incus to report its command finished. */
+    static final int SHELL_END_WAIT_SECONDS = 5;
+
+    /**
+     * Whether the command of an interactive exec whose control socket ended cleanly has finished.
+     * Incus closes control when the command exits, with no close frame, and a connection cut on its
+     * way ends the same way: a restarted daemon, VM or launcher (#2851). So the operation says which.
+     * It is finished once fd "0" is closed, which the session has done by now. An operation that
+     * does not answer, is gone, or still runs after {@link #SHELL_END_WAIT_SECONDS} was cut, and the
+     * shell reconnects; one gone with its instance stopped or deleted is no lost connection.
+     */
+    private boolean commandFinished(ExecOp exec) {
+        try {
+            var resp = requestWithTimeout("GET", exec.opPath + "/wait?timeout=" + SHELL_END_WAIT_SECONDS,
+                    null, SHELL_END_WAIT_SECONDS + 2);
+            if (resp.statusCode() == 404) return instanceStoppedOrGone(exec.instance, true);
+            if (!resp.isSuccess()) return false;
+            return !isUnfinished(resp.body().getField("metadata").pathText("status", ""));
+        } catch (IncusException e) {
+            return false;
+        }
     }
 
     // ---- WebSocket helpers ----

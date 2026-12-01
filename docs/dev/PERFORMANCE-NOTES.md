@@ -1665,3 +1665,17 @@ Each figure is the mean of 1,000 calls after 2,000 warm-up calls, over three rou
 The type read parses the mount table on every call, so it grows with the number of mounts.
 A container's `readonly` or `overlay` host resource pays both once, when its device is added at build or branch.
 The first call in a process cost about 0.6 ms, most of it class initialization.
+
+## An `isx shell` that ends, against a real Incus, on Linux (issue #2851)
+
+Measured 2026-12-01 in an isx instance (tpl-isx-agent, LXC, Fedora 45, x86_64, 32 cores) with Incus 6.23 and a privileged Alpine container, on the JVM (Java 25).
+`IncusApi.execPty` ran `sh -c "exit 0"` six times with stdin at `/dev/null`, timed from the call to its return.
+
+| Build | Per session, ms |
+|---|---|
+| before the change (`origin/main` at `35ece5d7`) | 83, 46, 39, 37, 47, 41 |
+| this change, with its `/wait` after control ends | 73, 46, 41, 39, 37, 35 |
+
+Neither read a lost connection.
+A session of `sleep 30` through a `socat` relay whose connections were killed after about 8 s ended in 4.8 s, and Incus logged "Failed getting exec control websocket reader, killing command".
+Its operation ended `Success` with return 137, so the change read it as an exit, as designed.

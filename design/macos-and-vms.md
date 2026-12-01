@@ -87,6 +87,12 @@ That single fault surfaced in two directions and shaped several design choices:
   The keepalive then closes control, which ends the session as a lost connection, and the shell's reconnect loop starts a fresh one.
   Incus kills the command once that close reaches it; across a link that stays half-open it may not, and the old shell lingers until it does.
   Only control is watched, because fd "0"'s reader also waits on the terminal, and a stalled terminal is no dead link.
+  A control socket that ends cleanly is either the shell's exit or a cut on its way, since Incus closes control with no close frame when the command exits (#2851).
+  So the session asks the operation, in one `/wait` of at most `IncusApi.SHELL_END_WAIT_SECONDS`, once fd "0" is closed, which is what lets Incus finish it.
+  An operation that finished is an exit, and one that is gone with its instance still up, cannot be asked, or still runs is a lost connection, which the reconnect loop retries.
+  A restarted VM, launcher or daemon is such a cut, and a shell in zmx or tmux is back in its session after it.
+  What it gives up: a cut that leaves the daemon up gets the command killed by Incus, whose operation then finishes with 137, so that shell ends as an exit; reading 137 as a cut was rejected, since a shell's own exit can carry it.
+  The `/wait` cost a logout nothing measurable against a real Incus on Linux (docs/dev/PERFORMANCE-NOTES.md "An `isx shell` that ends, against a real Incus, on Linux").
   So byte-stream reads count what arrives, pongs included, in `millisSinceLastReceived()`, while still never writing.
 
 - **The forwarder leaks, so it needs a backstop and a recovery path.**
