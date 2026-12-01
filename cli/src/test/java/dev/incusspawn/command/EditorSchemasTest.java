@@ -179,18 +179,10 @@ class EditorSchemasTest {
         var schema = JqYaml.parse(read());
         assertEquals(Set.of("container", "vm", "kvm"), enumOf(schema.path("properties").path("type")));
         assertEquals(Arrays.stream(EnvEntry.Strategy.class.getEnumConstants())
-                        .map(s -> enumName(s)).collect(java.util.stream.Collectors.toSet()),
+                        .map(EnvEntry.Strategy::wireName).collect(java.util.stream.Collectors.toSet()),
                 enumOf(schema.path("properties").path("env").path("items").path("properties").path("strategy")));
         assertEquals(hostResourceModes(),
                 enumOf(schema.path("properties").path("host-resources").path("items").path("properties").path("mode")));
-    }
-
-    private static String enumName(EnvEntry.Strategy strategy) {
-        try {
-            return EnvEntry.Strategy.class.getField(strategy.name()).getAnnotation(JqName.class).value();
-        } catch (NoSuchFieldException e) {
-            throw new IllegalStateException(e);
-        }
     }
 
     private static Set<String> hostResourceModes() {
