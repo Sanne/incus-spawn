@@ -3044,7 +3044,7 @@ public class BuildCommand extends BaseCommand {
         if (parentCanonicalName != null) {
             incus.configSet(buildName, Metadata.PARENT, parentCanonicalName);
         }
-        incus.configSet(buildName, Metadata.CREATED, Metadata.today());
+        incus.configSet(buildName, Metadata.CREATED, Metadata.now());
         stampBuildVersion(buildName, imageDef, identityStamps);
         var memoryNeed = memoryNeed(imageDef, defs);
         if (memoryNeed != null) {
