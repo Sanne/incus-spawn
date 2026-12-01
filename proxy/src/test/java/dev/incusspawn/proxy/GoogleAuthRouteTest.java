@@ -1,6 +1,7 @@
 package dev.incusspawn.proxy;
 
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.util.Eventually;
 import io.hyperfoil.tools.jjq.value.JqValues;
 import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
@@ -17,6 +18,7 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Base64;
 import java.util.Map;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -409,6 +411,48 @@ class GoogleAuthRouteTest {
         // A second sign-in with nobody asked again is refused: the window closed with the exchange
         macOs(worker, keyed);
         assertEquals(403, token(form(exchangeForm("4/0Aagain"))).status());
+    }
+
+    private static ProxyActivity activityNow() {
+        var incarnations = proxy.instanceRegistry().incarnations();
+        return proxy.apiActivity.snapshot(incarnations.byName(), incarnations.view());
+    }
+
+    @Test
+    void onMacOsTheTrafficOfAProvenCallerIsCountedAsItsInstancesNotAsNobodys() throws Exception {
+        macOs(listed(INSTANCE, "10.166.11.2", SECRET, SECRET, null));
+        var before = activityNow();
+        var workerBefore = before.instances().get(INSTANCE);
+        var servedBefore = workerBefore == null ? 0 : workerBefore.traffic().total().requests();
+
+        // 1. Proven refresh before sign-in (401 NOT_SIGNED_IN, still identifies worker)
+        assertEquals(401, token(form(refreshForm(GooglePlaceholders.refreshToken(digest())))).status());
+        // 2. Sign-in code exchange (200, attributed to worker)
+        var kept = token(form(exchangeForm("4/0Aflow")));
+        assertEquals(200, kept.status(), kept.body());
+        var minted = GooglePlaceholders.digestOf(json(kept).pathText("access_token", ""));
+        // 3. Backend call using minted digest (200, attributed to worker)
+        assertEquals(200, backend(GoogleAccounts.BACKEND, "POST", "/v1internal:loadCodeAssist",
+                GooglePlaceholders.accessToken(minted)).status());
+        // 4. Backend call using instance proof (200, attributed to worker)
+        assertEquals(200, backend(GoogleAccounts.BACKEND, "POST", "/v1internal:loadCodeAssist",
+                GooglePlaceholders.accessToken(digest())).status());
+        // 5. Refused call with unknown proof (401, unattributed)
+        assertEquals(401, backend(GoogleAccounts.BACKEND, "POST", "/v1internal:loadCodeAssist",
+                GooglePlaceholders.accessToken(otherDigest())).status());
+
+        var refusedCounted = before.unattributed().total().requests() + 1;
+        Eventually.await("the refused request counted", Duration.ofSeconds(5),
+                () -> activityNow().unattributed().total().requests() >= refusedCounted,
+                () -> activityNow().unattributed().toString());
+        var activity = activityNow();
+        var worker = activity.instances().get(INSTANCE);
+        assertNotNull(worker, activity.toString());
+        assertEquals(servedBefore + 4, worker.traffic().total().requests(),
+                "refresh, sign-in, minted backend, and proven backend: " + worker);
+        assertTrue(worker.identifiedByProof(), worker.toString());
+        assertEquals(refusedCounted, activity.unattributed().total().requests(),
+                "only the refused one: " + activity.unattributed());
     }
 
     @Test

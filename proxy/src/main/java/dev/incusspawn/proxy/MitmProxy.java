@@ -1443,9 +1443,10 @@ public class MitmProxy {
             var byProofAlone = authorizes && byTokenAlone;
             // A caller only its proof or secret can name is counted once that has been checked
             var chatGptRoute = domain != null && !hostRoute && !mcp && chatGpt.handles(domain);
+            var googleAuthRoute = domain != null && !hostRoute && !mcp && !chatGptRoute && googleAuth.handles(domain);
             // isx mcp's, whichever name claimed it: one claimed by its TLS name alone ends in a 421
             var counted = mcp ? ProxyConfig.MCP_DOMAIN : domain;
-            var flow = countTraffic(clientReq, byTokenAlone && (authorizes || hostRoute || mcp || chatGptRoute)
+            var flow = countTraffic(clientReq, byTokenAlone && (authorizes || hostRoute || mcp || chatGptRoute || googleAuthRoute)
                     ? apiActivity.proofFlow(trafficDomain(counted)) : trafficFlow(caller, counted));
             if (domain == null && !mcp) {
                 sendError(clientReq.response(), 502, "Unknown domain");
@@ -1463,10 +1464,10 @@ public class MitmProxy {
                 // ChatGPT's own route (#1332): it identifies its caller by address and proof itself, by proof alone on macOS (#2497)
                 // On macOS its flow is the instance's the proof names, counted once it does
                 chatGpt.handle(clientReq, domain, address, byTokenAlone, identified -> begin(flow, identified), started);
-            } else if (googleAuth.handles(domain)) {
-                // Google sign-ins (#2443): likewise, by address and the digest a placeholder carries
-                begin(flow, caller);
-                googleAuth.handle(clientReq, domain, address, byTokenAlone, started);
+            } else if (googleAuthRoute) {
+                // Google sign-ins (#2443): likewise, by address and the digest a placeholder carries;
+                // on macOS its flow is the instance's the proof names, counted once it does
+                googleAuth.handle(clientReq, domain, address, byTokenAlone, identified -> begin(flow, identified), started);
             } else if (cache != null) {
                 if (hasBody(clientReq)) {
                     // An upload or a query (npm audit, a registry push): never from a cache, keyed by
