@@ -8,6 +8,9 @@
 #
 # Prints "held <k>" once every connection was tried (k of them were accepted), holds them
 # until its stdin ends, and then prints "open <k>": how many the other side had not closed.
+# On SIGUSR1 it prints "delivered <k>": how many received a data frame since the last SIGUSR1, or
+# since they were held, and counts again from there (#2851: do the streams still carry data
+# after a wake).
 # The first connection that is not accepted within 10 s ends the tries: a tunnel that holds no
 # more keeps the next one waiting, and each one after it would wait as long.
 # Used by measure-tunnel.sh and bench/vm-launcher-compare.sh (#2031).
@@ -20,7 +23,9 @@ my ($path, $n) = @ARGV;
 my $nonce = encode_base64(pack("C16", map { int rand 256 } 1 .. 16), "");
 my $ask = "GET /1.0/events?type=lifecycle HTTP/1.1\r\nHost: incus\r\nConnection: Upgrade\r\n"
         . "Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: $nonce\r\n\r\n";
-my (%sock, %buf, $held);
+my (%sock, %buf, %heard, $held);
+my $report = 0;
+$SIG{USR1} = sub { $report = 1 };
 for (1 .. $n) {
     socket(my $s, PF_UNIX, SOCK_STREAM, 0) or last;
     connect($s, pack_sockaddr_un($path)) or last;
@@ -39,6 +44,11 @@ $| = 1;
 print "held ", $held // 0, "\n";
 # Until stdin ends: answer each ping (0x89) with a masked pong, and drop anything else.
 while (1) {
+    if ($report) {
+        print "delivered ", scalar(grep { $heard{$_} } keys %sock), "\n";
+        %heard = ();
+        $report = 0;
+    }
     my $rin = "";
     vec($rin, 0, 1) = 1;
     vec($rin, $_, 1) = 1 for keys %sock;
@@ -60,8 +70,12 @@ while (1) {
             my $body = substr($buf{$fd}, $skip, $len);
             substr($buf{$fd}, 0, $skip + $len) = "";
             syswrite($s, pack("CC", 0x8A, 0x80 | length $body) . "\0\0\0\0" . $body) if ($op & 0x0F) == 9 && $skip == 2;
+            # Only a text or binary frame is delivery: a ping is the daemon's heartbeat, not an event.
+            $heard{$fd} = 1 if ($op & 0x0F) == 1 || ($op & 0x0F) == 2;
         }
     }
     last if $ended;
 }
+# A SIGUSR1 that came just before select blocked was not reported in the loop.
+print "delivered ", scalar(grep { $heard{$_} } keys %sock), "\n" if $report;
 print "open ", scalar(keys %sock), "\n";
