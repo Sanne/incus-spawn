@@ -956,7 +956,31 @@ Flush calls were counted with `strace -f -c`; times are medians of 5 alternating
 
 What this does not cover: a slower disk, a pool on a loop file (whose flushes also go through the host filesystem's journal), a VM build, a whole template build rather than one install, and a large clone on a slow disk.
 #2198's VM figures were taken on fast hardware too, so they do not bound a VM build on an old laptop or Mac.
-`bench/slow-disk-build.sh` times whole builds on emulated SATA and poor disks, a loop-file pool and VMs; it needs root on the block layer, which an isx container does not have.
+"Guest flushes during a whole template build, on emulated slow disks" below measures whole builds on emulated SATA and poor disks.
+
+## Guest flushes during a whole template build, on emulated slow disks (issue #2861)
+
+**On an emulated SATA SSD, dropping the guest's flushes takes a cold `tpl-java` chain from 149 s to 78 s; on an emulated poor disk, from 210 s to 89 s.**
+- **The whole difference is in the dnf steps.**
+  In the third run on the SATA profile, tpl-dev's package install took 37 s with flushes and 6.3 s with `eatmydata`, and tpl-java's took 82 s and 47 s.
+  The other steps took the same time in both modes.
+- **The flush a build without them would need costs nothing measurable:** `sync -f` on the pool after the build's stop took 0.05 to 0.08 s in every row, in both modes.
+- **Flushes made the runs spread more:** 146 to 167 s and 204 to 243 s with them, against 78 to 82 s and 83 to 94 s without.
+
+Measured on 2026-12-01 with `bench/slow-disk-build.sh tpl-java --disks=sata,poor --layouts=block --types=container --runs=3`, in its version before the clone rows were added (the build rows are unchanged since), in a quiet window.
+The host was a Fedora 45 Cloud VM (7 vCPUs, 12 GiB, kernel 7.2.11, Incus 6.23, rpm 6.1.0, dnf5 5.4.6) nested in an isx VM on the AMD Ryzen 9 9950X3D2 workstation, whose disk is a PCIe 5 NVMe.
+The isx VM's kernel has no device-mapper, so dm-delay ran in the nested VM, on a loop device over a file on its virtio disk.
+The pool was btrfs straight on the dm-delay device: `sata` delays each flush 5 ms and caps reads and writes at 400 MB/s, `poor` 20 ms and 100 MB/s.
+Each build was a cold `isx build tpl-java --with-parents` (tpl-minimal, tpl-dev, tpl-java) after a warm-up build that filled the DNF cache, so packages came from that cache.
+Medians of 3 runs, in seconds; the total is the build plus `sync -f` on the pool:
+
+| disk | with flushes | with `eatmydata` | saved |
+|---|---|---|---|
+| `sata`: 5 ms per flush, 400 MB/s | 149.37 | 78.37 | 71 |
+| `poor`: 20 ms per flush, 100 MB/s | 210.40 | 88.88 | 122 |
+
+What this does not cover: the `none` baseline on the same nested host, a pool on a loop file, a VM build, a large clone, and a real slow disk rather than an emulated one.
+The bench script has rows for the first four (`--disks=none`, `--layouts=loopfile`, `--types=vm`, `--git-repo`); a full matrix takes several hours.
 
 ## Branch setup: the static address (issue #801)
 
