@@ -959,6 +959,9 @@ Incus accepts the setting on a host that cannot idmap the mount and fails only t
 So a start that Incus fails on the cache device removes the device and starts once more without it (`InstanceLifecycle.startInstance`, `DnfCacheDevice.failedStart`), and any other start failure stands.
 What this gives up: on such a host every build starts twice and runs without the cache, with a warning each time.
 A failed or interrupted build kept for inspection tries the device's removal again once it is stopped, and its warning says when it still holds the cache, since `isx clean dnf` cannot delete the volume while it does.
+`isx doctor` names every instance the volume's `used_by` lists, with the device's removal as its fix, which checks again for a build first (`DoctorCommand.dnfCacheHolders`, #2849).
+It leaves out a `<template>-rebuilding` instance while `TemplateLock.building` is held for its template, since that is a build in progress.
+Its probe takes the lock for an instant, so a build starting in that instant is refused as if another were under way; doctor is run by a person, so that is rare.
 The package **install/upgrade** paths (and the VM rootfs dependency install, which runs only when `growpart`/`resize2fs`/`xfs_growfs` are missing: the prebaked VM image ships them, and a no-op dnf install still costs seconds of metadata loading) use `--setopt=keepcache=true` so downloaded RPMs persist, `--setopt=metadata_expire=3600` (1 hour) so repeated builds within that window skip metadata downloads, and `--setopt=max_parallel_downloads` (scaled to `CpuInfo.logicalCores()`, capped at dnf's practical max of 20) to parallelize the download phase.
 The rpm transaction itself is serial.
 These shared flags are centralized in `BuildProgress.DNF_BASE_OPTS` and spliced on by `dnfCommand(...)`.

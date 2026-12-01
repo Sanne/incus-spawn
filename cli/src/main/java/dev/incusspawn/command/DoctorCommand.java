@@ -22,7 +22,9 @@ import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusDiagnostics;
 import dev.incusspawn.incus.InstanceSubvolumes;
 import dev.incusspawn.incus.Metadata;
+import dev.incusspawn.lifecycle.DnfCacheDevice;
 import dev.incusspawn.lifecycle.InstanceNetwork;
+import dev.incusspawn.lifecycle.TemplateLock;
 import dev.incusspawn.proxy.BridgeDns;
 import dev.incusspawn.proxy.CertificateAuthority;
 import dev.incusspawn.proxy.CredentialProof;
@@ -938,6 +940,7 @@ public class DoctorCommand extends BaseCommand {
             findings.addAll(checkInstancesOffCowPool(incus, pool, pools));
             findings.addAll(checkDiskAccounting(pool, pools.get(pool)));
             findings.addAll(checkSubvolumes(incus, pool, pools.get(pool)));
+            findings.addAll(dnfCacheHolders(incus, pool, TemplateLock::buildInProgress));
             var info = poolInfo.get(pool);
             findings.addAll(CowPoolBacking.doctorFindings(pool, info, CowPoolBacking::filesystemType,
                     incus::setPoolConfig));
@@ -1399,6 +1402,41 @@ public class DoctorCommand extends BaseCommand {
             }
         } catch (Exception ignored) {}
         return findings;
+    }
+
+    /**
+     * An instance left holding the shared DNF cache (#2849), such as a build that failed or was
+     * interrupted: {@code isx clean dnf} cannot delete the volume while one does. A build's
+     * {@code <template>-rebuilding} instance holds it only while that build runs, which
+     * {@code buildInProgress} tells by the template's build lock, so a running build is not named.
+     */
+    static List<Finding> dnfCacheHolders(IncusClient incus, String pool, Predicate<String> buildInProgress) {
+        List<String> holders;
+        try {
+            holders = incus.storageVolumeHolders(pool, GuestProvisioning.DNF_CACHE_VOLUME);
+        } catch (Exception e) {
+            return List.of();
+        }
+        var findings = new ArrayList<Finding>();
+        for (var name : holders) {
+            if (isRunningBuild(name, buildInProgress)) continue;
+            findings.add(Finding.warn(name + " holds the DNF cache",
+                    "it still has the build cache attached, and 'isx clean dnf' cannot delete the cache while it does",
+                    new Remediation("Remove the DNF cache from " + name, false, () -> {
+                        // A build may have started under this name since the check: leave it its cache
+                        if (isRunningBuild(name, buildInProgress)) {
+                            throw new IllegalStateException("a build of " + name + " started meanwhile");
+                        }
+                        incus.deviceRemove(name, DnfCacheDevice.NAME);
+                    })));
+        }
+        return findings;
+    }
+
+    /** Whether {@code name} is the {@code <template>-rebuilding} instance of a build under way. */
+    private static boolean isRunningBuild(String name, Predicate<String> buildInProgress) {
+        return name.endsWith(BuildCommand.REBUILDING_SUFFIX) && buildInProgress.test(
+                name.substring(0, name.length() - BuildCommand.REBUILDING_SUFFIX.length()));
     }
 
     private Finding findDnfCache(IncusClient incus, String pool) {

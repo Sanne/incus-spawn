@@ -69,6 +69,18 @@ public final class TemplateLock {
     }
 
     /**
+     * Whether an isx process on this host is building or updating {@code template} right now: it
+     * holds {@link #building}. Tells a build's instance from one an ended build left (#2849). The
+     * probe takes the hold for an instant, so a build starting in that instant is refused as if
+     * another were under way.
+     */
+    public static boolean buildInProgress(String template) {
+        var held = building(template);
+        held.ifPresent(Held::close);
+        return held.isEmpty();
+    }
+
+    /**
      * Hold {@code template} in place until closed: a {@link #replace} waits for it. Take it before
      * looking the template up, and keep it until the copy from it is made. A name no instance can
      * have is held by nothing: the lookup will find nothing to copy.

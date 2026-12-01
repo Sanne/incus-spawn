@@ -2541,6 +2541,36 @@ public class IncusClient {
     }
 
     /**
+     * The instances that hold the custom volume, from its {@code used_by}, in Incus's order; empty
+     * when the volume does not exist. A snapshot's hold is not listed. As
+     * {@link #storageVolumeExists}, any error but a 404 throws.
+     */
+    public List<String> storageVolumeHolders(String pool, String volumeName) {
+        var resp = http().get("/1.0/storage-pools/" + pool + "/volumes/custom/" + volumeName);
+        if (resp.statusCode() == 404) return List.of();
+        if (!resp.isSuccess()) {
+            throw new IncusException("Failed to look up storage volume " + volumeName + " in pool " + pool
+                    + ": " + resp.body().pathText("error", "unknown error"));
+        }
+        var holders = new ArrayList<String>();
+        for (var entry : resp.body().path("metadata").path("used_by").asList()) {
+            var name = instanceOfUrl(entry.asText(""));
+            if (name != null && !holders.contains(name)) holders.add(name);
+        }
+        return holders;
+    }
+
+    /** The instance a {@code used_by} URL names, or null for anything else, such as a snapshot or a profile. */
+    static String instanceOfUrl(String url) {
+        var prefix = "/1.0/instances/";
+        if (!url.startsWith(prefix)) return null;
+        var rest = url.substring(prefix.length());
+        int query = rest.indexOf('?');
+        if (query >= 0) rest = rest.substring(0, query);
+        return rest.isEmpty() || rest.contains("/") ? null : rest;
+    }
+
+    /**
      * Whether the custom volume exists. Only a 404 means it does not: any other error throws, so a
      * caller never reports a volume it could not ask about as absent.
      */
