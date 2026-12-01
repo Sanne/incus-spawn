@@ -156,8 +156,19 @@ public final class McpClients {
     /** Gemini CLI: {@code mcpServers} in its {@code settings.json}, which expands {@code ${VAR}} when it loads the file. */
     public static final McpClient GEMINI = jsonFile("gemini", GeminiSetup.CONFIG_PATH, false, McpClients::geminiEntry);
 
-    /** Bob Shell, a Gemini CLI fork: the same {@code mcpServers} in {@code ~/.bob/settings/settings.json}. */
-    public static final McpClient BOB = jsonFile("bob", BobSetup.SETTINGS_PATH, false, McpClients::geminiEntry);
+    /** Bob Shell: {@code mcpServers} in {@code ~/.bob/settings/mcp.json}, with {@code url} for remote servers. */
+    public static final McpClient BOB = jsonFile("bob", BobSetup.MCP_PATH, true, McpClients::bobEntry);
+
+    static JqObject bobEntry(McpServer server) {
+        var entry = JqObject.builder(4);
+        if (server.stdio()) {
+            stdio(entry, server);
+        } else {
+            entry.put("url", server.url());
+            bearerHeader(entry, server);
+        }
+        return entry.build();
+    }
 
     static JqObject geminiEntry(McpServer server) {
         var entry = JqObject.builder(4);

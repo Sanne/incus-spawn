@@ -189,6 +189,12 @@ class McpServerEntryTest {
         assertTrue(gemini.toJsonString().contains("\"theme\":\"x\""));
         var http = ((JqObject) servers.get("atlassian")).toJsonString();
         assertTrue(http.contains("\"httpUrl\"") && http.contains("Bearer ${ATLASSIAN_MCP_AUTH}"), http);
+        var bob = JqValues.parse(McpClients.mergeServers("{}", "p", List.of(STDIO, HTTP), List.of(),
+                McpClients::bobEntry));
+        var bobServers = (JqObject) ((JqObject) bob).get("mcpServers");
+        var bobHttp = ((JqObject) bobServers.get("atlassian")).toJsonString();
+        assertTrue(bobHttp.contains("\"url\"") && !bobHttp.contains("\"httpUrl\"")
+                && bobHttp.contains("Bearer ${ATLASSIAN_MCP_AUTH}"), bobHttp);
         var copilot = JqValues.parse(McpClients.mergeServers("{}", "p", List.of(STDIO, HTTP), List.of(),
                 McpClients::copilotEntry)).toJsonString();
         assertTrue(copilot.contains("\"type\":\"local\"") && copilot.contains("\"type\":\"http\"")
