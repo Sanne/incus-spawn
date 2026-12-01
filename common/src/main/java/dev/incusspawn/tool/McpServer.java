@@ -1,5 +1,6 @@
 package dev.incusspawn.tool;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -36,7 +37,8 @@ public record McpServer(String name, String description, List<String> command, M
 
     /**
      * Stands for the template's repositories in a server's {@code env} and {@code command}: their
-     * paths across the template chain, comma-separated, or empty when it has none. Expanded when
+     * paths across the template chain, comma-separated, or empty when it has none; a command
+     * argument that is the placeholder alone becomes one argument per path. Expanded when
      * the build registers the server, after every layer's repos are cloned ({@link #expandRepos}).
      */
     public static final String REPO_PATHS = "${isx_repo_paths}";
@@ -72,7 +74,7 @@ public record McpServer(String name, String description, List<String> command, M
      */
     public static List<McpServer> forEach(ToolDef.McpEntry entry, Map<String, String> params,
                                           List<Map<String, String>> items, java.util.function.Consumer<String> warn) {
-        var result = new java.util.ArrayList<McpServer>();
+        var result = new ArrayList<McpServer>();
         for (var item : items) {
             UnaryOperator<String> sub = s -> {
                 if (s == null) return null;
@@ -111,18 +113,26 @@ public record McpServer(String name, String description, List<String> command, M
     }
 
     /**
-     * This server as the build registers it: {@link #REPO_PATHS} in its command and environment
-     * replaced by {@code repoPaths}, and each variable left empty not set at all, which is what an
-     * unset parameter means to the server.
+     * This server as the build registers it: a command argument that is {@link #REPO_PATHS} alone
+     * replaced by one argument per path (none when there are none), the placeholder within any other
+     * argument or variable by the paths comma-separated, and each variable left empty not set at
+     * all, which is what an unset parameter means to the server. The program itself is never split,
+     * so a stdio command keeps a first word.
      */
-    public McpServer expandRepos(String repoPaths) {
-        UnaryOperator<String> sub = s -> s.replace(REPO_PATHS, repoPaths);
+    public McpServer expandRepos(List<String> repoPaths) {
+        var joined = String.join(",", repoPaths);
+        var args = new ArrayList<String>();
+        for (int i = 0; i < command.size(); i++) {
+            var arg = command.get(i);
+            if (i > 0 && arg.equals(REPO_PATHS)) args.addAll(repoPaths);
+            else args.add(arg.replace(REPO_PATHS, joined));
+        }
         var expanded = new LinkedHashMap<String, String>();
         env.forEach((k, v) -> {
-            var value = sub.apply(v);
+            var value = v.replace(REPO_PATHS, joined);
             if (!value.isEmpty()) expanded.put(k, value);
         });
-        return new McpServer(name, description, command.stream().map(sub).toList(), expanded, url, bearerTokenEnv);
+        return new McpServer(name, description, args, expanded, url, bearerTokenEnv);
     }
 
     /**

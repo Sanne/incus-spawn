@@ -32,16 +32,39 @@ class McpServerEntryTest {
                   roots: { type: string, default: "${isx_repo_paths}" }
                 mcp:
                   - name: s
-                    command: [srv, --root, "${param_roots}"]
+                    command: [srv, --root, "${param_roots}", "--all=${isx_repo_paths}"]
                     env: { ROOTS: "${param_roots}", EMPTY: "" }
                 """);
         assertEquals(List.of(), tool.unknownKeyWarnings());
         var setup = new YamlToolSetup(tool);
         var resolved = ParameterResolver.resolve(setup.parameters(), Map.of()).resolvedValues();
-        var server = setup.mcpServers(resolved).getFirst().expandRepos("/home/agentuser/a,/home/agentuser/b");
-        assertEquals(List.of("srv", "--root", "/home/agentuser/a,/home/agentuser/b"), server.command());
+        var server = setup.mcpServers(resolved).getFirst().expandRepos(List.of("/home/agentuser/a", "/home/agentuser/b"));
+        // An argument that is the placeholder alone becomes one argument per path; within one, the paths are comma-separated
+        assertEquals(List.of("srv", "--root", "/home/agentuser/a", "/home/agentuser/b", "--all=/home/agentuser/a,/home/agentuser/b"),
+                server.command());
         // An empty value is a variable not set
         assertEquals(Map.of("ROOTS", "/home/agentuser/a,/home/agentuser/b"), server.env());
+    }
+
+    @Test
+    void aWholeArgumentOfNoRepositoriesIsDropped() throws Exception {
+        var tool = def("""
+                name: t
+                mcp:
+                  - name: s
+                    command: [srv, "${isx_repo_paths}"]
+                    env: { ROOTS: "${isx_repo_paths}" }
+                """);
+        var server = new YamlToolSetup(tool).mcpServers(Map.of()).getFirst().expandRepos(List.of());
+        assertEquals(List.of("srv"), server.command());
+        assertEquals(Map.of(), server.env());
+    }
+
+    @Test
+    void theProgramIsNeverSplitIntoPaths() throws Exception {
+        var tool = def("name: t\nmcp:\n  - name: s\n    command: [\"${isx_repo_paths}\"]\n");
+        var server = new YamlToolSetup(tool).mcpServers(Map.of()).getFirst().expandRepos(List.of());
+        assertEquals(List.of(""), server.command());
     }
 
     @Test

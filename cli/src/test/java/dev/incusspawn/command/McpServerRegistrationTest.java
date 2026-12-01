@@ -162,7 +162,7 @@ class McpServerRegistrationTest {
     @Test
     void twoToolsDeclaringOneServerFailTheBuild() throws Exception {
         var other = new BuildTools.ResolvedTool("other", yamlTool("name: other\nmcp:\n  - name: srv\n    command: [x]\n"), Map.of());
-        var e = assertThrows(IncusException.class, () -> McpServerRegistration.servers(List.of(server(), other), ""));
+        var e = assertThrows(IncusException.class, () -> McpServerRegistration.servers(List.of(server(), other), List.of()));
         assertTrue(e.getMessage().contains("declared by both the srv and the other tools"), e.getMessage());
     }
 

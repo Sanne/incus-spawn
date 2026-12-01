@@ -144,12 +144,12 @@ final class McpServerRegistration {
     }
 
     /** As {@link #servers(Iterable, String, ServedItems)}, for tools that repeat no server. */
-    static List<Declared> servers(Iterable<ResolvedTool> tools, String repoPaths) {
+    static List<Declared> servers(Iterable<ResolvedTool> tools, List<String> repoPaths) {
         return servers(tools, repoPaths, ServedItems.NONE);
     }
 
     /** Every tool's servers, as registered; two tools declaring one name fail the build. */
-    static List<Declared> servers(Iterable<ResolvedTool> tools, String repoPaths, ServedItems served) {
+    static List<Declared> servers(Iterable<ResolvedTool> tools, List<String> repoPaths, ServedItems served) {
         var byName = new LinkedHashMap<String, Declared>();
         for (var tool : tools) {
             var declared = new ArrayList<>(tool.setup().mcpServers(tool.parameters()));
@@ -168,11 +168,11 @@ final class McpServerRegistration {
         return List.copyOf(byName.values());
     }
 
-    /** {@link McpServer#REPO_PATHS}: the paths of the chain's repositories, comma-separated. */
-    static String repoPaths(ImageDef imageDef, Map<String, ImageDef> defs) {
+    /** {@link McpServer#REPO_PATHS}: the paths of the chain's repositories. */
+    static List<String> repoPaths(ImageDef imageDef, Map<String, ImageDef> defs) {
         return GuestProvisioning.chainRepos(imageDef, defs).stream()
                 .map(repo -> GuestProvisioning.expandHome(repo.getPath()))
-                .distinct().collect(Collectors.joining(","));
+                .distinct().toList();
     }
 
     /** {@link #RECORD}, by agent; a line that is not one isx writes is ignored. */
