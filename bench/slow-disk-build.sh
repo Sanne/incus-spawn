@@ -6,9 +6,10 @@
 # about the old laptop a template build is meant to be bearable on. This emulates slower disks and
 # times a whole template chain built from scratch on them:
 #
-#   disk      the pool's block device: a dm-delay device whose flushes wait --flush-ms, read and
-#             written at most --mbps through Incus's limits.read and limits.write on the default
-#             profile's root disk (containers: the cgroup's io.max; VMs: QEMU's throttling).
+#   disk      the pool's block device: a dm-delay device whose flushes wait the profile's delay,
+#             read and written at most at the profile's throughput through cgroup io.max
+#             (containers: Incus's limits.read and limits.write on the default profile's root
+#             disk; VMs: io.max on incus.service, where QEMU runs; see set_limits).
 #             Profiles: `sata` (400 MB/s, 5 ms per flush), `poor` (100 MB/s, 20 ms per flush),
 #             `none` (the same loop and dm-delay stack with no delay and no cap, as the baseline).
 #   layout    `block`: the btrfs pool straight on that device.
@@ -29,7 +30,8 @@
 #             execs do, and an exec that starts before the share is mounted runs without it.
 #   clone     with --git-repo, a clone of that bare repository (`git clone --no-local`, so it
 #             writes a pack) in a copy of the built template, as root, on the same slow pool:
-#             with Git's default flushes and with `core.fsync=none`, each followed by `sync -f`.
+#             with Git's default flushes and with `core.fsync=none`, each followed by `sync -f`
+#             (in a VM, the clone's time also covers the guest's own `sync`).
 #             This is the Git half of the question, which the build rows cannot answer.
 #
 # Each row is a cold `isx build <template> --with-parents --yes` (every layer from the base
@@ -136,6 +138,8 @@ fi
 printf '%s\n' "$profile" > "$OUT/default-profile.yaml"
 LOOPS=()
 MOUNTED=
+POOL_DEV=
+QEMU_CGROUP=/sys/fs/cgroup/system.slice/incus.service
 cleanup() {
     set +e
     teardown_pool
@@ -154,7 +158,9 @@ teardown_pool() {
     # delete a pool a profile still names: so the pool is emptied first, then the default profile
     # goes back, then the pool goes.
     if incus storage show "$POOL" >/dev/null 2>&1; then
-        incus storage volume list "$POOL" -f json | jq -r '.[] | "\(.type) \(.name)"' |
+        # Instances first, so no custom volume or image is still attached when its turn comes.
+        incus storage volume list "$POOL" -f json |
+        jq -r 'sort_by(if .type == "container" or .type == "virtual-machine" then 0 else 1 end) | .[] | "\(.type) \(.name)"' |
         while read -r type name; do
             case "$type" in
                 container|virtual-machine) incus delete -f "${name%%/*}" >/dev/null 2>&1 ;;
@@ -164,6 +170,7 @@ teardown_pool() {
         done
     fi
     incus profile edit default < "$OUT/default-profile.yaml"
+    clear_qemu_limit
     if incus storage show "$POOL" >/dev/null 2>&1; then
         incus storage delete "$POOL" || echo "Warning: could not delete pool $POOL" >&2
     fi
@@ -174,6 +181,7 @@ teardown_pool() {
         sudo losetup -d "${LOOPS[i]}" 2>/dev/null
     done
     LOOPS=()
+    POOL_DEV=
     sudo dmsetup remove "$DM" 2>/dev/null
     sudo rm -f "$BACKING_DIR/isx-slow.img"
     [ -z "$MOUNTED" ] || sudo rmdir "$MOUNTED" 2>/dev/null
@@ -183,7 +191,7 @@ teardown_pool() {
 # The slow device: a sparse file on a loop device with direct I/O (so the host's page cache does
 # not absorb what the emulation slows down), under dm-delay with the profile's flush delay.
 make_pool() {   # $1 = disk, $2 = layout
-    local flush_ms backing loop sectors pool_dev
+    local flush_ms backing loop sectors
     flush_ms=$(disk_flush_ms "$1")
     backing="$BACKING_DIR/isx-slow.img"
     sudo truncate -s "${SIZE_GIB}G" "$backing"
@@ -192,32 +200,54 @@ make_pool() {   # $1 = disk, $2 = layout
     sectors=$(sudo blockdev --getsz "$loop")
     # delay <dev> <off> <read ms> <write dev> <off> <write ms> <flush dev> <off> <flush ms>
     sudo dmsetup create "$DM" --table "0 $sectors delay $loop 0 0 $loop 0 0 $loop 0 $flush_ms"
-    pool_dev=/dev/mapper/$DM
+    POOL_DEV=/dev/mapper/$DM
     if [ "$2" = loopfile ]; then
         MOUNTED=/mnt/isx-slow
-        sudo mkfs.ext4 -q -F "$pool_dev"
+        sudo mkfs.ext4 -q -F "$POOL_DEV"
         sudo mkdir -p "$MOUNTED"
-        sudo mount "$pool_dev" "$MOUNTED"
+        sudo mount "$POOL_DEV" "$MOUNTED"
         LOOPS+=(umount)
         sudo truncate -s "$((SIZE_GIB - 4))G" "$MOUNTED/pool.img"
         # Incus attaches its own loop pools with direct I/O, as isx init's pool has it.
-        pool_dev=$(sudo losetup -f --show --direct-io=on "$MOUNTED/pool.img")
-        LOOPS+=("$pool_dev")
+        POOL_DEV=$(sudo losetup -f --show --direct-io=on "$MOUNTED/pool.img")
+        LOOPS+=("$POOL_DEV")
     fi
-    incus storage create "$POOL" btrfs source="$pool_dev" >/dev/null
+    incus storage create "$POOL" btrfs source="$POOL_DEV" >/dev/null
 }
 
 # The default profile's root disk on the pool, capped at the profile's throughput.
-set_limits() {   # $1 = disk
-    local mbps
+# Containers: Incus's limits.read and limits.write on the root disk, which Incus applies as the
+# container's io.max. VMs: io.max on incus.service, the cgroup QEMU runs in, for the device the
+# pool sits on. Incus's own limits cannot be used for a VM: it applies them through QEMU's
+# block_set_io_throttle, which fails on the virtio-blk root bus isx gives a VM ("Device does not
+# have a block device backend", Incus 6.23, QEMU 11.1), so the build would not start. io.max on
+# incus.service also slows the daemon's own I/O on that device, as a slow disk would.
+set_limits() {   # $1 = disk, $2 = type
+    local mbps bytes
     mbps=$(disk_mbps "$1")
     incus profile device set default root pool="$POOL"
-    if [ "$mbps" -gt 0 ]; then
-        incus profile device set default root limits.read="${mbps}MB" limits.write="${mbps}MB"
+    incus profile device unset default root limits.read 2>/dev/null || true
+    incus profile device unset default root limits.write 2>/dev/null || true
+    clear_qemu_limit
+    [ "$mbps" -gt 0 ] || return 0
+    if [ "$2" = vm ]; then
+        [ -e "$QEMU_CGROUP/io.max" ] || die "$QEMU_CGROUP has no io.max; enable the io controller for system.slice"
+        bytes=$((mbps * 1000 * 1000))
+        echo "$(dev_numbers "$POOL_DEV") rbps=$bytes wbps=$bytes" | sudo tee "$QEMU_CGROUP/io.max" >/dev/null
     else
-        incus profile device unset default root limits.read 2>/dev/null || true
-        incus profile device unset default root limits.write 2>/dev/null || true
+        incus profile device set default root limits.read="${mbps}MB" limits.write="${mbps}MB"
     fi
+}
+
+dev_numbers() {   # $1 = block device; prints major:minor
+    local real
+    real=$(readlink -f "$1")
+    echo "$((16#$(stat -c %t "$real"))):$((16#$(stat -c %T "$real")))"
+}
+
+clear_qemu_limit() {
+    [ -n "$POOL_DEV" ] && [ -e "$POOL_DEV" ] || return 0
+    echo "$(dev_numbers "$POOL_DEV") rbps=max wbps=max" | sudo tee "$QEMU_CGROUP/io.max" >/dev/null 2>&1 || true
 }
 
 set_mode() {   # $1 = mode
@@ -243,21 +273,30 @@ start_probe() {   # $1 = name, $2 = path that must exist, or empty
     die "$1 did not come up with ${2:-/} within two minutes"
 }
 
-# Proves, on a probe of the given type, that the preload reaches an exec'd command and, for a
-# container, that the profile's throughput cap reached its cgroup's io.max. A VM's cap is QEMU's
-# throttle, which this does not read, so the VM rows rest on Incus applying it.
-check_probe() {   # $1 = type, $2 = disk
-    local probe=isx-slow-probe maps iomax
-    start_probe "$probe" "$LIB_DIR/libeatmydata.so"
-    maps=$(incus exec "$probe" -- cat /proc/self/maps 2>&1 || true)
-    iomax=
-    if [ "$1" = container ] && [ "$(disk_mbps "$2")" -gt 0 ]; then
+# Proves, on a probe of the given type, that the profile's throughput cap is in place (a
+# container's cgroup io.max, or incus.service's for a VM, with QEMU in that cgroup) and, when
+# asked, that the preload reaches an exec'd command.
+check_probe() {   # $1 = type, $2 = disk, $3 = "preload" to check the preload
+    local probe=isx-slow-probe maps='' iomax='' pid
+    if [ "${3:-}" = preload ]; then
+        start_probe "$probe" "$LIB_DIR/libeatmydata.so"
+        maps=$(incus exec "$probe" -- cat /proc/self/maps 2>&1 || true)
+    else
+        start_probe "$probe" ""
+    fi
+    if [ "$(disk_mbps "$2")" -gt 0 ] && [ "$1" = vm ]; then
+        # The cap is written by set_limits itself, so what needs proving is that QEMU runs under it.
+        pid=$(incus query "/1.0/instances/$probe/state" | jq -r .pid)
+        if grep -q '/system.slice/incus.service' "/proc/$pid/cgroup" 2>/dev/null; then
+            iomax=$(cat "$QEMU_CGROUP/io.max")
+        fi
+    elif [ "$(disk_mbps "$2")" -gt 0 ]; then
         iomax=$(sudo find /sys/fs/cgroup -maxdepth 3 -path "*lxc.payload.$probe*" -name io.max -exec cat {} + 2>/dev/null || true)
     fi
     incus delete -f "$probe" >/dev/null
-    grep -q libeatmydata <<<"$maps" || die "a $1 did not preload libeatmydata; the eatmydata rows would measure nothing"
-    if [ "$1" = container ] && [ "$(disk_mbps "$2")" -gt 0 ]; then
-        grep -q 'wbps=[0-9]' <<<"$iomax" || die "the $2 throughput cap did not reach the container's io.max; the $2 rows would differ from none only by the flush delay"
+    [ "${3:-}" != preload ] || grep -q libeatmydata <<<"$maps" || die "a $1 did not preload libeatmydata; the eatmydata rows would measure nothing"
+    if [ "$(disk_mbps "$2")" -gt 0 ]; then
+        grep -q 'wbps=[0-9]' <<<"$iomax" || die "the $2 throughput cap did not reach the $1's io.max; the $2 rows would differ from none only by the flush delay"
     fi
 }
 
@@ -268,6 +307,7 @@ clone_rows() {   # $1 = disk, $2 = layout, $3 = type
     start_probe "$probe" ""
     incus config device add "$probe" isx-bench-repo disk source="$GIT_REPO" path=/srv/bench-repo.git readonly=true >/dev/null
     for _ in $(seq 1 120); do incus exec "$probe" -- test -f /srv/bench-repo.git/HEAD >/dev/null 2>&1 && break; sleep 1; done
+    incus exec "$probe" -- test -f /srv/bench-repo.git/HEAD || die "$GIT_REPO did not appear in $probe within two minutes"
     for run in $(seq 1 "$RUNS"); do
         gmodes="flushes nofsync"
         (( run % 2 )) || gmodes="nofsync flushes"
@@ -275,11 +315,17 @@ clone_rows() {   # $1 = disk, $2 = layout, $3 = type
             fsync_args=()
             [ "$gmode" = nofsync ] && fsync_args=(-c core.fsync=none)
             incus exec "$probe" -- rm -rf /root/bench-clone
+            # A VM keeps its own page cache: flush it and drop it too, or the first clone alone
+            # reads the repository cold.
+            [ "$3" = vm ] && incus exec "$probe" -- sh -c 'sync && echo 3 > /proc/sys/vm/drop_caches'
             host_drop
             t0=$(now)
             # The share belongs to another user as the guest sees it, so Git is told to trust it.
             incus exec "$probe" -- git -c safe.directory='*' "${fsync_args[@]}" clone -q --no-local \
                 file:///srv/bench-repo.git /root/bench-clone >&2
+            # A VM's dirty pages stay in the guest, out of reach of the host's sync -f, so the
+            # guest's own sync belongs to the clone; without it core.fsync=none would look free.
+            [ "$3" = vm ] && incus exec "$probe" -- sync
             c=$(since "$t0")
             s=$(pool_sync)
             echo "clone,$1,$2,$3,$gmode,$run,$c,$s,$(awk -v a="$c" -v b="$s" 'BEGIN { printf "%.2f\n", a + b }')"
@@ -311,13 +357,16 @@ for disk in ${DISKS//,/ }; do
     for layout in ${LAYOUTS//,/ }; do
         echo "==> $disk disk, $layout pool"
         make_pool "$disk" "$layout"
-        set_limits "$disk"
         for type in ${TYPES//,/ }; do
+            set_limits "$disk" "$type"
             echo "  warm-up build ($type)"
             set_mode flushes
             build "$type" "$OUT/$disk-$layout-$type-warmup.log" >/dev/null
             pool_sync >/dev/null
-            case ",$MODES," in *,eatmydata,*) set_mode eatmydata; check_probe "$type" "$disk" ;; esac
+            case ",$MODES," in
+                *,eatmydata,*) set_mode eatmydata; check_probe "$type" "$disk" preload ;;
+                *) check_probe "$type" "$disk" ;;
+            esac
             for run in $(seq 1 "$RUNS"); do
                 # Alternate which mode goes first, so neither always follows the other's build.
                 modes=${MODES//,/ }
