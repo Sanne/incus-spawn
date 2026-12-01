@@ -800,7 +800,8 @@ It registers every server with every agent the image has, so the order of the to
 A child template that adds Codex gets its ancestors' servers, and Codex or opencode rewriting its config whole during setup costs nothing, since the step runs after.
 Claude Code, Codex and Pi are driven through their own `mcp add` and `mcp remove`, as agentuser, so each CLI stays the authority on its own file.
 opencode's `mcp add` has no remove and rewrites the `opencode.json` of the directory it runs in, so isx merges its entries into the user config `OpencodeSetup` already writes.
-Gemini CLI, Bob Shell and Copilot are merged the same way, into the `mcpServers` of `~/.gemini/settings.json`, `~/.bob/settings/settings.json` and `~/.copilot/mcp-config.json`, with every other key kept.
+Gemini CLI, Bob Shell and Copilot are merged the same way, into the `mcpServers` of `~/.gemini/settings.json`, `~/.bob/settings/mcp.json` and `~/.copilot/mcp-config.json`, with every other key kept.
+Bob reads its servers from that file alone, never from its `settings.json`, and a remote one under `url` where Gemini CLI writes `httpUrl` (#2868).
 Gemini's `gemini mcp add` would expand a token into the file, which the merge avoids.
 Antigravity CLI is merged into `~/.gemini/config/mcp_config.json`, a remote server under `serverUrl`, as its own `agy mcp add` writes it.
 It expands no variable there, so a server with `bearer-token-env` is written as a stdio server running `McpStdioBridge`, which reads the variable when agy starts it, and no token is written into the file (#2476, docs/dev/MCP-ANTIGRAVITY-DELEGATION.md).

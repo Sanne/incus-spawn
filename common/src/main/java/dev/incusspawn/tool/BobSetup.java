@@ -128,6 +128,7 @@ public class BobSetup implements ToolSetup {
     }
 
     static final String SETTINGS_PATH = "/home/agentuser/.bob/settings/settings.json";
+    static final String MCP_PATH = "/home/agentuser/.bob/settings/mcp.json";
 
     @Override
     public McpClient mcpClient() { return McpClients.BOB; }

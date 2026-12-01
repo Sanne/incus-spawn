@@ -1,8 +1,11 @@
 package dev.incusspawn.tool;
 
+import dev.incusspawn.incus.Container;
+import dev.incusspawn.incus.IncusClient;
 import io.hyperfoil.tools.jjq.value.JqObject;
 import io.hyperfoil.tools.jjq.value.JqValues;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
@@ -192,10 +195,33 @@ class McpServerEntryTest {
         // Bob Shell expands only ${env:VAR} and would send a bare ${VAR} as written (#2870)
         var bob = ((JqObject) McpClients.bobEntry(HTTP).get("headers")).get(McpClients.AUTHORIZATION);
         assertEquals("\"Bearer ${env:ATLASSIAN_MCP_AUTH}\"", bob.toJsonString());
+        var bobServers = (JqObject) ((JqObject) JqValues.parse(McpClients.mergeServers("{}", "p", List.of(STDIO, HTTP),
+                List.of(), McpClients::bobEntry))).get("mcpServers");
+        var bobHttp = ((JqObject) bobServers.get("atlassian")).toJsonString();
+        assertTrue(bobHttp.contains("\"url\"") && !bobHttp.contains("\"httpUrl\""), bobHttp);
         var copilot = JqValues.parse(McpClients.mergeServers("{}", "p", List.of(STDIO, HTTP), List.of(),
                 McpClients::copilotEntry)).toJsonString();
         assertTrue(copilot.contains("\"type\":\"local\"") && copilot.contains("\"type\":\"http\"")
                 && copilot.contains("\"tools\":[\"*\"]"), copilot);
+    }
+
+    /** Bob Shell reads its servers from {@code ~/.bob/settings/mcp.json} alone, never its {@code settings.json} (#2868). */
+    @Test
+    void bobGetsItsServersInItsOwnMcpJson() {
+        var ok = new IncusClient.ExecResult(0, "", "");
+        var incus = Mockito.mock(IncusClient.class, invocation ->
+                invocation.getMethod().getReturnType() == IncusClient.ExecResult.class ? ok : null);
+        McpClients.BOB.apply(new Container(incus, "c"), List.of(STDIO), List.of());
+        var scripts = new ArrayList<String>();
+        for (var call : Mockito.mockingDetails(incus).getInvocations()) {
+            for (var argument : call.getArguments()) {
+                if (argument instanceof String text) scripts.add(text);
+                if (argument instanceof String[] texts) scripts.addAll(List.of(texts));
+            }
+        }
+        assertTrue(scripts.stream().anyMatch(s -> s.contains("cat > '/home/agentuser/.bob/settings/mcp.json'")
+                && s.contains("\"jasolo\"")), String.join("\n", scripts));
+        assertTrue(scripts.stream().noneMatch(s -> s.contains("settings.json")), String.join("\n", scripts));
     }
 
     /**
