@@ -1055,6 +1055,7 @@ A sign-in again replaces the session, and its new `session_id` invalidates every
 Removing an account leaves its session file behind, owner-only on the host; only an account re-created under the same name would serve it again.
 Switching an account to an API key ends its session: the `type` goes with the session file, or the account would read as a ChatGPT one and ignore the pasted key, and the guest's API-key login rewrites the dead proofs out of `auth.json`.
 A "replace all" save ends the replaced ChatGPT accounts' sessions the same way, whatever replaces them, and the API-key login touches a delivered session's file only while its own profile script is gone.
+A ChatGPT account holds no API key, so a proven request to `api.openai.com` from an instance on one, from Pi, opencode or anything reading `OPENAI_API_KEY`, is answered with a 403 and never sent ("A key request on a sign-in account is answered, never sent").
 
 **Delivery:** every start that mints an instance secret also decides its ChatGPT session (`ChatGptStart`, called from the secret rotation's locked write).
 The instance's pinned `openai` account resolves exactly as the proxy resolves it, and a session is served only when that account is a ChatGPT one and still has its session: anything else -- an API-key account, an `inherit` pin, a pin that no longer resolves, a session gone -- leaves the instance with no binding and clears stale stamps in the same write.
@@ -1223,15 +1224,22 @@ A `type: google` account holds no key, so `GeminiSetup.ACCOUNT_SHAPE` judges it 
 `isx init` offers it beside the key (`ToolSetup.hostedSignIn`), and `isx account list` describes it by its session's email, never its tokens.
 Gemini CLI, Pi and opencode read the API key alone, so an instance on a Google account gives them nothing to spend.
 
-**A key request on a Google account is answered, never sent.**
-A proven request to `generativelanguage.googleapis.com` from an instance whose account is a Google one has no key to carry, so without this it would leave with the guest's proof and come back from Google as an invalid key.
-The proxy answers it with a 403 in the model APIs' error shape (`error.message`, Google's `code` and `status`), whose text says which account the instance uses and what fixes it (`AccountSelection.refuseSignInAccount`, worded by `ToolSetup.hostedSignInRefusal`).
-It is decided by the account, never by the tool that sent it, so it holds for Gemini CLI, Pi and opencode as for agy still set up for a key.
+**A key request on a sign-in account is answered, never sent.**
+A sign-in account, a Google `gemini` one or a ChatGPT `openai` one, holds no key, since its session stays on the host (`AccountShape.credentialOutsideConfig`).
+So a proven request to its namespace's key domain, `generativelanguage.googleapis.com` or `api.openai.com`, has no key to carry.
+Without this it would leave with the guest's proof and come back as an invalid key.
+The proxy answers it with a 403 in the model APIs' error shape (`error.message`, Google's `code` and `status`), whose text says which account the instance uses and what fixes it (`AccountSelection.refuseSignInAccount`, worded by `ToolSetup.signInRefusal`).
+It is decided by the account, never by the tool that sent it, so it holds for Gemini CLI, Pi and opencode as for agy still set up for a key, and for every tool that reads `OPENAI_API_KEY`.
+The check runs only while some account is a sign-in, read from the same config state that verified the request's proofs.
+The sign-in's own hosts never reach it, since their route answers them first.
+**What this does not cover yet:** the proxy intercepts a key domain only while some account of its namespace holds a key.
+On a host whose `openai` accounts are all ChatGPT ones, or whose `gemini` accounts are all Google ones, the request is not intercepted, so it goes to the provider with the guest's proof and comes back as an invalid key (#2495).
+The ChatGPT text adds that moving the instance to an API key account moves its Codex onto that key too, which OpenAI bills.
 A quota refusal on a real key, such as an instance pinned to the wrong key account, is Google's own answer and is relayed as it is: nothing in it says the account was the wrong one.
 
 **Testing:** `GoogleAuthRouteTest` runs the real proxy against a stub of the four hosts with the requests the probe recorded: the exchange that becomes a session and the placeholders it answers, a key account's and a stranger's exchange relayed untouched, an oversized one refused, the macOS window and its refusals, the proof matrix on the backend, refused paths and shapes, refreshes answered and relayed, Google's refusals, the local revocation, and a minted digest forgotten by a restart.
 `AntigravitySetupTest` runs the login script in a shell against each state of the token file.
-`AntigravityAccountModeTest` goes through the lookups a build, a branch and `isx account set` use, and `CredentialProofProxyTest` holds the refusal of a key request on a Google account.
+`AntigravityAccountModeTest` goes through the lookups a build, a branch and `isx account set` use, and `CredentialProofProxyTest` holds the refusal of a key request on a Google or a ChatGPT account.
 Nothing here was tried against Google or a real Antigravity plan, and the integration is experimental until it is.
 
 ### The Antigravity app over SSH puts its Google sign-in in the instance (#2401)
