@@ -374,6 +374,44 @@ class HostLockTest {
     }
 
     @Test
+    void aSecondSharedWaiterBlockedOnTheGuardReportsWaited() throws Exception {
+        var child = otherProcess("hold", "exclusive");
+        try (var out = new BufferedReader(new InputStreamReader(child.getInputStream()));
+             var in = new PrintWriter(child.getOutputStream(), true);
+             var pool = Executors.newFixedThreadPool(2)) {
+            assertEquals("locked", out.readLine());
+            var firstLog = new CopyOnWriteArrayList<String>();
+            var first = pool.submit(() -> {
+                try (var lock = acquireShared(firstLog)) {
+                    return lock.waited();
+                }
+            });
+            // Once the first thread logs its fcntl wait, it is holding inProcess.guard.
+            Eventually.holdsWithin(Duration.ofSeconds(10), () -> !firstLog.isEmpty());
+            var secondEntered = new CountDownLatch(1);
+            var secondThread = new java.util.concurrent.atomic.AtomicReference<Thread>();
+            var second = pool.submit(() -> {
+                secondThread.set(Thread.currentThread());
+                secondEntered.countDown();
+                try (var lock = acquireShared(new ArrayList<>())) {
+                    return lock.waited();
+                }
+            });
+            assertTrue(secondEntered.await(10, TimeUnit.SECONDS));
+            Eventually.holdsWithin(Duration.ofSeconds(10), () -> {
+                var t = secondThread.get();
+                return t != null && (t.getState() == Thread.State.WAITING || t.getState() == Thread.State.TIMED_WAITING);
+            });
+            assertFalse(second.isDone());
+            in.println("release");
+            assertTrue(first.get(10, TimeUnit.SECONDS), "first waiter waited on another process");
+            assertTrue(second.get(10, TimeUnit.SECONDS), "second waiter blocked on inProcess.guard must report waited()");
+        } finally {
+            child.destroyForcibly();
+        }
+    }
+
+    @Test
     void takingItSharedWhileHoldingItExclusivelyIsRefusedAndKeepsTheLock() throws Exception {
         try (var lock = acquire(new ArrayList<>())) {
             assertThrows(IllegalStateException.class, () -> acquireShared(new ArrayList<>()));
