@@ -241,4 +241,19 @@ class CertStoreTest {
         assertEquals(((java.security.interfaces.RSAKey) reloaded.key()).getModulus(),
                 ((java.security.interfaces.RSAKey) reloaded.cert().getPublicKey()).getModulus());
     }
+
+    @Test
+    void narrowsAnExistingCertsDirectory() throws Exception {
+        var ca = CertificateAuthority.loadOrCreate();
+        var certsDir = SpawnConfig.configDir().resolve("certs");
+        Files.createDirectories(certsDir);
+        if (!dev.incusspawn.OwnDirectory.isPosix(certsDir)) return;
+        Files.setPosixFilePermissions(certsDir, java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x"));
+
+        new CertStore(ca).get("listed.example.com");
+
+        assertEquals(java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"),
+                Files.getPosixFilePermissions(certsDir),
+                "the file names list intercepted domains, so the directory is the owner's alone");
+    }
 }

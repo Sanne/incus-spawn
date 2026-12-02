@@ -12,7 +12,8 @@ paths:
   `load()` itself warns of such a file through `Warnings`, once per output, so a caller never adds a warning of its own (#2848).
   A search path with neither `images/` nor `tools/`, or one that does not exist, is warned of by `SearchPaths.problems` whenever templates load, and `isx doctor` lists it.
   Code that changes and saves the file reads it with `SpawnConfig.loadToChange(again)`, which stops with `YamlErrors.friendly` before anything is asked and leaves the file as it is.
-- A file holding secrets (`config.yaml`, `mcp.yaml`, the CA's `ca.key`) is written through `OwnerOnlyFile.replace`, never in place: a `0600` temporary file renamed over the link's target, so no reader sees half a file and no other user sees a byte.
+- A file holding secrets (`config.yaml`, `mcp.yaml`, the CA's `ca.key`, the proxy's leaf keys under `certs/`) is written through `OwnerOnlyFile.replace`, never in place: a `0600` temporary file renamed over the link's target, so no reader sees half a file and no other user sees a byte.
+  `CertStore` refuses a link in `certs/` instead of writing through it.
 - `ImageDef.loadAll()`: discovers all image definitions across resolution layers
 - `ToolDefLoader`: discovers tools across resolution layers
 - A key added to `ImageDef`, `ToolDef`, `McpConfig`, `SpawnConfig`, one of their entries or the `KEYS` of a raw `config.yaml` or `mcp.yaml` section needs a property, with a description, in its schema under `site/schema/` (`template.json`, `tool.json`, `mcp.json`, `config.json`), which editors read: `EditorSchemasTest` fails without it (design/templates.md "A schema for editors").
