@@ -171,6 +171,26 @@ class VmManagerTest {
     }
 
     @Test
+    void checkArtifactsAllowsStaleOrUntrackedDiskWithoutCompressedImage() throws Exception {
+        Files.createDirectories(Environment.applianceDir());
+        Files.createDirectories(Environment.vmStateDir());
+        Files.writeString(Environment.applianceKernel(), "kernel");
+        Files.writeString(Environment.vmDiskImage(), "existing root disk");
+
+        // Untracked disk (no disk.version, no disk.img.gz): ensureDisk() handles download/fallback.
+        assertDoesNotThrow(VmManager::checkArtifacts);
+
+        // Stale disk.version without disk.img.gz: still allowed so ensureDisk() can download or fall back offline.
+        Files.writeString(Environment.vmDiskVersion(), "0.0.1-old");
+        assertDoesNotThrow(VmManager::checkArtifacts);
+
+        // Neither disk.img nor disk.img.gz: must still refuse before launch.
+        Files.delete(Environment.vmDiskImage());
+        var ex = assertThrows(VmException.class, VmManager::checkArtifacts);
+        assertTrue(ex.getMessage().contains("No disk image found"), ex.getMessage());
+    }
+
+    @Test
     void statusReportsNotRunningWhenVmIsStopped() {
         assertEquals("VM not running", VmManager.status());
     }

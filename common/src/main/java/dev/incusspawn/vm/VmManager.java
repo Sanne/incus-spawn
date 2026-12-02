@@ -1306,15 +1306,10 @@ public final class VmManager {
             throw new VmException(Environment.applianceKernel() + " not found.\n"
                     + "Run 'isx init' to download appliance artifacts, or set ISX_APPLIANCE_DIR.");
         }
-        boolean hasDiskVersion = Files.exists(Environment.vmDiskVersion());
-        boolean needsReExtract = (hasDiskVersion && !diskIsCurrent(applianceVersion(), readVersionFile()))
-                || (Files.exists(Environment.vmDiskImage()) && !hasDiskVersion);
-        if (needsReExtract || (!Files.exists(Environment.vmDiskImage())
-                && !Files.exists(Environment.applianceDiskImage()))) {
-            if (!Files.exists(Environment.applianceDiskImage())) {
-                throw new VmException("No disk image found.\n"
-                        + "Run 'isx init' to download appliance artifacts, or set ISX_APPLIANCE_DIR.");
-            }
+        // Version-mismatch download and offline fallback onto an existing vmDiskImage belong to ensureDisk().
+        if (!Files.exists(Environment.vmDiskImage()) && !Files.exists(Environment.applianceDiskImage())) {
+            throw new VmException("No disk image found.\n"
+                    + "Run 'isx init' to download appliance artifacts, or set ISX_APPLIANCE_DIR.");
         }
     }
 
