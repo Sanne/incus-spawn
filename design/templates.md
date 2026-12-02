@@ -809,7 +809,9 @@ This is meant for the people whose builds are slowest: on an old laptop's disk, 
 On emulated SATA and poor disks, dropping them roughly halved a cold `tpl-java` chain, and the saving was all in the dnf steps (docs/dev/PERFORMANCE-NOTES.md "Guest flushes during a whole template build, on emulated slow disks").
 On a fast PCIe NVMe it saves a fraction of a second per dnf transaction (docs/dev/PERFORMANCE-NOTES.md "Guest flushes during a template build, on a fast NVMe").
 So each result holds for its own disk, and a laptop's lies between them or beyond the poor one.
-The slow-disk rows were measured on containers with a pool straight on the device; a loop-file pool and VM builds were not measured.
+The emulated rows include the test host's own slow flushes: with no delay and no cap added, dropping them still saved 55 s of the chain, so a real SATA disk may save less or more (docs/dev/PERFORMANCE-NOTES.md "The baseline, a loop-file pool, and a second run").
+The slow-disk rows were emulated with dm-delay and a throughput cap, on containers, with the pool straight on the device or on a loop file; VM builds were not measured.
+On the poor disk, a loop-file pool, as `isx init` makes on a host without a spare disk, more than doubled what the flushes cost.
 
 `GuestFlushes` does it.
 Before the build's first dnf transaction, it installs Fedora's `libeatmydata` when the guest lacks it, and sets `environment.LD_PRELOAD` on the build instance.
@@ -832,8 +834,12 @@ isx runs as the user, who cannot open the pool's mount, and on macOS the pool is
 It flushes the same writes through the same filesystem.
 The stop's own writes come from programs that run without the preload, so they flush as they do today.
 
-Git is undecided: a clone flushes only its pack files, three `fsync` calls, which took a negligible share of a large clone on the fast NVMe.
-The bench's clone rows (`--git-repo`) time a large clone on the slow disks with and without them, and have not been run.
+A build's Git clones keep their flushes.
+A clone flushes only its pack files, three `fsync` calls.
+On the emulated disks, dropping them saved a clone of a 614 MiB repository well under a second in three of four rows, and about 6 s on the poor disk with the pool straight on it (docs/dev/PERFORMANCE-NOTES.md "Git clones on the same disks").
+That row's runs spread widely, and the same disk with the pool on a loop file saved 0.6 s.
+That row alone passed the bar of several seconds per build, and the same disk on a loop file did not repeat it, so `core.fsync=none` is not set for the build's clones.
+A template that clones several large repositories adds up their savings, and is the case to measure before revisiting this.
 
 ## A template with no definition here is never rebuilt
 

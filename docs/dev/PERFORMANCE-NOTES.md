@@ -961,6 +961,7 @@ What this does not cover: a slower disk, a pool on a loop file (whose flushes al
 ## Guest flushes during a whole template build, on emulated slow disks (issue #2861)
 
 **On an emulated SATA SSD, dropping the guest's flushes takes a cold `tpl-java` chain from 149 s to 78 s; on an emulated poor disk, from 210 s to 89 s.**
+**Git's flushes cost a large clone well under a second on most of these disks, and about 6 s in the one row where they cost the most** ("Git clones on the same disks" below).
 - **The whole difference is in the dnf steps.**
   In the third run on the SATA profile, tpl-dev's package install took 37 s with flushes and 6.3 s with `eatmydata`, and tpl-java's took 82 s and 47 s.
   The other steps took the same time in both modes.
@@ -979,8 +980,48 @@ Medians of 3 runs, in seconds; the total is the build plus `sync -f` on the pool
 | `sata`: 5 ms per flush, 400 MB/s | 149.37 | 78.37 | 71 |
 | `poor`: 20 ms per flush, 100 MB/s | 210.40 | 88.88 | 122 |
 
-What this does not cover: the `none` baseline on the same nested host, a pool on a loop file, a VM build, a large clone, and a real slow disk rather than an emulated one.
-The bench script has rows for the first four (`--disks=none`, `--layouts=loopfile`, `--types=vm`, `--git-repo`); a full matrix takes several hours.
+### The baseline, a loop-file pool, and a second run
+
+On 2026-12-02 the same script, with the clone rows, ran on a nested VM set up the same way: the same workstation, the same Fedora 45 Cloud image, 7 vCPUs and 12 GiB, kernel 7.2.11, Incus 6.23, git 2.56.1 and dnf5 5.4.6 on the nested host.
+It ran `--disks=sata,poor --layouts=block`, then `--disks=none --layouts=block`, then `--disks=poor --layouts=loopfile`, each with `--types=container --runs=3 --git-repo=` a bare clone of quarkusio/quarkus (614 MiB).
+Medians of 3 runs, in seconds, the build plus `sync -f` on the pool:
+
+| disk | layout | with flushes | with `eatmydata` | saved |
+|---|---|---|---|---|
+| `none`: no delay, no cap | block | 124.08 | 69.13 | 55 |
+| `sata` | block | 169.01 | 75.10 | 94 |
+| `poor` | block | 195.51 | 86.94 | 109 |
+| `poor` | loop file | 331.01 | 93.06 | 238 |
+
+- **The `sata` and `poor` rows land near the first run's, but three of the four medians fall outside its spread.**
+  `sata` took 169 s with flushes against 146 to 167 s, and 75 s without against 78 to 82 s; `poor` took 196 s with flushes against 204 to 243 s.
+- **Even the `none` baseline saved 55 s.**
+  That stack has no added delay, so its flushes were already slow: dm-delay over a direct-I/O loop device, on the nested VM's virtio disk, on a qcow2 file in the isx VM.
+  The added delay and throughput cap account for the rest: about 40 s on `sata` and 55 s on `poor`.
+  So these rows describe this nested stack with each delay added, and a real disk's own flushes may cost more or less.
+- **A loop-file pool more than doubled the cost of the flushes.**
+  On `poor`, builds with flushes took 306 to 334 s, against 90 to 96 s without.
+  Every guest flush there also goes through the ext4 journal of the filesystem holding the pool's file.
+  The `sync -f` after a build took 0.11 to 0.12 s there, and once 1.62 s.
+
+### Git clones on the same disks
+
+Each clone row is `git clone --no-local` of the quarkus bare repository as root in a copy of the built `tpl-java`, on the same pool, with Git's default flushes and with `core.fsync=none`, each followed by `sync -f` on the pool.
+Medians of 3 runs, in seconds, the clone plus that `sync -f`:
+
+| disk | layout | default flushes | `core.fsync=none` | saved |
+|---|---|---|---|---|
+| `none` | block | 32.64 | 32.47 | 0.2 |
+| `sata` | block | 32.52 | 32.11 | 0.4 |
+| `poor` | block | 39.16 | 32.87 | 6.3 |
+| `poor` | loop file | 34.18 | 33.59 | 0.6 |
+
+- **A clone of this size takes about 30 s with or without its flushes**, almost all of it Git's own work on the pack.
+- **Only `poor` on a block pool passed several seconds**, and its runs spread widely: 34.9 to 41.5 s with the flushes, 32.4 to 33.0 s without.
+  The same disk under a loop-file pool, which makes every flush costlier for builds, saved 0.6 s, and one of its runs without flushes took 45.2 s.
+- **The `sync -f` after a clone took 0.4 to 3.3 s with Git's flushes and 2.3 to 3.5 s without**, since Git does not flush the files it checks out.
+
+What this does not cover: VM builds and clones (`--types=vm`), the `sata` disk under a loop-file pool, and a real slow disk rather than an emulated one.
 
 ## Branch setup: the static address (issue #801)
 
