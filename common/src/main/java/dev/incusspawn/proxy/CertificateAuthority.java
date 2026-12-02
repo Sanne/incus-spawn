@@ -888,8 +888,16 @@ public class CertificateAuthority {
         return new CertificateAuthority(keyPair.getPrivate(), cert);
     }
 
+    private static final int MAX_KEY_BYTES = 64 * 1024;
+
     private static PrivateKey loadPrivateKey(Path path) throws Exception {
-        var pem = Files.readString(path);
+        byte[] raw;
+        try {
+            raw = OwnDirectory.readOwnerOnly(path, HostRouteSecret.ownUid(path.getParent()), MAX_KEY_BYTES, "isx");
+        } catch (OwnDirectory.NotOwn e) {
+            throw new IOException(path + " " + e.getMessage(), e);
+        }
+        var pem = new String(raw, StandardCharsets.UTF_8);
         var base64 = WHITESPACE_CHAR.matcher(PEM_ARMOR.matcher(pem).replaceAll("")).replaceAll("");
         var der = Base64.getDecoder().decode(base64);
 

@@ -231,6 +231,27 @@ class CertificateAuthorityTest {
                 "nothing was superseded, so no backup must be left behind");
     }
 
+    @Test
+    void refusesWorldReadableOrSymlinkedCaKey() throws Exception {
+        CertificateAuthority.loadOrCreate();
+        var key = SpawnConfig.configDir().resolve("ca.key");
+        if (dev.incusspawn.OwnDirectory.isPosix(key)) {
+            Files.setPosixFilePermissions(key,
+                    java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--"));
+            var loose = assertThrows(RuntimeException.class, CertificateAuthority::loadOrCreate);
+            assertTrue(loose.getMessage().contains("chmod 600"), loose.getMessage());
+        }
+
+        var outside = tempHome.resolve("outside-ca.key");
+        Files.move(key, outside);
+        if (dev.incusspawn.OwnDirectory.isPosix(outside)) {
+            Files.setPosixFilePermissions(outside, dev.incusspawn.OwnDirectory.OWNER_ONLY_FILE);
+        }
+        Files.createSymbolicLink(key, outside);
+        var linked = assertThrows(RuntimeException.class, CertificateAuthority::loadOrCreate);
+        assertTrue(linked.getMessage().contains("is a link"), linked.getMessage());
+    }
+
     // --- Trust anchors ---
 
     @Test
@@ -798,7 +819,11 @@ class CertificateAuthorityTest {
 
         var dir = SpawnConfig.configDir();
         Files.createDirectories(dir);
-        Files.writeString(dir.resolve("ca.key"), toPem("PRIVATE KEY", keyPair.getPrivate().getEncoded()));
+        var keyPath = dir.resolve("ca.key");
+        Files.writeString(keyPath, toPem("PRIVATE KEY", keyPair.getPrivate().getEncoded()));
+        if (dev.incusspawn.OwnDirectory.isPosix(keyPath)) {
+            Files.setPosixFilePermissions(keyPath, dev.incusspawn.OwnDirectory.OWNER_ONLY_FILE);
+        }
         Files.writeString(dir.resolve("ca.crt"), toPem("CERTIFICATE", certDer));
 
         var cert = (X509Certificate) CertificateFactory.getInstance("X.509")

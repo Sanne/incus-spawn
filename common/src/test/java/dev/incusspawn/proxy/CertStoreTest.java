@@ -183,4 +183,44 @@ class CertStoreTest {
         assertNotNull(reminted.cert().getExtensionValue(DerEncoder.SKI_OID),
                 "re-minted cert must have SKI");
     }
+
+    @Test
+    void persistsLeafKeyOwnerOnlyAndRemintsLooseOrSymlinkedKey() throws Exception {
+        var ca = CertificateAuthority.loadOrCreate();
+        var domain = "owner-only.example.com";
+        var first = new CertStore(ca).get(domain);
+
+        var certsDir = SpawnConfig.configDir().resolve("certs");
+        var keyFile = certsDir.resolve(domain + ".key");
+        if (dev.incusspawn.OwnDirectory.isPosix(keyFile)) {
+            assertEquals(dev.incusspawn.OwnDirectory.OWNER_ONLY_FILE,
+                    Files.getPosixFilePermissions(keyFile),
+                    "leaf private key must be created owner-only (0600)");
+            assertEquals(java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"),
+                    Files.getPosixFilePermissions(certsDir),
+                    "certs directory must be created owner-only (0700)");
+
+            // Widening permissions on the leaf key must prevent reuse and re-mint an owner-only replacement
+            Files.setPosixFilePermissions(keyFile,
+                    java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--"));
+            var reminted = new CertStore(ca).get(domain);
+            assertNotEquals(first.cert().getSerialNumber(), reminted.cert().getSerialNumber(),
+                    "a world-readable leaf key must be rejected and re-minted");
+            assertEquals(dev.incusspawn.OwnDirectory.OWNER_ONLY_FILE,
+                    Files.getPosixFilePermissions(keyFile),
+                    "re-minted leaf key must be replaced atomically as owner-only");
+        }
+
+        // A symlinked leaf key must neither be loaded nor overwritten through the symlink
+        var outside = tempHome.resolve("outside.key");
+        Files.writeString(outside, "untouched");
+        Files.delete(keyFile);
+        Files.createSymbolicLink(keyFile, outside);
+
+        var fresh = new CertStore(ca).get(domain);
+        assertNotEquals(first.cert().getSerialNumber(), fresh.cert().getSerialNumber());
+        assertEquals("untouched", Files.readString(outside),
+                "persist must never write through a symlink in the certs directory");
+        assertTrue(Files.isSymbolicLink(keyFile), "symlink must not be followed");
+    }
 }

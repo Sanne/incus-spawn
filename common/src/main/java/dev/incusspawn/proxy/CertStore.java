@@ -1,15 +1,18 @@
 package dev.incusspawn.proxy;
 
 import dev.incusspawn.OwnDirectory;
+import dev.incusspawn.OwnerOnlyFile;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.DerEncoder;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.proxy.CertificateAuthority.CertEntry;
 
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.security.KeyFactory;
 import java.security.PrivateKey;
 import java.security.cert.CertificateFactory;
@@ -51,6 +54,7 @@ import java.util.regex.Pattern;
 public class CertStore {
     private static final Pattern PEM_ARMOR = Pattern.compile("-----[A-Z ]+-----");
     private static final Pattern WHITESPACE_CHAR = Pattern.compile("\\s");
+    private static final int MAX_KEY_BYTES = 64 * 1024;
 
     /** Re-mint a stored cert once it falls within this window of its expiry. */
     private static final long RENEW_BEFORE_EXPIRY_MS = 30L * 24 * 60 * 60 * 1000;
@@ -148,41 +152,45 @@ public class CertStore {
     private CertEntry tryLoad(String domain) {
         var certFile = certPath(domain);
         var keyFile = keyPath(domain);
-        if (!Files.exists(certFile) || !Files.exists(keyFile)) return null;
+        if (!Files.exists(certFile, LinkOption.NOFOLLOW_LINKS) || !Files.exists(keyFile, LinkOption.NOFOLLOW_LINKS)) {
+            return null;
+        }
         try {
+            var uid = HostRouteSecret.ownUid(dir.getParent());
+            OwnDirectory.require(dir, uid, uid, "the proxy");
+            OwnDirectory.requireOwnFile(certFile, uid, "the proxy");
             var cert = (X509Certificate) CertificateFactory.getInstance("X.509")
                     .generateCertificate(new ByteArrayInputStream(Files.readAllBytes(certFile)));
-            var key = loadPrivateKey(Files.readString(keyFile));
+            var keyPem = new String(OwnDirectory.readOwnerOnly(keyFile, uid, MAX_KEY_BYTES, "the proxy"),
+                    StandardCharsets.UTF_8);
+            var key = loadPrivateKey(keyPem);
             return new CertEntry(key, cert);
         } catch (Exception e) {
-            // Corrupt/unreadable on-disk cert: treat as absent and re-mint.
+            // Corrupt, unreadable, or non-owner-only on-disk cert/key: treat as absent and re-mint.
             return null;
         }
     }
 
     private void persist(String domain, CertEntry entry) {
         try {
-            OwnDirectory.create(dir);
-            trySetPerms(dir, "rwx------");
-            Files.writeString(certPath(domain),
-                    DerEncoder.toPem("CERTIFICATE", entry.cert().getEncoded()));
-            Files.writeString(keyPath(domain),
-                    DerEncoder.toPem("PRIVATE KEY", entry.key().getEncoded()));
-            trySetPerms(keyPath(domain), "rw-------");
+            OwnDirectory.create(dir.getParent());
+            OwnDirectory.createPrivate(dir);
+            var uid = HostRouteSecret.ownUid(dir.getParent());
+            OwnDirectory.require(dir, uid, uid, "the proxy");
+            var certFile = certPath(domain);
+            var keyFile = keyPath(domain);
+            if (Files.isSymbolicLink(certFile) || Files.isSymbolicLink(keyFile)) {
+                throw new IOException("refusing to overwrite a symlink in " + dir);
+            }
+            var certPem = DerEncoder.toPem("CERTIFICATE", entry.cert().getEncoded());
+            var keyPem = DerEncoder.toPem("PRIVATE KEY", entry.key().getEncoded());
+            OwnerOnlyFile.replace(certFile, ".isx-cert-", tmp -> Files.writeString(tmp, certPem));
+            OwnerOnlyFile.replace(keyFile, ".isx-key-", tmp -> Files.writeString(tmp, keyPem));
         } catch (Exception e) {
             // Best-effort: an in-memory cert still serves this run; it just won't
             // have a stable notBefore across restarts until persistence succeeds.
             BuildOutput.warn("Could not save the proxy's certificate for " + domain + ": " + e.getMessage(),
                     "The proxy serves it from memory, and makes a new one after a restart.");
-        }
-    }
-
-    /** Shared with {@link CertificateAuthority}, which writes into the same config dir. */
-    static void trySetPerms(Path path, String perms) {
-        try {
-            Files.setPosixFilePermissions(path, PosixFilePermissions.fromString(perms));
-        } catch (Exception ignored) {
-            // Non-POSIX filesystem: skip.
         }
     }
 
