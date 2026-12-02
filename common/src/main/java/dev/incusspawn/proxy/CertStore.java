@@ -134,6 +134,12 @@ public class CertStore {
 
     private boolean isUsable(CertEntry entry) {
         var cert = entry.cert();
+        // Re-mint if the key is not the cert's: the two are separate renames, so a crash or a
+        // failed key write between them leaves a new cert beside the old key, and every
+        // handshake for the domain would fail until the cert nears expiry.
+        if (!(entry.key() instanceof java.security.interfaces.RSAKey key)
+                || !(cert.getPublicKey() instanceof java.security.interfaces.RSAKey pub)
+                || !key.getModulus().equals(pub.getModulus())) return false;
         // Re-mint if the cert lacks AKI or SKI (pre-fix certs without RFC 5280 extensions).
         // Checked before the signature verify: a map lookup rules out the whole upgrade
         // cohort without paying for an RSA verify per cert.

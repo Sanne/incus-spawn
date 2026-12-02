@@ -223,4 +223,22 @@ class CertStoreTest {
                 "persist must never write through a symlink in the certs directory");
         assertTrue(Files.isSymbolicLink(keyFile), "symlink must not be followed");
     }
+
+    @Test
+    void remintsWhenTheKeyIsNotTheCerts() throws Exception {
+        var ca = CertificateAuthority.loadOrCreate();
+        var certsDir = SpawnConfig.configDir().resolve("certs");
+        var first = new CertStore(ca).get("a.example.com");
+        new CertStore(ca).get("b.example.com");
+
+        // A persist interrupted between its two renames: the cert is new, the key is another's.
+        Files.copy(certsDir.resolve("b.example.com.key"), certsDir.resolve("a.example.com.key"),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+
+        var reloaded = new CertStore(ca).get("a.example.com");
+        assertNotEquals(first.cert().getSerialNumber(), reloaded.cert().getSerialNumber(),
+                "a cert beside a key that is not its own must be re-minted");
+        assertEquals(((java.security.interfaces.RSAKey) reloaded.key()).getModulus(),
+                ((java.security.interfaces.RSAKey) reloaded.cert().getPublicKey()).getModulus());
+    }
 }
