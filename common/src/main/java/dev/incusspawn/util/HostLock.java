@@ -145,7 +145,7 @@ public final class HostLock implements AutoCloseable {
         if (key.unusable() != null) return degraded(readLock, lockFile, activity, warn, key.unusable(), waited);
         try {
             // Bounded by the same deadline: another thread may be waiting for the file under it
-            lockInProcess(inProcess.guard, Duration.ofNanos(Math.max(0, deadline - System.nanoTime())), activity, null);
+            waited |= lockInProcess(inProcess.guard, Duration.ofNanos(Math.max(0, deadline - System.nanoTime())), activity, null);
         } catch (RuntimeException e) {
             readLock.unlock();
             throw e;
