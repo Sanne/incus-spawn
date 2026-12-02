@@ -452,9 +452,9 @@ public class MitmProxy {
         if (instance != null && !instance.bakedIdentities().isEmpty()) {
             refuseIfUnservable(state, instance, domain);
         }
-        if (instance != null && !proven.isEmpty() && googleAuth.enabled()) {
-            // A sign-in account holds no credential to put in place of the proof (#2443); only
-            // while one is configured, so every other proven request pays one field read
+        if (instance != null && !proven.isEmpty() && (googleAuth.enabled() || chatGpt.enabled())) {
+            // A sign-in account holds no credential to put in place of the proof (#2443, #1332);
+            // only while one is configured, so every other proven request pays only field reads
             dev.incusspawn.config.AccountSelection.refuseSignInAccount(state.configTree(), state.setupsByNamespace(),
                     instance.instanceName(), instance.accountsByNamespace(),
                     dev.incusspawn.config.AccountSelection.namespacesForDomain(state.namespacesByDomain(), domain),

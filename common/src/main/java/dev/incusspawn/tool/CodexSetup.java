@@ -60,6 +60,18 @@ public class CodexSetup implements ToolSetup {
     @Override
     public AccountShape accountShape() { return ACCOUNT_SHAPE; }
 
+    /**
+     * An API key request from an instance on a ChatGPT account: Pi, opencode and tools reading
+     * {@code OPENAI_API_KEY} need an API key account, while Codex uses ChatGPT through its own route.
+     */
+    @Override
+    public String hostedSignInRefusal(String instance, String account) {
+        return "isx did not send this request to OpenAI: instance '" + instance + "' uses the openai account '" + account
+                + "', a ChatGPT account, which does not hold an API key for it."
+                + " Tools that call api.openai.com need an API key account: isx account set " + instance
+                + " openai=<an API key account>.";
+    }
+
     @Override
     public ToolDef.ProxyDef proxy() {
         var apiKey = new ToolDef.ConfigEntry();

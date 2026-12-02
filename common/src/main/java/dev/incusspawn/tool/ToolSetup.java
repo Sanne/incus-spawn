@@ -189,9 +189,10 @@ public interface ToolSetup {
 
     /**
      * What the proxy answers a proven request with when it spends this namespace's credential
-     * and the instance's account is a {@link #hostedSignIn} one, which holds no credential to
-     * put in it. Nothing is sent upstream either way; this says why, in the terms of the tools
-     * that send such a request. Null keeps a generic reason.
+     * and the instance's account holds its credential outside {@code config.yaml}
+     * ({@link AccountShape#credentialOutsideConfig}), so there is no key to inject. Nothing is
+     * sent upstream either way; this says why, in the terms of the tools that send such a
+     * request. Null keeps a generic reason.
      *
      * @param instance the instance that sent it
      * @param account  its account, a hosted sign-in
