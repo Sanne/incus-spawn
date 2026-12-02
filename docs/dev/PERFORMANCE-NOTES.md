@@ -957,6 +957,7 @@ Flush calls were counted with `strace -f -c`; times are medians of 5 alternating
 What this does not cover: a slower disk, a pool on a loop file (whose flushes also go through the host filesystem's journal), a VM build, a whole template build rather than one install, and a large clone on a slow disk.
 #2198's VM figures were taken on fast hardware too, so they do not bound a VM build on an old laptop or Mac.
 "Guest flushes during a whole template build, on emulated slow disks" below measures whole builds on emulated SATA and poor disks.
+Its subsections "The baseline, a loop-file pool, and a second run" and "Git clones on the same disks" cover a loop-file pool and a large clone on a slow disk.
 
 ## Guest flushes during a whole template build, on emulated slow disks (issue #2861)
 
@@ -983,7 +984,7 @@ Medians of 3 runs, in seconds; the total is the build plus `sync -f` on the pool
 ### The baseline, a loop-file pool, and a second run
 
 On 2026-12-02 the same script, with the clone rows, ran on a nested VM set up the same way: the same workstation, the same Fedora 45 Cloud image, 7 vCPUs and 12 GiB, kernel 7.2.11, Incus 6.23, git 2.56.1 and dnf5 5.4.6 on the nested host.
-It ran `--disks=sata,poor --layouts=block`, then `--disks=none --layouts=block`, then `--disks=poor --layouts=loopfile`, each with `--types=container --runs=3 --git-repo=` a bare clone of quarkusio/quarkus (614 MiB).
+It ran `--disks=sata,poor --layouts=block`, then `--disks=none --layouts=block`, then `--disks=poor --layouts=loopfile`, each with `--types=container --runs=3 --git-repo=$HOME/quarkus.git`, a bare clone of quarkusio/quarkus (614 MiB).
 Medians of 3 runs, in seconds, the build plus `sync -f` on the pool:
 
 | disk | layout | with flushes | with `eatmydata` | saved |
