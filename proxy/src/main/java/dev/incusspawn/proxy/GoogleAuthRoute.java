@@ -108,16 +108,16 @@ final class GoogleAuthRoute {
     static final long SIGN_IN_WINDOW_MILLIS = 15L * 60 * 1000;
 
     /**
-     * A digest minted at sign-in: whose account and instance it stands for, from which address
-     * (null where the address named no instance), until when.
+     * A digest minted at sign-in: whose account, instance, address (null where the address named
+     * no instance) and incarnation it stands for, until when.
      */
-    private record Pending(String account, String instance, String address, long expiresAt) {}
+    private record Pending(String account, String instance, String address, String incarnation, long expiresAt) {}
 
     /** The caller a claimed request was verified as: its instance and account, the digest it presented, and its registry identity. */
     private record Binding(String account, String digest, String instance, InstanceRegistry.Caller caller) {}
 
     /** An instance that proved itself and found its Google account without a session: the one a sign-in may be for. */
-    private record SigningIn(String account, long expiresAt) {}
+    private record SigningIn(String account, String incarnation, long expiresAt) {}
 
     private final MitmProxy proxy;
     private final io.vertx.core.Vertx vertx;
@@ -264,18 +264,23 @@ final class GoogleAuthRoute {
                 pending.remove(digest);
             } else if (minted.address() == null || minted.address().equals(sourceAddress)) {
                 // Held to the instance that signed in: at an address the registry names, that
-                // instance on that account (a later instance given the address is not the run that
-                // signed in); at an address it does not name (macOS), that instance still running.
+                // instance on that account and incarnation (a later instance given the address is
+                // not the run that signed in); at an address it does not name (macOS, only with
+                // byProofAlone), that running instance on that same account and incarnation.
                 var resolved = registry.resolve(sourceAddress);
                 if (resolved != null) {
                     var known = resolved.accounts();
-                    if (known.instanceName().equals(minted.instance()) && minted.account().equals(googleAccountOf(known))) {
+                    if (known.instanceName().equals(minted.instance())
+                            && sameRun(resolved.incarnation(), minted.incarnation())
+                            && minted.account().equals(googleAccountOf(known))) {
                         return new Binding(minted.account(), digest, minted.instance(), resolved);
                     }
-                } else {
-                    var incarnations = registry.incarnations();
-                    if (incarnations.running().contains(minted.instance())) {
-                        return new Binding(minted.account(), digest, minted.instance(), callerFor(minted.instance(), incarnations));
+                } else if (byProofAlone) {
+                    var running = registry.runningCaller(minted.instance());
+                    if (running != null
+                            && sameRun(running.incarnation(), minted.incarnation())
+                            && minted.account().equals(googleAccountOf(running.accounts()))) {
+                        return new Binding(minted.account(), digest, minted.instance(), running);
                     }
                 }
             }
@@ -285,10 +290,12 @@ final class GoogleAuthRoute {
         return account == null ? null : new Binding(account, digest, caller.accounts().instanceName(), caller);
     }
 
-    /** A caller view for an instance identified by name on macOS, using the registry's current incarnation map. */
-    private static InstanceRegistry.Caller callerFor(String instance, InstanceRegistry.Incarnations incarnations) {
-        return new InstanceRegistry.Caller(new InstanceRegistry.InstanceAccounts(instance, Map.of()),
-                incarnations.byName().getOrDefault(instance, ""), incarnations.view());
+    /**
+     * Whether two incarnations name the same run: an empty one, from a listing that lacked
+     * {@code created_at}, cannot tell a recreated instance from the one before it, so it never matches.
+     */
+    private static boolean sameRun(String current, String recorded) {
+        return !current.isEmpty() && current.equals(recorded);
     }
 
     /** {@code instance}'s effective {@code gemini} account when it is a Google one, else null. */
@@ -412,7 +419,7 @@ final class GoogleAuthRoute {
                 refuse(req.response(), 400, "invalid_request", problem);
                 return;
             }
-            exchange(req, body, account, signIn.instance(), registry.lookup(sourceAddress) == null ? null : sourceAddress);
+            exchange(req, body, account, signIn.instance(), signIn.address(), signIn.caller().incarnation());
         });
     }
 
@@ -423,11 +430,11 @@ final class GoogleAuthRoute {
      * for an address it does not know on Linux: a known instance on a key account is relayed at
      * once, not after a registry refresh.
      */
-    private record SignIn(String account, String instance, InstanceRegistry.Caller caller, String why) {
-        static SignIn refused(String why) { return new SignIn("", null, null, why); }
+    private record SignIn(String account, String instance, String address, InstanceRegistry.Caller caller, String why) {
+        static SignIn refused(String why) { return new SignIn("", null, null, null, why); }
     }
 
-    private static final SignIn RELAY = new SignIn(null, null, null, null);
+    private static final SignIn RELAY = new SignIn(null, null, null, null, null);
 
     /**
      * The account a sign-in from {@code sourceAddress} is for. At an address the registry names:
@@ -443,33 +450,39 @@ final class GoogleAuthRoute {
         var resolved = registry.resolve(sourceAddress);
         if (resolved != null) {
             var account = googleAccountOf(resolved.accounts());
-            return account == null ? RELAY : new SignIn(account, resolved.accounts().instanceName(), resolved, null);
+            return account == null ? RELAY : new SignIn(account, resolved.accounts().instanceName(), sourceAddress, resolved, null);
         }
         if (!byProofAlone) return null;
         var now = System.currentTimeMillis();
         signingIn.values().removeIf(s -> s.expiresAt() < now);
-        var incarnations = registry.incarnations();
-        var running = incarnations.running();
-        var asked = signingIn.entrySet().stream().filter(e -> running.contains(e.getKey())).toList();
+        var asked = new java.util.ArrayList<SignIn>();
+        for (var entry : signingIn.entrySet()) {
+            var running = registry.runningCaller(entry.getKey());
+            if (running != null
+                    && sameRun(running.incarnation(), entry.getValue().incarnation())
+                    && entry.getValue().account().equals(googleAccountOf(running.accounts()))) {
+                asked.add(new SignIn(entry.getValue().account(), entry.getKey(), null, running, null));
+            }
+        }
         if (asked.isEmpty()) {
             return SignIn.refused("the proxy cannot tell which instance this sign-in is for: open a new login shell in"
                     + " the instance, start agy again there, and sign in from it");
         }
         if (asked.size() > 1) {
-            return SignIn.refused("several instances asked to sign in at once (" + asked.stream().map(Map.Entry::getKey)
+            return SignIn.refused("several instances asked to sign in at once (" + asked.stream().map(SignIn::instance)
                     .sorted().collect(java.util.stream.Collectors.joining(", ")) + "); sign in from one at a time");
         }
-        var only = asked.getFirst();
-        return new SignIn(only.getValue().account(), only.getKey(), callerFor(only.getKey(), incarnations), null);
+        return asked.getFirst();
     }
 
     /** {@code binding}'s instance proved itself and its account has no session: a sign-in from it may follow. */
     private void toldToSignIn(Binding binding) {
-        signingIn.put(binding.instance(), new SigningIn(binding.account(), System.currentTimeMillis() + SIGN_IN_WINDOW_MILLIS));
+        signingIn.put(binding.instance(), new SigningIn(binding.account(), binding.caller().incarnation(),
+                System.currentTimeMillis() + SIGN_IN_WINDOW_MILLIS));
     }
 
     /** Sends agy's exchange to Google as it came, keeps the answer as {@code account}'s session, and answers with placeholders. */
-    private void exchange(HttpServerRequest req, Buffer body, String account, String instance, String address) {
+    private void exchange(HttpServerRequest req, Buffer body, String account, String instance, String address, String incarnation) {
         var resp = req.response();
         send(req, body).compose(answer -> vertx.executeBlocking(() -> {
             if (answer.status() != 200) return answer;
@@ -490,7 +503,7 @@ final class GoogleAuthRoute {
                     + " as gemini account '" + account + "'" + (previous == null ? "" : ", replacing its earlier session"));
             proxy.clearAuthErrorIf(standing -> standing.startsWith(authErrorPrefix(account)));
             signingIn.remove(instance);
-            var digest = mint(account, instance, address);
+            var digest = mint(account, instance, address, incarnation);
             return new Answer(200, Buffer.buffer(GooglePlaceholders.tokenResponse(issued, digest,
                     tokens.pathText("scope", ""))), List.of());
         }, false)).onComplete(ar -> {
@@ -506,7 +519,7 @@ final class GoogleAuthRoute {
     }
 
     /** A digest for the run that signed in, honoured until a login replaces it or it expires. */
-    private String mint(String account, String instance, String address) {
+    private String mint(String account, String instance, String address, String incarnation) {
         var now = System.currentTimeMillis();
         pending.values().removeIf(p -> p.expiresAt() < now);
         while (pending.size() >= MAX_PENDING) {
@@ -519,7 +532,7 @@ final class GoogleAuthRoute {
         // Not a static field: build-time initialization would put it in the native image heap
         new SecureRandom().nextBytes(bytes);
         var digest = HexFormat.of().formatHex(bytes);
-        pending.put(digest, new Pending(account, instance, address, now + PENDING_DIGEST_TTL_MILLIS));
+        pending.put(digest, new Pending(account, instance, address, incarnation, now + PENDING_DIGEST_TTL_MILLIS));
         return digest;
     }
 
