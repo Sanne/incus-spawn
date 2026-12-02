@@ -177,12 +177,11 @@ final class ResponseHold {
         if (holds <= 0) return;
         holds--;
         if (holds > 0) return;
-        if (channel == null) {
-            response.resume();
-            return;
-        }
         deliver();
-        if (holds == 0) startReading();
+        if (holds == 0) {
+            if (channel == null) response.resume();
+            else startReading();
+        }
     }
 
     /**
@@ -245,13 +244,13 @@ final class ResponseHold {
     }
 
     private void stopReading() {
-        if (ended || failure != null) return;
+        if (channel == null || ended || failure != null) return;
         readsOff = true;
         channel.config().setAutoRead(false);
     }
 
     private void startReading() {
-        if (!readsOff) return;
+        if (channel == null || !readsOff) return;
         readsOff = false;
         channel.config().setAutoRead(true);
     }
