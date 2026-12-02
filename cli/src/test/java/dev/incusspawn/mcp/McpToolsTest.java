@@ -1062,6 +1062,33 @@ class McpToolsTest {
     }
 
     @Test
+    void listingShowsTemplateAgentsWhileAnInstanceIsBeingCreated() throws Exception {
+        session.reserve(backend.template("tpl-java").orElseThrow(), null, null, null, null);
+
+        var creating = call("list_instances", "{}").path("structuredContent").path("instances").asList().getFirst();
+        assertEquals("creating", creating.path("state").asText());
+        assertEquals("unknown", creating.path("network_mode").asText());
+        assertTrue(creating.path("supports_delegate").asBoolean(false));
+        assertEquals("claude", creating.path("delegate_agents").asList().getFirst().path("agent").asText());
+    }
+
+    @Test
+    void keyedDelegateRefusesAnAirgappedCreateBeforeAdoptingIt() throws Exception {
+        var created = call("create_instance",
+                "{\"template\":\"tpl-java\",\"network_mode\":\"airgap\",\"idempotency_key\":\"airgap\"}");
+        assertFalse(created.path("isError").asBoolean(false), text(created));
+        var name = created.path("structuredContent").path("instance").asText();
+        session.release();
+        wire(new SessionId(5151, 2), s -> false);
+
+        var replay = call("delegate", "{\"template\":\"tpl-java\",\"instruction\":\"Run tests\",\"idempotency_key\":\"airgap\"}");
+        assertEquals("invalid_argument", code(replay), text(replay));
+        assertTrue(text(replay).contains("airgap network mode"), text(replay));
+        assertEquals("4242-1", backend.instances.get(name).get(Metadata.MCP_SESSION));
+        assertFalse(session.holds(name));
+    }
+
+    @Test
     void listingAndDelegateUseCurrentNetworkMode() throws Exception {
         var created = call("create_instance", "{\"template\":\"tpl-java\"}").path("structuredContent");
         var name = created.path("instance").asText();
@@ -1071,6 +1098,7 @@ class McpToolsTest {
         config.put(Metadata.NETWORK_MODE, "airgap");
         var malformed = call("list_instances", "{}").path("structuredContent").path("instances").asList().getFirst();
         assertEquals("unknown", malformed.path("network_mode").asText());
+        assertTrue(malformed.path("supports_delegate").asBoolean(false));
 
         config.put(Metadata.NETWORK_MODE, "AIRGAP");
         var airgap = call("list_instances", "{}").path("structuredContent").path("instances").asList().getFirst();

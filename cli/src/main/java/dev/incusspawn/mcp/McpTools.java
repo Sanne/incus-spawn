@@ -513,15 +513,23 @@ final class McpTools {
     }
 
     /**
-     * Refuse {@code ask} before its producer runs when the instance's template is known to have
-     * no Claude. A definition since removed or renamed proves nothing: {@link AskScript} then
+     * Refuse {@code ask} before its producer runs if the instance is air-gapped or its template
+     * is known to lack Claude. A definition since removed or renamed proves nothing: {@link AskScript} then
      * finds out in the instance, and answers that it cannot summarise rather than using Codex.
      */
-    private void requireAsk(String instance) {
+    private void requireAsk(String instance, java.util.Map<String, String> metadata) {
+        requireModelNetwork(instance, metadata);
         var template = session.instances().stream().filter(o -> o.name().equals(instance))
                 .map(McpSession.Owned::template).findFirst().orElse("");
         if (!backend.template(template).map(t -> t.tools().contains("claude")).orElse(true))
             throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "ask requires Claude's tool-free summary service in the instance; omit ask and read the output directly");
+    }
+
+    private static void requireModelNetwork(String name, java.util.Map<String, String> metadata) {
+        if ("airgap".equals(McpSession.networkModeOf(metadata))) {
+            throw new ToolError(ToolError.Code.WRONG_STATE,
+                    "'" + name + "' is air-gapped and cannot reach a model.");
+        }
     }
 
     private void checkAgent(String instance, String template, String account, String model, DelegateAgent agent) {
@@ -703,7 +711,7 @@ final class McpTools {
 
     /** Refuse a call under {@code key} that asks for another instance than the one the key made. */
     private static void requireSameInstance(String key, String name, java.util.Map<String, String> config,
-                                            String template, String source) {
+                                     String template, String source, NetworkMode networkMode, McpSession.Listing listing) {
         var forkedFrom = forkedFrom(config);
         var same = source != null ? source.equals(forkedFrom)
                 : forkedFrom == null && template.equals(McpSession.templateOf(config));
@@ -712,11 +720,6 @@ final class McpTools {
                     + (forkedFrom != null ? "as a fork of " + forkedFrom : "from " + McpSession.templateOf(config))
                     + "; a call repeating it must ask for the same. Use a new key for a different instance.");
         }
-    }
-
-    private static void requireSameInstance(String key, String name, java.util.Map<String, String> config,
-                                     String template, String source, NetworkMode networkMode, McpSession.Listing listing) {
-        requireSameInstance(key, name, config, template, source);
         var actualMode = McpSession.networkModeOf(config);
         var expectedMode = switch (networkMode) {
             case AIRGAP -> "airgap";
@@ -870,13 +873,11 @@ final class McpTools {
             var config = o.ready() ? listing.get(o.name()) : null;
             var networkMode = McpSession.networkModeOf(config);
             node.put("network_mode", networkMode);
-            if (config != null) {
-                node.put("instance_type", McpSession.instanceTypeOf(config));
-                if ("airgap".equals(networkMode)) {
-                    node.put("supports_delegate", false);
-                } else {
-                    templates.computeIfAbsent(o.template(), backend::template).ifPresent(t -> describeAgents(node, t));
-                }
+            if (config != null) node.put("instance_type", McpSession.instanceTypeOf(config));
+            if ("airgap".equals(networkMode)) {
+                node.put("supports_delegate", false);
+            } else {
+                templates.computeIfAbsent(o.template(), backend::template).ifPresent(t -> describeAgents(node, t));
             }
             node.put("tasks", owned.build());
             list.add(node.build());
@@ -1007,7 +1008,7 @@ final class McpTools {
         if (stdin != null && stdin.getBytes(StandardCharsets.UTF_8).length > MAX_STDIN_BYTES) {
             throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "stdin is limited to " + MAX_STDIN_BYTES + " bytes");
         }
-        if (ask != null) requireAsk(name);
+        if (ask != null) requireAsk(name, metadata);
         int limit = maxOutput == null ? DEFAULT_OUTPUT_BYTES : Math.clamp(maxOutput, 256, MAX_OUTPUT_BYTES);
 
         // This process's pid, not the session's: an instance session has none, and spans processes.
@@ -1100,11 +1101,10 @@ final class McpTools {
         }
     }
 
-    /** Ask about the output of {@code producer}, run in {@code instance}; stdin null for none. */
+    /** Ask about {@code producer} after the caller has checked {@link #requireAsk}. */
     private AskScript.Answer ask(String instance, String producer, boolean mergeStderr, String stdin, String question) {
         var out = new ByteArrayOutputStream();
         var err = new ByteArrayOutputStream();
-        requireAsk(instance);
         var exit = backend.exec(instance, AskScript.build(producer, mergeStderr, question, summaryModel()),
                 stdin == null ? null : new ByteArrayInputStream(stdin.getBytes(StandardCharsets.UTF_8)), out, err);
         if (exit != 0) {
@@ -1148,7 +1148,7 @@ final class McpTools {
         if (template != null) {
             return underKey(key, (made, listing) -> {
                 var adopt = session.replayable(made.getKey(), made.getValue(), key);
-                requireSameInstance(key, made.getKey(), made.getValue(), template, null);
+                requireSameInstance(key, made.getKey(), made.getValue(), template, null, NetworkMode.FULL, listing);
                 policy.requireLineage(template);
                 var intended = made.getValue().get(Metadata.MCP_DELEGATE_AGENT);
                 if (requested != null && intended != null && !requested.equals(intended))
@@ -1185,10 +1185,7 @@ final class McpTools {
     private ToolResult delegateIn(String name, String cwd, Brief prompt, Tasks.Profile profile, String key, String requested,
                                   String activity) {
         var metadata = session.requireOwned(name);
-        if ("airgap".equals(McpSession.networkModeOf(metadata))) {
-            throw new ToolError(ToolError.Code.WRONG_STATE,
-                    "'" + name + "' is air-gapped and cannot reach a model.");
-        }
+        requireModelNetwork(name, metadata);
         session.requireRunning(name, metadata);
         var template = McpSession.templateOf(metadata);
         var replayed = key == null ? null : tasks.keyed(name, Tasks.AGENT, key);
@@ -1500,11 +1497,12 @@ final class McpTools {
     }
 
     private ToolResult taskResult(McpTool.Args args) {
-        var task = tasks.require(args.requireString("task_id")).task();
+        var owned = tasks.require(args.requireString("task_id"));
+        var task = owned.task();
         var max = args.integer("max_bytes");
         int limit = max == null ? DEFAULT_REPORT_BYTES : Math.clamp(max, 256, MAX_OUTPUT_BYTES);
         var ask = AskScript.checkQuestion(args.string("ask"));
-        if (ask != null) requireAsk(task.instance());
+        if (ask != null) requireAsk(task.instance(), owned.metadata());
         var agent = Tasks.AGENT.equals(task.kind());
         var status = agent ? tasks.status(task) : tasks.status(task, limit);
         if (status.running()) {
@@ -1651,7 +1649,8 @@ final class McpTools {
     }
 
     private ToolResult getDiff(McpTool.Args args) {
-        var task = tasks.require(args.requireString("task_id")).task();
+        var owned = tasks.require(args.requireString("task_id"));
+        var task = owned.task();
         if (!Tasks.AGENT.equals(task.kind())) {
             throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "get_diff is for delegated tasks; for a command, run git diff with exec.");
         }
@@ -1659,6 +1658,7 @@ final class McpTools {
         var stat = args.bool("stat");
         if (stat && ask != null) throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "give stat or ask, not both");
         if (ask != null) {
+            requireAsk(task.instance(), owned.metadata());
             var sb = new StringBuilder();
             var answer = ask(task.instance(),
                     TaskScripts.diffForReading(task.id(), args.string("path")), false, null, ask);

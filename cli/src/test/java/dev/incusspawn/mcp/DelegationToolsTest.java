@@ -865,6 +865,30 @@ class DelegationToolsTest {
     }
 
     @Test
+    void askRefusesAirgappedInstancesBeforeRunningAnythingInTheGuest() throws Exception {
+        var delegated = structured(call("delegate", "{\"template\":\"tpl-agent\",\"instruction\":\"Run tests\"}"));
+        var name = delegated.path("instance").asText();
+        var task = delegated.path("task_id").asText();
+        taskState = "finished";
+        backend.instances.get(name).put(dev.incusspawn.incus.Metadata.NETWORK_MODE, "AIRGAP");
+        var scriptsBeforeAsk = backend.scripts.size();
+        var taskArgs = "{\"task_id\":\"" + task + "\",\"ask\":\"What changed?\"}";
+
+        for (var result : List.of(
+                call("exec", "{\"instance\":\"" + name + "\",\"command\":\"pwd\",\"ask\":\"Where?\"}"),
+                call("task_result", taskArgs),
+                call("get_diff", taskArgs))) {
+            assertEquals("wrong_state", code(result), text(result));
+            assertTrue(text(result).contains("air-gapped"), text(result));
+        }
+        assertEquals(scriptsBeforeAsk, backend.scripts.size());
+
+        structured(call("exec", "{\"instance\":\"" + name + "\",\"command\":\"pwd\"}"));
+        structured(call("task_result", "{\"task_id\":\"" + task + "\"}"));
+        structured(call("get_diff", "{\"task_id\":\"" + task + "\"}"));
+    }
+
+    @Test
     void aStatDiffIsJustTheFilesTouched() throws Exception {
         var task = delegateFresh();
         var stat = text(call("get_diff", "{\"task_id\":\"" + task + "\",\"stat\":true}"));

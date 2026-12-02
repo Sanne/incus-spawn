@@ -365,8 +365,11 @@ An instance without a network mode stamp has `"full"` networking.
 The other recognized modes are `"airgap"` and `"proxy-only"`.
 An unrecognized stamp, a missing listing entry or an instance still being created is reported as `"unknown"`.
 The instance type is `"container"` or `"virtual-machine"`.
-The tools omit `delegate_agents` for an air-gapped instance, and `delegate` refuses it because the agent cannot reach a model.
+The tools show the template's agent capabilities when the mode is unknown.
+For an air-gapped instance, the tools omit `delegate_agents` and refuse `delegate` and `ask` because the agent cannot reach a model.
+An `ask` refusal comes before running the command or reading the task output or diff.
 Repeating a keyed create checks the requested network mode against the instance's stamp.
+A keyed `delegate(template)` replay expects full networking and checks the mode before adopting the instance.
 A keyed fork without an explicit mode checks against its source's current mode while the source exists.
 After the source is deleted, the fork's own stamp supplies the mode for an omitted argument.
 For air-gapped instances, replay uses the creation stamp to distinguish a configured instance from an unfinished copy.
