@@ -184,4 +184,47 @@ class HostToolRunnerTest {
         assertThrows(ToolError.class, () -> runner.run(tool("touch " + marker), ctx));
         assertFalse(Files.exists(marker), "a cancelled call must not start the tool");
     }
+
+    @Test
+    void aCallCancelledBeforeItStartsDoesNotImposeMinIntervalCooldown() {
+        var limited = new McpConfig.HostTool("cancel-cooldown", "echo ok", "Limited", 60, 10);
+        var cancelled = new ToolContext(null);
+        cancelled.cancel();
+        var error = assertThrows(ToolError.class, () -> runner.run(limited, cancelled));
+        assertEquals(ToolError.Code.UNAVAILABLE, error.code);
+
+        var result = runner.run(limited, new ToolContext(null));
+        assertEquals(0, result.exitCode());
+        assertEquals("ok\n", result.stdout());
+    }
+
+    @Test
+    void concurrentCallersCannotBypassMinIntervalAtSlotRelease() throws Exception {
+        var limited = new McpConfig.HostTool("race-limited", "echo ok", "Limited", 60, 10);
+        var threads = 8;
+        var gate = new java.util.concurrent.CountDownLatch(1);
+        var successes = new java.util.concurrent.atomic.AtomicInteger();
+        var refused = new java.util.concurrent.atomic.AtomicInteger();
+        var workers = new java.util.ArrayList<Thread>();
+        for (int i = 0; i < threads; i++) {
+            workers.add(Thread.startVirtualThread(() -> {
+                try {
+                    gate.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+                try {
+                    runner.run(limited, new ToolContext(null));
+                    successes.incrementAndGet();
+                } catch (ToolError e) {
+                    if (e.code == ToolError.Code.REFUSED) refused.incrementAndGet();
+                }
+            }));
+        }
+        gate.countDown();
+        for (var w : workers) w.join(Duration.ofSeconds(10));
+        assertEquals(1, successes.get(), "only one call may succeed within min-interval");
+        assertEquals(threads - 1, refused.get(), "every other racing call must be refused");
+    }
 }

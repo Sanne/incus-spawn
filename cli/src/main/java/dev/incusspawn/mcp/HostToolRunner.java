@@ -34,16 +34,25 @@ final class HostToolRunner {
     Result run(McpConfig.HostTool tool, ToolContext ctx) {
         checkInterval(tool);
         acquireSlot(tool);
+        boolean executed = false;
         try {
+            // Re-check under the slot: another call may have finished between checkInterval()
+            // and acquireSlot(), writing lastFinished right before releasing its permit.
+            checkInterval(tool);
             // A call cancelled while it waited for the slot must not start the tool at all.
             if (ctx.cancelled()) {
                 throw new ToolError(ToolError.Code.UNAVAILABLE,
                         "host tool '" + tool.toolName() + "' was cancelled before it started");
             }
+            executed = true;
             return execute(tool, ctx);
         } finally {
+            // Record finish time before releasing the slot so a racing caller acquiring the
+            // permit always sees the updated timestamp in its in-slot checkInterval().
+            if (executed) {
+                lastFinished.put(tool.name(), System.currentTimeMillis());
+            }
             slotFor(tool.name()).release();
-            lastFinished.put(tool.name(), System.currentTimeMillis());
         }
     }
 
