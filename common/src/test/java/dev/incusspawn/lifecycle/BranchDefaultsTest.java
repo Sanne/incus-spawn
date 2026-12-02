@@ -157,6 +157,42 @@ class BranchDefaultsTest {
     }
 
     @Test
+    void aProjectLocalAncestorDoesNotTurnGuiOn() {
+        var parent = new ImageDef();
+        parent.setName("tpl-proj");
+        parent.setType("container");
+        parent.setProjectRoot(java.nio.file.Path.of("/home/user/cloned"));
+
+        var child = new ImageDef();
+        child.setName("tpl-child");
+        child.setParent("tpl-proj");
+        child.setType("container");
+        child.setGui(true);
+
+        var defs = Map.of("tpl-proj", parent, "tpl-child", child);
+        var daemon = new FakeIncusDaemon().container("tpl-child", Map.of());
+        var defaults = BranchFlow.defaultsFor("tpl-child", daemon.client().instanceMetadata("tpl-child"), defs);
+        assertFalse(defaults.gui());
+        assertNotNull(defaults.guiNote());
+    }
+
+    @Test
+    void anUntrustedLineageDoesNotTurnGuiOn() {
+        var defs = template("container", true);
+        var tainted = new FakeIncusDaemon().container("tpl-dev",
+                Map.of(Metadata.UNTRUSTED_LINEAGE, "built from a failed build"));
+        var taintedDefaults = BranchFlow.defaultsFor("tpl-dev", tainted.client().instanceMetadata("tpl-dev"), defs);
+        assertFalse(taintedDefaults.gui());
+        assertNotNull(taintedDefaults.guiNote());
+
+        var failedBuild = new FakeIncusDaemon().container("tpl-dev",
+                Map.of(Metadata.TYPE, Metadata.TYPE_FAILED_BUILD, Metadata.GUI_ENABLED, "true"));
+        var failedDefaults = BranchFlow.defaultsFor("tpl-dev", failedBuild.client().instanceMetadata("tpl-dev"), defs);
+        assertFalse(failedDefaults.gui());
+        assertNotNull(failedDefaults.guiNote());
+    }
+
+    @Test
     void anAgentsBranchNeverGetsGui() {
         // isx mcp's request: GPU and the host's Wayland socket are never an agent's by default,
         // even from a gui: true template in a Wayland session
