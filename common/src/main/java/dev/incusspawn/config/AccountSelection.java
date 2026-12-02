@@ -65,10 +65,11 @@ public final class AccountSelection {
 
     /**
      * Refuses a proven request to a credential's own domain from an instance whose account in
-     * that namespace is a hosted sign-in: the account holds no credential to inject, so the
-     * request would otherwise leave with the guest's proof in place of one. Only {@code proven}
-     * namespaces count, so a request carrying the guest's own key is never refused here. The
-     * hosted sign-in's own hosts never reach this: their route answers them first.
+     * that namespace holds its credential outside {@code config.yaml}, such as a Google or
+     * ChatGPT sign-in: it has no credential to inject, so the request would otherwise leave
+     * with the guest's proof in place of one. Only {@code proven} namespaces count, so a
+     * request carrying the guest's own key is never refused here. The sign-in's own hosts
+     * never reach this: their route answers them first.
      *
      * @param setups     tool setups keyed by namespace ({@link #byNamespace})
      * @param pins       the instance's pins
@@ -93,7 +94,7 @@ public final class AccountSelection {
             if (account.isBlank() || AccountResolver.INHERIT.equals(account)) continue;
             var node = configTree.path(namespace).path(AccountResolver.ACCOUNTS_KEY).path(account);
             if (!setup.accountShape().credentialOutsideConfig(node)) continue;
-            var message = setup.hostedSignInRefusal(instance, account);
+            var message = setup.signInRefusal(instance, account);
             throw new SignInAccountException(namespace, message != null ? message
                     : "isx did not send this request: instance '" + instance + "' uses the " + namespace + " account '"
                             + account + "', a sign-in, which does not hold a credential for it.");

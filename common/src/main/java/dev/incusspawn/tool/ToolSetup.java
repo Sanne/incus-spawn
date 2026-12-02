@@ -195,9 +195,9 @@ public interface ToolSetup {
      * request. Null keeps a generic reason.
      *
      * @param instance the instance that sent it
-     * @param account  its account, a hosted sign-in
+     * @param account  its account, one that holds its credential outside {@code config.yaml}
      */
-    default String hostedSignInRefusal(String instance, String account) { return null; }
+    default String signInRefusal(String instance, String account) { return null; }
 
     /**
      * The credential namespaces this tool spends -- the ones whose account choice matters to an

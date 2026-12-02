@@ -212,6 +212,9 @@ public class MitmProxy {
      * @param nested                 whether this machine was an isx instance when the domains
      *                               were decided: inside one, they include every domain whose
      *                               credential can be inherited ({@link #refreshNesting})
+     * @param signInAccounts         whether some account holds its credential outside
+     *                               config.yaml (a Google or ChatGPT sign-in), so a proven
+     *                               request is checked against the instance's account
      */
     private record ConfigState(
             dev.incusspawn.config.SpawnConfig config,
@@ -225,7 +228,7 @@ public class MitmProxy {
             Map<InstanceRegistry.InstanceAccounts, Map<String, String>> mismatchesByInstance,
             Map<String, HostRouteRelay.Served> hostRoutes,
             Map<String, List<ProofToken.Placeholder>> placeholders,
-            ProofCarriers proofCarriers, boolean nested) {
+            ProofCarriers proofCarriers, boolean nested, boolean signInAccounts) {
 
         /** @param alsoIntercepted domains a built-in handler serves without a tool proxy, such as ChatGPT's */
         ConfigState(dev.incusspawn.config.SpawnConfig config,
@@ -243,7 +246,8 @@ public class MitmProxy {
                     dev.incusspawn.config.AccountSelection.namespacesByDomain(toolSetups, proxiesAcrossAccounts),
                     new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), hostRoutes,
                     InheritedProof.byNamespace(ProofToken.declaredBy(toolSetups.values())),
-                    new ProofCarriers(toolSetups.values(), proxiesAcrossAccounts), nested);
+                    new ProofCarriers(toolSetups.values(), proxiesAcrossAccounts), nested,
+                    GoogleAccounts.enabledBy(configTree) || ChatGptAccounts.enabledBy(configTree));
             proofCarriers.warnings().forEach(ProxyLog::warn);
         }
     }
@@ -452,9 +456,10 @@ public class MitmProxy {
         if (instance != null && !instance.bakedIdentities().isEmpty()) {
             refuseIfUnservable(state, instance, domain);
         }
-        if (instance != null && !proven.isEmpty() && (googleAuth.enabled() || chatGpt.enabled())) {
+        if (instance != null && !proven.isEmpty() && state.signInAccounts()) {
             // A sign-in account holds no credential to put in place of the proof (#2443, #1332);
-            // only while one is configured, so every other proven request pays only field reads
+            // only while one is configured, so every other proven request pays one field read.
+            // Read from the state that verified the proofs, so a reload cannot skip it
             dev.incusspawn.config.AccountSelection.refuseSignInAccount(state.configTree(), state.setupsByNamespace(),
                     instance.instanceName(), instance.accountsByNamespace(),
                     dev.incusspawn.config.AccountSelection.namespacesForDomain(state.namespacesByDomain(), domain),

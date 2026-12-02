@@ -210,7 +210,7 @@ public class GeminiSetup implements ToolSetup {
      * a key account, and agy sends one only while its instance is still set up for a key.
      */
     @Override
-    public String hostedSignInRefusal(String instance, String account) {
+    public String signInRefusal(String instance, String account) {
         return "isx did not send this request to Google: instance '" + instance + "' uses the gemini account '" + account
                 + "', a Google account, which does not hold an API key for it."
                 + " Gemini CLI, Pi and opencode need an API key account: isx account set " + instance

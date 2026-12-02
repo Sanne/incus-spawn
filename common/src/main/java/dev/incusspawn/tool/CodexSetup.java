@@ -63,13 +63,15 @@ public class CodexSetup implements ToolSetup {
     /**
      * An API key request from an instance on a ChatGPT account: Pi, opencode and tools reading
      * {@code OPENAI_API_KEY} need an API key account, while Codex uses ChatGPT through its own route.
+     * The switch moves the instance's Codex onto the key as well, so it says so.
      */
     @Override
-    public String hostedSignInRefusal(String instance, String account) {
+    public String signInRefusal(String instance, String account) {
         return "isx did not send this request to OpenAI: instance '" + instance + "' uses the openai account '" + account
                 + "', a ChatGPT account, which does not hold an API key for it."
                 + " Tools that call api.openai.com need an API key account: isx account set " + instance
-                + " openai=<an API key account>.";
+                + " openai=<an API key account>. That also moves this instance's Codex off ChatGPT and onto the key,"
+                + " which OpenAI bills.";
     }
 
     @Override
