@@ -124,7 +124,7 @@ public class GuestProvisioning {
      * only the remaining packages. Accepts pre-resolved ancestor tools
      * to avoid redundant resolution.
      */
-    static void installAllPackages(Container container, ImageDef imageDef,
+    static void installAllPackages(GuestFlushes flushes, Container container, ImageDef imageDef,
                                     List<ResolvedTool> tools,
                                     List<ResolvedTool> ancestorTools,
                                     Map<String, ImageDef> defs) {
@@ -162,7 +162,7 @@ public class GuestProvisioning {
             // dnf's own N/M in the spinner detail counts the fully-resolved transaction
             // (requested packages + their dependencies, one step per action phase), so a count
             // here would look like it should match dnf's much larger N when it never will.
-            runDnf(container, "Installing packages and dependencies", "Failed to install packages",
+            runDnf(flushes, container, "Installing packages and dependencies", "Failed to install packages",
                     dnfCommand(rest.toArray(String[]::new)));
         }
     }
@@ -176,7 +176,7 @@ public class GuestProvisioning {
         RepoKey(ImageDef.PackageRepo repo) { this(repo.getType(), repo.getName()); }
     }
 
-    static void enablePackageRepos(Container container, ImageDef imageDef,
+    static void enablePackageRepos(GuestFlushes flushes, Container container, ImageDef imageDef,
                                     List<ResolvedTool> tools,
                                     List<ResolvedTool> ancestorTools,
                                     Map<String, ImageDef> defs) {
@@ -207,7 +207,7 @@ public class GuestProvisioning {
         if (allRepos.isEmpty()) return;
 
         if (allRepos.stream().anyMatch(key -> "copr".equals(key.type()) && key.name() != null)) {
-            ensureCoprPlugin(container);
+            ensureCoprPlugin(flushes, container);
         }
         for (var key : allRepos) {
             if (key.name() == null) {
@@ -252,7 +252,7 @@ public class GuestProvisioning {
      * Install the copr plugin of the guest's dnf unless it has it: isx's base images ship
      * dnf5 without its plugins, so {@code dnf copr enable} fails without it (#1736).
      */
-    private static void ensureCoprPlugin(Container container) {
+    private static void ensureCoprPlugin(GuestFlushes flushes, Container container) {
         var probe = container.sh(MISSING_COPR_PLUGIN);
         var missing = probe.stdout().strip();
         if (probe.success() && missing.isEmpty()) return;
@@ -260,7 +260,7 @@ public class GuestProvisioning {
             throw new IncusException("Could not tell whether dnf's copr plugin is installed: "
                     + OutputFormat.oneLine(probe.stdout() + probe.stderr()).strip());
         }
-        runDnf(container, "Installing the COPR plugin", "Failed to install " + missing,
+        runDnf(flushes, container, "Installing the COPR plugin", "Failed to install " + missing,
                 dnfCommand("install", "-y", missing));
     }
 

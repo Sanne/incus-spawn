@@ -126,7 +126,7 @@ class GuestProvisioningTest {
                     .stream().map(String::valueOf).toList()));
             return 0;
         });
-        GuestProvisioning.enablePackageRepos(new Container(incus, "test"), coprImage("jdxcode/mise"),
+        GuestProvisioning.enablePackageRepos(GuestFlushes.KEPT, new Container(incus, "test"), coprImage("jdxcode/mise"),
                 List.of(), List.of(), Map.of());
         assertEquals("sh -c " + GuestProvisioning.MISSING_COPR_PLUGIN, commands.get(0));
         assertEquals("dnf copr enable -y jdxcode/mise", commands.get(commands.size() - 1));
@@ -167,7 +167,7 @@ class GuestProvisioningTest {
         var container = new Container(incus, "test");
         when(incus.shellExec(eq("test"), any(String[].class))).thenReturn(OK);
 
-        GuestProvisioning.enablePackageRepos(container, coprImage("jdxcode/mise"), List.of(), List.of(), Map.of());
+        GuestProvisioning.enablePackageRepos(GuestFlushes.KEPT, container, coprImage("jdxcode/mise"), List.of(), List.of(), Map.of());
 
         verify(incus, never()).shellExecStreaming(any(), any(), any(), any(String[].class));
         verify(incus).shellExec("test", "dnf", "copr", "enable", "-y", "jdxcode/mise");
@@ -179,7 +179,7 @@ class GuestProvisioningTest {
         var imageDef = coprImage("owner/project");
         imageDef.getPackageRepos().get(0).setType("ppa");
 
-        var said = RecordingOutput.during(() -> GuestProvisioning.enablePackageRepos(
+        var said = RecordingOutput.during(() -> GuestProvisioning.enablePackageRepos(GuestFlushes.KEPT,
                 new Container(incus, "test"), imageDef, List.of(), List.of(), Map.of()));
 
         assertEquals(List.of("The package repository owner/project is skipped: its type 'ppa' is not one isx knows.\n" + "Set its type to copr, the one type isx enables, in the template or tool that declares it."), said.warnings());
@@ -192,7 +192,7 @@ class GuestProvisioningTest {
         var imageDef = coprImage("owner/project");
         imageDef.getPackageRepos().get(0).setType(null);
 
-        var said = RecordingOutput.during(() -> GuestProvisioning.enablePackageRepos(
+        var said = RecordingOutput.during(() -> GuestProvisioning.enablePackageRepos(GuestFlushes.KEPT,
                 new Container(incus, "test"), imageDef, List.of(), List.of(), Map.of()));
 
         assertEquals(List.of("The package repository owner/project is skipped: it does not set a type.\n" + "Set its type to copr, the one type isx enables, in the template or tool that declares it."), said.warnings());
@@ -204,7 +204,7 @@ class GuestProvisioningTest {
         var incus = mock(IncusClient.class);
         var imageDef = coprImage(null);
 
-        var said = RecordingOutput.during(() -> GuestProvisioning.enablePackageRepos(
+        var said = RecordingOutput.during(() -> GuestProvisioning.enablePackageRepos(GuestFlushes.KEPT,
                 new Container(incus, "test"), imageDef, List.of(), List.of(), Map.of()));
 
         assertEquals(List.of("A package_repos entry of type 'copr' is skipped: it does not set a name.\n" + "Give it the repository's name in the template or tool that declares it."), said.warnings());
@@ -1308,7 +1308,7 @@ class GuestProvisioningTest {
                 new ImageDef.PackageRepo("copr", "owner/r\nERROR: forged\033[2J")));
         var ex = new dev.incusspawn.incus.IncusException[1];
         var said = RecordingOutput.during(() -> ex[0] = assertThrows(dev.incusspawn.incus.IncusException.class,
-                () -> GuestProvisioning.enablePackageRepos(new Container(incus, "test"), imageDef, List.of(), List.of(), Map.of())));
+                () -> GuestProvisioning.enablePackageRepos(GuestFlushes.KEPT, new Container(incus, "test"), imageDef, List.of(), List.of(), Map.of())));
         assertTrue(said.warnings().contains("The package repository a b is skipped: its type 'x ]0;pwned ' is not one isx knows.\n" + "Set its type to copr, the one type isx enables, in the template or tool that declares it."), said.warnings().toString());
         // Everything reported, a live step's progress, the failed COPR step and its output included, shows the names as text
         said.events().stream().map(RecordingOutput.Event::text).filter(java.util.Objects::nonNull).forEach(w -> assertEquals(dev.incusspawn.util.TerminalLink.plainText(w), w, w.replace("\033", "ESC")));

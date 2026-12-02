@@ -292,9 +292,11 @@ final class BuildProgress {
      * clears metadata and retries once with {@code --refresh}; if that also fails
      * the end of the captured output is a warning and {@code failureMessage} is thrown with all of it.
      *
+     * @param flushes the build's flushes, dropped before its first transaction
      * @param label the full phrase for the step (e.g. "Installing base packages")
      */
-    static void runDnf(Container container, String label, String failureMessage, String... args) {
+    static void runDnf(GuestFlushes flushes, Container container, String label, String failureMessage, String... args) {
+        flushes.beforeTransaction();
         runStep(label, StepProgress.running("", "starting"), null, failureMessage, state -> dnfWork(container, args, state));
     }
 
