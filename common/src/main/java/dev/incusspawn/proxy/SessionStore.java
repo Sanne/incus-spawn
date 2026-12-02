@@ -172,20 +172,24 @@ public abstract class SessionStore<T> {
      * @return whether {@code from} had a session
      */
     public boolean move(String from, String to) {
-        return locked(from, () -> {
+        file(from);
+        file(to);
+        if (from.equals(to)) {
+            return locked(from, () -> read(from) != null);
+        }
+        var first = from.compareTo(to) < 0 ? from : to;
+        var second = from.compareTo(to) < 0 ? to : from;
+        return locked(first, () -> locked(second, () -> {
             var session = read(from);
             if (session == null) return false;
-            locked(to, () -> {
-                write(new Session<>(to, session.sessionId(), session.generation(), session.tokens(), session.refreshing()));
-                return null;
-            });
+            write(new Session<>(to, session.sessionId(), session.generation(), session.tokens(), session.refreshing()));
             try {
                 Files.deleteIfExists(file(from));
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
             }
             return true;
-        });
+        }));
     }
 
     /**

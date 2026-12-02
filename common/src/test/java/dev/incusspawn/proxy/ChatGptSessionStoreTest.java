@@ -131,6 +131,48 @@ class ChatGptSessionStoreTest {
     }
 
     @Test
+    void moveToSameAccountKeepsSessionIntactAndReportsPresence() {
+        var store = store();
+        var created = store.create("work", tokens("a"));
+        assertTrue(store.move("work", "work"));
+        assertEquals(created, store.read("work"));
+        assertFalse(store.move("absent", "absent"));
+        assertNull(store.read("absent"));
+    }
+
+    @Test
+    void concurrentOppositeMovesDoNotDeadlock() throws Exception {
+        var store = store();
+        var created = store.create("alpha", tokens("a"));
+        var ready = new java.util.concurrent.CountDownLatch(2);
+        var start = new java.util.concurrent.CountDownLatch(1);
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var forward = pool.submit(() -> {
+                ready.countDown();
+                start.await();
+                for (int i = 0; i < 40; i++) store.move("alpha", "beta");
+                return null;
+            });
+            var reverse = pool.submit(() -> {
+                ready.countDown();
+                start.await();
+                for (int i = 0; i < 40; i++) store.move("beta", "alpha");
+                return null;
+            });
+            assertTrue(ready.await(10, java.util.concurrent.TimeUnit.SECONDS));
+            start.countDown();
+            forward.get(10, java.util.concurrent.TimeUnit.SECONDS);
+            reverse.get(10, java.util.concurrent.TimeUnit.SECONDS);
+        }
+        var alpha = store.read("alpha");
+        var beta = store.read("beta");
+        assertTrue((alpha == null) ^ (beta == null), "session must exist under exactly one account");
+        var remaining = alpha != null ? alpha : beta;
+        assertEquals(created.sessionId(), remaining.sessionId());
+        assertEquals(tokens("a"), remaining.tokens());
+    }
+
+    @Test
     void readAndWriteRejectSymlinksLoosePermissionsAndWrongOwner() throws Exception {
         var store = store();
         store.create("sso", tokens("a"));
