@@ -160,13 +160,19 @@ final class EventLogFold {
         Files.createFile(tmp, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
         try {
             try (var ch = java.nio.channels.FileChannel.open(tmp, java.nio.file.StandardOpenOption.WRITE)) {
-                ch.write(java.nio.ByteBuffer.wrap(out.toString().getBytes(StandardCharsets.UTF_8)));
+                writeFully(ch, java.nio.ByteBuffer.wrap(out.toString().getBytes(StandardCharsets.UTF_8)));
                 ch.force(true); // on disk before the rename and the deletion that follows
             }
             Files.move(tmp, sums, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException | RuntimeException e) {
             Files.deleteIfExists(tmp);
             throw e;
+        }
+    }
+
+    static void writeFully(java.nio.channels.WritableByteChannel ch, java.nio.ByteBuffer buf) throws IOException {
+        while (buf.hasRemaining()) {
+            ch.write(buf);
         }
     }
 
