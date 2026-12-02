@@ -83,7 +83,7 @@ public final class AccountSelection {
         for (var namespace : namespaces) {
             if (!proven.contains(namespace)) continue;
             var setup = setups.get(namespace);
-            if (setup == null || setup.hostedSignIn() == null) continue;
+            if (setup == null) continue;
             String account;
             try {
                 account = AccountResolver.effectiveAccount(configTree, namespace, setup.accountShape(), pins.get(namespace));

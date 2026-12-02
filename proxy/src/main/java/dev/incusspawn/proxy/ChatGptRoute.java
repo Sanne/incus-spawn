@@ -189,6 +189,10 @@ final class ChatGptRoute {
     }
 
 
+    boolean enabled() {
+        return enabled;
+    }
+
     boolean handles(String domain) {
         return enabled && ChatGptAccounts.DOMAINS.contains(domain);
     }

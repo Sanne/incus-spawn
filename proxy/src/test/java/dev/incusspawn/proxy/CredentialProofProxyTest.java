@@ -37,6 +37,7 @@ class CredentialProofProxyTest {
     static final String GITHUB = "api.github.com";
     static final String ANTHROPIC = "api.anthropic.com";
     static final String GEMINI = "generativelanguage.googleapis.com";
+    static final String OPENAI = "api.openai.com";
     static final String VERTEX = "aiplatform.googleapis.com";
     /** What Pi's google-vertex provider sends with an API key: Vertex's express form, no project. */
     static final String EXPRESS_CALL = "/v1/publishers/google/models/gemini-3.7-flash:streamGenerateContent?alt=sse";
@@ -100,9 +101,12 @@ class CredentialProofProxyTest {
     volatile String address = "127.0.0.1";
     volatile String account;
     volatile String geminiAccount;
+    volatile String openaiAccount;
     String bakedIdentity;
     /** The {@code gemini} section {@link #serve} writes. */
     String geminiConfig = GEMINI_CONFIG;
+    /** Optional {@code openai} section {@link #serve} writes. */
+    String openaiConfig = "";
     final AtomicInteger tokenFetches = new AtomicInteger();
     final AtomicInteger listings = new AtomicInteger();
 
@@ -111,7 +115,7 @@ class CredentialProofProxyTest {
         System.setProperty("user.home", home.toString());
         Files.createDirectories(home.resolve(".config/incus-spawn"));
         vertx = Vertx.vertx(new VertxOptions().setAddressResolverOptions(new AddressResolverOptions()
-                .setHostsValue(Buffer.buffer("127.0.0.1 " + GITHUB + " " + ANTHROPIC + " " + GEMINI + " " + VERTEX + "\n"))));
+                .setHostsValue(Buffer.buffer("127.0.0.1 " + GITHUB + " " + ANTHROPIC + " " + GEMINI + " " + OPENAI + " " + VERTEX + "\n"))));
         upstream = vertx.createHttpServer(new HttpServerOptions().setSsl(true)
                         .setKeyCertOptions(NpmCacheProxyTest.keyCert(CertificateAuthority.loadOrCreate(), ANTHROPIC)))
                 .requestHandler(req -> req.body().onSuccess(body -> {
@@ -221,7 +225,7 @@ class CredentialProofProxyTest {
     }
 
     void serve(String claude) throws Exception {
-        Files.writeString(home.resolve(".config/incus-spawn/config.yaml"), GITHUB_CONFIG + geminiConfig + claude);
+        Files.writeString(home.resolve(".config/incus-spawn/config.yaml"), GITHUB_CONFIG + geminiConfig + openaiConfig + claude);
         stamp = ProofVerifier.stamp(SECRET, ProofToken.declared());
         registry = new InstanceRegistry(new IncusClient() {
             @Override public JqValue listJsonConfig() {
@@ -237,6 +241,7 @@ class CredentialProofProxyTest {
                         .put(Metadata.INSTANCE_PROOF_SHA256, stamp);
                 if (account != null) config.put(Metadata.accountKey("claude"), account);
                 if (geminiAccount != null) config.put(Metadata.accountKey("gemini"), geminiAccount);
+                if (openaiAccount != null) config.put(Metadata.accountKey("openai"), openaiAccount);
                 if (bakedIdentity != null) config.put(Metadata.accountIdentityKey("claude"), bakedIdentity);
                 return JqValues.parse("[" + JqValues.toPrettyJsonString(JqObject.builder(3)
                         .put("name", "outer-instance").put("status", "Running").put("config", config.build()).build()) + "]");
@@ -250,7 +255,7 @@ class CredentialProofProxyTest {
         proxy.upstreamWsPort = upstreamPort;
         ContainerTls.startInBackground(proxy);
         proxy.useInstanceRegistry(registry);
-        for (var host : List.of(GITHUB, "github.com", ANTHROPIC, GEMINI, VERTEX, "us-east5-aiplatform.googleapis.com")) {
+        for (var host : List.of(GITHUB, "github.com", ANTHROPIC, GEMINI, OPENAI, VERTEX, "us-east5-aiplatform.googleapis.com")) {
             proxy.overrideUpstream(host, "127.0.0.1", upstreamPort);
         }
     }
@@ -390,6 +395,45 @@ class CredentialProofProxyTest {
 
         // A key of the guest's own is not isx's to refuse
         assertEquals("gemini-inner-key", request(false, GEMINI, "x-goog-api-key", "gemini-inner-key").googleKey());
+    }
+
+    /**
+     * An instance on a ChatGPT account (#1332) sending an OpenAI API key request to
+     * {@code api.openai.com}: the account holds no API key to inject, so the request is refused
+     * with 403 even when no Google sign-in account is configured, and the proof never leaves.
+     */
+    @Test void aChatGptAccountsKeyRequestIsAnsweredWithWhyAndNeverSent() throws Exception {
+        openaiConfig = """
+                openai:
+                  accounts:
+                    outer:
+                      apiKey: sk-test-outer
+                    sub:
+                      type: chatgpt
+                  default: outer
+                """;
+        openaiAccount = "sub";
+        serve("");
+        var proof = ProofTestSupport.token("openai", "sk-");
+        received = new CompletableFuture<>();
+        var options = new RequestOptions().setMethod(HttpMethod.POST)
+                .setServer(SocketAddress.inetSocketAddress(proxy.mitmPort(), "127.0.0.1"))
+                .setHost(OPENAI).setPort(443).setURI("/v1/responses");
+        var answer = client.request(options).compose(req -> req.putHeader("Authorization", "Bearer " + proof)
+                        .putHeader("Content-Type", "application/json").send("{\"model\":\"gpt-5\"}"))
+                .compose(resp -> resp.body().map(b -> resp.statusCode() + " " + b))
+                .toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+        assertTrue(answer.startsWith("403 "), answer);
+        var error = JqValues.parseStrict(answer.substring(4)).path("error");
+        assertEquals("PERMISSION_DENIED", error.path("status").asText());
+        var message = error.path("message").asText();
+        assertTrue(message.contains("openai account 'sub', a ChatGPT account"), message);
+        assertTrue(message.contains("isx account set outer-instance openai="), message);
+        assertFalse(received.isDone(), "nothing may be sent to OpenAI, the proof least of all");
+
+        // A key of the guest's own is not isx's to refuse
+        assertEquals("Bearer sk-inner-key",
+                request(false, OPENAI, "Authorization", "Bearer sk-inner-key").authorization());
     }
 
     @ParameterizedTest @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
