@@ -69,6 +69,71 @@ class ResponseHoldTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void http2DeliversChunksAndEndBufferedWhileHeldWithoutNullChannelNpe() {
+        var chunkHandler = new AtomicReference<io.vertx.core.Handler<io.vertx.core.buffer.Buffer>>();
+        var endHandler = new AtomicReference<io.vertx.core.Handler<Void>>();
+        var pauses = new AtomicInteger();
+        var resumes = new AtomicInteger();
+        var response = (HttpClientResponse) Proxy.newProxyInstance(
+                HttpClientResponse.class.getClassLoader(),
+                new Class<?>[]{HttpClientResponse.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "version" -> HttpVersion.HTTP_2;
+                    case "pause" -> {
+                        pauses.incrementAndGet();
+                        yield proxy;
+                    }
+                    case "resume" -> {
+                        resumes.incrementAndGet();
+                        yield proxy;
+                    }
+                    case "handler" -> {
+                        chunkHandler.set((io.vertx.core.Handler<io.vertx.core.buffer.Buffer>) args[0]);
+                        yield proxy;
+                    }
+                    case "endHandler" -> {
+                        endHandler.set((io.vertx.core.Handler<Void>) args[0]);
+                        yield proxy;
+                    }
+                    case "exceptionHandler" -> proxy;
+                    default -> null;
+                });
+
+        var hold = new ResponseHold(response);
+        var received = new StringBuilder();
+        var ended = new AtomicBoolean();
+        var reheld = new AtomicBoolean();
+        hold.handler(buf -> {
+            received.append(buf.toString(StandardCharsets.UTF_8));
+            if (reheld.compareAndSet(false, true)) {
+                hold.hold();
+            }
+        });
+        hold.endHandler(v -> ended.set(true));
+
+        hold.hold();
+        // Chunks and end arriving while paused must buffer cleanly without dereferencing a null channel.
+        chunkHandler.get().handle(io.vertx.core.buffer.Buffer.buffer("first-"));
+        chunkHandler.get().handle(io.vertx.core.buffer.Buffer.buffer("second"));
+        endHandler.get().handle(null);
+        assertEquals("", received.toString());
+        assertFalse(ended.get());
+
+        // First release delivers "first-", whose handler re-acquires the hold; second chunk and end stay held.
+        hold.release();
+        assertEquals("first-", received.toString());
+        assertFalse(ended.get());
+        assertEquals(0, resumes.get(), "response must not resume while handler re-held it");
+
+        // Second release drains the remaining chunk, delivers end, and resumes the stream.
+        hold.release();
+        assertEquals("first-second", received.toString());
+        assertTrue(ended.get());
+        assertEquals(1, resumes.get());
+    }
+
+    @Test
     void http1LeasesKeepBodyHeldUntilEveryLeaseReleases() throws Exception {
         var vertx = Vertx.vertx();
         try {
