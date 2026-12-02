@@ -26,18 +26,24 @@ import static dev.incusspawn.tui.UsageFormat.bar;
 final class ShellLaunch {
 
     private final Tui tui;
+    private final java.util.function.Supplier<String> healthAddress;
 
     ShellLaunch(Tui tui) {
+        this(tui, () -> ProxyHealthCheck.healthAddress(tui.incus));
+    }
+
+    ShellLaunch(Tui tui, java.util.function.Supplier<String> healthAddress) {
         this.tui = tui;
+        this.healthAddress = healthAddress;
     }
 
     private Thread startAuthTitleMonitor(String containerName) {
         var baseTitle = "isx:" + containerName;
         String healthAddr;
         try {
-            healthAddr = ProxyHealthCheck.healthAddress(tui.incus);
+            healthAddr = healthAddress.get();
         } catch (Exception e) {
-            return Thread.currentThread(); // no-op: interrupt is harmless on current thread
+            return null;
         }
         var thread = new Thread(() -> {
             boolean wasError = false;
@@ -166,7 +172,7 @@ final class ShellLaunch {
             // A session the shell made, as a new one the guest named, now has a socket to link
             ZmxSocketForward.relinkAfterShell(name);
         } finally {
-            titleMonitor.interrupt();
+            if (titleMonitor != null) titleMonitor.interrupt();
         }
     }
 
