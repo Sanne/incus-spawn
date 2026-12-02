@@ -54,7 +54,6 @@ import java.util.regex.Pattern;
 public class CertStore {
     private static final Pattern PEM_ARMOR = Pattern.compile("-----[A-Z ]+-----");
     private static final Pattern WHITESPACE_CHAR = Pattern.compile("\\s");
-    private static final int MAX_KEY_BYTES = 64 * 1024;
 
     /** Re-mint a stored cert once it falls within this window of its expiry. */
     private static final long RENEW_BEFORE_EXPIRY_MS = 30L * 24 * 60 * 60 * 1000;
@@ -167,7 +166,7 @@ public class CertStore {
             OwnDirectory.requireOwnFile(certFile, uid, "the proxy");
             var cert = (X509Certificate) CertificateFactory.getInstance("X.509")
                     .generateCertificate(new ByteArrayInputStream(Files.readAllBytes(certFile)));
-            var keyPem = new String(OwnDirectory.readOwnerOnly(keyFile, uid, MAX_KEY_BYTES, "the proxy"),
+            var keyPem = new String(OwnDirectory.readOwnerOnly(keyFile, uid, CertificateAuthority.MAX_KEY_BYTES, "the proxy"),
                     StandardCharsets.UTF_8);
             var key = loadPrivateKey(keyPem);
             return new CertEntry(key, cert);
@@ -182,6 +181,13 @@ public class CertStore {
             OwnDirectory.create(dir.getParent());
             OwnDirectory.createPrivate(dir);
             var uid = HostRouteSecret.ownUid(dir.getParent());
+            // Its file names list the intercepted domains: narrow one an older isx left open, before
+            // the check, which would otherwise refuse a group-writable one for good. Only our own,
+            // and never through a link, which the check then refuses.
+            if (OwnDirectory.isPosix(dir) && !Files.isSymbolicLink(dir)
+                    && (uid == null || OwnDirectory.uidOf(dir) == uid)) {
+                Files.setPosixFilePermissions(dir, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+            }
             OwnDirectory.require(dir, uid, uid, "the proxy");
             var certFile = certPath(domain);
             var keyFile = keyPath(domain);

@@ -888,7 +888,8 @@ public class CertificateAuthority {
         return new CertificateAuthority(keyPair.getPrivate(), cert);
     }
 
-    private static final int MAX_KEY_BYTES = 64 * 1024;
+    /** The largest private key file isx reads, the CA's and the proxy's leaf keys alike. */
+    static final int MAX_KEY_BYTES = 64 * 1024;
 
     private static PrivateKey loadPrivateKey(Path path) throws Exception {
         byte[] raw;
