@@ -78,6 +78,8 @@ class GoogleAuthRouteTest {
                   accounts:
                     home:
                       type: google
+                    office:
+                      type: google
                     work:
                       apiKey: "gemini-real-key"
                   default: home
@@ -126,6 +128,7 @@ class GoogleAuthRouteTest {
         proxy.googleAuth.forgetMinted();
         proxy.proofIdentifies = (remote, local) -> false;
         store.remove(ACCOUNT);
+        store.remove("office");
         bind(SECRET, SECRET);
     }
 
@@ -411,6 +414,75 @@ class GoogleAuthRouteTest {
         // A second sign-in with nobody asked again is refused: the window closed with the exchange
         macOs(worker, keyed);
         assertEquals(403, token(form(exchangeForm("4/0Aagain"))).status());
+    }
+
+    @Test
+    void onMacOsAMintedDigestStopsWorkingWhenTheInstanceChangesAccountOrIncarnation() throws Exception {
+        var worker = listed(INSTANCE, "10.166.11.2", SECRET, SECRET, null);
+        macOs(worker);
+
+        assertEquals(401, token(form(refreshForm(GooglePlaceholders.refreshToken(digest())))).status());
+        var kept = token(form(exchangeForm("4/0Amacos-bound")));
+        assertEquals(200, kept.status(), kept.body());
+        var minted = GooglePlaceholders.accessToken(GooglePlaceholders.digestOf(json(kept).pathText("access_token", "")));
+        assertEquals(200, backend(GoogleAccounts.BACKEND, "POST", "/v1internal:loadCodeAssist", minted).status());
+
+        // Re-pinning the instance to a key account invalidates the minted digest even while it stays running
+        macOs(listed(INSTANCE, "10.166.11.2", SECRET, SECRET, "work"));
+        assertEquals(401, backend(GoogleAccounts.BACKEND, "POST", "/v1internal:loadCodeAssist", minted).status());
+
+        // A new incarnation with the same name and account is not the run that signed in
+        var recreated = worker.replace("2026-10-01T00:00:00Z", "2026-10-02T00:00:00Z");
+        macOs(recreated);
+        assertEquals(401, backend(GoogleAccounts.BACKEND, "POST", "/v1internal:loadCodeAssist", minted).status());
+
+        // On Linux (byProofAlone false), an unresolved source address never matches a macOS-minted digest
+        proxy.proofIdentifies = (remote, local) -> false;
+        useListing("[" + worker + "]");
+        assertEquals(401, backend(GoogleAccounts.BACKEND, "POST", "/v1internal:loadCodeAssist", minted).status());
+    }
+
+    @Test
+    void onMacOsASignInIsRefusedWhenTheInstanceToldToSignInWasRecreatedBeforeTheExchange() throws Exception {
+        var worker = listed(INSTANCE, "10.166.11.2", SECRET, SECRET, null);
+        macOs(worker);
+        assertEquals(401, token(form(refreshForm(GooglePlaceholders.refreshToken(digest())))).status());
+
+        // Same name, same account, a new run: not the one that was told to sign in
+        macOs(worker.replace("2026-10-01T00:00:00Z", "2026-10-02T00:00:00Z"));
+        var refused = token(form(exchangeForm("4/0Arecreated")));
+        assertEquals(403, refused.status(), refused.body());
+        assertTrue(refused.body().contains("cannot tell which instance this sign-in is for"), refused.body());
+        assertEquals(0, tokenRequests.get());
+        assertNull(store.read(ACCOUNT));
+    }
+
+    @Test
+    void onMacOsASignInIsRefusedWhenTheInstanceToldToSignInWasMovedToAnotherAccountBeforeTheExchange() throws Exception {
+        macOs(listed(INSTANCE, "10.166.11.2", SECRET, SECRET, null));
+        assertEquals(401, token(form(refreshForm(GooglePlaceholders.refreshToken(digest())))).status());
+
+        // Moved to another Google account: its sign-in must not become the session of the account it was told about
+        macOs(listed(INSTANCE, "10.166.11.2", SECRET, SECRET, "office"));
+        var refused = token(form(exchangeForm("4/0Amoved")));
+        assertEquals(403, refused.status(), refused.body());
+        assertTrue(refused.body().contains("cannot tell which instance this sign-in is for"), refused.body());
+        assertEquals(0, tokenRequests.get());
+        assertNull(store.read(ACCOUNT));
+        assertNull(store.read("office"));
+    }
+
+    @Test
+    void onLinuxAMintedDigestStopsWorkingWhenTheInstanceIsRecreatedAtTheSameAddress() throws Exception {
+        var kept = token(form(exchangeForm("4/0Alinux-bound")));
+        assertEquals(200, kept.status(), kept.body());
+        var minted = GooglePlaceholders.accessToken(GooglePlaceholders.digestOf(json(kept).pathText("access_token", "")));
+        assertEquals(200, backend(GoogleAccounts.BACKEND, "POST", "/v1internal:loadCodeAssist", minted).status());
+
+        var recreated = listed(INSTANCE, "127.0.0.1", SECRET, SECRET, null)
+                .replace("2026-10-01T00:00:00Z", "2026-10-02T00:00:00Z");
+        useListing("[" + recreated + "]");
+        assertEquals(401, backend(GoogleAccounts.BACKEND, "POST", "/v1internal:loadCodeAssist", minted).status());
     }
 
     private static ProxyActivity activityNow() {

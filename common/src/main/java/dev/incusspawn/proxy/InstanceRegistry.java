@@ -128,7 +128,8 @@ public final class InstanceRegistry {
      *                        (#1582); a hash several instances share maps by {@link #owner}'s rule
      * @param addressBySecret the same for the hash of each running address owner's secret, for
      *                        {@link #identify} when the address names no instance (#1583)
-     * @param running         the names of the address owners that are running (#1586)
+     * @param runningByName   each running address owner by its name (#1586), with its accounts,
+     *                        for {@link #runningCaller}
      * @param chatGptByAddress the ChatGPT session binding of each address's instance (#1332),
      *                        for those that have one; kept apart for the same reason as the secret
      * @param addressByChatGptVerifier each ChatGPT proof verifier's hash to the address of the running
@@ -141,11 +142,11 @@ public final class InstanceRegistry {
                   java.util.Set<String> mcpCallers, Map<String, String> incarnationByName,
                   Map<String, Lineage> lineageByName, Map<String, Map<String, String>> proofsByAddress,
                   Map<String, ProofState> proofStates, Map<String, Map<String, String>> addressByProof,
-                  Map<String, String> addressBySecret, java.util.Set<String> running,
+                  Map<String, String> addressBySecret, Map<String, InstanceAccounts> runningByName,
                   Map<String, ChatGptBinding> chatGptByAddress, Map<String, Description> descriptionByName,
                   Map<String, String> addressByChatGptVerifier) {
         static final Parsed EMPTY = new Parsed(Map.of(), Map.of(), java.util.Set.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(),
-                Map.of(), java.util.Set.of(), Map.of(), Map.of(), Map.of());
+                Map.of(), Map.of(), Map.of(), Map.of(), Map.of());
     }
 
     /**
@@ -344,6 +345,17 @@ public final class InstanceRegistry {
         return instance == null ? null : callerOf(current, instance);
     }
 
+    /**
+     * The running instance named {@code instanceName} in the current snapshot, with its accounts
+     * and incarnation, or null when no running address owner has that name. Non-blocking.
+     */
+    public Caller runningCaller(String instanceName) {
+        if (instanceName == null || instanceName.isEmpty()) return null;
+        var current = snapshot;
+        var instance = current.parsed().runningByName().get(instanceName);
+        return instance == null ? null : callerOf(current, instance);
+    }
+
     /** {@code instance} as {@code current} has it, with its incarnation and view from the same listing. */
     private static Caller callerOf(Snapshot current, InstanceAccounts instance) {
         return new Caller(instance, current.parsed().incarnationByName().getOrDefault(instance.instanceName(), ""),
@@ -488,7 +500,7 @@ public final class InstanceRegistry {
      */
     public Incarnations incarnations() {
         var current = snapshot;
-        return new Incarnations(current.parsed().incarnationByName(), current.view(), current.parsed().running());
+        return new Incarnations(current.parsed().incarnationByName(), current.view(), current.parsed().runningByName().keySet());
     }
 
     /** What the snapshot says {@code instanceName} is, or null when it lists no such instance. Non-blocking. */
@@ -587,7 +599,7 @@ public final class InstanceRegistry {
             var previous = snapshot.parsed();
             var withoutProofs = new Parsed(previous.byAddress(), previous.secretByAddress(), previous.mcpCallers(),
                     previous.incarnationByName(), previous.lineageByName(), Map.of(), Map.of(), Map.of(), Map.of(),
-                    previous.running(), Map.of(), previous.descriptionByName(), Map.of());
+                    previous.runningByName(), Map.of(), previous.descriptionByName(), Map.of());
             // The reason before the failed snapshot, so listingProblem never reads one without it
             listingError = "The listing at " + java.time.LocalTime.ofInstant(java.time.Instant.ofEpochMilli(clock.getAsLong()),
                     java.time.ZoneId.systemDefault()).truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
@@ -755,7 +767,7 @@ public final class InstanceRegistry {
         var incarnationByName = new java.util.HashMap<String, String>();
         var lineageByName = new java.util.HashMap<String, Lineage>();
         var descriptionByName = new java.util.HashMap<String, Description>();
-        var running = new java.util.HashSet<String>();
+        var runningByName = new java.util.HashMap<String, InstanceAccounts>();
         var configByName = configsByName(root);
         var proofStates = new LinkedHashMap<String, ProofState>();
         configByName.forEach((name, config) -> proofStates.put(name, new ProofState(
@@ -779,7 +791,7 @@ public final class InstanceRegistry {
                 givenSecret.computeIfAbsent(owner.secretSha256(), h -> new ArrayList<>()).add(owner);
             }
             if (owner.mcpCaller()) mcpCallers.add(owner.accounts().instanceName());
-            if (owner.running()) running.add(owner.accounts().instanceName());
+            if (owner.running()) runningByName.put(owner.accounts().instanceName(), owner.accounts());
             incarnationByName.put(owner.accounts().instanceName(), owner.createdAt());
             // Only for owners: a build stamp is parsed for no address nobody serves
             lineageByName.put(owner.accounts().instanceName(), lineageOf(owner.config(), configByName));
@@ -796,8 +808,7 @@ public final class InstanceRegistry {
                 runningAddressByHash("A " + namespace + " proof verifier", byHash)));
         return new Parsed(byAddress, secretByAddress, java.util.Set.copyOf(mcpCallers),
                 Map.copyOf(incarnationByName), Map.copyOf(lineageByName), Map.copyOf(proofsByAddress), Map.copyOf(proofStates),
-                Map.copyOf(addressByProof), runningAddressByHash("An instance secret", givenSecret), java.util.Set.copyOf(running),
-                Map.copyOf(chatGptByAddress), Map.copyOf(descriptionByName),
+                Map.copyOf(addressByProof), runningAddressByHash("An instance secret", givenSecret), Map.copyOf(runningByName), Map.copyOf(chatGptByAddress), Map.copyOf(descriptionByName),
                 runningAddressByHash("A ChatGPT proof verifier", chatGptVerified));
     }
 
