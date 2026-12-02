@@ -810,8 +810,8 @@ On emulated SATA and poor disks, dropping them roughly halved a cold `tpl-java` 
 On a fast PCIe NVMe it saves a fraction of a second per dnf transaction (docs/dev/PERFORMANCE-NOTES.md "Guest flushes during a template build, on a fast NVMe").
 So each result holds for its own disk, and a laptop's lies between them or beyond the poor one.
 The emulated rows include the test host's own slow flushes: with no delay and no cap added, dropping them still saved 55 s of the chain, so a real SATA disk may save less or more (docs/dev/PERFORMANCE-NOTES.md "The baseline, a loop-file pool, and a second run").
-The slow-disk rows were emulated with dm-delay and a throughput cap, on containers, with the pool straight on the device or on a loop file; VM builds were not measured.
-On the poor disk, a loop-file pool, as `isx init` makes on a host without a spare disk, more than doubled what the flushes cost.
+The slow-disk rows were emulated with dm-delay and a throughput cap, on containers, with the pool straight on the device, and the poor disk also with the pool on a loop file; VM builds were not measured.
+On the poor disk, a loop-file pool (ext4 in the bench, where `isx init` puts its file on the home's filesystem) more than doubled what the flushes cost.
 
 `GuestFlushes` does it.
 Before the build's first dnf transaction, it installs Fedora's `libeatmydata` when the guest lacks it, and sets `environment.LD_PRELOAD` on the build instance.
