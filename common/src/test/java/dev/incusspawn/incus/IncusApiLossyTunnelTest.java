@@ -233,6 +233,34 @@ class IncusApiLossyTunnelTest {
                 "bounded by the limit and the grace, never by the command: " + elapsedMs + "ms");
     }
 
+    @Test
+    @Timeout(10)
+    void aTimedOutExecJoinsItsReaderThreadsBeforeThrowing() {
+        server.runsForever = true;
+        server.diesOnSignal = true;
+        server.stdout = "before-timeout";
+        var returned = new java.util.concurrent.atomic.AtomicBoolean();
+        var wroteAfterReturn = new java.util.concurrent.atomic.AtomicBoolean();
+        var slowOut = new java.io.OutputStream() {
+            @Override
+            public void write(int b) {
+                if (returned.get()) wroteAfterReturn.set(true);
+            }
+
+            @Override
+            public void write(byte[] b, int off, int len) {
+                // Slow down the first write slightly so an unjoined reader would still be active after throw
+                try { Thread.sleep(150); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                if (returned.get()) wroteAfterReturn.set(true);
+            }
+        };
+
+        assertThrows(IncusException.class, () -> api().execStreamWithin("c1", List.of("su", "-", "agentuser"),
+                null, null, null, null, slowOut, slowOut, Duration.ofMillis(100)));
+        returned.set(true);
+        assertFalse(wroteAfterReturn.get(), "reader threads must be joined before execWebSocket throws");
+    }
+
     // The trailing chunks are timed by the drain's own polls, never by a sleep in the fake: a
     // sender woken late (#1208, a slow macOS runner) made a gap longer than the drain's window,
     // which the drain rightly read as the output having stopped.

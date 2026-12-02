@@ -1330,71 +1330,76 @@ class IncusApi {
         // Opened at once (#2626): over the macOS tunnel each handshake is a vsock connect, and the
         // command waits for all of them. A stdin nothing is sent to is connected and closed beside them.
         var sockets = openExecSockets(exec, stdin == null);
-        try (var controlWs = sockets[0];
-             var stdoutWs  = sockets[1];
-             var stderrWs  = sockets[2]) {
+        Thread controlDrain = null;
+        Thread stdoutThread = null;
+        Thread stderrThread = null;
+        try {
+            try (var controlWs = sockets[0];
+                 var stdoutWs  = sockets[1];
+                 var stderrWs  = sockets[2]) {
 
-            // Control fd is connected only to satisfy wait-for-websocket and kept alive
-            // with pings; it is no longer used as the termination signal.
-            // Keepalive pings on EVERY fd, not just control: each exec fd is a separate
-            // vsock connection (a separate forwarder child in the VM), so an inactivity
-            // reaper in the forwarder would otherwise collect the stdout/stderr connections
-            // of a long, quiet command and truncate it. Pings keep every live connection
-            // visibly alive so only genuinely-dead ones can be reaped. Stdin too: it carries no
-            // output back, so a session nobody types into is quiet on it in both directions.
-            var keepalive    = startKeepalive(controlWs);
-            var stdoutAlive  = startKeepalive(stdoutWs);
-            var stderrAlive  = startKeepalive(stderrWs);
-            var controlDrain = Thread.ofVirtual().start(() -> drainQuietly(controlWs));
+                // Control fd is connected only to satisfy wait-for-websocket and kept alive
+                // with pings; it is no longer used as the termination signal.
+                // Keepalive pings on EVERY fd, not just control: each exec fd is a separate
+                // vsock connection (a separate forwarder child in the VM), so an inactivity
+                // reaper in the forwarder would otherwise collect the stdout/stderr connections
+                // of a long, quiet command and truncate it. Pings keep every live connection
+                // visibly alive so only genuinely-dead ones can be reaped. Stdin too: it carries no
+                // output back, so a session nobody types into is quiet on it in both directions.
+                var keepalive    = startKeepalive(controlWs);
+                var stdoutAlive  = startKeepalive(stdoutWs);
+                var stderrAlive  = startKeepalive(stderrWs);
+                try {
+                    controlDrain = Thread.ofVirtual().start(() -> drainQuietly(controlWs));
 
-            // Timestamp of the last byte received on either data fd, for the adaptive drain.
-            var lastData = new java.util.concurrent.atomic.AtomicLong(drainClock.nanoTime());
-            var stdoutThread = Thread.ofVirtual().start(() -> wsWriteTo(stdoutWs, outDst, lastData));
-            // A discarded stderr's data does not hold stdout's drain open (drainThenClose)
-            var stderrData = stderr == null ? new java.util.concurrent.atomic.AtomicLong() : lastData;
-            var stderrThread = Thread.ofVirtual().start(() -> wsWriteTo(stderrWs, errDst, stderrData));
+                    // Timestamp of the last byte received on either data fd, for the adaptive drain.
+                    var lastData = new java.util.concurrent.atomic.AtomicLong(drainClock.nanoTime());
+                    stdoutThread = Thread.ofVirtual().start(() -> wsWriteTo(stdoutWs, outDst, lastData));
+                    // A discarded stderr's data does not hold stdout's drain open (drainThenClose)
+                    var stderrData = stderr == null ? new java.util.concurrent.atomic.AtomicLong() : lastData;
+                    stderrThread = Thread.ofVirtual().start(() -> wsWriteTo(stderrWs, errDst, stderrData));
 
-            Thread stdinThread = null;
-            if (stdin != null) {
-                // The forwarder opens the stdin fd off this thread, so no handshake is added here.
-                stdinThread = Thread.ofVirtual().start(() -> wsForward(wsUrl(exec, "0"), stdin, stdinSocket));
-            }
-            assertAllFdsConnected(exec.fds, Set.of("0", "1", "2", "control"));
+                    Thread stdinThread = null;
+                    if (stdin != null) {
+                        // The forwarder opens the stdin fd off this thread, so no handshake is added here.
+                        stdinThread = Thread.ofVirtual().start(() -> wsForward(wsUrl(exec, "0"), stdin, stdinSocket));
+                    }
+                    assertAllFdsConnected(exec.fds, Set.of("0", "1", "2", "control"));
 
-            // Authoritative completion + exit code (HTTP, reliable over vsock).
-            int exitCode;
-            try {
-                exitCode = waitForExecOp(exec, deadline, controlWs, end);
-            } catch (IncusException timedOut) {
-                // Given up on: stop every helper now, the sockets close on the way out.
-                stdoutAlive.stop();
-                stderrAlive.stop();
-                keepalive.stop();
-                throw timedOut;
-            }
+                    // Authoritative completion + exit code (HTTP, reliable over vsock).
+                    int exitCode = waitForExecOp(exec, deadline, controlWs, end);
 
-            // Process has exited: stop pinging the data fds, drain, then force-close so the
-            // reader threads unblock even if no close frame arrives.
-            stdoutAlive.stop();
-            stderrAlive.stop();
-            drainThenClose(lastData, stdoutThread, stderrThread, stdoutWs, stderrWs, stderr == null);
+                    // Process has exited: stop pinging the data fds, drain, then force-close so the
+                    // reader threads unblock even if no close frame arrives.
+                    stdoutAlive.stop();
+                    stderrAlive.stop();
+                    drainThenClose(lastData, stdoutThread, stderrThread, stdoutWs, stderrWs, stderr == null);
 
-            keepalive.stop();
-            controlWs.close();
-            joinQuietly(controlDrain);
+                    keepalive.stop();
+                    controlWs.close();
+                    joinQuietly(controlDrain);
 
-            if (stdinThread != null) {
-                // In the git pack protocol the caller closes stdin before we reach here;
-                // otherwise abandon the (uninterruptible) System.in read after 2 s.
-                try { stdinThread.join(2000); } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
+                    if (stdinThread != null) {
+                        // In the git pack protocol the caller closes stdin before we reach here;
+                        // otherwise abandon the (uninterruptible) System.in read after 2 s.
+                        try { stdinThread.join(2000); } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
+                    }
+                    return exitCode;
+                } finally {
+                    stdoutAlive.stop();
+                    stderrAlive.stop();
+                    keepalive.stop();
                 }
             }
-            return exitCode;
         } finally {
             // However the exec ends, its stdin ends with it: a read still blocked is abandoned,
             // but its socket, keepalive and pong drain need not outlive the exec.
             if (stdinSocket != null) stdinSocket.close();
+            // All WebSockets are closed now so reader threads unblock promptly; join before
+            // returning so no background write can touch stdout/stderr after execWebSocket throws.
+            joinQuietly(stdoutThread, stderrThread, controlDrain);
         }
     }
 
