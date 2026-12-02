@@ -213,7 +213,8 @@ public class MitmProxy {
      *                               were decided: inside one, they include every domain whose
      *                               credential can be inherited ({@link #refreshNesting})
      * @param signInAccounts         whether some account holds its credential outside
-     *                               config.yaml (a Google or ChatGPT sign-in), so a proven
+     *                               config.yaml, by its namespace's shape (a Google or ChatGPT
+     *                               sign-in today), so a proven
      *                               request is checked against the instance's account
      */
     private record ConfigState(
@@ -247,7 +248,8 @@ public class MitmProxy {
                     new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), hostRoutes,
                     InheritedProof.byNamespace(ProofToken.declaredBy(toolSetups.values())),
                     new ProofCarriers(toolSetups.values(), proxiesAcrossAccounts), nested,
-                    GoogleAccounts.enabledBy(configTree) || ChatGptAccounts.enabledBy(configTree));
+                    dev.incusspawn.config.AccountSelection.anySignInAccount(configTree,
+                            dev.incusspawn.config.AccountSelection.byNamespace(toolSetups)));
             proofCarriers.warnings().forEach(ProxyLog::warn);
         }
     }

@@ -64,6 +64,24 @@ public final class AccountSelection {
     }
 
     /**
+     * Whether some configured account of a namespace in {@code setups} holds its credential
+     * outside {@code config.yaml} ({@link AccountShape#credentialOutsideConfig}), so that
+     * {@link #refuseSignInAccount} has anything to refuse. Decided by each namespace's shape,
+     * never by its name.
+     */
+    public static boolean anySignInAccount(JqValue configTree, Map<String, ToolSetup> setups) {
+        for (var entry : setups.entrySet()) {
+            if (!(configTree.path(entry.getKey()).path(AccountResolver.ACCOUNTS_KEY)
+                    instanceof io.hyperfoil.tools.jjq.value.JqObject accounts)) continue;
+            var shape = entry.getValue().accountShape();
+            var any = new boolean[1];
+            accounts.forEach((name, account) -> { if (shape.credentialOutsideConfig(account)) any[0] = true; });
+            if (any[0]) return true;
+        }
+        return false;
+    }
+
+    /**
      * Refuses a proven request to a credential's own domain from an instance whose account in
      * that namespace holds its credential outside {@code config.yaml}, such as a Google or
      * ChatGPT sign-in: it has no credential to inject, so the request would otherwise leave
