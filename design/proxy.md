@@ -1229,12 +1229,13 @@ A sign-in account, a Google `gemini` one or a ChatGPT `openai` one, holds no key
 So a proven request to its namespace's key domain, `generativelanguage.googleapis.com` or `api.openai.com`, has no key to carry.
 Without this it would leave with the guest's proof and come back as an invalid key.
 The proxy answers it with a 403 in the model APIs' error shape (`error.message`, Google's `code` and `status`), whose text says which account the instance uses and what fixes it (`AccountSelection.refuseSignInAccount`, worded by `ToolSetup.signInRefusal`).
+The ChatGPT text first says that, if Codex sent the request, its session has not reached the instance yet and a restart delivers it.
+It then adds that moving the instance to an API key account moves its Codex onto that key too, which OpenAI bills.
 It is decided by the account, never by the tool that sent it, so it holds for Gemini CLI, Pi and opencode as for agy still set up for a key, and for every tool that reads `OPENAI_API_KEY`.
-The check runs only while some account is a sign-in, read from the same config state that verified the request's proofs.
+The check runs only while some account's shape says it holds its credential outside `config.yaml` (`AccountSelection.anySignInAccount`), read from the same config state that verified the request's proofs.
 The sign-in's own hosts never reach it, since their route answers them first.
 **What this does not cover yet:** the proxy intercepts a key domain only while some account of its namespace holds a key.
 On a host whose `openai` accounts are all ChatGPT ones, or whose `gemini` accounts are all Google ones, the request is not intercepted, so it goes to the provider with the guest's proof and comes back as an invalid key (#2495).
-The ChatGPT text adds that moving the instance to an API key account moves its Codex onto that key too, which OpenAI bills.
 A quota refusal on a real key, such as an instance pinned to the wrong key account, is Google's own answer and is relayed as it is: nothing in it says the account was the wrong one.
 
 **Testing:** `GoogleAuthRouteTest` runs the real proxy against a stub of the four hosts with the requests the probe recorded: the exchange that becomes a session and the placeholders it answers, a key account's and a stranger's exchange relayed untouched, an oversized one refused, the macOS window and its refusals, the proof matrix on the backend, refused paths and shapes, refreshes answered and relayed, Google's refusals, the local revocation, and a minted digest forgotten by a restart.

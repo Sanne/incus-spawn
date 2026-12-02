@@ -428,7 +428,9 @@ class CredentialProofProxyTest {
         assertEquals("PERMISSION_DENIED", error.path("status").asText());
         var message = error.path("message").asText();
         assertTrue(message.contains("openai account 'sub', a ChatGPT account"), message);
-        assertTrue(message.contains("isx account set outer-instance openai="), message);
+        assertTrue(message.contains("If Codex sent it, its ChatGPT session has not reached the instance yet:"
+                + " restart the instance with 'isx stop outer-instance' and 'isx shell outer-instance'."), message);
+        assertTrue(message.contains("'isx account set outer-instance openai="), message);
         assertFalse(received.isDone(), "nothing may be sent to OpenAI, the proof least of all");
 
         // A key of the guest's own is not isx's to refuse
