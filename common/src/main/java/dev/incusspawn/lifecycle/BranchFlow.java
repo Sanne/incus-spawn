@@ -180,10 +180,10 @@ public final class BranchFlow {
      * <p>GUI is narrower, since it hands the branch the host's GPU and its whole
      * {@code XDG_RUNTIME_DIR}. Only for a container, which is all passthrough can start with;
      * only from a Wayland session, as outside one (SSH, a headless host) it cannot work and a
-     * default should not fail with errors where nobody asked for it; and never from a
-     * project-local definition, or a source built with one: a cloned repository's
-     * {@code .incus-spawn/} gets only what stays inside its project, so its {@code gui: true}
-     * still needs {@code --gui}.
+     * default should not fail with errors where nobody asked for it; and never from an untrusted
+     * lineage, a project-local definition, a project-local ancestor in its chain, or a source
+     * built with one: a cloned repository's {@code .incus-spawn/} gets only what stays inside its
+     * project, so its {@code gui: true} still needs {@code --gui}.
      *
      * <p>KVM is off on macOS whatever the source asks for: there is no {@code /dev/kvm} to pass
      * through (#1254). A template's KVM is how it was built, not a request, so the branch goes
@@ -199,10 +199,17 @@ public final class BranchFlow {
         var def = defs.get(source);
         var config = instance.path("config");
         var machineType = IncusClient.machineType(instance);
+        // Never trust a failed or unfinished build (or an instance descended from one) for host
+        // passthrough, coordinator grants, or elevated VM memory defaults
+        var trustedLineage = Metadata.untrustedReason(key -> config.path(key).asText("")).isEmpty()
+                && Metadata.untrustedByName(key -> config.path(key).asText("")).isEmpty();
         var wantsGui = machineType == MachineType.CONTAINER && ((def != null && def.isGui())
                 || "true".equals(config.path(Metadata.GUI_ENABLED).asText("")));
         String guiNote = null;
-        if (wantsGui && projectLocal(def, config)) {
+        if (wantsGui && !trustedLineage) {
+            guiNote = "'" + source + "' has an untrusted lineage, "
+                    + "so GUI passthrough is off unless chosen (--gui, or the branch dialog's GUI box).";
+        } else if (wantsGui && projectLocalChain(def, config, defs)) {
             guiNote = "'" + source + "' asks for GUI passthrough from a project-local definition, "
                     + "so it is off unless chosen (--gui, or the branch dialog's GUI box).";
         } else if (wantsGui && GuiPassthrough.waylandProblem(environment.get(), hostPathExists) != null) {
@@ -225,8 +232,6 @@ public final class BranchFlow {
         }
         // Only a template's own definition, never one that merely shares an instance's name, and
         // never a template whose lineage is untrusted (a failed or unfinished build under its name)
-        var trustedLineage = Metadata.untrustedReason(key -> config.path(key).asText("")).isEmpty()
-                && Metadata.untrustedByName(key -> config.path(key).asText("")).isEmpty();
         var wantsMcpClient = def != null && builtTemplate && trustedLineage
                 && ImageDef.resolveCoordinatorDefault(def, defs);
         String mcpClientNote = null;
