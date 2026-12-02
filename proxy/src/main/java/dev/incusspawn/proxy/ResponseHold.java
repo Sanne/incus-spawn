@@ -177,10 +177,14 @@ final class ResponseHold {
         if (holds <= 0) return;
         holds--;
         if (holds > 0) return;
-        deliver();
-        if (holds == 0) {
-            if (channel == null) response.resume();
-            else startReading();
+        try {
+            deliver();
+        } finally {
+            // A handler that throws must not leave the stream or the socket paused
+            if (holds == 0) {
+                if (channel == null) response.resume();
+                else startReading();
+            }
         }
     }
 

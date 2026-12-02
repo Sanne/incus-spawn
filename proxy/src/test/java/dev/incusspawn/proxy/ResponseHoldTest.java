@@ -68,6 +68,10 @@ class ResponseHoldTest {
         assertEquals(1, resumes.get());
     }
 
+    /**
+     * Defensive: Vert.x queues an HTTP/2 stream's data and end while it is paused, so they do not reach
+     * {@code arrived()} today. The reachable bug is the stream error below, which bypasses that queue.
+     */
     @Test
     @SuppressWarnings("unchecked")
     void http2DeliversChunksAndEndBufferedWhileHeldWithoutNullChannelNpe() {
@@ -125,11 +129,48 @@ class ResponseHoldTest {
         assertEquals("first-", received.toString());
         assertFalse(ended.get());
         assertEquals(0, resumes.get(), "response must not resume while handler re-held it");
+        assertEquals(2, pauses.get());
 
         // Second release drains the remaining chunk, delivers end, and resumes the stream.
         hold.release();
         assertEquals("first-second", received.toString());
         assertTrue(ended.get());
+        assertEquals(1, resumes.get());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void http2StreamErrorWhileHeldIsHandedOnAtRelease() {
+        var errorHandler = new AtomicReference<io.vertx.core.Handler<Throwable>>();
+        var resumes = new AtomicInteger();
+        var response = (HttpClientResponse) Proxy.newProxyInstance(
+                HttpClientResponse.class.getClassLoader(),
+                new Class<?>[]{HttpClientResponse.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "version" -> HttpVersion.HTTP_2;
+                    case "resume" -> {
+                        resumes.incrementAndGet();
+                        yield proxy;
+                    }
+                    case "exceptionHandler" -> {
+                        errorHandler.set((io.vertx.core.Handler<Throwable>) args[0]);
+                        yield proxy;
+                    }
+                    case "handler", "endHandler", "pause" -> proxy;
+                    default -> null;
+                });
+
+        var hold = new ResponseHold(response);
+        var failure = new AtomicReference<Throwable>();
+        hold.exceptionHandler(failure::set);
+
+        hold.hold();
+        var error = new java.io.IOException("stream reset");
+        errorHandler.get().handle(error);
+        assertEquals(null, failure.get(), "the failure waits while the response is held");
+
+        hold.release();
+        assertEquals(error, failure.get(), "release hands the failure on");
         assertEquals(1, resumes.get());
     }
 
