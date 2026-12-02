@@ -9,7 +9,8 @@ set -euo pipefail
 # raw GPT disk that way under QEMU (OVMF on x86_64, AAVMF on aarch64, Secure Boot
 # off, 8 vCPUs, 4 GiB, the root on virtio-blk and a virtio NIC, since the
 # image waits for the network to finish booting), asserts that the guest reaches
-# basic.target with every virtio interrupt delivered by MSI, and prints where
+# basic.target with every virtio interrupt delivered by MSI and the root
+# mounted noatime (#2886), and prints where
 # the time went.
 #
 # Usage:  ./test-vm-kernel.sh <vmlinuz> <disk.raw> [arch]
@@ -167,6 +168,8 @@ grep virtio /proc/interrupts | sed 's/^/ISX-VM-IRQ-LINE /'
 # Still mounted over the file: PID 1 never wrote it to the (snapshot) disk.
 mountpoint -q /etc/machine-id && transient=yes || transient=no
 echo "ISX-VM-MACHINE-ID \$(cat /etc/machine-id) transient=\$transient"
+# The image's fstab mounts the root noatime; systemd-remount-fs applies it.
+echo "ISX-VM-ROOT-OPTIONS \$(findmnt -no OPTIONS /)"
 # critical-chain and plot need the boot finished; this unit is Type=simple, so
 # its own start does not hold that up.
 until systemd-analyze time >/dev/null 2>&1; do sleep 0.1; done
@@ -283,6 +286,15 @@ for run in $(seq 1 "$RUNS"); do
         echo "FAIL: boot $run has no transient /etc/machine-id mount at basic.target (mountpoint said no): PID 1 likely wrote the ID to disk, where every copy would share it"
         FAILED=1
     fi
+    # Fail closed: a boot that did not report the root's options has none.
+    ROOT_OPTIONS=$(sed -n 's/.* ISX-VM-ROOT-OPTIONS //p' "$LOG" | head -n 1) || true
+    case ",$ROOT_OPTIONS," in
+        *,noatime,*) ;;
+        *)
+            echo "FAIL: boot $run's root is mounted without noatime (options: '${ROOT_OPTIONS:-not reported}'); the image's /etc/fstab or systemd-remount-fs dropped it"
+            FAILED=1
+            ;;
+    esac
     echo "$TIMES" >> "$RESULTS"
     read -r FW K U READY <<<"$TIMES"
     printf 'boot %d: firmware %.2fs  kernel %.3fs  userspace %.2fs  ready %.2fs\n' "$run" "$FW" "$K" "$U" "$READY"
@@ -303,4 +315,4 @@ if [ "$RUNS" -gt 1 ] && [ -s "$RESULTS" ]; then
         "$(wc -l < "$RESULTS")" "$(median 1)" "$(median 2)" "$(median 3)" "$(median 4)"
 fi
 
-if [ "$FAILED" = 0 ]; then echo "PASS: reached basic.target, machine-id from SMBIOS"; else echo "FAIL"; exit 1; fi
+if [ "$FAILED" = 0 ]; then echo "PASS: reached basic.target, virtio on MSI, machine-id from SMBIOS, root noatime"; else echo "FAIL"; exit 1; fi
