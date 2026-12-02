@@ -267,7 +267,7 @@ class BuildProgressTest {
         var container = org.mockito.Mockito.mock(dev.incusspawn.incus.Container.class);
         org.mockito.Mockito.when(container.execLines(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(String[].class)))
                 .thenReturn(1, 0);
-        var said = dev.incusspawn.util.RecordingOutput.during(() -> BuildProgress.runDnf(container, "Installing packages",
+        var said = dev.incusspawn.util.RecordingOutput.during(() -> BuildProgress.runDnf(GuestFlushes.KEPT, container, "Installing packages",
                 "Failed to install packages", "dnf", "install", "-y", "x"));
         assertEquals(new dev.incusspawn.util.RecordingOutput.Event(dev.incusspawn.util.RecordingOutput.Kind.STEP_DONE,
                 "succeeded after refresh"), said.events().getLast());
@@ -373,7 +373,7 @@ class BuildProgressTest {
      */
     @Test
     void aDnfStepIsTheSeamsLiveStep() {
-        var done = dev.incusspawn.util.RecordingOutput.during(() -> BuildProgress.runDnf(
+        var done = dev.incusspawn.util.RecordingOutput.during(() -> BuildProgress.runDnf(GuestFlushes.KEPT,
                 dnf(0, "[3/6] Installing setup-0:2.15.0-28.fc  100% | 26 MiB/s"), "Installing packages",
                 "Failed to install packages", "dnf", "install", "-y", "setup"));
         assertEquals(java.util.List.of(dev.incusspawn.util.RecordingOutput.Kind.STEP_START,
@@ -382,7 +382,7 @@ class BuildProgressTest {
         assertEquals("Installing packages", done.events().getFirst().msg());
 
         var failed = dev.incusspawn.util.RecordingOutput.during(() -> assertThrows(dev.incusspawn.incus.IncusException.class,
-                () -> BuildProgress.runDnf(dnf(1, "Error: Unable to find a match: nonesuch"), "Installing packages",
+                () -> BuildProgress.runDnf(GuestFlushes.KEPT, dnf(1, "Error: Unable to find a match: nonesuch"), "Installing packages",
                         "Failed to install packages", "dnf", "install", "-y", "nonesuch")));
         assertEquals(java.util.List.of(dev.incusspawn.util.RecordingOutput.Kind.STEP_START,
                         dev.incusspawn.util.RecordingOutput.Kind.STEP_PROGRESS, dev.incusspawn.util.RecordingOutput.Kind.STEP_BREAK,
@@ -419,7 +419,7 @@ class BuildProgressTest {
      */
     @Test
     void aFailedDnfStepIsItsLabelThenOneWarningOnAPlainTerminal() {
-        var shown = plainTerminal(() -> BuildProgress.runDnf(dnf(1, "Error: Unable to find a match: nonesuch"),
+        var shown = plainTerminal(() -> BuildProgress.runDnf(GuestFlushes.KEPT, dnf(1, "Error: Unable to find a match: nonesuch"),
                 "Installing packages", "Failed to install packages", "dnf", "install", "-y", "nonesuch"));
         assertEquals("    Installing packages...\n\n", shown[0], "the label, then the warning's closing blank line");
         assertEquals("""

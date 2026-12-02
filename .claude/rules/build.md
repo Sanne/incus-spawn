@@ -4,6 +4,7 @@ paths:
   - "cli/src/main/java/dev/incusspawn/command/BuildProgress.java"
   - "cli/src/main/java/dev/incusspawn/command/BuildTools.java"
   - "cli/src/main/java/dev/incusspawn/command/GuestProvisioning.java"
+  - "cli/src/main/java/dev/incusspawn/command/GuestFlushes.java"
   - "cli/src/main/java/dev/incusspawn/command/RepoCloner.java"
   - "cli/src/main/java/dev/incusspawn/command/SkillInstaller.java"
   - "cli/src/main/java/dev/incusspawn/command/CleanCommand.java"
@@ -107,6 +108,10 @@ The VM rootfs dependency install goes through `dnfCommand(...)` too, and is skip
 On failure the step ends in its ✗, the end of dnf's output is one warning under it, and the exception carries all of it for the failure report.
 `runDnf` still retries once with `--refresh` on failure (the spinner shows "retrying with --refresh"). dnf has no built-in single-line progress mode -- `-q` would suppress the very lines we parse -- so consuming its native `[N/M]` output is the approach.
 Shared dnf flags live in `DNF_BASE_OPTS` (built via `dnfCommand(...)`): `keepcache`, `metadata_expire`, `tsflags=nodocs`, and `max_parallel_downloads` (scaled to `CpuInfo.logicalCores()`, capped at dnf's practical max of 20) to speed the download phase; the rpm transaction itself is serial.
+**A build's package installs skip the guest's flushes** (#2861, design/templates.md "Guest flushes in a template build").
+`runDnf` takes the build's `GuestFlushes`, whose first transaction preloads libeatmydata into every command isx then runs as root, through `environment.LD_PRELOAD` on the build instance.
+Every way a build ends calls `GuestFlushes.restore` as its last command in the guest, or `clearPreload` on an instance it keeps, so no template or instance a person uses keeps the preload.
+A new build path or a new end of one does the same; `GuestFlushesTest` pins the order in both build paths, and `BuildCommandTest` the promotion's.
 
 **Shared DNF cache volume**: builds of **both** instance types mount the `dnf-cache` custom volume at `/var/cache/libdnf5` (`mountDnfCache`) -- containers via bind mount, VMs via virtiofs.
 Do not reintroduce a VM exclusion: without the volume every VM build re-downloads full repo metadata.

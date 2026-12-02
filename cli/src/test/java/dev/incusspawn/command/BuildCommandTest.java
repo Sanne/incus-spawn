@@ -234,6 +234,53 @@ class BuildCommandTest {
         });
     }
 
+    /** #2861: a failed build kept for a person loses the preload that drops its flushes, first of all. */
+    @Test
+    void aFailedBuildLosesThePreloadBeforeItIsPromoted(@TempDir Path tmp) {
+        InitCommandTest.withHome(tmp, () -> {
+            var incus = mock(IncusClient.class);
+            var cmd = spy(new BuildCommand());
+            cmd.incus = incus;
+            cmd.yes = true;
+            doThrow(new IncusException("a build step failed")).when(cmd).buildInto(any(), any(), anyString());
+            when(incus.instanceMetadataOrThrow("tpl-minimal-rebuilding")).thenReturn(instance("container", Map.of()));
+            var imageDef = new ImageDef();
+            imageDef.setName("tpl-minimal");
+
+            assertThrows(BuildCommand.BuildFailedException.class,
+                    () -> cmd.buildSingleImage(imageDef, Map.of("tpl-minimal", imageDef)));
+
+            var order = inOrder(incus);
+            order.verify(incus).configUnset("tpl-minimal-rebuilding", GuestFlushes.PRELOAD_KEY);
+            order.verify(incus).deleteIfExists("tpl-minimal-failed-build");
+            order.verify(incus).rename("tpl-minimal-rebuilding", "tpl-minimal-failed-build");
+            verify(incus, never()).configUnset("tpl-minimal-failed-build", GuestFlushes.PRELOAD_KEY);
+        });
+    }
+
+    /** #2861: when the first try failed, the kept instance loses the preload under its new name. */
+    @Test
+    void aFailedBuildWhosePreloadStayedLosesItOnceRenamed(@TempDir Path tmp) {
+        InitCommandTest.withHome(tmp, () -> {
+            var incus = mock(IncusClient.class);
+            var cmd = spy(new BuildCommand());
+            cmd.incus = incus;
+            cmd.yes = true;
+            doThrow(new IncusException("a build step failed")).when(cmd).buildInto(any(), any(), anyString());
+            doThrow(new IncusException("busy")).when(incus).configUnset("tpl-minimal-rebuilding", GuestFlushes.PRELOAD_KEY);
+            when(incus.instanceMetadataOrThrow("tpl-minimal-rebuilding")).thenReturn(instance("container", Map.of()));
+            var imageDef = new ImageDef();
+            imageDef.setName("tpl-minimal");
+
+            assertThrows(BuildCommand.BuildFailedException.class,
+                    () -> cmd.buildSingleImage(imageDef, Map.of("tpl-minimal", imageDef)));
+
+            var order = inOrder(incus);
+            order.verify(incus).rename("tpl-minimal-rebuilding", "tpl-minimal-failed-build");
+            order.verify(incus).configUnset("tpl-minimal-failed-build", GuestFlushes.PRELOAD_KEY);
+        });
+    }
+
     @Test
     void aFailedBuildIsMarkedUntrustedWhenItIsPromoted(@TempDir Path tmp) {
         // #936: the promoted container still carries its parent's template stamps, which no host

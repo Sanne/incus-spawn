@@ -822,6 +822,6 @@ Three places where `writeback` or `unsafe` might still pay were measured, and no
   This is the cost of the `writeback` mode VMs already run on btrfs; `none` would avoid it but takes the path Incus avoids.
 - **A template build on `unsafe`, flushed after a clean stop and switched back before any branch,** saves about 2.4 s per 700 MiB of packages installed, and the flush costs 0.37 s of it.
   A failed build is discarded anyway, but a host crash between the build's end and the flush would leave a corrupt template that looks built, so the flush would have to come before the build counts as done.
-  #2198 settled that VMs keep the mode Incus picks; dropping a build's flushes inside the guest instead is weighed on slow disks (design/templates.md "Guest flushes in a template build").
+  #2198 settled that VMs keep the mode Incus picks; a build drops its package installs' flushes inside the guest instead (design/templates.md "Guest flushes in a template build").
 
 NVMe is worth measuring again on bare metal or on ZFS, which #810 did not cover.

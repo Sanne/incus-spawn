@@ -804,19 +804,34 @@ Turning off the terminal's own SIGINT (`stty -isig`) and reading Ctrl+C from std
 
 ## Guest flushes in a template build
 
-A template build runs `dnf` and `git` with their usual flushes today, though a failed build is thrown away and a template is copied only once it is built.
-Dropping them during the build, with `eatmydata` for dnf and rpm, is meant for the people whose builds are slowest: on an old laptop's disk, a template build is where most of the preparation time goes (#2861).
-It is worth doing, and is #2861's next step.
-On emulated SATA and poor disks it roughly halves a cold `tpl-java` chain, far past the bar of several seconds per build, and the saving is all in the dnf steps (docs/dev/PERFORMANCE-NOTES.md "Guest flushes during a whole template build, on emulated slow disks").
+A template build runs its package installs without the guest's flushes, since a failed build is thrown away and a template is copied only once it is built (#2861).
+This is meant for the people whose builds are slowest: on an old laptop's disk, a template build is where most of the preparation time goes.
+On emulated SATA and poor disks, dropping them roughly halved a cold `tpl-java` chain, and the saving was all in the dnf steps (docs/dev/PERFORMANCE-NOTES.md "Guest flushes during a whole template build, on emulated slow disks").
 On a fast PCIe NVMe it saves a fraction of a second per dnf transaction (docs/dev/PERFORMANCE-NOTES.md "Guest flushes during a template build, on a fast NVMe").
 So each result holds for its own disk, and a laptop's lies between them or beyond the poor one.
-The slow-disk rows were emulated with dm-delay and a throughput cap, on containers and a pool straight on the device; a loop-file pool and VM builds were not measured.
-They preloaded libeatmydata into every command the build ran as root, and in a container into its init and services too, not only into dnf and rpm.
-An implementation that covers dnf and rpm alone may save less, though the measured saving was all in the dnf steps.
+The slow-disk rows were measured on containers with a pool straight on the device; a loop-file pool and VM builds were not measured.
 
-Dropping them needs a step before a build counts as built: a clean stop and a flush of the pool, so that a host crash cannot leave a corrupt template that looks built.
-That flush, a `sync -f` on the pool after the build's own stop, was negligible beside the build (docs/dev/PERFORMANCE-NOTES.md "Guest flushes during a whole template build, on emulated slow disks").
-It also needs the setting removed before any branch, so an instance a person uses keeps normal durability.
+`GuestFlushes` does it.
+Before the build's first dnf transaction, it installs Fedora's `libeatmydata` when the guest lacks it, and sets `environment.LD_PRELOAD` on the build instance.
+Every command isx runs in the instance as root from then on gets the library, tool setup scripts included.
+A container's init and the services it started do not, and neither does a command run as the user through `su -`, which starts from a clean environment, so the build's clones keep their flushes.
+The bench preloaded the library into the container's init and services as well, so this may save a little less than it measured.
+A build that runs no dnf transaction, such as a layer with no packages, does not install the library at all.
+When the library cannot be installed, the build goes on with its flushes and says so in a note.
+
+The build's last command in the guest gives the flushes back.
+It unsets the key, removes the library when this build installed it, and flushes the guest's filesystem from a new command, without the preload: `sync -f /` in a container, which reaches the pool's filesystem, and `sync` in a VM, whose kernel then flushes its disks.
+A failure of either fails the build, so a template never keeps the preload, and never counts as built with writes that may not be on the disk.
+A failed build kept as an instance has the key taken off too, since a person may use it.
+The library stays when the template's chain or its tools name it in any form: by name, arch, version, glob, path or provide.
+It is removed with `rpm -e`, which leaves it in place when a package installed later needs it, where `dnf remove` would remove that package too.
+dnf installs it without weak dependencies, since its weak dependency, the `eatmydata` script, needs it and so would keep it.
+
+The proposal was a `sync -f` on the pool after the build's stop, which the bench measured at under a tenth of a second.
+isx runs as the user, who cannot open the pool's mount, and on macOS the pool is inside the Incus VM, so the flush runs inside the guest before the stop instead.
+It flushes the same writes through the same filesystem.
+The stop's own writes come from programs that run without the preload, so they flush as they do today.
+
 Git is undecided: a clone flushes only its pack files, three `fsync` calls, which took a negligible share of a large clone on the fast NVMe.
 The bench's clone rows (`--git-repo`) time a large clone on the slow disks with and without them, and have not been run.
 

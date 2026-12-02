@@ -1460,6 +1460,8 @@ public class BuildCommand extends BaseCommand {
     private void promoteToFailedInstance(String buildName, String canonicalName, MachineType machineType) {
         var promotedName = canonicalName + "-failed-build";
         try {
+            // First, so a promotion that stops part way does not leave an instance skipping flushes (#2861)
+            var preloadCleared = detached(() -> incus.configUnset(buildName, GuestFlushes.PRELOAD_KEY));
             BuildAccounts.revoke(incus, buildName);
             ProxyService.signalAccountRefresh();
             incus.deleteIfExists(promotedName);
@@ -1471,6 +1473,8 @@ public class BuildCommand extends BaseCommand {
             // A running instance's device removal can fail where a stopped one's does not (#2817)
             if (cacheHeld) cacheHeld = !detached(() -> incus.deviceRemove(buildName, DnfCacheDevice.NAME));
             incus.rename(buildName, promotedName);
+            // A person may use it, so the commands run in it flush to disk again
+            if (!preloadCleared) GuestFlushes.clearPreload(incus, promotedName);
             // Untrusted since its first request, until trustBuilt after a swap this build never
             // reached; this only says why. Should this write fail, it still is
             incus.configSetAll(promotedName, Map.of(
@@ -1713,6 +1717,7 @@ public class BuildCommand extends BaseCommand {
         awaitBuildReady(buildName, machineType, started);
 
         var container = new Container(incus, buildName, BuildOutput.bound(), commandLog());
+        var flushes = new GuestFlushes(incus, container, machineType);
         if (machineType == MachineType.CONTAINER) {
             prepareContainerForPackageInstall(container);
         }
@@ -1753,8 +1758,8 @@ public class BuildCommand extends BaseCommand {
         var toolResolution = collectEffectiveTools(imageDef, defs);
         var accountSelection = ImageDef.resolveAccounts(imageDef, defs);
         refreshInheritedTools(container, toolResolution, accountSelection);
-        enablePackageRepos(container, imageDef, toolResolution.effective(), toolResolution.ancestors(), defs);
-        installAllPackages(container, imageDef, toolResolution.effective(), toolResolution.ancestors(), defs);
+        enablePackageRepos(flushes, container, imageDef, toolResolution.effective(), toolResolution.ancestors(), defs);
+        installAllPackages(flushes, container, imageDef, toolResolution.effective(), toolResolution.ancestors(), defs);
 
         var allTools = new ArrayList<>(toolResolution.ancestors());
         allTools.addAll(toolResolution.effective());
@@ -1794,11 +1799,21 @@ public class BuildCommand extends BaseCommand {
         new GuestProvisioning(incus).unmountDnfCache(buildName, machineType);
 
         new GuestProvisioning(incus).cleanCaches(buildName);
+        // The last command in the guest: what the build wrote is on disk before it counts as built
+        flushes.restore(requestedPackages(imageDef, defs, allTools));
 
         tagTemplateMetadata(buildName, canonicalName, imageDef, parentCanonical, hostResources, defs,
                 identityStamps, null);
 
         stopBuild(buildName, started);
+    }
+
+    /** What the template's whole chain and its tools ask dnf to install. */
+    static Set<String> requestedPackages(ImageDef imageDef, Map<String, ImageDef> defs, List<ResolvedTool> tools) {
+        var packages = new HashSet<String>();
+        for (var layer : ImageDef.chain(imageDef, defs)) packages.addAll(layer.getPackages());
+        for (var tool : tools) packages.addAll(tool.setup().packages());
+        return packages;
     }
 
     private MachineType effectiveMachineType(ImageDef imageDef) {
@@ -1900,6 +1915,7 @@ public class BuildCommand extends BaseCommand {
         warnDnfCacheUnavailable(dnfCacheWarning);
 
         var container = new Container(incus, buildName, BuildOutput.bound(), commandLog());
+        var flushes = new GuestFlushes(incus, container, machineType);
 
         BuildOutput.stepStart("Installing trust anchors");
         try (var lock = CertificateAuthority.lockTrust(buildName)) {
@@ -1957,7 +1973,7 @@ public class BuildCommand extends BaseCommand {
         if (!prebaked) {
             removePackages(container, imageDef);
 
-            runDnf(container, "Updating system packages", "Failed to update system packages",
+            runDnf(flushes, container, "Updating system packages", "Failed to update system packages",
                     dnfCommand("-y", "upgrade"));
 
             if (machineType == MachineType.VM) {
@@ -2007,7 +2023,7 @@ public class BuildCommand extends BaseCommand {
             container.appendToProfile("  . /usr/share/bash-completion/bash_completion");
             container.appendToProfile("fi");
 
-            runDnf(container, "Installing base packages", "Failed to install base packages",
+            runDnf(flushes, container, "Installing base packages", "Failed to install base packages",
                     dnfCommand("install", "-y", "git", "curl", "which", "procps-ng", "findutils"));
         }
 
@@ -2027,8 +2043,8 @@ public class BuildCommand extends BaseCommand {
             }
             removePackages(container, layer);
             var toolResolution = collectEffectiveTools(layer, defs);
-            enablePackageRepos(container, layer, toolResolution.effective(), toolResolution.ancestors(), defs);
-            installAllPackages(container, layer, toolResolution.effective(), toolResolution.ancestors(), defs);
+            enablePackageRepos(flushes, container, layer, toolResolution.effective(), toolResolution.ancestors(), defs);
+            installAllPackages(flushes, container, layer, toolResolution.effective(), toolResolution.ancestors(), defs);
 
             allTools.addAll(toolResolution.effective());
             writeEnvFile(container, imageDef, defs, allTools, canonicalName);
@@ -2061,6 +2077,8 @@ public class BuildCommand extends BaseCommand {
         new GuestProvisioning(incus).unmountDnfCache(buildName, machineType);
 
         new GuestProvisioning(incus).cleanCaches(buildName);
+        // The last command in the guest: what the build wrote is on disk before it counts as built
+        flushes.restore(requestedPackages(imageDef, defs, allTools));
 
         var parentCanonical = imageDef.isRoot() ? null : imageDef.getParent();
         // The release the build started from: a VM's own when it came from vm_image_url
