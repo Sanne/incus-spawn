@@ -1,7 +1,5 @@
 package dev.incusspawn.command;
 
-import dev.incusspawn.config.Jjq;
-import dev.incusspawn.Environment;
 import dev.incusspawn.command.BuildCommand.BuildFailedException;
 import dev.incusspawn.command.BuildTools.ResolvedTool;
 import dev.incusspawn.config.HostResourceSetup;
@@ -10,13 +8,13 @@ import dev.incusspawn.incus.Container;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.tool.AntigravitySetup;
 import dev.incusspawn.tool.PinnedSkills;
+import dev.incusspawn.tool.SkillsCache;
+import dev.incusspawn.tool.LocalSkills;
+import dev.incusspawn.FileTrees;
 import dev.incusspawn.util.SystemTrust;
 
 import java.io.IOException;
-import java.net.URI;
 import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -32,7 +30,6 @@ import java.util.regex.Pattern;
 /** Installs the agent skills a template and its tools declare, fetched on the host. */
 final class SkillInstaller {
     private static final Pattern GIT_SUFFIX = Pattern.compile("\\.git$");
-    private static final Pattern TOP_LEVEL_SKILL = Pattern.compile("[^/]+/SKILL\\.md");
 
     private SkillInstaller() {}
 
@@ -105,19 +102,25 @@ final class SkillInstaller {
 
             var http = SystemTrust.httpClient().connectTimeout(Duration.ofSeconds(10))
                     .followRedirects(HttpClient.Redirect.NORMAL).build();
-            var cache = new dev.incusspawn.tool.SkillsCache();
+            var cache = new SkillsCache();
 
             container.exec("mkdir", "-p", SKILLS_DIR);
 
             for (var resolved : resolvedNames) {
                 BuildOutput.stepStart(resolved);
+                Path staging = null;
                 try {
-                    var skills = fetchSkills(resolved, http, cache);
-                    for (var skill : skills) {
-                        var skillDir = SKILLS_DIR + "/" + skill.name();
-                        // Replace the directory, so no file of a parent's pinned release is left beside this SKILL.md.
-                        container.exec("sh", "-c", "rm -rf -- \"$1\" && mkdir -p -- \"$1\"", "sh", skillDir);
-                        container.writeFile(skillDir + "/SKILL.md", skill.content());
+                    Map<String, Path> skills;
+                    if (isLocal(resolved)) {
+                        staging = Files.createTempDirectory("isx-skills-");
+                        skills = LocalSkills.stage(Path.of(resolved), staging);
+                    } else {
+                        skills = fetchGitHubSkills(resolved, http, cache);
+                    }
+                    for (var skill : skills.entrySet()) {
+                        container.exec("rm", "-rf", "--", SKILLS_DIR + "/" + skill.getKey())
+                                .assertSuccess("Failed to replace skill " + skill.getKey());
+                        container.filePushRecursive(skill.getValue().toString(), SKILLS_DIR);
                     }
                     BuildOutput.stepDone();
                 } catch (IOException | InterruptedException e) {
@@ -125,6 +128,8 @@ final class SkillInstaller {
                     BuildOutput.stepBreak();
                     BuildOutput.error("could not fetch skill '" + resolved + "': " + BaseCommand.failure(e));
                     throw new BuildFailedException();
+                } finally {
+                    if (staging != null) FileTrees.deleteQuietly(staging);
                 }
             }
 
@@ -227,7 +232,8 @@ final class SkillInstaller {
      * a cloned repository must not copy the host's files into a container, as for host-resources.
      */
     private static String confinedToProject(ImageDef def, String entry) {
-        if (def.getProjectRoot() == null || !isLocal(entry)) return entry;
+        if (!isLocal(entry)) return entry;
+        if (def.getProjectRoot() == null) return localSource(entry);
         try {
             return HostResourceSetup.confinedSkillSource(def, entry);
         } catch (HostResourceSetup.HostPathOutsideProjectException e) {
@@ -238,7 +244,8 @@ final class SkillInstaller {
 
     /** The same for a project-local tool's local skill source: a cloned repository ships it too. */
     private static String confinedToProject(String tool, ProjectTools projectTools, String entry) {
-        if (!projectTools.names().contains(tool) || !isLocal(entry)) return entry;
+        if (!isLocal(entry)) return entry;
+        if (!projectTools.names().contains(tool)) return localSource(entry);
         try {
             return HostResourceSetup.confinedSkillSource(tool, projectTools.root(), entry);
         } catch (HostResourceSetup.HostPathOutsideProjectException e) {
@@ -247,107 +254,27 @@ final class SkillInstaller {
         }
     }
 
+    private static String localSource(String entry) {
+        try {
+            return Path.of(entry).toRealPath().toString();
+        } catch (IOException e) {
+            BuildOutput.error("Could not open skill source '" + entry + "': " + BaseCommand.failure(e));
+            throw new BuildFailedException();
+        }
+    }
+
     private static boolean isLocal(String entry) {
         return entry.startsWith("./") || entry.startsWith("/");
     }
 
-    /** A fetched skill ready to be written into the container. */
-    record SkillFile(String name, String content) {}
-
-    /**
-     * Fetch one or more SKILL.md files for the given resolved source.
-     * GitHub skills are cached on the host at {@code ~/.cache/incus-spawn/skills/}.
-     * Supports:
-     * <ul>
-     *   <li>{@code owner/repo@skill-name} — single skill from a GitHub repo</li>
-     *   <li>{@code owner/repo} — all skills from a GitHub repo (via Trees API)</li>
-     *   <li>{@code https://github.com/owner/repo} — same as owner/repo</li>
-     *   <li>{@code ./local/path} or {@code /absolute/path} — local directory</li>
-     * </ul>
-     */
-    static List<SkillFile> fetchSkills(String source, HttpClient http,
-            dev.incusspawn.tool.SkillsCache cache)
+    private static Map<String, Path> fetchGitHubSkills(String source, HttpClient http, SkillsCache cache)
             throws IOException, InterruptedException {
-        // Local path
-        if (isLocal(source)) {
-            return fetchLocalSkills(Path.of(source));
+        var repo = source;
+        if (repo.startsWith("https://github.com/")) {
+            repo = GIT_SUFFIX.matcher(repo.substring("https://github.com/".length())).replaceAll("");
         }
-
-        // Normalise GitHub URL to owner/repo[@skill]
-        var normalised = source;
-        if (normalised.startsWith("https://github.com/")) {
-            normalised = GIT_SUFFIX.matcher(normalised.substring("https://github.com/".length())).replaceAll("");
-        }
-
-        // owner/repo@skill-name
-        var atIdx = normalised.indexOf('@');
-        if (atIdx >= 0) {
-            var ownerRepo = normalised.substring(0, atIdx);
-            var skillName = normalised.substring(atIdx + 1);
-            return List.of(new SkillFile(skillName, cache.fetchSkillMd(ownerRepo, skillName, http)));
-        }
-
-        // owner/repo — fetch all skills via Trees API
-        return fetchAllGitHubSkills(normalised, http, cache);
-    }
-
-    private static List<SkillFile> fetchAllGitHubSkills(String ownerRepo, HttpClient http,
-            dev.incusspawn.tool.SkillsCache cache)
-            throws IOException, InterruptedException {
-        // Use GitHub Trees API to find all SKILL.md files
-        for (var branch : List.of("main", "master")) {
-            var treeUrl = "https://api.github.com/repos/" + ownerRepo + "/git/trees/"
-                    + branch + "?recursive=1";
-            var token = Environment.strippedEnv("GITHUB_TOKEN");
-            var reqBuilder = HttpRequest.newBuilder(URI.create(treeUrl))
-                    .timeout(Duration.ofSeconds(15))
-                    .header("Accept", "application/vnd.github+json");
-            if (!token.isBlank()) {
-                reqBuilder.header("Authorization", "Bearer " + token);
-            }
-            var response = http.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofByteArray());
-            if (response.statusCode() != 200) continue;
-
-            var tree = Jjq.parseForeign(response.body(), "GitHub's tree of " + ownerRepo).getField("tree");
-            var skills = new ArrayList<SkillFile>();
-            for (var node : tree.asList()) {
-                var path = node.pathText("path", "");
-                // Match <skill-name>/SKILL.md at the top level only
-                if (TOP_LEVEL_SKILL.matcher(path).matches()) {
-                    var skillName = path.substring(0, path.indexOf('/'));
-                    skills.add(new SkillFile(skillName, cache.fetchSkillMd(ownerRepo, skillName, http)));
-                }
-            }
-            if (!skills.isEmpty()) return skills;
-        }
-        throw new IOException("No SKILL.md files found in " + ownerRepo);
-    }
-
-    private static List<SkillFile> fetchLocalSkills(Path localPath) throws IOException {
-        if (!Files.isDirectory(localPath)) {
-            throw new IOException("Local skill path is not a directory: " + localPath);
-        }
-        // If there's a SKILL.md directly in this dir, treat it as a single skill
-        var directSkill = localPath.resolve("SKILL.md");
-        if (Files.exists(directSkill)) {
-            return List.of(new SkillFile(localPath.getFileName().toString(),
-                    Files.readString(directSkill)));
-        }
-        // Otherwise scan subdirectories for SKILL.md files
-        var skills = new ArrayList<SkillFile>();
-        try (var entries = Files.list(localPath)) {
-            for (var entry : entries.toList()) {
-                var skillMd = entry.resolve("SKILL.md");
-                if (Files.isDirectory(entry) && Files.exists(skillMd)) {
-                    skills.add(new SkillFile(entry.getFileName().toString(),
-                            Files.readString(skillMd)));
-                }
-            }
-        }
-        if (skills.isEmpty()) {
-            throw new IOException("No SKILL.md files found in " + localPath);
-        }
-        return skills;
+        var at = repo.indexOf('@');
+        return at < 0 ? cache.fetch(repo, null, http) : cache.fetch(repo.substring(0, at), repo.substring(at + 1), http);
     }
 
     /**

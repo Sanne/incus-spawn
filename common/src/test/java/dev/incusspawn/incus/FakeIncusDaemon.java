@@ -788,6 +788,9 @@ public final class FakeIncusDaemon implements IncusTransport {
     public synchronized RawResponse request(String method, String path, String contentType,
                                Map<String, String> extraHeaders, byte[] body) throws IOException {
         requests.add(method + " " + path);
+        if (method.equals("POST") && path.contains("/files?") && "directory".equals(extraHeaders.get("X-Incus-type"))) {
+            return instances.containsKey(instanceName(path)) ? sync(JqObject.EMPTY) : notFound();
+        }
         if (method.equals("POST") && path.endsWith("/exec") && body != null) {
             var exec = parse(body);
             var command = new ArrayList<String>();

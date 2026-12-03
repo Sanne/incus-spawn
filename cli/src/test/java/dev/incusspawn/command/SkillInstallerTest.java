@@ -192,6 +192,22 @@ class SkillInstallerTest {
         verifyNoInteractions(incus);
     }
 
+    @Test
+    void categorizedSkillArrivesWithItsSupportingFiles(@org.junit.jupiter.api.io.TempDir java.nio.file.Path catalog)
+            throws Exception {
+        var skill = java.nio.file.Files.createDirectories(catalog.resolve("skills/contributors/hibernate-orm"));
+        java.nio.file.Files.writeString(skill.resolve("SKILL.md"), "ORM");
+        java.nio.file.Files.writeString(skill.resolve("hibernate_orm_codestyle.xml"), "<style/>");
+        var daemon = new dev.incusspawn.incus.FakeIncusDaemon().servesExecs().instance("b", "container", "Running", Map.of());
+        var image = new ImageDef();
+        image.setSkills(new ImageDef.SkillsDef(null, List.of(catalog.toString())));
+        SkillInstaller.installSkills(new Container(daemon.client(), "b"), image, Map.of(), List.of(),
+                SkillInstaller.ProjectTools.NONE);
+        var destination = "/home/agentuser/.agents/skills/hibernate-orm/";
+        assertEquals("ORM", daemon.pushedContent("b", destination + "SKILL.md"));
+        assertEquals("<style/>", daemon.pushedContent("b", destination + "hibernate_orm_codestyle.xml"));
+    }
+
     // --- pinned skill packs (#2354) ---
 
     private static final String COMMIT = dev.incusspawn.tool.FakeGitHub.COMMIT;
