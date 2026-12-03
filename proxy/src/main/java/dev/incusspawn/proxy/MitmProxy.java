@@ -1906,7 +1906,7 @@ public class MitmProxy {
                 }
             });
         });
-        int refused = 0;
+        int decidedStatus = 0;
         try {
             var host = handshake.headers().get("Host");
             var colon = host == null ? -1 : host.indexOf(':');
@@ -1939,9 +1939,9 @@ public class MitmProxy {
                 // relayed, one could carry a look-alike anywhere, in its query as in a header.
                 // Counted as its caller's, as every other refused handshake is
                 flowRef.set(trafficFlow(caller, domain));
-                refused = 403;
+                decidedStatus = 403;
             } else {
-                var authorizes = domain != null && !hostOrMcp;
+                var authorizes = domain != null && !hostOrMcp && isInterceptedDomain(domain);
                 var byProofAlone = authorizes && caller == null
                         && proofIdentifiesCaller(handshake.remoteAddress(), handshake.localAddress());
                 // A caller only its proof can name is counted once authorize has checked it;
@@ -1950,9 +1950,15 @@ public class MitmProxy {
                 var flow = byProofAlone ? apiActivity.proofFlow(trafficDomain(counted)) : trafficFlow(caller, counted);
                 flowRef.set(flow);
                 if (domain == null) {
-                    refused = 400;
+                    decidedStatus = 400;
+                } else if (hostOrMcp) {
+                    decidedStatus = 404;
                 } else if (!authorizes) {
-                    refused = 404;
+                    // Subdomain of an intercepted domain or non-intercepted host: relay transparently
+                    // without authorization or auth injection, matching routeRequest.
+                    who.set(caller);
+                    context.set(passthroughContext(domain, caller, flow));
+                    decidedStatus = 101;
                 } else {
                     var state = configState;
                     authorize(state, domain, address, byProofAlone, handshake.headers()).onComplete(result -> {
@@ -1980,9 +1986,9 @@ public class MitmProxy {
             }
         } catch (RuntimeException e) {
             ProxyLog.error("Refusing WebSocket to " + domainRef.get() + " for " + describeCaller(address) + refusal(e));
-            refused = 502;
+            decidedStatus = 502;
         }
-        if (refused != 0) status.tryComplete(refused);
+        if (decidedStatus != 0) status.tryComplete(decidedStatus);
     }
 
     /** Rejects {@code handshake} with {@code status} unless it was accepted or rejected already. */
