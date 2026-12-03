@@ -436,6 +436,18 @@ class CredentialProofProxyTest {
         // A key of the guest's own is not isx's to refuse
         assertEquals("Bearer sk-inner-key",
                 request(false, OPENAI, "Authorization", "Bearer sk-inner-key").authorization());
+
+        // WebSocket upgrades carrying a proof for a ChatGPT account are refused with 403 too, never 502.
+        received = new CompletableFuture<>();
+        var wsOptions = new WebSocketConnectOptions().setHost(OPENAI).setPort(proxy.mitmPort()).setSsl(true)
+                .setURI("/v1/realtime").addHeader("Authorization", "Bearer " + proof);
+        var wsError = assertThrows(java.util.concurrent.ExecutionException.class,
+                () -> wsClient.connect(wsOptions).toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS));
+        var rejected = assertInstanceOf(UpgradeRejectedException.class, wsError.getCause(), wsError.toString());
+        assertEquals(403, rejected.getStatus());
+        assertFalse(received.isDone(), "nothing may be sent to OpenAI over WebSocket");
+        assertEquals("Bearer sk-inner-key",
+                request(true, OPENAI, "Authorization", "Bearer sk-inner-key").authorization());
     }
 
     @ParameterizedTest @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
