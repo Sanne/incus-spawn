@@ -644,7 +644,7 @@ Files below a discovered skill belong to that skill.
 
 For example, `hibernate/skills@hibernate-ecosystem` selects `skills/use/hibernate-ecosystem/`.
 isx copies the whole directory to `~/.agents/skills/hibernate-ecosystem/`.
-A local catalog reports linked directories as errors.
+A local catalog reports a directory link if it contains a skill or leads to a directory searched for skills.
 You can name a linked skill directly to install it under the link’s name.
 
 isx caches GitHub skills on the host at `~/.cache/incus-spawn/skills/`.

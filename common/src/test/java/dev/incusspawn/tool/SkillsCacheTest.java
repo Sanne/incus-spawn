@@ -72,8 +72,37 @@ class SkillsCacheTest {
     void directoryLinkInCatalogNamesTheOffendingLink() throws Exception {
         var link = temp.resolve("review");
         Files.createSymbolicLink(link, Files.createDirectory(staging.resolve("v3")));
+        Files.writeString(link.resolve("SKILL.md"), "review");
         var failure = assertThrows(IOException.class, () -> LocalSkills.stage(temp, "catalog", staging));
         assertTrue(failure.getMessage().contains(link.toString()));
+    }
+
+    @Test
+    void unrelatedRootLinkIsIgnoredButLinkedCategoryIsReported() throws Exception {
+        var target = Files.createDirectory(staging.resolve("shared-docs"));
+        Files.createSymbolicLink(temp.resolve("docs"), target);
+        var skills = Files.createDirectory(temp.resolve("skills"));
+        Files.writeString(Files.createDirectory(skills.resolve("demo")).resolve("SKILL.md"), "demo");
+        assertEquals(Set.of("demo"), LocalSkills.stage(temp, "catalog", staging).keySet());
+        var link = Files.createSymbolicLink(skills.resolve("category"), target);
+        var failure = assertThrows(IOException.class, () -> LocalSkills.stage(temp, "catalog", staging));
+        assertTrue(failure.getMessage().contains(link.toString()));
+    }
+
+    @Test
+    void failedTreeRefreshKeepsThePreviousSnapshot() throws Exception {
+        try (var github = new FakeGitHub("o/r").file(ORM + "SKILL.md", "old").file(ORM + STYLE, "<style/>")) {
+            var cache = new SkillsCache(temp, github.apiBase(), github.rawBase());
+            var http = HttpClient.newHttpClient();
+            cache.fetch("o/r", "hibernate-orm", http);
+            github.moveHeadWithUnavailableTree("1".repeat(40), 429);
+            var installed = cache.fetch("o/r", "hibernate-orm", http).get("hibernate-orm");
+            assertEquals("old", Files.readString(installed.resolve("SKILL.md")));
+            assertEquals("<style/>", Files.readString(installed.resolve(STYLE)));
+            var cold = new SkillsCache(staging, github.apiBase(), github.rawBase());
+            var error = assertThrows(IOException.class, () -> cold.fetch("o/r", "hibernate-orm", http));
+            assertTrue(error.getMessage().contains("429") && error.getMessage().contains("rate limit"));
+        }
     }
 
     @Test

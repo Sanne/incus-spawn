@@ -969,6 +969,7 @@ A tree entry that is a symlink, a submodule or a path with `.` or `..` is refuse
 One skill name from two different pins in one layer fails the build, rather than letting the later one silently win.
 Unpinned GitHub catalogs track `main` or `master` and revalidate the branch ref with its ETag.
 The build reads the tree and each file at the same commit, so a push during installation cannot mix revisions.
+If the ref or its tree cannot be fetched, the build can reuse the previously cached commit and tree together.
 The tree ID keys each downloaded directory so a build can reuse a complete skill with its supporting files.
 Categories organize a catalog while each agent installs by name, so discovery rejects two paths with the same name.
 
