@@ -7,6 +7,51 @@ import static org.junit.jupiter.api.Assertions.*;
 class EscapeSequenceParserTest {
 
     @Test
+    void kittyEncodedMenuShortcutAndEscapeWork() {
+        var parser = new EscapeSequenceParser();
+        parser.setMenuMode(true);
+        var shortcut = "\033[118;1:1u".getBytes();
+        assertEquals('v', parser.feed(shortcut, 0, shortcut.length).menuKey());
+        var escape = "\033[27u".getBytes();
+        assertEquals(27, parser.feed(escape, 0, escape.length).menuKey());
+    }
+
+    @Test
+    void advertisedHostKeyWorksAcrossReadsInShellAndMenu() {
+        for (var key : new String[]{"\033[12^", "\033OX", "\033[24;1u", "\033?z"}) {
+            for (boolean menu : new boolean[]{false, true}) {
+                var bytes = key.getBytes();
+                var parser = new EscapeSequenceParser(bytes);
+                parser.setMenuMode(menu);
+                assertEquals(0, parser.feed(bytes, 0, 2).toForward().length);
+                assertTrue(parser.feed(bytes, 2, bytes.length - 2).f12Detected());
+            }
+        }
+    }
+
+    @Test
+    void kittyF12PressTogglesButRepeatAndReleaseAreConsumed() {
+        for (boolean menu : new boolean[]{false, true}) {
+            var parser = new EscapeSequenceParser();
+            parser.setMenuMode(menu);
+            for (var params : new String[]{"24;1", "24;193:1", "24;:1", "24;65:2", "24;129:3"}) {
+                var prefix = ("\033[" + params).getBytes();
+                assertEquals(0, parser.feed(prefix, 0, prefix.length).toForward().length);
+                var result = parser.feed(new byte[]{'~'}, 0, 1);
+                assertEquals(!params.endsWith(":2") && !params.endsWith(":3"), result.f12Detected());
+                assertEquals(0, result.toForward().length);
+                assertEquals(0, result.menuKey());
+            }
+        }
+    }
+
+    @Test
+    void modifiedKeysAndKeyboardProtocolRepliesReachTheGuest() {
+        var input = "\033[24;2~\033[24;69:1~\033[?3u\033[24;1u".getBytes();
+        assertArrayEquals(input, new EscapeSequenceParser().feed(input, 0, input.length).toForward());
+    }
+
+    @Test
     void normalCharactersPassThrough() {
         var parser = new EscapeSequenceParser();
         var input = "hello".getBytes();
