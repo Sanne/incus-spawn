@@ -674,10 +674,20 @@ public final class ToolProxyResolver {
         var entry = proxyDef.getConfiguration().get(key);
         var namespace = entry == null ? "" : proxyDef.namespaceOf(entry);
         if (namespace.isBlank()) return false;
+        return accountHeldOutsideConfig(configTree, namespace, toolSetups, accountsByNamespace.get(namespace));
+    }
+
+    /**
+     * Whether the account {@code namespace} resolves to, under {@code pinned} when one is given,
+     * holds its credential outside {@code config.yaml}: a Google sign-in (#2443) or a ChatGPT
+     * session (#1332). An unknown or inherited account does not.
+     */
+    public static boolean accountHeldOutsideConfig(JqValue configTree, String namespace,
+                                                   Map<String, ToolSetup> toolSetups, String pinned) {
         var shape = AccountResolver.shapeOf(toolSetups, namespace);
         String account;
         try {
-            account = AccountResolver.effectiveAccount(configTree, namespace, shape, accountsByNamespace.get(namespace));
+            account = AccountResolver.effectiveAccount(configTree, namespace, shape, pinned);
         } catch (AccountResolver.UnknownAccountException e) {
             return false;
         }
