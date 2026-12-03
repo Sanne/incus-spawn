@@ -571,7 +571,7 @@ class InitFirstRunTest {
         var said = String.join("\n", recorded.lines());
         // No agent was chosen in this run: the line says what was kept, never "your agent" (#2528)
         assertTrue(said.contains("Your accounts are saved."), said);
-        assertTrue(said.contains("run\n'isx init' again"), said);
+        assertTrue(said.replace('\n', ' ').contains("run 'isx init' again"), said);
         assertEquals(List.of(), init.built);
     }
 
@@ -591,7 +591,7 @@ class InitFirstRunTest {
 
         var said = String.join("\n", recorded.lines());
         assertFalse(said.contains("saved"), said);
-        assertTrue(said.contains("Fix the error below, then run 'isx init' again. It asks\nits questions again."), said);
+        assertTrue(said.replace('\n', ' ').contains("Fix the error below, then run 'isx init' again. It asks its questions again."), said);
     }
 
     /** A build that failed is named, the run exits 1, and the agent is not offered. */
@@ -760,7 +760,7 @@ class InitFirstRunTest {
         var warning = recorded.events().stream().filter(e -> e.kind() == RecordingOutput.Kind.WARN).map(RecordingOutput.Event::text)
                 .filter(w -> w.contains("isx did not build tpl-agent")).findFirst().orElseThrow(() -> new AssertionError(recorded.events().toString()));
         assertTrue(warning.contains("/tmp/a-clone"), warning);
-        assertTrue(warning.contains("own .incus-spawn/."), warning);
+        assertTrue(warning.replace('\n', ' ').contains("without its own .incus-spawn/."), warning);
         assertTrue(String.join("\n", recorded.frameLines()).contains("isx build tpl-agent"));
     }
 
@@ -1122,7 +1122,7 @@ class InitFirstRunTest {
 
         var warns = output.events(RecordingOutput.Kind.WARN);
         assertEquals(1, warns.size(), warns::toString);
-        assertTrue(warns.get(0).text().contains("it is a classic\ntoken"), warns::toString);
+        assertTrue(warns.get(0).text().replace('\n', ' ').contains("it is a classic token"), warns::toString);
         assertEquals("ghp_" + "a".repeat(36), savedGitHubToken());
     }
 

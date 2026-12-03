@@ -145,8 +145,8 @@ Going vague to avoid recommending a workflow is still going vague: state the fac
 
 **A line fits its frame.**
 A line wider than the terminal wraps, loses its indent and breaks the block it belongs to.
-The first run's frame is its step box: `InitCommand.BOX_WIDTH`, 62 columns between the borders, so a box is 64 columns wide.
-A line under a step header, its indent included, is at most 62 columns.
+The first run's frame is its step box, `InitCommand.BOX_WIDTH` columns between the borders, and its borders add two more, which still fit an 80-column terminal.
+A line under a step header, its indent included, is at most `InitCommand.BOX_WIDTH` columns.
 A TUI label stays within its pane.
 
 **A step header shows its number once.**

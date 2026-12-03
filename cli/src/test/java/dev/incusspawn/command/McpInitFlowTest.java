@@ -141,17 +141,35 @@ class McpInitFlowTest {
         var out = reported(() -> run(host, prompts));
         assertEquals(List.of("Let agents on " + dev.incusspawn.Platform.thisComputer() + " use isx over MCP? (y/N): ",
                 "tpl-agent (not built yet: isx build tpl-agent)? (y/N): ",
-                "tpl-agent-java? (y/N): "),
+                "tpl-agent-java (not built yet: isx build tpl-agent-java)? (y/N): "),
                 prompts.questions().stream().map(BuildOutput::stripAnsi).toList());
-        // A note that would carry its question past the frame is said before it (#2542)
-        assertTrue(prompts.conversation().contains("tpl-agent-java is not built yet. To build it, run:"),
-                prompts.conversation()::toString);
-        // The command on a line of its own, so a long name cannot carry it past the frame
-        assertTrue(out.contains("isx build tpl-agent-java"), out);
         assertEquals(List.of("tpl-agent-java"), approved());
         assertEquals(List.of(), host.registrations);
         assertTrue(out.contains("isx mcp config"), out);
         assertFalse(out.contains("Claude Code's permissions"), out);
+    }
+
+    /**
+     * A note that would carry its question past the frame is said before it, and the command on
+     * a line of its own, so a long name cannot carry it past the frame (#2542).
+     */
+    @Test
+    void aLongNamesNoteIsSaidBeforeItsQuestion() throws Exception {
+        var name = "tpl-agent-java-quarkus";
+        var prompts = ScriptedPrompts.lines("y", "y");
+        var out = reported(() -> new Host().setupMcp(prompts, defs("name: tpl-minimal\n",
+                "name: tpl-dev\nparent: tpl-minimal\ntools: [gh]\n",
+                "name: " + name + "\nparent: tpl-dev\ntools: [claude]\n")));
+        prompts.assertFullyConsumed();
+
+        assertTrue((name + " (not built yet: isx build " + name + ")? (y/N): ").length() > InitCommand.BOX_WIDTH - 6,
+                "the name is long enough to need the note before its question");
+        assertTrue(prompts.questions().stream().map(BuildOutput::stripAnsi).toList().contains(name + "? (y/N): "),
+                prompts.questions()::toString);
+        assertTrue(prompts.conversation().contains(name + " is not built yet. To build it, run:"),
+                prompts.conversation()::toString);
+        assertTrue(out.contains("isx build " + name), out);
+        assertEquals(List.of(name), approved());
     }
 
     /** #2078: without Claude Code, approved templates are the whole setup, so a re-run asks one question. */
@@ -216,7 +234,7 @@ class McpInitFlowTest {
 
         assertEquals(List.of("Let agents on " + dev.incusspawn.Platform.thisComputer() + " use isx over MCP? (y/N): ",
                 "tpl-agent (not built yet: isx build tpl-agent)? (y/N): ",
-                "tpl-agent-java? (y/N): "),
+                "tpl-agent-java (not built yet: isx build tpl-agent-java)? (y/N): "),
                 prompts.questions().stream().map(BuildOutput::stripAnsi).toList());
         assertEquals(List.of("Approve the templates agents may create instances from"),
                 recorded.events(RecordingOutput.Kind.GROUP).stream().map(RecordingOutput.Event::msg).toList());
@@ -487,7 +505,7 @@ class McpInitFlowTest {
         assertEquals(0, exit[0]);
         assertEquals(List.of("Let agents on " + dev.incusspawn.Platform.thisComputer() + " use isx over MCP? (y/N): ",
                 "tpl-agent (not built yet: isx build tpl-agent)? (y/N): ",
-                "tpl-agent-java? (y/N): "),
+                "tpl-agent-java (not built yet: isx build tpl-agent-java)? (y/N): "),
                 prompts.questions().stream().map(BuildOutput::stripAnsi).toList());
         assertTrue(recorded.lines().stream().anyMatch(l -> l.contains("Agent Access over MCP") && l.contains("[1/1]")),
                 () -> String.join("\n", recorded.lines()));
