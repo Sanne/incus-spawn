@@ -7,6 +7,8 @@ import dev.incusspawn.RuntimeServices;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.lifecycle.InstanceDestroyer;
+import dev.incusspawn.lifecycle.ZmxSocketForward;
+import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.vm.VmManager;
 import org.aesh.command.CommandDefinition;
 import org.aesh.command.CommandResult;
@@ -17,6 +19,7 @@ import dev.incusspawn.util.BuildOutput;
 import java.io.IOException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -131,14 +134,37 @@ public class CleanCommand extends BaseCommand {
         for (var each : kept) BuildOutput.step("Kept " + each.path() + ": " + each.what() + ".");
     }
 
-    static void cleanDirs(List<Path> dirs, boolean dryRun, boolean skipConfirmation,
-                          String category) throws IOException {
-        cleanDirs(dirs, false, dryRun, skipConfirmation, category);
-    }
-
-    static void cleanDirs(List<Path> dirs, boolean deleteInstances, boolean dryRun, boolean skipConfirmation,
-                          String category) throws IOException {
-        cleanDirs(dirs, deleteInstances, dryRun, skipConfirmation, category, "Will delete", () -> {}, "Proceed?", true);
+    /**
+     * The zmx directories of the instances that have them mounted, when {@code dirs} would delete
+     * them: deleted, a guest's {@code ~/.zmx} is left on a deleted directory, and every shell into
+     * it hangs until it restarts (#2926). A stopped instance's directory goes, since its next start
+     * through isx makes it again. {@code incus} is null where isx shares no zmx sessions (macOS).
+     *
+     * <p>Asks Incus only when there is such a directory; when Incus cannot say which instances run,
+     * every one is kept.
+     */
+    static List<KeptPaths.Kept> zmxInUse(Collection<Path> dirs, IncusClient incus) {
+        var root = ZmxSocketForward.instancesDir();
+        if (incus == null || !dirs.contains(Environment.vmStateDir())
+                || !Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
+            return List.of();
+        }
+        try {
+            var kept = new ArrayList<KeptPaths.Kept>();
+            ZmxSocketForward.mountedDirs(incus.listJsonConfig()).forEach((name, dir) -> {
+                // A source outside zmx/ is not this clean's to keep
+                // Nor one already gone, which would only be named as kept
+                if (dir.getParent() != null && dir.getParent().equals(root)
+                        && Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
+                    kept.add(new KeptPaths.Kept(dir, "the zmx sessions of " + OutputFormat.oneLine(name) + ", which is running"));
+                }
+            });
+            return kept;
+        } catch (RuntimeException e) {
+            BuildOutput.warn("Could not ask Incus which instances are running: " + e.getMessage(),
+                    "Their zmx sessions are kept, since deleting them hangs every shell into a running instance.");
+            return List.of(new KeptPaths.Kept(root, "the zmx sessions of every instance"));
+        }
     }
 
     /**
@@ -154,7 +180,7 @@ public class CleanCommand extends BaseCommand {
                              String category, String header, Runnable caveats, String question, boolean backup)
             throws IOException {
         return cleanDirs(dirs, deleteInstances, dryRun, confirmation(skipConfirmation),
-                category, header, caveats, question, null, backup);
+                category, header, caveats, question, null, backup, null);
     }
 
     static Predicate<String> confirmation(boolean skipConfirmation) {
@@ -170,7 +196,7 @@ public class CleanCommand extends BaseCommand {
      */
     static boolean cleanDirs(List<Path> dirs, boolean deleteInstances, boolean dryRun, Predicate<String> confirm,
                              String category, String header, Runnable caveats, String question,
-                             DnfCacheVolume dnfCache, boolean backup)
+                             DnfCacheVolume dnfCache, boolean backup, IncusClient incus)
             throws IOException {
         var disk = Environment.vmDataImage();
         // Only a directory holding the disk itself: delete() spares it there and nowhere deeper
@@ -179,7 +205,8 @@ public class CleanCommand extends BaseCommand {
             BuildOutput.warn("--delete-instances only deletes the macOS VM's data disk, and there is none.",
                     "To remove instances, use 'isx destroy', or 'isx reset' for everything.");
         }
-        var kept = KeptPaths.in(dirs);
+        var kept = new ArrayList<>(KeptPaths.in(dirs));
+        kept.addAll(zmxInUse(dirs, incus));
         var keep = new ArrayList<>(KeptPaths.paths(kept));
         if (holdsDisk && !deleteInstances) keep.add(disk);
         var infos = collectInfo(dirs, keep);
@@ -333,7 +360,7 @@ public class CleanCommand extends BaseCommand {
         /** {@code incus} is null when there is no Incus to ask about the DNF cache volume. */
         static void clean(IncusClient incus, boolean dryRun, Predicate<String> confirm) throws IOException {
             cleanDirs(List.of(Environment.cacheDir()), false, dryRun, confirm, "cache", "Will delete",
-                    () -> {}, "Proceed?", incus == null ? null : DnfCacheVolume.findOrWarn(incus), false);
+                    () -> {}, "Proceed?", incus == null ? null : DnfCacheVolume.findOrWarn(incus), false, null);
         }
     }
 
@@ -399,9 +426,17 @@ public class CleanCommand extends BaseCommand {
                 BuildOutput.error("the VM is running.", "Stop it first with 'isx vm stop'.");
                 return CommandResult.valueOf(1);
             }
-            cleanDirs(List.of(Environment.vmStateDir(), Environment.dataDir()), deleteInstances,
-                    dryRun, skipConfirmation, "state");
+            // On macOS Incus runs in the VM, stopped here, and isx shares no zmx sessions there
+            clean(Platform.isMacOS() ? null : RuntimeServices.incus(), deleteInstances, dryRun,
+                    confirmation(skipConfirmation));
             return CommandResult.SUCCESS;
+        }
+
+        /** {@code incus} is null when there is no Incus to ask which instances run. */
+        static void clean(IncusClient incus, boolean deleteInstances, boolean dryRun, Predicate<String> confirm)
+                throws IOException {
+            cleanDirs(List.of(Environment.vmStateDir(), Environment.dataDir()), deleteInstances, dryRun, confirm,
+                    "state", "Will delete", () -> {}, "Proceed?", null, true, incus);
         }
     }
 
@@ -500,7 +535,7 @@ public class CleanCommand extends BaseCommand {
             var dnfCache = poolDeleted || incus == null ? null : DnfCacheVolume.findOrWarn(incus);
             cleanDirs(dirs, deleteInstances, dryRun, confirm, "incus-spawn",
                     "Will delete incus-spawn cache, state, and configuration", caveats,
-                    "Delete everything listed?", dnfCache, backup);
+                    "Delete everything listed?", dnfCache, backup, incus);
         }
     }
 

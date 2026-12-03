@@ -1052,6 +1052,8 @@ On macOS, `isx clean state` keeps the VM's data disk, with every instance, templ
 It refuses to run while the VM runs: stop the VM first with `isx vm stop`.
 Run `isx init` afterwards: the VM needs the appliance again before it boots on the kept disk.
 
+On Linux, `isx clean state` and `isx clean all` keep the zmx sessions directory of each running instance, so you can still open a shell in it.
+
 `isx clean pool --base-images` also removes the downloaded base images, which the next build downloads again.
 
 `isx clean all` does not delete any Incus template or instance unless you pass `--delete-instances`, which on macOS also deletes the VM's data disk.

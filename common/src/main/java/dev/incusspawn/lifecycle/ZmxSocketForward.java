@@ -23,6 +23,7 @@ import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.Callable;
 import java.util.function.Supplier;
@@ -65,7 +66,7 @@ public final class ZmxSocketForward {
      */
     record HostDirs(Path instances, Path zmx, Callable<Integer> processUid) {
         static HostDirs of(Path zmx) {
-            return new HostDirs(Environment.vmStateDir().resolve("zmx"), zmx, OwnDirectory::processUid);
+            return new HostDirs(instancesDir(), zmx, OwnDirectory::processUid);
         }
 
         /** The instance's own directory: the device's source. */
@@ -107,6 +108,27 @@ public final class ZmxSocketForward {
 
     static Path sharedHostZmxDir(boolean macOS, Supplier<Path> hostZmxDir) {
         return macOS ? null : hostZmxDir.get();
+    }
+
+    /** Where the instances' zmx directories live on the host: what {@link #mountedDirs} names lies under it. */
+    public static Path instancesDir() {
+        return Environment.vmStateDir().resolve("zmx");
+    }
+
+    /**
+     * The host directory each instance of {@code instances} (a listing with config and devices)
+     * has mounted as its zmx sessions, by name: every instance not stopped that has the device.
+     * Deleting one leaves the guest's {@code ~/.zmx} on a deleted directory, and its shells hang
+     * until it restarts (#2926).
+     */
+    public static Map<String, Path> mountedDirs(JqValue instances) {
+        var mounted = new TreeMap<String, Path>();
+        for (var instance : instances.asList()) {
+            if ("Stopped".equals(instance.path("status").asText(""))) continue;
+            var source = instance.path("devices").path(DEVICE_NAME).path("source").asText("");
+            if (!source.isEmpty()) mounted.put(instance.path("name").asText(""), Path.of(source));
+        }
+        return mounted;
     }
 
     public static boolean isZmxInstalled(String buildSourceJson) {

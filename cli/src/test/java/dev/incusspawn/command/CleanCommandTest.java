@@ -5,6 +5,7 @@ import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.util.RecordingOutput;
+import io.hyperfoil.tools.jjq.value.JqValues;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
@@ -225,6 +226,75 @@ class CleanCommandTest {
         var out = run(state);
 
         assertTrue(out.contains("--delete-instances only deletes the macOS VM's data disk"), out);
+    }
+
+    // -- a running instance's zmx directory is the source of its mount (#2926) --
+
+    /** zmx/a, mounted by the running instance a, and zmx/b, of the stopped instance b, beside a log. */
+    private static IncusClient withZmxDirs() throws Exception {
+        var zmx = Environment.vmStateDir().resolve("zmx");
+        Files.createDirectories(zmx.resolve("a"));
+        Files.writeString(zmx.resolve("a").resolve("isx"), "socket");
+        Files.createDirectories(zmx.resolve("b"));
+        Files.writeString(Environment.vmLogFile(), "log");
+        var incus = mock(IncusClient.class);
+        when(incus.listJsonConfig()).thenReturn(JqValues.parse("""
+                [{"name": "a", "status": "Running", "devices": {"zmx-sockets": {"source": "%s"}}},
+                 {"name": "b", "status": "Stopped", "devices": {"zmx-sockets": {"source": "%s"}}},
+                 {"name": "c", "status": "Running", "devices": {}}]
+                """.formatted(zmx.resolve("a"), zmx.resolve("b"))));
+        return incus;
+    }
+
+    @Test
+    void cleanStateKeepsTheZmxDirectoryOfARunningInstance() throws Exception {
+        var incus = withZmxDirs();
+        var zmx = Environment.vmStateDir().resolve("zmx");
+
+        var out = capture(() -> CleanCommand.State.clean(incus, false, false, q -> true));
+
+        // Deleted, the guest's ~/.zmx is on a deleted directory and every shell into a hangs
+        assertTrue(Files.exists(zmx.resolve("a").resolve("isx")), out);
+        assertTrue(out.contains("Kept " + zmx.resolve("a") + ": the zmx sessions of a, which is running."), out);
+        // A stopped instance's next start through isx makes its directory again
+        assertFalse(Files.exists(zmx.resolve("b")), out);
+        assertFalse(Files.exists(Environment.vmLogFile()), out);
+    }
+
+    @Test
+    void cleanAllKeepsTheZmxDirectoryOfARunningInstance() throws Exception {
+        var incus = withZmxDirs();
+        when(incus.probeCowPool()).thenReturn(new IncusClient.CowPoolProbe(false, null, null));
+
+        var out = capture(() -> CleanCommand.All.clean(incus, false, false, q -> true));
+
+        assertTrue(Files.exists(Environment.vmStateDir().resolve("zmx").resolve("a").resolve("isx")), out);
+        assertFalse(Files.exists(Environment.vmLogFile()), out);
+    }
+
+    @Test
+    void anIncusThatCannotSayWhatRunsKeepsEveryZmxDirectory() throws Exception {
+        var incus = withZmxDirs();
+        when(incus.listJsonConfig()).thenThrow(new IncusException("no socket"));
+        var zmx = Environment.vmStateDir().resolve("zmx");
+
+        var out = capture(() -> CleanCommand.State.clean(incus, false, false, q -> true));
+
+        assertTrue(Files.exists(zmx.resolve("a").resolve("isx")), out);
+        assertTrue(Files.exists(zmx.resolve("b")), out);
+        assertTrue(out.contains("no socket"), out);
+        assertFalse(Files.exists(Environment.vmLogFile()), out);
+    }
+
+    @Test
+    void stateWithoutZmxDirectoriesDoesNotAskIncus() throws Exception {
+        Files.createDirectories(Environment.vmStateDir());
+        Files.writeString(Environment.vmLogFile(), "log");
+        var incus = mock(IncusClient.class);
+
+        capture(() -> CleanCommand.State.clean(incus, false, false, q -> true));
+
+        verifyNoInteractions(incus);
     }
 
     // -- the DNF cache volume is part of what isx clean cache asks about (#1627) --

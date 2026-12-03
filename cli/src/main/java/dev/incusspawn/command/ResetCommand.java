@@ -15,6 +15,7 @@ import org.aesh.command.option.Option;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BooleanSupplier;
 
@@ -224,6 +225,13 @@ public class ResetCommand extends BaseCommand {
         // 6. Host directories (skip vmStateDir if the VM is still running)
         if (!hostDirInfos.isEmpty()) {
             BuildOutput.header("Removing host data");
+            // Read now, after the destroys: an instance that survived them still runs on its zmx directory (#2926)
+            var zmxKept = CleanCommand.zmxInUse(hostDirs, Platform.isMacOS() ? null : incus);
+            CleanCommand.sayKept(zmxKept);
+            // What still runs, or an Incus that could not say, leaves host data behind
+            if (!zmxKept.isEmpty()) failed = true;
+            var keepNow = new ArrayList<>(keep);
+            keepNow.addAll(KeptPaths.paths(zmxKept));
             for (var info : hostDirInfos) {
                 if (vmStillRunning && info.path().equals(Environment.vmStateDir())) {
                     BuildOutput.warn("Kept " + info.path() + ": the VM is still running, so its disks cannot be deleted safely.");
@@ -231,7 +239,7 @@ public class ResetCommand extends BaseCommand {
                 }
                 BuildOutput.stepStart("Deleting " + info.path());
                 try {
-                    FileTrees.delete(info.path(), keep);
+                    FileTrees.delete(info.path(), keepNow);
                     BuildOutput.stepDone();
                 } catch (Exception e) {
                     BuildOutput.stepFail(e.getMessage());
