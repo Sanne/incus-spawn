@@ -208,6 +208,20 @@ class SkillInstallerTest {
         assertEquals("<style/>", daemon.pushedContent("b", destination + "hibernate_orm_codestyle.xml"));
     }
 
+    @Test
+    void directlyDeclaredLinkInstallsUnderItsOwnName(@org.junit.jupiter.api.io.TempDir java.nio.file.Path catalog)
+            throws Exception {
+        var target = java.nio.file.Files.createDirectory(catalog.resolve("v3"));
+        java.nio.file.Files.writeString(target.resolve("SKILL.md"), "review");
+        var link = java.nio.file.Files.createSymbolicLink(catalog.resolve("review"), target);
+        var daemon = new dev.incusspawn.incus.FakeIncusDaemon().servesExecs().instance("b", "container", "Running", Map.of());
+        var image = new ImageDef();
+        image.setSkills(new ImageDef.SkillsDef(null, List.of(link.toString())));
+        SkillInstaller.installSkills(new Container(daemon.client(), "b"), image, Map.of(), List.of(),
+                SkillInstaller.ProjectTools.NONE);
+        assertEquals("review", daemon.pushedContent("b", "/home/agentuser/.agents/skills/review/SKILL.md"));
+    }
+
     // --- pinned skill packs (#2354) ---
 
     private static final String COMMIT = dev.incusspawn.tool.FakeGitHub.COMMIT;

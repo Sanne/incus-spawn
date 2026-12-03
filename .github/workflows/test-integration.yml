@@ -1236,6 +1236,7 @@ jobs:
           cat > ~/.config/incus-spawn/images/test-accounts.yaml << 'EOF'
           name: tpl-test-accounts
           parent: tpl-minimal
+          skills: [./.claude/skills/validate-on-real-incus]
           tools:
             - gh
           EOF
@@ -1279,6 +1280,11 @@ jobs:
           sg incus-admin -c "bash .github/scripts/net-retry.sh retry_download_outage isx build tpl-test-codex --yes"
           sg incus-admin -c "bash .github/scripts/net-retry.sh retry_download_outage isx build tpl-test-mcp --yes"
           sg incus-admin -c "bash .github/scripts/net-retry.sh retry_download_outage isx build tpl-test-ssh --yes"
+
+      - name: Verify the native CLI installed a local skill
+        run: |
+          sg incus-admin -c 'incus file pull tpl-test-accounts/home/agentuser/.agents/skills/validate-on-real-incus/SKILL.md -' > "$RUNNER_TEMP/installed-skill.md"
+          cmp .claude/skills/validate-on-real-incus/SKILL.md "$RUNNER_TEMP/installed-skill.md"
 
       - name: Test published templates have no build credential grant
         run: sg incus-admin -c "bash .github/scripts/test-build-proofs.sh"

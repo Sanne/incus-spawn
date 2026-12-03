@@ -967,7 +967,8 @@ The host cache is keyed by commit, so it is immutable and asks nothing once warm
 Each skill is installed as its whole directory, so a `references/` folder its `SKILL.md` links to arrives too, and a re-pin removes the old directory first, so a dropped file does not linger.
 A tree entry that is a symlink, a submodule or a path with `.` or `..` is refused, as is a file over 8 MiB or a pack over 64 MiB.
 One skill name from two different pins in one layer fails the build, rather than letting the later one silently win.
-Unpinned GitHub catalogs track `main` or `master` and revalidate the cached tree with its ETag.
+Unpinned GitHub catalogs track `main` or `master` and revalidate the branch ref with its ETag.
+The build reads the tree and each file at the same commit, so a push during installation cannot mix revisions.
 The tree ID keys each downloaded directory so a build can reuse a complete skill with its supporting files.
 Categories organize a catalog while each agent installs by name, so discovery rejects two paths with the same name.
 

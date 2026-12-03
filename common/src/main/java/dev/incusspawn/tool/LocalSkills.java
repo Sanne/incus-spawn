@@ -18,10 +18,13 @@ public final class LocalSkills {
     private LocalSkills() {}
 
     /** The caller has resolved the source and, for project-local definitions, checked its confinement. */
-    public static Map<String, Path> stage(Path root, Path staging) throws IOException {
+    public static Map<String, Path> stage(Path root, String declaredName, Path staging) throws IOException {
         var result = new LinkedHashMap<String, Path>();
         if (Files.isRegularFile(root.resolve("SKILL.md"), NOFOLLOW_LINKS)) {
-            result.put(root.getFileName().toString(), root);
+            if (PinnedSkills.pathProblem(declaredName) != null || declaredName.isEmpty() || declaredName.contains("/")) {
+                throw new IOException("Invalid local skill name: " + declaredName);
+            }
+            result.put(declaredName, root);
         } else {
             var dirs = new LinkedHashMap<String, String>();
             scan(root, root, dirs, 0);
@@ -79,10 +82,14 @@ public final class LocalSkills {
     private static void scan(Path root, Path parent, Map<String, String> dirs, int depth) throws IOException {
         try (var entries = Files.list(parent)) {
             for (var child : entries.sorted().toList()) {
+                if (Files.isSymbolicLink(child) && Files.isDirectory(child)) {
+                    throw new IOException("Local skill catalog contains a directory link: " + child);
+                }
                 if (!Files.isDirectory(child, NOFOLLOW_LINKS)) continue;
                 var marker = child.resolve("SKILL.md");
                 if (Files.isRegularFile(marker, NOFOLLOW_LINKS)) {
                     SkillsCache.discover(dirs, root.relativize(marker).toString());
+                    continue;
                 }
                 if ((depth == 0 && child.getFileName().toString().equals("skills")) || depth == 1) {
                     scan(root, child, dirs, depth + 1);

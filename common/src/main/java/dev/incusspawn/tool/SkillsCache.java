@@ -16,6 +16,8 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.regex.Pattern;
 
 /** Discovery and host-side caching of skills from an unpinned catalog. */
@@ -48,7 +50,7 @@ public class SkillsCache {
 
     public Map<String, Path> fetch(String repo, String selected, HttpClient http) throws IOException, InterruptedException {
         if (PinnedSkills.repoProblem(repo) != null) throw new IOException("Invalid GitHub repository: " + repo);
-        var root = cacheDir.resolve(repo).resolve(".catalog-v1");
+        var root = cacheDir.resolve(repo).resolve(".catalog-v2");
         for (var branch : List.of("main", "master")) {
             String json;
             try {
@@ -59,13 +61,19 @@ public class SkillsCache {
                 throw e;
             }
             if (json == null) continue;
-            var document = Jjq.parseForeign(json, "GitHub's tree of " + repo);
+            var separator = json.indexOf('\n');
+            var commit = json.substring(0, separator);
+            var document = Jjq.parseForeign(json.substring(separator + 1), "GitHub's tree of " + repo);
             var tree = PinnedSkills.parseTree(document, repo);
             var treeId = document.pathText("sha", "");
             if (PinnedSkills.commitProblem(treeId) != null) throw new IOException("Invalid tree ID for " + repo);
             var dirs = new LinkedHashMap<String, String>();
+            var markers = new TreeSet<String>();
             for (var entry : tree) {
-                if (entry.type().equals("blob")) discover(dirs, entry.path());
+                if (entry.type().equals("blob") && MARKER.matcher(entry.path()).matches()) markers.add(entry.path());
+            }
+            for (var marker : markers) {
+                if (!insideAnotherSkill(marker, markers)) discover(dirs, marker);
             }
             if (dirs.isEmpty()) continue;
             if (selected != null && !dirs.containsKey(selected)) throw new IOException("No skill '" + selected + "' in " + repo);
@@ -74,7 +82,7 @@ public class SkillsCache {
             for (var name : selected == null ? dirs.keySet() : List.of(selected)) {
                 var target = root.resolve(treeId).resolve(name);
                 if (!Files.isRegularFile(target.resolve("SKILL.md"))) {
-                    downloader.stage(repo, branch, repo + " on " + branch, dirs.get(name), tree, target, http, budget);
+                    downloader.stage(repo, commit, repo + " on " + branch, dirs.get(name), tree, target, http, budget);
                 }
                 files.put(name, target);
             }
@@ -83,14 +91,19 @@ public class SkillsCache {
         throw new IOException("No SKILL.md files found in " + repo);
     }
 
+    private static boolean insideAnotherSkill(String marker, Set<String> markers) {
+        var skillSlash = marker.lastIndexOf('/');
+        for (int slash = marker.indexOf('/'); slash < skillSlash; slash = marker.indexOf('/', slash + 1)) {
+            if (markers.contains(marker.substring(0, slash) + "/SKILL.md")) return true;
+        }
+        return false;
+    }
+
     /** Publish the tree and its validator together. The tree ID keys complete, verified skill directories. */
     private String tree(String repo, String branch, Path root, HttpClient http) throws IOException, InterruptedException {
         var cached = root.resolve(branch + ".json");
         var previous = Files.isRegularFile(cached) ? Files.readString(cached) : null;
-        var request = HttpRequest.newBuilder(URI.create(api + "/repos/" + repo + "/git/trees/" + branch + "?recursive=1"))
-                .timeout(Duration.ofSeconds(15)).header("Accept", "application/vnd.github+json");
-        var token = Environment.strippedEnv("GITHUB_TOKEN");
-        if (api.equals(API) && !token.isBlank()) request.header("Authorization", "Bearer " + token);
+        var request = request(repo, "/git/ref/heads/" + branch);
         var newline = previous == null ? -1 : previous.indexOf('\n');
         if (newline > 0) request.header("If-None-Match", previous.substring(0, newline));
         HttpResponse<String> response;
@@ -104,14 +117,31 @@ public class SkillsCache {
             BuildOutput.warn("Could not refresh " + repo + " on " + branch + ", so the build uses its cached tree.");
             return previous.substring(newline + 1);
         }
+        var ref = Jjq.parseForeign(response.body(), "GitHub's ref for " + branch).path("object");
+        var commit = ref.pathText("sha", "");
+        if (!"commit".equals(ref.pathText("type", "")) || PinnedSkills.commitProblem(commit) != null) {
+            throw new IOException("Invalid branch commit for " + repo);
+        }
+        var tree = http.send(request(repo, "/git/trees/" + commit + "?recursive=1").build(),
+                HttpResponse.BodyHandlers.ofString());
+        if (tree.statusCode() != 200) throw new IOException("Could not read tree for " + commit + " (HTTP " + tree.statusCode() + ")");
+        var snapshot = commit + "\n" + tree.body();
         Files.createDirectories(root);
         var tmp = Files.createTempFile(root, ".tree-", ".tmp");
         try {
-            Files.writeString(tmp, response.headers().firstValue("ETag").orElse("") + "\n" + response.body());
+            Files.writeString(tmp, response.headers().firstValue("ETag").orElse("") + "\n" + snapshot);
             Files.move(tmp, cached, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         } finally {
             Files.deleteIfExists(tmp);
         }
-        return response.body();
+        return snapshot;
+    }
+
+    private HttpRequest.Builder request(String repo, String path) {
+        var request = HttpRequest.newBuilder(URI.create(api + "/repos/" + repo + path))
+                .timeout(Duration.ofSeconds(15)).header("Accept", "application/vnd.github+json");
+        var token = Environment.strippedEnv("GITHUB_TOKEN");
+        if (api.equals(API) && !token.isBlank()) request.header("Authorization", "Bearer " + token);
+        return request;
     }
 }
