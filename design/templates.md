@@ -1064,6 +1064,7 @@ It is a `WARN` only when the instance's release predates a known fix that a rebu
 That list is written by hand, one entry per base-image fix worth a rebuild for everyone still on an older release.
 A release lacks a fix only on the fix's own line (`fedora-44`), since a date on another line does not say which scripts it was built from.
 A rebuild brings it when the release a rebuild would use is that fix or later on its line, or on another line, whose own known problems would be listed for that line.
+A fix may name the one machine type its problem is on, such as the `ping` fix of `fedora-45-20261202`, which only a container lacks: an instance known to be the other type does not lack it.
 Each release is one finding, so a rebuild is planned once, and it is a `WARN` as soon as one member lacks a known fix, which the detail names with those members.
 A note's remediation is printed under it, since only an issue's is offered after the list.
 A project template is a copy of its parent, so it moves by `isx project create` again, which replaces it.

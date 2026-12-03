@@ -273,7 +273,10 @@ class DoctorBaseImageTest {
         var base = findings.stream().filter(f -> f.label().startsWith("Base image")).toList();
         assertEquals(List.of("Base image older than " + expected), base.stream().map(DoctorCommand.Finding::label).toList(),
                 findings.toString());
-        assertEquals("(templates: tpl-minimal on " + older + ")", base.getFirst().detail());
-        assertFalse(base.getFirst().status().isProblem(), "a routine release is not an issue to address");
+        // A known fix between the two releases makes it a warning that names the fix
+        var lacking = BaseImageAge.missingFixes(new BaseImageAge.Assessment(BaseImageAge.Standing.OLDER, older, expected));
+        var named = lacking.stream().map(f -> "; before " + f.release() + " " + f.problem() + ": tpl-minimal").toList();
+        assertEquals("(templates: tpl-minimal on " + older + String.join("", named) + ")", base.getFirst().detail());
+        assertEquals(!lacking.isEmpty(), base.getFirst().status().isProblem(), "a routine release is not an issue to address");
     }
 }

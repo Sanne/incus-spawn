@@ -89,26 +89,40 @@ public final class BaseImageAge {
     /**
      * @param tag         the release the instance's base image came from, or null if Incus recorded none
      * @param expectedTag the release its root definition names now
+     * @param machine     whether it is a container or a VM, as Incus listed it; null when made without an instance
      */
-    public record Assessment(Standing standing, String tag, String expectedTag) {}
+    public record Assessment(Standing standing, String tag, String expectedTag, MachineType machine) {
+        public Assessment(Standing standing, String tag, String expectedTag) {
+            this(standing, tag, expectedTag, null);
+        }
+    }
 
     /**
      * A base image release that fixed a problem every instance on an earlier one keeps. isx
      * doctor warns about an instance that lacks one a rebuild would bring; a routine newer
      * release is only a note, so it does not fail doctor every time a base image is published.
      * Add one when a base-image fix is worth a rebuild for everyone still on an older release.
+     *
+     * @param only the one machine type the problem is on, or null when it is on both
      */
-    public record KnownFix(String release, String problem) {}
+    public record KnownFix(String release, String problem, MachineType only) {
+        public KnownFix(String release, String problem) {
+            this(release, problem, null);
+        }
+    }
 
     static final List<KnownFix> KNOWN_FIXES = List.of(
-            new KnownFix("fedora-44-20261009", "its network watchdog restarts systemd-networkd every 30 seconds"));
+            new KnownFix("fedora-44-20261009", "its network watchdog restarts systemd-networkd every 30 seconds"),
+            // A container's ID map cannot hold Fedora's ping_group_range; a VM's kernel takes it (#2845)
+            new KnownFix("fedora-45-20261202", "ping fails for every user but root", MachineType.CONTAINER));
 
     /**
      * The known fixes an instance lacks that a rebuild to the release it is assessed against would
      * bring. It lacks one only on the fix's own line ({@code fedora-44}) and before it: a date on
      * another line says nothing about which scripts that image was built from. A rebuild brings it
      * when the release assessed against is that line's fix or later, or on another line: a known
-     * problem of the line a rebuild moves to would be listed for that line.
+     * problem of the line a rebuild moves to would be listed for that line. A fix of one machine
+     * type is not lacked by an instance known to be the other.
      */
     public static List<KnownFix> missingFixes(Assessment age) {
         return missingFixes(age, KNOWN_FIXES);
@@ -117,6 +131,7 @@ public final class BaseImageAge {
     static List<KnownFix> missingFixes(Assessment age, List<KnownFix> fixes) {
         if (age == null || (age.standing() != Standing.OLDER && age.standing() != Standing.OTHER_LINE)) return List.of();
         return fixes.stream().filter(fix -> {
+            if (fix.only() != null && age.machine() != null && fix.only() != age.machine()) return false;
             var lacks = compareTags(age.tag(), fix.release());
             if (lacks == null || lacks >= 0) return false;
             var brings = compareTags(age.expectedTag(), fix.release());
@@ -154,18 +169,19 @@ public final class BaseImageAge {
         var expected = root.getImageTag();
         var fingerprint = config.pathText(FINGERPRINT, "");
         var arch = instance.pathText("architecture", "");
-        var sums = MachineType.fromIncus(instance) == MachineType.VM ? root.getVmImageSha256() : root.getImageSha256();
+        var machine = MachineType.fromIncus(instance);
+        var sums = machine == MachineType.VM ? root.getVmImageSha256() : root.getImageSha256();
         // The file itself first: a release can re-publish an unchanged asset, and its image then
         // keeps the tag it was first imported under, which says nothing about its age.
         if (!fingerprint.isEmpty() && sums != null && fingerprint.equalsIgnoreCase(sums.get(arch))) {
-            return new Assessment(Standing.CURRENT, tag, expected);
+            return new Assessment(Standing.CURRENT, tag, expected, machine);
         }
         var order = tag == null ? null : compareTags(tag, expected);
         var standing = order == null ? (sameLine(tag, expected) == Boolean.FALSE ? Standing.OTHER_LINE : Standing.UNKNOWN)
                 : order < 0 ? Standing.OLDER
                 : order > 0 ? Standing.NEWER
                 : Standing.CURRENT;
-        return new Assessment(standing, tag, expected);
+        return new Assessment(standing, tag, expected, machine);
     }
 
     /** Whether two release tags are of one line, as {@code fedora-45}; null when either does not parse. */

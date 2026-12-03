@@ -333,6 +333,28 @@ class BaseImageAgeTest {
         assertEquals(1, BaseImageAge.missingFixes(dayBefore).size());
     }
 
+    /** Only a container's ID map refuses Fedora's ping_group_range, so a VM lacks no fix (#2845). */
+    @Test
+    void thePingFixIsKnownForContainersOnly() {
+        var defs = Map.of("tpl-minimal", def("""
+                name: tpl-minimal
+                image: fedora-45-base
+                image_url: https://example.org/{tag}/fedora-45-{arch}.tar.xz
+                image_tag: fedora-45-20261210
+                """));
+        var config = Map.of(Metadata.PROFILE, "tpl-minimal", BaseImageAge.TAG, "fedora-45-20261201",
+                BaseImageAge.FINGERPRINT, "ee".repeat(32));
+        // incus-spawn-images cfd32a4, first published in fedora-45-20261202
+        var container = BaseImageAge.assess(instance("container", "x86_64", config), defs);
+        assertEquals(List.of("fedora-45-20261202"),
+                BaseImageAge.missingFixes(container).stream().map(BaseImageAge.KnownFix::release).toList());
+        var vm = BaseImageAge.assess(instance("virtual-machine", "x86_64", config), defs);
+        assertEquals(Standing.OLDER, vm.standing());
+        assertEquals(List.of(), BaseImageAge.missingFixes(vm), "a VM's kernel takes Fedora's range");
+        var onTheFixedRelease = new BaseImageAge.Assessment(Standing.OLDER, "fedora-45-20261202", "fedora-45-20261210");
+        assertEquals(List.of(), BaseImageAge.missingFixes(onTheFixedRelease), "that release has the fix");
+    }
+
     @Test
     void aSecondReleaseOnOneDayOrdersAfterTheFirstAndBeforeTheNextDay() {
         // release-tag.sh names a later release the same day fedora-44-20261021-2, -3 ...
