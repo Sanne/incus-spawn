@@ -42,6 +42,7 @@ public class EscapeSequenceParser {
     private final byte[] pending = new byte[64];
     // Several keys can be down when a shortcut closes the menu.
     private final boolean[] menuPress = new boolean[127];
+    private boolean menuOwnsF12;
     private int pendingLen = 0;
     private boolean menuMode = false;
 
@@ -108,10 +109,23 @@ public class EscapeSequenceParser {
             }
             if (state == State.CSI) {
                 int event = f12Event(data[i]);
-                if (event != 0) {
+                if (Math.abs(event) == 1) {
+                    menuOwnsF12 = event == 1;
+                    if (menuOwnsF12) {
+                        reset();
+                        return Result.f12(out, outLen, i + 1 - off);
+                    }
+                } else if (event != 0 && menuOwnsF12) {
+                    if (event == 3) menuOwnsF12 = false;
                     reset();
-                    if (event == 1) return Result.f12(out, outLen, i + 1 - off);
                     continue;
+                }
+                if (event != 0 && menuMode) {
+                    // A guest-owned F12 event can arrive while the menu has the keyboard.
+                    pending[pendingLen++] = data[i];
+                    var result = Result.forward(pending, pendingLen, i + 1 - off);
+                    reset();
+                    return result;
                 }
                 if (b == 'u' && pendingLen < pending.length) {
                     int pos = 2;
@@ -164,12 +178,12 @@ public class EscapeSequenceParser {
         pendingLen = 0;
     }
 
-    /** Kitty event type (press, repeat, release), or zero for input belonging to the guest. */
+    /** Kitty event type (press, repeat, release), with the sign used by kittyEvent, or zero for another sequence. */
     private int f12Event(byte finalByte) {
         // The menu discards parameters beyond the buffer. A full buffer cannot be a match.
         if (finalByte != '~' || pendingLen < 4 || pendingLen == pending.length) return 0;
         if (pending[2] != '2' || pending[3] != '4') return 0;
-        return Math.max(0, kittyEvent(4, false));
+        return kittyEvent(4, false);
     }
 
     private static boolean isDigit(byte b) {
