@@ -205,21 +205,8 @@ public class YamlToolSetup implements ToolSetup {
             processDownload(dl, container);
         }
 
-        // 2. Shell commands as root (with parameter substitution)
-        for (var script : def.getRun()) {
-            var substituted = ParameterSubstitutor.substitute(script, resolvedParams);
-            BuildOutput.stepProgress(firstLine(substituted));
-            container.runDeclared("tool '" + def.getName() + "' run", substituted,
-                    "Failed to run setup for " + def.getName());
-        }
-
-        // 3. Shell commands as agentuser (with parameter substitution)
-        for (var script : def.getRunAsUser()) {
-            var substituted = ParameterSubstitutor.substitute(script, resolvedParams);
-            BuildOutput.stepProgress(firstLine(substituted));
-            container.runDeclaredAsUser("tool '" + def.getName() + "' run_as_user", "agentuser", substituted,
-                    "Failed to run user setup for " + def.getName());
-        }
+        // 2. Shell commands as root, then 3. as agentuser (with parameter substitution)
+        runScripts(container, "", def.getRun(), def.getRunAsUser(), resolvedParams);
 
         // 4. Files (with parameter substitution in path and content), each replaced or, with
         // merge: json, deep-merged into the JSON already there
@@ -246,6 +233,40 @@ public class YamlToolSetup implements ToolSetup {
         // installed and isx-env.sh is written.
 
         BuildOutput.stepDone();
+    }
+
+    /**
+     * A {@code reconfigure:} section's steps alone, when the definition has one: a child template's
+     * change of a reconfigurable parameter then fetches, extracts and writes nothing else (#2829).
+     * Without one, the whole install runs again.
+     */
+    @Override
+    public void reconfigure(Container container, java.util.Map<String, String> resolvedParams) {
+        var steps = def.getReconfigure();
+        if (steps == null) {
+            install(container, resolvedParams);
+            return;
+        }
+        BuildOutput.stepStart("Configuring " + def.getName());
+        runScripts(container, "reconfigure.", steps.getRun(), steps.getRunAsUser(), resolvedParams);
+        BuildOutput.stepDone();
+    }
+
+    /** {@code run} as root, then {@code runAsUser} as agentuser, each substituted; {@code section} prefixes their keys in the build log. */
+    private void runScripts(Container container, String section, java.util.List<String> run,
+                            java.util.List<String> runAsUser, java.util.Map<String, String> resolvedParams) {
+        for (var script : run) {
+            var substituted = ParameterSubstitutor.substitute(script, resolvedParams);
+            BuildOutput.stepProgress(firstLine(substituted));
+            container.runDeclared("tool '" + def.getName() + "' " + section + "run", substituted,
+                    "Failed to run setup for " + def.getName());
+        }
+        for (var script : runAsUser) {
+            var substituted = ParameterSubstitutor.substitute(script, resolvedParams);
+            BuildOutput.stepProgress(firstLine(substituted));
+            container.runDeclaredAsUser("tool '" + def.getName() + "' " + section + "run_as_user", "agentuser", substituted,
+                    "Failed to run user setup for " + def.getName());
+        }
     }
 
     @Override

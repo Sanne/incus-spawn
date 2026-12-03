@@ -65,6 +65,15 @@
       "items": {"type": "string"},
       "description": "Shell commands run as agentuser."
     },
+    "reconfigure": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "description": "What a child template's change of a reconfigurable parameter runs, in place of the whole install.",
+      "properties": {
+        "run": {"type": ["array", "null"], "items": {"type": "string"}, "description": "Shell commands run as root."},
+        "run_as_user": {"type": ["array", "null"], "items": {"type": "string"}, "description": "Shell commands run as agentuser."}
+      }
+    },
     "files": {
       "type": ["array", "null"],
       "description": "Files to write in the instance.",

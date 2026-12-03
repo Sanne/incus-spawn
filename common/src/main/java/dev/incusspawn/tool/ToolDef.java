@@ -36,6 +36,7 @@ public class ToolDef extends FingerprintCache {
     @JqName("run_as_user")
     private List<String> runAsUser = List.of();
     private List<FileEntry> files = List.of();
+    private Reconfigure reconfigure;
     @io.hyperfoil.tools.jjq.mapper.JqConverter(dev.incusspawn.config.EnvEntryListConverter.class)
     private List<EnvEntry> env = List.of();
     @io.hyperfoil.tools.jjq.mapper.JqConverter(ToolRefListConverter.ForRequires.class)
@@ -72,6 +73,9 @@ public class ToolDef extends FingerprintCache {
     public List<String> getRunAsUser() { return runAsUser; }
     public void setRunAsUser(List<String> runAsUser) { this.runAsUser = items(runAsUser); }
     public List<FileEntry> getFiles() { return files; }
+    /** What a child template's change of a reconfigurable parameter runs, or null to run the whole install again. */
+    public Reconfigure getReconfigure() { return reconfigure; }
+    public void setReconfigure(Reconfigure reconfigure) { this.reconfigure = reconfigure; }
     public void setFiles(List<FileEntry> files) { this.files = items(files); }
     public List<EnvEntry> getEnv() { return env; }
     public void setEnv(List<EnvEntry> env) { this.env = items(env); }
@@ -126,6 +130,7 @@ public class ToolDef extends FingerprintCache {
                 .each("mcp", mcp)
                 .values("parameters", parameters)
                 .part("proxy", proxy)
+                .part("reconfigure", reconfigure)
                 .part("skills", skills)
                 .part("resources", resources);
         if (proxy != null) {
@@ -283,6 +288,22 @@ public class ToolDef extends FingerprintCache {
 
         /** The one {@code merge:} value there is. */
         public static final String MERGE_JSON = "json";
+    }
+
+    /**
+     * The steps that apply a child template's change of a reconfigurable parameter, in place of
+     * the whole install: no download is fetched or extracted again, and no other step runs (#2829).
+     */
+    @JqMapped
+    public static class Reconfigure extends MappedDefinition {
+        private List<String> run = List.of();
+        @JqName("run_as_user")
+        private List<String> runAsUser = List.of();
+
+        public List<String> getRun() { return run; }
+        public void setRun(List<String> run) { this.run = items(run); }
+        public List<String> getRunAsUser() { return runAsUser; }
+        public void setRunAsUser(List<String> runAsUser) { this.runAsUser = items(runAsUser); }
     }
 
     @JqMapped
@@ -637,6 +658,11 @@ public class ToolDef extends FingerprintCache {
                 .forEach(r -> sb.append("pkgrepo=").append(r.getType()).append(',').append(r.getName()).append('\n'));
         run.forEach(r -> sb.append("run=").append(r).append('\n'));
         runAsUser.forEach(r -> sb.append("run_as_user=").append(r).append('\n'));
+        // Only when set, so a tool without it keeps the fingerprint it had before the reconfigure section existed
+        if (reconfigure != null) {
+            reconfigure.run.forEach(r -> sb.append("reconfigure.run=").append(r).append('\n'));
+            reconfigure.runAsUser.forEach(r -> sb.append("reconfigure.run_as_user=").append(r).append('\n'));
+        }
         for (var f : files) {
             sb.append("file=").append(f.path).append(',').append(f.content)
                     .append(',').append(f.owner);

@@ -37,6 +37,36 @@ class ToolDefValidatorTest {
                 ToolDefValidator.validate(file).errors());
     }
 
+    @Test void aReconfigurableParameterTheReconfigureSectionDoesNotApplyWarns(@TempDir Path dir) throws Exception {
+        var file = dir.resolve("heap.yaml");
+        Files.writeString(file, """
+                name: heap
+                parameters:
+                  size: {type: string, default: "1", reconfigurable: true}
+                run_as_user:
+                  - &step echo ${param_size} > ~/size
+                files:
+                  - path: /etc/heap
+                    content: ${param_size}
+                reconfigure:
+                  run_as_user: [*step]
+                """);
+        var warnings = ToolDefValidator.validate(file).warnings();
+        assertEquals(1, warnings.size(), warnings.toString());
+        assertTrue(warnings.getFirst().contains("${param_size}"), warnings.getFirst());
+
+        Files.writeString(file, """
+                name: heap
+                parameters:
+                  size: {type: string, default: "1", reconfigurable: true}
+                run_as_user:
+                  - &step echo ${param_size} > ~/size
+                reconfigure:
+                  run_as_user: [*step]
+                """);
+        assertEquals(List.of(), ToolDefValidator.validate(file).warnings(), "every use is repeated");
+    }
+
     @Test void lingeringThroughLoginctlWarnsAndTheLingerFileDoesNot(@TempDir Path dir) throws Exception {
         var file = dir.resolve("lingers.yaml");
         Files.writeString(file, """
@@ -58,6 +88,16 @@ class ToolDefValidatorTest {
                       enable-linger agentuser
                 """);
         assertEquals(1, ToolDefValidator.validate(file).warnings().size(), "a continued line is the same command");
+
+        Files.writeString(file, """
+                name: lingers
+                parameters:
+                  mode: {type: string, default: a, reconfigurable: true}
+                reconfigure:
+                  run:
+                    - loginctl enable-linger agentuser
+                """);
+        assertEquals(1, ToolDefValidator.validate(file).warnings().size(), "a reconfigure step is a build step");
 
         Files.writeString(file, """
                 name: lingers
