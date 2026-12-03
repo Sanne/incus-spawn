@@ -344,7 +344,7 @@ Which levels a model takes depends on the model, and the Gemini API refuses a re
 ```yaml
 tools:
   - gemini-cli:
-      model: gemini-4-argon
+      model: gemini-4-carbon
 ```
 
 ### What the build sets up
