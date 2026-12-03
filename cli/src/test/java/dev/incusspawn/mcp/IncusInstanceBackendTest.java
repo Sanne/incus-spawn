@@ -336,4 +336,30 @@ class IncusInstanceBackendTest {
         assertEquals(ToolError.Code.REFUSED, e.code);
         assertTrue(e.getMessage().contains("already exists"), e.getMessage());
     }
+
+    @Test
+    void aStartPrepRefusalIsRefusedNotUnavailable() {
+        var locks = mock(InstanceLockManager.class);
+        var held = mock(InstanceLockManager.LockHandle.class);
+        when(locks.tryAcquire("dev", Metadata.OP_STARTING)).thenReturn(java.util.Optional.of(held));
+        when(incus.exists("dev")).thenReturn(false);
+        var subject = new IncusInstanceBackend(incus, locks);
+
+        var e = assertThrows(ToolError.class, () -> subject.start("dev"));
+        assertEquals(ToolError.Code.REFUSED, e.code);
+        assertTrue(e.getMessage().contains("no instance named 'dev'"), e.getMessage());
+    }
+
+    @Test
+    void aStartIncusFailureRemainsUnavailable() {
+        var locks = mock(InstanceLockManager.class);
+        var held = mock(InstanceLockManager.LockHandle.class);
+        when(locks.tryAcquire("dev", Metadata.OP_STARTING)).thenReturn(java.util.Optional.of(held));
+        when(incus.exists("dev")).thenThrow(new dev.incusspawn.incus.IncusException("daemon down"));
+        var subject = new IncusInstanceBackend(incus, locks);
+
+        var e = assertThrows(ToolError.class, () -> subject.start("dev"));
+        assertEquals(ToolError.Code.UNAVAILABLE, e.code);
+        assertTrue(e.getMessage().contains("daemon down"), e.getMessage());
+    }
 }
