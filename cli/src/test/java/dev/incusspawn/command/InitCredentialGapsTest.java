@@ -48,7 +48,7 @@ class InitCredentialGapsTest {
         var missing = new LinkedHashMap<CredentialCheck.Missing, List<String>>();
         missing.put(GITHUB, List.of("tpl-dev", "tpl-agent", "tpl-isx"));
         assertEquals(List.of("", "Not configured:", "• GitHub personal access token",
-                        "'isx branch' refuses tpl-dev and 2 templates built on", "it.",
+                        "'isx branch' refuses tpl-dev and 2 templates built on it.",
                         "Run 'isx account add github' to configure it."),
                 lines(missing, defs));
     }
@@ -91,7 +91,7 @@ class InitCredentialGapsTest {
                 "A credential whose description is far too long to fit on one line of the box",
                 "isx account add a-namespace-whose-name-is-long-too"), List.of("tpl-first-long-name"));
         var raw = InitCommand.credentialGapLines(missing, defs);
-        for (var line : raw) assertTrue(stripAnsi(line).length() <= 62, line);
+        for (var line : raw) assertTrue(stripAnsi(line).length() <= InitCommand.BOX_WIDTH, line);
         var text = String.join(" ", lines(missing, defs));
         assertTrue(text.contains("'isx branch' refuses tpl-first-long-name, tpl-second-long-name and "
                 + "tpl-third-long-name."), text);
@@ -108,7 +108,7 @@ class InitCredentialGapsTest {
         var missing = new LinkedHashMap<CredentialCheck.Missing, List<String>>();
         missing.put(new CredentialCheck.Missing("Anthropic API key", "isx account add claude", List.of(note)),
                 List.of("tpl-a", "tpl-b"));
-        for (var line : InitCommand.credentialGapLines(missing, defs)) assertTrue(stripAnsi(line).length() <= 62, line);
+        for (var line : InitCommand.credentialGapLines(missing, defs)) assertTrue(stripAnsi(line).length() <= InitCommand.BOX_WIDTH, line);
         var text = String.join(" ", lines(missing, defs));
         assertTrue(text.endsWith("Run 'isx account add claude' to configure it. " + note), text);
     }

@@ -1969,7 +1969,7 @@ class CredentialSetup {
      * address as plain text, not a hyperlink, under a line that says to paste it in that window
      * rather than click it: a click opens the person's own account. It is printed whole, just
      * before the prompt, because a letter that only showed it on request was easy to miss; the
-     * prompt names c, which copies it, where a clipboard can be reached ({@link #gitHubTokenPrompt}). The links the guide does make, the
+     * prompt names 'c', which copies it, where a clipboard can be reached ({@link #gitHubTokenPrompt}). The links the guide does make, the
      * signup page and isx's own docs, are the same for any account.
      */
     private void printGitHubPatGuide(Prompts prompts) {
@@ -2006,12 +2006,11 @@ class CredentialSetup {
     }
 
     /**
-     * The prompt for the agent's token, naming every answer it offers: the token, c where a copy
-     * can work, and Enter. It starts with a label, as {@code Choice, or Enter to skip:} does,
-     * since "Paste the GitHub token" with c beside it is wider than the frame.
+     * The prompt for the agent's token, naming every answer it offers: the token, 'c' where a
+     * copy can work, and Enter. The address it copies is printed just above it.
      */
     String gitHubTokenPrompt(boolean canGoBack) {
-        return "Token" + (canCopyToClipboard() ? ", c to copy the address" : "")
+        return "Paste the token" + (canCopyToClipboard() ? ", 'c' to copy the address above" : "")
                 + ", or Enter to " + (canGoBack ? "go back" : "skip") + ": ";
     }
 

@@ -118,7 +118,7 @@ public class InitCommand extends BaseCommand {
 
     IncusClient incus;
 
-    static final int BOX_WIDTH = 62;
+    static final int BOX_WIDTH = 74;
     private static final String BORDER_H = "─".repeat(BOX_WIDTH);
 
     // Methods, not constants: whether to style is known only at run time, and a static final
