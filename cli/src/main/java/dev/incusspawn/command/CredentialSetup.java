@@ -1968,8 +1968,8 @@ class CredentialSetup {
      * a browser signed in as the person is not. So isx never opens the page, and prints its
      * address as plain text, not a hyperlink, under a line that says to paste it in that window
      * rather than click it: a click opens the person's own account. It is printed whole, just
-     * before the prompt, because a letter that only showed it on request was easy to miss; c at
-     * the prompt copies it where a clipboard can be reached. The links the guide does make, the
+     * before the prompt, because a letter that only showed it on request was easy to miss; the
+     * prompt names c, which copies it, where a clipboard can be reached ({@link #gitHubTokenPrompt}). The links the guide does make, the
      * signup page and isx's own docs, are the same for any account.
      */
     private void printGitHubPatGuide(Prompts prompts) {
@@ -2002,8 +2002,17 @@ class CredentialSetup {
         prompts.say("  The address for step 2, to paste in that window rather");
         prompts.say("  than click:");
         prompts.say("  " + GH_PAT_NEW_URL);
-        if (canCopyToClipboard()) prompts.say("  Type c at the prompt to copy it.");
         BuildOutput.gap();
+    }
+
+    /**
+     * The prompt for the agent's token, naming every answer it offers: the token, c where a copy
+     * can work, and Enter. It starts with a label, as {@code Choice, or Enter to skip:} does,
+     * since "Paste the GitHub token" with c beside it is wider than the frame.
+     */
+    String gitHubTokenPrompt(boolean canGoBack) {
+        return "Token" + (canCopyToClipboard() ? ", c to copy the address" : "")
+                + ", or Enter to " + (canGoBack ? "go back" : "skip") + ": ";
     }
 
     /** The command {@link Clipboard#command} picks here; tests answer it instead of the machine they run on. */
@@ -2742,8 +2751,7 @@ class CredentialSetup {
                                              Supplier<String> ghLogin) {
         printGitHubPatGuide(prompts);
         while (true) {
-            var token = readSecret(prompts.askSecret(canGoBack ? "Paste the GitHub token, or Enter to go back: "
-                    : "Paste the GitHub token, or Enter to skip: "));
+            var token = readSecret(prompts.askSecret(gitHubTokenPrompt(canGoBack)));
             if (token.equalsIgnoreCase("c") && canCopyToClipboard()) {
                 if (copyToClipboard(GH_PAT_NEW_URL)) {
                     BuildOutput.step("Copied the address. Paste it in that browser window.");

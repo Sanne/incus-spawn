@@ -174,7 +174,7 @@ class GitHubAuthFlowTest {
         var prompts = declineBrowser().secret(AGENT_PAT).line(FINISHED);
         run(new FakeInit().acceptAgentPat(), prompts);
 
-        assertTrue(prompts.questions().contains("Paste the GitHub token, or Enter to skip: "), prompts.questions()::toString);
+        assertTrue(prompts.questions().contains("Token, or Enter to skip: "), prompts.questions()::toString);
         assertTrue(prompts.conversation().stream().noneMatch(line -> line.contains(AGENT_PAT)), "the token was shown");
     }
 
@@ -235,24 +235,30 @@ class GitHubAuthFlowTest {
         assertTrue(at > 0, "the address is shown whole, as plain text, on a line of its own:\n" + String.join("\n", said));
         assertTrue(said.get(at - 1).contains("than click:"), said.get(at - 1));
         var prompt = java.util.stream.IntStream.range(0, said.size())
-                .filter(i -> said.get(i).startsWith("? Paste the GitHub token")).findFirst().orElseThrow();
+                .filter(i -> said.get(i).startsWith("? Token")).findFirst().orElseThrow();
         assertTrue(at < prompt, "the address comes before the prompt:\n" + String.join("\n", said));
         assertNothingSaved();
     }
 
-    /** Step 2 names the page and points at its address; c is offered only where a copy can work. */
+    /**
+     * The prompt names every answer it takes, so it agrees with what the guide says: c only
+     * where a copy can work, and never u, since the address is already shown.
+     */
     @Test
-    void theGuideOffersCopyingOnlyWhereACopyCanWork() {
-        var withClipboard = new FakeInit();
-        withClipboard.clipboard = true;
-        var out = reported(() -> run(withClipboard, new ScriptedPrompts().secret("")));
+    void theTokenPromptNamesCOnlyWhereACopyCanWork() {
+        var init = new FakeInit();
+        init.clipboard = true;
+        var withClipboard = new ScriptedPrompts().secret("");
+        var out = reported(() -> run(init, withClipboard));
         assertTrue(out.contains("In that window, open GitHub's page for a new token."), out);
         assertTrue(out.contains("The address is below."), out);
-        assertTrue(out.contains("Type c at the prompt to copy it."), out);
+        assertEquals(List.of("Token, c to copy the address, or Enter to skip: "),
+                withClipboard.questions().stream().filter(q -> q.startsWith("Token")).distinct().toList());
 
-        var without = reported(() -> run(new FakeInit(), new ScriptedPrompts().secret("")));
-        assertFalse(without.contains("Type c"), "c is offered only where a copy can work:\n" + without);
-        assertFalse(without.contains("Type u"), "the address is already shown:\n" + without);
+        var without = new ScriptedPrompts().secret("");
+        run(new FakeInit(), without);
+        assertEquals(List.of("Token, or Enter to skip: "),
+                without.questions().stream().filter(q -> q.startsWith("Token")).distinct().toList());
     }
 
     /** The repository step links the page on how the agent's account reaches the person's repositories (#2545). */
