@@ -619,6 +619,12 @@ class InitTranscriptsTest {
         assertEquals(List.of(), faults, "against .claude/rules/interface-text.md");
     }
 
+    /** {@code text} as one line, its frame's borders dropped, so a check does not depend on where the frame breaks lines. */
+    static String flowing(String text) {
+        return text.lines().map(l -> l.replaceAll("^\\s*│|│\\s*$", "").strip()).filter(l -> !l.isEmpty())
+                .collect(java.util.stream.Collectors.joining(" "));
+    }
+
     /** The branch named {@code name}, run alone from a fresh home. */
     static String transcriptOf(String name) throws Exception {
         IsolatedHome.configFile().toFile().delete();
@@ -634,9 +640,9 @@ class InitTranscriptsTest {
     void aWholeRunShowsTheSetupItRan() throws Exception {
         var mac = transcriptOf("34c-whole-run-mac");
         for (var line : List.of("⟪the Incus VM starts here: a first run downloads its appliance, then boots it⟫",
-                "▸ Installing what isx needs on this Mac", "to your accounts' services, and adds your credentials. This Mac's", "✓ SSH access to instances ready",
+                "▸ Installing what isx needs on this Mac", "This Mac's own traffic", "✓ SSH access to instances ready",
                 "⟪launchd installs and starts the VM and proxy services here⟫")) {
-            assertTrue(mac.contains(line), line + "\n" + mac);
+            assertTrue(flowing(mac).contains(line), line + "\n" + mac);
         }
         assertFalse(mac.contains("sudo"), mac);
         if (!LINUX_ROLE) return;
@@ -718,8 +724,7 @@ class InitTranscriptsTest {
         assertTrue(banner.contains(agent), banner);
         assertTrue(banner.contains("│  \u2713 Its account    Claude subscription"), banner);
         assertTrue(banner.contains("│  \u2713 GitHub         acts as jdoe-ai"), banner);
-        assertTrue(banner.contains("Next, isx installs what it needs on this Mac, and will then build an"), banner);
-        assertTrue(banner.contains("example template."), banner);
+        assertTrue(flowing(banner).contains("Next, isx installs what it needs on this Mac, and will then build an example template."), banner);
         assertFalse(text.contains("sets up this"), "say what isx does to the computer:\n" + text);
         // The questions' own: the closing box and what follows show none
         assertFalse(text.substring(text.indexOf("Setup complete")).contains("Coding agent   "), text);
@@ -745,8 +750,8 @@ class InitTranscriptsTest {
     @Test
     void aGitHubAccountAnEarlierTemplateListsIsAskedInItsOwnStep() throws Exception {
         var text = transcriptOf("38-earlier-tpl-agent-lists-gh");
-        assertTrue(text.contains("1. A few questions about your preferred coding agent, its account"), text);
-                assertTrue(text.contains("Claude Code Account                                               [2/3]"), text);
+        assertTrue(flowing(text).contains("1. A few questions about your preferred coding agent, its account and GitHub."), text);
+        assertTrue(text.contains("Claude Code Account                                               [2/3]"), text);
         assertTrue(text.contains("GitHub Account                                                    [3/3]"), text);
         // GitHub's account is not the agent's: the closing box does not ask for it as Claude Code's
         assertFalse(text.contains("Add Claude Code's account"), text);

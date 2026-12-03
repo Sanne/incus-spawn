@@ -261,6 +261,16 @@ class GitHubAuthFlowTest {
                 without.questions().stream().filter(q -> q.startsWith("Paste the token")).distinct().toList());
     }
 
+    /**
+     * The widest token prompt, with c and go back, fits the frame at the step's indent: no
+     * transcript runs with a clipboard, so the frame's own check never sees it.
+     */
+    @Test
+    void theWidestTokenPromptFitsTheFrame() {
+        var prompt = CredentialSetup.gitHubTokenPrompt(true, true).stripTrailing();
+        assertTrue(prompt.length() <= InitCommand.BOX_WIDTH - 4, prompt);
+    }
+
     /** The repository step links the page on how the agent's account reaches the person's repositories (#2545). */
     @Test
     void theGuideLinksHowTheAccountReachesYourRepositories() {
@@ -276,7 +286,7 @@ class GitHubAuthFlowTest {
     void uShowsTheWholeAddress() {
         var out = reported(() -> run(new FakeInit(), new ScriptedPrompts().secret("u").secret("")));
 
-        assertTrue(out.contains(CredentialSetup.GH_PAT_NEW_URL), out);
+        assertShownAgain(out);
         assertNothingSaved();
     }
 
@@ -304,7 +314,7 @@ class GitHubAuthFlowTest {
         var init = new FakeInit();
         var out = reported(() -> run(init, new ScriptedPrompts().secret("c").secret("")));
 
-        assertTrue(out.contains(CredentialSetup.GH_PAT_NEW_URL), out);
+        assertShownAgain(out);
         assertFalse(out.contains("Received"), out);
         assertEquals(List.of(), init.verified, "c is never checked as a token");
         assertEquals(List.of(), init.copied);
@@ -320,8 +330,15 @@ class GitHubAuthFlowTest {
         var out = reported(() -> run(init, new ScriptedPrompts().secret("c").secret("")));
 
         assertTrue(out.contains("isx could not copy the address. Here it is:"), out);
-        assertTrue(out.contains(CredentialSetup.GH_PAT_NEW_URL), out);
+        assertShownAgain(out);
         assertNothingSaved();
+    }
+
+    /** The answer printed the address again: once in the guide, above the prompt, and once after it. */
+    private static void assertShownAgain(String out) {
+        var first = out.indexOf(CredentialSetup.GH_PAT_NEW_URL);
+        assertTrue(first >= 0 && out.indexOf(CredentialSetup.GH_PAT_NEW_URL, first + 1) > first,
+                "the address is shown again after the prompt:\n" + out);
     }
 
     /** Over SSH a command here reaches this computer's clipboard, not the one the person pastes from. */
