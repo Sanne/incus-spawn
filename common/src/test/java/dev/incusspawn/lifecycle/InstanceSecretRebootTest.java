@@ -297,4 +297,67 @@ class InstanceSecretRebootTest {
         InstanceLifecycle.ensureReady(incus, NAME, instance(daemon), MachineType.CONTAINER, RecordingOutput.QUIET);
         assertEquals(List.of(), envs, "delivered once: the next shell costs nothing again");
     }
+
+    /**
+     * A host reboot whose autostart brought the box up can leave its zmx mount over a directory
+     * the host lost, and every shell then hangs in zmx (#2915). The first use of that boot takes
+     * the device off and puts it back, on the directory made again.
+     */
+    @Test
+    void aContainerRebootedOutsideIsxHasItsZmxSessionsMountedAgain() {
+        org.junit.jupiter.api.Assumptions.assumeFalse(dev.incusspawn.Platform.isMacOS(), "zmx sessions are shared on Linux only");
+        // A name no real instance has: the link goes in the host's own zmx dir, and is cleaned up below
+        var name = "reboot-" + java.util.UUID.randomUUID().toString().substring(0, 8);
+        var instanceDir = dev.incusspawn.Environment.vmStateDir().resolve("zmx").resolve(name).toAbsolutePath();
+        var config = new HashMap<String, String>();
+        config.put(Metadata.INSTANCE_SECRET_SHA256, InstanceSecret.sha256(InstanceSecret.generate()));
+        config.put(Metadata.INSTANCE_SECRET_BOOT, InstanceLifecycle.secretBootStamp(STARTED));
+        var daemon = new FakeIncusDaemon().instance(name, "container", "Running", config).lastUsedAt(name, REBOOTED)
+                .device(name, "zmx-sockets", Map.of("type", "disk", "source", instanceDir.toString(),
+                        "path", "/home/agentuser/.zmx", "required", "false", "shift", "true"));
+        var incus = spy(daemon.client());
+        doReturn(new IncusClient.ExecResult(0, "", "")).when(incus).shellExec(eq(name), anyMap(), any(String[].class));
+        var seen = new ArrayList<String>();
+        doAnswer(call -> {
+            call.callRealMethod();
+            seen.add(daemon.instanceDevices(name).containsKey("zmx-sockets") ? "on" : "off");
+            return null;
+        }).when(incus).updateFresh(eq(name), any());
+        try {
+            InstanceLifecycle.ensureReady(incus, name, daemon.instance(name), MachineType.CONTAINER, RecordingOutput.QUIET);
+
+            assertEquals(List.of("off", "on"), seen, "Incus remounts only a device that changed");
+            assertTrue(java.nio.file.Files.isDirectory(instanceDir), "the directory the host lost is made again");
+        } finally {
+            ZmxSocketForward.cleanup(name, RecordingOutput.QUIET);
+        }
+    }
+
+    @Test
+    void aContainerOnTheBootItsSecretWasMadeForKeepsItsZmxMountForFree() {
+        var daemon = runningContainer(STARTED, STARTED).device(NAME, "zmx-sockets", Map.of("type", "disk",
+                "source", "/nowhere/zmx/" + NAME, "path", "/home/agentuser/.zmx", "required", "false"));
+
+        InstanceLifecycle.ensureReady(daemon.client(), NAME, instance(daemon), MachineType.CONTAINER, RecordingOutput.QUIET);
+
+        assertEquals(List.of(), daemon.requests());
+        assertEquals("/nowhere/zmx/" + NAME, daemon.instanceDevices(NAME).get("zmx-sockets").get("source"));
+    }
+
+    /**
+     * A failed delivery or {@code isx account reset-proofs} empties the stamp on the boot the box is
+     * on: its zmx sessions may be in use, so the device stays as it is while the secret is given.
+     */
+    @Test
+    void aContainerWhoseStampWasClearedOnTheSameBootKeepsItsZmxDevice() {
+        var daemon = runningContainerStamped(STARTED, "").device(NAME, "zmx-sockets", Map.of("type", "disk",
+                "source", "/nowhere/zmx/" + NAME, "path", "/home/agentuser/.zmx", "required", "false"));
+
+        var secrets = new ArrayList<String>();
+        InstanceLifecycle.ensureReady(guestTaking(daemon, secrets), NAME, instance(daemon), MachineType.CONTAINER, RecordingOutput.QUIET);
+
+        assertEquals(1, secrets.size(), "the secret is still given");
+        assertEquals("/nowhere/zmx/" + NAME, daemon.instanceDevices(NAME).get("zmx-sockets").get("source"));
+        assertEquals("", config(daemon, Metadata.ZMX_WITHHELD), "never taken off");
+    }
 }

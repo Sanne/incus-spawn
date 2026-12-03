@@ -111,6 +111,53 @@ class ZmxSocketForwardTest {
         assertEquals("false", device().get("required"));
     }
 
+    /**
+     * A reboot isx did not make can leave the guest's mount over a directory the host lost, and
+     * a directory made again since does not mend it (#2915).  Incus leaves a device whose config
+     * did not change mounted as it was, so the device has to come off before it is put back.
+     */
+    @Test
+    void remountAfterForeignBoot_takesTheDeviceOffThenPutsItBack() throws IOException {
+        Files.createDirectories(containerDir());
+        var source = containerDir().toAbsolutePath().toString();
+        daemon.device(NAME, DEVICE, Map.of("type", "disk", "source", source,
+                "path", "/home/agentuser/.zmx", "required", "false", "shift", "true"));
+        var spied = spy(incus);
+        var seen = new java.util.ArrayList<String>();
+        doAnswer(call -> {
+            call.callRealMethod();
+            seen.add(device() == null ? "off" : "on " + device().get("source"));
+            return null;
+        }).when(spied).updateFresh(eq(NAME), any());
+
+        ZmxSocketForward.remountAfterForeignBoot(spied, NAME, dirs, daemon.instance(NAME), RecordingOutput.FAIL_ON_WARN);
+
+        assertEquals(List.of("off", "on " + source), seen);
+        assertEquals("", daemon.instance(NAME).path("config").pathText(Metadata.ZMX_WITHHELD, ""));
+        assertTrue(Files.isSymbolicLink(symlink()));
+    }
+
+    /** The directory the host lost is made again, and the device is mounted on it. */
+    @Test
+    void remountAfterForeignBoot_makesTheLostDirectory() {
+        var source = containerDir().toAbsolutePath().toString();
+        daemon.device(NAME, DEVICE, Map.of("type", "disk", "source", source,
+                "path", "/home/agentuser/.zmx", "required", "false", "shift", "true"));
+
+        ZmxSocketForward.remountAfterForeignBoot(incus, NAME, dirs, daemon.instance(NAME), RecordingOutput.FAIL_ON_WARN);
+
+        assertTrue(Files.isDirectory(containerDir()));
+        assertEquals(source, device().get("source"));
+    }
+
+    @Test
+    void remountAfterForeignBoot_noZmxDevice_touchesNothing() {
+        ZmxSocketForward.remountAfterForeignBoot(incus, NAME, dirs, daemon.instance(NAME), RecordingOutput.FAIL_ON_WARN);
+
+        assertFalse(Files.exists(containerDir()));
+        assertEquals(List.of(), daemon.requests());
+    }
+
     @Test
     void ensureHostDirForStart_noZmxDevice_createsNothing() {
         ZmxSocketForward.ensureHostDirForStart(incus, NAME, dirs, JqObject.builder(0).build(), RecordingOutput.FAIL_ON_WARN);

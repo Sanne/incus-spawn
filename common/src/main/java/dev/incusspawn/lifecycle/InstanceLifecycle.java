@@ -484,7 +484,7 @@ public final class InstanceLifecycle {
      * or recover a VM whose agent does not answer ({@link VmAgentRecovery}). A running instance
      * rebooted without isx -- {@code incus restart}, a reboot in the guest, autostart after a
      * host reboot -- lost its secret with its {@code /run}, and gets a new one
-     * ({@link #giveSecretToThisBoot}). Then push a VM's
+     * ({@link #giveSecretToThisBoot}), with its zmx sessions mounted again (#2915). Then push a VM's
      * deferred {@code .network} file if it still owes one ({@link Metadata#NETWORK_PUSH_PENDING}),
      * whatever the status it was in: a VM repaired while stopped and then started outside isx
      * (plain {@code incus start}, autostart after a host reboot) boots its old file, and only this
@@ -1034,12 +1034,40 @@ public final class InstanceLifecycle {
     }
 
     /**
+     * Whether container {@code instance} is on a boot other than the one its stamp records: a boot
+     * isx did not make. An empty stamp is not one: a failed delivery or {@code isx account
+     * reset-proofs} clears it on the same boot, and remounting then would take the zmx device off
+     * under the sessions in use on every shell.
+     */
+    private static boolean bootedWithoutIsx(JqValue instance, String bootedAt) {
+        var stamp = instance.path("config").pathText(Metadata.INSTANCE_SECRET_BOOT, "");
+        return !stamp.isEmpty() && !PROOFS_SUFFIX.split(stamp, 2)[0].equals(bootedAt);
+    }
+
+    /**
+     * Mount a container's zmx sessions again on a boot isx did not make
+     * ({@link ZmxSocketForward#remountAfterForeignBoot}). Never throws: the shell must still open,
+     * and a failure leaves the device for the next start through isx.
+     */
+    private static void remountZmx(IncusClient incus, String name, JqValue instance, Output out) {
+        try {
+            ZmxSocketForward.remountAfterForeignBoot(incus, name, instance, out);
+        } catch (RuntimeException e) {
+            out.warn("A shell in " + OutputFormat.oneLine(name) + " can hang: its zmx sessions directory could not be mounted again: "
+                    + e.getMessage(), "Stop it with 'isx stop " + OutputFormat.oneLine(name) + "', and 'isx shell " + OutputFormat.oneLine(name)
+                            + "' starts it repaired.");
+        }
+    }
+
+    /**
      * {@link #giveSecretToThisBoot}, with the {@link #secretLock} held. Never throws.
      *
      * @return whether the guest kept the secret; on false, why was warned
      */
     static boolean giveSecretHeld(IncusClient incus, String name, JqValue instance, String bootedAt,
                                   boolean mcpCaller, Output out) {
+        // The same boot isx did not make may hold its zmx mount over a directory the host lost (#2915)
+        if (bootedAt != null && bootedWithoutIsx(instance, bootedAt)) remountZmx(incus, name, instance, out);
         String failure;
         try {
             var declared = ProofToken.declaredInBackground();
