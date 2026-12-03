@@ -1965,10 +1965,12 @@ class CredentialSetup {
 
     /**
      * How to create a token of the agent's own account (#2528): signed in as that account, which
-     * a browser signed in as the person is not. So isx neither opens the page nor prints a link
-     * to click, both of which lead to the person's own account: step 2 names the page where it
-     * is used, and the address is copied or shown at the prompt, to paste in that window. The
-     * links it does print, the signup page and isx's own docs, are the same for any account.
+     * a browser signed in as the person is not. So isx never opens the page, and prints its
+     * address as plain text, not a hyperlink, under a line that says to paste it in that window
+     * rather than click it: a click opens the person's own account. It is printed whole, just
+     * before the prompt, because a letter that only showed it on request was easy to miss; c at
+     * the prompt copies it where a clipboard can be reached. The links the guide does make, the
+     * signup page and isx's own docs, are the same for any account.
      */
     private void printGitHubPatGuide(Prompts prompts) {
         BuildOutput.gap();
@@ -1988,9 +1990,7 @@ class CredentialSetup {
             prompts.say("     the address does not add: under Permissions, click");
             prompts.say("     \"Add permissions\" and add it.");
         }
-        prompts.say(canCopyToClipboard()
-                ? "     Type c below to copy the address, or u to show it."
-                : "     Type u below to show the address.");
+        prompts.say("     The address is below.");
         prompts.say("  3. Under \"Repository access\", pick the repositories.");
         prompts.say("     A new account does not own any yet, so its list is");
         prompts.say("     empty. \"All repositories\" also covers later ones.");
@@ -1998,6 +1998,11 @@ class CredentialSetup {
         prompts.say("     " + TerminalLink.link(GITHUB_ACCOUNTS_DOCS));
         prompts.say("  4. Set an expiry date, click \"Generate token\" and copy");
         prompts.say("     the token. It starts with github_pat_.");
+        BuildOutput.gap();
+        prompts.say("  The address for step 2, to paste in that window rather");
+        prompts.say("  than click:");
+        prompts.say("  " + GH_PAT_NEW_URL);
+        if (canCopyToClipboard()) prompts.say("  Type c at the prompt to copy it.");
         BuildOutput.gap();
     }
 
@@ -2748,8 +2753,9 @@ class CredentialSetup {
                 }
                 continue;
             }
-            // c with no clipboard to copy to shows the address too: the guide did not offer it,
-            // but a person who types it means the address, never a one-letter token
+            // u, the letter that once showed the address, and c with no clipboard to copy to show
+            // it again: the guide offers neither, but a person who types one means the address,
+            // never a one-letter token
             if (token.equalsIgnoreCase("u") || token.equalsIgnoreCase("c")) {
                 // The whole address, on a line of its own, to copy by hand
                 BuildOutput.step(GH_PAT_NEW_URL);
