@@ -316,8 +316,6 @@ final class ConfirmedCacheStore {
     private static long size(Path file) {
         try {
             return Files.size(file);
-        } catch (NoSuchFileException e) {
-            return 0;
         } catch (IOException e) {
             return 0;
         }

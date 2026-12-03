@@ -180,17 +180,11 @@ public interface Prompts {
         };
     }
 
-    /** The process's terminal, or {@code null} when there is none (piped or detached). */
-    static Prompts console() {
-        // Headless (isx mcp): stdin is the protocol stream, and a prompt would eat it.
-        if (Headless.active()) return null;
-        var console = System.console();
-        return console == null ? null : of(console);
-    }
-
     /**
-     * {@link #console}, but null unless stdin and stdout are a terminal ({@link TerminalStreams#terminal}),
-     * where a question would otherwise read the caller's piped input as its answer.
+     * The process's terminal, or {@code null} unless stdin and stdout are a terminal
+     * ({@link TerminalStreams#terminal}), where a question would otherwise read the caller's piped
+     * input as its answer. Also {@code null} when headless ({@code isx mcp}), where stdin is the
+     * protocol stream.
      */
     static Prompts terminal() {
         if (Headless.active()) return null;

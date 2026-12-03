@@ -162,7 +162,7 @@ public class BuildCommand extends BaseCommand {
 
     /** Where confirmations are read from; overridden by tests. */
     Prompts prompts() {
-        return Prompts.console();
+        return Prompts.terminal();
     }
 
     public static final String REBUILDING_SUFFIX = "-rebuilding";
