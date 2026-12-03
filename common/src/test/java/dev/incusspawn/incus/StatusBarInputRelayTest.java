@@ -55,14 +55,14 @@ class StatusBarInputRelayTest {
     @Test
     void withAnEmptyMenuF12IsTheShells() {
         // mc and others bind F12; a bar with nothing to offer must not swallow it.
-        assertNull(IncusApi.inputParserFor(bar(List.of())));
-        assertNull(IncusApi.inputParserFor(null));
+        assertNull(IncusApi.inputParserFor(bar(List.of()), null));
+        assertNull(IncusApi.inputParserFor(null, null));
     }
 
     @Test
     void f12AndAShortcutInOneReadOpenTheMenuAndRunTheAction() throws Exception {
         var bar = bar(List.of(action()));
-        var parser = IncusApi.inputParserFor(bar);
+        var parser = IncusApi.inputParserFor(bar, null);
         assertNotNull(parser);
         var shell = new Shell();
         var input = new byte[]{'l', 's', F12[0], F12[1], F12[2], F12[3], F12[4], 'v', 'x'};
@@ -74,7 +74,7 @@ class StatusBarInputRelayTest {
     @Test
     void keysTypedInTheOpenMenuStayOutOfTheShell() throws Exception {
         var bar = bar(List.of(action()));
-        var parser = IncusApi.inputParserFor(bar);
+        var parser = IncusApi.inputParserFor(bar, null);
         var shell = new Shell();
         IncusApi.relayInput(F12, F12.length, parser, bar, shell);
         assertTrue(bar.isMenuActive());
@@ -89,7 +89,7 @@ class StatusBarInputRelayTest {
         // Esc and the next key in one read (fast typing, or Alt+key): Esc closes the menu, and
         // the key is the shell's, not swallowed with it.
         var bar = bar(List.of(action()));
-        var parser = IncusApi.inputParserFor(bar);
+        var parser = IncusApi.inputParserFor(bar, null);
         var shell = new Shell();
         IncusApi.relayInput(F12, F12.length, parser, bar, shell);
         var keys = new byte[]{0x1B, 'l', 's'};

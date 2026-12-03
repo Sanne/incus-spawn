@@ -326,7 +326,9 @@ It erases both bar rows and resets the scroll region between a cursor save and r
 From then on nothing draws until the next `setup()` -- not a frame still in flight when SIGTERM's hook runs, not a flash timer, not an action that finishes after the session, which in the TUI path would draw over the TUI.
 Known limits of the scroll-region approach: the repaint restores the bar's own scroll region over any a child program set (vim splits, less, tmux), its DECSC overwrites the child's one saved cursor, and setup and resize clear the screen.
 The bar stays on the main screen rather than the alternate screen, which would cost the session its scrollback and erase its output on exit (measured in #888).
-`EscapeSequenceParser` handles F12 key detection (`\e[24~`) on the input side.
+`EscapeSequenceParser` reads the host terminal’s F12 sequence with `tput -T "$TERM" kf12` when the bar has a menu.
+It also recognizes legacy F12 and kitty’s parameterized F12 when a guest requests keyboard event reporting.
+Only a press toggles the menu, and Caps Lock and Num Lock do not change the shortcut.
 Normal mode passes non-F12 bytes through -- a bare Esc at the end of a read immediately, since terminals write a key sequence whole and holding it back would delay vim's Esc by a keystroke, and a CSI too long to be F12 (a mouse report) untouched.
 Menu mode returns shortcut keys and swallows CSI and SS3 (`\eOA`) sequences whole.
 An Esc in menu mode consumes only itself, so a key typed right after it (or Alt+key) reaches the shell once the menu closes.
