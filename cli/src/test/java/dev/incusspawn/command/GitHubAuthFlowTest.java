@@ -219,32 +219,40 @@ class GitHubAuthFlowTest {
     }
 
     /**
-     * The browser is signed in as the person, so isx neither opens the token page nor prints a
-     * link to it, which a click would open there too: the guide names the page in the step that
-     * uses it, and the address comes on request (#2528).
+     * The browser is signed in as the person, so isx never opens the token page, and prints its
+     * address as plain text, not a hyperlink, saying to paste it in the agent's window rather than
+     * click it (#2528). It is shown whole before the prompt, where a person cannot miss it.
      */
     @Test
-    void theTokenPageIsNeitherOpenedNorLinked() {
+    void theTokenAddressIsShownBeforeThePromptButNeitherOpenedNorLinked() {
         var init = new FakeInit();
-        var out = reported(() -> run(init, new ScriptedPrompts().secret("")));
+        var prompts = new ScriptedPrompts().secret("");
+        run(init, prompts);
 
         assertEquals(List.of(), init.opened);
-        assertTrue(out.contains("In that window, open GitHub's page for a new token."), out);
-        assertFalse(out.contains("personal-access-tokens"), "the address is shown only on request:\n" + out);
+        var said = prompts.conversation();
+        var at = said.indexOf("  " + CredentialSetup.GH_PAT_NEW_URL);
+        assertTrue(at > 0, "the address is shown whole, as plain text, on a line of its own:\n" + String.join("\n", said));
+        assertTrue(said.get(at - 1).contains("than click:"), said.get(at - 1));
+        var prompt = java.util.stream.IntStream.range(0, said.size())
+                .filter(i -> said.get(i).startsWith("? Paste the GitHub token")).findFirst().orElseThrow();
+        assertTrue(at < prompt, "the address comes before the prompt:\n" + String.join("\n", said));
         assertNothingSaved();
     }
 
-    /** The page is named before anything refers to it, and the step says how to get its address. */
+    /** Step 2 names the page and points at its address; c is offered only where a copy can work. */
     @Test
-    void theGuideSaysHowToGetTheAddressWhereThePageIsUsed() {
+    void theGuideOffersCopyingOnlyWhereACopyCanWork() {
         var withClipboard = new FakeInit();
         withClipboard.clipboard = true;
         var out = reported(() -> run(withClipboard, new ScriptedPrompts().secret("")));
-        assertTrue(out.contains("Type c below to copy the address, or u to show it."), out);
+        assertTrue(out.contains("In that window, open GitHub's page for a new token."), out);
+        assertTrue(out.contains("The address is below."), out);
+        assertTrue(out.contains("Type c at the prompt to copy it."), out);
 
         var without = reported(() -> run(new FakeInit(), new ScriptedPrompts().secret("")));
-        assertTrue(without.contains("Type u below to show the address."), without);
         assertFalse(without.contains("Type c"), "c is offered only where a copy can work:\n" + without);
+        assertFalse(without.contains("Type u"), "the address is already shown:\n" + without);
     }
 
     /** The repository step links the page on how the agent's account reaches the person's repositories (#2545). */
@@ -257,7 +265,7 @@ class GitHubAuthFlowTest {
                 () -> prompts.conversation().toString());
     }
 
-    /** {@code u} prints the page's whole address, to copy by hand. */
+    /** {@code u}, which once showed the address, still shows it again, never a one-letter token. */
     @Test
     void uShowsTheWholeAddress() {
         var out = reported(() -> run(new FakeInit(), new ScriptedPrompts().secret("u").secret("")));
@@ -275,14 +283,15 @@ class GitHubAuthFlowTest {
 
         assertEquals(List.of(CredentialSetup.GH_PAT_NEW_URL), init.copied);
         assertTrue(out.contains("Copied the address. Paste it in that browser window."), out);
-        assertFalse(out.contains(CredentialSetup.GH_PAT_NEW_URL), "a copied address is not printed as well:\n" + out);
+        assertEquals(out.indexOf(CredentialSetup.GH_PAT_NEW_URL), out.lastIndexOf(CredentialSetup.GH_PAT_NEW_URL),
+                "a copied address is not printed again:\n" + out);
         assertEquals(List.of(), init.verified, "c is never checked as a token");
         assertNothingSaved();
     }
 
     /**
      * Where no clipboard command exists the guide does not offer c, and a c typed anyway shows
-     * the address as u does: it is never received and checked as a one-letter token.
+     * the address again: it is never received and checked as a one-letter token.
      */
     @Test
     void cWithNoClipboardShowsTheAddressAndIsNeverAToken() {
