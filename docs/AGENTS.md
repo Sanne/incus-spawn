@@ -468,7 +468,7 @@ Give the template a Flash model with the tool's `model` parameter, and `agy` sta
 ```yaml
 tools:
   - antigravity:
-      model: gemini-4-argon
+      model: gemini-3.8-flash
       effort: medium
 ```
 
