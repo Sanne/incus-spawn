@@ -188,6 +188,31 @@ class SshOnStartTest {
         assertFalse(Files.readString(Environment.sshConfigFile()).contains(".start.isx"));
     }
 
+    /**
+     * After isx moved, a start of an instance whose own block is already current (one branched
+     * since the move) still repoints the blocks that run the isx that is gone (#2916).
+     */
+    @Test
+    void aStartWithACurrentBlockHealsTheBlocksAnIsxMoveBroke() throws Exception {
+        givenManagedKey();
+        var isx = java.nio.file.Path.of(dev.incusspawn.ssh.SshKeyManager.isxPath());
+        if (!Files.exists(isx)) {
+            // The ~/.local/bin fallback in this test's home: an isx that is gone repoints nothing
+            Files.createDirectories(isx.getParent());
+            Files.writeString(isx, "#!/bin/sh\n");
+            Files.setPosixFilePermissions(isx, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+        }
+        startScript(sshCapable());
+        assertTrue(dev.incusspawn.ssh.SshKeyManager.hasHostEntry(NAME, "10.166.11.42"));
+        dev.incusspawn.ssh.SshKeyManager.addHostEntry("broken", "10.166.11.43", "/gone/bin/isx");
+
+        startScript(sshCapable());
+
+        var hosts = Files.readString(Environment.sshConfigFile());
+        assertFalse(hosts.contains("/gone/bin/isx"), hosts);
+        assertTrue(hosts.contains("\"" + isx + "\" ssh-proxy broken"), hosts);
+    }
+
     @Test
     void aStartRefreshesAHostEntryForAnOldAddress() throws Exception {
         givenManagedKey();

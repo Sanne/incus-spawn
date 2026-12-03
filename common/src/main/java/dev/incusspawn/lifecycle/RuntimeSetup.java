@@ -372,10 +372,12 @@ public final class RuntimeSetup {
     }
 
     /**
-     * Give a started SSH-capable instance its {@code Host} entry if it has none, or one for an
-     * address it no longer has (#1640), and pin the host keys its probe reported (#1863). Local
-     * file reads when both are current, so the start path pays nothing on every later start; the
-     * address is the one {@code configureBranch} stamped, so it costs no request either.
+     * Give a started SSH-capable instance its {@code Host} entry if it has none, one for an
+     * address it no longer has (#1640) or one running an isx that is gone (#2916), writing it
+     * again too while another block runs a gone isx, which that write repoints, and pin the
+     * host keys its probe reported (#1863). Local file reads when both are current, so the start
+     * path pays nothing on every later start; the address is the one {@code configureBranch}
+     * stamped, so it costs no request either.
      *
      * @param probeAnswer what the readiness probe's guest script printed ({@link HostKeys#parse});
      *     null or without keys pins nothing, and the block still works for a client that does not
@@ -386,15 +388,18 @@ public final class RuntimeSetup {
         var address = instance.path("config").pathText(Metadata.STATIC_IP, "");
         // The pin first, so a strict client never meets a block whose key is not there yet
         SshKeyManager.pinHostKeys(name, address, HostKeys.parse(probeAnswer));
-        if (!SshKeyManager.hasHostEntry(name, address)) {
+        // A block running an isx that is gone is stale too, the instance's or another's: isx moved,
+        // and the write repoints them all (#2916)
+        var isx = SshKeyManager.isxPath();
+        if (SshKeyManager.hostEntryNeedsWrite(name, address, isx)) {
             SshKeyManager.ensureSshConfigInclude();
-            SshKeyManager.addHostEntry(name, address);
+            SshKeyManager.addHostEntry(name, address, isx);
         }
         // herdr's machine targets the start alias (#2038), whose block may be lost or stale with the
         // instance's or alone. Only for an instance herdr reaches that way: one record read, then the
         // config read a current block costs
-        if (HostIntegration.anyUsesStartAlias(name) && !SshKeyManager.hasStartEntry(name)) {
-            SshKeyManager.addStartEntry(name);
+        if (HostIntegration.anyUsesStartAlias(name) && !SshKeyManager.hasStartEntry(name, isx)) {
+            SshKeyManager.addStartEntry(name, isx);
         }
     }
 
