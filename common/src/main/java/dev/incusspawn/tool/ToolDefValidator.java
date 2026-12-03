@@ -107,6 +107,7 @@ public class ToolDefValidator {
         // The refusals tolerate bare keys; the checks below read the entries, so stop before them
         // Reads only the steps, so a bare key elsewhere does not hide it
         warnings.addAll(lingersThroughLoginctl(def));
+        warnings.addAll(unappliedReconfigures(def));
 
         var bareKeys = bareKeys(def);
         errors.addAll(refusals(def, bareKeys));
@@ -319,9 +320,44 @@ public class ToolDefValidator {
                 + " and list dbus-broker and systemd-pam in 'packages' so logind starts at boot"));
     }
 
-    /** The tool's shell steps, root's and the user's. */
+    /**
+     * A warning for each reconfigurable parameter that a step or a {@code files:} entry reads and
+     * the {@code reconfigure:} section does not repeat: a child's change of it would report success
+     * and leave that step's result at the ancestor's value (#2829). Without the section the whole
+     * install runs again, so every use is applied.
+     */
+    static List<String> unappliedReconfigures(ToolDef def) {
+        var reconfigure = def.getReconfigure();
+        if (reconfigure == null) return List.of();
+        var repeated = new java.util.HashSet<String>();
+        repeated.addAll(reconfigure.getRun());
+        repeated.addAll(reconfigure.getRunAsUser());
+        var uses = new ArrayList<String>();
+        def.getRun().stream().filter(step -> !repeated.contains(step)).forEach(uses::add);
+        def.getRunAsUser().stream().filter(step -> !repeated.contains(step)).forEach(uses::add);
+        for (var file : def.getFiles()) {
+            uses.add(String.valueOf(file.getPath()));
+            uses.add(String.valueOf(file.getContent()));
+        }
+        var warnings = new ArrayList<String>();
+        def.getParameters().forEach((name, param) -> {
+            if (param == null || !param.isReconfigurable()) return;
+            var reference = "${param_" + name + "}";
+            if (uses.stream().anyMatch(use -> use.contains(reference))) {
+                warnings.add(OutputFormat.oneLine("'" + def.getName() + "' reads " + reference
+                        + " in a step or file its reconfigure section does not repeat, so a child template's change of '"
+                        + name + "' does not reach it: repeat the step under reconfigure, write the file from a step there, or leave the section out to run the whole install"));
+            }
+        });
+        return warnings;
+    }
+
+    /** The tool's shell steps, root's and the user's, its {@code reconfigure:} section's included. */
     static Stream<String> buildSteps(ToolDef def) {
-        return Stream.of(def.getRun(), def.getRunAsUser()).flatMap(List::stream);
+        var reconfigure = def.getReconfigure();
+        var steps = Stream.of(def.getRun(), def.getRunAsUser());
+        if (reconfigure != null) steps = Stream.concat(steps, Stream.of(reconfigure.getRun(), reconfigure.getRunAsUser()));
+        return steps.flatMap(List::stream);
     }
 
     /** Why a definition is refused where definitions load, or null when it is not. */
