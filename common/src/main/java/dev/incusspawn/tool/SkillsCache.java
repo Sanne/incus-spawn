@@ -107,25 +107,27 @@ public class SkillsCache {
         var newline = previous == null ? -1 : previous.indexOf('\n');
         if (newline > 0) request.header("If-None-Match", previous.substring(0, newline));
         HttpResponse<String> response;
+        String snapshot;
         try {
             response = http.send(request.build(), HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() == 304 && previous != null) return previous.substring(newline + 1);
             if (response.statusCode() == 404) return null;
-            if (response.statusCode() != 200) throw new IOException("Could not read " + repo + " (HTTP " + response.statusCode() + ")");
+            requireSuccess(response, repo);
+            var ref = Jjq.parseForeign(response.body(), "GitHub's ref for " + branch).path("object");
+            var commit = ref.pathText("sha", "");
+            if (!"commit".equals(ref.pathText("type", "")) || PinnedSkills.commitProblem(commit) != null) {
+                throw new IOException("Invalid branch commit for " + repo);
+            }
+            var tree = http.send(request(repo, "/git/trees/" + commit + "?recursive=1").build(),
+                    HttpResponse.BodyHandlers.ofString());
+            requireSuccess(tree, "tree for " + commit);
+            snapshot = commit + "\n" + tree.body();
         } catch (IOException e) {
             if (previous == null) throw e;
-            BuildOutput.warn("Could not refresh " + repo + " on " + branch + ", so the build uses its cached tree.");
+            BuildOutput.warn("Could not refresh " + repo + " on " + branch + ", so the build uses its cached tree.",
+                    dev.incusspawn.util.OutputFormat.oneLine(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
             return previous.substring(newline + 1);
         }
-        var ref = Jjq.parseForeign(response.body(), "GitHub's ref for " + branch).path("object");
-        var commit = ref.pathText("sha", "");
-        if (!"commit".equals(ref.pathText("type", "")) || PinnedSkills.commitProblem(commit) != null) {
-            throw new IOException("Invalid branch commit for " + repo);
-        }
-        var tree = http.send(request(repo, "/git/trees/" + commit + "?recursive=1").build(),
-                HttpResponse.BodyHandlers.ofString());
-        if (tree.statusCode() != 200) throw new IOException("Could not read tree for " + commit + " (HTTP " + tree.statusCode() + ")");
-        var snapshot = commit + "\n" + tree.body();
         Files.createDirectories(root);
         var tmp = Files.createTempFile(root, ".tree-", ".tmp");
         try {
@@ -135,6 +137,17 @@ public class SkillsCache {
             Files.deleteIfExists(tmp);
         }
         return snapshot;
+    }
+
+    private static void requireSuccess(HttpResponse<?> response, String resource) throws IOException {
+        int status = response.statusCode();
+        if (status == 200) return;
+        String reason = switch (status) {
+            case 403 -> "access denied or GitHub rate limit reached";
+            case 429 -> "GitHub rate limit reached";
+            default -> "request failed";
+        };
+        throw new IOException("Could not read " + resource + " (HTTP " + status + ", " + reason + ")");
     }
 
     private HttpRequest.Builder request(String repo, String path) {

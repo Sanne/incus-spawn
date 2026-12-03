@@ -82,16 +82,18 @@ public final class LocalSkills {
     private static void scan(Path root, Path parent, Map<String, String> dirs, int depth) throws IOException {
         try (var entries = Files.list(parent)) {
             for (var child : entries.sorted().toList()) {
-                if (Files.isSymbolicLink(child) && Files.isDirectory(child)) {
+                var marker = child.resolve("SKILL.md");
+                boolean descend = depth == 1 || (depth == 0 && child.getFileName().toString().equals("skills"));
+                if (Files.isSymbolicLink(child) && Files.isDirectory(child)
+                        && (descend || Files.isRegularFile(marker, NOFOLLOW_LINKS))) {
                     throw new IOException("Local skill catalog contains a directory link: " + child);
                 }
                 if (!Files.isDirectory(child, NOFOLLOW_LINKS)) continue;
-                var marker = child.resolve("SKILL.md");
                 if (Files.isRegularFile(marker, NOFOLLOW_LINKS)) {
                     SkillsCache.discover(dirs, root.relativize(marker).toString());
                     continue;
                 }
-                if ((depth == 0 && child.getFileName().toString().equals("skills")) || depth == 1) {
+                if (descend) {
                     scan(root, child, dirs, depth + 1);
                 }
             }

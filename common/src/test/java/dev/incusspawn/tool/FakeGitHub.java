@@ -29,6 +29,8 @@ public final class FakeGitHub implements AutoCloseable {
     private final Map<String, File> files = new LinkedHashMap<>();
     private final Map<String, byte[]> served = new LinkedHashMap<>();
     private final List<String> requests = Collections.synchronizedList(new ArrayList<>());
+    private volatile String head = COMMIT;
+    private volatile int treeStatus = 200;
     private volatile String tagNames = COMMIT;
 
     public FakeGitHub(String repo) throws IOException {
@@ -66,6 +68,11 @@ public final class FakeGitHub implements AutoCloseable {
 
     public FakeGitHub tagNames(String commit) { tagNames = commit; return this; }
 
+    public void moveHeadWithUnavailableTree(String commit, int status) {
+        head = commit;
+        treeStatus = status;
+    }
+
     public List<String> requests() { return List.copyOf(requests); }
 
     private void handle(HttpExchange exchange) throws IOException {
@@ -78,7 +85,10 @@ public final class FakeGitHub implements AutoCloseable {
         } else if (path.equals(api + "/git/tags/" + TAG_OBJECT)) {
             send(exchange, "{\"object\":{\"type\":\"commit\",\"sha\":\"" + tagNames + "\"}}");
         } else if (path.equals(api + "/git/ref/heads/main")) {
-            send(exchange, "{\"object\":{\"type\":\"commit\",\"sha\":\"" + COMMIT + "\"}}");
+            send(exchange, "{\"object\":{\"type\":\"commit\",\"sha\":\"" + head + "\"}}");
+        } else if (path.equals(api + "/git/trees/" + head) && treeStatus != 200) {
+            exchange.sendResponseHeaders(treeStatus, -1);
+            exchange.close();
         } else if (path.equals(api + "/git/trees/" + COMMIT) && "recursive=1".equals(query)) {
             send(exchange, tree());
         } else if (path.startsWith("/raw/" + repo + "/" + COMMIT + "/")) {
