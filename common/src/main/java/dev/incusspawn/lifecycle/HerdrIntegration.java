@@ -92,7 +92,8 @@ public final class HerdrIntegration implements HostIntegration {
 
             @Override
             public String startTarget(String name) {
-                return SshKeyManager.hasStartEntry(name) || SshKeyManager.addStartEntry(name)
+                var isx = SshKeyManager.isxPath();
+                return SshKeyManager.hasStartEntry(name, isx) || SshKeyManager.addStartEntry(name, isx)
                         ? SshKeyManager.startAlias(name) : null;
             }
         };

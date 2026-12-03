@@ -340,6 +340,145 @@ class SshKeyManagerTest {
         assertTrue(config.contains("Host keep-me"), config);
     }
 
+    /**
+     * isx moved (a dev build in ~/.local/bin swapped for the package in /usr/bin): a block that runs
+     * the old path is not current, so the next start rewrites it (#2916).
+     */
+    @Test
+    void aBlockRunningAnIsxThatMovedIsNotCurrent() throws IOException {
+        SshKeyManager.addHostEntry("dev", "10.0.0.5");
+        SshKeyManager.addStartEntry("dev");
+        assertTrue(SshKeyManager.hasHostEntry("dev", "10.0.0.5"));
+        assertTrue(SshKeyManager.hasStartEntry("dev"));
+
+        moveIsxInConfig("/gone/bin/isx");
+        assertFalse(SshKeyManager.hasHostEntry("dev", "10.0.0.5"), "a block running an isx at another path is stale");
+        assertFalse(SshKeyManager.hasStartEntry("dev"), "and so is its start alias");
+    }
+
+    /**
+     * After a move, writing any one block points every other at this isx too, so the first
+     * instance started heals those already running, which no start would reach (#2916).
+     */
+    @Test
+    void writingOneBlockPointsEveryBlockAtThisIsx() throws IOException {
+        runnableIsx();
+        SshKeyManager.addHostEntry("running", "10.0.0.4");
+        SshKeyManager.addStartEntry("running");
+        SshKeyManager.addHostEntry("started", "10.0.0.5");
+        moveIsxInConfig("/gone/bin/isx");
+
+        SshKeyManager.addHostEntry("started", "10.0.0.5");
+
+        var config = Files.readString(tempDir.resolve(".config/incus-spawn/ssh/config"));
+        assertFalse(config.contains("/gone/bin/isx"), config);
+        assertTrue(SshKeyManager.hasHostEntry("running", "10.0.0.4"), config);
+        assertTrue(SshKeyManager.hasStartEntry("running"), config);
+        assertTrue(SshKeyManager.hasHostEntry("started", "10.0.0.5"), config);
+    }
+
+    /**
+     * A block running another isx that is still there is current, and a write leaves it alone: an
+     * isx started with another PATH must not rewrite working blocks to its own path (#2916).
+     */
+    @Test
+    void aBlockRunningAnotherIsxThatIsThereIsLeftAlone() throws IOException {
+        runnableIsx(); // else the write repoints nothing whatever the block runs
+        var other = tempDir.resolve("other/bin/isx");
+        Files.createDirectories(other.getParent());
+        Files.writeString(other, "#!/bin/sh\n");
+        Files.setPosixFilePermissions(other, PosixFilePermissions.fromString("rwx------"));
+        SshKeyManager.addHostEntry("kept", "10.0.0.4");
+        moveIsxInConfig(other.toString());
+        assertTrue(SshKeyManager.hasHostEntry("kept", "10.0.0.4"));
+
+        SshKeyManager.addHostEntry("written", "10.0.0.5");
+
+        var config = Files.readString(tempDir.resolve(".config/incus-spawn/ssh/config"));
+        assertTrue(config.contains("\"" + other + "\" ssh-proxy kept"), config);
+    }
+
+    /**
+     * A start whose own block is current still writes it while another block runs an isx that is
+     * gone, so that write repoints the other: an instance branched after the move heals the rest (#2916).
+     */
+    @Test
+    void aCurrentBlockIsWrittenAgainWhileAnotherRunsAGoneIsx() throws IOException {
+        var isx = runnableIsx();
+        SshKeyManager.addHostEntry("branched-since", "10.0.0.5", isx);
+        SshKeyManager.addHostEntry("broken", "10.0.0.4", "/gone/bin/isx"); // as the isx that moved wrote it
+        assertTrue(SshKeyManager.hasHostEntry("branched-since", "10.0.0.5", isx));
+
+        assertTrue(SshKeyManager.hostEntryNeedsWrite("branched-since", "10.0.0.5", isx));
+        SshKeyManager.addHostEntry("branched-since", "10.0.0.5", isx);
+
+        assertTrue(SshKeyManager.hasHostEntry("broken", "10.0.0.4", isx));
+        assertFalse(SshKeyManager.hostEntryNeedsWrite("branched-since", "10.0.0.5", isx), "then a start writes nothing");
+    }
+
+    /**
+     * An isx that is gone itself, such as the ~/.local/bin fallback of one whose PATH lists none,
+     * neither repoints the other blocks nor writes for them: it would swap one missing path for another.
+     */
+    @Test
+    void anIsxThatIsGoneItselfRepointsNothing() throws IOException {
+        var gone = "/also-gone/isx";
+        SshKeyManager.addHostEntry("broken", "10.0.0.4", "/gone/bin/isx");
+        SshKeyManager.addHostEntry("current", "10.0.0.5", gone);
+        assertFalse(SshKeyManager.hostEntryNeedsWrite("current", "10.0.0.5", gone), "its own block is current");
+
+        SshKeyManager.addHostEntry("current", "10.0.0.5", gone);
+
+        var config = Files.readString(tempDir.resolve(".config/incus-spawn/ssh/config"));
+        assertTrue(config.contains("\"/gone/bin/isx\" ssh-proxy broken"), config);
+    }
+
+    /** The isx {@link SshKeyManager#isxPath()} resolves, made a runnable file when it is the missing fallback. */
+    private String runnableIsx() throws IOException {
+        var isx = Path.of(SshKeyManager.isxPath());
+        if (!Files.exists(isx)) {
+            assertTrue(isx.startsWith(tempDir), "only the fallback in the test's home is created: " + isx);
+            Files.createDirectories(isx.getParent());
+            Files.writeString(isx, "#!/bin/sh\n");
+            Files.setPosixFilePermissions(isx, PosixFilePermissions.fromString("rwx------"));
+        }
+        return isx.toString();
+    }
+
+    /** isx doctor names each block whose isx is not there, and only those (#2916). */
+    @Test
+    void doctorFindsTheBlocksWhoseIsxIsGone() throws IOException {
+        var present = tempDir.resolve("bin/isx");
+        Files.createDirectories(present.getParent());
+        Files.writeString(present, "#!/bin/sh\n");
+        Files.setPosixFilePermissions(present, PosixFilePermissions.fromString("rwx------"));
+        var config = tempDir.resolve(".config/incus-spawn/ssh/config");
+        Files.createDirectories(config.getParent());
+        Files.writeString(config, """
+                # Auto-managed by incus-spawn -- do not edit
+
+                Host gone
+                    ProxyCommand "/gone/bin/isx" ssh-proxy gone
+
+                Host gone.start.isx
+                    ProxyCommand "/gone/bin/isx" ssh-proxy --start gone
+
+                Host here
+                    ProxyCommand "%s" ssh-proxy here
+                """.formatted(present));
+
+        assertEquals(java.util.Map.of("gone", "/gone/bin/isx", "gone.start.isx", "/gone/bin/isx"),
+                SshKeyManager.hostsWithMissingIsx());
+    }
+
+    /** Every isx ProxyCommand in the managed config made to run {@code isxPath}, as an older isx at that path wrote it. */
+    private void moveIsxInConfig(String isxPath) throws IOException {
+        var config = tempDir.resolve(".config/incus-spawn/ssh/config");
+        var moved = Files.readString(config).replace("\"" + SshKeyManager.isxPath() + "\"", "\"" + isxPath + "\"");
+        Files.writeString(config, moved);
+        assertTrue(moved.contains(isxPath), moved);
+    }
+
     @Test
     void removeHostEntryNonexistent() {
         SshKeyManager.addHostEntry("keep-me");

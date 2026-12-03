@@ -227,7 +227,12 @@ public final class SshKeyManager {
      *     runs the ProxyCommand but never dials (design/instances.md "`Hostname` as a label")
      */
     public static boolean addHostEntry(String instanceName, String hostname) {
-        return writeHostBlock(instanceName, instanceName, hostname, false);
+        return addHostEntry(instanceName, hostname, isxPath());
+    }
+
+    /** @param isxPath the isx a block runs, {@link #isxPath()}, resolved once by a caller that checks first */
+    public static boolean addHostEntry(String instanceName, String hostname, String isxPath) {
+        return writeHostBlock(instanceName, instanceName, hostname, false, isxPath);
     }
 
     /**
@@ -256,28 +261,41 @@ public final class SshKeyManager {
      * @return true if the block is written, or already was
      */
     public static boolean addStartEntry(String instanceName) {
-        return writeHostBlock(startAlias(instanceName), instanceName, null, true);
+        return addStartEntry(instanceName, isxPath());
+    }
+
+    public static boolean addStartEntry(String instanceName, String isxPath) {
+        return writeHostBlock(startAlias(instanceName), instanceName, null, true, isxPath);
     }
 
     /** Whether the managed SSH config has the current Host block of {@link #startAlias}. */
     public static boolean hasStartEntry(String instanceName) {
+        return hasStartEntry(instanceName, isxPath());
+    }
+
+    /**
+     * @param isxPath the isx a block may run: one running another isx is stale only when that isx
+     *     is gone, as after isx moved (#2916)
+     */
+    public static boolean hasStartEntry(String instanceName, String isxPath) {
         try {
             var block = blockOf(Files.readAllLines(Environment.sshConfigFile()), startAlias(instanceName));
             return block != null && block.contains(knownHostsOption())
-                    && block.stream().anyMatch(line -> line.startsWith("ProxyCommand ")
-                            && line.endsWith(" ssh-proxy --start " + instanceName));
+                    && runsIsx(block, isxPath, " ssh-proxy --start " + instanceName);
         } catch (IOException e) {
             return false;
         }
     }
 
-    private static boolean writeHostBlock(String host, String instanceName, String hostname, boolean startIfStopped) {
-        var isxPath = resolveIsxPath(); // a subprocess: not under the lock
+    private static boolean writeHostBlock(String host, String instanceName, String hostname, boolean startIfStopped,
+                                          String isxPath) {
         try (var lock = lockManagedConfig()) {
             ensureManagedConfigExists();
             var content = Files.readString(Environment.sshConfigFile());
             afterConfigRead.run();
-            var blocks = parseWithoutHostBlocks(content, host);
+            // Every other block whose isx is gone runs this one: after isx moved (a dev build swapped
+            // for a package), the first block written heals the rest, running or not (#2916)
+            var blocks = withIsxPath(parseWithoutHostBlocks(content, host), isxPath);
 
             blocks.add("");
             blocks.add("Host " + host);
@@ -321,6 +339,14 @@ public final class SshKeyManager {
      * longer has is none, and so is one written before isx pinned host keys (#1863).
      */
     public static boolean hasHostEntry(String instanceName, String hostname) {
+        return hasHostEntry(instanceName, hostname, isxPath());
+    }
+
+    /**
+     * @param isxPath the isx a block may run: one running another isx is stale only when that isx
+     *     is gone, as after isx moved (#2916)
+     */
+    public static boolean hasHostEntry(String instanceName, String hostname, String isxPath) {
         List<String> lines;
         try {
             lines = Files.readAllLines(Environment.sshConfigFile());
@@ -328,9 +354,109 @@ public final class SshKeyManager {
             // None yet, or unreadable: addHostEntry reports the latter
             return false;
         }
+        return isCurrent(lines, instanceName, hostname, isxPath);
+    }
+
+    /**
+     * Whether a start writes the instance's Host block: it is not current ({@link #hasHostEntry}),
+     * or another block runs an isx that is gone while {@code isxPath} is there, which the write
+     * points at it ({@link #withIsxPath}). So a start whose own block is current still heals the
+     * blocks an isx move broke (#2916). One read of the file, and a stat per path it names.
+     */
+    public static boolean hostEntryNeedsWrite(String instanceName, String hostname, String isxPath) {
+        List<String> lines;
+        try {
+            lines = Files.readAllLines(Environment.sshConfigFile());
+        } catch (IOException e) {
+            return true;
+        }
+        return !isCurrent(lines, instanceName, hostname, isxPath)
+                || isRunnable(isxPath) && runsAGoneIsx(lines, isxPath);
+    }
+
+    private static boolean isCurrent(List<String> lines, String instanceName, String hostname, String isxPath) {
         var block = blockOf(lines, instanceName);
         return block != null && block.contains(knownHostsOption())
+                && runsIsx(block, isxPath, " ssh-proxy " + instanceName)
                 && (hostname == null || hostname.isEmpty() || block.contains("Hostname " + hostname));
+    }
+
+    /** An isx ProxyCommand line: its indent and keyword, the quoted isx path, and what follows it. */
+    private static final Pattern ISX_PROXY_COMMAND = Pattern.compile("^(\\s*ProxyCommand )\"([^\"]*)\"( ssh-proxy .*)$");
+
+    /**
+     * Whether the stripped {@code block} has the ProxyCommand ending in {@code command}, running
+     * {@code isxPath} or another isx that is still there. Only a gone isx makes it stale: an isx
+     * whose {@code PATH} differs (a GUI app's, a service's) must not rewrite a working block (#2916).
+     */
+    private static boolean runsIsx(List<String> block, String isxPath, String command) {
+        for (var line : block) {
+            var m = ISX_PROXY_COMMAND.matcher(line);
+            if (m.matches() && m.group(3).equals(command)) {
+                return m.group(2).equals(isxPath) || isRunnable(m.group(2));
+            }
+        }
+        return false;
+    }
+
+    /** Whether {@code path} is an executable file: an isx a Host block can run. */
+    public static boolean isRunnable(String path) {
+        var file = Path.of(path);
+        return Files.isRegularFile(file) && Files.isExecutable(file);
+    }
+
+    /** Whether some isx ProxyCommand in {@code lines} runs an isx other than {@code isxPath} that is gone. */
+    private static boolean runsAGoneIsx(List<String> lines, String isxPath) {
+        var seen = new java.util.HashSet<String>();
+        for (var line : lines) {
+            var m = ISX_PROXY_COMMAND.matcher(line);
+            if (m.matches() && !m.group(2).equals(isxPath) && seen.add(m.group(2)) && !isRunnable(m.group(2))) return true;
+        }
+        return false;
+    }
+
+    /**
+     * {@code lines} with every isx ProxyCommand whose isx is gone running {@code isxPath} instead;
+     * unchanged when {@code isxPath} is gone too, such as the {@code ~/.local/bin/isx} fallback of
+     * an isx whose {@code PATH} does not list it, since that would swap one missing path for another.
+     */
+    private static List<String> withIsxPath(List<String> lines, String isxPath) {
+        if (!isRunnable(isxPath)) return lines;
+        var result = new ArrayList<String>(lines.size());
+        for (var line : lines) {
+            var m = ISX_PROXY_COMMAND.matcher(line);
+            result.add(m.matches() && !m.group(2).equals(isxPath) && !isRunnable(m.group(2))
+                    ? m.group(1) + "\"" + isxPath + "\"" + m.group(3) : line);
+        }
+        return result;
+    }
+
+    /**
+     * The Host aliases of the managed SSH config whose isx is not an executable file, each with the
+     * path it names: {@code ssh <alias>} fails for them (#2916). Read only, for {@code isx doctor};
+     * the next block isx writes repairs them all.
+     */
+    public static java.util.Map<String, String> hostsWithMissingIsx() {
+        var missing = new java.util.LinkedHashMap<String, String>();
+        List<String> lines;
+        try {
+            lines = Files.readAllLines(Environment.sshConfigFile());
+        } catch (IOException e) {
+            return missing;
+        }
+        String host = null;
+        for (var line : lines) {
+            var trimmed = line.strip();
+            if (trimmed.startsWith("Host ")) {
+                host = trimmed.substring(5).strip();
+                continue;
+            }
+            var m = ISX_PROXY_COMMAND.matcher(line);
+            if (host != null && m.matches()) {
+                if (!isRunnable(m.group(2))) missing.put(host, m.group(2));
+            }
+        }
+        return missing;
     }
 
     /** The stripped lines of the instance's first Host block, or null when there is none. */
@@ -560,14 +686,19 @@ public final class SshKeyManager {
      * {@code isx shell} would; the Host block a plain {@code ssh} reads never does.
      */
     public static String proxyCommand(String instanceName, boolean startIfStopped) {
-        return proxyCommand(resolveIsxPath(), instanceName, startIfStopped);
+        return proxyCommand(isxPath(), instanceName, startIfStopped);
     }
 
     static String proxyCommand(String isxPath, String instanceName, boolean startIfStopped) {
         return "\"" + isxPath + "\" ssh-proxy " + (startIfStopped ? "--start " : "") + instanceName;
     }
 
-    private static String resolveIsxPath() {
+    /**
+     * The isx a Host block runs: the first on the {@code PATH}, else {@code ~/.local/bin/isx}. File
+     * stats only, no subprocess. Normalized and never canonical, so a Homebrew block names the
+     * prefix's stable link rather than the versioned Cellar path an upgrade removes.
+     */
+    public static String isxPath() {
         var path = HostPath.find("isx");
         return path != null ? path : Environment.localBinIsx().toString();
     }
