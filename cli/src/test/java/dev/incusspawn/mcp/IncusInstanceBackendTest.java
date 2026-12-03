@@ -341,21 +341,34 @@ class IncusInstanceBackendTest {
     void aStartPrepRefusalIsRefusedNotUnavailable() {
         var locks = mock(InstanceLockManager.class);
         var held = mock(InstanceLockManager.LockHandle.class);
-        when(locks.tryAcquire("dev", Metadata.OP_STARTING)).thenReturn(java.util.Optional.of(held));
-        when(incus.exists("dev")).thenReturn(false);
+        when(locks.tryAcquire("dev", Metadata.OP_STARTING)).thenReturn(Optional.of(held));
+        when(incus.exists("dev")).thenReturn(true); // and no parent template recorded
         var subject = new IncusInstanceBackend(incus, locks);
 
         var e = assertThrows(ToolError.class, () -> subject.start("dev"));
         assertEquals(ToolError.Code.REFUSED, e.code);
-        assertTrue(e.getMessage().contains("no instance named 'dev'"), e.getMessage());
+        assertTrue(e.getMessage().contains("does not record a parent template"), e.getMessage());
+    }
+
+    @Test
+    void aStartOfAnInstanceThatVanishedIsNotFound() {
+        var locks = mock(InstanceLockManager.class);
+        var held = mock(InstanceLockManager.LockHandle.class);
+        when(locks.tryAcquire("dev", Metadata.OP_STARTING)).thenReturn(Optional.of(held));
+        when(incus.exists("dev")).thenReturn(false);
+        var subject = new IncusInstanceBackend(incus, locks);
+
+        var e = assertThrows(ToolError.class, () -> subject.start("dev"));
+        assertEquals(ToolError.Code.NOT_FOUND, e.code);
+        assertEquals("'dev' does not exist.", e.getMessage());
     }
 
     @Test
     void aStartIncusFailureRemainsUnavailable() {
         var locks = mock(InstanceLockManager.class);
         var held = mock(InstanceLockManager.LockHandle.class);
-        when(locks.tryAcquire("dev", Metadata.OP_STARTING)).thenReturn(java.util.Optional.of(held));
-        when(incus.exists("dev")).thenThrow(new dev.incusspawn.incus.IncusException("daemon down"));
+        when(locks.tryAcquire("dev", Metadata.OP_STARTING)).thenReturn(Optional.of(held));
+        when(incus.exists("dev")).thenThrow(new IncusException("daemon down"));
         var subject = new IncusInstanceBackend(incus, locks);
 
         var e = assertThrows(ToolError.class, () -> subject.start("dev"));
