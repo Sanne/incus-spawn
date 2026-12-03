@@ -1970,6 +1970,9 @@ public class MitmProxy {
                             context.set(proven == null ? passthroughContext(domain, caller, flow)
                                     : contextFor(state, domain, proven.caller(), proven.namespaces(), flow));
                             decided = 101;
+                        } catch (dev.incusspawn.config.AccountSelection.SignInAccountException e) {
+                            ProxyLog.warn("Refusing WebSocket to " + domain + " for " + describe(who.get(), address) + refusal(e));
+                            decided = 403;
                         } catch (dev.incusspawn.config.AccountResolver.UnknownAccountException
                                  | dev.incusspawn.config.AccountSelection.UnservableAccountException e) {
                             ProxyLog.warn("Refusing WebSocket to " + domain + " for " + describe(who.get(), address) + refusal(e));

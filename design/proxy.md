@@ -1238,6 +1238,7 @@ It then adds that moving the instance to an API key account moves its Codex onto
 It is decided by the account, never by the tool that sent it, so it holds for Gemini CLI, Pi and opencode as for agy still set up for a key, and for every tool that reads `OPENAI_API_KEY`.
 The check runs only while some account's shape says it holds its credential outside `config.yaml` (`AccountSelection.anySignInAccount`), read from the same config state that verified the request's proofs.
 The sign-in's own hosts never reach it, since their route answers them first.
+A WebSocket upgrade with such a proof gets a bare 403 instead, since `routeWebSocket` rejects a handshake with a status alone, so its reason is only in the proxy log.
 **What this does not cover yet:** the proxy intercepts a key domain only while some account of its namespace holds a key.
 On a host whose `openai` accounts are all ChatGPT ones, or whose `gemini` accounts are all Google ones, the request is not intercepted, so it goes to the provider with the guest's proof and comes back as an invalid key (#2495).
 A quota refusal on a real key, such as an instance pinned to the wrong key account, is Google's own answer and is relayed as it is: nothing in it says the account was the wrong one.
