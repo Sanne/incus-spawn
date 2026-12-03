@@ -239,14 +239,9 @@ class CredentialSetup {
         if ("claude".equals(toolName)) return config.getClaude().hasAuth();
         var proxyDef = tool.proxy();
         if (proxyDef == null) return false;
-        // A ChatGPT session is a configured credential too (#1332): its account holds no API key
+        // A ChatGPT session (#1332) or a Google sign-in (#2443) is a configured credential too: its account holds no API key
         for (var namespace : tool.credentialNamespaces()) {
-            if (!dev.incusspawn.proxy.ChatGptAccounts.NAMESPACE.equals(namespace)) continue;
-            var account = dev.incusspawn.config.AccountResolver.effectiveAccount(configTree, namespace,
-                    dev.incusspawn.config.AccountResolver.shapeOf(allTools, namespace), null);
-            if (!account.isBlank() && !dev.incusspawn.config.AccountResolver.INHERIT.equals(account)
-                    && dev.incusspawn.proxy.ChatGptAccounts.isChatGpt(configTree.path(namespace)
-                            .path("accounts").path(account))) return true;
+            if (ToolProxyResolver.accountHeldOutsideConfig(configTree, namespace, allTools, null)) return true;
         }
         boolean anyChecked = false;
         for (var entry : proxyDef.getConfiguration().entrySet()) {

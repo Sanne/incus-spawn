@@ -899,4 +899,35 @@ class CredentialPromptsTest {
         assertEquals("", saved("develocity.servers.old.host"));
         assertFalse(SpawnConfig.load().tree().toJsonString().contains("key-old"), SpawnConfig.load().tree().toJsonString());
     }
+
+    @Test
+    void hostedSignInAccountsAreShownAsSetUpAlreadyInTheCredentialMenu() throws Exception {
+        var config = seed("""
+                gemini:
+                  accounts:
+                    home:
+                      type: google
+                  default: home
+                openai:
+                  accounts:
+                    personal:
+                      type: chatgpt
+                  default: personal
+                """);
+        var tools = new LinkedHashMap<String, ToolSetup>();
+        tools.put("gemini-cli", new dev.incusspawn.tool.GeminiSetup());
+        tools.put("codex", new dev.incusspawn.tool.CodexSetup());
+        var prompts = new ScriptedPrompts().line("");
+        new CredentialSetup().selectCredentials(tools, config, prompts);
+        prompts.assertFullyConsumed();
+
+        var transcript = String.join("\n", prompts.conversation());
+        assertTrue(transcript.contains("Gemini Account (set up already)"), transcript);
+        assertTrue(transcript.contains("OpenAI Account (set up already)"), transcript);
+
+        var emptyPrompts = new ScriptedPrompts().line("");
+        new CredentialSetup().selectCredentials(tools, new SpawnConfig(), emptyPrompts);
+        emptyPrompts.assertFullyConsumed();
+        assertFalse(String.join("\n", emptyPrompts.conversation()).contains("(set up already)"));
+    }
 }
