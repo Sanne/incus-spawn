@@ -12,7 +12,6 @@ import dev.incusspawn.proxy.GoogleSessionStore;
 import dev.incusspawn.util.BuildOutput;
 import io.hyperfoil.tools.jjq.value.JqObject;
 import io.hyperfoil.tools.jjq.value.JqString;
-import io.hyperfoil.tools.jjq.value.JqValue;
 import io.hyperfoil.tools.jjq.value.JqValues;
 
 import java.util.LinkedHashMap;
@@ -33,46 +32,14 @@ public class GeminiSetup implements ToolSetup {
     static final String PLACEHOLDER_API_KEY = "gemini-placeholder";
     public static final String NAMESPACE = GoogleAccounts.NAMESPACE;
     static final String API_KEY = "apiKey";
-    static final String TYPE = "type";
-    static final String TYPE_API_KEY = "api-key";
+    static final String TYPE_API_KEY = AccountShape.TYPE_API_KEY;
 
     /**
      * An account is an API key ({@code apiKey}, {@code type} absent or {@code api-key}) or a Google
      * sign-in ({@code type: google}, no key here: the session file says whether it has signed in).
      * The flat, pre-accounts layout holds a key alone.
      */
-    static final AccountShape ACCOUNT_SHAPE = new AccountShape() {
-        private final AccountShape keyed = AccountShape.declared(List.of(API_KEY), List.of(TYPE, API_KEY));
-
-        @Override
-        public boolean hasFlatCredential(JqValue namespace) { return keyed.hasFlatCredential(namespace); }
-
-        @Override
-        public JqValue flatAccount(JqValue namespace) { return keyed.flatAccount(namespace); }
-
-        @Override
-        public List<String> flatKeys() { return keyed.flatKeys(); }
-
-        @Override
-        public boolean hasCredential(Map<String, String> values) {
-            return GoogleAccounts.TYPE.equals(values.get(TYPE)) || keyed.hasCredential(values);
-        }
-
-        @Override
-        public String problem(JqValue account, JqValue namespace) {
-            var type = account == null ? "" : account.pathText(TYPE, "").strip();
-            if (GoogleAccounts.TYPE.equals(type)) return "";
-            if (!type.isEmpty() && !TYPE_API_KEY.equals(type)) {
-                return "its type '" + type + "' is not '" + TYPE_API_KEY + "' or '" + GoogleAccounts.TYPE + "'";
-            }
-            var key = account == null ? "" : account.pathText(API_KEY, "").strip();
-            if (key.isEmpty() && namespace != null) key = namespace.pathText(API_KEY, "").strip();
-            return key.isEmpty() ? "it holds no credential" : "";
-        }
-
-        @Override
-        public boolean credentialOutsideConfig(JqValue account) { return GoogleAccounts.isGoogle(account); }
-    };
+    static final AccountShape ACCOUNT_SHAPE = AccountShape.keyOrSignIn(GoogleAccounts.TYPE);
 
     /** How a {@code type: google} account signs in: in an instance, through the proxy. */
     static final HostedSignIn GOOGLE_SIGN_IN = new HostedSignIn(GoogleAccounts.TYPE,
