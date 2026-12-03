@@ -31,6 +31,19 @@ import java.util.regex.Pattern;
 final class SkillInstaller {
     private static final Pattern GIT_SUFFIX = Pattern.compile("\\.git$");
 
+    private record Source(String resolved, String name) {
+        Source(String resolved, String entry, String repo, String definition) {
+            this(resolveSkillOrFail(resolved, repo, definition), isLocal(entry) ? localName(entry, resolved) : null);
+        }
+
+        private static String localName(String entry, String resolved) {
+            var name = Path.of(entry).normalize().getFileName();
+            if (name != null && !name.toString().isEmpty() && !name.toString().equals("..")) return name.toString();
+            var target = Path.of(resolved).getFileName();
+            return target == null ? "" : target.toString();
+        }
+    }
+
     private SkillInstaller() {}
 
     /** Agent home directory inside the container, shared across agents. */
@@ -66,7 +79,7 @@ final class SkillInstaller {
         // A skill can be declared by the image or by a tool it installs. Tools carry the
         // procedures that drive them, so the skill travels with the tool into every
         // template using it. Dedupe: two sources can name the same skill.
-        var resolvedSet = new LinkedHashSet<String>();
+        var resolvedSet = new LinkedHashSet<Source>();
         // A pinned pack's bare names, or ALL for every skill under its path (#2354).
         var packs = new LinkedHashMap<PinnedSkills.Pack, LinkedHashSet<String>>();
         var imageSkills = imageDef.getSkills();
@@ -74,7 +87,7 @@ final class SkillInstaller {
             if (imageSkills.isPinned() && isBare(entry)) {
                 packs.computeIfAbsent(pack(imageSkills), k -> new LinkedHashSet<>()).add(entry);
             } else {
-                resolvedSet.add(resolveSkillOrFail(confinedToProject(imageDef, entry),
+                resolvedSet.add(new Source(confinedToProject(imageDef, entry), entry,
                         imageSkills.getRepo(), "image definition"));
             }
         }
@@ -90,7 +103,7 @@ final class SkillInstaller {
                 if (toolSkills.isPinned() && isBare(entry)) {
                     packs.computeIfAbsent(pack(toolSkills), k -> new LinkedHashSet<>()).add(entry);
                 } else {
-                    resolvedSet.add(resolveSkillOrFail(confinedToProject(tool.name(), projectTools, entry),
+                    resolvedSet.add(new Source(confinedToProject(tool.name(), projectTools, entry), entry,
                             toolSkills.getRepo(), "tool '" + tool.name() + "'"));
                 }
             }
@@ -106,14 +119,15 @@ final class SkillInstaller {
 
             container.exec("mkdir", "-p", SKILLS_DIR);
 
-            for (var resolved : resolvedNames) {
+            for (var source : resolvedNames) {
+                var resolved = source.resolved();
                 BuildOutput.stepStart(resolved);
                 Path staging = null;
                 try {
                     Map<String, Path> skills;
                     if (isLocal(resolved)) {
                         staging = Files.createTempDirectory("isx-skills-");
-                        skills = LocalSkills.stage(Path.of(resolved), staging);
+                        skills = LocalSkills.stage(Path.of(resolved), source.name(), staging);
                     } else {
                         skills = fetchGitHubSkills(resolved, http, cache);
                     }

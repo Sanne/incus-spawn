@@ -640,9 +640,13 @@ Skill source formats:
 A local directory with its own `SKILL.md` installs as one skill.
 In a local catalog or a GitHub repository on `main` or `master`, isx looks for `SKILL.md` in `<name>/`, `skills/<name>/` and `skills/<category>/<name>/`.
 Each name must be unique within the catalog.
+Files below a discovered skill belong to that skill.
 
 For example, `hibernate/skills@hibernate-ecosystem` selects `skills/use/hibernate-ecosystem/`.
 isx copies the whole directory to `~/.agents/skills/hibernate-ecosystem/`.
+A local catalog reports linked directories as errors.
+You can name a linked skill directly to install it under the link’s name.
+
 isx caches GitHub skills on the host at `~/.cache/incus-spawn/skills/`.
 
 A template or tool in a project's `.incus-spawn/` directory reads a relative local path from the project's root.

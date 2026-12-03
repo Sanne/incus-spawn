@@ -29,7 +29,7 @@ class SkillsCacheTest {
         var other = Files.createDirectory(temp.resolve("other"));
         Files.writeString(other.resolve("SKILL.md"), "other");
         Files.createSymbolicLink(source, other);
-        assertThrows(IOException.class, () -> LocalSkills.stage(source, staging));
+        assertThrows(IOException.class, () -> LocalSkills.stage(source, "selected", staging));
         assertFalse(Files.exists(staging.resolve("selected/SKILL.md")));
     }
 
@@ -38,6 +38,7 @@ class SkillsCacheTest {
         try (var github = new FakeGitHub("o/r").file("legacy/SKILL.md", "legacy")
                 .file("skills/flat/SKILL.md", "flat").file("skills/users/query/SKILL.md", "query")
                 .file(ORM + "SKILL.md", "ORM").file(ORM + STYLE, "<style/>")
+                .file("skills/flat/templates/SKILL.md", "template")
                 .file(ORM + "scripts/check", "100755", "check")) {
             var cache = new SkillsCache(temp, github.apiBase(), github.rawBase());
             var http = HttpClient.newHttpClient();
@@ -54,17 +55,25 @@ class SkillsCacheTest {
 
     @Test
     void localCatalogAndDirectDirectoryKeepSupportingFiles() throws Exception {
-        for (var dir : new String[]{"legacy", "skills/flat", "skills/users/query", ORM}) {
+        for (var dir : new String[]{"legacy", "skills/flat", "skills/flat/templates", "skills/users/query", ORM}) {
             Files.writeString(Files.createDirectories(temp.resolve(dir)).resolve("SKILL.md"), dir);
         }
         var bytes = new byte[]{0, -1, 9};
         Files.write(temp.resolve(ORM).resolve(STYLE), bytes);
-        var skills = LocalSkills.stage(temp, Files.createTempDirectory(staging, "stage"));
+        var skills = LocalSkills.stage(temp, "catalog", Files.createTempDirectory(staging, "stage"));
         assertEquals(Set.of("legacy", "flat", "query", "hibernate-orm"), skills.keySet());
         assertArrayEquals(bytes, Files.readAllBytes(skills.get("hibernate-orm").resolve(STYLE)));
-        assertEquals(Set.of("hibernate-orm"), LocalSkills.stage(temp.resolve(ORM), Files.createTempDirectory(staging, "stage")).keySet());
+        assertEquals(Set.of("hibernate-orm"), LocalSkills.stage(temp.resolve(ORM), "hibernate-orm", Files.createTempDirectory(staging, "stage")).keySet());
         Files.createSymbolicLink(temp.resolve(ORM + "outside"), temp);
-        assertThrows(IOException.class, () -> LocalSkills.stage(temp, Files.createTempDirectory(staging, "stage")));
+        assertThrows(IOException.class, () -> LocalSkills.stage(temp, "catalog", Files.createTempDirectory(staging, "stage")));
+    }
+
+    @Test
+    void directoryLinkInCatalogNamesTheOffendingLink() throws Exception {
+        var link = temp.resolve("review");
+        Files.createSymbolicLink(link, Files.createDirectory(staging.resolve("v3")));
+        var failure = assertThrows(IOException.class, () -> LocalSkills.stage(temp, "catalog", staging));
+        assertTrue(failure.getMessage().contains(link.toString()));
     }
 
     @Test
@@ -99,7 +108,7 @@ class SkillsCacheTest {
             assertFalse(github.requests().stream().anyMatch(p -> p.startsWith("/raw/")));
         }
         for (var dir : new String[]{first, second}) Files.createFile(Files.createDirectories(temp.resolve(dir)).resolve("SKILL.md"));
-        var failure = assertThrows(IOException.class, () -> LocalSkills.stage(temp, Files.createTempDirectory(staging, "stage")));
+        var failure = assertThrows(IOException.class, () -> LocalSkills.stage(temp, "catalog", Files.createTempDirectory(staging, "stage")));
         assertTrue(failure.getMessage().contains(first) && failure.getMessage().contains(second));
     }
 }
