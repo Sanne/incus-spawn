@@ -330,8 +330,10 @@ The bar stays on the main screen rather than the alternate screen, which would c
 The menu matches encoded shortcuts by key code even when a guest requests associated text.
 It consumes their encoded releases after the menu closes, since the guest never saw the press.
 Only a press toggles the menu, and Caps Lock and Num Lock do not change the shortcut.
-Normal mode passes non-F12 bytes through -- a bare Esc at the end of a read immediately, since terminals write a key sequence whole and holding it back would delay vim's Esc by a keystroke, and a CSI too long to be F12 (a mouse report) untouched.
-Menu mode returns shortcut keys and swallows CSI and SS3 (`\eOA`) sequences whole.
+The parser consumes repeats and the release of an F12 press that toggled the menu, even if the modifiers change while the key is down.
+A modified F12 press goes to the guest with its repeats and release.
+Outside the menu, other input passes through, including long mouse reports and a bare Esc at the end of a read so vim sees it immediately.
+The open menu accepts printable shortcuts and Esc in both plain and kitty encodings and discards navigation sequences such as SS3 arrows.
 An Esc in menu mode consumes only itself, so a key typed right after it (or Alt+key) reaches the shell once the menu closes.
 `OutputBoundary` lets BEL end only an OSC: DCS, APC, PM and SOS end at ST.
 Each result reports how many bytes it consumed, and the caller feeds the rest of the read again.

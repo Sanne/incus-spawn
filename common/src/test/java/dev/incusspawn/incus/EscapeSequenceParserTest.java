@@ -46,13 +46,29 @@ class EscapeSequenceParserTest {
         for (boolean menu : new boolean[]{false, true}) {
             var parser = new EscapeSequenceParser();
             parser.setMenuMode(menu);
-            for (var params : new String[]{"24;1", "24;193:1", "24;:1", "24;65:2", "24;129:3", "24;256:3"}) {
+            for (var params : new String[]{"24;1", "24;193:1", "24;:1", "24;65:2", "24;129:3", "24;1", "24;256:3"}) {
                 var prefix = ("\033[" + params).getBytes();
                 assertEquals(0, parser.feed(prefix, 0, prefix.length).toForward().length);
                 var result = parser.feed(new byte[]{'~'}, 0, 1);
                 assertEquals(!params.endsWith(":2") && !params.endsWith(":3"), result.f12Detected());
                 assertEquals(0, result.toForward().length);
                 assertEquals(0, result.menuKey());
+            }
+        }
+    }
+
+    @Test
+    void modifiedF12PressAndItsRepeatAndReleaseReachTheGuest() {
+        for (boolean menu : new boolean[]{false, true}) {
+            var parser = new EscapeSequenceParser();
+            var plain = "\033[24~".getBytes();
+            assertTrue(parser.feed(plain, 0, plain.length).f12Detected());
+            parser.setMenuMode(menu);
+            // The legacy press had no release. The new Ctrl+F12 press belongs to the guest,
+            // even if Ctrl is lifted before F12.
+            for (var sequence : new String[]{"\033[24;5:1~", "\033[24;5:2~", "\033[24;1:3~", "\033[24;5:3~"}) {
+                var bytes = sequence.getBytes();
+                assertArrayEquals(bytes, parser.feed(bytes, 0, bytes.length).toForward());
             }
         }
     }
