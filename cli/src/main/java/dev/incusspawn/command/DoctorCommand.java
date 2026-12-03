@@ -360,6 +360,9 @@ public class DoctorCommand extends BaseCommand {
             findings.add(missingBridge);
         }
         findings.add(checkInstanceAccounts());
+        var sshEntries = sshEntryFinding(dev.incusspawn.ssh.SshKeyManager.hostsWithMissingIsx(),
+                dev.incusspawn.ssh.SshKeyManager.isxPath());
+        if (sshEntries != null) findings.add(sshEntries);
         findings.addAll(checkTemplates());
         findings.addAll(checkBaseImages());
         if (deepChecks()) {
@@ -2360,6 +2363,30 @@ public class DoctorCommand extends BaseCommand {
             return Finding.warn("Instance credential accounts",
                     "(could not check: " + e.getMessage() + ")", null);
         }
+    }
+
+    /**
+     * The SSH Host entries that run an isx no longer there, as after isx moved from one install
+     * channel to another (#2916), or null when there are none. Reported only: the next instance
+     * isx starts rewrites every entry, so doctor changes nothing.
+     *
+     * @param missing each entry's Host alias, with the isx path it runs
+     * @param isx the isx a start points them at, {@code SshKeyManager.isxPath()}: when it is not
+     *     there either, a start repoints nothing, so the advice is to put isx on the {@code PATH}
+     */
+    static Finding sshEntryFinding(java.util.Map<String, String> missing, String isx) {
+        if (missing.isEmpty()) return null;
+        var paths = String.join(", ", new java.util.LinkedHashSet<>(missing.values()));
+        var advice = dev.incusspawn.ssh.SshKeyManager.isRunnable(isx)
+                ? "The next instance with SSH that isx starts or restarts points every such entry at " + isx
+                        + "; 'isx start <name>' on a stopped one does it"
+                : "No isx is on the PATH, so a start does not repoint them: put isx on the PATH,"
+                        + " then start or restart an instance with SSH";
+        return Finding.warn("SSH entries of instances",
+                "('ssh' fails for " + String.join(", ", missing.keySet()) + ", since "
+                        + (missing.size() == 1 ? "its entry runs" : "their entries run")
+                        + " an isx that is not there: " + paths + ")",
+                new Remediation(advice, false, null));
     }
 
     private Finding checkInstanceSubnets() {

@@ -378,7 +378,8 @@ incus-spawn manages a dedicated SSH key pair, per-instance SSH configuration and
    agentuser can still swap one in between that test and the read, which then only tells root whether another file holds a public key, within the same bound.
    A commented-out line does not count as the key.
    The probe also prints sshd's host keys, which `waitForReady` returns as its answer, and the start pins them before it checks the block (#1863).
-   The Host block is written only when the managed config has none, one with another `Hostname`, or one from before host keys were pinned, from the stamped static address.
+   The Host block is written only when the managed config has none, one with another `Hostname`, one from before host keys were pinned, or one that runs an isx that is gone, from the stamped static address.
+   It is also written while any other block runs an isx that is gone, since that write repoints them (#2916).
    The pin is rewritten only when it differs from what the probe reported.
    So a start pays no Incus request and no write for either.
    A TUI restart pins from its probe the same way.
@@ -398,6 +399,15 @@ incus-spawn manages a dedicated SSH key pair, per-instance SSH configuration and
   Waiting on the sshd tool's `ready:` check at every start was the alternative, but it would charge that second to starts that never use SSH.
   Retrying the exec after a refusal cannot work, since ssh has already written its banner into the first one's stdin.
   The probe reads the socket table rather than connecting, so a ready instance pays one `grep` and sshd does not log a connection.
+- **A block follows isx when it moves** (#2916): a Host block runs isx by the absolute path `SshKeyManager.isxPath()` resolves, the first `isx` on the `PATH`.
+  When a person moves between install channels, such as a build in `~/.local/bin` swapped for the package in `/usr/bin`, the old path is gone and `ssh <name>` fails with "No such file or directory".
+  So a block whose isx is gone counts as stale, and every write of a block also points every other such block at the current isx, in the same locked write.
+  A block running another isx that is still there stays as it is, so an isx started with another `PATH`, such as a GUI app's, never rewrites working blocks to its own path, or to a fallback that is not there.
+  A start writes its own block while any block runs an isx that is gone, even when its own block is current, as for an instance branched since the move.
+  So the first instance isx starts after a move heals the ones already running, which no start would reach.
+  An isx that is gone itself, such as the `~/.local/bin/isx` fallback of one whose `PATH` lists none, repoints nothing, since it would only swap one missing path for another.
+  `isx doctor` names the blocks whose isx is missing and changes nothing.
+  The path is normalized and never made canonical: Homebrew's link in its prefix stays put across upgrades, while the versioned Cellar path it points at does not.
 - **`Hostname` as a label** (4e271acb, #211): JetBrains Gateway resolves the host before it runs the `ProxyCommand`, and without the line it reported the instance name as not resolvable.
   It never dials that address: Gateway 2026.2 runs the `ProxyCommand` on macOS too, and logs the connection as `<Hostname>:<Port>` (#1600).
 - **Host keys pinned by the instance's name** (#1863): `StrictHostKeyChecking no` alone leaves a client that forces `yes` on its command line with nothing to check.
