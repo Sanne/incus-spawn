@@ -39,8 +39,8 @@ downloads:
 
   # The IDE Index MCP Server plugin, installed by run_as_user below when index-mcp is true. It is
   # fetched on every build, and the upstream watch moves its pin (item idea-index-plugin).
-  - url: https://github.com/hechtcarmel/jetbrains-index-mcp-plugin/releases/download/5.20.9/jetbrains-index-mcp-plugin-5.20.9-signed.zip
-    sha256: ea3e87ffdae327f607aa93bccc295ac9fe6f8b6085ff6e520927e60c26eea37d
+  - url: https://github.com/hechtcarmel/jetbrains-index-mcp-plugin/releases/download/5.20.10/jetbrains-index-mcp-plugin-5.20.10-signed.zip
+    sha256: b9b12d37578234bb33fff70acb93e97b091cc529e6eacf319045eb1a803a72f0
     destination_file: /opt/index-mcp-plugin.zip
 
 run:
