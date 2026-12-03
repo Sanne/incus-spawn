@@ -40,8 +40,7 @@ import java.util.regex.Pattern;
  * resolved too, and a tag that has moved to another commit fails the fetch.
  * <p>
  * Packs are cached on the host at {@code <cache>/skills-pinned/<owner>/<repo>/<commit>/<path>/<skill>/},
- * beside the unpinned skills' cache rather than in it, whose {@code owner/repo@a/b} paths an
- * unchecked skill name could otherwise make land here.
+ * separate from the cache for skills fetched from a moving branch.
  * A commit never changes, so a cached skill is reused without any request.
  */
 public final class PinnedSkills {
@@ -53,7 +52,7 @@ public final class PinnedSkills {
     /** The marker of a pack whose every skill was fetched: its names, one per line. */
     private static final String ALL_MARKER = ".all";
     private static final long MAX_FILE_BYTES = 8L << 20;
-    private static final long MAX_PACK_BYTES = 64L << 20;
+    static final long MAX_PACK_BYTES = 64L << 20;
     private static final int MAX_TAG_HOPS = 5;
 
     private final Path cacheDir;
@@ -149,7 +148,7 @@ public final class PinnedSkills {
         var result = new LinkedHashMap<String, Path>();
         for (var name : wanted) {
             var target = root.resolve(name);
-            if (!isComplete(target)) stage(pack, name, tree, target, http, budget);
+            if (!isComplete(target)) stage(pack.repo(), pack.commit(), pack.describe(), pack.prefix() + name, tree, target, http, budget);
             result.put(name, target);
         }
         if (names.isEmpty()) Files.writeString(root.resolve(ALL_MARKER), String.join("\n", wanted) + "\n");
@@ -199,13 +198,17 @@ public final class PinnedSkills {
         }
     }
 
-    private record Entry(String path, String mode, String type, String sha, long size) {}
+    record Entry(String path, String mode, String type, String sha, long size) {}
 
     private List<Entry> readTree(Pack pack, HttpClient http) throws IOException, InterruptedException {
         var json = getJson(apiBase + "/repos/" + pack.repo() + "/git/trees/" + pack.commit() + "?recursive=1",
                 http, "the tree of " + pack.repo() + " at " + pack.commit());
+        return parseTree(json, pack.repo());
+    }
+
+    static List<Entry> parseTree(JqValue json, String repo) throws IOException {
         if (json.path("truncated").asBoolean(false)) {
-            throw new IOException("GitHub truncated the tree of " + pack.repo() + " at " + pack.commit()
+            throw new IOException("GitHub truncated the tree of " + repo
                     + "; isx cannot read a repository that large for skills");
         }
         var entries = new ArrayList<Entry>();
@@ -229,39 +232,41 @@ public final class PinnedSkills {
         return names;
     }
 
-    private void stage(Pack pack, String name, List<Entry> tree, Path target, HttpClient http, long[] budget)
+    void stage(String repo, String revision, String description, String directory, List<Entry> tree,
+            Path target, HttpClient http, long[] budget)
             throws IOException, InterruptedException {
-        var skillPrefix = pack.prefix() + name + "/";
+        var skillPrefix = directory + "/";
+        var name = target.getFileName().toString();
         var files = new ArrayList<Entry>();
         boolean hasSkillMd = false;
         for (var e : tree) {
             if (!e.path().startsWith(skillPrefix)) continue;
             var relative = e.path().substring(skillPrefix.length());
             if (pathProblem(relative) != null) {
-                throw new IOException("Skill '" + name + "' in " + pack.describe() + " holds an unsafe path: " + e.path());
+                throw new IOException("Skill '" + name + "' in " + description + " holds an unsafe path: " + e.path());
             }
             switch (e.type()) {
                 case "tree" -> { continue; }
                 case "blob" -> {
                     if (!e.mode().equals("100644") && !e.mode().equals("100755")) {
-                        throw new IOException("Skill '" + name + "' in " + pack.describe() + " holds " + e.path()
+                        throw new IOException("Skill '" + name + "' in " + description + " holds " + e.path()
                                 + (e.mode().equals("120000") ? ", a symlink" : " with mode " + e.mode())
                                 + "; isx installs only regular files");
                     }
                 }
-                default -> throw new IOException("Skill '" + name + "' in " + pack.describe() + " holds " + e.path()
+                default -> throw new IOException("Skill '" + name + "' in " + description + " holds " + e.path()
                         + ", a " + e.type() + "; isx installs only regular files");
             }
             if (e.size() > MAX_FILE_BYTES || (budget[0] -= e.size()) < 0) {
-                throw new IOException("Skill '" + name + "' in " + pack.describe() + " is too large to install ("
+                throw new IOException("Skill '" + name + "' in " + description + " is too large to install ("
                         + e.path() + ")");
             }
             if (relative.equals("SKILL.md")) hasSkillMd = true;
             files.add(e);
         }
         if (!hasSkillMd) {
-            throw new IOException("Skill '" + name + "' not found in " + pack.describe() + ": no "
-                    + skillPrefix + "SKILL.md at commit " + pack.commit());
+            throw new IOException("Skill '" + name + "' not found in " + description + ": no "
+                    + skillPrefix + "SKILL.md at " + revision);
         }
 
         Files.createDirectories(target.getParent());
@@ -270,10 +275,10 @@ public final class PinnedSkills {
             // A temporary directory is 0700, and it becomes the skill's directory in the container.
             Files.setPosixFilePermissions(staging, PosixFilePermissions.fromString("rwxr-xr-x"));
             for (var e : files) {
-                var bytes = getBytes(rawBase + "/" + pack.repo() + "/" + pack.commit() + "/" + encodePath(e.path()), http,
-                        e.path() + " of " + pack.repo(), e.size());
+                var bytes = getBytes(rawBase + "/" + repo + "/" + revision + "/" + encodePath(e.path()), http,
+                        e.path() + " of " + repo, e.size());
                 if (!gitBlobId(bytes).equals(e.sha())) {
-                    throw new IOException(e.path() + " of " + pack.repo() + " at " + pack.commit()
+                    throw new IOException(e.path() + " of " + repo + " at " + revision
                             + " does not match the commit's tree");
                 }
                 var file = staging.resolve(e.path().substring(skillPrefix.length()));

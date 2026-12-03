@@ -618,12 +618,12 @@ skills:
 ```
 
 There is no implicit default catalog: `repo` is only needed to resolve bare skill names, such as `security-review` above.
-When all entries use the fully qualified `owner/repo@skill` or `owner/repo` form, you can omit `repo` and use the list shorthand:
+When each entry names its source, you can omit `repo` and use the list shorthand.
 
 ```yaml
 skills:
-  - xixu-me/skills@xget
-  - myorg/catalog
+  - hibernate/skills@hibernate-ecosystem
+  - ./team-skills
 ```
 
 Skill source formats:
@@ -637,9 +637,13 @@ Skill source formats:
 | `/absolute/path` | A local directory, by absolute path |
 | `skill-name` | A bare name, resolved against the `skills.repo` field, which bare names require |
 
-A local directory that holds a `SKILL.md` is one skill, named after the directory; otherwise each subdirectory with a `SKILL.md` is one.
-From a GitHub repo, every top-level `<name>/SKILL.md` on `main` or `master` is a skill.
-Only the `SKILL.md` is installed; isx caches the GitHub ones on the host at `~/.cache/incus-spawn/skills/`.
+A local directory with its own `SKILL.md` installs as one skill.
+In a local catalog or a GitHub repository on `main` or `master`, isx looks for `SKILL.md` in `<name>/`, `skills/<name>/` and `skills/<category>/<name>/`.
+Each name must be unique within the catalog.
+
+For example, `hibernate/skills@hibernate-ecosystem` selects `skills/use/hibernate-ecosystem/`.
+isx copies the whole directory to `~/.agents/skills/hibernate-ecosystem/`.
+isx caches GitHub skills on the host at `~/.cache/incus-spawn/skills/`.
 
 A template or tool in a project's `.incus-spawn/` directory reads a relative local path from the project's root.
 It may name a local directory only inside its project, and the build fails otherwise.

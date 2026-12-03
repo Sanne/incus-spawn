@@ -967,7 +967,9 @@ The host cache is keyed by commit, so it is immutable and asks nothing once warm
 Each skill is installed as its whole directory, so a `references/` folder its `SKILL.md` links to arrives too, and a re-pin removes the old directory first, so a dropped file does not linger.
 A tree entry that is a symlink, a submodule or a path with `.` or `..` is refused, as is a file over 8 MiB or a pack over 64 MiB.
 One skill name from two different pins in one layer fails the build, rather than letting the later one silently win.
-Entries without `ref` keep the unpinned behaviour, `main` or `master` and `SKILL.md` alone.
+Unpinned GitHub catalogs track `main` or `master` and revalidate the cached tree with its ETag.
+The tree ID keys each downloaded directory so a build can reuse a complete skill with its supporting files.
+Categories organize a catalog while each agent installs by name, so discovery rejects two paths with the same name.
 
 Alternatives that lost.
 Skills from the tool's release archive would share the binary's checksum, but rgctl's tarball holds only the binary and pinchtab ships bare binaries.
@@ -979,7 +981,7 @@ A folder already there holds agy's or the user's skills, so each is copied into 
 Slash commands stay out of scope, since every agent lays them out differently.
 
 A local skill source of a project-local template or tool is read by the host, so it is confined to its project on real paths, symlinks included, as host-resources are (`HostResourceSetup.confinedSkillSource`).
-The pinned cache lives beside the unpinned one (`skills-pinned/`), never inside it, since an unpinned entry's unchecked `owner/repo@a/b` path could otherwise write where a pinned build trusts the cache.
+The pinned cache lives beside the unpinned one (`skills-pinned/`), never inside it, so a pinned build only trusts content fetched for a verified release.
 
 **Package deduplication**: Before installing packages, the build walks the parent chain and collects all packages from ancestor images and their tools.
 These are subtracted from the current image's package list so derived images only install what's new.

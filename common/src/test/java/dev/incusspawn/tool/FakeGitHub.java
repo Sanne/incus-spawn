@@ -77,10 +77,10 @@ public final class FakeGitHub implements AutoCloseable {
             send(exchange, "{\"object\":{\"type\":\"tag\",\"sha\":\"" + TAG_OBJECT + "\"}}");
         } else if (path.equals(api + "/git/tags/" + TAG_OBJECT)) {
             send(exchange, "{\"object\":{\"type\":\"commit\",\"sha\":\"" + tagNames + "\"}}");
-        } else if (path.equals(api + "/git/trees/" + COMMIT) && "recursive=1".equals(query)) {
+        } else if ((path.equals(api + "/git/trees/" + COMMIT) || path.equals(api + "/git/trees/main")) && "recursive=1".equals(query)) {
             send(exchange, tree());
-        } else if (path.startsWith("/raw/" + repo + "/" + COMMIT + "/")) {
-            var file = java.net.URLDecoder.decode(path.substring(("/raw/" + repo + "/" + COMMIT + "/").length()),
+        } else if (path.startsWith("/raw/" + repo + "/" + COMMIT + "/") || path.startsWith("/raw/" + repo + "/main/")) {
+            var file = java.net.URLDecoder.decode(path.substring(path.indexOf('/', ("/raw/" + repo + "/").length()) + 1),
                     StandardCharsets.UTF_8);
             var f = files.get(file);
             if (f == null) { exchange.sendResponseHeaders(404, -1); exchange.close(); return; }
