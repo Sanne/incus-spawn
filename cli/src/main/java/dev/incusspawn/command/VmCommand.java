@@ -115,7 +115,7 @@ public class VmCommand extends BaseCommand {
                 BuildOutput.step("Appliance update pending (" + skew.running() + " → " + skew.installed() + ").");
             }
             BuildOutput.step("Running instances will be stopped.");
-            if (!CleanCommand.confirm("Restart the VM?", yes)) {
+            if (!confirm("Restart the VM?", yes)) {
                 return CommandResult.SUCCESS;
             }
             BuildOutput.header("Restarting VM");
@@ -245,7 +245,7 @@ public class VmCommand extends BaseCommand {
             if (wasRunning) {
                 BuildOutput.step("The VM will be restarted; running instances will be interrupted.");
             }
-            if (!CleanCommand.confirm("Continue?", yes)) {
+            if (!confirm("Continue?", yes)) {
                 return CommandResult.SUCCESS;
             }
 
