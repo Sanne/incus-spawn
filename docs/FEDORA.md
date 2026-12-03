@@ -203,8 +203,11 @@ Stock Fedora opens them to every group ID, which a container refuses, since the 
 
 A VM has its own kernel and no ID map, so Fedora's own range would work there too, but the same file applies and the range is `0 65535` in a VM as well.
 
-On a base image without this file, `ping` run by `agentuser` fails with `socket: Operation not permitted`, and `sudo ping` works.
+Base images before `fedora-45-20261202` lack this file.
+On them, `ping` run by `agentuser` fails with `socket: Operation not permitted`, while `sudo ping` works.
+
 Rebuild the template and branch it again to get the fix.
+`isx doctor` warns about the templates and containers on such a Fedora 45 base image.
 Until then, `echo "0 65535" | sudo tee /proc/sys/net/ipv4/ping_group_range` fixes the running instance until it restarts.
 
 A base image pinned by an `isx update-base <tag>` from before this file keeps the old behaviour until `isx update-base <tag>` pins a newer one, or `isx update-base --latest` unpins it.
