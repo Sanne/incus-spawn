@@ -17,16 +17,28 @@ class EscapeSequenceParserTest {
     }
 
     @Test
-    void advertisedHostKeyWorksAcrossReadsInShellAndMenu() {
-        for (var key : new String[]{"\033[12^", "\033OX", "\033[24;1u", "\033?z"}) {
-            for (boolean menu : new boolean[]{false, true}) {
-                var bytes = key.getBytes();
-                var parser = new EscapeSequenceParser(bytes);
-                parser.setMenuMode(menu);
-                assertEquals(0, parser.feed(bytes, 0, 2).toForward().length);
-                assertTrue(parser.feed(bytes, 2, bytes.length - 2).f12Detected());
-            }
+    void menuOwnsShortcutAndEscapeUntilRelease() {
+        for (var key : new int[]{118, 27}) {
+            var parser = new EscapeSequenceParser();
+            parser.setMenuMode(true);
+            var press = ("\033[" + key + ";;" + key + "u").getBytes();
+            assertEquals(key, parser.feed(press, 0, press.length).menuKey());
+            parser.setMenuMode(false);
+            var release = ("\033[" + key + ";2:3u").getBytes();
+            var input = ("x\033[" + key + ";1:2u" + new String(release) + "y").getBytes();
+            assertArrayEquals("xy".getBytes(), parser.feed(input, 0, input.length).toForward());
+            assertArrayEquals(release, parser.feed(release, 0, release.length).toForward());
         }
+    }
+
+    @Test
+    void plainMenuShortcutCanHaveAnEncodedRelease() {
+        var parser = new EscapeSequenceParser();
+        parser.setMenuMode(true);
+        assertEquals('v', parser.feed(new byte[]{'v'}, 0, 1).menuKey());
+        parser.setMenuMode(false);
+        var input = "\033[118;1:3u".getBytes();
+        assertEquals(0, parser.feed(input, 0, input.length).toForward().length);
     }
 
     @Test
@@ -34,7 +46,7 @@ class EscapeSequenceParserTest {
         for (boolean menu : new boolean[]{false, true}) {
             var parser = new EscapeSequenceParser();
             parser.setMenuMode(menu);
-            for (var params : new String[]{"24;1", "24;193:1", "24;:1", "24;65:2", "24;129:3"}) {
+            for (var params : new String[]{"24;1", "24;193:1", "24;:1", "24;65:2", "24;129:3", "24;256:3"}) {
                 var prefix = ("\033[" + params).getBytes();
                 assertEquals(0, parser.feed(prefix, 0, prefix.length).toForward().length);
                 var result = parser.feed(new byte[]{'~'}, 0, 1);

@@ -1124,7 +1124,7 @@ class IncusApi {
                     } catch (InterruptedException ignored) {}
                 });
 
-                var f12Parser = inputParserFor(statusBar, term);
+                var f12Parser = inputParserFor(statusBar);
                 var stdinThread = Thread.ofPlatform().daemon().start(() -> {
                     try {
                         var buf = java.nio.ByteBuffer.allocate(STDIN_CHUNK); // a paste or a pipe, too
@@ -1890,8 +1890,8 @@ class IncusApi {
     // ---- Terminal raw mode (for interactive PTY shell) ----
 
     /** The parser that takes F12 and the menu's keys out of the input, or null to forward every byte. */
-    static EscapeSequenceParser inputParserFor(ShellStatusBar statusBar, String term) {
-        return statusBar != null && statusBar.interceptsF12() ? EscapeSequenceParser.forHost(term) : null;
+    static EscapeSequenceParser inputParserFor(ShellStatusBar statusBar) {
+        return statusBar != null && statusBar.interceptsF12() ? new EscapeSequenceParser() : null;
     }
 
     /**
