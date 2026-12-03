@@ -1,9 +1,9 @@
 package dev.incusspawn.incus;
 
 /**
- * Detect the host terminal’s F12 and kitty F12 events in raw shell input.
+ * Detect legacy F12 and kitty key events in raw shell input.
  *
- * <p>In normal mode, all non-F12 input passes through unchanged. Partial escape
+ * <p>In normal mode, guest input passes through unchanged. Partial escape
  * sequences are buffered across {@code feed()} calls and flushed when they turn
  * out not to be F12.
  *
@@ -36,45 +36,12 @@ public class EscapeSequenceParser {
         }
     }
 
-    private enum State { NORMAL, ESC, CSI, SS3, HOST }
+    private enum State { NORMAL, ESC, CSI, SS3 }
 
     private State state = State.NORMAL;
-    private final byte[] hostF12;
-    private final byte[] pending;
-
-    public EscapeSequenceParser() {
-        this(new byte[0]);
-    }
-
-    EscapeSequenceParser(byte[] hostF12) {
-        this.hostF12 = hostF12;
-        pending = new byte[Math.max(12, hostF12.length)];
-    }
-
-    static EscapeSequenceParser forHost(String term) {
-        if (term != null && !term.isBlank()) {
-            try {
-                var process = new ProcessBuilder("tput", "-T", term, "kf12")
-                        .redirectError(ProcessBuilder.Redirect.DISCARD).start();
-                try (var stdout = process.getInputStream()) {
-                    if (process.waitFor(250, java.util.concurrent.TimeUnit.MILLISECONDS)
-                            && process.exitValue() == 0) {
-                        var key = stdout.readNBytes(65);
-                        if (key.length >= 3 && key.length <= 64 && key[0] == 0x1b) {
-                            return new EscapeSequenceParser(key);
-                        }
-                    }
-                } finally {
-                    process.destroyForcibly();
-                }
-            } catch (java.io.IOException ignored) {
-                // The built-in F12 encodings also work on hosts without tput.
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-        }
-        return new EscapeSequenceParser();
-    }
+    private final byte[] pending = new byte[64];
+    // Several keys can be down when a shortcut closes the menu.
+    private final boolean[] menuPress = new boolean[127];
     private int pendingLen = 0;
     private boolean menuMode = false;
 
@@ -114,18 +81,14 @@ public class EscapeSequenceParser {
                     pending[pendingLen++] = data[i];
                     state = State.ESC;
                 } else if (!menuMode) {
+                    if (b >= 32 && b < menuPress.length) menuPress[b] = false;
                     out[outLen++] = data[i];
                 } else if (b >= 0x20 && b <= 0x7e) {
-                    return Result.menu(data[i], i + 1 - off);
+                    return menuKey(data[i], i + 1 - off);
                 }
                 continue;
             }
 
-            boolean hostPrefix = matchesHostPrefix(data[i]);
-            if (hostPrefix && pendingLen + 1 == hostF12.length) {
-                reset();
-                return Result.f12(out, outLen, i + 1 - off);
-            }
             if (state == State.ESC && b == '[') {
                 pending[pendingLen++] = data[i];
                 state = State.CSI;
@@ -135,18 +98,13 @@ public class EscapeSequenceParser {
                 pending[pendingLen++] = data[i];
                 continue;
             }
-            if (hostPrefix) {
-                pending[pendingLen++] = data[i];
-                state = State.HOST;
-                continue;
-            }
             if (state == State.ESC && menuMode) {
                 if (b == 'O') {
                     state = State.SS3;
                     continue;
                 }
                 reset();
-                return Result.menu((byte) 0x1b, i - off);
+                return menuKey((byte) 0x1b, i - off);
             }
             if (state == State.CSI) {
                 int event = f12Event(data[i]);
@@ -155,11 +113,24 @@ public class EscapeSequenceParser {
                     if (event == 1) return Result.f12(out, outLen, i + 1 - off);
                     continue;
                 }
-                if (menuMode && b == 'u') {
-                    byte shortcut = kittyMenuKey();
-                    if (shortcut != 0) {
-                        reset();
-                        return Result.menu(shortcut, i + 1 - off);
+                if (b == 'u' && pendingLen < pending.length) {
+                    int pos = 2;
+                    int key = 0;
+                    while (pos < pendingLen && isDigit(pending[pos]) && key <= 126) {
+                        key = key * 10 + pending[pos++] - '0';
+                    }
+                    if (key == 27 || (key >= 32 && key <= 126)) {
+                        int keyEvent = kittyEvent(pos, true);
+                        if (keyEvent == 1 && menuMode) {
+                            reset();
+                            return menuKey((byte) key, i + 1 - off);
+                        }
+                        if (menuPress[key] && (keyEvent == 3 || Math.abs(keyEvent) == 2)) {
+                            if (keyEvent == 3) menuPress[key] = false;
+                            reset();
+                            continue;
+                        }
+                        if (Math.abs(keyEvent) == 1) menuPress[key] = false;
                     }
                 }
                 if (menuMode && pendingLen == pending.length && b >= 0x30 && b <= 0x3f) {
@@ -177,10 +148,15 @@ public class EscapeSequenceParser {
 
         if (state == State.ESC) {
             reset();
-            if (menuMode) return Result.menu((byte) 0x1b, len);
+            if (menuMode) return menuKey((byte) 0x1b, len);
             out[outLen++] = 0x1b;
         }
         return Result.forward(out, outLen, len);
+    }
+
+    private Result menuKey(byte key, int consumed) {
+        menuPress[key] = true;
+        return Result.menu(key, consumed);
     }
 
     private void reset() {
@@ -188,47 +164,39 @@ public class EscapeSequenceParser {
         pendingLen = 0;
     }
 
-    private boolean matchesHostPrefix(byte next) {
-        return pendingLen < hostF12.length && hostF12[pendingLen] == next
-                && java.util.Arrays.equals(pending, 0, pendingLen, hostF12, 0, pendingLen);
-    }
-
     /** Kitty event type (press, repeat, release), or zero for input belonging to the guest. */
     private int f12Event(byte finalByte) {
         // The menu discards parameters beyond the buffer. A full buffer cannot be a match.
         if (finalByte != '~' || pendingLen < 4 || pendingLen == pending.length) return 0;
         if (pending[2] != '2' || pending[3] != '4') return 0;
-        return unmodifiedEvent(4);
+        return Math.max(0, kittyEvent(4, false));
     }
 
-    /** Escape and printable ASCII shortcuts when the guest requests encoded key presses. */
-    private byte kittyMenuKey() {
-        if (pendingLen == pending.length) return 0;
-        int key = 0;
-        int pos = 2;
-        while (pos < pendingLen && pending[pos] >= '0' && pending[pos] <= '9') {
-            key = key * 10 + pending[pos++] - '0';
-            if (key > 126) return 0;
-        }
-        if (key != 27 && key < 32) return 0;
-        return unmodifiedEvent(pos) == 1 ? (byte) key : 0;
+    private static boolean isDigit(byte b) {
+        return b >= '0' && b <= '9';
     }
 
-    private int unmodifiedEvent(int pos) {
+    /** Modified presses and repeats are negative. A release belongs to the key regardless of modifiers. */
+    private int kittyEvent(int pos, boolean allowsText) {
         if (pos == pendingLen) return 1;
         if (pending[pos++] != ';') return 0;
-
-        int start = pos;
-        int modifiers = 0;
-        while (pos < pendingLen && pending[pos] >= '0' && pending[pos] <= '9') {
-            modifiers = modifiers * 10 + pending[pos++] - '0';
-            if (modifiers > 193) return 0;
+        int modifiers = 1;
+        if (pos < pendingLen && isDigit(pending[pos])) {
+            modifiers = 0;
+            while (pos < pendingLen && isDigit(pending[pos])) {
+                modifiers = modifiers * 10 + pending[pos++] - '0';
+                if (modifiers > 256) return 0;
+            }
+            if (modifiers == 0) return 0;
         }
-        // Kitty adds one to the modifier mask. Caps Lock and Num Lock do not change the binding.
-        if (pos != start && ((modifiers - 1) & ~(64 | 128)) != 0) return 0;
-        if (pos == pendingLen) return 1;
-        if (pos + 2 != pendingLen || pending[pos] != ':') return 0;
-        int event = pending[pos + 1] - '0';
-        return event >= 1 && event <= 3 ? event : 0;
+        int event = 1;
+        if (pos < pendingLen && pending[pos] == ':') {
+            if (++pos == pendingLen) return 0;
+            event = pending[pos++] - '0';
+            if (event < 1 || event > 3) return 0;
+        }
+        if (pos < pendingLen && !(allowsText && pending[pos] == ';')) return 0;
+        boolean plain = ((modifiers - 1) & ~(64 | 128)) == 0;
+        return plain || event == 3 ? event : -event;
     }
 }
