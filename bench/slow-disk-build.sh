@@ -33,6 +33,27 @@
 #             with Git's default flushes and with `core.fsync=none`, each followed by `sync -f`
 #             (in a VM, the clone's time also covers the guest's own `sync`).
 #             This is the Git half of the question, which the build rows cannot answer.
+#   atime     with --atime, an offline Maven build of a Quarkus application in fresh branches of
+#             one prepared instance, with the branch's root mounted `relatime` (a container's
+#             default) and `noatime` (a VM's, since the base image's fstab sets it), switched by
+#             a bind remount inside the guest, which an unprivileged container may do (#2860).
+#             The prepared instance is an `isx branch` of the template that resolved the build's
+#             dependencies online and then dated every file under /root, /usr and /opt as read
+#             three days ago with `touch -a`, which also sets the file's ctime to now. `relatime`
+#             gives a new read time to a file whose read time is older than its mtime or ctime,
+#             or more than a day old, so every one of them is due one by its ctime alone, as an
+#             installed package's files are (rpm dates them as the build, their ctime is the
+#             install). A container boots `relatime` and a VM `noatime` (its fstab); the files a
+#             container's boot reads get their new read time before the build, so neither mode
+#             counts them or their writes, and a container `noatime` from boot would save those
+#             too. Each row is `isx branch` from it with --branch-cpu and
+#             --branch-memory (a laptop's), the host's caches dropped (and the VM's own), then
+#             `mvn -o package` run by systemd-run (in a VM, followed by the guest's own `sync`),
+#             then `sync -f` on the pool. It records the
+#             bytes written to the pool's device over the build and the sync, the build's memory
+#             peak as systemd reports it, and how many of those files were only read during
+#             the build and left with a new read time: zero under `noatime`, or the remount did
+#             not take.
 #
 # Each row is a cold `isx build <template> --with-parents --yes` (every layer from the base
 # image), whose time includes the closing stop, followed by `sync -f` on the pool, which a build
@@ -61,6 +82,7 @@
 #   bench/slow-disk-build.sh tpl-java
 #   bench/slow-disk-build.sh tpl-java --disks=none,sata,poor --layouts=block,loopfile --types=container,vm --runs=3
 #   bench/slow-disk-build.sh tpl-java --git-repo=$HOME/quarkus.git      # adds the clone rows
+#   bench/slow-disk-build.sh tpl-java --atime --modes=none --runs=5       # the atime rows alone
 # Results: a table on stdout and every build's log and timing under --out (default /tmp/slow-disk-build).
 set -euo pipefail
 export LC_ALL=C
@@ -77,9 +99,13 @@ POOL=isx-slow
 DM=isx-slow
 LIB_DIR=/opt/isx-bench-eatmydata
 GIT_REPO=
+ATIME=0
+QUARKUS=4.0.1
+BRANCH_CPU=4
+BRANCH_MEMORY=8GB
 
 die() { echo "Error: $*" >&2; exit 2; }
-usage="Usage: bench/slow-disk-build.sh <template> [--disks=none,sata,poor] [--layouts=block,loopfile] [--types=container,vm] [--modes=flushes,eatmydata] [--runs=N] [--size-gib=N] [--backing-dir=DIR] [--git-repo=DIR] [--out=DIR]"
+usage="Usage: bench/slow-disk-build.sh <template> [--disks=none,sata,poor] [--layouts=block,loopfile] [--types=container,vm] [--modes=flushes,eatmydata|none] [--runs=N] [--size-gib=N] [--backing-dir=DIR] [--git-repo=DIR] [--atime] [--quarkus=VERSION] [--branch-cpu=N] [--branch-memory=SIZE] [--out=DIR]"
 
 TEMPLATE="${1:-}"
 [ -n "$TEMPLATE" ] && [ "${TEMPLATE#--}" = "$TEMPLATE" ] || die "$usage"
@@ -95,6 +121,10 @@ while [ $# -gt 0 ]; do
         --backing-dir=*) BACKING_DIR="${1#*=}" ;;
         --out=*) OUT="${1#*=}" ;;
         --git-repo=*) GIT_REPO="${1#*=}" ;;
+        --atime) ATIME=1 ;;
+        --quarkus=*) QUARKUS="${1#*=}" ;;
+        --branch-cpu=*) BRANCH_CPU="${1#*=}" ;;
+        --branch-memory=*) BRANCH_MEMORY="${1#*=}" ;;
         *) die "unknown argument $1; $usage" ;;
     esac
     shift
@@ -102,6 +132,8 @@ done
 for d in ${DISKS//,/ }; do case "$d" in none|sata|poor) ;; *) die "unknown disk $d" ;; esac; done
 for l in ${LAYOUTS//,/ }; do case "$l" in block|loopfile) ;; *) die "unknown layout $l" ;; esac; done
 for t in ${TYPES//,/ }; do case "$t" in container|vm) ;; *) die "unknown type $t" ;; esac; done
+# --modes=none: no build rows, only the warm-up build the clone and atime rows start from.
+[ "$MODES" = none ] && MODES=
 for m in ${MODES//,/ }; do case "$m" in flushes|eatmydata) ;; *) die "unknown mode $m" ;; esac; done
 if [ -n "$GIT_REPO" ]; then
     GIT_REPO=$(realpath "$GIT_REPO")
@@ -148,7 +180,7 @@ trap cleanup EXIT
 
 now() { echo "$EPOCHREALTIME"; }
 since() { awk -v a="$1" -v b="$(now)" 'BEGIN { printf "%.2f\n", b - a }'; }
-median() { sort -g | awk '{ v[NR] = $1 } END { if (NR == 0) print "-"; else if (NR % 2) print v[(NR + 1) / 2]; else print (v[NR / 2] + v[NR / 2 + 1]) / 2 }'; }
+median() { grep . | sort -g | awk '{ v[NR] = $1 } END { if (NR == 0) print "-"; else if (NR % 2) print v[(NR + 1) / 2]; else print (v[NR / 2] + v[NR / 2 + 1]) / 2 }'; }
 host_drop() { sync; echo 3 | sudo tee /proc/sys/vm/drop_caches >/dev/null; }
 
 # Everything on the pool goes: the templates the builds made, the DNF cache volume, the imported
@@ -328,11 +360,77 @@ clone_rows() {   # $1 = disk, $2 = layout, $3 = type
             [ "$3" = vm ] && incus exec "$probe" -- sync
             c=$(since "$t0")
             s=$(pool_sync)
-            echo "clone,$1,$2,$3,$gmode,$run,$c,$s,$(awk -v a="$c" -v b="$s" 'BEGIN { printf "%.2f\n", a + b }')"
+            echo "clone,$1,$2,$3,$gmode,$run,$c,$s,$(awk -v a="$c" -v b="$s" 'BEGIN { printf "%.2f\n", a + b }'),,,"
             echo "  $3 clone $gmode run $run: clone ${c}s, sync ${s}s" >&2
         done
     done
     incus delete -f "$probe" >/dev/null
+}
+
+pool_written() {   # prints the bytes written to the pool's device so far (/proc/diskstats)
+    local dev
+    dev=$(basename "$(readlink -f "$POOL_DEV")")
+    awk -v d="$dev" '$3 == d { printf "%.0f\n", $10 * 512 }' /proc/diskstats
+}
+
+# Branches of one prepared instance, each running the same offline Maven build with the root
+# mounted relatime or noatime, alternating which goes first. Prints CSV rows.
+atime_rows() {   # $1 = disk, $2 = layout, $3 = type
+    local src=isx-slow-atime-src run amodes amode name log t0 c s w0 w1 written opts peak touched
+    log="$OUT/$1-$2-$3-atime-prepare.log"
+    isx branch "$src" --from "$TEMPLATE" --format plain >"$log" 2>&1 \
+        || { echo "Error: isx branch $src failed, see $log" >&2; return 1; }
+    # Online, through the proxy: create the application, resolve everything an offline package
+    # needs, then remove what the build made, so every branch compiles from scratch.
+    incus exec "$src" -- bash -lc "set -e
+        mkdir -p /root/bench && cd /root/bench
+        mvn -B -q io.quarkus.platform:quarkus-maven-plugin:$QUARKUS:create -DprojectGroupId=bench \
+            -DprojectArtifactId=app -Dextensions=rest-jackson,hibernate-orm-panache,jdbc-postgresql,smallrye-openapi
+        cd app && mvn -B -q package -DskipTests && rm -rf target
+        find /root /usr /opt -xdev -type f -exec touch -a -d '3 days ago' {} +
+        touch /root/atime-mark" >>"$log" 2>&1 \
+        || { echo "Error: preparing $src failed, see $log" >&2; return 1; }
+    isx stop "$src" >>"$log" 2>&1 || { echo "Error: isx stop $src failed, see $log" >&2; return 1; }
+    for run in $(seq 1 "$RUNS"); do
+        amodes="relatime noatime"
+        (( run % 2 )) || amodes="noatime relatime"
+        for amode in $amodes; do
+            name="isx-slow-atime-$run-$amode"
+            log="$OUT/$1-$2-$3-atime-$amode-$run.log"
+            isx branch "$name" --from "$src" --cpu "$BRANCH_CPU" --memory "$BRANCH_MEMORY" --format plain >"$log" 2>&1 \
+                || { echo "Error: isx branch $name failed, see $log" >&2; return 1; }
+            # Per mount, so it leaves the filesystem's own options alone.
+            incus exec "$name" -- mount -o "remount,bind,$amode" /
+            opts=$(incus exec "$name" -- findmnt -no OPTIONS /)
+            [[ ",$opts," == *",$amode,"* ]] || die "$name's root is mounted $opts after asking for $amode"
+            # The build's own mark, once boot is done: the container booted `relatime`, so what boot
+            # read already has a new read time, and only what is read after this mark is counted.
+            incus exec "$name" -- timeout 120 systemctl is-system-running --wait >/dev/null 2>&1 || true
+            incus exec "$name" -- touch /root/atime-build
+            [ "$3" = vm ] && incus exec "$name" -- sh -c 'sync && echo 3 > /proc/sys/vm/drop_caches'
+            host_drop
+            w0=$(pool_written)
+            t0=$(now)
+            incus exec "$name" -- systemd-run --wait --pipe --working-directory=/root/bench/app \
+                -- bash -lc 'mvn -B -o -q package -DskipTests' >>"$log" 2>&1 \
+                || { echo "Error: the offline build in $name failed, see $log" >&2; return 1; }
+            # A VM's dirty pages stay in the guest, out of reach of the host's sync -f and of the
+            # pool's write count, so the guest's own sync belongs to the build.
+            [ "$3" = vm ] && incus exec "$name" -- sync
+            c=$(since "$t0")
+            s=$(pool_sync)
+            w1=$(pool_written)
+            peak=$(sed -n 's/.*Memory peak: *\([^ ]*\).*/\1/p' "$log" | tail -n1)
+            # Read since the build's mark and not changed since the prepare's: what the build, and
+            # anything else in the guest during it, only read.
+            touched=$(incus exec "$name" -- find /root /usr /opt -xdev -type f -anewer /root/atime-build ! -newer /root/atime-mark | wc -l)
+            written=$(awk -v a="$w0" -v b="$w1" 'BEGIN { printf "%.2f\n", (b - a) / 1048576 }')
+            echo "atime,$1,$2,$3,$amode,$run,$c,$s,$(awk -v a="$c" -v b="$s" 'BEGIN { printf "%.2f\n", a + b }'),$written,${peak:--},$touched"
+            echo "  $3 atime $amode run $run: build ${c}s, sync ${s}s, $written MiB written, $touched files read anew, peak ${peak:--}" >&2
+            incus delete -f "$name" >/dev/null
+        done
+    done
+    incus delete -f "$src" >/dev/null
 }
 
 build() {   # $1 = type, $2 = log; prints the build's seconds
@@ -352,7 +450,7 @@ pool_sync() {   # prints the seconds `sync -f` on the pool takes
 }
 
 RESULTS="$OUT/results.csv"
-echo "step,disk,layout,type,mode,run,time_s,sync_s,total_s" > "$RESULTS"
+echo "step,disk,layout,type,mode,run,time_s,sync_s,total_s,written_mib,memory_peak,atime_files" > "$RESULTS"
 for disk in ${DISKS//,/ }; do
     for layout in ${LAYOUTS//,/ }; do
         echo "==> $disk disk, $layout pool"
@@ -377,13 +475,17 @@ for disk in ${DISKS//,/ }; do
                     b=$(build "$type" "$OUT/$disk-$layout-$type-$mode-$run.log")
                     s=$(pool_sync)
                     total=$(awk -v a="$b" -v c="$s" 'BEGIN { printf "%.2f\n", a + c }')
-                    echo "build,$disk,$layout,$type,$mode,$run,$b,$s,$total" >> "$RESULTS"
+                    echo "build,$disk,$layout,$type,$mode,$run,$b,$s,$total,,," >> "$RESULTS"
                     echo "  $type $mode run $run: build ${b}s, sync ${s}s"
                 done
             done
             if [ -n "$GIT_REPO" ]; then
                 set_mode flushes
                 clone_rows "$disk" "$layout" "$type" >> "$RESULTS"
+            fi
+            if [ "$ATIME" = 1 ]; then
+                set_mode flushes
+                atime_rows "$disk" "$layout" "$type" >> "$RESULTS"
             fi
         done
         # Best effort, with errexit off inside: a step that fails here must not stop the rest
@@ -394,11 +496,13 @@ for disk in ${DISKS//,/ }; do
 done
 
 echo
-echo "Medians of $RUNS runs, seconds; total is the build or clone plus sync -f on the pool:"
-printf '%-6s %-6s %-9s %-10s %-10s %8s %8s %8s\n' step disk layout type mode time sync total
+echo "Medians of $RUNS runs, seconds; total is the build or clone plus sync -f on the pool,"
+echo "range its lowest and highest, written the MiB the pool's device took (atime rows only):"
+printf '%-6s %-6s %-9s %-10s %-10s %8s %8s %8s %15s %8s\n' step disk layout type mode time sync total range written
 tail -n +2 "$RESULTS" | cut -d, -f1-5 | sort -u | while IFS=, read -r st d l t m; do
     rows=$(awk -F, -v st="$st" -v d="$d" -v l="$l" -v t="$t" -v m="$m" '$1 == st && $2 == d && $3 == l && $4 == t && $5 == m' "$RESULTS")
-    printf '%-6s %-6s %-9s %-10s %-10s %8s %8s %8s\n' "$st" "$d" "$l" "$t" "$m" \
-        "$(cut -d, -f7 <<<"$rows" | median)" "$(cut -d, -f8 <<<"$rows" | median)" "$(cut -d, -f9 <<<"$rows" | median)"
+    printf '%-6s %-6s %-9s %-10s %-10s %8s %8s %8s %15s %8s\n' "$st" "$d" "$l" "$t" "$m" \
+        "$(cut -d, -f7 <<<"$rows" | median)" "$(cut -d, -f8 <<<"$rows" | median)" "$(cut -d, -f9 <<<"$rows" | median)" \
+        "$(cut -d, -f9 <<<"$rows" | sort -g | sed -n '1h;${H;x;s/\n/-/;p}')" "$(cut -d, -f10 <<<"$rows" | median)"
 done
 echo "Raw timings: $RESULTS"
