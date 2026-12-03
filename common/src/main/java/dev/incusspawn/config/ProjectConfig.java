@@ -18,18 +18,6 @@ public class ProjectConfig {
     private String parent = "tpl-java";
     private List<String> repos = List.of();
     private String preBuild;
-    private GitConfig git = new GitConfig();
-
-    @JqMapped
-    public static class GitConfig {
-        private String sshKey;
-        private String token;
-
-        public String getSshKey() { return sshKey; }
-        public void setSshKey(String sshKey) { this.sshKey = sshKey; }
-        public String getToken() { return token; }
-        public void setToken(String token) { this.token = token; }
-    }
 
     public String getName() { return name; }
     public void setName(String name) { this.name = name; }
@@ -39,8 +27,6 @@ public class ProjectConfig {
     public void setRepos(List<String> repos) { this.repos = ImageDef.items(repos); }
     public String getPreBuild() { return preBuild; }
     public void setPreBuild(String preBuild) { this.preBuild = preBuild; }
-    public GitConfig getGit() { return git; }
-    public void setGit(GitConfig git) { this.git = git; }
 
     /**
      * Try to find incus-spawn.yaml in the given directory or its parents.

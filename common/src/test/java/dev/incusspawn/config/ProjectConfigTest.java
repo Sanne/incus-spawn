@@ -22,4 +22,18 @@ class ProjectConfigTest {
                 """);
         assertEquals(List.of("https://github.com/example/repo.git"), Jjq.projectConfig(file).getRepos());
     }
+
+    @Test
+    void legacyUnknownGitBlockIsIgnored(@TempDir Path dir) throws Exception {
+        var file = Files.writeString(dir.resolve("incus-spawn.yaml"), """
+                name: p
+                parent: tpl-java
+                git:
+                  sshKey: ~/.ssh/id_rsa
+                  token: ignored
+                """);
+        var loaded = Jjq.projectConfig(file);
+        assertEquals("p", loaded.getName());
+        assertEquals("tpl-java", loaded.getParent());
+    }
 }
