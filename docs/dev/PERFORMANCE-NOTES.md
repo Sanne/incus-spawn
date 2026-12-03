@@ -1766,3 +1766,30 @@ This is the compaction stall the `madvise` mode keeps to the processes that ask;
 The kernel side was measured under QEMU on both arches.
 A 64 MB region marked `MADV_HUGEPAGE` was backed whole by huge pages, and an unmarked one of the same size got none.
 Transparent huge pages cost the kernel image about 49 KB on x86_64 and about 45 KB of the xz-compressed aarch64 image.
+
+## Transparent huge pages: JVM and native builds on a Mac (issue #2858)
+
+Measured 2026-12-03 on the Mac runner (Apple silicon, macOS 27.2), in the appliance VM isx starts (2 vCPUs, 6.4 GB), booted on this branch's aarch64 kernel (7.3.7, `enabled` and `defrag` both at `madvise`).
+The instance was an LXC container from a template with the `graalvm` and `maven-3` tools: GraalVM CE 25.0.5.1 (its `java` and `native-image`) and Maven 3.10.2.
+The app was a `code.quarkus.io` Quarkus 4.0.1 app with `rest-jackson`, `hibernate-orm-panache` and `jdbc-postgresql`, built offline with a warm Maven repository.
+The instance was restarted before every build and the two modes alternated; the counters are deltas of the VM's `/proc/vmstat` over one build.
+
+`mvn -o clean package -DskipTests`, the flag in `MAVEN_OPTS`, three runs each:
+
+| Flag | Wall, s | User CPU, s | System CPU, s | `thp_fault_alloc` |
+|---|---|---|---|---|
+| off | 3.96, 3.97, 3.86 | 7.51, 7.60, 7.37 | 0.21, 0.16, 0.17 | 45, 47, 46 |
+| on | 3.89, 3.73, 3.78 | 7.43, 7.14, 7.24 | 0.15, 0.14, 0.16 | 219, 222, 238 |
+
+`mvn -o clean package -Dnative -DskipTests`, the flag given to the builder as `NATIVE_IMAGE_OPTIONS=-J-XX:+UseTransparentHugePages`, three runs each:
+
+| Flag | Wall, s | User CPU, s | System CPU, s | Builder peak RSS | `thp_fault_alloc` |
+|---|---|---|---|---|---|
+| off | 125.5, 129.0, 127.5 | 240.5, 247.5, 244.0 | 1.82, 1.96, 1.95 | 4.27, 4.14, 4.28 GiB | 391, 378, 385 |
+| on | 122.6, 122.6, 122.1 | 235.7, 236.1, 234.8 | 1.41, 1.20, 1.28 | 4.30, 4.21, 4.25 GiB | 2508, 2525, 2472 |
+
+`thp_fault_fallback` and `compact_stall` stayed at 0 in every run, in both modes: in a freshly started VM each marked region got its huge pages without compacting, which is the difference from the Linux host above.
+With the flag the native build was about 4% faster (122.4 s against 127.4 s on average), with 3.5% less user CPU, a third less system CPU and the same peak RSS; every run with the flag was faster than every run without it.
+The JVM build of this small app was about 3% faster, which at four seconds is close to its noise.
+The memory in use in the instance after each build was 20 to 27 MB in both modes.
+The JVM build's `quarkus-run.jar` was byte-identical in all six runs; the native executable differed between every two runs, with or without the flag, so its output is not reproducible here either way.
