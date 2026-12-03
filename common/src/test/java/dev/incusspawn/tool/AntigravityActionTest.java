@@ -87,13 +87,13 @@ class AntigravityActionTest {
     /** The template's model and effort reach a resume and a fresh start alike. */
     @Test
     void passesTheTemplatesModelAndEffort() throws Exception {
-        var env = Map.of(AntigravitySetup.MODEL_ENV, "gemini-4-argon", AntigravitySetup.EFFORT_ENV, "high");
-        assertEquals("agy [--model gemini-4-argon --effort high] in " + home, runAction(env));
+        var env = Map.of(AntigravitySetup.MODEL_ENV, "gemini-4-carbon", AntigravitySetup.EFFORT_ENV, "high");
+        assertEquals("agy [--model gemini-4-carbon --effort high] in " + home, runAction(env));
 
         var dir = Files.createDirectories(home.resolve("dir"));
         conversation(NEWER, 1_000);
         lastConversations(Map.of(dir, NEWER));
-        assertEquals("agy [--conversation " + NEWER + " --model gemini-4-argon --effort high] in " + dir, runAction(env));
+        assertEquals("agy [--conversation " + NEWER + " --model gemini-4-carbon --effort high] in " + dir, runAction(env));
     }
 
     private void conversation(String id, long mtimeSeconds) throws IOException {

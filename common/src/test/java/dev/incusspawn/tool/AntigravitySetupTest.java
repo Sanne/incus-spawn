@@ -41,8 +41,8 @@ class AntigravitySetupTest {
         var tool = new AntigravitySetup();
         assertEquals(List.of("model", "effort"), List.copyOf(tool.parameters().keySet()));
         assertTrue(tool.parameters().values().stream().allMatch(p -> p.isOptional() && p.isReconfigurable()));
-        var env = tool.envEntries(Map.of("model", "gemini-4-argon", "effort", "high"));
-        assertEquals("gemini-4-argon", env.stream().filter(e -> e.getName().equals("ISX_AGY_MODEL")).findFirst().orElseThrow().getValue());
+        var env = tool.envEntries(Map.of("model", "gemini-4-carbon", "effort", "high"));
+        assertEquals("gemini-4-carbon", env.stream().filter(e -> e.getName().equals("ISX_AGY_MODEL")).findFirst().orElseThrow().getValue());
         assertEquals("high", env.stream().filter(e -> e.getName().equals("ISX_AGY_EFFORT")).findFirst().orElseThrow().getValue());
     }
 

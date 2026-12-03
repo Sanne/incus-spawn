@@ -25,8 +25,8 @@ class GeminiSetupTest {
 
     @Test
     void settingsSelectApiKeyAuthWithoutStoringTheKey() {
-        var settings = JqValues.parseStrict(GeminiSetup.settingsJson(Map.of("model", "gemini-4-argon")));
-        assertEquals("gemini-4-argon", settings.getField("model").pathText("name", null));
+        var settings = JqValues.parseStrict(GeminiSetup.settingsJson(Map.of("model", "gemini-4-carbon")));
+        assertEquals("gemini-4-carbon", settings.getField("model").pathText("name", null));
         for (var path : new String[][]{
                 {"general", "enableAutoUpdate"}, {"general", "enableAutoUpdateNotification"},
                 {"ui", "showHomeDirectoryWarning"},
@@ -58,23 +58,23 @@ class GeminiSetupTest {
         var parameters = new GeminiSetup().parameters();
         assertTrue(ParameterResolver.resolve(parameters, Map.of()).resolvedValues().isEmpty());
         assertTrue(parameters.get("model").isReconfigurable());
-        assertFalse(ParameterResolver.resolve(parameters, Map.of("model", "gemini-4-argon")).hasErrors());
-        for (var value : new String[]{"gemini/gemini-4-argon", "model\"", "$(id)", "model\nname"}) {
+        assertFalse(ParameterResolver.resolve(parameters, Map.of("model", "gemini-4-carbon")).hasErrors());
+        for (var value : new String[]{"gemini/gemini-4-carbon", "model\"", "$(id)", "model\nname"}) {
             assertTrue(ParameterResolver.resolve(parameters, Map.of("model", value)).hasErrors(), value);
         }
         assertFalse(GeminiSetup.settingsJson(Map.of()).contains("\"model\""));
-        assertTrue(GeminiSetup.settingsJson(Map.of("model", "gemini-4-argon"))
-                .contains("\"name\": \"gemini-4-argon\""));
+        assertTrue(GeminiSetup.settingsJson(Map.of("model", "gemini-4-carbon"))
+                .contains("\"name\": \"gemini-4-carbon\""));
     }
 
     @Test
     void effortIsTheThinkingLevelOfTheSelectedModel() {
-        assertFalse(GeminiSetup.settingsJson(Map.of("model", "gemini-4-argon")).contains("modelConfigs"));
-        var settings = JqValues.parseStrict(GeminiSetup.settingsJson(Map.of("model", "gemini-4-argon", "effort", "xhigh")));
+        assertFalse(GeminiSetup.settingsJson(Map.of("model", "gemini-4-carbon")).contains("modelConfigs"));
+        var settings = JqValues.parseStrict(GeminiSetup.settingsJson(Map.of("model", "gemini-4-carbon", "effort", "xhigh")));
         var overrides = (JqArray) settings.getField("modelConfigs").getField("customOverrides");
         assertEquals(1, overrides.size());
         var override = overrides.first();
-        assertEquals("gemini-4-argon", override.getField("match").pathText("model", null));
+        assertEquals("gemini-4-carbon", override.getField("match").pathText("model", null));
         // The API's enum names are upper case
         assertEquals("XHIGH", override.getField("modelConfig").getField("generateContentConfig")
                 .getField("thinkingConfig").pathText("thinkingLevel", null));
@@ -117,10 +117,10 @@ class GeminiSetupTest {
                         && cmd.contains("modes = [\"default\", \"autoEdit\", \"yolo\"]")));
         verify(incus).shellExec(INSTANCE, "rm", "-f", GeminiSetup.LEGACY_LOGIN_NOTICE_PATH);
         clearInvocations(incus);
-        tool.reconfigure(container, Map.of("model", "gemini-4-argon"));
+        tool.reconfigure(container, Map.of("model", "gemini-4-carbon"));
         assertFalse(commands(incus).stream().anyMatch(cmd -> cmd.startsWith("npm ")), "reconfigure reinstalls nothing");
         verify(incus).shellExec(eq(INSTANCE), eq("sh"), eq("-c"),
-                argThat(cmd -> cmd.contains(GeminiSetup.CONFIG_PATH) && cmd.contains("gemini-4-argon")));
+                argThat(cmd -> cmd.contains(GeminiSetup.CONFIG_PATH) && cmd.contains("gemini-4-carbon")));
         verify(incus).shellExec(eq(INSTANCE), eq("sh"), eq("-c"),
                 argThat(cmd -> cmd.contains(GeminiSetup.POLICY_PATH)));
         verify(incus).shellExec(INSTANCE, "rm", "-f", GeminiSetup.LEGACY_LOGIN_NOTICE_PATH);
