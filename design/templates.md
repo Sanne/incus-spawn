@@ -311,11 +311,23 @@ Schema fields (all optional except `name`):
 - `run` — shell commands as root
 - `run_as_user` — shell commands as agentuser
 - `files` — files to write (path, content, optional owner); `merge: json` adds the content to the JSON file already there instead of replacing it
+- `reconfigure` — `run` and `run_as_user` commands that apply a child template's change of a reconfigurable parameter, in place of the whole install (#2829)
 - `env` — environment variables written to `/etc/profile.d/isx-env.sh` (supports structured entries with merge strategies)
 - `verify` — verification command (logged, non-fatal), run as `agentuser` in a login shell, so `isx-env.sh` is loaded
 - `verify_as_root` — set `true` for a check that needs root (`sshd -t` reads the host keys); it then runs as root in root's own environment (`HOME=/root`), without `isx-env.sh`
 
 Execution order: packages → downloads → run → run_as_user → files.
+
+**A child's reconfigure runs only what the parameter needs** (#2829).
+A child template changing a reconfigurable parameter of an ancestor's YAML tool runs that tool's `reconfigure` commands (`YamlToolSetup.reconfigure`), or its whole install when it declares none.
+The whole install fetched and extracted every download again: `idea-backend`'s IDE is over 1 GB, unpacked into the child's copy-on-write layer to change one line of `idea64.vmoptions`.
+After the tool's pin moved it also left two `idea-IU-*` directories in `/opt`, and its `ln -snf /opt/idea-IU-* /opt/idea` failed.
+`idea-backend` names its install's heap step again under `reconfigure` with a YAML anchor, so the step is written once, and the step replaces the heap lines it wrote before.
+A parameter the child's entry leaves out keeps the ancestor's value when it is not reconfigurable: the child cannot change it, so its default could only fail the build.
+That value is the farthest installation's, carried past every layer between that leaves it out.
+`BuildTools.Installed` folds the chain this way once, for the build's resolution, the build source it records and the memory need alike, so they cannot disagree.
+A reconfigurable one it leaves out still takes its default, since a layer's entry decides those alone (`IncusInstanceBackend.delegateModel` reads them that way).
+**Alternatives:** setting the heap at session start (a second place that writes `idea64.vmoptions`, and Gateway starts the backend itself); a Java `ToolSetup` for `idea-backend` (the rest of the tool is declarative); merging every parameter with the ancestor's (changes what a child's `model` entry means for the agent tools).
 Environment variables are collected centrally after all tools run, and only then does `ToolVerifier` run each installed tool's `verify` (`ToolSetup.verifyCommand()`), for agentuser checks with `/etc/profile.d/isx-env.sh` loaded.
 It runs **as `agentuser`** through a login shell (`Container.shAsUser`, the same path as `run_as_user`), unless the tool sets `verify_as_root`: that is what the image's user gets, and a root run can leave root-owned state in their home when the env points there (0.3.9: zmx's `ZMX_DIR`, then `error: AccessDenied` on every `zmx` run).
 A `verify_as_root` check runs in root's own environment instead, `env -i HOME=/root PATH=<root's default> sh -c <verify>`: without `isx-env.sh`, and without whatever the exec itself carries (an instance's `environment.*` keys, such as the agentuser `XDG_RUNTIME_DIR` GUI passthrough sets).

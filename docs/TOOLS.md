@@ -87,6 +87,7 @@ Every field is optional except `name`.
 | `run` | Shell commands run as root |
 | `run_as_user` | Shell commands run as agentuser |
 | `files` | Files to write, see [File entry fields](#file-entry-fields) |
+| `reconfigure` | The `run` and `run_as_user` commands a child template's change of a `reconfigurable` parameter runs, in place of the whole install; see [Tool Parameters](#tool-parameters) |
 | `env` | Environment variables written to `/etc/profile.d/isx-env.sh` |
 | `verify` | Verification command, logged and non-fatal |
 | `verify_as_root` | `true` when the verify needs root |
@@ -622,6 +623,9 @@ tools:
       memory: "8g"
 ```
 
+A child template may set `memory` on an `idea-backend` its parent installed.
+Its build rewrites only the heap, and keeps the parent's `index-mcp`.
+
 The `index-mcp` parameter gives the agent the IDE's code intelligence: find references, go to definition and diagnostics.
 With `index-mcp: true`, isx installs the [IDE Index MCP Server](https://plugins.jetbrains.com/plugin/29174-ide-index-mcp-server) plugin and registers it in Claude Code as `intellij-index`.
 The server runs while the IDE backend runs, which is while a Gateway session is open.
@@ -813,6 +817,9 @@ A tool can define parameters for build-time configuration.
 Every parameter also takes `default`, `description`, `optional` and `reconfigurable`.
 A parameter with no value and no default is an error unless it is `optional` or `reconfigurable`.
 A child template may change a `reconfigurable` parameter of a tool an ancestor installed; changing any other parameter of that tool in a child template is an error.
+
+A parameter the child leaves out keeps the ancestor's value when it is not `reconfigurable`, and takes its default when it is.
+The change runs the tool's `reconfigure` commands when it has them, and otherwise the whole install again, downloads included.
 
 A parameter `memory` is `${param_memory}` in `run`, `run_as_user`, `verify`, env values and file paths and content:
 

@@ -3,11 +3,13 @@ package dev.incusspawn.command;
 import dev.incusspawn.Warnings;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.SpawnConfig;
+import dev.incusspawn.tool.ToolDef;
 import dev.incusspawn.tool.ToolDefLoader;
 import dev.incusspawn.tool.ToolSetup;
 import dev.incusspawn.util.OutputFormat;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -399,18 +401,82 @@ public final class BuildTools {
         var chain = new ArrayList<ImageDef>();
         chain.add(imageDef);
         chain.addAll(ImageDef.ancestors(imageDef, defs));
-        var tools = new LinkedHashMap<String, ResolvedTool>();
+        var installed = new Installed();
         for (var layer : chain) {
-            for (var resolved : resolveTools(layer, toolDefLoader, cdiTools, true)) {
-                var nearer = tools.get(resolved.name());
-                if (fartherWins(nearer, resolved)) {
-                    tools.put(resolved.name(), resolved);
-                }
-            }
+            installed.add(layer, resolveTools(layer, toolDefLoader, cdiTools, true));
         }
-        return dev.incusspawn.tool.MemoryNeed.of(tools.values().stream()
+        return dev.incusspawn.tool.MemoryNeed.of(installed.tools().values().stream()
                 .map(t -> new dev.incusspawn.tool.MemoryNeed.Declared(t.name(), t.setup().resources(), t.parameters()))
                 .toList(), Warnings::warn);
+    }
+
+    /**
+     * What a chain of templates leaves installed of each tool, fed one layer at a time, nearest
+     * first: the entry {@link #fartherWins} picks and, when that is an explicit entry, each
+     * parameter a child cannot change that neither it nor an explicit entry between wrote, folded
+     * in from the farther entries, so it holds the farthest installation's value (#2829). A child setting
+     * the heap of a grandparent's {@code idea-backend} with {@code index-mcp: true} so keeps the
+     * plugin, however many layers list the tool between them. A reconfigurable parameter an entry
+     * leaves out stays at its default: a layer's entry decides those alone. The build's
+     * resolution and the build source it records both fold through this, so they cannot disagree.
+     */
+    static final class Installed {
+        private final Map<String, ResolvedTool> tools = new LinkedHashMap<>();
+        private final Map<String, String> templates = new LinkedHashMap<>();
+        /** The parameters the explicit entries folded so far wrote, per tool. */
+        private final Map<String, Set<String>> written = new HashMap<>();
+
+        /** {@code layer}'s resolved tools, the layer farther than every one added before. */
+        void add(ImageDef layer, List<ResolvedTool> resolved) {
+            for (var tool : resolved) add(layer, tool);
+        }
+
+        private void add(ImageDef layer, ResolvedTool farther) {
+            var name = farther.name();
+            var nearer = tools.get(name);
+            if (fartherWins(nearer, farther)) {
+                tools.put(name, farther);
+                templates.put(name, layer.getName());
+                if (farther.explicit()) written.put(name, new HashSet<>(entryParameters(layer, name)));
+            } else if (nearer.explicit()) {
+                // What a child cannot change and no nearer explicit entry wrote is the farther installation's
+                var keys = written.get(name);
+                tools.put(name, keepingFixed(nearer, keys, farther.parameters()));
+                keys.addAll(entryParameters(layer, name));
+            }
+        }
+
+        /** Each tool as the chain leaves it, nearest layer's first. */
+        Map<String, ResolvedTool> tools() {
+            return tools;
+        }
+
+        /** The template whose entry for {@code tool} decides it. */
+        String template(String tool) {
+            return templates.get(tool);
+        }
+    }
+
+    /** The parameters {@code layer}'s own {@code tools:} entry for {@code tool} writes. */
+    static Set<String> entryParameters(ImageDef layer, String tool) {
+        return layer.getTools().stream().filter(ref -> ref.getName().equals(tool)).findFirst()
+                .map(ToolDef.ToolRef::getParams).map(Map::keySet).orElse(Set.of());
+    }
+
+    /**
+     * {@code tool} with each parameter not in {@code written} that a child cannot change taken
+     * from {@code farther}, the installation it lies over.
+     */
+    private static ResolvedTool keepingFixed(ResolvedTool tool, Set<String> written, Map<String, String> farther) {
+        var defs = tool.setup().parameters();
+        var parameters = new LinkedHashMap<>(tool.parameters());
+        farther.forEach((key, value) -> {
+            var def = defs.get(key);
+            if (!written.contains(key) && def != null && !def.isReconfigurable()) parameters.put(key, value);
+        });
+        if (parameters.equals(tool.parameters())) return tool;
+        return new ResolvedTool(tool.name(), tool.setup(), java.util.Collections.unmodifiableMap(parameters),
+                tool.reconfigureOnly(), tool.implied(), tool.explicit());
     }
 
     /**
@@ -429,20 +495,14 @@ public final class BuildTools {
         var autoAdded = new LinkedHashMap<String, LinkedHashSet<String>>();
         var tools = resolveTools(imageDef, toolDefLoader, cdiTools, false, autoAdded);
 
-        var ancestorToolsMap = new LinkedHashMap<String, ResolvedTool>();
-        var ancestorTemplateNames = new LinkedHashMap<String, String>();
         // Nearest first. A layer that only implies a tool kept whatever a farther one installed, so
         // the installed parameters are the nearest explicit entry's, else the nearest requires
         // entry with parameters, else the farthest implied one (#1909).
+        var installed = new Installed();
         for (var ancestor : ImageDef.ancestors(imageDef, defs)) {
-            for (var resolved : resolveTools(ancestor, toolDefLoader, cdiTools, true)) {
-                var nearer = ancestorToolsMap.get(resolved.name());
-                if (fartherWins(nearer, resolved)) {
-                    ancestorToolsMap.put(resolved.name(), resolved);
-                    ancestorTemplateNames.put(resolved.name(), ancestor.getName());
-                }
-            }
+            installed.add(ancestor, resolveTools(ancestor, toolDefLoader, cdiTools, true));
         }
+        var ancestorToolsMap = installed.tools();
 
         var ancestorTools = new ArrayList<>(ancestorToolsMap.values());
         if (tools.isEmpty()) {
@@ -450,15 +510,17 @@ public final class BuildTools {
         }
 
         var effective = new ArrayList<ResolvedTool>();
-        for (var tool : tools) {
-            var ancestorTool = ancestorToolsMap.get(tool.name());
+        for (var listed : tools) {
+            var ancestorTool = ancestorToolsMap.get(listed.name());
+            var tool = ancestorTool == null || !listed.explicit() ? listed
+                    : keepingFixed(listed, entryParameters(imageDef, listed.name()), ancestorTool.parameters());
             if (ancestorTool == null) {
                 effective.add(tool);
             } else if (!tool.implied() && !tool.explicit() && ancestorTool.explicit()
                     && !ancestorTool.parameters().equals(tool.parameters())) {
                 Warnings.warn("The tool " + tool.name() + " keeps the parameters "
                         + OutputFormat.oneLine(String.valueOf(ancestorTool.parameters())) + " that template "
-                        + OutputFormat.oneLine(ancestorTemplateNames.get(tool.name()))
+                        + OutputFormat.oneLine(installed.template(tool.name()))
                         + " set up, not the " + OutputFormat.oneLine(String.valueOf(tool.parameters()))
                         + " a requires entry asks for. To change them, list " + tool.name()
                         + " in this template's tools.");
@@ -491,7 +553,7 @@ public final class BuildTools {
                 if (allReconfigurable) {
                     effective.add(new ResolvedTool(tool.name(), tool.setup(), tool.parameters(), true));
                 } else {
-                    var ancestorTemplateName = ancestorTemplateNames.get(tool.name());
+                    var ancestorTemplateName = installed.template(tool.name());
                     throw new IllegalArgumentException(
                         "Tool '" + tool.name() + "' is already installed by ancestor template '" +
                         ancestorTemplateName + "' with different parameters:\n" +
