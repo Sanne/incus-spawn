@@ -592,7 +592,7 @@ class CredentialPromptsTest {
         assertEquals(path, InitCommand.askClonePath(prompts, path));
         var conversation = prompts.conversation();
         assertTrue(conversation.contains("  ~/" + "a-long-directory-name/".repeat(4) + "incus-spawn-templates?"), conversation.toString());
-        // The step's indent is 4 columns of the frame's
+        // The step's indent is 4 of the frame's InitCommand.BOX_WIDTH columns
         conversation.stream().filter(l -> !l.startsWith("  ~/")).map(l -> l.startsWith("? ") ? l.substring(2) : l)
                 .forEach(l -> assertTrue(l.length() <= InitCommand.BOX_WIDTH - 4, l));
     }

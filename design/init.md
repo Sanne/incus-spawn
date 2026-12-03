@@ -153,11 +153,14 @@ It has three options, each saying what it gives and what it costs: a separate ac
 There is no default, so Enter asks again, and the `gh` login is taken only when the person types its number.
 With no signed-in `gh`, the second option is absent, and a line says how to get it.
 The agent's own account gets a guide that starts from being signed in as that account, which a browser signed in as the person is not.
-So isx neither opens the pre-filled token page nor prints a link to it: a click opens the browser that is signed in as the person.
+So isx does not open the pre-filled token page, since a click opens the browser that is signed in as the person.
 The guide's second step names the page where it is used, GitHub's page for a new token, and says isx has an address for it that fills in the permissions.
-At the token prompt `c` copies that address to the clipboard, to paste in the window signed in as the agent, and `u` prints it.
-Where no clipboard command exists the guide does not offer `c`, and a `c` typed anyway prints the address as `u` does, so it is never taken for a token.
-`c` is offered only where a clipboard command reaches the person's own screen (`Clipboard.command`, which tool actions use too: `pbcopy`, `wl-copy`, `xclip` or `xsel`, and never over SSH), which gives up clicking for everyone and copying for a person on a remote terminal.
+The guide ends with that address, printed whole as plain text just before the token prompt, under a line that says to paste it in that window rather than click it.
+An address shown only when a letter asked for it was easy to miss, and the prompt did not name the letter (PR #2928).
+What this gives up: many terminals make a plain address clickable anyway, and a click opens it in the person's own account, so only the line above it keeps the person from clicking.
+The prompt names every answer it takes: the token, `c` to copy the address to the clipboard, and Enter.
+`c` is offered only where a clipboard command reaches the person's own screen (`Clipboard.command`, which tool actions use too: `pbcopy`, `wl-copy`, `xclip` or `xsel`, and never over SSH), which gives up copying for a person on a remote terminal.
+`u`, which once printed the address, is no longer offered but still prints it again, and so does a `c` typed where no clipboard can be reached, so neither letter is ever taken for a token.
 Enter at that prompt goes back to the three options.
 The guide's repository step says a new account's list is empty and that "All repositories" also covers later ones.
 It links to docs/GITHUB.md, which lists the arrangements by which that account reaches the person's repositories: a fork, an organization, collaborator access (#2545).
@@ -217,6 +220,8 @@ A ChatGPT sign-in, in the browser or by one-time code, says isx waits while the 
 Saving unverified (`u`) is offered only when the check could not run or reach the service (`CredentialSetup.AuthResult.reached`), since a credential the service rejected fails the same way in every instance.
 A namespace with a hosted sign-in (Gemini's Google account) offers its kinds as the Claude step does, each with a line under it and "None for now", and offers the hosted kind only to the agents that can use it (`ToolSetup.HostedSignIn.tools`): a first run for Gemini CLI never offers Antigravity CLI's Google sign-in.
 No line under a step header, its indent included, is wider than `InitCommand.BOX_WIDTH` columns (.claude/rules/interface-text.md "A line fits its frame"): text built from names breaks through `Lines.wrap`.
+The frame is wide enough for the GitHub token prompt to name `c` and Enter on one line, and the box with its borders still fits an 80-column terminal.
+What this gives up: in a terminal narrower than the box, every line of the box wraps.
 `InitTranscriptsTest` renders every branch of the first run through the terminal's own output, escapes on, and reduces it to what a terminal draws; it writes one transcript per branch to `cli/target/init-transcripts/` and fails a line wider than the frame, or a word of the rule file's "Never" column anywhere in the flow.
 The transcripts are how a branch nobody walks at a terminal is read and reviewed.
 A branch on a Mac says "this Mac" on any OS that writes it: the test runs it under `Platform.wordedAs`, which changes `Platform.thisComputer` for that run alone and never the platform role (#2588, #1800).
