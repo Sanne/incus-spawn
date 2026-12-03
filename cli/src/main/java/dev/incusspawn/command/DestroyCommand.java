@@ -116,13 +116,16 @@ public class DestroyCommand extends BaseCommand {
             return CommandResult.SUCCESS;
         }
         if (!ownedByTheTool(instance)) return notTheTools(shown);
-        var lockOpt = tryAcquireLock(lockManager, target, true);
-        if (lockOpt == null) return CommandResult.valueOf(1);
-        if (lockOpt.isEmpty()) {
-            reportBusy(shown);
-            return CommandResult.valueOf(1);
+        InstanceLockManager.LockHandle acquired;
+        switch (tryAcquireLock(lockManager, target, true)) {
+            case LockAttempt.Failed() -> { return CommandResult.valueOf(1); }
+            case LockAttempt.Busy() -> {
+                reportBusy(shown);
+                return CommandResult.valueOf(1);
+            }
+            case LockAttempt.Acquired(var handle) -> acquired = handle;
         }
-        try (var lock = lockOpt.get()) {
+        try (var lock = acquired) {
             // Read again under the mark: whether it was there to judge, and whether it still is the tool's
             var judged = new boolean[1];
             Optional<List<String>> deleted;
@@ -183,14 +186,17 @@ public class DestroyCommand extends BaseCommand {
             return CommandResult.SUCCESS;
         }
 
-        var lockOpt = tryAcquireLock(lockManager, target, true);
-        if (lockOpt == null) return CommandResult.valueOf(1);
-        if (lockOpt.isEmpty()) {
-            reportBusy(OutputFormat.oneLine(target));
-            return CommandResult.valueOf(1);
+        InstanceLockManager.LockHandle acquired;
+        switch (tryAcquireLock(lockManager, target, true)) {
+            case LockAttempt.Failed() -> { return CommandResult.valueOf(1); }
+            case LockAttempt.Busy() -> {
+                reportBusy(OutputFormat.oneLine(target));
+                return CommandResult.valueOf(1);
+            }
+            case LockAttempt.Acquired(var handle) -> acquired = handle;
         }
 
-        try (var lock = lockOpt.get()) {
+        try (var lock = acquired) {
             var type = instance.path("config").pathText(Metadata.TYPE, "");
             if (Metadata.TYPE_BASE.equals(type) || Metadata.TYPE_PROJECT.equals(type)) {
                 BuildOutput.note("'" + target + "' is a template: 'isx branch' cannot copy it again until it is rebuilt.");
@@ -341,18 +347,21 @@ public class DestroyCommand extends BaseCommand {
         // One settle of the pool's accounting at the end, not one per instance (#2061)
         try (var batch = incus.deleteBatch()) {
             for (var n : names) {
-                var lockOpt = tryAcquireLock(lockManager, n, false);
-                if (lockOpt == null) {
-                    failures++;
-                    continue;
+                InstanceLockManager.LockHandle acquired;
+                switch (tryAcquireLock(lockManager, n, false)) {
+                    case LockAttempt.Failed() -> {
+                        failures++;
+                        continue;
+                    }
+                    case LockAttempt.Busy() -> {
+                        BuildOutput.stepStart("Destroying " + n);
+                        BuildOutput.stepFail("in use by another isx process");
+                        skipped++;
+                        continue;
+                    }
+                    case LockAttempt.Acquired(var handle) -> acquired = handle;
                 }
-                if (lockOpt.isEmpty()) {
-                    BuildOutput.stepStart("Destroying " + n);
-                    BuildOutput.stepFail("in use by another isx process");
-                    skipped++;
-                    continue;
-                }
-                try (var lock = lockOpt.get()) {
+                try (var lock = acquired) {
                     BuildOutput.stepStart("Destroying " + n);
                     try {
                         var removedFrom = InstanceDestroyer.deleteHeld(incus, n);
@@ -370,19 +379,27 @@ public class DestroyCommand extends BaseCommand {
         return new DestroyResult(destroyed, skipped, failures);
     }
 
+    private sealed interface LockAttempt {
+        record Acquired(InstanceLockManager.LockHandle handle) implements LockAttempt {}
+        record Busy() implements LockAttempt {}
+        record Failed() implements LockAttempt {}
+    }
+
     /**
-     * The lock on {@code name}, empty when another process holds it, or null after reporting why
-     * it could not be taken: an error when that fails the command, else a warning.
+     * Attempts to lock {@code name}: {@link LockAttempt.Acquired}, {@link LockAttempt.Busy} when
+     * another process holds it, or {@link LockAttempt.Failed} after reporting why it could not be
+     * taken (an error when that fails the command, else a warning).
      */
-    private static java.util.Optional<InstanceLockManager.LockHandle> tryAcquireLock(
-            InstanceLockManager lockManager, String name, boolean fails) {
+    private static LockAttempt tryAcquireLock(InstanceLockManager lockManager, String name, boolean fails) {
         try {
-            return lockManager.tryAcquire(name, Metadata.OP_DELETING);
+            return lockManager.tryAcquire(name, Metadata.OP_DELETING)
+                    .<LockAttempt>map(LockAttempt.Acquired::new)
+                    .orElseGet(LockAttempt.Busy::new);
         } catch (UncheckedIOException e) {
             var why = "could not lock " + name + ": " + failure(e.getCause());
             if (fails) BuildOutput.error(why);
             else BuildOutput.warn(why);
-            return null;
+            return new LockAttempt.Failed();
         }
     }
 }
