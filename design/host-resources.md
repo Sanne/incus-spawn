@@ -101,7 +101,13 @@ The reasons:
   A plain `incus start` still fails on such a device; isx cannot intercept it.
   The zmx device is the exception: it is added with `required=false`.
   A start that bypasses isx (`incus start`, `boot.autostart`) skips a missing source, and the guest has no host-visible zmx sockets until isx itself starts the stopped instance and repairs the device first (#1044).
-  An instance already running, such as one `boot.autostart` brought up after a reboot, keeps running without the mount until it is stopped and started through isx.
+  An instance already running, such as one `boot.autostart` brought up after a reboot, is repaired at its first use through isx instead (#2915).
+  Its boot carries no stamp of isx's (`user.incus-spawn.instance-secret-boot`), which `ensureReady`, `isx mcp` and `isx ssh-proxy` already read to give it a new secret, so finding it costs no request.
+  The guest may hold the mount over a directory the host lost, which it sees as a directory with no links, and zmx then hangs every shell without a word.
+  So that delivery also makes the directory again and takes the device off before it puts it back (`ZmxSocketForward.remountAfterForeignBoot`), since Incus leaves a device whose config did not change mounted as it was.
+  The removal stamps `user.incus-spawn.zmx-withheld`, so a failed add is repaired by the next start through isx.
+  Only a stamp naming another boot counts: an empty one, which a failed delivery or `isx account reset-proofs` leaves on the same boot, never takes the device off under sessions in use.
+  This costs two writes once per boot isx did not make.
   The device's source is the instance's own directory, `~/.local/state/incus-spawn/zmx/<name>`, not the host zmx dir (#1821).
   zmx's own dir falls back to `/tmp/zmx-<uid>` without `ZMX_DIR` and `XDG_RUNTIME_DIR`, and another local user can make that first.
   So the guest's sockets and logs stay where only the user can reach them, and the source no longer follows the environment of whichever isx started the instance last.

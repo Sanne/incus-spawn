@@ -273,6 +273,34 @@ public final class ZmxSocketForward {
     }
 
     /**
+     * Mount the {@code zmx-sockets} device again in a running container that booted without isx
+     * (#2915): a host reboot whose {@code boot.autostart} brought it up, say.  Its guest may hold
+     * the mount over a directory the host lost, which a guest sees as a directory with no links,
+     * and zmx then hangs every shell without a word.  The host directory is made again where it
+     * is missing, and the device is taken off and put back, since Incus leaves a device whose
+     * config did not change mounted as it was: replacing it alone would mount nothing.
+     *
+     * <p>The removal stamps {@link Metadata#ZMX_WITHHELD}, which the add clears, so a failed add
+     * leaves the instance for its next start through isx to share again
+     * ({@link #ensureHostDirForStart}).  An instance without the device is left alone.</p>
+     *
+     * @param instanceMetadata the instance as already read
+     */
+    public static void remountAfterForeignBoot(IncusClient incus, String name,
+                                               JqValue instanceMetadata, Output out) {
+        var zmxDir = sharedHostZmxDir();
+        if (zmxDir != null) remountAfterForeignBoot(incus, name, HostDirs.of(zmxDir), instanceMetadata, out);
+    }
+
+    static void remountAfterForeignBoot(IncusClient incus, String name, HostDirs dirs,
+                                        JqValue instanceMetadata, Output out) {
+        if (instanceMetadata.path("devices").path(DEVICE_NAME).path("source").asText("").isEmpty()) return;
+        incus.updateFresh(name, new InstanceUpdate().removeDevice(DEVICE_NAME).config(Metadata.ZMX_WITHHELD, "true"));
+        // Withheld already: a directory refused now costs no second write
+        configure(incus, name, dirs, true, out);
+    }
+
+    /**
      * (Re-)create the link from the host zmx dir to the container's
      * {@code isx} session socket, for an instance that shares its sessions.
      * Cheap — no API calls.  Warns when the host zmx dir is not the user's
