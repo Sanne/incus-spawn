@@ -399,7 +399,7 @@ Values that were only checked on use (the summary model) are checked at load for
 The step offers every template that installs a coding agent (`ToolSetup.codingAgent()`), not only those `delegate` can run (#2178).
 The agent-driven install builds a template with the installing agent in it, whichever agent that is, and the person must be able to approve it.
 A template whose agent `delegate` cannot run is marked create and exec only, so the person knows what they approve.
-It needs stdin and stdout to be a terminal (`Prompts.terminal()`), stricter than init's console, so an agent cannot pipe its own answers in, and it takes no option naming a template.
+It needs stdin and stdout to be a terminal (`Prompts.terminal()`), so an agent cannot pipe its own answers in, and it takes no option naming a template.
 An agent with a shell can still do what its user can; the command only means the install path never asks an agent to approve anything.
 It is a subcommand of `isx mcp` because it sets up exactly what that server serves; bare `isx mcp`, which agents run, is unchanged.
 The approvals do not depend on Claude Code (#2078): a person approves templates whichever client they use.
