@@ -126,6 +126,12 @@ The reasons:
   isx makes that dir `0700` when it is missing, and links only from one that is the user's alone; otherwise the shell warns and the device stays, since its directory is private.
   Destroy and rename remove the instance's directory with everything zmx wrote in it, its `logs/` included, and follow no symlink (#1772).
   They walk it only through a `zmx/` that is the user's alone; otherwise the directory stays and they warn.
+  `isx clean state`, `isx clean all` and `isx reset` keep the directory of every instance not stopped that has the device mounted, from one listing of instances, asked only when `zmx/` exists (`CleanCommand.zmxInUse`, #2926).
+  Deleted, it leaves the guest's `~/.zmx` on a deleted directory, and every shell into it hangs until it restarts, since its boot stamp still matches and the repair above does not run.
+  A stopped instance's directory goes, as its next start through isx makes it again.
+  When Incus cannot say which instances run, the clean keeps all of `zmx/` and warns.
+  The other choices were to warn that those shells hang, or to remount each instance after the clean.
+  Keeping gives up little: the directory holds only the sessions' sockets and zmx's logs.
   The pre-start repair also re-adds a device from before that change, which costs no request when the device is already optional.
 - **The attach is quiet.**
   It runs inside the "Launching…"/"Deriving…" progress line, so the per-resource "Mounted …" notes and warnings come from `applyForBuild` after start, and a DNF cache failure is returned by `attachDnfCache` and printed once the step is done.
