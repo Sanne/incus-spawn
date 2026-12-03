@@ -363,6 +363,22 @@ class McpSessionTest {
     }
 
     @Test
+    void aDormantStartTheUserMustFixKeepsItsCode() {
+        var s = session(3);
+        for (var code : java.util.List.of(ToolError.Code.REFUSED, ToolError.Code.NOT_FOUND)) {
+            var name = "hung-" + code.name().toLowerCase(java.util.Locale.ROOT);
+            other(name, DEAD, "alice", Metadata.MCP_ORPHANED, "2026-09-28T10:00:00Z",
+                    Metadata.MCP_DORMANT, Orphans.orphanedStamp(java.time.Instant.parse("2026-09-30T10:00:00Z"), DEAD));
+            backend.stopped.add(name);
+            backend.startFailure = new ToolError(code, "could not start '" + name + "'");
+            s.adopt(name, false);
+            var e = assertThrows(ToolError.class, () -> s.wakeIfDormant(name, m -> { }));
+            assertEquals(code, e.code, "no retry can start it, so it must not read unavailable");
+            assertTrue(backend.instances.get(name).containsKey(Metadata.MCP_DORMANT), "still to be started");
+        }
+    }
+
+    @Test
     void aDormantStartThatFailsIsUnavailableAndARepeatStartsIt() {
         other("hung", DEAD, "alice", Metadata.MCP_ORPHANED, "2026-09-28T10:00:00Z",
                 Metadata.MCP_DORMANT, Orphans.orphanedStamp(java.time.Instant.parse("2026-09-30T10:00:00Z"), DEAD));

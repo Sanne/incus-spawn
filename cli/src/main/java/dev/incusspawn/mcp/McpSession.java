@@ -542,9 +542,13 @@ final class McpSession {
             try {
                 backend.start(name);
             } catch (RuntimeException e) {
-                throw new ToolError(ToolError.Code.UNAVAILABLE, "'" + name + "' is yours now, but it was stopped "
-                        + "because it was idle, and could not be started again: " + e.getMessage()
-                        + ". Call adopt_instance again, or start_instance.");
+                var why = "'" + name + "' is yours now, but it was stopped because it was idle, and could not be "
+                        + "started again: " + e.getMessage();
+                // What the user must act on, or an instance that is gone, no retry can start.
+                if (e instanceof ToolError t && (t.code == ToolError.Code.REFUSED || t.code == ToolError.Code.NOT_FOUND)) {
+                    throw new ToolError(t.code, why);
+                }
+                throw new ToolError(ToolError.Code.UNAVAILABLE, why + ". Call adopt_instance again, or start_instance.");
             }
         }
         // A HashMap: a null value removes the key.

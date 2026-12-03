@@ -57,17 +57,30 @@ public class InstancePrep {
         BuildOutput.error(lines.getFirst(), lines.subList(1, lines.size()).toArray(String[]::new));
     }
 
-    /** Why {@link #prepare} refused, as lines for the user; {@code reported} when already printed. */
+    /**
+     * Why {@link #prepare} refused, as lines for the user; {@code reported} when already printed,
+     * {@code missing} when there is no such instance (it may have vanished mid-call).
+     */
     public static final class Refused extends RuntimeException {
         private final boolean reported;
+        private final boolean missing;
 
         Refused(String message, boolean reported) {
+            this(message, reported, false);
+        }
+
+        private Refused(String message, boolean reported, boolean missing) {
             super(message);
             this.reported = reported;
+            this.missing = missing;
         }
 
         public boolean reported() {
             return reported;
+        }
+
+        public boolean missing() {
+            return missing;
         }
     }
 
@@ -83,7 +96,7 @@ public class InstancePrep {
     public static String prepare(IncusClient incus, String name, Output out) {
         if (!incus.exists(name)) {
             throw new Refused("no instance named '" + name + "' found.\n"
-                    + "Run 'isx list' to see available instances.", false);
+                    + "Run 'isx list' to see available instances.", false, true);
         }
 
         // Validate parent template before any side effects

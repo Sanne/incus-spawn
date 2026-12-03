@@ -339,6 +339,7 @@ final class IncusInstanceBackend implements InstanceBackend {
         try (var held = lock.get()) {
             InstancePrep.prepare(incus, name, dev.incusspawn.util.BuildOutput.bound());
         } catch (InstancePrep.Refused e) {
+            if (e.missing()) throw new ToolError(ToolError.Code.NOT_FOUND, "'" + name + "' does not exist.");
             throw new ToolError(ToolError.Code.REFUSED, "could not start '" + name + "': " + e.getMessage());
         } catch (IncusException e) {
             throw new ToolError(ToolError.Code.UNAVAILABLE, "could not start '" + name + "': " + e.getMessage());
