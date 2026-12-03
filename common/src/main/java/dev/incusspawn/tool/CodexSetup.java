@@ -8,7 +8,6 @@ import dev.incusspawn.incus.Container;
 import dev.incusspawn.proxy.ChatGptAccounts;
 import dev.incusspawn.proxy.InstanceSecret;
 import dev.incusspawn.util.BuildOutput;
-import io.hyperfoil.tools.jjq.value.JqValue;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -41,21 +40,7 @@ public class CodexSetup implements ToolSetup {
      * unread-key warnings and the account menus must accept it beside the key itself. A
      * {@code type: chatgpt} account's credential is the session the host keeps, never a key here.
      */
-    static final AccountShape ACCOUNT_SHAPE = new AccountShape() {
-        private final AccountShape keyed = AccountShape.declared(List.of("apiKey"), List.of("type"));
-
-        @Override
-        public boolean hasFlatCredential(JqValue namespace) { return keyed.hasFlatCredential(namespace); }
-
-        @Override
-        public JqValue flatAccount(JqValue namespace) { return keyed.flatAccount(namespace); }
-
-        @Override
-        public List<String> flatKeys() { return keyed.flatKeys(); }
-
-        @Override
-        public boolean credentialOutsideConfig(JqValue account) { return ChatGptAccounts.isChatGpt(account); }
-    };
+    static final AccountShape ACCOUNT_SHAPE = AccountShape.keyOrSignIn(ChatGptAccounts.TYPE);
 
     @Override
     public AccountShape accountShape() { return ACCOUNT_SHAPE; }

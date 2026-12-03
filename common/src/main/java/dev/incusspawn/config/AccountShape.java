@@ -141,6 +141,54 @@ public interface AccountShape {
         };
     }
 
+    /** The {@code type} of an account that holds an API key, as {@link #keyOrSignIn} reads it. */
+    String TYPE_API_KEY = "api-key";
+
+    /**
+     * A namespace whose account is an API key ({@code apiKey}, {@code type} absent or
+     * {@value #TYPE_API_KEY}) or a sign-in the proxy keeps on the host ({@code type:} {@code signInType},
+     * no key here): {@code openai}'s ChatGPT session (#1332) and {@code gemini}'s Google one (#2443).
+     * The flat, pre-accounts layout holds a key alone. The sign-in is matched exactly, as the proxy
+     * matches it, so a type that differs only by spaces is refused rather than read as a keyless key account.
+     */
+    static AccountShape keyOrSignIn(String signInType) {
+        var typeKey = "type";
+        var apiKey = "apiKey";
+        var keyed = declared(List.of(apiKey), List.of(typeKey, apiKey));
+        return new AccountShape() {
+            @Override
+            public boolean hasFlatCredential(JqValue namespace) { return keyed.hasFlatCredential(namespace); }
+
+            @Override
+            public JqValue flatAccount(JqValue namespace) { return keyed.flatAccount(namespace); }
+
+            @Override
+            public List<String> flatKeys() { return keyed.flatKeys(); }
+
+            @Override
+            public boolean hasCredential(java.util.Map<String, String> values) {
+                return signInType.equals(values.get(typeKey)) || keyed.hasCredential(values);
+            }
+
+            @Override
+            public String problem(JqValue account, JqValue namespace) {
+                if (credentialOutsideConfig(account)) return "";
+                var type = account == null ? "" : account.pathText(typeKey, "");
+                if (!type.isBlank() && !TYPE_API_KEY.equals(type)) {
+                    return "its type '" + type + "' is not '" + TYPE_API_KEY + "' or '" + signInType + "'";
+                }
+                var key = account == null ? "" : account.pathText(apiKey, "").strip();
+                if (key.isEmpty() && namespace != null) key = namespace.pathText(apiKey, "").strip();
+                return key.isEmpty() ? "it holds no credential" : "";
+            }
+
+            @Override
+            public boolean credentialOutsideConfig(JqValue account) {
+                return account != null && signInType.equals(account.pathText(typeKey, ""));
+            }
+        };
+    }
+
     /**
      * The shape a proxy definition declares. Its {@code secret: true} entries are the
      * credential; every entry the user supplies is held per account, except {@code confirm}

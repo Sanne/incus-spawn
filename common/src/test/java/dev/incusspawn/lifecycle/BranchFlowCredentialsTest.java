@@ -80,7 +80,7 @@ class BranchFlowCredentialsTest {
 
             var onlyTheOneItHas = defs("name: tpl-dev\ntools:\n  - " + agent + ": {provider: google, providers: openai}\n");
             assertFalse(problem(template(), "tpl-dev", List.of("openai=spare"), onlyTheOneItHas).contains("Anthropic"), agent);
-            assertTrue(problem(template(), "tpl-dev", List.of("openai=spare"), onlyTheOneItHas).contains("OpenAI"), agent);
+            assertTrue(problem(template(), "tpl-dev", List.of("openai=spare"), onlyTheOneItHas).contains("'spare' under 'openai'"), agent);
         }
     }
 
@@ -167,12 +167,14 @@ class BranchFlowCredentialsTest {
             var daemon = template();
             var e = assertThrows(BranchFlow.BranchException.class,
                     () -> BranchFlow.preflight(daemon.client(), request, defs));
-            assertTrue(e.getMessage().contains("OpenAI API key"), e.getMessage());
+            assertTrue(e.getMessage().contains("'spare' under 'openai' is configured but incomplete"), e.getMessage());
 
+            // Claude has no account at all here, which a full-network branch would refuse
+            var claude = defs("name: tpl-dev\ntools: [claude]\n");
             var airgapped = new BranchFlow.Request("tpl-dev", "dev-2", false, false,
                     dev.incusspawn.config.NetworkMode.AIRGAP, null, null, null, null,
-                    List.of("openai=spare"), false, Map.of());
-            BranchFlow.preflight(daemon.client(), airgapped, defs); // no proxy, no credentials needed
+                    List.of(), false, Map.of());
+            BranchFlow.preflight(daemon.client(), airgapped, claude); // no proxy, no credentials needed
         } finally {
             BranchFlow.proxyHealthCheck = original;
         }
@@ -233,15 +235,23 @@ class BranchFlowCredentialsTest {
      */
     @Test
     void anAccountSetUpThatIsNotTheOneSelectedStillRefuses() throws Exception {
-        var defs = defs("name: tpl-dev\ntools:\n  - pi: {provider: openai}\n");
+        // GitHub's shape calls no account incomplete, so a pin to one without a token is a gap
+        Files.writeString(SpawnConfig.configDir().resolve("config.yaml"), """
+                github:
+                  accounts:
+                    work: { token: "ghp_work" }
+                    spare: { email: "spare@example.com" }
+                  default: work
+                """);
+        var defs = defs("name: tpl-dev\ntools: [gh]\n");
         var calls = new int[1];
         var e = assertThrows(BranchFlow.BranchException.class, () -> preflight(template(), defs,
-                List.of("openai=spare"), (template, missing) -> {
+                List.of("github=spare"), (template, missing) -> {
                     calls[0]++;
                     return true; // as if a step ran, adding nothing to 'spare'
                 }));
         assertEquals(1, calls[0], "asked once, then checked again");
-        assertTrue(e.getMessage().contains("OpenAI API key"), e.getMessage());
+        assertTrue(e.getMessage().contains("GitHub"), e.getMessage());
     }
 
     /**

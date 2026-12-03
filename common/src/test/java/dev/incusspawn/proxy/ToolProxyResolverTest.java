@@ -57,15 +57,15 @@ class ToolProxyResolverTest {
         assertTrue(gaps.stream().noneMatch(g -> g.namespace().equals("openai")), gaps.toString());
 
         // The branch-time check asks the same, against the selection a branch would pin
-        // (CredentialCheck.missingSecrets): no gap for the session's account, one for a pin to
-        // an account that is neither
+        // (CredentialCheck.missingSecrets): no gap for the session's account, and a pin to an
+        // account that is neither is refused as incomplete (#742)
         var tools = Map.<String, dev.incusspawn.tool.ToolSetup>of("codex", new dev.incusspawn.tool.CodexSetup());
         assertTrue(ToolProxyResolver.missingSecrets(chatgpt, tools, java.util.List.of("codex"),
                 Map.of()).isEmpty(), "the session is the credential");
-        var pinnedAway = ToolProxyResolver.missingSecrets(chatgpt, tools, java.util.List.of("codex"),
-                Map.of("openai", "work"));
-        assertEquals(1, pinnedAway.size(), pinnedAway.toString());
-        assertEquals("OpenAI API key", pinnedAway.getFirst().description());
+        var pinnedAway = assertThrows(dev.incusspawn.config.AccountResolver.UnknownAccountException.class,
+                () -> ToolProxyResolver.missingSecrets(chatgpt, tools, java.util.List.of("codex"),
+                        Map.of("openai", "work")));
+        assertTrue(pinnedAway.getMessage().contains("incomplete: it holds no credential"), pinnedAway.getMessage());
     }
 
     /**

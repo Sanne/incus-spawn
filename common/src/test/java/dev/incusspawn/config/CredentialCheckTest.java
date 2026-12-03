@@ -223,11 +223,12 @@ class CredentialCheckTest {
                 Map.of("openai", "work")));
     }
 
+    /** An {@code openai} account holding neither a key nor a sign-in is incomplete, and says so (#742). */
     @Test
-    void piOpenaiPinnedToAccountWithoutKeyIsMissing() throws Exception {
+    void piOpenaiPinnedToAccountWithoutKeyIsIncomplete() throws Exception {
         var result = check(keyOnlyIn("openai", "apiKey", "personal"), piTemplate("openai"),
                 Map.of("openai", "work"));
-        assertTrue(result.contains("OpenAI API key"), result);
+        assertTrue(result.contains("'work' under 'openai' is configured but incomplete: it holds no credential"), result);
     }
 
     @Test
@@ -242,11 +243,12 @@ class CredentialCheckTest {
         var config = keyOnlyIn("openai", "apiKey", "personal")
                 + keyOnlyIn("github", "token", "personal")
                 + keyOnlyIn("bob", "apiKey", "personal");
-        var pinned = Map.of("openai", "work", "github", "work", "bob", "work");
-        var result = check(config, template("[codex, gh, bob]"), pinned);
-        assertTrue(result.contains("OpenAI API key"), result);
+        var result = check(config, template("[gh, bob]"), Map.of("github", "work", "bob", "work"));
         assertTrue(result.contains("GitHub personal access token"), result);
         assertTrue(result.contains("IBM Bob API key"), result);
+        // An openai account with no key is incomplete, so the pin is refused with that reason (#742)
+        var codex = check(config, template("[codex]"), Map.of("openai", "work"));
+        assertTrue(codex.contains("'work' under 'openai' is configured but incomplete"), codex);
         assertEquals("", check(config, template("[codex, gh, bob]")));
     }
 

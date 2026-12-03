@@ -13,6 +13,8 @@ public final class ChatGptAccounts {
 
     /** The credential namespace whose accounts may be {@code type: chatgpt}. */
     public static final String NAMESPACE = "openai";
+    /** The {@code type} value that marks a ChatGPT sign-in account in {@code config.yaml}. */
+    public static final String TYPE = "chatgpt";
     /**
      * Codex's OAuth client id (codex-rs {@code CLIENT_ID}): a refresh naming another is not
      * Codex's, and a sign-in through another would make a session the proxy cannot refresh.
@@ -29,7 +31,7 @@ public final class ChatGptAccounts {
 
     /** Whether {@code account}, an {@code openai} account's node, is a ChatGPT session. */
     public static boolean isChatGpt(JqValue account) {
-        return "chatgpt".equals(account.pathText("type", ""));
+        return TYPE.equals(account.pathText("type", ""));
     }
 
     /** Whether {@code tree} configures any {@code openai} account of {@code type: chatgpt}. */
