@@ -219,6 +219,90 @@ class BuildToolsTest {
     }
 
     /**
+     * The reproduction of #2829: a child setting only the heap of a parent's {@code idea-backend}
+     * with {@code index-mcp: true} reconfigures the heap, and keeps the plugin, which it cannot
+     * change, rather than failing over a default it never set.
+     */
+    @Test
+    void aChildSetsTheHeapOfItsParentsIdeaBackend() throws Exception {
+        var parent = ImageDef.parseYaml("name: tpl-parent\ntools:\n  - idea-backend: {index-mcp: true}\n");
+        var child = ImageDef.parseYaml("name: tpl-child\nparent: tpl-parent\ntools:\n  - idea-backend: {memory: 8g}\n");
+        var loader = new ToolDefLoader();
+
+        var result = BuildTools.collectEffectiveTools(child, Map.of("tpl-parent", parent, "tpl-child", child),
+                loader, List.of());
+
+        var idea = result.effective().stream().filter(t -> t.name().equals("idea-backend")).findFirst().orElseThrow();
+        assertTrue(idea.reconfigureOnly());
+        assertEquals(Map.of("memory", "8g", "index-mcp", "true"), idea.parameters());
+    }
+
+    /**
+     * The build source records what the build kept: a child listing a parent's tmux with
+     * {@code auto_attach: true} bare keeps auto-attach, which a child cannot change, so its shell
+     * still attaches rather than reading the default the child never wrote.
+     */
+    @Test
+    void theBuildSourceRecordsTheParentsFixedParameters() throws Exception {
+        var grandparent = ImageDef.parseYaml("name: tpl-gp\ntools:\n  - tmux: {auto_attach: true}\n");
+        var parent = ImageDef.parseYaml("name: tpl-parent\nparent: tpl-gp\ntools:\n  - tmux\n");
+        var child = ImageDef.parseYaml("name: tpl-child\nparent: tpl-parent\ntools:\n  - tmux\n");
+        var defs = Map.of("tpl-gp", grandparent, "tpl-parent", parent, "tpl-child", child);
+        var cmd = new BuildCommand();
+        cmd.toolDefLoader = new ToolDefLoader();
+        cmd.toolSetups = List.of();
+
+        var source = cmd.collectBuildSource(child, defs);
+
+        assertEquals("true", source.getToolInstances().get("tmux").getParameterValues().get("auto_attach"));
+    }
+
+    /**
+     * Three layers, the grandparent enabling {@code index-mcp} and the parent setting only the
+     * heap: the plugin carries down past the parent, so a child that writes {@code index-mcp: true}
+     * builds, one that writes {@code false} is refused, and one that leaves it out keeps it, the
+     * build source recording what the build reconfigures with.
+     */
+    @Test
+    void aFixedParameterCarriesDownEveryLayer() throws Exception {
+        var gp = ImageDef.parseYaml("name: tpl-gp\ntools:\n  - idea-backend: {index-mcp: true}\n");
+        var parent = ImageDef.parseYaml("name: tpl-parent\nparent: tpl-gp\ntools:\n  - idea-backend: {memory: 8g}\n");
+        var cmd = new BuildCommand();
+        cmd.toolDefLoader = new ToolDefLoader();
+        cmd.toolSetups = List.of();
+
+        for (var entry : List.of("{memory: 4g, index-mcp: true}", "{memory: 4g}")) {
+            var child = ImageDef.parseYaml("name: tpl-child\nparent: tpl-parent\ntools:\n  - idea-backend: " + entry + "\n");
+            var defs = Map.of("tpl-gp", gp, "tpl-parent", parent, "tpl-child", child);
+
+            var idea = cmd.collectEffectiveTools(child, defs).effective().stream()
+                    .filter(t -> t.name().equals("idea-backend")).findFirst().orElseThrow();
+
+            assertTrue(idea.reconfigureOnly(), entry);
+            assertEquals(Map.of("memory", "4g", "index-mcp", "true"), idea.parameters(), entry);
+            assertEquals(idea.parameters(), cmd.collectBuildSource(child, defs).getToolInstances()
+                    .get("idea-backend").getParameterValues(), entry + ": the build source records what the build used");
+        }
+
+        var child = ImageDef.parseYaml("name: tpl-child\nparent: tpl-parent\ntools:\n  - idea-backend: {memory: 4g, index-mcp: false}\n");
+        var ex = assertThrows(IllegalArgumentException.class, () -> cmd.collectEffectiveTools(child,
+                Map.of("tpl-gp", gp, "tpl-parent", parent, "tpl-child", child)));
+        assertTrue(ex.getMessage().contains("different parameters"), ex.getMessage());
+    }
+
+    /** Listing the tool again with nothing it may change set differently does not set it up again. */
+    @Test
+    void aChildListingTheParentsIdeaBackendAsItIsReconfiguresNothing() throws Exception {
+        var parent = ImageDef.parseYaml("name: tpl-parent\ntools:\n  - idea-backend: {index-mcp: true}\n");
+        var child = ImageDef.parseYaml("name: tpl-child\nparent: tpl-parent\ntools:\n  - idea-backend\n");
+
+        var result = BuildTools.collectEffectiveTools(child, Map.of("tpl-parent", parent, "tpl-child", child),
+                new ToolDefLoader(), List.of());
+
+        assertTrue(result.effective().stream().noneMatch(t -> t.name().equals("idea-backend")), result.effective().toString());
+    }
+
+    /**
      * A child listing Pi with only a model reconfigures it with that entry's parameters alone, the
      * provider at its default: not merged with the parent's provider. What {@code list_templates}
      * reports as Pi's and opencode's provider ({@code IncusInstanceBackend.delegateModel}) relies on it.
