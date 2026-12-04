@@ -621,6 +621,16 @@ class GoogleAuthRouteTest {
                 + "Content-Type: application/x-www-form-urlencoded; charset=UTF-16\r\n", form(exchangeForm("4/0Autf16")));
         assertEquals(400, utf16Reply.status(), utf16Reply.body());
 
+        var repeated = form(exchangeForm("4/0Arepeat")) + "&grant_type=other";
+        var repeatedReply = send(GoogleAccounts.TOKEN, "POST /token HTTP/1.1\r\nHost: oauth2.googleapis.com\r\n"
+                + "Content-Type: application/x-www-form-urlencoded\r\n", repeated);
+        assertEquals(400, repeatedReply.status(), repeatedReply.body());
+
+        // A revocation in JSON would carry the look-alike, and with it the instance's proof, to Google
+        var jsonRevoke = send(GoogleAccounts.TOKEN, "POST /revoke HTTP/1.1\r\nHost: oauth2.googleapis.com\r\n"
+                + "Content-Type: application/json\r\n", "{\"token\":\"" + GooglePlaceholders.accessToken(digest()) + "\"}");
+        assertEquals(400, jsonRevoke.status(), jsonRevoke.body());
+
         assertEquals(0, tokenRequests.get(), "none of the bypass shapes may reach Google");
         assertTrue(seenOn(GoogleAccounts.TOKEN).isEmpty(), "nothing relayed to oauth2.googleapis.com: " + seen);
         assertNull(store.read(ACCOUNT));
@@ -892,6 +902,8 @@ class GoogleAuthRouteTest {
         assertEquals(Map.of("a", "1//x", "b", "y z", "c", ""), form);
         assertEquals("a=1%2F%2Fx&b=y+z&c=", GoogleAuthRoute.encodeForm(form));
         assertTrue(GoogleAuthRoute.parseForm(Buffer.buffer("a=%zz")).isEmpty(), "a malformed body is nobody's request");
+        assertTrue(GoogleAuthRoute.parseForm(Buffer.buffer("a=1&a=2")).isEmpty(),
+                "a repeated key, which Google may read otherwise, is nobody's request");
     }
 
     @Test
