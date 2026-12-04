@@ -406,6 +406,12 @@ final class TaskScripts {
             + "&& [ $(( t - c )) -ge 0 ] && [ $(( t - c )) -lt 300 ]; }";
 
     /**
+     * Empties {@code $n} unless it is a run number: {@code current} is written in the guest, and a
+     * value with a space would shift the fields of every line that prints it.
+     */
+    private static final String NO_RUN_UNLESS_NUMBER = "case $n in *[!0-9]*) n=;; esac; ";
+
+    /**
      * Sets {@code n} to task {@code $id}'s current run in {@code $D} and {@code s} to
      * {@code finished} once that run recorded an exit, else as systemd sees its unit:
      * {@code running}, {@code lost} (ended without an exit, or no run at all) or {@code unknown}
@@ -414,7 +420,7 @@ final class TaskScripts {
      * after the {@link #CANCELLING} check, since a cancel records it before removing its stamp:
      * only a unit seen inactive with no exit file after both, and no fresh stamp, died without one.
      */
-    private static final String RUN_STATE = "n=$(" + readFile("$D/current") + "); s=lost; "
+    private static final String RUN_STATE = "n=$(" + readFile("$D/current") + "); " + NO_RUN_UNLESS_NUMBER + "s=lost; "
             + "if [ -n \"$n\" ]; then "
             + "[ -f \"$D/exit-$n\" ] || s=$(sudo -n systemctl is-active \"" + UNIT_PREFIX + "$id-$n\" 2>/dev/null); "
             + "if [ -f \"$D/exit-$n\" ]; then s=finished; else "
@@ -461,7 +467,7 @@ final class TaskScripts {
      */
     static String list() {
         return "for d in " + TASKS_DIR + "/*/; do [ -f \"$d/kind\" ] || continue; "
-                + "n=$(" + readFile("$d/current") + "); [ -n \"$n\" ] || continue; "
+                + "n=$(" + readFile("$d/current") + "); " + NO_RUN_UNLESS_NUMBER + "[ -n \"$n\" ] || continue; "
                 + "if [ -f \"$d/exit-$n\" ]; then r=done; else r=running; fi; "
                 + "m=$(" + ifFile("$d/model", "head -c 200") + " | tr -d ' \\n'); "
                 + "e=$(" + ifFile("$d/effort", "head -c 32") + " | tr -d ' \\n'); "
@@ -719,10 +725,10 @@ final class TaskScripts {
                 + "done; [ $s = TERM ] && sleep 2; done; exit 0";
         var quoted = ExecScript.quote(kill);
         var sweep = "{ sudo -n bash -c " + quoted + " 2>/dev/null || bash -c " + quoted + "; }; ";
-        return "D=" + d + "; n=$(" + readFile("$D/current") + ") || exit 0; "
+        return "D=" + d + "; n=$(" + readFile("$D/current") + ") || exit 0; " + NO_RUN_UNLESS_NUMBER
                 // current is written in the guest: a run that is not a number names no exit file,
                 // so every unit of the task is stopped and its processes are still swept.
-                + "case $n in ''|*[!0-9]*) sudo -n systemctl stop '" + unit(taskId, "*") + "' 2>/dev/null; "
+                + "case $n in '') sudo -n systemctl stop '" + unit(taskId, "*") + "' 2>/dev/null; "
                 + sweep + "exit 0;; esac; "
                 // Before the stop: until the exit is recorded below, a state read says running.
                 + "[ -f \"$D/exit-$n\" ] || { " + writeAside(CANCEL_STAMP, "date +%s") + "; }; "

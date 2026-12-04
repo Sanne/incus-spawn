@@ -1135,6 +1135,15 @@ class TaskScriptsTest {
     }
 
     @Test
+    void aRunThatIsNotANumberReadsAsNoRun() throws Exception {
+        var d = Files.createDirectories(home.resolve(".isx-mcp/tasks/t63-abc"));
+        Files.writeString(d.resolve("kind"), Tasks.AGENT + "\n");
+        Files.writeString(d.resolve("current"), "1 finished 0\n");
+        assertEquals("", sh(TaskScripts.list(), ""), "no run is listed, so no field is shifted");
+        assertEquals("task t63-abc 0 lost\n", sh(TaskScripts.watch(List.of("t63-abc")), ""));
+    }
+
+    @Test
     void aTaskStartedUnderAKeyListsItForAnAdoptingSession() throws Exception {
         sh(TaskScripts.launch("t1-abc", 1, Tasks.COMMAND,
                 TaskScripts.commandRun("t1-abc", work.toString(), Map.of(), "true"), "issue-1011:impl.v2_x"), "");
