@@ -1068,8 +1068,9 @@ class IncusApi {
         } catch (IOException e) {
             throw new IncusException("Failed to open control WebSocket", e);
         }
+        Thread controlThread = null;
         try {
-            var controlThread = Thread.ofVirtual().start(() -> {
+            var control = Thread.ofVirtual().start(() -> {
                 // Incus never times out an interactive exec, so a link that goes silent with isx
                 // still running (a half-open vsock tunnel or TCP link) would hold the session, and
                 // the guest's shell, forever (#1996). Our pings draw PONGs, so silence means the
@@ -1088,12 +1089,13 @@ class IncusApi {
                     keepalive.stop();
                 }
             });
+            controlThread = control;
             assertAllFdsConnected(exec.fds, Set.of("0", "control"));
 
             try (var ws = transport.openWebSocket(exec.opPath + "/websocket?secret=" + exec.fds.pathText("0", ""))) {
                 // Watcher: closes fd "0" when control closes.
                 Thread.ofVirtual().start(() -> {
-                    joinQuietly(controlThread);
+                    joinQuietly(control);
                     ws.close();
                 });
 
@@ -1182,9 +1184,21 @@ class IncusApi {
             } catch (IOException e) {
                 throw new IncusException("PTY exec failed", e);
             }
-            joinQuietly(controlThread);
+            // Normal exit can close fd "0" milliseconds before control; give controlThread a brief
+            // grace window, then close controlWs so a dropped fd "0" cannot hang forever while
+            // control stays open.
+            try {
+                controlThread.join(ptyControlEndGraceMs);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            if (controlThread.isAlive()) {
+                controlLostConnection.set(true);
+                controlWs.close();
+            }
         } finally {
             controlWs.close();
+            joinQuietly(controlThread);
         }
 
         if (controlLostConnection.get()) return true;
@@ -1192,6 +1206,9 @@ class IncusApi {
         // reconnect loop would announce a reconnect it then does not make.
         return !Thread.currentThread().isInterrupted() && !commandFinished(exec);
     }
+
+    /** How long {@link #execPty} waits for {@code control} after fd "0" ends before treating it as a lost connection. */
+    long ptyControlEndGraceMs = 2_000;
 
     /** How long a shell whose control socket ended waits for Incus to report its command finished. */
     static final int SHELL_END_WAIT_SECONDS = 5;
