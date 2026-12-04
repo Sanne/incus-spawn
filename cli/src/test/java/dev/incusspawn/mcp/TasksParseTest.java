@@ -2,6 +2,8 @@ package dev.incusspawn.mcp;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
@@ -27,7 +29,7 @@ class TasksParseTest {
 
     @Test
     void nonIntegerExitValueIsNullRatherThanThrowing() {
-        for (var bad : java.util.List.of("", "not-a-number", "99999999999999999")) {
+        for (var bad : List.of("", "not-a-number", "99999999999999999")) {
             var status = Tasks.parse("run=1\nkind=command\nstate=finished\nexit=" + bad + "\n---\n\n---stderr\n");
             assertEquals("finished", status.state());
             assertNull(status.exit(), "unparseable exit must be null, not throw: " + bad);
@@ -55,7 +57,7 @@ class TasksParseTest {
                 {"type":"item.completed","item":{"type":"agent_message","text":"done"}}
                 {"type":"isx.codex.result","success":true,"report_bytes":4}
                 """, 3);
-        assertEquals(java.util.List.of("command_execution: make test", "agent_message: working", "agent_message: done"), summary.recent());
+        assertEquals(List.of("command_execution: make test", "agent_message: working", "agent_message: done"), summary.recent());
         assertEquals(1, summary.assistantMessages());
         assertEquals("success", summary.result().path("subtype").asText());
     }
