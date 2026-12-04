@@ -51,6 +51,9 @@ class IncusApi {
     private Duration operationWaitCeiling = Duration.ofSeconds(MAX_EXEC_WAIT_SECONDS);
 
     private long shellSilenceLimitMs = EXEC_SILENCE_LIMIT_MS;
+    /** How long {@link #execPty} waits for {@code control} to end after fd "0" ended, before closing it. */
+    static final long PTY_CONTROL_END_GRACE_MS = 2_000;
+    private long ptyControlEndGraceMs = PTY_CONTROL_END_GRACE_MS;
 
     private final IncusTransport transport;
     private final long pingIntervalMs;
@@ -592,6 +595,11 @@ class IncusApi {
         shellSilenceLimitMs = millis;
     }
 
+    /** For tests: how long an interactive shell waits for control after fd "0" ended. */
+    void ptyControlEndGrace(long millis) {
+        ptyControlEndGraceMs = millis;
+    }
+
     /** For tests: how long {@link #waitForOperation} keeps asking before giving up. */
     void operationWaitCeiling(Duration ceiling) {
         operationWaitCeiling = ceiling;
@@ -1060,7 +1068,10 @@ class IncusApi {
         // A control that ended cleanly is then checked against the operation (commandFinished):
         // a connection cut on its way ends control the same way. That is one bounded /wait, never
         // waitForExecOp, whose ceiling is hours.
+        // When fd "0" ends first, control gets a grace window to end too, then isx closes it and
+        // asks the operation the same way.
         var controlLostConnection = new java.util.concurrent.atomic.AtomicBoolean(false);
+        var controlClosedByUs = new java.util.concurrent.atomic.AtomicBoolean(false);
 
         IncusTransport.WsConnection controlWs;
         try {
@@ -1084,7 +1095,7 @@ class IncusApi {
                 try {
                     while (controlWs.readPayload() != null) {}
                 } catch (IOException e) {
-                    controlLostConnection.set(true);
+                    if (!controlClosedByUs.get()) controlLostConnection.set(true);
                 } finally {
                     keepalive.stop();
                 }
@@ -1184,19 +1195,16 @@ class IncusApi {
             } catch (IOException e) {
                 throw new IncusException("PTY exec failed", e);
             }
-            // Normal exit can close fd "0" milliseconds before control; give controlThread a brief
-            // grace window, then close controlWs so a dropped fd "0" cannot hang forever while
-            // control stays open.
+            // An exit can end fd "0" a moment before control, so control gets a grace window. One
+            // still open after it is closed by isx, which is neither an exit nor a cut: the
+            // operation below says which, so a dropped fd "0" cannot hold the session forever.
             try {
                 controlThread.join(ptyControlEndGraceMs);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
-            if (controlThread.isAlive()) {
-                controlLostConnection.set(true);
-                controlWs.close();
-            }
         } finally {
+            controlClosedByUs.set(true);
             controlWs.close();
             joinQuietly(controlThread);
         }
@@ -1206,9 +1214,6 @@ class IncusApi {
         // reconnect loop would announce a reconnect it then does not make.
         return !Thread.currentThread().isInterrupted() && !commandFinished(exec);
     }
-
-    /** How long {@link #execPty} waits for {@code control} after fd "0" ends before treating it as a lost connection. */
-    long ptyControlEndGraceMs = 2_000;
 
     /** How long a shell whose control socket ended waits for Incus to report its command finished. */
     static final int SHELL_END_WAIT_SECONDS = 5;

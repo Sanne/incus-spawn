@@ -89,6 +89,7 @@ That single fault surfaced in two directions and shaped several design choices:
   Only control is watched, because fd "0"'s reader also waits on the terminal, and a stalled terminal is no dead link.
   A control socket that ends cleanly is either the shell's exit or a cut on its way, since Incus closes control with no close frame when the command exits (#2851).
   So the session asks the operation, in one `/wait` of at most `IncusApi.SHELL_END_WAIT_SECONDS`, once fd "0" is closed, which is what lets Incus finish it.
+  When fd "0" ends first, control gets a grace window (`IncusApi.PTY_CONTROL_END_GRACE_MS`) to end too, then the session closes it and asks the operation the same way.
   An operation that finished is an exit, and one that is gone with its instance still up, cannot be asked, or still runs is a lost connection, which the reconnect loop retries.
   A restarted VM, launcher or daemon is such a cut, and a shell in zmx or tmux is back in its session after it.
   What it gives up: a cut that leaves the daemon up gets the command killed by Incus, whose operation then finishes with 137, so that shell ends as an exit; reading 137 as a cut was rejected, since a shell's own exit can carry it.
