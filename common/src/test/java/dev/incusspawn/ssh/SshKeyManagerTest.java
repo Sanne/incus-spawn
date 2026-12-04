@@ -663,11 +663,20 @@ class SshKeyManagerTest {
         Files.writeString(config, "# mine\n\nInclude ~/.config/incus-spawn/ssh/config\n\nHost other\n");
         assertTrue(SshKeyManager.hasSshConfigInclude());
 
-        var withOtherTopLevel = "Include ~/.orbstack/ssh/config\nAddKeysToAgent yes\nInclude ~/.config/incus-spawn/ssh/config\n\nHost other\n";
+        var withOtherTopLevel = "AddKeysToAgent yes\nInclude ~/.config/incus-spawn/ssh/config\n\nHost other\n";
         Files.writeString(config, withOtherTopLevel);
-        assertTrue(SshKeyManager.hasSshConfigInclude(), "other top-level directives before Host do not shadow the Include");
+        assertTrue(SshKeyManager.hasSshConfigInclude(), "an option isx's Host block does not set does not shadow it");
         assertTrue(SshKeyManager.ensureSshConfigInclude());
         assertEquals(withOtherTopLevel, Files.readString(config), "must not duplicate Include line");
+
+        var withOtherInclude = "Include ~/.ssh/config.d/*\nInclude ~/.config/incus-spawn/ssh/config\n\nHost other\n";
+        Files.writeString(config, withOtherInclude);
+        assertFalse(SshKeyManager.hasSshConfigInclude(), "a file included first could set User for every host");
+        assertTrue(SshKeyManager.ensureSshConfigInclude());
+        assertEquals("Include ~/.config/incus-spawn/ssh/config\n\n" + withOtherInclude, Files.readString(config),
+                "the Include is prepended, so isx's block comes first");
+        Files.writeString(config, "Include ~/.ssh/config.d/* ~/.config/incus-spawn/ssh/config\n");
+        assertFalse(SshKeyManager.hasSshConfigInclude(), "an earlier path on the same Include is read first too");
 
         var withGlobalUser = "User x\nInclude ~/.config/incus-spawn/ssh/config\n\nHost other\n";
         Files.writeString(config, withGlobalUser);
@@ -685,7 +694,8 @@ class SshKeyManagerTest {
         assertTrue(SshKeyManager.hasSshConfigInclude(), "the absolute path ssh expands ~ to");
 
         for (var form : List.of("include ~/.config/incus-spawn/ssh/config", "Include=\"~/.config/incus-spawn/ssh/config\"",
-                "INCLUDE = ~/.orbstack/ssh/config ~/.config/incus-spawn/ssh/config")) {
+                "Include '~/.config/incus-spawn/ssh/config'",
+                "INCLUDE = ~/.config/incus-spawn/ssh/config ~/.orbstack/ssh/config")) {
             Files.writeString(config, form + "\n\nHost other\n");
             assertTrue(SshKeyManager.hasSshConfigInclude(), form);
             assertTrue(SshKeyManager.ensureSshConfigInclude());

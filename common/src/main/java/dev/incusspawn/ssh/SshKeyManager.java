@@ -182,7 +182,7 @@ public final class SshKeyManager {
 
     private static final Pattern HOST_OR_MATCH = Pattern.compile("(?i)^(host|match)(?:[\\s=].*|$)");
     private static final Pattern KEYWORD = Pattern.compile("^([A-Za-z]+)(?:\\s*=\\s*|\\s+|$)");
-    private static final Pattern INCLUDE_ARGUMENT = Pattern.compile("\"([^\"]*)\"|(\\S+)");
+    private static final Pattern INCLUDE_ARGUMENT = Pattern.compile("\"([^\"]*)\"|'([^']*)'|(\\S+)");
 
     /**
      * The options isx's Host block sets, in the order it writes them. ssh keeps an option's first
@@ -196,7 +196,7 @@ public final class SshKeyManager {
 
     /**
      * Whether {@code content} includes isx's managed config before any Host or Match block, with
-     * no top-level option before it that isx's Host block sets. The Include may be written in any
+     * no top-level option before it that isx's Host block sets and no Include of another file. The Include may be written in any
      * form ssh reads: its keyword in any case, after {@code =} or spaces, its path quoted or not.
      */
     static boolean includedIn(String content) {
@@ -207,7 +207,8 @@ public final class SshKeyManager {
             var m = KEYWORD.matcher(trimmed);
             if (!m.find()) continue;
             var keyword = m.group(1);
-            if (keyword.equalsIgnoreCase("Include") && includesManagedConfig(trimmed.substring(m.end()))) return true;
+            // ssh reads another Include's file here, and its options, or its Host * blocks, would win too
+            if (keyword.equalsIgnoreCase("Include")) return firstIncludesManagedConfig(trimmed.substring(m.end()));
             if (keyword.equalsIgnoreCase("ProxyJump") || HOST_BLOCK_OPTIONS.stream().anyMatch(keyword::equalsIgnoreCase)) {
                 return false;
             }
@@ -216,17 +217,14 @@ public final class SshKeyManager {
     }
 
     /**
-     * Whether an Include's arguments, each bare or in double quotes, name isx's managed config,
-     * under {@code ~} or as the absolute path ssh expands it to.
+     * Whether an Include's first argument, bare or in double or single quotes, names isx's managed config,
+     * under {@code ~} or as the absolute path ssh expands it to: a file before it is read first.
      */
-    private static boolean includesManagedConfig(String arguments) {
-        var absolute = Environment.home().resolve(INCLUDE_PATH.substring(2)).toString();
+    private static boolean firstIncludesManagedConfig(String arguments) {
         var m = INCLUDE_ARGUMENT.matcher(arguments);
-        while (m.find()) {
-            var path = m.group(1) != null ? m.group(1) : m.group(2);
-            if (INCLUDE_PATH.equals(path) || absolute.equals(path)) return true;
-        }
-        return false;
+        if (!m.find()) return false;
+        var path = m.group(1) != null ? m.group(1) : m.group(2) != null ? m.group(2) : m.group(3);
+        return INCLUDE_PATH.equals(path) || Environment.home().resolve(INCLUDE_PATH.substring(2)).toString().equals(path);
     }
 
     /**

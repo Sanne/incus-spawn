@@ -358,8 +358,9 @@ incus-spawn manages a dedicated SSH key pair, per-instance SSH configuration and
 **Lifecycle:**
 
 1. **`isx init`** generates the ed25519 key pair (via `ssh-keygen`) and prepends an `Include ~/.config/incus-spawn/ssh/config` directive to `~/.ssh/config` (idempotent, resolves symlinks for dotfile managers).
-   Other Includes and top-level options may precede it, but not an option isx's Host block sets (`SshKeyManager.HOST_BLOCK_OPTIONS`) or a `ProxyJump`: ssh keeps the first value it reads, so a global `User` there would override the block.
-   Such a config counts as not including it, and init prepends the Include again rather than editing the user's line.
+   Only top-level options outside `SshKeyManager.HOST_BLOCK_OPTIONS`, and not `ProxyJump`, may precede it: ssh keeps the first value it reads, so a global `User` there would override the block.
+   Another `Include` may not either, since isx does not read its file, which can set the same options or a `Host *` block.
+   Such a config counts as not including it, and init, or a branch or start that writes a Host block, prepends the Include again rather than editing the user's line.
    The key pair is also created lazily at first branch for users upgrading from older versions.
 2. **`isx branch`** (via `RuntimeSetup.injectSshKeyIfAvailable`): injects the managed public key and the user's first default key (`~/.ssh/id_ed25519.pub`, `id_ecdsa.pub` or `id_rsa.pub`) into the container's `authorized_keys`.
    The setup script writes that file whole as agentuser through `runuser` (`RuntimeSetup.WRITE_KEYS`), never as root (#1698).
