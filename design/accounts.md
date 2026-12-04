@@ -199,6 +199,7 @@ The address that would bind the secret does not identify an instance there: ever
 So, behind the same gate as a proof (`MitmProxy.proofMayIdentify`: macOS, never the host's own traffic), a caller whose address is no known instance is the instance whose secret it presents (`identify(address, secret, true)`).
 The registry indexes each running address owner's secret hash to its address; a hash two instances share comes only from an `incus copy` made outside isx before isx started it, and is decided as a shared proof is: the one running, else nobody, and never a stopped instance.
 A failed listing clears that index with the proofs' (the address check keeps its last good listing), so an Incus outage does not keep a stopped instance's secret valid.
+The `mcp-caller` grants keep it too, so an Incus hiccup does not end `McpBridge`'s sessions; until a listing succeeds, a grant removed or an instance destroyed meanwhile is not seen.
 The secret is 256 random bits rotated on every start, so it cannot be guessed; what is lost is the address check that makes a secret leaked to another instance useless, a protection the Mac never had.
 A caller at a known instance's address is still held to that instance's secret, and Linux keeps the address check.
 As with a proof, the secret's instance gets the request's traffic in `/activity`, counted once `McpBridge` or `HostRouteRelay` has named it.
