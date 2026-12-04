@@ -178,10 +178,10 @@ final class BranchAccountChoices {
         var count = row.options().size() + 1;
         if (key.isKey(KeyCode.ESCAPE) || key.isCtrlC()) {
             openRow = -1;
+        } else if (ShiftTabBindings.isShiftTab(key) || key.isKey(KeyCode.UP) || key.isChar('k')) {
+            highlight = Math.floorMod(highlight - 1, count);
         } else if (key.isKey(KeyCode.DOWN) || key.isChar('j') || key.isKey(KeyCode.TAB)) {
             highlight = Math.floorMod(highlight + 1, count);
-        } else if (key.isKey(KeyCode.UP) || key.isChar('k')) {
-            highlight = Math.floorMod(highlight - 1, count);
         } else if (key.isKey(KeyCode.HOME) || key.isChar('g')) {
             highlight = 0;
         } else if (key.isKey(KeyCode.END) || key.isChar('G')) {

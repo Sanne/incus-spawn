@@ -16,6 +16,7 @@ import dev.incusspawn.tool.ToolSetup;
 import dev.tamboui.layout.Rect;
 import dev.tamboui.tui.event.KeyCode;
 import dev.tamboui.tui.event.KeyEvent;
+import dev.tamboui.tui.event.KeyModifiers;
 import org.junit.jupiter.api.Test;
 
 /** The branch dialog's credential account dropdowns. */
@@ -130,6 +131,20 @@ class BranchAccountChoicesTest {
         choices.handleOpenKey(key(KeyCode.ESCAPE));
         assertFalse(choices.isOpen());
         assertTrue(choices.overrides().isEmpty());
+    }
+
+    @Test
+    void shiftTabMovesBackwardInOpenDropdown() throws Exception {
+        var choices = choices();
+        var shiftTab = KeyEvent.ofKey(KeyCode.TAB, KeyModifiers.SHIFT);
+        choices.open(0);
+        // Tab twice: inherit -> personal -> work-sub, then Shift+Tab moves back to personal.
+        choices.handleOpenKey(key(KeyCode.TAB));
+        choices.handleOpenKey(key(KeyCode.TAB));
+        choices.handleOpenKey(shiftTab);
+        choices.handleOpenKey(key(KeyCode.ENTER));
+        assertFalse(choices.isOpen());
+        assertEquals(List.of("claude=personal"), choices.overrides());
     }
 
     @Test

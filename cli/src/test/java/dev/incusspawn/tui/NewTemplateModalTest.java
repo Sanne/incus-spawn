@@ -2,6 +2,7 @@ package dev.incusspawn.tui;
 
 import dev.tamboui.tui.event.KeyCode;
 import dev.tamboui.tui.event.KeyEvent;
+import dev.tamboui.tui.event.KeyModifiers;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Path;
@@ -38,6 +39,20 @@ class NewTemplateModalTest {
         dialog.handleKey(KeyEvent.ofKey(KeyCode.TAB));
         assertEquals(NewTemplateModal.Outcome.HANDLED, dialog.handleKey(KeyEvent.ofChar(' ')));
         assertEquals(Path.of("/u/images"), dialog.locationDir());
+    }
+
+    @Test
+    void shiftTabMovesBackwardAcrossFields() {
+        var dialog = dialog();
+        var shiftTab = KeyEvent.ofKey(KeyCode.TAB, KeyModifiers.SHIFT);
+        // From field 0 (name), Shift+Tab wraps backward to field 2 (location).
+        assertEquals(NewTemplateModal.Outcome.HANDLED, dialog.handleKey(shiftTab));
+        assertEquals(NewTemplateModal.Outcome.HANDLED, dialog.handleKey(KeyEvent.ofChar(' ')));
+        assertEquals(Path.of("/u/images"), dialog.locationDir());
+        // Another Shift+Tab moves backward to field 1 (parent).
+        assertEquals(NewTemplateModal.Outcome.HANDLED, dialog.handleKey(shiftTab));
+        dialog.handleKey(KeyEvent.ofChar('2'));
+        assertEquals("tpl-dev2", dialog.parent());
     }
 
     @Test

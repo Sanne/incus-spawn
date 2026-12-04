@@ -84,12 +84,12 @@ final class CleanModal {
             if (option != null) option.run();
             return Outcome.HANDLED;
         }
-        if (key.isKey(KeyCode.DOWN) || key.isChar('j') || key.isKey(KeyCode.TAB)) {
-            cleanFieldIndex = cleanConfirmNextActionable(cleanFieldIndex, 1);
+        if (ShiftTabBindings.isShiftTab(key) || key.isKey(KeyCode.UP) || key.isChar('k')) {
+            cleanFieldIndex = cleanConfirmNextActionable(cleanFieldIndex, -1);
             return Outcome.HANDLED;
         }
-        if (key.isKey(KeyCode.UP) || key.isChar('k') || ShiftTabBindings.isShiftTab(key)) {
-            cleanFieldIndex = cleanConfirmNextActionable(cleanFieldIndex, -1);
+        if (key.isKey(KeyCode.DOWN) || key.isChar('j') || key.isKey(KeyCode.TAB)) {
+            cleanFieldIndex = cleanConfirmNextActionable(cleanFieldIndex, 1);
             return Outcome.HANDLED;
         }
         if (key.isKey(KeyCode.ENTER)) {
