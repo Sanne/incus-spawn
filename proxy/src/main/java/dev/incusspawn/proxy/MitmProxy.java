@@ -875,6 +875,16 @@ public class MitmProxy {
                 routing.allInterceptedDomains(), routing.suffixes());
     }
 
+    /**
+     * Whether {@code domain} is an intercepted domain or a name under one, by the same test the
+     * TLS handshake applies to the SNI name. A {@code Host} that fails it is never relayed (421),
+     * even on a connection whose SNI was accepted: the client chooses both, so the SNI check alone
+     * would let a {@code --proxy-only} instance make the proxy dial any host.
+     */
+    private boolean isUnderInterceptedDomain(String domain) {
+        return InterceptedCertOptions.certNameFor(domain, configState.routing().allInterceptedDomains()) != null;
+    }
+
     // --- Lifecycle ---
 
     /**
@@ -1495,7 +1505,7 @@ public class MitmProxy {
                         serveProvenRequest(state, clientReq, domain, proven, flow, started);
                     }
                 });
-            } else if (InterceptedCertOptions.certNameFor(domain, configState.routing().allInterceptedDomains()) != null) {
+            } else if (isUnderInterceptedDomain(domain)) {
                 // Subdomain of an intercepted domain (e.g. cdn01.quay.io) reached us
                 // via dnsmasq wildcard — relay transparently without auth injection.
                 relayRequest(clientReq, domain, started);
@@ -1958,7 +1968,7 @@ public class MitmProxy {
                 } else if (hostOrMcp) {
                     decidedStatus = 404;
                 } else if (!authorizes) {
-                    if (InterceptedCertOptions.certNameFor(domain, configState.routing().allInterceptedDomains()) != null) {
+                    if (isUnderInterceptedDomain(domain)) {
                         // Subdomain of an intercepted domain: relay transparently
                         // without authorization or auth injection, matching routeRequest.
                         who.set(caller);

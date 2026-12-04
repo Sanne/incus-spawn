@@ -1,5 +1,6 @@
 package dev.incusspawn.proxy;
 
+import dev.incusspawn.util.Eventually;
 import io.vertx.core.Vertx;
 import io.vertx.core.VertxOptions;
 import io.vertx.core.buffer.Buffer;
@@ -8,6 +9,7 @@ import io.vertx.core.http.HttpServer;
 import io.vertx.core.http.HttpServerOptions;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -47,7 +49,8 @@ class ProxyHostValidationTest {
     static HttpServer upstream;
     static int upstreamPort;
     static MitmProxy proxy;
-    static final AtomicInteger upstreamHits = new AtomicInteger();
+    /** Replaced per test, so a late upstream hit from one test is never counted by another. */
+    static volatile AtomicInteger upstreamHits = new AtomicInteger();
 
     @BeforeAll
     static void start() throws Exception {
@@ -80,6 +83,11 @@ class ProxyHostValidationTest {
         }
     }
 
+    @BeforeEach
+    void freshCounter() {
+        upstreamHits = new AtomicInteger();
+    }
+
     @AfterAll
     static void stop() throws Exception {
         try {
@@ -92,32 +100,40 @@ class ProxyHostValidationTest {
 
     @Test
     void offDomainHttpHostIsRefusedWith421AndNeverRelayed() throws Exception {
-        var hitsBefore = upstreamHits.get();
         var status = rawRequest(INTERCEPTED,
                 "GET /secret HTTP/1.1\r\nHost: " + OFF_DOMAIN + "\r\nConnection: close\r\n\r\n");
         assertTrue(status.startsWith("HTTP/1.1 421 "), status);
-        assertEquals(hitsBefore, upstreamHits.get(), "off-domain Host must never reach upstream");
+        assertEquals(0, upstreamHits.get(), "off-domain Host must never reach upstream");
     }
 
     @Test
     void offDomainWebSocketHostIsRefusedWith421AndNeverRelayed() throws Exception {
-        var hitsBefore = upstreamHits.get();
-        var key = Base64.getEncoder().encodeToString("0123456789abcdef".getBytes(StandardCharsets.US_ASCII));
-        var status = rawRequest(INTERCEPTED,
-                "GET /ws HTTP/1.1\r\nHost: " + OFF_DOMAIN + "\r\nUpgrade: websocket\r\n"
-                        + "Connection: Upgrade\r\nSec-WebSocket-Key: " + key
-                        + "\r\nSec-WebSocket-Version: 13\r\n\r\n");
+        var status = rawRequest(INTERCEPTED, webSocketUpgrade(OFF_DOMAIN));
         assertTrue(status.startsWith("HTTP/1.1 421 "), status);
-        assertEquals(hitsBefore, upstreamHits.get(), "off-domain WebSocket Host must never reach upstream");
+        assertEquals(0, upstreamHits.get(), "off-domain WebSocket Host must never reach upstream");
     }
 
     @Test
     void subdomainOfInterceptedDomainStillRelays() throws Exception {
-        var hitsBefore = upstreamHits.get();
         var status = rawRequest(SUBDOMAIN,
                 "GET /ok HTTP/1.1\r\nHost: " + SUBDOMAIN + "\r\nConnection: close\r\n\r\n");
         assertTrue(status.startsWith("HTTP/1.1 200 "), status);
-        assertEquals(hitsBefore + 1, upstreamHits.get());
+        assertEquals(1, upstreamHits.get());
+    }
+
+    @Test
+    void subdomainWebSocketStillRelays() throws Exception {
+        var status = rawRequest(SUBDOMAIN, webSocketUpgrade(SUBDOMAIN));
+        assertTrue(status.startsWith("HTTP/1.1 101 "), status);
+        // The proxy dials upstream after answering 101; wait for it, so it is this test's hit.
+        Eventually.await("the subdomain WebSocket reaches upstream", () -> upstreamHits.get() == 1);
+    }
+
+    private static String webSocketUpgrade(String host) {
+        var key = Base64.getEncoder().encodeToString("0123456789abcdef".getBytes(StandardCharsets.US_ASCII));
+        return "GET /ws HTTP/1.1\r\nHost: " + host + "\r\nUpgrade: websocket\r\n"
+                + "Connection: Upgrade\r\nSec-WebSocket-Key: " + key
+                + "\r\nSec-WebSocket-Version: 13\r\n\r\n";
     }
 
     private static String rawRequest(String sni, String request) throws Exception {

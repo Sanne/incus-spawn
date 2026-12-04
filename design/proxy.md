@@ -548,6 +548,14 @@ Because SNI names become file names in the cert store, `CertStore.get()` accepts
 `InterceptedCertOptionsTest` handshakes with a client that trusts only the isx CA and verifies hostnames, at several depths, and checks every shipped intercepted domain (built-ins plus every bundled tool's `proxy:` domains) resolves to a matching cert name at depths 0-3.
 So a newly added domain is covered without being listed.
 
+**The `Host` of a request must be under an intercepted domain too (#2940).**
+The SNI check alone is not enough, because a client chooses its `Host` header apart from the SNI name it sent.
+A `--proxy-only` instance could open TLS as `api.anthropic.com` and then send `Host: <any host>`, and the proxy would dial that host from the host and relay HTTPS or WSS to it, bypassing `--proxy-only`.
+So `routeRequest` and `routeWebSocket` serve a `Host` that no route, cache or credential entry claims only when it is an intercepted domain or a name under one (`MitmProxy.isUnderInterceptedDomain`, the same `certNameFor` test the handshake uses).
+Any other `Host` is answered 421 and is never relayed, even on a connection whose SNI was accepted.
+A stray subdomain such as `cdn01.quay.io` still relays transparently, with nothing injected.
+What this gives up: a client that sends a valid intercepted SNI with an unrelated `Host` is refused, though no legitimate tool does so.
+
 **Vertex AI token refresh**: Vertex AI requests that receive a 401 response are retried once with a fresh GCP access token (the cached token is invalidated), the body replayed from the same spool ("A body the proxy must hold").
 This handles token expiry during long-running sessions without user intervention.
 

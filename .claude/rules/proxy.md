@@ -43,6 +43,8 @@ Key design:
   Never refuse by throwing from the mapper -- Netty then hangs the connection until the handshake timeout.
   SNI names become file names, so `CertStore.get()` accepts only `CertStore.isHostname` names.
   `InterceptedCertOptionsTest` covers every shipped intercepted domain automatically.
+- **An accepted SNI does not admit any `Host`** (#2940, design/proxy.md "The `Host` of a request must be under an intercepted domain too").
+  `routeRequest` and `routeWebSocket` both check `MitmProxy.isUnderInterceptedDomain` before their passthrough branch; a new fallback or passthrough branch must stay behind it, or a `--proxy-only` instance can make the proxy dial any host.
 - Both CA and leaf certs carry RFC 5280 key identifiers: SKI on the CA, SKI + AKI on leaves.
   Strict validators (OpenSSL 3.5, and so Python 3.13+, which turns on `VERIFY_X509_STRICT` by default) reject a chain without them -- including the trust anchor, so leaf-only extensions are not enough.
   A CA generated before this is re-issued on load over its **existing key** (`reissueWithSki`), which keeps every leaf valid and un-re-minted; the replaced cert is kept as `ca-superseded.crt`.
