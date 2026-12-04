@@ -3,7 +3,7 @@ name: atlassian-mcp
 description: Atlassian MCP server for Jira and Confluence
 agent_note: |
   Pass the Atlassian site URL as `cloudId`, for example `https://mysite.atlassian.net`.
-  `getAccessibleAtlassianResources` lists the sites the account can use through MCP.
+  `getAccessibleAtlassianResources` can return an empty list with an API token.
 env:
   - name: ATLASSIAN_MCP_AUTH
     value: atlassian-placeholder
@@ -23,22 +23,17 @@ proxy:
       check:
         none: "isx does not know which Atlassian site and app you need"
       help:
-        - "1. If the Jira admin cannot find your account, open your Jira"
-        - "   site and sign in from the profile menu. Then ask the admin"
-        - "   to grant the account Jira access."
+        - "1. If the admin cannot find your account, open your Jira or"
+        - "   Confluence site and sign in from the profile menu."
+        - "   For Jira, ask the admin to grant the Jira User role."
         - ""
         - "2. Ask an organisation admin to enable API token authentication"
         - "   at admin.atlassian.com under Connectors > Atlassian MCP server."
         - ""
         - "3. Create an Atlassian MCP v2 token at"
         - "   https://id.atlassian.com/manage-profile/security/api-tokens?autofillToken&expiryDays=max&appId=mcp-v2"
-        - "   Include read:me and read:account for site discovery."
-        - "   For Jira, add read:jira:agent-interface and"
-        - "   search:jira:agent-interface."
-        - "   For Confluence, add read:confluence:agent-interface and"
-        - "   search:confluence:agent-interface."
-        - "   Find write scopes and other options at"
-        - "     https://support.atlassian.com/atlassian-ai-gateway/docs/supported-tools/"
+        - "   Find the token scopes at"
+        - "   https://isx.run/docs/tools#atlassian-mcp"
   auth:
     - domains:
         - mcp.atlassian.com
