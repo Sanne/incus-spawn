@@ -673,13 +673,14 @@ class InstanceRegistryTest {
     }
 
     @Test
-    void aFailedListingStopsIdentifyingBySecretAlone() {
+    void aFailedListingStopsSecretAloneButKeepsTheAddressCheckAndGrants() {
         // As for proofs: without a current listing, nothing says the instance is still running
         var fail = new java.util.concurrent.atomic.AtomicBoolean();
         var secret = InstanceSecret.generate();
         var daemon = new dev.incusspawn.incus.FakeIncusDaemon()
                 .instance("box", "container", "Running", java.util.Map.of(ADDRESS_KEY, "10.0.0.5",
-                        SECRET_KEY, InstanceSecret.sha256(secret)));
+                        SECRET_KEY, InstanceSecret.sha256(secret),
+                        dev.incusspawn.incus.Metadata.MCP_CALLER, dev.incusspawn.incus.Metadata.newMcpCallerGrant()));
         var registry = new InstanceRegistry(new dev.incusspawn.incus.IncusClient() {
             @Override
             public io.hyperfoil.tools.jjq.value.JqValue listJsonConfig() {
@@ -689,10 +690,16 @@ class InstanceRegistryTest {
         });
         assertTrue(registry.refresh());
         assertEquals("box", registry.identify("10.166.11.2", secret, true).instanceName());
+        assertEquals("box", registry.identify("10.0.0.5", secret, false).instanceName());
+        assertTrue(registry.isMcpCaller("box"));
 
         fail.set(true);
         assertFalse(registry.refresh());
         assertNull(registry.identify("10.166.11.2", secret, true));
+        // The Linux address check and the mcp-caller grant keep the last good listing, so a
+        // coordinator's McpBridge session survives an Incus hiccup (design/accounts.md)
+        assertEquals("box", registry.identify("10.0.0.5", secret, false).instanceName());
+        assertTrue(registry.isMcpCaller("box"));
     }
 
     @Test

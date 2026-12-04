@@ -593,8 +593,14 @@ public final class InstanceRegistry {
             listingError = null;
             return true;
         } catch (RuntimeException e) {
-            // Retain attribution and account pins, but revoke credential authorization
-            // until a listing succeeds. Bump the timestamp so a broken socket is not
+            // Retain attribution and account pins, but revoke the proofs and the macOS
+            // secret-alone index until a listing succeeds. The Linux address check
+            // (secretByAddress) and the mcp-caller grants keep the last good listing: a stale
+            // hash matches only from its bound address and every start rotates it, and isx
+            // removes a grant only in the write that starts a build, so an Incus hiccup does not
+            // end McpBridge's sessions. A grant removed or an instance destroyed meanwhile is
+            // seen only once a listing succeeds (design/accounts.md "A per-start secret,
+            // checked together with the address"). Bump the timestamp so a broken socket is not
             // retried per request.
             var previous = snapshot.parsed();
             var withoutProofs = new Parsed(previous.byAddress(), previous.secretByAddress(), previous.mcpCallers(),
