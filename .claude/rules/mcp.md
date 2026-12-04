@@ -138,6 +138,7 @@ A person's opencode is found by its directory and its `--session`/`-s` argument,
 A delegate's `model` and `effort` (`Tasks.Profile`) live on the task and in its directory, so later runs and adopting sessions keep them; a `max-turns` file an older isx left there is no longer read.
 An `effort` must be one of `DelegateAgent.efforts()` for the task's agent; a Claude or opencode task given none takes the template's (`DelegateAgent.keepsEffortPerModel`, `McpTools.forAgent`), since both keep a template's effort per model (#2547).
 `TaskScripts.list()` prints `<id> <kind> <run> <state> <model> <effort> <key> <cwd>`, which `Tasks.adopt` splits into eight fields.
+That listing is the guest's word: `Tasks.adopt` drops a line whose run count is outside `1..Tasks.MAX_ADOPTED_RUNS` or whose id this session already tracks in another instance, and an adopted task's key matches only in its own instance (`Task.adopted`, `Tasks.keyed`).
 A chosen model passes `ModelCheck` in the instance once the run's slot is reserved, before it launches (`Tasks.launch`'s `check`; under `timeout`; cached per template, the account `InstanceBackend.effectiveAccount` resolves the pin to now, and model; refusals not cached; only a `result`/`success` event with exit 0 passes, and a turn naming a model is checked even if it is the task's).
 The permission mode is never a tool argument.
 `ask` (`AskScript`) runs the producer and a tool-less `claude -p --model <summary-model>` in the instance, never on the host.

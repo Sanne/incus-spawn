@@ -61,6 +61,9 @@ So an instance now *belongs* to the host user (`mcp-owner`) and carries a free-t
 It re-stamps the holder in one write and reads it back, so of two sessions adopting at once only the last writer passes, and the loser's next `requireOwned` fails.
 The task state was always in the instance (`~/.isx-mcp/tasks/<id>/`, now with each task's physical `cwd`), so adoption rebuilds the task registry from it and the ids keep working.
 Task ids carry a random per-session tag rather than the pid, so they cannot collide with the adopting session's.
+Those records were written in the guest, so adoption trusts them only for that instance.
+A key read from them matches only in its own instance, so a guest cannot refuse or redirect a key used in another instance.
+An id this session already tracks in another instance is not taken, and a run count is bounded, so a guest cannot take over another task or overflow the next run's number.
 `max-instances` counts per user across sessions -- one listing per create -- including orphans, which are still using the machine; kept instances are the user's and never count.
 `max-concurrent-tasks` counts per user the same way (#1015), and for the same reason.
 The machine runs every task whichever process holds it, and a controller is one session running ten tasks, which a per-session cap sized for an editor stopped at once.
