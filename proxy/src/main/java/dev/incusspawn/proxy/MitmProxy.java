@@ -1495,10 +1495,14 @@ public class MitmProxy {
                         serveProvenRequest(state, clientReq, domain, proven, flow, started);
                     }
                 });
-            } else {
+            } else if (InterceptedCertOptions.certNameFor(domain, configState.routing().allInterceptedDomains()) != null) {
                 // Subdomain of an intercepted domain (e.g. cdn01.quay.io) reached us
                 // via dnsmasq wildcard — relay transparently without auth injection.
                 relayRequest(clientReq, domain, started);
+            } else {
+                ProxyLog.warn("Refusing request to " + domain + " for " + describeCaller(address)
+                        + ": not under any intercepted domain");
+                CallerCheck.refuse(clientReq, 421, "not an intercepted domain: " + domain);
             }
         } catch (Exception e) {
             var domain = extractDomain(clientReq);
@@ -1954,11 +1958,17 @@ public class MitmProxy {
                 } else if (hostOrMcp) {
                     decidedStatus = 404;
                 } else if (!authorizes) {
-                    // Subdomain of an intercepted domain or non-intercepted host: relay transparently
-                    // without authorization or auth injection, matching routeRequest.
-                    who.set(caller);
-                    context.set(passthroughContext(domain, caller, flow));
-                    decidedStatus = 101;
+                    if (InterceptedCertOptions.certNameFor(domain, configState.routing().allInterceptedDomains()) != null) {
+                        // Subdomain of an intercepted domain: relay transparently
+                        // without authorization or auth injection, matching routeRequest.
+                        who.set(caller);
+                        context.set(passthroughContext(domain, caller, flow));
+                        decidedStatus = 101;
+                    } else {
+                        ProxyLog.warn("Refusing WebSocket to " + domain + " for " + describeCaller(address)
+                                + ": not under any intercepted domain");
+                        decidedStatus = 421;
+                    }
                 } else {
                     var state = configState;
                     authorize(state, domain, address, byProofAlone, handshake.headers()).onComplete(result -> {
