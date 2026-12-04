@@ -2149,21 +2149,42 @@ public class IncusClient {
         // The hook ran while the write was in flight and read the map before this hold: put it back
         // now, rather than leave 0 with nothing to restore it
         if (EXITING.get()) restoreHeld(accounting);
+        PoolQgroupLock discardedLock = null;
         synchronized (deleteBatchLock) {
-            if (deleteBatchDepth > 0) keepInBatch(accounting);
+            if (deleteBatchDepth > 0) discardedLock = keepInBatch(accounting);
         }
+        if (discardedLock != null) discardedLock.release();
         return accounting;
     }
 
     /**
-     * Hold {@code accounting} for the open batch's settle. When two deletes on one pool prepared it
-     * at once, the second found the threshold already 0 and has nothing to put back, so the one
-     * that replaced a threshold wins whichever arrives first. Called under {@link #deleteBatchLock}.
+     * Hold {@code accounting} for the open batch's settle, returning any discarded
+     * {@link PoolQgroupLock} that must be released outside {@link #deleteBatchLock}. When two
+     * deletes on one pool prepared it at once, the one that replaced a threshold wins; otherwise
+     * the one holding a pool lock or needing a settle wins over an unavailable placeholder so the
+     * lock is never dropped without release. Called under {@link #deleteBatchLock}.
      */
-    private void keepInBatch(DeleteAccounting accounting) {
-        if (accounting.pool() == null) return;
-        batchAccounting.merge(accounting.pool(), accounting,
-                (held, added) -> held.status().restoreTo() < 0 && added.status().restoreTo() >= 0 ? added : held);
+    private PoolQgroupLock keepInBatch(DeleteAccounting accounting) {
+        if (accounting.pool() == null) return null;
+        PoolQgroupLock[] discardedLock = {null};
+        batchAccounting.merge(accounting.pool(), accounting, (held, added) -> {
+            var chosen = accountingPriority(added) > accountingPriority(held) ? added : held;
+            var dropped = chosen == held ? added : held;
+            var lock = dropped.status().lock();
+            if (lock != null && lock != chosen.status().lock()) {
+                discardedLock[0] = lock;
+            }
+            return chosen;
+        });
+        return discardedLock[0];
+    }
+
+    private static int accountingPriority(DeleteAccounting accounting) {
+        var status = accounting.status();
+        if (status.restoreTo() >= 0) return 3;
+        if (status.lock() != null) return 2;
+        if (status.status().skipsDropAccounting()) return 1;
+        return 0;
     }
 
     /**
@@ -2173,13 +2194,17 @@ public class IncusClient {
      * ({@link BtrfsUsage#settleDeletes}).
      */
     private void accountingAfterDelete(DeleteAccounting accounting) {
+        PoolQgroupLock discardedLock = null;
+        boolean keptInBatch = false;
         synchronized (deleteBatchLock) {
             // A batch opened during this delete settles it too, and must know what to put back
             if (deleteBatchDepth > 0) {
-                keepInBatch(accounting);
-                return;
+                discardedLock = keepInBatch(accounting);
+                keptInBatch = true;
             }
         }
+        if (discardedLock != null) discardedLock.release();
+        if (keptInBatch) return;
         settleDeletes(accounting);
     }
 
