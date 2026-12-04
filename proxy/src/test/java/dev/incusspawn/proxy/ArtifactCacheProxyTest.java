@@ -173,6 +173,8 @@ class ArtifactCacheProxyTest {
     static volatile boolean cutBeforeBody;
     /** When set, a cut GET is not left stalled: the rest follows after this pause. */
     static volatile long cutPauseMs;
+    /** How many connections a cut GET was answered on have closed. */
+    static final AtomicInteger cutConnectionsClosed = new AtomicInteger();
     /**
      * Range requests left to drop by closing their connection unanswered, as a server does whose
      * keep-alive timeout fired just as the request reached it; counted in {@link #rangesDropped}.
@@ -397,6 +399,7 @@ class ArtifactCacheProxyTest {
             }
             var cutAt = cutBeforeBody ? 0 : body.length / 2;
             var pause = cutPauseMs;
+            req.connection().closeHandler(v -> cutConnectionsClosed.incrementAndGet());
             // Held only if neither closed nor resumed
             if (!cutByClosing && pause == 0) heldConnections.add(req.connection());
             resp.write(Buffer.buffer(java.util.Arrays.copyOf(body, cutAt)))
@@ -452,6 +455,7 @@ class ArtifactCacheProxyTest {
         proxy.upstream.probeReadIdleSeconds = 1;
         cutBeforeBody = false;
         cutPauseMs = 0;
+        cutConnectionsClosed.set(0);
         rangesToRefuse.set(0);
         rangesToDrop.set(0);
         rangesDropped.set(0);
@@ -1476,6 +1480,104 @@ class ArtifactCacheProxyTest {
         assertDownloadFails();
         assertEquals(List.of(), rangesAsked, "not even tried");
         assertStaysAbsent(cached(CENTRAL, JAR));
+    }
+
+    @Test
+    void identityEncodedDownloadIsResumed() throws Exception {
+        // identity is no coding: the body is as stored, on the first response and on the 206
+        var content = publishCutJar(false);
+        encoding = "identity";
+        rangeEncoding = "identity";
+
+        assertEquals(content, get(CENTRAL, JAR).text(), "the client sees one unbroken download");
+        assertEquals(List.of("bytes=" + content.length() / 2 + "-"), rangesAsked);
+        awaitFile(cached(CENTRAL, JAR), content);
+    }
+
+    @Test
+    void encodedDownloadThatIsNotCachedStopsWhenTheClientLeaves() throws Exception {
+        // Nothing would keep it, so upstream is not read to the end for nobody
+        publishCutJar(false);
+        encoding = "br";
+        cutPauseMs = 30_000;
+
+        sendAsync(CENTRAL, JAR, resp -> {
+            resp.handler(b -> resp.request().connection().close());
+            return Future.succeededFuture();
+        });
+
+        await("the upstream connection to close", () -> cutConnectionsClosed.get() > 0);
+        assertTrue(noDownloadInFlight(cached(CENTRAL, JAR).getParent()), "no temp file");
+        assertStaysAbsent(cached(CENTRAL, JAR));
+    }
+
+    @Test
+    void gzipEncodedDownloadForwardsHeaderAndCachesUncompressed() throws Exception {
+        var plain = "plain jar payload for gzip caching test";
+        var plainBytes = plain.getBytes(StandardCharsets.UTF_8);
+        var gzBytes = RelayRequestBodyTest.gzip(plain);
+        routes.put(CENTRAL + " " + JAR, new Reply(200, gzBytes, null));
+        routes.put(CENTRAL + " " + JAR + ".sha1", new Reply(200, hex("SHA-1", plainBytes).getBytes(), null));
+        encoding = "gzip";
+
+        var miss = get(CENTRAL, JAR);
+        assertEquals(200, miss.status());
+        assertEquals("gzip", miss.headers().get("Content-Encoding"));
+        assertArrayEquals(gzBytes, miss.body());
+
+        awaitFile(cached(CENTRAL, JAR), plain);
+        var hit = get(CENTRAL, JAR);
+        assertEquals(200, hit.status());
+        assertNull(hit.headers().get("Content-Encoding"));
+        assertEquals(plain, hit.text());
+    }
+
+    @Test
+    void corruptGzipEncodedDownloadDeletesTempFiles() throws Exception {
+        var bogus = "not valid gzip bytes".getBytes(StandardCharsets.UTF_8);
+        routes.put(CENTRAL + " " + JAR, new Reply(200, bogus, null));
+        routes.put(CENTRAL + " " + JAR + ".sha1", new Reply(200, hex("SHA-1", bogus).getBytes(), null));
+        encoding = "gzip";
+
+        var resp = get(CENTRAL, JAR);
+        assertEquals(200, resp.status());
+        assertEquals("gzip", resp.headers().get("Content-Encoding"));
+        assertArrayEquals(bogus, resp.body());
+
+        await("temp files to be cleaned up after corrupt gzip", () -> noDownloadInFlight(cached(CENTRAL, JAR).getParent()));
+        assertFalse(Files.exists(cached(CENTRAL, JAR)));
+    }
+
+    @Test
+    void unsupportedContentEncodingForwardsHeaderAndDoesNotCache() throws Exception {
+        var brBytes = "brotli-encoded-bytes".getBytes(StandardCharsets.UTF_8);
+        routes.put(CENTRAL + " " + JAR, new Reply(200, brBytes, null));
+        routes.put(CENTRAL + " " + JAR + ".sha1", new Reply(200, hex("SHA-1", brBytes).getBytes(), null));
+        encoding = "br";
+
+        var resp = get(CENTRAL, JAR);
+        assertEquals(200, resp.status());
+        assertEquals("br", resp.headers().get("Content-Encoding"));
+        assertArrayEquals(brBytes, resp.body());
+
+        await("temp files to be cleaned up for unsupported encoding", () -> noDownloadInFlight(cached(CENTRAL, JAR).getParent()));
+        assertStaysAbsent(cached(CENTRAL, JAR));
+    }
+
+    @Test
+    void identityEncodingIsNoCodingAndIsNotForwarded() throws Exception {
+        var plain = "plain jar payload labelled identity";
+        var plainBytes = plain.getBytes(StandardCharsets.UTF_8);
+        routes.put(CENTRAL + " " + JAR, new Reply(200, plainBytes, null));
+        routes.put(CENTRAL + " " + JAR + ".sha1", new Reply(200, hex("SHA-1", plainBytes).getBytes(), null));
+        encoding = "Identity";
+
+        var miss = get(CENTRAL, JAR);
+        assertEquals(200, miss.status());
+        assertNull(miss.headers().get("Content-Encoding"));
+        assertEquals(plain, miss.text());
+
+        awaitFile(cached(CENTRAL, JAR), plain);
     }
 
     @Test

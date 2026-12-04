@@ -737,6 +737,9 @@ Only an unreachable upstream serves an older one.
   A miss is just the `GET`, streamed to the client and a temp file at once, and committed only if it matches a checksum from upstream: the same response's `X-Checksum-SHA1` on `HEAD_CHECKSUM` domains, else the sidecar fetched once the download is done.
   The sidecar is committed with it.
   With no usable checksum the artifact is served but not cached.
+  The miss reaches the client with upstream's `Content-Encoding`, so its bytes are labelled as they are.
+  A body in a single `gzip` or `x-gzip` coding is decompressed before it is verified and cached; a body in any other coding is relayed to the client as any response is, never written to the cache's disk.
+  A content-addressed body (an OCI blob or manifest, an npm tarball) that upstream mislabels `gzip` therefore fails the client's digest check as it would without the proxy, and is not cached, since the digest is over the bytes as sent.
   A host `~/.m2` copy is the exception: its checksum is fetched first, and a matching copy is imported instead of downloading, with `Files.copy`, never a hardlink.
   On JDK 25 `Files.copy` clones where the filesystem can (`copy_file_range`, which btrfs and XFS turn into a reflink, verified in the native image too; `clonefile` on APFS), so the copy costs no space there.
   A hardlink shares the inode, so an in-place rewrite of the `~/.m2` file (`cp` onto it, a truncating writer) would change the cache without it noticing.
@@ -758,12 +761,12 @@ Only an unreachable upstream serves an older one.
   A connect timed out that early does not show that the domain is unreachable, so it does not start the domain's backoff below.
   A resume needs a validator for `If-Range`: a strong `ETag`, or `Last-Modified` when there is no `ETag` at all and it is at least a second older than the response's `Date` (servers ignore a weak ETag, RFC 9110 does not let a date stand in for an entity tag, and a date within the second it was sent could match two versions).
   Without one there is no resume, since a file changed meanwhile would be spliced onto the old one's bytes.
-  Only a `206` with the first response's validator, no `Content-Encoding`, a `Content-Length` of what is left and a `Content-Range` from the byte the client has to the end of the same length continues; `If-Range` alone is not trusted, since GitHub's asset store answers `206` to a mismatched one (#900, #1405).
+  Only a `206` with the first response's validator, no coding but `identity`, a `Content-Length` of what is left and a `Content-Range` from the byte the client has to the end of the same length continues; `If-Range` alone is not trusted, since GitHub's asset store answers `206` to a mismatched one (#900, #1405).
   Anything else (a `200` from an upstream that ignores `Range` or whose file changed) ends the response with an error.
   A response that ends before that length is another break.
   A `5xx` or `429` to the Range request is retried like a resume that could not connect: an overloaded upstream is what stalls a download in the first place.
   Three resumes in a row that get no further give up; one that got further starts the count again.
-  An encoded body (any `Content-Encoding`, as in `DownloadCache`) is never resumed: compressed on the fly, the same file need not give the same bytes twice.
+  An encoded body (any `Content-Encoding` other than `identity`, which is not a coding) is never resumed: compressed on the fly, the same file need not give the same bytes twice.
   A download that could never be resumed (encoded, no length, no validator) is not cut at a stall either, since that could only fail a body that may yet carry on.
   Only the client's budget ends it, with a line, where before the MITM server's 120s did so silently.
   An error sent before the first byte drops the headers set for the artifact, so a 502 never carries its `X-Checksum-SHA1`.

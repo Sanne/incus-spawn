@@ -797,7 +797,7 @@ public class DownloadCache {
     /**
      * The file a {@code 200} started to deliver, as far as a later {@code 206} can be checked
      * against it: its validator and its length. Only made for a body that arrives as it is stored
-     * (no {@code Content-Encoding}) and has a strong validator, since a body without a checksum
+     * (no coding but {@code identity}) and has a strong validator, since a body without a checksum
      * depends on this check alone.
      */
     private record Partial(String validator, long length) {
@@ -805,7 +805,8 @@ public class DownloadCache {
             var header = header(headers);
             var validator = HttpValidator.strong(header);
             var length = HttpValidator.contentLength(header);
-            if (validator == null || length <= 0 || headers.firstValue("Content-Encoding").isPresent()) return null;
+            if (validator == null || length <= 0
+                    || !HttpValidator.codings(headers.allValues("Content-Encoding")).isEmpty()) return null;
             return new Partial(validator, length);
         }
 
@@ -815,7 +816,12 @@ public class DownloadCache {
         }
 
         private static Function<String, String> header(HttpHeaders headers) {
-            return name -> headers.firstValue(name).orElse(null);
+            // Every Content-Encoding value, so a second one is not missed; any other header's first
+            return name -> {
+                if (!name.equalsIgnoreCase("Content-Encoding")) return headers.firstValue(name).orElse(null);
+                var values = headers.allValues(name);
+                return values.isEmpty() ? null : String.join(", ", values);
+            };
         }
     }
 

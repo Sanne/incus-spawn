@@ -825,7 +825,10 @@ class ArtifactCacheHandler {
         private final Path cacheFile;
         private final String ref;
         private final Verification verification;
+        // Upstream's codings, lower case, without `identity`: what the client is told and what decides caching
+        private final List<String> contentEncodings;
         private final boolean isGzip;
+        private final boolean unsupportedEncoding;
         private final long length;
         // What the rest must still be for a Range request to continue it (If-Range); without
         // one, a changed file would be spliced onto the old one's first bytes
@@ -862,14 +865,17 @@ class ArtifactCacheHandler {
             this.cacheFile = cacheFile;
             this.ref = ref;
             this.verification = verification;
-            var contentEncoding = first.getHeader("Content-Encoding");
-            this.isGzip = contentEncoding != null && contentEncoding.toLowerCase().contains("gzip");
+            this.contentEncodings = HttpValidator.codings(first.headers().getAll("Content-Encoding"));
+            this.isGzip = contentEncodings.size() == 1
+                    && (contentEncodings.getFirst().equals("gzip") || contentEncodings.getFirst().equals("x-gzip"));
+            this.unsupportedEncoding = !contentEncodings.isEmpty() && !this.isGzip;
             this.length = HttpValidator.contentLength(first::getHeader);
             // A strong ETag, or with no ETag a Last-Modified a second older than Date: a server
             // ignores a weak ETag in If-Range, and without a validator there is no resume
             this.validator = HttpValidator.strong(first::getHeader);
             // Compressed on the fly, the same file need not give the same bytes twice
-            this.neverResumable = contentEncoding != null ? "it is " + contentEncoding + "-encoded"
+            this.neverResumable = !contentEncodings.isEmpty()
+                    ? "it is " + String.join(", ", contentEncodings) + "-encoded"
                     : length < 0 ? "its length is unknown"
                     : validator == null
                     ? "upstream gave nothing to resume against (a strong ETag, or Last-Modified without one)"
@@ -883,9 +889,19 @@ class ArtifactCacheHandler {
             if (length >= 0) {
                 clientResp.putHeader("Content-Length", String.valueOf(length));
             }
+            if (!contentEncodings.isEmpty()) {
+                clientResp.putHeader("Content-Encoding", String.join(", ", contentEncodings));
+            }
             verification.responseHeaders().accept(clientResp, first);
             if (length < 0) {
                 clientResp.setChunked(true);
+            }
+            if (unsupportedEncoding) {
+                // Nothing would keep it, so it is relayed as any response is, never written to disk
+                ProxyLog.trace("Not caching " + ref + ": it is " + String.join(", ", contentEncodings) + "-encoded");
+                finish();
+                upstream.relayBody(clientReq, domain, new ResponseHold(first), clientActive);
+                return;
             }
             // Before anything asynchronous: an error with no handler yet is only logged by Vert.x
             attach(first);
@@ -1181,7 +1197,12 @@ class ArtifactCacheHandler {
 
         /** Whether a 206 carries the rest of this file, from {@code offset} to its end, whatever If-Range got. */
         private boolean resumesAt(HttpClientResponse resp, long offset) {
-            return HttpValidator.continues(validator, length, offset, resp::getHeader);
+            // Every Content-Encoding value, so a second one is not missed; any other header as sent
+            return HttpValidator.continues(validator, length, offset, name -> {
+                if (!name.equalsIgnoreCase("Content-Encoding")) return resp.getHeader(name);
+                var values = resp.headers().getAll(name);
+                return values.isEmpty() ? null : String.join(", ", values);
+            });
         }
 
         private void fail(String message) {
@@ -1198,7 +1219,7 @@ class ArtifactCacheHandler {
             closed.onComplete(v -> vertx.executeBlocking(() -> {
                 Files.deleteIfExists(tempFile);
                 return null;
-            }));
+            }).onFailure(err -> ProxyLog.warn("Could not delete " + tempFile + ": " + err.getMessage())));
         }
     }
 
@@ -1206,12 +1227,20 @@ class ArtifactCacheHandler {
                                    Verification verification, byte[] expected) {
         try {
             if (isGzip) {
-                var decompFile = Files.createTempFile(cacheFile.getParent(), "gz-", ".tmp");
-                try (var gzIn = new GZIPInputStream(Files.newInputStream(tempFile));
-                     var decompOut = Files.newOutputStream(decompFile)) {
-                    gzIn.transferTo(decompOut);
+                Path decompFile = null;
+                try {
+                    decompFile = Files.createTempFile(cacheFile.getParent(), "gz-", ".tmp");
+                    try (var gzIn = new GZIPInputStream(Files.newInputStream(tempFile));
+                         var decompOut = Files.newOutputStream(decompFile)) {
+                        gzIn.transferTo(decompOut);
+                    }
+                    Files.move(decompFile, tempFile, StandardCopyOption.REPLACE_EXISTING);
+                    decompFile = null;
+                } finally {
+                    if (decompFile != null) {
+                        try { Files.deleteIfExists(decompFile); } catch (IOException ignored) {}
+                    }
                 }
-                Files.move(decompFile, tempFile, StandardCopyOption.REPLACE_EXISTING);
             }
 
             var checksum = verification.checksum();

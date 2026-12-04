@@ -3,6 +3,7 @@ package dev.incusspawn.util;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -40,6 +41,25 @@ class HttpValidatorTest {
         var encoded = rest();
         encoded.put("Content-Encoding", "br");
         assertFalse(continues("\"v1\"", encoded));
+    }
+
+    @Test
+    void anIdentityRestContinuesIt() {
+        for (var coding : new String[] {"identity", "Identity", " identity , identity"}) {
+            var headers = rest();
+            headers.put("Content-Encoding", coding);
+            assertTrue(continues("\"v1\"", headers), coding);
+        }
+        var chained = rest();
+        chained.put("Content-Encoding", "identity, gzip");
+        assertFalse(continues("\"v1\"", chained));
+    }
+
+    @Test
+    void codingsDropIdentityAndKeepTheRestInOrder() {
+        assertEquals(List.of("gzip", "br"),
+                HttpValidator.codings(List.of("Identity, GZIP", " br ")));
+        assertEquals(List.of(), HttpValidator.codings(List.of("identity", "")));
     }
 
     @Test
