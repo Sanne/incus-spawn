@@ -161,8 +161,13 @@ final class GoogleAuthRoute {
      */
     void handle(HttpServerRequest req, String domain, String sourceAddress, boolean byProofAlone,
                 Consumer<InstanceRegistry.Caller> identified, long started) {
-        if (domain.equals(TOKEN) && req.method() == HttpMethod.POST
-                && (req.path().equals("/token") || req.path().equals("/revoke"))) {
+        if (domain.equals(TOKEN) && req.method() == HttpMethod.POST) {
+            var odd = unreadableTokenRequest(req);
+            if (odd != null) {
+                refuseForGoogleCaller(req, sourceAddress, byProofAlone, identified, odd,
+                        () -> proxy.upstream.relayRequest(req, domain, started));
+                return;
+            }
             // A token request is never this large; one relayed unread would be the one way an
             // instance on a Google account could get Google's real tokens into its own files
             if (ChatGptRoute.declaredLength(req) > MAX_TOKEN_BODY) {
@@ -328,11 +333,83 @@ final class GoogleAuthRoute {
 
     // --- Token requests ---
 
+    /**
+     * Why the proxy could not read a POST to the token host as the form it judges, or null when it
+     * can: a path other than {@code /token} or {@code /revoke} as written (Google also answers
+     * {@code //token} and {@code /%74oken}), a query on {@code /token}, a {@code Content-Encoding},
+     * or a {@code /token} body that is not one form. Any of them could carry agy's code exchange
+     * past {@link #signIn}.
+     */
+    private static String unreadableTokenRequest(HttpServerRequest req) {
+        var uri = req.uri();
+        var isToken = "/token".equals(uri);
+        var isRevoke = uri != null && (uri.equals("/revoke") || uri.startsWith("/revoke?"));
+        if (!isToken && !isRevoke) return "unrecognised token endpoint request";
+        if (!req.headers().getAll("Content-Encoding").isEmpty()) return "encoded token request is not allowed";
+        if (isToken) {
+            var contentTypes = req.headers().getAll("Content-Type");
+            if (contentTypes.size() != 1 || !isFormUrlEncoded(contentTypes.getFirst())) {
+                return "token request must be application/x-www-form-urlencoded";
+            }
+        }
+        return null;
+    }
+
+    /**
+     * A token request the proxy could not read ({@code why}): refused for a caller whose sign-in
+     * {@link #signInAccount} would hold to a Google account, or could not place, since relayed it
+     * could bring Google's real tokens into that guest. Relayed untouched, by {@code relay}, for
+     * any other caller (an instance on a key account, a host process), whose request it is.
+     */
+    private void refuseForGoogleCaller(HttpServerRequest req, String sourceAddress, boolean byProofAlone,
+                                       Consumer<InstanceRegistry.Caller> identified, String why, Runnable relay) {
+        var registry = proxy.instanceRegistry();
+        if (registry == null) {
+            refuseUnread(req, 403, "forbidden", "the proxy has not listed the instances yet; try again in a few seconds");
+            return;
+        }
+        // Paused before anything waits, as Upstream.relayRequest needs a body it may yet relay
+        if (!req.isEnded()) req.pause();
+        CallerCheck.identify(vertx, req, registry, r -> signInAccount(r, sourceAddress, byProofAlone), signIn -> {
+            if (signIn == null || signIn.account() == null) {
+                relay.run();
+                return;
+            }
+            var google = !signIn.account().isEmpty();
+            if (google) identified.accept(signIn.caller());
+            warnOnce("Refusing a Google token request from " + describe(sourceAddress) + ": " + why
+                    + (google ? ", and the instance's gemini account is a Google one" : ", and " + signIn.why()) + " (#2443)");
+            refuseUnread(req, 400, "invalid_request", why);
+        });
+    }
+
+    /** Refuses {@code req}, leaving the rest of its body unread and its connection to close. */
+    private static void refuseUnread(HttpServerRequest req, int status, String code, String message) {
+        if (!req.isEnded()) req.response().putHeader("Connection", "close");
+        ChatGptRoute.stopReading(req);
+        refuse(req.response(), status, code, message);
+    }
+
+    private static boolean isFormUrlEncoded(String contentType) {
+        if (contentType == null) return false;
+        var parts = contentType.split(";", -1);
+        if (!"application/x-www-form-urlencoded".equalsIgnoreCase(parts[0].strip())) return false;
+        // The proxy reads the body as UTF-8; a charset Google could decode differently is not that form
+        for (var i = 1; i < parts.length; i++) {
+            var param = parts[i].strip();
+            var eq = param.indexOf('=');
+            if (eq < 0 || !"charset".equalsIgnoreCase(param.substring(0, eq).strip())) continue;
+            var charset = param.substring(eq + 1).strip().replace("\"", "");
+            if (!"utf-8".equalsIgnoreCase(charset) && !"us-ascii".equalsIgnoreCase(charset)) return false;
+        }
+        return true;
+    }
+
     /** A token request whose body is read: agy's code exchange, a claimed refresh or revocation, or somebody else's, relayed. */
     private void handleTokenRequest(HttpServerRequest req, Buffer body, String sourceAddress, boolean byProofAlone,
                                     Consumer<InstanceRegistry.Caller> identified) {
         var form = parseForm(body);
-        if (req.path().equals("/revoke")) {
+        if ("/revoke".equals(req.path())) {
             var token = form.getOrDefault("token", queryValue(req, "token"));
             if (!GooglePlaceholders.claims(token)) {
                 proxy.upstream.relayBuffered(req, TOKEN, body);
@@ -345,6 +422,11 @@ final class GoogleAuthRoute {
             return;
         }
         var grant = form.getOrDefault("grant_type", "");
+        if (form.isEmpty()) {
+            refuseForGoogleCaller(req, sourceAddress, byProofAlone, identified, "malformed token request",
+                    () -> proxy.upstream.relayBuffered(req, TOKEN, body));
+            return;
+        }
         if (grant.equals("authorization_code")) {
             signIn(req, body, form, sourceAddress, byProofAlone, identified);
             return;

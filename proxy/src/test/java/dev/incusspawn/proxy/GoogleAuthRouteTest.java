@@ -591,6 +591,62 @@ class GoogleAuthRouteTest {
         assertTrue(proxy.googleAuth.mintedDigests().isEmpty());
     }
 
+    /** JSON, query-string, Content-Encoded, and non-canonical-path token requests must never bypass sign-in interception. */
+    @Test
+    void alternativeEncodingsAndPathsOnTokenEndpointAreRefusedNotRelayed() throws Exception {
+        var jsonBody = "{\"grant_type\":\"authorization_code\",\"client_id\":\"" + GoogleAuthRoute.AGY_CLIENT_ID
+                + "\",\"code\":\"4/0Ajson\",\"redirect_uri\":\"" + GoogleAuthRoute.AGY_REDIRECT_URI + "\"}";
+        var jsonReply = send(GoogleAccounts.TOKEN, "POST /token HTTP/1.1\r\nHost: oauth2.googleapis.com\r\n"
+                + "Content-Type: application/json\r\n", jsonBody);
+        assertEquals(400, jsonReply.status(), jsonReply.body());
+        assertEquals("close", jsonReply.headers().get("connection"), "the unread body leaves the connection unusable");
+
+        var queryReply = send(GoogleAccounts.TOKEN, "POST /token?" + form(exchangeForm("4/0Aquery"))
+                + " HTTP/1.1\r\nHost: oauth2.googleapis.com\r\n"
+                + "Content-Type: application/x-www-form-urlencoded\r\n", "");
+        assertEquals(400, queryReply.status(), queryReply.body());
+
+        var encodedReply = send(GoogleAccounts.TOKEN, "POST /token HTTP/1.1\r\nHost: oauth2.googleapis.com\r\n"
+                + "Content-Type: application/x-www-form-urlencoded\r\nContent-Encoding: gzip\r\n",
+                form(exchangeForm("4/0Agzip")));
+        assertEquals(400, encodedReply.status(), encodedReply.body());
+
+        for (var path : new String[]{"//token", "/./token", "/%74oken"}) {
+            var pathReply = send(GoogleAccounts.TOKEN, "POST " + path + " HTTP/1.1\r\nHost: oauth2.googleapis.com\r\n"
+                    + "Content-Type: application/x-www-form-urlencoded\r\n", form(exchangeForm("4/0Apath")));
+            assertEquals(400, pathReply.status(), path + " -> " + pathReply.body());
+        }
+
+        var utf16Reply = send(GoogleAccounts.TOKEN, "POST /token HTTP/1.1\r\nHost: oauth2.googleapis.com\r\n"
+                + "Content-Type: application/x-www-form-urlencoded; charset=UTF-16\r\n", form(exchangeForm("4/0Autf16")));
+        assertEquals(400, utf16Reply.status(), utf16Reply.body());
+
+        assertEquals(0, tokenRequests.get(), "none of the bypass shapes may reach Google");
+        assertTrue(seenOn(GoogleAccounts.TOKEN).isEmpty(), "nothing relayed to oauth2.googleapis.com: " + seen);
+        assertNull(store.read(ACCOUNT));
+    }
+
+    /** The shapes refused for a Google account are an API-key instance's own requests, relayed as they came. */
+    @Test
+    void aKeyAccountInstancesTokenRequestsInOtherShapesAreRelayedUntouched() throws Exception {
+        bind(SECRET, SECRET, "work");
+        var jsonBody = "{\"grant_type\":\"authorization_code\",\"client_id\":\"" + GoogleAuthRoute.AGY_CLIENT_ID
+                + "\",\"code\":\"4/0Akeyjson\",\"redirect_uri\":\"" + GoogleAuthRoute.AGY_REDIRECT_URI + "\"}";
+        var jsonReply = send(GoogleAccounts.TOKEN, "POST /token HTTP/1.1\r\nHost: oauth2.googleapis.com\r\n"
+                + "Content-Type: application/json\r\n", jsonBody);
+        assertEquals(200, jsonReply.status(), jsonReply.body());
+        assertTrue(json(jsonReply).pathText("access_token", "").startsWith("ya29.real-"), jsonReply.body());
+        assertEquals(java.util.List.of(jsonBody), java.util.List.copyOf(tokenBodies), "the body reaches Google as it came");
+
+        var infoReply = send(GoogleAccounts.TOKEN, "POST /tokeninfo HTTP/1.1\r\nHost: oauth2.googleapis.com\r\n"
+                + "Content-Type: application/x-www-form-urlencoded\r\n", "access_token=ya29.someone-elses");
+        assertEquals(200, infoReply.status(), infoReply.body());
+        assertTrue(seenOn(GoogleAccounts.TOKEN).stream().anyMatch(line -> line.startsWith("POST ") && line.contains(" /tokeninfo ")),
+                seen.toString());
+        assertNull(store.read(ACCOUNT));
+        assertNull(store.read("work"));
+    }
+
     @Test
     void anExchangeThatIsNotAgysIsRelayedUntouched() throws Exception {
         var form = exchangeForm("4/0Aother");
