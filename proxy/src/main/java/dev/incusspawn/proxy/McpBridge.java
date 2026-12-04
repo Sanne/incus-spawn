@@ -70,6 +70,7 @@ final class McpBridge {
     private final Map<String, Session> sessions = new ConcurrentHashMap<>();
     /** Held while a session starts: initializes are rare, so one lock for all instances. */
     private final Object startLock = new Object();
+    private volatile boolean stopped;
     private long keepaliveTimer = -1;
 
     /**
@@ -89,6 +90,7 @@ final class McpBridge {
     }
 
     void start() {
+        stopped = false;
         keepaliveTimer = vertx.setPeriodic(KEEPALIVE_MILLIS, id -> {
             var current = registry.get();
             sessions.values().forEach(s -> {
@@ -104,9 +106,12 @@ final class McpBridge {
     }
 
     void stop() {
+        stopped = true;
         if (keepaliveTimer >= 0) vertx.cancelTimer(keepaliveTimer);
-        sessions.values().forEach(s -> s.process.destroy());
-        sessions.clear();
+        synchronized (startLock) {
+            sessions.values().forEach(s -> s.process.destroy());
+            sessions.clear();
+        }
     }
 
     /**
@@ -262,8 +267,9 @@ final class McpBridge {
     }
 
     /** End the instance's previous session, if any, and start its process. Blocks. */
-    private Session startSession(String instance) throws IOException {
+    Session startSession(String instance) throws IOException {
         synchronized (startLock) {
+            if (stopped) throw new IOException("MCP bridge stopped");
             var previous = sessions.remove(instance);
             if (previous != null) {
                 // Gone before the next one starts: both would hold the same instances.
@@ -276,6 +282,7 @@ final class McpBridge {
                     Thread.currentThread().interrupt();
                     throw new IOException("interrupted while ending the previous session");
                 }
+                if (stopped) throw new IOException("MCP bridge stopped");
             }
             var process = new ProcessBuilder(command.apply(instance))
                     .redirectError(ProcessBuilder.Redirect.INHERIT)
@@ -332,7 +339,7 @@ final class McpBridge {
     private record Pending(JqValue id, HttpServerResponse resp) {}
 
     /** One instance's session: its {@code isx mcp} process and the exchanges waiting on it. */
-    private final class Session {
+    final class Session {
         final String instance;
         final String id;
         final Process process;

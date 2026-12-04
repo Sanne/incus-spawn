@@ -390,4 +390,30 @@ class McpBridgeTest {
         assertEquals(400, dupSecret.toCompletionStage().toCompletableFuture().get(15, TimeUnit.SECONDS).status());
         assertEquals(List.of(), startedProcesses());
     }
+
+    @Test
+    void stopPreventsStartSessionFromOrphaningChildProcesses() throws Exception {
+        var commandEntered = new java.util.concurrent.CountDownLatch(1);
+        var allowSpawn = new java.util.concurrent.CountDownLatch(1);
+        var bridge = new McpBridge(vertx, () -> null, inst -> {
+            commandEntered.countDown();
+            try {
+                allowSpawn.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return List.of("sleep", "60");
+        });
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var starting = pool.submit(() -> bridge.startSession("coord"));
+            assertTrue(commandEntered.await(10, TimeUnit.SECONDS));
+            var stopping = pool.submit(() -> { bridge.stop(); return null; });
+            allowSpawn.countDown();
+            var session = starting.get(10, TimeUnit.SECONDS);
+            stopping.get(10, TimeUnit.SECONDS);
+            assertTrue(session.process.waitFor(5, TimeUnit.SECONDS), "process started during stop() must be destroyed");
+            assertThrows(java.io.IOException.class, () -> bridge.startSession("coord"),
+                    "startSession after stop() must refuse without spawning");
+        }
+    }
 }
