@@ -658,8 +658,16 @@ class SshKeyManagerTest {
         Files.createDirectories(config.getParent());
         Files.writeString(config, "Host other\n    User x\nInclude ~/.config/incus-spawn/ssh/config\n");
         assertFalse(SshKeyManager.hasSshConfigInclude(), "after a Host block it does not apply");
+        Files.writeString(config, "Match host other\n    User x\nInclude ~/.config/incus-spawn/ssh/config\n");
+        assertFalse(SshKeyManager.hasSshConfigInclude(), "after a Match block it does not apply");
         Files.writeString(config, "# mine\n\nInclude ~/.config/incus-spawn/ssh/config\n\nHost other\n");
         assertTrue(SshKeyManager.hasSshConfigInclude());
+
+        var withOtherTopLevel = "Include ~/.orbstack/ssh/config\nAddKeysToAgent yes\nInclude ~/.config/incus-spawn/ssh/config\n\nHost other\n";
+        Files.writeString(config, withOtherTopLevel);
+        assertTrue(SshKeyManager.hasSshConfigInclude(), "other top-level directives before Host do not shadow the Include");
+        assertTrue(SshKeyManager.ensureSshConfigInclude());
+        assertEquals(withOtherTopLevel, Files.readString(config), "must not duplicate Include line");
     }
 
     @Test
