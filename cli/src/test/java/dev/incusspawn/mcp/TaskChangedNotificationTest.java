@@ -38,7 +38,7 @@ class TaskChangedNotificationTest {
     private int nextId = 1;
     /** How the guest reports the task: running, finished (exit {@link #exit}), lost or unknown. */
     private volatile String guest = "running";
-    private volatile int exit = 0;
+    private volatile String exit = "0";
     private volatile int guestRun = 1;
     /** When set, a person's Claude Code is resuming the task's conversation. */
     private volatile boolean attached;
@@ -151,7 +151,7 @@ class TaskChangedNotificationTest {
         assertEquals(List.of("running"), states(), "nothing changed");
 
         guest = "finished";
-        exit = 3;
+        exit = "3";
         rounds(false, 2);
         rounds(true, 2);
         assertEquals(List.of("running", "finished"), states());
@@ -161,6 +161,17 @@ class TaskChangedNotificationTest {
         assertEquals(1, finished.path("run").asInt(0));
         assertEquals(3, finished.path("exit_code").asInt(0));
         assertFalse(changes().getFirst().has("exit_code"), "a running task has none");
+    }
+
+    @Test
+    void aFinishedTaskWhoseExitCannotBeReadHasNoExitCode() throws Exception {
+        initialize(true);
+        delegate();
+        guest = "finished";
+        exit = "garbage";
+        rounds(false, 1);
+        assertEquals(List.of("running", "finished"), states());
+        assertFalse(changes().getLast().has("exit_code"), "an unreadable exit is no exit code, never 0");
     }
 
     @Test
@@ -206,7 +217,7 @@ class TaskChangedNotificationTest {
     void aCancelledTaskIsReportedByTheCancelsOwnExec() throws Exception {
         initialize(true);
         var task = delegate();
-        exit = 143;
+        exit = "143";
         var execs = backend.scripts.size();
         call("cancel_task", "{\"task_id\":\"" + task.id() + "\"}");
         assertEquals(List.of("running", "finished"), states());
@@ -218,7 +229,7 @@ class TaskChangedNotificationTest {
     void stoppingWithForceReportsTheCancelledTasksBeforeTheInstanceStops() throws Exception {
         initialize(true);
         var task = delegate();
-        exit = 143;
+        exit = "143";
         call("stop_instance", "{\"instance\":\"" + task.instance() + "\",\"force\":true}");
         assertEquals(List.of("running", "finished"), states(), "a stopped instance could not be asked after");
         var execs = backend.scripts.size();
