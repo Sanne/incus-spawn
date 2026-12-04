@@ -44,6 +44,10 @@ public class EscapeSequenceParser {
     private final boolean[] menuPress = new boolean[127];
     private boolean menuOwnsF12;
     private int pendingLen = 0;
+    // Kitty's modifier bits of the last event kittyEvent read, less Caps Lock and Num Lock.
+    private int eventModifiers;
+    private static final int SHIFT = 1;
+    private static final int LOCKS = 64 | 128;
     private boolean menuMode = false;
 
     public void setMenuMode(boolean menuMode) {
@@ -135,16 +139,27 @@ public class EscapeSequenceParser {
                     }
                     // Kitty REPORT_ALTERNATE_KEYS appends up to two :shifted[:base] sub-parameters.
                     int altFields = 0;
+                    int shifted = 0;
                     while (pos < pendingLen && pending[pos] == ':' && altFields < 2) {
                         pos++;
                         altFields++;
-                        while (pos < pendingLen && isDigit(pending[pos])) pos++;
+                        while (pos < pendingLen && isDigit(pending[pos])) {
+                            if (altFields == 1 && shifted <= 126) shifted = shifted * 10 + pending[pos] - '0';
+                            pos++;
+                        }
                     }
                     if (key == 27 || (key >= 32 && key <= 126)) {
                         int keyEvent = kittyEvent(pos, true);
                         if (keyEvent == 1 && menuMode) {
                             reset();
                             return menuKey((byte) key, i + 1 - off);
+                        }
+                        if (keyEvent == -1 && menuMode && eventModifiers == SHIFT
+                                && shifted >= 32 && shifted <= 126) {
+                            // Shift+key: the shortcut is the shifted character, the release comes for the key.
+                            reset();
+                            menuPress[key] = true;
+                            return Result.menu((byte) shifted, i + 1 - off);
                         }
                         if (menuPress[key] && (keyEvent == 3 || Math.abs(keyEvent) == 2)) {
                             if (keyEvent == 3) menuPress[key] = false;
@@ -199,6 +214,7 @@ public class EscapeSequenceParser {
 
     /** Modified presses and repeats are negative. A release belongs to the key regardless of modifiers. */
     private int kittyEvent(int pos, boolean allowsText) {
+        eventModifiers = 0;
         if (pos == pendingLen) return 1;
         if (pending[pos++] != ';') return 0;
         int modifiers = 1;
@@ -217,7 +233,8 @@ public class EscapeSequenceParser {
             if (event < 1 || event > 3) return 0;
         }
         if (pos < pendingLen && !(allowsText && pending[pos] == ';')) return 0;
-        boolean plain = ((modifiers - 1) & ~(64 | 128)) == 0;
+        eventModifiers = (modifiers - 1) & ~LOCKS;
+        boolean plain = eventModifiers == 0;
         return plain || event == 3 ? event : -event;
     }
 }
