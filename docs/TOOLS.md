@@ -742,7 +742,8 @@ For a second, independent terminal, run `isx shell <instance> --session <name>`,
 `n` opens a new session, named by the first free number from 2.
 `--no-attach` opens a plain shell outside zmx.
 
-On Linux, isx shares the instance's zmx socket directory with the host through a disk device.
+On Linux, isx shares a container's zmx socket directory with the host through a disk device.
+A virtual machine does not share it, so its sessions are reached only through `isx shell`.
 That directory is under `~/.local/state/incus-spawn/zmx`, and no other user can access it.
 Instance sessions appear in your native zmx socket directory with an `isx-` prefix, with no configuration needed:
 
