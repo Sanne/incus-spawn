@@ -1915,8 +1915,9 @@ public class Tui {
                 }
                 AutoRemoteService.addRemotes(newName, instance, drawing);
                 // The zmx device still points at the old name's directory,
-                // which removeHostIntegration just deleted — re-point it.
-                if (ZmxSocketForward.isZmxInstalled(buildSource)) {
+                // which removeHostIntegration just deleted — re-point it (containers only).
+                if (IncusClient.machineType(instance) == MachineType.CONTAINER
+                        && ZmxSocketForward.isZmxInstalled(buildSource)) {
                     ZmxSocketForward.configure(incus, newName, drawing);
                 }
             } catch (Exception ignore) {

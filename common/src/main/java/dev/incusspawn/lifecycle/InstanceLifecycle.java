@@ -1315,7 +1315,7 @@ public final class InstanceLifecycle {
             AutoRemoteService.addRemotes(name, instance, BuildOutput.bound());
 
             var buildSourceJson = instance.path("config").path(Metadata.BUILD_SOURCE).asText("");
-            if (ZmxSocketForward.isZmxInstalled(buildSourceJson)) {
+            if (machineType == MachineType.CONTAINER && ZmxSocketForward.isZmxInstalled(buildSourceJson)) {
                 ZmxSocketForward.configure(incus, name, BuildOutput.bound());
             }
         }

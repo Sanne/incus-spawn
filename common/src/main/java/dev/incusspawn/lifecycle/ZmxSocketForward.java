@@ -265,6 +265,7 @@ public final class ZmxSocketForward {
 
     static void ensureHostDirForStart(IncusClient incus, String name, HostDirs dirs,
                                       JqValue instanceMetadata, Output out) {
+        if (IncusClient.machineType(instanceMetadata) != dev.incusspawn.incus.MachineType.CONTAINER) return;
         var device = instanceMetadata.path("devices").path(DEVICE_NAME);
         var source = device.path("source").asText("");
         if (source.isEmpty()) {
@@ -316,6 +317,7 @@ public final class ZmxSocketForward {
 
     static void remountAfterForeignBoot(IncusClient incus, String name, HostDirs dirs,
                                         JqValue instanceMetadata, Output out) {
+        if (IncusClient.machineType(instanceMetadata) != dev.incusspawn.incus.MachineType.CONTAINER) return;
         if (instanceMetadata.path("devices").path(DEVICE_NAME).path("source").asText("").isEmpty()) return;
         incus.updateFresh(name, new InstanceUpdate().removeDevice(DEVICE_NAME).config(Metadata.ZMX_WITHHELD, "true"));
         // Withheld already: a directory refused now costs no second write
