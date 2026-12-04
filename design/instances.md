@@ -330,6 +330,7 @@ The bar stays on the main screen rather than the alternate screen, which would c
 The menu matches encoded shortcuts by key code even when a guest requests associated text.
 It consumes their encoded releases after the menu closes, since the guest never saw the press.
 It also accepts kitty's alternate-key fields (`key:shifted:base`) and matches on the key code.
+With Shift alone held, the shortcut is the shifted character the field names, and the key's repeats and release are consumed.
 Only a press toggles the menu, and Caps Lock and Num Lock do not change the shortcut.
 The parser consumes repeats and the release of an F12 press that toggled the menu, even if the modifiers change while the key is down.
 A modified F12 press goes to the guest with its repeats and release.

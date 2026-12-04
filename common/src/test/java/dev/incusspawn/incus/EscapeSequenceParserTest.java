@@ -66,6 +66,28 @@ class EscapeSequenceParserTest {
     }
 
     @Test
+    void shiftedShortcutInTheMenuIsTheShiftedCharacterAndItsReleaseIsConsumed() {
+        var parser = new EscapeSequenceParser();
+        parser.setMenuMode(true);
+        // Shift+V with Caps Lock on: the lock does not change the shortcut.
+        var press = "\033[118:86;66u".getBytes();
+        assertEquals('V', parser.feed(press, 0, press.length).menuKey());
+        parser.setMenuMode(false);
+        var repeatAndRelease = "x\033[118:86;2:2u\033[118;2:3uy".getBytes();
+        assertArrayEquals("xy".getBytes(), parser.feed(repeatAndRelease, 0, repeatAndRelease.length).toForward());
+    }
+
+    @Test
+    void ctrlShiftOrAShiftWithoutItsCharacterIsNoMenuKey() {
+        for (var params : new String[]{"118:86;6", "118;2", "118::118;2"}) {
+            var parser = new EscapeSequenceParser();
+            parser.setMenuMode(true);
+            var press = ("\033[" + params + "u").getBytes();
+            assertEquals(0, parser.feed(press, 0, press.length).menuKey(), params);
+        }
+    }
+
+    @Test
     void kittyF12PressTogglesButRepeatAndReleaseAreConsumed() {
         for (boolean menu : new boolean[]{false, true}) {
             var parser = new EscapeSequenceParser();
