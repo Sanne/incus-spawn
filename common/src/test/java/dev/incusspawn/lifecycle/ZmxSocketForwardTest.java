@@ -7,6 +7,7 @@ import dev.incusspawn.OwnDirectory;
 import dev.incusspawn.Platform;
 import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.incus.Metadata;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -639,17 +640,42 @@ class ZmxSocketForwardTest {
         assertTrue(Files.isSymbolicLink(othersSession));
     }
 
+    /** A {@code BUILD_SOURCE} stamp as a build that installed zmx writes it. */
+    private static final String ZMX_BUILD = "{\"tools\":{\"zmx\":{}}}";
+
     @Test
-    void vmInstancesNeverGetShiftedZmxSocketDevice() {
-        var vm = new FakeIncusDaemon()
-                .instance("vm-box", "virtual-machine", "Stopped", Map.of(
-                        Metadata.BUILD_SOURCE, "{\"definitions\":{\"tpl\":{\"tools\":[{\"name\":\"zmx\"}]}}}",
-                        Metadata.ZMX_WITHHELD, "true"));
+    void configureIfShared_containerWithZmx_getsTheDevice() {
+        assertTrue(ZmxSocketForward.configureIfShared(incus, NAME, MachineType.CONTAINER, ZMX_BUILD,
+                dirs, RecordingOutput.FAIL_ON_WARN));
+        assertEquals("true", daemon.instance(NAME).path("devices").path(DEVICE).path("shift").asText(""));
+    }
+
+    @Test
+    void configureIfShared_containerWithoutZmx_getsNoDevice() {
+        assertFalse(ZmxSocketForward.configureIfShared(incus, NAME, MachineType.CONTAINER, "{\"tools\":{}}",
+                dirs, RecordingOutput.FAIL_ON_WARN));
+        assertTrue(daemon.instance(NAME).path("devices").path(DEVICE).path("type").asText("").isEmpty());
+    }
+
+    /** Incus refuses {@code shift} on a VM's disk, so a VM with zmx must branch and rename without the device. */
+    @Test
+    void configureIfShared_vmWithZmx_getsNoDevice() {
+        var vm = new FakeIncusDaemon().instance("vm-box", "virtual-machine", "Stopped",
+                Map.of(Metadata.BUILD_SOURCE, ZMX_BUILD));
         var vmClient = vm.client();
-        InstanceLifecycle.integrateWithHost(vmClient, "vm-box", InstanceType.INSTANCE, dev.incusspawn.incus.MachineType.VM);
-        ZmxSocketForward.ensureHostDirForStart(vmClient, "vm-box", dirs, vm.instance("vm-box"), RecordingOutput.FAIL_ON_WARN);
-        ZmxSocketForward.remountAfterForeignBoot(vmClient, "vm-box", dirs, vm.instance("vm-box"), RecordingOutput.FAIL_ON_WARN);
-        assertTrue(vm.instance("vm-box").path("devices").path("zmx-sockets").path("source").asText("").isEmpty(),
-                "VMs must not receive a shifted zmx-sockets disk device");
+        assertFalse(ZmxSocketForward.configureIfShared(vmClient, "vm-box", MachineType.VM, ZMX_BUILD,
+                dirs, RecordingOutput.FAIL_ON_WARN));
+        // A VM read that, were it a container, both repairs would act on: a device and a withheld stamp
+        var device = JqObject.builder(3).put("type", "disk")
+                .put("source", dirs.instanceDir("old-name").toString()).put("required", "false").build();
+        var read = JqObject.builder(3).put("type", "virtual-machine")
+                .put("config", JqObject.builder(1).put(Metadata.ZMX_WITHHELD, "true").build())
+                .put("devices", JqObject.builder(1).put(DEVICE, device).build())
+                .build();
+        ZmxSocketForward.ensureHostDirForStart(vmClient, "vm-box", dirs, read, RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.remountAfterForeignBoot(vmClient, "vm-box", dirs, read, RecordingOutput.FAIL_ON_WARN);
+        assertEquals(List.of(), vm.requests());
+        assertTrue(vm.instance("vm-box").path("devices").path(DEVICE).path("type").asText("").isEmpty());
+        assertFalse(Files.exists(dirs.instances().resolve("vm-box")));
     }
 }

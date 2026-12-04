@@ -100,6 +100,7 @@ The reasons:
   The log announces them on the status line when the shell returns to the TUI, and keeps them for the `w` dialog.
   A plain `incus start` still fails on such a device; isx cannot intercept it.
   The zmx device is the exception: it is added with `required=false`.
+  It is added to containers only (`ZmxSocketForward.configureIfShared`), since its `shift=true` is a container-only feature in Incus and a host Unix socket cannot be shared over a VM's virtiofs mount.
   A start that bypasses isx (`incus start`, `boot.autostart`) skips a missing source, and the guest has no host-visible zmx sockets until isx itself starts the stopped instance and repairs the device first (#1044).
   An instance already running, such as one `boot.autostart` brought up after a reboot, is repaired at its first use through isx instead (#2915).
   Its boot carries no stamp of isx's (`user.incus-spawn.instance-secret-boot`), which `ensureReady`, `isx mcp` and `isx ssh-proxy` already read to give it a new secret, so finding it costs no request.

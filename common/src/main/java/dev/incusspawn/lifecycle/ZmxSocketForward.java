@@ -4,6 +4,7 @@ import io.hyperfoil.tools.jjq.value.JqValue;
 import dev.incusspawn.config.BuildSource;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.InstanceUpdate;
+import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.incus.ShellSession;
 import dev.incusspawn.Environment;
@@ -136,20 +137,33 @@ public final class ZmxSocketForward {
     }
 
     /**
+     * {@link #configure} for a new or renamed instance, when it is a container
+     * whose build installed zmx. A VM never gets the device: its {@code shift}
+     * is a container-only feature in Incus, and a host Unix socket cannot be
+     * shared over a VM's virtiofs mount.
+     */
+    public static void configureIfShared(IncusClient incus, String name, MachineType machineType,
+                                         String buildSourceJson, Output out) {
+        var zmxDir = sharedHostZmxDir();
+        if (zmxDir != null) configureIfShared(incus, name, machineType, buildSourceJson, HostDirs.of(zmxDir), out);
+    }
+
+    /** Whether the device was added. */
+    static boolean configureIfShared(IncusClient incus, String name, MachineType machineType,
+                                     String buildSourceJson, HostDirs dirs, Output out) {
+        if (machineType != MachineType.CONTAINER || !isZmxInstalled(buildSourceJson)) return false;
+        return configure(incus, name, dirs, out);
+    }
+
+    /**
      * Configure a disk device that shares the instance's own host directory
      * at the container's zmx socket path, and link it from the host zmx dir
      * so the default {@code isx} session is visible to host zmx.
      *
      * <p>When that directory is not the user's alone, the instance gets no
      * device, is stamped {@link Metadata#ZMX_WITHHELD} so a later start tries
-     * again, and {@code out} is told why.</p>
+     * again, and {@code out} is told why.  Returns whether the device was added.</p>
      */
-    public static void configure(IncusClient incus, String name, Output out) {
-        var zmxDir = sharedHostZmxDir();
-        if (zmxDir != null) configure(incus, name, HostDirs.of(zmxDir), out);
-    }
-
-    /** Whether the device was added. */
     static boolean configure(IncusClient incus, String name, HostDirs dirs, Output out) {
         return configure(incus, name, dirs, false, out);
     }
@@ -265,7 +279,7 @@ public final class ZmxSocketForward {
 
     static void ensureHostDirForStart(IncusClient incus, String name, HostDirs dirs,
                                       JqValue instanceMetadata, Output out) {
-        if (IncusClient.machineType(instanceMetadata) != dev.incusspawn.incus.MachineType.CONTAINER) return;
+        if (IncusClient.machineType(instanceMetadata) != MachineType.CONTAINER) return;
         var device = instanceMetadata.path("devices").path(DEVICE_NAME);
         var source = device.path("source").asText("");
         if (source.isEmpty()) {
@@ -317,7 +331,7 @@ public final class ZmxSocketForward {
 
     static void remountAfterForeignBoot(IncusClient incus, String name, HostDirs dirs,
                                         JqValue instanceMetadata, Output out) {
-        if (IncusClient.machineType(instanceMetadata) != dev.incusspawn.incus.MachineType.CONTAINER) return;
+        if (IncusClient.machineType(instanceMetadata) != MachineType.CONTAINER) return;
         if (instanceMetadata.path("devices").path(DEVICE_NAME).path("source").asText("").isEmpty()) return;
         incus.updateFresh(name, new InstanceUpdate().removeDevice(DEVICE_NAME).config(Metadata.ZMX_WITHHELD, "true"));
         // Withheld already: a directory refused now costs no second write

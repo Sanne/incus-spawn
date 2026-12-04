@@ -75,7 +75,7 @@ isx shell fix-login --session isx
 ```
 
 The agent is still there, and so is what it did while no terminal showed it.
-On Linux, the host's own zmx lists the session as `isx-fix-login`: [Terminal Session Persistence](../TOOLS.md#terminal-session-persistence-zmx) has the commands that reach it.
+On Linux, when the machine is a container, the host's own zmx lists the session as `isx-fix-login`: [Terminal Session Persistence](../TOOLS.md#terminal-session-persistence-zmx) has the commands that reach it.
 
 ## Clean up
 
