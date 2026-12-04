@@ -14,6 +14,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
@@ -178,18 +179,37 @@ public final class SshKeyManager {
         }
     }
 
-    private static final java.util.regex.Pattern HOST_OR_MATCH =
-            java.util.regex.Pattern.compile("(?i)^(host|match)(?:[\\s=].*|$)");
+    private static final Pattern HOST_OR_MATCH = Pattern.compile("(?i)^(host|match)(?:[\\s=].*|$)");
+    private static final Pattern KEYWORD = Pattern.compile("^([A-Za-z]+)(?:\\s*=|\\s|$)");
 
-    /** Whether {@code content} includes isx's managed config before any Host or Match block. */
+    /**
+     * The options isx's Host block sets, in the order it writes them. ssh keeps an option's first
+     * value, so one set at the top level before isx's Include would win over the block, and such a
+     * config does not count as including it. {@code IdentityFile} accumulates instead, but one
+     * above the Include only costs a second Include in front. A top-level {@code ProxyJump} shadows
+     * the block's {@code ProxyCommand} the same way, since ssh uses whichever of the two it reads first.
+     */
+    static final List<String> HOST_BLOCK_OPTIONS = List.of("Hostname", "ProxyCommand", "User", "IdentityFile",
+            "IdentitiesOnly", "HostKeyAlias", "HashKnownHosts", "StrictHostKeyChecking", "UserKnownHostsFile");
+
+    /**
+     * Whether {@code content} includes isx's managed config before any Host or Match block, with
+     * no top-level option before it that isx's Host block sets.
+     */
     static boolean includedIn(String content) {
         for (var line : content.lines().toList()) {
             var trimmed = line.strip();
             if (trimmed.isEmpty() || trimmed.startsWith("#")) continue;
             if (trimmed.equals(INCLUDE_LINE)) return true;
-            if (HOST_OR_MATCH.matcher(trimmed).matches()) return false;
+            if (HOST_OR_MATCH.matcher(trimmed).matches() || setsHostBlockOption(trimmed)) return false;
         }
         return false;
+    }
+
+    private static boolean setsHostBlockOption(String line) {
+        var m = KEYWORD.matcher(line);
+        return m.find() && (m.group(1).equalsIgnoreCase("ProxyJump")
+                || HOST_BLOCK_OPTIONS.stream().anyMatch(m.group(1)::equalsIgnoreCase));
     }
 
     /**
@@ -301,22 +321,26 @@ public final class SshKeyManager {
             // for a package), the first block written heals the rest, running or not (#2916)
             var blocks = withIsxPath(parseWithoutHostBlocks(content, host), isxPath);
 
-            blocks.add("");
-            blocks.add("Host " + host);
-            if (hostname != null && !hostname.isEmpty()) {
-                blocks.add("    Hostname " + hostname);
-            }
-            blocks.add("    ProxyCommand " + proxyCommand(isxPath, instanceName, startIfStopped));
-            blocks.add("    User " + USER);
-            blocks.add("    IdentityFile ~/.config/incus-spawn/ssh/id_ed25519");
-            blocks.add("    IdentitiesOnly yes");
+            var options = new HashMap<String, String>();
+            if (hostname != null && !hostname.isEmpty()) options.put("Hostname", hostname);
+            options.put("ProxyCommand", proxyCommand(isxPath, instanceName, startIfStopped));
+            options.put("User", USER);
+            options.put("IdentityFile", "~/.config/incus-spawn/ssh/id_ed25519");
+            options.put("IdentitiesOnly", "yes");
             // The key is looked up by the instance's name, which routing goes by, never only by
             // an address isx recycles (#1863); its pin also names the address, for a client that
             // ignores the alias. Unhashed, so isx can find and replace an instance's lines.
-            blocks.add("    HostKeyAlias " + instanceName);
-            blocks.add("    HashKnownHosts no");
-            blocks.add("    StrictHostKeyChecking no");
-            blocks.add("    " + knownHostsOption());
+            options.put("HostKeyAlias", instanceName);
+            options.put("HashKnownHosts", "no");
+            options.put("StrictHostKeyChecking", "no");
+            options.put("UserKnownHostsFile", knownHostsValue());
+
+            blocks.add("");
+            blocks.add("Host " + host);
+            for (var option : HOST_BLOCK_OPTIONS) {
+                var value = options.get(option);
+                if (value != null) blocks.add("    " + option + " " + value);
+            }
             blocks.add("");
 
             writeIfChanged(content, String.join("\n", blocks));
@@ -333,8 +357,12 @@ public final class SshKeyManager {
      * home than the one isx wrote would hide every pin, quoted, and with ssh's {@code %} escaped.
      */
     static String knownHostsOption() {
+        return "UserKnownHostsFile " + knownHostsValue();
+    }
+
+    private static String knownHostsValue() {
         var path = Environment.sshKnownHostsFile().toAbsolutePath().toString().replace("%", "%%");
-        return "UserKnownHostsFile \"" + path + "\"";
+        return "\"" + path + "\"";
     }
 
     /**

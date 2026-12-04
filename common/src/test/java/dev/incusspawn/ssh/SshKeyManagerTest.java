@@ -668,6 +668,19 @@ class SshKeyManagerTest {
         assertTrue(SshKeyManager.hasSshConfigInclude(), "other top-level directives before Host do not shadow the Include");
         assertTrue(SshKeyManager.ensureSshConfigInclude());
         assertEquals(withOtherTopLevel, Files.readString(config), "must not duplicate Include line");
+
+        var withGlobalUser = "User x\nInclude ~/.config/incus-spawn/ssh/config\n\nHost other\n";
+        Files.writeString(config, withGlobalUser);
+        assertFalse(SshKeyManager.hasSshConfigInclude(), "a global User before it would override isx's Host block");
+        assertTrue(SshKeyManager.ensureSshConfigInclude());
+        assertEquals("Include ~/.config/incus-spawn/ssh/config\n\n" + withGlobalUser, Files.readString(config),
+                "the Include is prepended, so isx's block comes first");
+        assertTrue(SshKeyManager.hasSshConfigInclude());
+
+        Files.writeString(config, "proxycommand=nc %h %p\nInclude ~/.config/incus-spawn/ssh/config\n");
+        assertFalse(SshKeyManager.hasSshConfigInclude(), "keywords match case-insensitively, with '='");
+        Files.writeString(config, "ProxyJump bastion\nInclude ~/.config/incus-spawn/ssh/config\n");
+        assertFalse(SshKeyManager.hasSshConfigInclude(), "a global ProxyJump would replace isx's ProxyCommand");
     }
 
     @Test
