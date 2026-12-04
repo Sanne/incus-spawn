@@ -77,6 +77,11 @@
 #             sg incus-admin -c "isx proxy start" &      # alone, in the background
 #             sg incus-admin -c "incus profile device set default root pool=default"   # if `default` is a dir pool
 #             sg incus-admin -c "incus storage delete cow"   # after deleting what is on it
+#           With --atime and a template that installs gh (tpl-java does), `isx branch` refuses
+#           without a GitHub token, and a build with a token it cannot verify fails. A
+#           placeholder token with a fixed identity passes both without asking GitHub, in
+#           ~/.config/incus-spawn/config.yaml:
+#             github: { token: ghp_placeholder, name: Bench, email: bench@example.invalid }
 #
 # Usage:
 #   bench/slow-disk-build.sh tpl-java
