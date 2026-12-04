@@ -175,7 +175,10 @@ public final class PinnedSkills {
         if (names.isEmpty()) {
             var marker = root.resolve(ALL_MARKER);
             if (!Files.isRegularFile(marker)) return null;
-            wanted = Files.readAllLines(marker).stream().filter(s -> !s.isBlank()).toList();
+            var content = Files.readString(marker);
+            // A marker an older build cut short has lost its final newline: fetch the list again.
+            if (!content.endsWith("\n")) return null;
+            wanted = content.lines().filter(s -> !s.isBlank()).toList();
             if (wanted.isEmpty()) return null;
         }
         var result = new LinkedHashMap<String, Path>();

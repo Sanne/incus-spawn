@@ -55,6 +55,22 @@ class PinnedSkillsTest {
     }
 
     @Test
+    void aMarkerCutShortIsNotTrustedAndIsWrittenWhole(@TempDir Path cache) throws Exception {
+        try (var github = rgctlLike()) {
+            github.skills(cache).fetch(PACK, List.of(), HTTP);
+            var root = cache.resolve("o/r").resolve(FakeGitHub.COMMIT).resolve("skills");
+            Files.writeString(root.resolve(".all"), "rgctl");
+
+            var again = github.skills(cache).fetch(PACK, List.of(), HTTP);
+            assertEquals(List.of("rgctl", "rgctl-review"), List.copyOf(again.keySet()));
+            assertEquals("rgctl\nrgctl-review\n", Files.readString(root.resolve(".all")));
+            try (var left = Files.list(root)) {
+                assertTrue(left.noneMatch(p -> p.getFileName().toString().endsWith(".tmp")), "no temporary marker is left");
+            }
+        }
+    }
+
+    @Test
     void filesAreReadAtTheCommitNeverAtTheTag(@TempDir Path cache) throws Exception {
         try (var github = rgctlLike()) {
             github.skills(cache).fetch(PACK, List.of("rgctl"), HTTP);
