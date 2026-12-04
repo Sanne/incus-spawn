@@ -112,6 +112,8 @@ final class LossyIncusServer implements AutoCloseable {
      * as when a link on its way is cut: what the client reads is the same as for a shell that exited.
      */
     volatile boolean cutsControl = false;
+    /** An interactive exec's fd "0" ends with no close frame while control stays open and live. */
+    volatile boolean cutsFd0 = false;
     /** When non-null on an interactive exec, control stays open until this latch opens (or 5 s). */
     volatile CountDownLatch interactiveCloseGate = null;
     /**
@@ -475,6 +477,10 @@ final class LossyIncusServer implements AutoCloseable {
         if (runsForever) return; // only a signal, if anything, ends it
         if (interactive && cutsControl) { // the operation stays Running
             execFds.get("control").drop();
+            return;
+        }
+        if (interactive && cutsFd0) { // fd "0" drops while control stays open
+            execFds.get("0").drop();
             return;
         }
         try {

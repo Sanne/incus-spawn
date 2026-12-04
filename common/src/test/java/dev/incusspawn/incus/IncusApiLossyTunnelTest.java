@@ -546,6 +546,20 @@ class IncusApiLossyTunnelTest {
         assertFalse(shell(), "a shell whose instance stopped has ended, not lost its connection");
     }
 
+    @Test
+    @Timeout(value = 5, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void aShellWhosePtyFdDropsWhileControlStaysLiveDoesNotHangAndReconnects() throws IOException {
+        server.interactive = true;
+        server.cutsFd0 = true;
+        var api = new IncusApi(new UnixSocketTransport(server.socketPath()), 50);
+        api.shellSilenceLimit(300);
+        api.ptyControlEndGraceMs = 150;
+        try (var stdin = java.nio.channels.FileChannel.open(Path.of("/dev/null"))) {
+            assertTrue(api.execPty("c1", List.of("bash"), null, null, null, null, 80, 24, null, stdin),
+                    "dropping fd 0 while control stays open must unblock and signal a lost connection");
+        }
+    }
+
     /** Runs an interactive session, holding control open until {@code stdout} receives the guest's output. */
     private String runPty(boolean clearScreen, String term) throws IOException {
         var api = new IncusApi(new UnixSocketTransport(server.socketPath()), 50);
