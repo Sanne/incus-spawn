@@ -56,6 +56,16 @@ class EscapeSequenceParserTest {
     }
 
     @Test
+    void kittyAlternateKeysCapAndAssociatedText() {
+        var parser = new EscapeSequenceParser();
+        parser.setMenuMode(true);
+        var threeFields = "\033[118:1:2:3u".getBytes();
+        assertEquals(0, parser.feed(threeFields, 0, threeFields.length).menuKey());
+        var withText = "\033[118::118;1:1;118u".getBytes();
+        assertEquals('v', parser.feed(withText, 0, withText.length).menuKey());
+    }
+
+    @Test
     void kittyF12PressTogglesButRepeatAndReleaseAreConsumed() {
         for (boolean menu : new boolean[]{false, true}) {
             var parser = new EscapeSequenceParser();
