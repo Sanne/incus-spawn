@@ -360,4 +360,44 @@ class EscapeSequenceParserTest {
         assertEquals(3, result.consumed());
         assertEquals(0, result.toForward().length);
     }
+
+    @Test
+    void altPrefixedF12ReachesTheGuestWhole() {
+        var parser = new EscapeSequenceParser();
+        var input = new byte[]{0x1B, 0x1B, 0x5B, 0x32, 0x34, 0x7E};
+        var result = parser.feed(input, 0, input.length);
+        assertFalse(result.f12Detected());
+        assertArrayEquals(input, result.toForward());
+        assertEquals(input.length, result.consumed());
+    }
+
+    @Test
+    void abortedCsiImmediatelyBeforeF12ForwardsPartialAndDetectsF12() {
+        var parser = new EscapeSequenceParser();
+        var input = new byte[]{0x1B, 0x5B, 0x31, 0x1B, 0x5B, 0x32, 0x34, 0x7E};
+        var result = parser.feed(input, 0, input.length);
+        assertTrue(result.f12Detected());
+        assertArrayEquals(new byte[]{0x1B, 0x5B, 0x31}, result.toForward());
+        assertEquals(input.length, result.consumed());
+    }
+
+    @Test
+    void twoBareEscapesInNormalModePassThroughIntact() {
+        var parser = new EscapeSequenceParser();
+        var input = new byte[]{0x1B, 0x1B};
+        var result = parser.feed(input, 0, input.length);
+        assertFalse(result.f12Detected());
+        assertArrayEquals(input, result.toForward());
+        assertEquals(2, result.consumed());
+    }
+
+    @Test
+    void menuModeEscapeAfterAbortedCsiClosesMenu() {
+        var parser = new EscapeSequenceParser();
+        parser.setMenuMode(true);
+        var input = new byte[]{0x1B, 0x5B, 0x31, 0x1B};
+        var result = parser.feed(input, 0, input.length);
+        assertEquals((byte) 0x1B, result.menuKey());
+        assertEquals(input.length, result.consumed());
+    }
 }
