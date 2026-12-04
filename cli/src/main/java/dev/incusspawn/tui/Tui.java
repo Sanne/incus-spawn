@@ -408,7 +408,7 @@ public class Tui {
     // Instance panel data (bottom)
     List<InstanceInfo> entries;
     List<Row> tableRows;
-    private List<InstanceInfo> rowToEntry;
+    private List<InstanceInfo> rowToEntry = List.of();
     private TableState instanceTableState;
 
     /**
@@ -819,7 +819,12 @@ public class Tui {
                 reloadError = e.getMessage();
                 templateEntries = List.of();
                 entries = List.of();
+                allTemplateEntries = List.of();
+                allEntries = List.of();
+                templateRows = List.of();
+                tableRows = List.of();
                 rowToEntry = List.of();
+                if (imageDefs == null) imageDefs = Map.of();
             }
             enterSession(reloadError);
 
@@ -957,7 +962,7 @@ public class Tui {
      * The state a TUI session starts in, after a reload: browse mode (or the error, if the reload
      * failed), nothing pending, and the selection restored to what the last session left.
      */
-    private void enterSession(String reloadError) {
+    void enterSession(String reloadError) {
         var previousAction = pendingAction;
         mode = Mode.BROWSE;
         if (reloadError != null) {
@@ -3187,6 +3192,12 @@ public class Tui {
     // --- Search / filter ---
 
     private void activateSearch() {
+        if (allTemplateEntries == null) {
+            allTemplateEntries = templateEntries != null ? new ArrayList<>(templateEntries) : List.of();
+        }
+        if (allEntries == null) {
+            allEntries = entries != null ? new ArrayList<>(entries) : List.of();
+        }
         searchActive = true;
         searchInput = new TextInputState();
     }
@@ -3199,8 +3210,8 @@ public class Tui {
 
         searchActive = false;
         searchInput = null;
-        templateEntries = allTemplateEntries;
-        entries = allEntries;
+        templateEntries = allTemplateEntries != null ? allTemplateEntries : List.of();
+        entries = allEntries != null ? allEntries : List.of();
         buildTemplateRowData();
         buildRowData();
 
@@ -3289,14 +3300,16 @@ public class Tui {
 
     private void applySearchFilter() {
         var query = searchInput != null ? searchInput.text() : "";
-        templateEntries = allTemplateEntries.stream()
+        var baseTemplates = allTemplateEntries != null ? allTemplateEntries : List.<TemplateInfo>of();
+        var baseEntries = allEntries != null ? allEntries : List.<InstanceInfo>of();
+        templateEntries = baseTemplates.stream()
                 .filter(t -> matchesSearch(query, t.name(), t.description()))
                 .collect(java.util.stream.Collectors.toCollection(ArrayList::new));
         // The Work tab also finds an instance by what it shows of its work (#2736)
         var log = view == View.WORK ? overviewLog : null;
         filteredWith = log;
         lastFilteredView = view;
-        entries = allEntries.stream()
+        entries = baseEntries.stream()
                 .filter(e -> view == View.WORK
                         ? WorkTable.matchesSearch(query, e, log == null ? null : dev.incusspawn.command.OverviewCommand.effortOf(log, e))
                         : matchesSearch(query, e.name(), e.parent(), e.ipv4()))
@@ -3823,8 +3836,9 @@ public class Tui {
                 .map(t -> new TemplateStaleness.Built(t.name(), t.buildStatus(), t.buildVersion(), t.definitionSha(),
                         MachineType.fromIncus(t.runtime())))
                 .toList();
-        var staleness = TemplateStaleness.assess(built, imageDefs, storedSourceTemplates,
-                () -> TemplateStaleness.toolFingerprints(imageDefs.values(), toolDefLoader),
+        var defs = imageDefs != null ? imageDefs : Map.<String, dev.incusspawn.config.ImageDef>of();
+        var staleness = TemplateStaleness.assess(built, defs, storedSourceTemplates,
+                () -> TemplateStaleness.toolFingerprints(defs.values(), toolDefLoader),
                 currentVersion());
 
         for (var t : every) {

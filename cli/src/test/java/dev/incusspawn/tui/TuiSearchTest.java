@@ -1,6 +1,11 @@
 package dev.incusspawn.tui;
 
+import dev.tamboui.tui.TuiRunner;
+import dev.tamboui.tui.event.KeyCode;
+import dev.tamboui.tui.event.KeyEvent;
 import org.junit.jupiter.api.Test;
+
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -51,5 +56,35 @@ class TuiSearchTest {
     @Test
     void noFieldsWithNonEmptyQuery() {
         assertFalse(Tui.matchesSearch("foo"));
+    }
+
+    @Test
+    void searchAfterInitialReloadErrorDoesNotThrow() throws Exception {
+        var tui = new Tui();
+        // Mirrors the post-IncusException state in runTuiSessions when initial reload fails before publishRows().
+        tui.templateEntries = List.of();
+        tui.entries = List.of();
+        tui.allTemplateEntries = null;
+        tui.allEntries = null;
+        tui.imageDefs = null;
+        tui.enterSession("Incus daemon unreachable");
+        assertEquals(Tui.Mode.ERROR, tui.mode());
+
+        try (var runner = TuiRunner.create(Tui.runnerConfig().backend(new HeadlessBackend(80, 24))
+                .shutdownHook(false).noTick().build())) {
+            // Dismiss error modal -> browse mode
+            tui.handleEvent(KeyEvent.ofKey(KeyCode.ESCAPE), runner);
+            assertEquals(Tui.Mode.BROWSE, tui.mode());
+
+            // Activate search, type, edit, and exit without throwing NullPointerException.
+            tui.handleEvent(KeyEvent.ofChar('/'), runner);
+            assertTrue(tui.searchActive);
+            tui.handleEvent(KeyEvent.ofChar('a'), runner);
+            tui.handleEvent(KeyEvent.ofKey(KeyCode.BACKSPACE), runner);
+            tui.handleEvent(KeyEvent.ofKey(KeyCode.ESCAPE), runner);
+            assertFalse(tui.searchActive);
+            assertNotNull(tui.templateEntries);
+            assertNotNull(tui.entries);
+        }
     }
 }
