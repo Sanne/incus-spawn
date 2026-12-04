@@ -55,17 +55,31 @@ final class KeepAliveConnection {
     }
 
     static KeepAliveConnection open(String socketPath) throws IOException {
+        return open(socketPath, UnixSocketTransport.DEFAULT_TIMEOUT_SECONDS);
+    }
+
+    static KeepAliveConnection open(String socketPath, int timeoutSeconds) throws IOException {
         var channel = SocketChannel.open(StandardProtocolFamily.UNIX);
+        // Bound the connect itself so a wedged Unix/vsock socket cannot block indefinitely.
+        var watchdog = UnixSocketTransport.startWatchdog(channel, timeoutSeconds);
         try {
             channel.connect(UnixDomainSocketAddress.of(socketPath));
+            if (!watchdog.cancel()) {
+                try { channel.close(); } catch (IOException ignored) {}
+                throw timeoutException(socketPath, timeoutSeconds, null);
+            }
             // Count and permit pooled connections through the same accounting as one-shot ones,
             // so the connection gauge and the fail-open concurrency semaphore still see them.
             boolean permit = UnixSocketTransport.connectionOpened();
             return new KeepAliveConnection(socketPath, channel,
                     UnixSocketTransport.socketInput(channel), Channels.newOutputStream(channel), permit);
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) {
+            boolean timedOut = !watchdog.cancel();
             try { channel.close(); } catch (IOException ignored) {}
+            if (timedOut) throw timeoutException(socketPath, timeoutSeconds, e);
             throw e;
+        } finally {
+            watchdog.cancel();
         }
     }
 

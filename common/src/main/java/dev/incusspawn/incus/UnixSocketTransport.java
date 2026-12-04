@@ -214,7 +214,7 @@ class UnixSocketTransport implements IncusTransport {
         var pool = ConnectionPool.global();
         var conn = pool.borrow(socketPath);
         boolean reused = conn != null;
-        if (conn == null) conn = KeepAliveConnection.open(socketPath);
+        if (conn == null) conn = KeepAliveConnection.open(socketPath, requestTimeout);
         try {
             var resp = conn.execute(method, path, contentType, extraHeaders, body, requestTimeout);
             pool.release(conn); // park warm, or close if full/unhealthy
@@ -227,7 +227,7 @@ class UnixSocketTransport implements IncusTransport {
             dev.incusspawn.ClientLog.debug("recycled stale pooled connection ("
                     + (reused ? "reused" : "fresh") + ") for " + method + " " + path
                     + ": " + stale.getMessage());
-            var fresh = KeepAliveConnection.open(socketPath);
+            var fresh = KeepAliveConnection.open(socketPath, requestTimeout);
             try {
                 var resp = fresh.execute(method, path, contentType, extraHeaders, body, requestTimeout);
                 pool.release(fresh);
