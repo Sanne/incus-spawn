@@ -52,6 +52,7 @@ public final class SshKeyManager {
                         "or openssh-client (Debian/Ubuntu) and re-run 'isx init'.");
             }
             OwnDirectory.create(Environment.sshDir());
+            removeStaleStaging();
 
             if (Files.exists(Environment.sshKeyFile()) && !Files.exists(Environment.sshPubKeyFile())) {
                 // Private key exists but public key is missing — derive it rather than
@@ -82,11 +83,11 @@ public final class SshKeyManager {
                     exited = process.waitFor(30, TimeUnit.SECONDS);
                 } catch (InterruptedException e) {
                     // Left running, ssh-keygen could still write a key pair after this one gave up
-                    process.destroyForcibly();
+                    destroyAndWait(process);
                     throw e;
                 }
                 if (!exited) {
-                    process.destroyForcibly();
+                    destroyAndWait(process);
                     throw new RuntimeException("ssh-keygen timed out");
                 }
                 var output = new String(process.getInputStream().readAllBytes());
@@ -698,9 +699,55 @@ public final class SshKeyManager {
         removeHostEntry(instanceName);
     }
 
+    /**
+     * Removes what a generation or a derivation that was killed left in the key directory, a
+     * private key without a passphrase among it. Called under {@code ssh-key.lock}, so no other
+     * isx process is writing them, unless the lock degraded, when concurrent generations race
+     * anyway. Not by age: a key generated right after a kill would leave the killed run's staging
+     * for good. Best effort: what cannot be removed does not stop a new key being generated.
+     */
+    private static void removeStaleStaging() {
+        List<Path> entries;
+        try (var listing = Files.list(Environment.sshDir())) {
+            entries = listing.toList();
+        } catch (IOException e) {
+            return;
+        }
+        for (var p : entries) {
+            var name = p.getFileName().toString();
+            try {
+                if (name.startsWith(".keygen-") && Files.isDirectory(p, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                    try (var inside = Files.list(p)) {
+                        for (var f : inside.toList()) Files.deleteIfExists(f);
+                    }
+                    Files.deleteIfExists(p);
+                } else if (name.startsWith(".id_ed25519.pub.") && name.endsWith(".tmp")) {
+                    Files.deleteIfExists(p);
+                }
+            } catch (IOException e) {
+                // Left for a later run; the new key is staged in a directory of its own
+            }
+        }
+    }
+
+    /** Kills ssh-keygen and waits for it, so it writes nothing after the staging is cleaned up. */
+    private static void destroyAndWait(Process process) {
+        process.destroyForcibly();
+        boolean interrupted = Thread.interrupted();
+        try {
+            process.waitFor(5, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            interrupted = true;
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt();
+        }
+    }
+
     private static HostLock lockKeyPair() {
         return HostLock.acquireOrDegrade(Environment.lockDir().resolve("ssh-key.lock"),
-                "generating the SSH key pair", Warnings::warn, Warnings::warn);
+                "generating the SSH key pair", Warnings::warn, Warnings::warn,
+                // Outlasts a holder's ssh-keygen run (30 s) and the wait for its kill (5 s)
+                java.time.Duration.ofSeconds(60));
     }
 
     /**

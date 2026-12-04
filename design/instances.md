@@ -438,6 +438,8 @@ incus-spawn manages a dedicated SSH key pair, per-instance SSH configuration and
 - **Both keys injected**: the managed key (passphraseless) ensures tools always work, while the user's personal key is also injected so interactive SSH sessions can use their preferred key.
 - **Atomic writes**: config updates use temp-file-then-rename with restrictive permissions to avoid partial writes, and a config that would not change is not rewritten.
   A rename does not stop two isx processes from each rewriting the managed config from the same old copy, so a Host block is added or removed under a `HostLock` (`ssh-config.lock`), held from the read to the rename (#1632).
+  Key generation runs under `ssh-key.lock` in a temporary directory, removing one a killed run left.
+  The private key is moved into place before the public one, so two isx processes never prompt `ssh-keygen` to overwrite and an unlocked `exists()` never sees half a pair.
 - **Non-fatal**: SSH setup failures never block init or branching.
   `SshKeyManager` reports them through `Warnings`; the fallback is a manual `ssh agentuser@<ip>`.
 

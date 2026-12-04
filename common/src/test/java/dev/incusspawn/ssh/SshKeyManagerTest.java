@@ -745,15 +745,33 @@ class SshKeyManagerTest {
         }
         assertTrue(ready.await(5, java.util.concurrent.TimeUnit.SECONDS));
         start.countDown();
-        for (var t : workers) t.join(30_000);
+        for (var t : workers) {
+            t.join(30_000);
+            assertFalse(t.isAlive(), "every caller must return");
+        }
 
         assertEquals(List.of(), errors, "concurrent key generation must not fail");
         assertEquals(threads, pubKeys.size());
         assertEquals(1, java.util.Set.copyOf(pubKeys).size(), "every caller must observe the same public key");
         var sshDir = tempDir.resolve(".config/incus-spawn/ssh");
         try (var listing = Files.list(sshDir)) {
-            assertTrue(listing.noneMatch(p -> p.getFileName().toString().startsWith(".keygen-")),
-                    "no temporary keygen directories should be left behind");
+            assertTrue(listing.map(p -> p.getFileName().toString())
+                            .noneMatch(n -> n.startsWith(".keygen-") || n.startsWith(".id_ed25519.pub.")),
+                    "no staging directory or temporary public key should be left behind");
         }
+    }
+
+    @Test
+    void generationRemovesWhatAKilledGenerationLeft() throws Exception {
+        var sshDir = tempDir.resolve(".config/incus-spawn/ssh");
+        var staging = Files.createDirectories(sshDir.resolve(".keygen-123"));
+        Files.writeString(staging.resolve("id_ed25519"), "left behind");
+        Files.writeString(sshDir.resolve(".id_ed25519.pub.456.tmp"), "left behind");
+
+        SshKeyManager.ensureKeyPairExists();
+
+        assertTrue(SshKeyManager.exists());
+        assertFalse(Files.exists(staging), "a killed generation's private key is removed");
+        assertFalse(Files.exists(sshDir.resolve(".id_ed25519.pub.456.tmp")));
     }
 }
