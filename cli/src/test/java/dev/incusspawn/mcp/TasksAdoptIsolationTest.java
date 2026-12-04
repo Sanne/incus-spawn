@@ -59,6 +59,29 @@ class TasksAdoptIsolationTest {
     }
 
     @Test
+    void adoptedKeyMatchesItsOwnInstanceWhenThisSessionUsedTheKeyFirst() {
+        var backend = new FakeBackend();
+        var config = new McpConfig();
+        config.setTemplates(List.of("tpl-dev"));
+        var session = session(backend, config);
+        var trusted = own(session, backend);
+        var untrusted = own(session, backend);
+        backend.instanceResponder = (instance, script) -> {
+            if (script.equals(TaskScripts.list()) && instance.equals(untrusted)) {
+                return "t1-deadbeef command 1 finished - - =build /home/agentuser\n";
+            }
+            return "";
+        };
+        var tasks = new Tasks(session, backend, () -> config);
+        var started = tasks.startCommand(trusted, "/home/agentuser", Map.of(), "echo ok", "build");
+        assertEquals(List.of("t1-deadbeef"), tasks.adopt(untrusted));
+
+        // Whichever was recorded first, each instance's own task answers for the key there.
+        assertEquals("t1-deadbeef", tasks.keyed(untrusted, Tasks.COMMAND, "build").id());
+        assertEquals(started.id(), tasks.keyed(trusted, Tasks.COMMAND, "build").id());
+    }
+
+    @Test
     void collidingTaskIdAndInvalidRunCountsAreIgnoredDuringAdopt() {
         var backend = new FakeBackend();
         var config = new McpConfig();
@@ -77,10 +100,12 @@ class TasksAdoptIsolationTest {
                     t3-cccc3333 command -5 finished - - - /home/agentuser
                     t4-dddd4444 command 2147483647 finished - - - /home/agentuser
                     t5-eeee5555 command 2 finished - - - /home/agentuser
+                    t6-ffff6666 command 999999 finished - - - /home/agentuser
+                    t7-abcd7777 command 1000000 finished - - - /home/agentuser
                     """;
         };
         var tasks = new Tasks(session, backend, () -> config);
         assertEquals(List.of("t1-aaaa1111"), tasks.adopt(first));
-        assertEquals(List.of("t5-eeee5555"), tasks.adopt(second));
+        assertEquals(List.of("t5-eeee5555", "t6-ffff6666"), tasks.adopt(second));
     }
 }

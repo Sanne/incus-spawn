@@ -73,6 +73,9 @@ final class Tasks {
      * the state probe (which cannot see it yet) must not say otherwise. {@code state} is its
      * state as this session last saw it, in {@link OutputSchemas#TASK_STATES}'s words.
      * {@code key} is the idempotency key it was started under, null for none.
+     * {@code adopted} marks a task {@link #adopt} read from inside an instance: its key was written
+     * by the guest, so it matches only in that instance (see {@link #keyed}). The constructors
+     * without it make a task this session started, which is not adopted.
      */
     record Task(String id, String instance, String kind, String cwd, Profile profile, int runs, String state,
                 boolean launching, String key, DelegateAgent agent, boolean adopted) {
@@ -239,7 +242,11 @@ final class Tasks {
      * names what the first call named, and is never redirected. Refused too while the first call
      * is still launching it: call again once it has returned. A key is matched only among this
      * session's tasks, those it started and those {@link #adopt} read from an instance it holds.
-     * A null {@code instance} is one not made yet: any task under the key is refused.
+     * A null {@code instance} is one not made yet: any task this session started under the key
+     * is refused. An adopted task's key was written by its guest, so it matches only in its own
+     * instance and is never refused elsewhere or for a null {@code instance}: a guest cannot
+     * block a key in another instance, and a {@code delegate} replaying a key that only an
+     * adopted task holds makes a new instance.
      */
     Task keyed(String instance, String kind, String key) {
         // Not a task of an instance another session has taken since: that key is not this session's.
@@ -253,18 +260,24 @@ final class Tasks {
 
     /** {@link #keyed}'s match, without the launching check. Holds the lock. */
     private Task keyedLocked(String instance, String kind, String key) {
+        // A task in this instance answers first, whatever order the tasks were recorded in:
+        // otherwise this session's task elsewhere and an adopted one here would win by turns.
         for (var t : tasks.values()) {
-            if (!key.equals(t.key())) continue;
-            // Keys read from inside an adopted guest are untrusted and only match within that instance.
-            if (t.adopted() && !t.instance().equals(instance)) continue;
-            if (!t.instance().equals(instance) || !t.kind().equals(kind)) {
-                throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "idempotency_key '" + key + "' started task " + t.id()
-                        + ", " + (AGENT.equals(t.kind()) ? "an agent" : "a command") + " in " + t.instance()
-                        + "; a call repeating it must name the same instance and kind of task. Use a new key for a new task.");
-            }
+            if (!key.equals(t.key()) || !t.instance().equals(instance)) continue;
+            if (!t.kind().equals(kind)) throw keyElsewhere(key, t);
             return t;
         }
+        for (var t : tasks.values()) {
+            // Keys read from inside an adopted guest are untrusted and only match within that instance.
+            if (key.equals(t.key()) && !t.adopted()) throw keyElsewhere(key, t);
+        }
         return null;
+    }
+
+    private static ToolError keyElsewhere(String key, Task t) {
+        return new ToolError(ToolError.Code.INVALID_ARGUMENT, "idempotency_key '" + key + "' started task " + t.id()
+                + ", " + (AGENT.equals(t.kind()) ? "an agent" : "a command") + " in " + t.instance()
+                + "; a call repeating it must name the same instance and kind of task. Use a new key for a new task.");
     }
 
     /** Whether a task of {@code instance} was started under {@code key}: its instance is in use for it. */
@@ -396,6 +409,12 @@ final class Tasks {
     }
 
     /**
+     * The most runs {@link #adopt} accepts from a guest's listing: the count is the guest's word,
+     * and a larger one would let {@code launchingRun(runs + 1)} overflow.
+     */
+    static final int MAX_ADOPTED_RUNS = 999_999;
+
+    /**
      * Take over the tasks recorded in an instance this session just adopted, so their ids work
      * here as they did in the session that started them. Returns their ids.
      */
@@ -419,7 +438,10 @@ final class Tasks {
             } catch (NumberFormatException e) {
                 continue;
             }
-            if (runs < 1 || runs >= 1_000_000) continue;
+            if (runs < 1 || runs > MAX_ADOPTED_RUNS) {
+                McpLog.log("ignoring adopted task " + parts[0] + " in " + instance + ": run count " + runs + " out of range");
+                continue;
+            }
             var cwd = parts.length > 7 && !parts[7].isBlank() ? parts[7] : IncusInstanceBackend.AGENT_HOME;
             var agent = AGENT.equals(kind) ? identities.getOrDefault(parts[0], DelegateAgent.CLAUDE) : null;
             var profile = parts.length > 5 ? recordedProfile(parts[4], parts[5], agent) : Profile.NONE;
@@ -428,11 +450,9 @@ final class Tasks {
             // An exit recorded is finished (attached, if a person is in it, is read by task_status).
             var state = "running".equals(parts[3]) ? TaskWatcher.RUNNING : "finished";
             var task = new Task(parts[0], instance, kind, cwd, profile, runs, state, false, key, agent, true);
-            boolean added;
             synchronized (this) {
                 var existing = tasks.putIfAbsent(task.id(), task);
-                added = existing == null;
-                if (added) {
+                if (existing == null) {
                     // Once reported released, a task this session takes back is reported again.
                     watcher.revive(task.id());
                 } else if (!existing.instance().equals(instance)) {
@@ -442,7 +462,7 @@ final class Tasks {
                 }
             }
             // A run still going is this session's to see end, though another wrote its start
-            if (added) runLog.seen(task, runs, state, null);
+            runLog.seen(task, runs, state, null);
             adopted.add(task.id());
         }
         // A run recorded as unfinished may have died with a restart: ask systemd.
