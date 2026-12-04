@@ -5,6 +5,7 @@ import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.IncusClient;
 import dev.tamboui.tui.event.KeyCode;
 import dev.tamboui.tui.event.KeyEvent;
+import dev.tamboui.tui.event.KeyModifiers;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -51,6 +52,23 @@ class CleanModalTest {
         // Space unchecks failed builds, Down moves to unused images, Space unchecks them.
         assertEquals(CleanModal.Outcome.CLOSE, press(dialog(), KeyEvent.ofChar(' '), KeyEvent.ofKey(KeyCode.DOWN),
                 KeyEvent.ofChar(' '), KeyEvent.ofKey(KeyCode.ENTER)));
+    }
+
+    @Test
+    void shiftTabMovesBackwardWhileTabMovesForward() {
+        // Three actionable rows: failed builds (checked), unused images (checked), DNF cache (unchecked).
+        var scan = new CleanCommand.CleanScan("default", new IncusClient.PoolUsage(10 * GIB, 100 * GIB),
+                List.of("tpl-broken"), List.of(new IncusClient.ImageInfo("0123456789abcdef", 2 * GIB, List.of())),
+                List.of(), true);
+        var shiftTab = KeyEvent.ofKey(KeyCode.TAB, KeyModifiers.SHIFT);
+
+        // Tab moves forward from failed builds to unused images: unchecking both leaves nothing checked.
+        assertEquals(CleanModal.Outcome.CLOSE, press(dialog(scan),
+                KeyEvent.ofChar(' '), KeyEvent.ofKey(KeyCode.TAB), KeyEvent.ofChar(' '), KeyEvent.ofKey(KeyCode.ENTER)));
+
+        // Shift+Tab moves backward from failed builds to DNF cache (unchecked), leaving unused images and DNF checked.
+        assertEquals(CleanModal.Outcome.CLEAN, press(dialog(scan),
+                KeyEvent.ofChar(' '), shiftTab, KeyEvent.ofChar(' '), KeyEvent.ofKey(KeyCode.ENTER)));
     }
 
     @Test

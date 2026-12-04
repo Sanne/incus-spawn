@@ -85,13 +85,13 @@ final class NewTemplateModal {
                 return Outcome.HANDLED;
             }
         }
-        // Tab: next field, Shift+Tab: previous field
-        if (key.isKey(KeyCode.TAB) || (newTemplateFieldIndex < 2 && key.isKey(KeyCode.DOWN))) {
-            newTemplateFieldIndex = (newTemplateFieldIndex + 1) % 3;
-            return Outcome.HANDLED;
-        }
+        // Shift+Tab: previous field, Tab: next field (check Shift+Tab first since it has KeyCode.TAB)
         if (ShiftTabBindings.isShiftTab(key) || (newTemplateFieldIndex < 2 && key.isKey(KeyCode.UP))) {
             newTemplateFieldIndex = (newTemplateFieldIndex + 2) % 3;
+            return Outcome.HANDLED;
+        }
+        if (key.isKey(KeyCode.TAB) || (newTemplateFieldIndex < 2 && key.isKey(KeyCode.DOWN))) {
+            newTemplateFieldIndex = (newTemplateFieldIndex + 1) % 3;
             return Outcome.HANDLED;
         }
         // Text input for name (field 0) and parent (field 1)
