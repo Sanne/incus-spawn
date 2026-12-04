@@ -111,6 +111,18 @@ public class EscapeSequenceParser {
                 reset();
                 return menuKey((byte) 0x1b, i - off);
             }
+            if (b == 0x1b && state != State.ESC) {
+                // No sequence carries an ESC inside CSI or SS3: the aborted one is forwarded and a new one starts.
+                // ESC ESC stays one key, since an Alt prefix makes Alt+F12 ESC ESC [24~ and it is the guest's.
+                if (!menuMode) {
+                    System.arraycopy(pending, 0, out, outLen, pendingLen);
+                    outLen += pendingLen;
+                }
+                pending[0] = data[i];
+                pendingLen = 1;
+                state = State.ESC;
+                continue;
+            }
             if (state == State.CSI) {
                 int event = f12Event(data[i]);
                 if (Math.abs(event) == 1) {
