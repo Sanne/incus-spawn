@@ -2951,8 +2951,10 @@ class ArtifactCacheHandler {
     static Path resolveM2Path(String prefix, String urlPath) {
         if (!urlPath.startsWith(prefix)) return null;
         var relativePath = urlPath.substring(prefix.length());
-        if (relativePath.contains("..")) return null;
-        return m2Repository().resolve(relativePath);
+        if (relativePath.isEmpty() || relativePath.startsWith("/") || relativePath.contains("..")) return null;
+        var root = m2Repository().normalize();
+        var resolved = root.resolve(relativePath).normalize();
+        return resolved.startsWith(root) && !resolved.equals(root) ? resolved : null;
     }
 
     /** Where a Maven repository URL path is cached, or null if it would land outside the domain's cache. */
