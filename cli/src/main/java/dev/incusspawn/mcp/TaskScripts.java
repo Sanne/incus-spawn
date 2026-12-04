@@ -718,11 +718,16 @@ final class TaskScripts {
                 + "grep -qzx '" + TASK_ENV + "=" + taskId + "' \"$p/environ\" 2>/dev/null && kill -$s \"${p#/proc/}\" 2>/dev/null; "
                 + "done; [ $s = TERM ] && sleep 2; done; exit 0";
         var quoted = ExecScript.quote(kill);
+        var sweep = "{ sudo -n bash -c " + quoted + " 2>/dev/null || bash -c " + quoted + "; }; ";
         return "D=" + d + "; n=$(" + readFile("$D/current") + ") || exit 0; "
+                // current is written in the guest: a run that is not a number names no exit file,
+                // so every unit of the task is stopped and its processes are still swept.
+                + "case $n in ''|*[!0-9]*) sudo -n systemctl stop '" + unit(taskId, "*") + "' 2>/dev/null; "
+                + sweep + "exit 0;; esac; "
                 // Before the stop: until the exit is recorded below, a state read says running.
                 + "[ -f \"$D/exit-$n\" ] || { " + writeAside(CANCEL_STAMP, "date +%s") + "; }; "
-                + "sudo -n systemctl stop " + unit(taskId, "$n") + " 2>/dev/null; "
-                + "{ sudo -n bash -c " + quoted + " 2>/dev/null || bash -c " + quoted + "; }; "
+                + "sudo -n systemctl stop \"" + unit(taskId, "$n") + "\" 2>/dev/null; "
+                + sweep
                 // The run script saves its session once Claude Code exits, but the sweep may have
                 // killed it first; a runner publishes its own as soon as it is known.
                 + "case $(" + ifFile("$D/identity", "head -c 200") + ") in ''|'1 claude') "
