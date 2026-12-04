@@ -547,16 +547,33 @@ class IncusApiLossyTunnelTest {
     }
 
     @Test
-    @Timeout(value = 5, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
-    void aShellWhosePtyFdDropsWhileControlStaysLiveDoesNotHangAndReconnects() throws IOException {
+    @Timeout(value = 5, threadMode = Timeout.ThreadMode.SEPARATE_THREAD) // a hung session ignores interrupts
+    void aShellWhosePtyFdDropsUnderARunningCommandIsALostConnection() throws IOException {
+        // fd "0" drops while control stays open and answers: after the grace window isx closes
+        // control and asks the operation, which still runs, so the shell reconnects.
+        server.runningWaits = 1;
+        assertTrue(shellWithFd0Dropped(), "fd 0 dropped under a running command is a lost connection");
+        assertEquals(1, server.waits.get(), "the operation was asked once whether the command finished");
+    }
+
+    @Test
+    @Timeout(value = 5, threadMode = Timeout.ThreadMode.SEPARATE_THREAD) // a hung session ignores interrupts
+    void aShellWhosePtyFdDropsAfterItsCommandFinishedEndsWithoutReconnecting() throws IOException {
+        // Control outlives the grace window, but the operation has finished: the user's exit,
+        // whose control close came late, must not bring back a fresh shell.
+        assertFalse(shellWithFd0Dropped(), "a finished command is an exit, even when control ends late");
+        assertEquals(1, server.waits.get(), "the operation was asked once whether the command finished");
+    }
+
+    /** An interactive session whose fd "0" drops while control stays open past the grace window. */
+    private boolean shellWithFd0Dropped() throws IOException {
         server.interactive = true;
         server.cutsFd0 = true;
         var api = new IncusApi(new UnixSocketTransport(server.socketPath()), 50);
         api.shellSilenceLimit(300);
-        api.ptyControlEndGraceMs = 150;
+        api.ptyControlEndGrace(150);
         try (var stdin = java.nio.channels.FileChannel.open(Path.of("/dev/null"))) {
-            assertTrue(api.execPty("c1", List.of("bash"), null, null, null, null, 80, 24, null, stdin),
-                    "dropping fd 0 while control stays open must unblock and signal a lost connection");
+            return api.execPty("c1", List.of("bash"), null, null, null, null, 80, 24, null, stdin);
         }
     }
 
