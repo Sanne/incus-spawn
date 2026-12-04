@@ -1176,6 +1176,13 @@ The user opens the URL on the host, signs in, pastes the code into agy, and agy 
 The proxy relays that exchange as sent for an instance whose `gemini` account is a Google one, keeps Google's answer as the account's session (a sign-in again replaces it), and answers the guest with look-alikes.
 An exchange of agy's client id from such an instance in a form isx does not recognise is refused, never relayed: relayed, Google's real tokens would land in the guest, which the account exists to prevent.
 For the same reason a token request over 64 KiB is answered 413, never relayed unread: a token request is never that large, and relaying it would be the one request a Google-account instance could pad past every check.
+The proxy judges an exchange only by reading it as agy sends it: a form body, posted to `/token` as written.
+So a POST to the token host that it cannot read that way is refused (400) for an instance on a Google account, never relayed.
+That covers a JSON or otherwise non-form body, a charset other than UTF-8, a `Content-Encoding`, a query on `/token`, and any path other than `/token` or `/revoke`, since Google also answers `//token` and `/%74oken`.
+Any of them could carry agy's code exchange past the check, and Google's real tokens would land in the guest.
+For any other caller, such as an instance on an API key account, the same request is relayed untouched, since its sign-in and its other Google calls (`/tokeninfo`, `/device/code`) are its own (`GoogleAuthRoute.refuseForGoogleCaller`).
+The caller is decided as for an exchange, with the macOS window below, so on macOS such a request from an instance that is not in an open window is refused too.
+**What this gives up:** on macOS, while a Google account is configured, an API key instance's token requests in those shapes fail, as its own agy sign-in does.
 So isx never holds Google's client secret, and the official binary is the OAuth client.
 **Alternatives:** a host-side sign-in in `isx init` with agy's client id and secret embedded in isx, as third-party tools do: the cleanest flow, but Google's credentials in isx's source and a token exchange isx makes in agy's name.
 Reading agy's token from the host's keyring after a sign-in on the host: a keyring format isx would have to follow, and a host that may have no agy.
@@ -1215,7 +1222,7 @@ agy calls dozens of `/v1internal` methods in one session (`loadCodeAssist`, `fet
 The session's token has the `cloud-platform` scope, which reaches far more than Code Assist, so what matters is that the proxy sends it to these hosts and `GET /oauth2/v2/userinfo` on `www.googleapis.com` and nowhere else.
 **Alternative rejected:** ChatGPT's exact method list, which would break agy at each release for no gain here.
 Every WebSocket upgrade to the four hosts is refused (403), never relayed: agy opens none, and one relayed could carry a look-alike in its query or any header, so the instance's proof would reach Google.
-Everything else to the four hosts is relayed untouched; interception is per host while any Google account exists (`GoogleAccounts.enabledBy`, shared with the CLI's DNS writers through `ToolProxyResolver.handlerDomains`).
+Everything else to the four hosts is relayed untouched, except the token requests the proxy cannot read, refused for a Google-account instance as described above; interception is per host while any Google account exists (`GoogleAccounts.enabledBy`, shared with the CLI's DNS writers through `ToolProxyResolver.handlerDomains`).
 
 **The build derives the mode from the account.**
 For a Google account the build leaves `modelProvider` out of agy's settings, since agy exits on `modelProvider: gemini` with no key, and installs the login script; for an API key account it writes `modelProvider: gemini` and removes both.
@@ -1243,7 +1250,7 @@ A WebSocket upgrade with such a proof gets a bare 403 instead, since `routeWebSo
 On a host whose `openai` accounts are all ChatGPT ones, or whose `gemini` accounts are all Google ones, the request is not intercepted, so it goes to the provider with the guest's proof and comes back as an invalid key (#2495).
 A quota refusal on a real key, such as an instance pinned to the wrong key account, is Google's own answer and is relayed as it is: nothing in it says the account was the wrong one.
 
-**Testing:** `GoogleAuthRouteTest` runs the real proxy against a stub of the four hosts with the requests the probe recorded: the exchange that becomes a session and the placeholders it answers, a key account's and a stranger's exchange relayed untouched, an oversized one refused, the macOS window and its refusals, a window closed by recreating the instance or moving it to another account, the proof matrix on the backend, refused paths and shapes, refreshes answered and relayed, Google's refusals, the local revocation, a minted digest forgotten by a restart, and one refused once its instance is recreated, moved to another account, or presented from an address no instance owns on Linux.
+**Testing:** `GoogleAuthRouteTest` runs the real proxy against a stub of the four hosts with the requests the probe recorded: the exchange that becomes a session and the placeholders it answers, a key account's and a stranger's exchange relayed untouched, an oversized one refused, an exchange in JSON, gzip, a query or a non-canonical path refused for a Google-account instance, and a key account's JSON exchange and `POST /tokeninfo` relayed untouched, the macOS window and its refusals, a window closed by recreating the instance or moving it to another account, the proof matrix on the backend, refused paths and shapes, refreshes answered and relayed, Google's refusals, the local revocation, a minted digest forgotten by a restart, and one refused once its instance is recreated, moved to another account, or presented from an address no instance owns on Linux.
 `AntigravitySetupTest` runs the login script in a shell against each state of the token file.
 `AntigravityAccountModeTest` goes through the lookups a build, a branch and `isx account set` use, and `CredentialProofProxyTest` holds the refusal of a key request on a Google or a ChatGPT account.
 Nothing here was tried against Google or a real Antigravity plan, and the integration is experimental until it is.
