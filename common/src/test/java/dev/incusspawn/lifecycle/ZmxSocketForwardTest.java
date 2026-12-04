@@ -638,4 +638,18 @@ class ZmxSocketForwardTest {
         assertTrue(Files.isSymbolicLink(other));
         assertTrue(Files.isSymbolicLink(othersSession));
     }
+
+    @Test
+    void vmInstancesNeverGetShiftedZmxSocketDevice() {
+        var vm = new FakeIncusDaemon()
+                .instance("vm-box", "virtual-machine", "Stopped", Map.of(
+                        Metadata.BUILD_SOURCE, "{\"definitions\":{\"tpl\":{\"tools\":[{\"name\":\"zmx\"}]}}}",
+                        Metadata.ZMX_WITHHELD, "true"));
+        var vmClient = vm.client();
+        InstanceLifecycle.integrateWithHost(vmClient, "vm-box", InstanceType.INSTANCE, dev.incusspawn.incus.MachineType.VM);
+        ZmxSocketForward.ensureHostDirForStart(vmClient, "vm-box", dirs, vm.instance("vm-box"), RecordingOutput.FAIL_ON_WARN);
+        ZmxSocketForward.remountAfterForeignBoot(vmClient, "vm-box", dirs, vm.instance("vm-box"), RecordingOutput.FAIL_ON_WARN);
+        assertTrue(vm.instance("vm-box").path("devices").path("zmx-sockets").path("source").asText("").isEmpty(),
+                "VMs must not receive a shifted zmx-sockets disk device");
+    }
 }
