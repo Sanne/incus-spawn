@@ -337,8 +337,8 @@ final class GoogleAuthRoute {
      * Why the proxy could not read a POST to the token host as the form it judges, or null when it
      * can: a path other than {@code /token} or {@code /revoke} as written (Google also answers
      * {@code //token} and {@code /%74oken}), a query on {@code /token}, a {@code Content-Encoding},
-     * or a {@code /token} body that is not one form. Any of them could carry agy's code exchange
-     * past {@link #signIn}.
+     * or a body that is not one form. Any of them could carry agy's code exchange past
+     * {@link #signIn}, or a revocation's look-alike, and with it the instance's proof, to Google.
      */
     private static String unreadableTokenRequest(HttpServerRequest req) {
         var uri = req.uri();
@@ -346,7 +346,7 @@ final class GoogleAuthRoute {
         var isRevoke = uri != null && (uri.equals("/revoke") || uri.startsWith("/revoke?"));
         if (!isToken && !isRevoke) return "unrecognised token endpoint request";
         if (!req.headers().getAll("Content-Encoding").isEmpty()) return "encoded token request is not allowed";
-        if (isToken) {
+        if (isToken || Upstream.hasBody(req)) {
             var contentTypes = req.headers().getAll("Content-Type");
             if (contentTypes.size() != 1 || !isFormUrlEncoded(contentTypes.getFirst())) {
                 return "token request must be application/x-www-form-urlencoded";
@@ -409,7 +409,14 @@ final class GoogleAuthRoute {
     private void handleTokenRequest(HttpServerRequest req, Buffer body, String sourceAddress, boolean byProofAlone,
                                     Consumer<InstanceRegistry.Caller> identified) {
         var form = parseForm(body);
-        if ("/revoke".equals(req.path())) {
+        var revoke = "/revoke".equals(req.path());
+        // A revocation may name its token in the query alone; any other empty form is unreadable
+        if (form.isEmpty() && (!revoke || body.length() > 0)) {
+            refuseForGoogleCaller(req, sourceAddress, byProofAlone, identified, "malformed token request",
+                    () -> proxy.upstream.relayBuffered(req, TOKEN, body));
+            return;
+        }
+        if (revoke) {
             var token = form.getOrDefault("token", queryValue(req, "token"));
             if (!GooglePlaceholders.claims(token)) {
                 proxy.upstream.relayBuffered(req, TOKEN, body);
@@ -422,11 +429,6 @@ final class GoogleAuthRoute {
             return;
         }
         var grant = form.getOrDefault("grant_type", "");
-        if (form.isEmpty()) {
-            refuseForGoogleCaller(req, sourceAddress, byProofAlone, identified, "malformed token request",
-                    () -> proxy.upstream.relayBuffered(req, TOKEN, body));
-            return;
-        }
         if (grant.equals("authorization_code")) {
             signIn(req, body, form, sourceAddress, byProofAlone, identified);
             return;
@@ -883,7 +885,11 @@ final class GoogleAuthRoute {
         return "The Google sign-in of gemini account '" + account + "' ";
     }
 
-    /** The {@code application/x-www-form-urlencoded} pairs of {@code body}; a repeated key keeps its last value. */
+    /**
+     * The {@code application/x-www-form-urlencoded} pairs of {@code body}, or none when it is
+     * malformed or repeats a key: Google may read a repeated key's first value where the proxy
+     * would read another, so such a body is nobody's request.
+     */
     static Map<String, String> parseForm(Buffer body) {
         var form = new LinkedHashMap<String, String>();
         if (body == null || body.length() == 0) return form;
@@ -893,7 +899,7 @@ final class GoogleAuthRoute {
             try {
                 var key = URLDecoder.decode(eq < 0 ? pair : pair.substring(0, eq), StandardCharsets.UTF_8);
                 var value = eq < 0 ? "" : URLDecoder.decode(pair.substring(eq + 1), StandardCharsets.UTF_8);
-                form.put(key, value);
+                if (form.put(key, value) != null) return new LinkedHashMap<>();
             } catch (IllegalArgumentException malformed) {
                 return new LinkedHashMap<>();
             }

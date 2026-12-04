@@ -1178,8 +1178,9 @@ An exchange of agy's client id from such an instance in a form isx does not reco
 For the same reason a token request over 64 KiB is answered 413, never relayed unread: a token request is never that large, and relaying it would be the one request a Google-account instance could pad past every check.
 The proxy judges an exchange only by reading it as agy sends it: a form body, posted to `/token` as written.
 So a POST to the token host that it cannot read that way is refused (400) for an instance on a Google account, never relayed.
-That covers a JSON or otherwise non-form body, a charset other than UTF-8, a `Content-Encoding`, a query on `/token`, and any path other than `/token` or `/revoke`, since Google also answers `//token` and `/%74oken`.
+That covers a JSON or otherwise non-form body, a charset other than UTF-8, a form that repeats a key, a `Content-Encoding`, a query on `/token`, and any path other than `/token` or `/revoke`, since Google also answers `//token` and `/%74oken`.
 Any of them could carry agy's code exchange past the check, and Google's real tokens would land in the guest.
+A revocation in such a shape could carry the instance's look-alike, and with it its proof, to Google.
 For any other caller, such as an instance on an API key account, the same request is relayed untouched, since its sign-in and its other Google calls (`/tokeninfo`, `/device/code`) are its own (`GoogleAuthRoute.refuseForGoogleCaller`).
 The caller is decided as for an exchange, with the macOS window below, so on macOS such a request from an instance that is not in an open window is refused too.
 **What this gives up:** on macOS, while a Google account is configured, an API key instance's token requests in those shapes fail, as its own agy sign-in does.
