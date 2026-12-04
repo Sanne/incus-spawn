@@ -61,12 +61,8 @@ class TuiSearchTest {
     @Test
     void searchAfterInitialReloadErrorDoesNotThrow() throws Exception {
         var tui = new Tui();
-        // Mirrors the post-IncusException state in runTuiSessions when initial reload fails before publishRows().
-        tui.templateEntries = List.of();
-        tui.entries = List.of();
-        tui.allTemplateEntries = null;
-        tui.allEntries = null;
-        tui.imageDefs = null;
+        // A first reload that fails leaves nothing published: runTuiSessions clears the listing, then enters the session.
+        tui.clearListingAfterError();
         tui.enterSession("Incus daemon unreachable");
         assertEquals(Tui.Mode.ERROR, tui.mode());
 
@@ -80,11 +76,13 @@ class TuiSearchTest {
             tui.handleEvent(KeyEvent.ofChar('/'), runner);
             assertTrue(tui.searchActive);
             tui.handleEvent(KeyEvent.ofChar('a'), runner);
+            assertEquals(List.of(), tui.templateEntries);
+            assertEquals(List.of(), tui.entries);
             tui.handleEvent(KeyEvent.ofKey(KeyCode.BACKSPACE), runner);
             tui.handleEvent(KeyEvent.ofKey(KeyCode.ESCAPE), runner);
             assertFalse(tui.searchActive);
-            assertNotNull(tui.templateEntries);
-            assertNotNull(tui.entries);
+            assertEquals(List.of(), tui.templateEntries);
+            assertEquals(List.of(), tui.entries);
         }
     }
 }

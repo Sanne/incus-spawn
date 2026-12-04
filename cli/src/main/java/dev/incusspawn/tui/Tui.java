@@ -817,14 +817,7 @@ public class Tui {
                 loader.reloadData();
             } catch (IncusException e) {
                 reloadError = e.getMessage();
-                templateEntries = List.of();
-                entries = List.of();
-                allTemplateEntries = List.of();
-                allEntries = List.of();
-                templateRows = List.of();
-                tableRows = List.of();
-                rowToEntry = List.of();
-                if (imageDefs == null) imageDefs = Map.of();
+                clearListingAfterError();
             }
             enterSession(reloadError);
 
@@ -956,6 +949,26 @@ public class Tui {
                 BuildOutput.abandonStep();
             }
         }
+    }
+
+    /**
+     * Empties every list the panels and the search read after a reload failed, so a session that
+     * shows the error can still browse and search; definitions a failed first load never set are empty.
+     */
+    void clearListingAfterError() {
+        templateEntries = List.of();
+        entries = List.of();
+        allTemplateEntries = List.of();
+        allEntries = List.of();
+        templateRows = List.of();
+        tableRows = List.of();
+        rowToEntry = List.of();
+        // The legend under the templates describes rows that are gone
+        anyTemplateOutdated = false;
+        anyDefinitionChanged = false;
+        anyParentRebuilt = false;
+        anyMissingDefinition = false;
+        if (imageDefs == null) imageDefs = Map.of();
     }
 
     /**
@@ -3192,12 +3205,6 @@ public class Tui {
     // --- Search / filter ---
 
     private void activateSearch() {
-        if (allTemplateEntries == null) {
-            allTemplateEntries = templateEntries != null ? new ArrayList<>(templateEntries) : List.of();
-        }
-        if (allEntries == null) {
-            allEntries = entries != null ? new ArrayList<>(entries) : List.of();
-        }
         searchActive = true;
         searchInput = new TextInputState();
     }
@@ -3210,8 +3217,8 @@ public class Tui {
 
         searchActive = false;
         searchInput = null;
-        templateEntries = allTemplateEntries != null ? allTemplateEntries : List.of();
-        entries = allEntries != null ? allEntries : List.of();
+        templateEntries = allTemplateEntries;
+        entries = allEntries;
         buildTemplateRowData();
         buildRowData();
 
@@ -3300,16 +3307,14 @@ public class Tui {
 
     private void applySearchFilter() {
         var query = searchInput != null ? searchInput.text() : "";
-        var baseTemplates = allTemplateEntries != null ? allTemplateEntries : List.<TemplateInfo>of();
-        var baseEntries = allEntries != null ? allEntries : List.<InstanceInfo>of();
-        templateEntries = baseTemplates.stream()
+        templateEntries = allTemplateEntries.stream()
                 .filter(t -> matchesSearch(query, t.name(), t.description()))
                 .collect(java.util.stream.Collectors.toCollection(ArrayList::new));
         // The Work tab also finds an instance by what it shows of its work (#2736)
         var log = view == View.WORK ? overviewLog : null;
         filteredWith = log;
         lastFilteredView = view;
-        entries = baseEntries.stream()
+        entries = allEntries.stream()
                 .filter(e -> view == View.WORK
                         ? WorkTable.matchesSearch(query, e, log == null ? null : dev.incusspawn.command.OverviewCommand.effortOf(log, e))
                         : matchesSearch(query, e.name(), e.parent(), e.ipv4()))
@@ -3836,9 +3841,8 @@ public class Tui {
                 .map(t -> new TemplateStaleness.Built(t.name(), t.buildStatus(), t.buildVersion(), t.definitionSha(),
                         MachineType.fromIncus(t.runtime())))
                 .toList();
-        var defs = imageDefs != null ? imageDefs : Map.<String, dev.incusspawn.config.ImageDef>of();
-        var staleness = TemplateStaleness.assess(built, defs, storedSourceTemplates,
-                () -> TemplateStaleness.toolFingerprints(defs.values(), toolDefLoader),
+        var staleness = TemplateStaleness.assess(built, imageDefs, storedSourceTemplates,
+                () -> TemplateStaleness.toolFingerprints(imageDefs.values(), toolDefLoader),
                 currentVersion());
 
         for (var t : every) {
