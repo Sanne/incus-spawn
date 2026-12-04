@@ -276,4 +276,45 @@ class KeepAliveConnectionTest {
         assertEquals(KeepAliveConnection.State.DEAD, conns[conns.length - 1].state(),
                 "the overflow connection must be closed");
     }
+
+    // On Linux, a blocking AF_UNIX connect waits when the listen backlog is full (BSD returns ECONNREFUSED).
+    @Test
+    @org.junit.jupiter.api.condition.EnabledOnOs(org.junit.jupiter.api.condition.OS.LINUX)
+    @Timeout(10)
+    void openTimesOutWhenConnectBlocksOnFullBacklog() throws IOException {
+        var wedgedSock = dir.resolve("wedged.sock");
+        var addr = UnixDomainSocketAddress.of(wedgedSock.toString());
+        var fillers = new java.util.ArrayList<SocketChannel>();
+        try (var wedged = ServerSocketChannel.open(StandardProtocolFamily.UNIX)) {
+            wedged.bind(addr, 1);
+            // Fill the unaccepted listen queue using non-blocking sockets until connect refuses/blocks.
+            for (int i = 0; i < 64; i++) {
+                var filler = SocketChannel.open(StandardProtocolFamily.UNIX);
+                filler.configureBlocking(false);
+                try {
+                    if (!filler.connect(addr)) {
+                        filler.close();
+                        break;
+                    }
+                    fillers.add(filler);
+                } catch (IOException e) {
+                    filler.close();
+                    break;
+                }
+            }
+            int openBefore = UnixSocketTransport.openConnectionCount();
+            var ex = assertThrows(IOException.class,
+                    () -> KeepAliveConnection.open(wedgedSock.toString(), 1),
+                    "a wedged connect must be aborted by the watchdog rather than hanging");
+            assertTrue(ex.getMessage().contains("timed out"),
+                    "timeout must be reported clearly: " + ex.getMessage());
+            assertEquals(openBefore, UnixSocketTransport.openConnectionCount(),
+                    "failed open must not leak connection accounting");
+        } finally {
+            for (var f : fillers) {
+                try { f.close(); } catch (IOException ignored) {}
+            }
+            Files.deleteIfExists(wedgedSock);
+        }
+    }
 }
