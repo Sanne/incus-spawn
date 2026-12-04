@@ -151,8 +151,22 @@ public final class PinnedSkills {
             if (!isComplete(target)) stage(pack.repo(), pack.commit(), pack.describe(), pack.prefix() + name, tree, target, http, budget);
             result.put(name, target);
         }
-        if (names.isEmpty()) Files.writeString(root.resolve(ALL_MARKER), String.join("\n", wanted) + "\n");
+        if (names.isEmpty()) writeMarkerAtomically(root.resolve(ALL_MARKER), String.join("\n", wanted) + "\n");
         return result;
+    }
+
+    private static void writeMarkerAtomically(Path marker, String content) throws IOException {
+        var temp = Files.createTempFile(marker.getParent(), ALL_MARKER + "-", ".tmp");
+        try {
+            Files.writeString(temp, content);
+            try {
+                Files.move(temp, marker, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(temp, marker, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            Files.deleteIfExists(temp);
+        }
     }
 
     /** The cached skills, or null when any of them is missing (or the full list was never fetched). */
