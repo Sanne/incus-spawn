@@ -415,6 +415,38 @@ class McpSessionTest {
     }
 
     @Test
+    void unparseableSessionStampIsTreatedAsHeldByAdoptAndReplayable() {
+        other("future", "v2:opaque-session-id", "alice", Metadata.MCP_IDEMPOTENCY_KEY, "k1", Metadata.STATIC_IP, "10.0.0.9");
+        var s = session(3);
+
+        var adoptError = assertThrows(ToolError.class, () -> s.adopt("future", false));
+        assertEquals(ToolError.Code.NOT_HELD, adoptError.code);
+        assertTrue(adoptError.getMessage().contains("unknown session format"), adoptError.getMessage());
+
+        var replayError = assertThrows(ToolError.class, () -> s.replayable("future", backend.instances.get("future"), "k1"));
+        assertEquals(ToolError.Code.NOT_HELD, replayError.code);
+        assertTrue(replayError.getMessage().contains("unknown session format"), replayError.getMessage());
+
+        // Forced adoption still works when the caller explicitly asks for it.
+        s.adopt("future", true);
+        assertEquals(SELF.toString(), backend.instances.get("future").get(Metadata.MCP_SESSION));
+    }
+
+    @Test
+    void replayableDescribesCoordinatorInstanceHolderInsteadOfPidZero() {
+        var coord = SessionId.ofInstance("coord-box", Metadata.newMcpCallerGrant());
+        alive.add(coord);
+        other("coord-worker", coord.toString(), "alice", Metadata.MCP_IDEMPOTENCY_KEY, "k2", Metadata.STATIC_IP, "10.0.0.10");
+        var s = session(3);
+
+        var error = assertThrows(ToolError.class,
+                () -> s.replayable("coord-worker", backend.instances.get("coord-worker"), "k2"));
+        assertEquals(ToolError.Code.NOT_HELD, error.code);
+        assertTrue(error.getMessage().contains(coord.describe()), error.getMessage());
+        assertFalse(error.getMessage().contains("pid 0"), error.getMessage());
+    }
+
+    @Test
     void theSessionAnInstanceWasAdoptedFromLosesIt() {
         var s = session(3);
         var name = create(s, backend);

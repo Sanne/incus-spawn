@@ -346,9 +346,12 @@ final class McpSession {
             if (!busy.isEmpty()) throw busy(name, busy);
             return false;
         }
-        if (holder.isPresent() && !holder.get().equals(id) && alive.test(holder.get()) && !Orphans.releasedByHolder(listed)) {
+        var heldByOther = holder.isEmpty()
+                || (!holder.get().equals(id) && alive.test(holder.get()) && !Orphans.releasedByHolder(listed));
+        if (heldByOther) {
+            var who = holder.map(SessionId::describe).orElse("unknown session format");
             throw new ToolError(ToolError.Code.NOT_HELD, "idempotency_key '" + key + "' made '" + name + "', which a session "
-                    + "that is still running holds (isx mcp pid " + holder.get().pid() + describeClient(listed)
+                    + "that is still running holds (" + who + describeClient(listed)
                     + "), and may still be making. Take it with adopt_instance, with force only if that session is stuck.");
         }
         return true;
@@ -499,10 +502,12 @@ final class McpSession {
         var busy = Metadata.pendingOp(metadata);
         if (!busy.isEmpty()) throw busy(name, busy);
         var holder = SessionId.parse(session);
-        if (!force && holder.isPresent() && !holder.get().equals(id) && alive.test(holder.get())
-                && !Orphans.releasedByHolder(metadata)) {
+        var heldByOther = holder.isEmpty()
+                || (!holder.get().equals(id) && alive.test(holder.get()) && !Orphans.releasedByHolder(metadata));
+        if (!force && heldByOther) {
+            var who = holder.map(SessionId::describe).orElse("unknown session format");
             throw new ToolError(ToolError.Code.NOT_HELD, "'" + name + "' is held by a session that is still running ("
-                    + holder.get().describe() + describeClient(metadata) + "). Adopting it would take it away "
+                    + who + describeClient(metadata) + "). Adopting it would take it away "
                     + "mid-work; set force: true only if that session is stuck.");
         }
         var template = templateOf(metadata);
