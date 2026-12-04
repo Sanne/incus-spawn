@@ -681,6 +681,16 @@ class SshKeyManagerTest {
         assertFalse(SshKeyManager.hasSshConfigInclude(), "keywords match case-insensitively, with '='");
         Files.writeString(config, "ProxyJump bastion\nInclude ~/.config/incus-spawn/ssh/config\n");
         assertFalse(SshKeyManager.hasSshConfigInclude(), "a global ProxyJump would replace isx's ProxyCommand");
+        Files.writeString(config, "Include " + tempDir.resolve(".config/incus-spawn/ssh/config") + "\n");
+        assertTrue(SshKeyManager.hasSshConfigInclude(), "the absolute path ssh expands ~ to");
+
+        for (var form : List.of("include ~/.config/incus-spawn/ssh/config", "Include=\"~/.config/incus-spawn/ssh/config\"",
+                "INCLUDE = ~/.orbstack/ssh/config ~/.config/incus-spawn/ssh/config")) {
+            Files.writeString(config, form + "\n\nHost other\n");
+            assertTrue(SshKeyManager.hasSshConfigInclude(), form);
+            assertTrue(SshKeyManager.ensureSshConfigInclude());
+            assertEquals(form + "\n\nHost other\n", Files.readString(config), "no second Include for " + form);
+        }
     }
 
     @Test
