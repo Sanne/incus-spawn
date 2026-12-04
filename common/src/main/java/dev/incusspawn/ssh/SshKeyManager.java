@@ -178,12 +178,16 @@ public final class SshKeyManager {
         }
     }
 
-    /** Whether {@code content} starts, before any Host block, with the Include of isx's managed config. */
+    private static final java.util.regex.Pattern HOST_OR_MATCH =
+            java.util.regex.Pattern.compile("(?i)^(host|match)(?:[\\s=].*|$)");
+
+    /** Whether {@code content} includes isx's managed config before any Host or Match block. */
     static boolean includedIn(String content) {
         for (var line : content.lines().toList()) {
             var trimmed = line.strip();
             if (trimmed.isEmpty() || trimmed.startsWith("#")) continue;
-            return trimmed.equals(INCLUDE_LINE); // the first other line decides
+            if (trimmed.equals(INCLUDE_LINE)) return true;
+            if (HOST_OR_MATCH.matcher(trimmed).matches()) return false;
         }
         return false;
     }
