@@ -1158,4 +1158,35 @@ class McpToolsTest {
         assertEquals(name, retried.path("structuredContent").path("instance").asText());
         assertTrue(session.holds(name));
     }
+
+    @Test
+    void replayingKeyedCreateWakesDormantInstanceAndAdoptsItsTasks() throws Exception {
+        var created = call("create_instance", "{\"template\":\"tpl-java\",\"idempotency_key\":\"k-dormant\"}");
+        assertFalse(created.path("isError").asBoolean(false), text(created));
+        var name = created.path("structuredContent").path("instance").asText();
+
+        // Simulate orphan sweep putting the instance into dormant (stopped) state.
+        backend.stopped.add(name);
+        backend.stamp(name, Map.of(Metadata.MCP_DORMANT, java.time.Instant.now().toString()));
+        session.release();
+        wire(new SessionId(5151, 2), s -> false);
+
+        var adoptedListCalled = new java.util.concurrent.atomic.AtomicBoolean(false);
+        backend.instanceResponder = (instance, script) -> {
+            if (instance.equals(name) && script.equals(TaskScripts.list())) {
+                adoptedListCalled.set(true);
+            }
+            return "";
+        };
+
+        var replayed = call("create_instance", "{\"template\":\"tpl-java\",\"idempotency_key\":\"k-dormant\"}");
+        assertFalse(replayed.path("isError").asBoolean(false), text(replayed));
+        assertEquals(name, replayed.path("structuredContent").path("instance").asText());
+        assertTrue(replayed.path("structuredContent").path("replayed").asBoolean(false));
+        assertFalse(backend.stopped.contains(name),
+                "replaying an idempotency_key for a dormant instance must wake it");
+        assertFalse(backend.instances.get(name).containsKey(Metadata.MCP_DORMANT),
+                "waking a dormant instance must clear its MCP_DORMANT stamp");
+        assertTrue(adoptedListCalled.get(), "tasks must be adopted after waking the dormant instance");
+    }
 }

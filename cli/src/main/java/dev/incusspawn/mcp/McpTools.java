@@ -610,7 +610,7 @@ final class McpTools {
         var key = McpSession.checkKey(args.string("idempotency_key"));
         var hint = args.string("name_hint");
         var purpose = args.string("purpose");
-        return underKey(key, (made, listing) -> instanceReplayed(made, key, template, source, networkMode, listing), listing -> {
+        return underKey(key, (made, listing) -> instanceReplayed(made, key, template, source, networkMode, listing, ctx), listing -> {
             InstanceBackend.TemplateInfo info;
             InstanceBackend.CreatedInstance created;
             if (template != null) {
@@ -694,13 +694,14 @@ final class McpTools {
      * than that create did.
      */
     private ToolResult instanceReplayed(java.util.Map.Entry<String, java.util.Map<String, String>> made, String key,
-                                        String template, String source, NetworkMode networkMode, McpSession.Listing listing) {
+                                        String template, String source, NetworkMode networkMode, McpSession.Listing listing,
+                                        ToolContext ctx) {
         var name = made.getKey();
         var config = made.getValue();
         var adopt = session.replayable(name, config, key);
         var info = policy.requireLineage(McpSession.templateOf(config));
         requireSameInstance(key, name, config, template, source, networkMode, listing);
-        if (adopt) adoptForReplay(name, config, key);
+        adoptForReplay(name, config, key, adopt, ctx);
         McpAuditLog.record(session.id, "create_instance", name, null, 0, "replayed key=" + key);
         var node = instanceNode(name, info, config.get(Metadata.MCP_PURPOSE), forkedFrom(config),
                 config.get(Metadata.STATIC_IP), IncusInstanceBackend.workdir(config),
@@ -746,24 +747,40 @@ final class McpTools {
     }
 
     /**
-     * Adopt {@code name} for a call repeating the create that made it under {@code key}, with
-     * its tasks, as adopt_instance does. A running instance whose tasks cannot be read is let go
-     * of again and the call refused: without them, a repeated delegate would not find its task
-     * and start a second one. A stopped one has its tasks read by start_instance.
+     * Adopt {@code name} for a call repeating the create that made it under {@code key}, waking
+     * it if it was stopped while dormant and reading its tasks, as adopt_instance does. A running
+     * instance whose tasks cannot be read is let go of again and the call refused: without them,
+     * a repeated delegate would not find its task and start a second one. A stopped non-dormant
+     * instance has its tasks read by start_instance.
      */
-    private void adoptForReplay(String name, java.util.Map<String, String> config, String key) {
-        session.adopt(name, false);
+    private void adoptForReplay(String name, java.util.Map<String, String> config, String key,
+                                boolean adopt, ToolContext ctx) {
+        if (!adopt && !config.containsKey(Metadata.MCP_DORMANT)) return;
+        if (adopt) session.adopt(name, false);
+        var waking = System.nanoTime();
+        boolean woke;
+        try {
+            woke = session.wakeIfDormant(name, ctx::progress);
+            if (woke) {
+                McpAuditLog.record(session.id, "create_instance", name, null, millisSince(waking), "started(dormant)");
+            }
+        } catch (ToolError e) {
+            McpAuditLog.record(session.id, "create_instance", name, null, millisSince(waking), "failed: " + e.getMessage());
+            throw e;
+        }
         try {
             tasks.adopt(name);
         } catch (RuntimeException e) {
-            if (!InstanceBackend.running(config)) return;
-            try {
-                backend.stamp(name, java.util.Map.of(Metadata.MCP_ORPHANED,
-                        Orphans.orphanedStamp(java.time.Instant.now(), session.id.toString())));
-            } catch (RuntimeException stampError) {
-                McpLog.log("could not stamp " + name + " orphaned after task adoption failed: " + stampError.getMessage());
+            if (!woke && !InstanceBackend.running(config)) return;
+            if (adopt) {
+                try {
+                    backend.stamp(name, java.util.Map.of(Metadata.MCP_ORPHANED,
+                            Orphans.orphanedStamp(java.time.Instant.now(), session.id.toString())));
+                } catch (RuntimeException stampError) {
+                    McpLog.log("could not stamp " + name + " orphaned after task adoption failed: " + stampError.getMessage());
+                }
+                session.abandon(name, McpSession.Hold.RELEASED);
             }
-            session.abandon(name, McpSession.Hold.RELEASED);
             throw new ToolError(ToolError.Code.UNAVAILABLE, "idempotency_key '" + key + "' made '" + name + "', but its tasks "
                     + "could not be read (" + e.getMessage() + "); call again.");
         }
@@ -1159,7 +1176,7 @@ final class McpTools {
                 var intended = made.getValue().get(Metadata.MCP_DELEGATE_AGENT);
                 if (requested != null && intended != null && !requested.equals(intended))
                     throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "idempotency_key already selected agent " + intended);
-                if (adopt) adoptForReplay(made.getKey(), made.getValue(), key);
+                adoptForReplay(made.getKey(), made.getValue(), key, adopt, ctx);
                 return delegateIn(made.getKey(), cwd, prompt, profile, key, requested == null ? intended : requested, activity);
             }, listing -> {
                 if (key != null) tasks.keyed(null, Tasks.AGENT, key);
