@@ -30,6 +30,7 @@ So in this guide, as in the [Quarkus guide](contribute-to-quarkus.md), the agent
 
 You need isx set up with `isx init`: the [Quick Start](../../README.md#quick-start) covers it.
 You also need a [Hibernate Jira account](https://hibernate.atlassian.net), since each change needs an `HHH` issue whose key starts its commit messages.
+To let your agent read issues from the tracker, follow [Atlassian MCP setup](../TOOLS.md#atlassian-mcp).
 
 Give the agent its own GitHub account, which `isx init` recommends, or no GitHub account at all.
 Its token from the page `isx init` gives cannot push, open a pull request or an issue, or comment on `hibernate/hibernate-orm` ([why](../GITHUB.md#what-the-token-page-gives)).
