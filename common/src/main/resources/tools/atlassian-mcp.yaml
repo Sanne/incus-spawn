@@ -2,9 +2,8 @@
 name: atlassian-mcp
 description: Atlassian MCP server for Jira and Confluence
 agent_note: |
-  The Atlassian MCP server uses API tokens scoped to one Atlassian site.
-  The `getAccessibleAtlassianResources` call returns empty with API tokens;
-  pass the site URL directly as `cloudId` (e.g. `https://mysite.atlassian.net`).
+  Pass the Atlassian site URL as `cloudId`, for example `https://mysite.atlassian.net`.
+  `getAccessibleAtlassianResources` lists the sites the account can use through MCP.
 env:
   - name: ATLASSIAN_MCP_AUTH
     value: atlassian-placeholder
@@ -19,22 +18,26 @@ proxy:
       description: "Atlassian account email"
     api-token:
       config-path: "apiToken"
-      description: "Atlassian personal API token"
+      description: "Atlassian MCP v2 personal API token"
       secret: true
       check:
-        none: "The token is scoped to one Atlassian site, which isx is not told"
+        none: "isx does not know which Atlassian site and app you need"
       help:
-        - "1. An admin of your Atlassian organization must allow API"
-        - "   tokens: admin.atlassian.com > Rovo > Rovo MCP server >"
-        - "   Authentication."
+        - "1. If the Jira admin cannot find your account, open your Jira"
+        - "   site and sign in from the profile menu. Then ask the admin"
+        - "   to grant the account Jira access."
         - ""
-        - "2. Create a token at:"
+        - "2. Ask an organisation admin to enable API token authentication"
+        - "   at admin.atlassian.com under Connectors > Atlassian MCP server."
+        - ""
+        - "3. Create an Atlassian MCP v2 token at"
         - "   https://id.atlassian.com/manage-profile/security/api-tokens?autofillToken&expiryDays=max&appId=mcp-v2"
-        - "   Pick its scopes on that page. To read, pick:"
-        - "     read:jira, search:jira, read:confluence,"
-        - "     search:confluence"
-        - "   To write as well, add write:jira and write:confluence."
-        - "   Every scope is described at:"
+        - "   Include read:me and read:account for site discovery."
+        - "   For Jira, add read:jira:agent-interface and"
+        - "   search:jira:agent-interface."
+        - "   For Confluence, add read:confluence:agent-interface and"
+        - "   search:confluence:agent-interface."
+        - "   Find write scopes and other options at"
         - "     https://support.atlassian.com/atlassian-ai-gateway/docs/supported-tools/"
   auth:
     - domains:
@@ -44,6 +47,6 @@ proxy:
       password: "${api-token}"
 mcp:
   - name: atlassian
-    description: Jira and Confluence on the account's Atlassian site
+    description: Jira and Confluence on the account's Atlassian sites
     url: https://mcp.atlassian.com/v2/mcp
     bearer-token-env: ATLASSIAN_MCP_AUTH

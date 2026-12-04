@@ -59,7 +59,8 @@ class AccountAddTranscriptsTest {
         b.add(new Branch("11-borrowed", "a tool that spends another tool's credential", "copilot", null, h -> { }, new ScriptedPrompts()));
         b.add(new Branch("12-menu-two-chosen", "No credential named; Claude and GitHub chosen, both skipped", null, null, h -> { },
                 new ScriptedPrompts().line("1, 2", "4").secret("")));
-        b.add(new Branch("10-atlassian", "atlassian", "atlassian-mcp", null, h -> { }, ScriptedPrompts.lines("")));
+        b.add(new Branch("10-atlassian", "atlassian, show the token setup and skip the token", "atlassian-mcp", null,
+                h -> { }, new ScriptedPrompts().line("user@example.com").secret("")));
         b.add(new Branch("30-ghes", "ghes, an address and a token", "ghes", null, h -> { },
                 new ScriptedPrompts().line("github.acme.com").secret("ghp_" + "g".repeat(36))));
         var claudeKey = "claude:\n  accounts:\n    default:\n      apiKey: " + InitTranscriptsTest.API_KEY + "\n  default: default\n";

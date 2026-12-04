@@ -43,6 +43,30 @@ Run `isx tools list -v` to see all available tools, including user-defined defin
 Use `isx tools show <name>` to inspect a tool's dependencies, packages, configurable parameters, downloads, TUI actions, proxy domains and the architectures it can be installed on.
 Use `isx tools new <name>` to create a tool definition, and `isx tools validate <file-or-name>` to check one before a build uses it.
 
+## Atlassian MCP
+
+Add `atlassian-mcp` to your template's `tools:` list to let your agent use Jira or Confluence.
+
+If the Jira admin cannot find your Atlassian account, open the Jira site and sign in from the profile menu.
+Then ask the admin to grant your account the Jira User role on that site.
+Ask an organisation admin to enable API token authentication under **Connectors → Atlassian MCP server → Authentication**.
+[Atlassian app access](https://support.atlassian.com/user-management/docs/give-users-access-to-products/) · [MCP authentication settings](https://support.atlassian.com/security-and-access-policies/docs/control-atlassian-mcp-server-settings/)
+
+Create a [scoped personal token for Atlassian MCP v2](https://id.atlassian.com/manage-profile/security/api-tokens?autofillToken&expiryDays=max&appId=mcp-v2).
+Select both discovery scopes and the scopes for the apps you use.
+
+| Use | Scopes |
+|-----|--------|
+| Identify the account and discover sites | `read:me`, `read:account` |
+| Read and search Jira | `read:jira:agent-interface`, `search:jira:agent-interface` |
+| Read and search Confluence | `read:confluence:agent-interface`, `search:confluence:agent-interface` |
+
+Find write scopes in [Atlassian's supported tools reference](https://support.atlassian.com/atlassian-ai-gateway/docs/supported-tools/).
+
+Run `isx account add atlassian` on the host and enter the token owner's email and personal token.
+Give the agent the site URL to use as `cloudId`.
+If `getAccessibleAtlassianResources` succeeds but leaves out your site, check the token owner's app access on that site.
+
 ## Custom Tools
 
 A custom tool is a YAML file that any template can name in its `tools:` list.
