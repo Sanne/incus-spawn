@@ -133,6 +133,13 @@ public class EscapeSequenceParser {
                     while (pos < pendingLen && isDigit(pending[pos]) && key <= 126) {
                         key = key * 10 + pending[pos++] - '0';
                     }
+                    // Kitty REPORT_ALTERNATE_KEYS appends up to two :shifted[:base] sub-parameters.
+                    int altFields = 0;
+                    while (pos < pendingLen && pending[pos] == ':' && altFields < 2) {
+                        pos++;
+                        altFields++;
+                        while (pos < pendingLen && isDigit(pending[pos])) pos++;
+                    }
                     if (key == 27 || (key >= 32 && key <= 126)) {
                         int keyEvent = kittyEvent(pos, true);
                         if (keyEvent == 1 && menuMode) {
