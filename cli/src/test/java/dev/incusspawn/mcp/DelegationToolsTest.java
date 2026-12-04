@@ -454,7 +454,7 @@ class DelegationToolsTest {
         var forced = call("stop_instance", "{\"instance\":\"" + instance + "\",\"force\":true}");
         assertFalse(forced.path("isError").asBoolean(false), text(forced));
         assertTrue(backend.stopped.contains(instance));
-        assertTrue(backend.scripts.stream().anyMatch(sc -> sc.contains("systemctl stop isx-task-" + task)),
+        assertTrue(backend.scripts.stream().anyMatch(sc -> sc.contains("systemctl stop \"" + TaskScripts.unit(task, "$n") + "\"")),
                 "the task was cancelled before the stop");
         assertTrue(tasks.all().stream().noneMatch(Tasks.Task::busy), "no task is left recorded as running");
     }

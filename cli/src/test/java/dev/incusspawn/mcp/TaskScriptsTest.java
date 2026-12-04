@@ -1105,6 +1105,36 @@ class TaskScriptsTest {
     }
 
     @Test
+    void cancelIgnoresNonNumericCurrentAndQuotesSystemctlStopUnit() throws Exception {
+        var id = "t62-abc";
+        var script = TaskScripts.cancel(id);
+        assertTrue(script.contains("sudo -n systemctl stop \"" + TaskScripts.unit(id, "$n") + "\""),
+                "systemctl stop unit must be double-quoted: " + script);
+
+        var stopLog = home.resolve("systemctl-stop.log");
+        stub("systemctl", """
+                printf '%s\\n' "$*" >> "$HOME/systemctl-stop.log"
+                """);
+
+        var d = Files.createDirectories(home.resolve(".isx-mcp/tasks/" + id));
+        // Space-separated unit injection attempt in guest-writable current file.
+        Files.writeString(d.resolve("current"), "1 sshd.service\n");
+        // The task's processes are still swept, whatever current says.
+        var pb = new ProcessBuilder("sleep", "30");
+        pb.environment().put(TaskScripts.TASK_ENV, id);
+        var running = pb.start();
+        try {
+            sh(script, "");
+            assertTrue(running.waitFor(5, TimeUnit.SECONDS), "the task's process is killed despite a tampered current");
+        } finally {
+            running.destroyForcibly();
+        }
+        assertEquals("stop " + TaskScripts.unit(id, "*") + "\n", Files.readString(stopLog),
+                "a tampered current stops every unit of the task, and nothing it names");
+        assertFalse(Files.exists(d.resolve("exit-1 sshd.service")), "tampered current must not write an exit file");
+    }
+
+    @Test
     void aTaskStartedUnderAKeyListsItForAnAdoptingSession() throws Exception {
         sh(TaskScripts.launch("t1-abc", 1, Tasks.COMMAND,
                 TaskScripts.commandRun("t1-abc", work.toString(), Map.of(), "true"), "issue-1011:impl.v2_x"), "");
