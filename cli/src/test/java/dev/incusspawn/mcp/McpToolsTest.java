@@ -1189,4 +1189,70 @@ class McpToolsTest {
                 "waking a dormant instance must clear its MCP_DORMANT stamp");
         assertTrue(adoptedListCalled.get(), "tasks must be adopted after waking the dormant instance");
     }
+
+    @Test
+    void retryAfterHeldDormantWakeFailedToReadTasksReadsThemAgain() throws Exception {
+        var created = call("create_instance", "{\"template\":\"tpl-java\",\"idempotency_key\":\"k-held\"}");
+        assertFalse(created.path("isError").asBoolean(false), text(created));
+        var name = created.path("structuredContent").path("instance").asText();
+        // Still held by this session, as after an adopt_instance whose start failed.
+        backend.stopped.add(name);
+        backend.stamp(name, Map.of(Metadata.MCP_DORMANT, java.time.Instant.now().toString()));
+
+        var failList = new java.util.concurrent.atomic.AtomicBoolean(true);
+        var listReads = new java.util.concurrent.atomic.AtomicInteger();
+        backend.instanceResponder = (instance, script) -> {
+            if (instance.equals(name) && script.equals(TaskScripts.list())) {
+                listReads.incrementAndGet();
+                if (failList.get()) throw new ToolError(ToolError.Code.UNAVAILABLE, "exec failed");
+            }
+            return "";
+        };
+
+        var failed = call("create_instance", "{\"template\":\"tpl-java\",\"idempotency_key\":\"k-held\"}");
+        assertEquals("unavailable", code(failed), text(failed));
+        assertTrue(session.holds(name));
+        assertFalse(backend.stopped.contains(name));
+        assertFalse(backend.instances.get(name).containsKey(Metadata.MCP_DORMANT));
+        assertEquals(1, listReads.get());
+
+        failList.set(false);
+        var retried = call("create_instance", "{\"template\":\"tpl-java\",\"idempotency_key\":\"k-held\"}");
+        assertFalse(retried.path("isError").asBoolean(false), text(retried));
+        assertEquals(2, listReads.get(), "the retry the refusal promised must read the tasks again");
+
+        call("create_instance", "{\"template\":\"tpl-java\",\"idempotency_key\":\"k-held\"}");
+        assertEquals(2, listReads.get(), "once read, a held instance's tasks are not read again");
+    }
+
+    @Test
+    void replayThatWokeAnOrphanAndCouldNotReadItsTasksKeepsItAndReadsThemOnRetry() throws Exception {
+        var created = call("create_instance", "{\"template\":\"tpl-java\",\"idempotency_key\":\"k-woke\"}");
+        assertFalse(created.path("isError").asBoolean(false), text(created));
+        var name = created.path("structuredContent").path("instance").asText();
+        backend.stopped.add(name);
+        backend.stamp(name, Map.of(Metadata.MCP_DORMANT, java.time.Instant.now().toString()));
+        session.release();
+        wire(new SessionId(5151, 3), s -> false);
+
+        var failList = new java.util.concurrent.atomic.AtomicBoolean(true);
+        var listReads = new java.util.concurrent.atomic.AtomicInteger();
+        backend.instanceResponder = (instance, script) -> {
+            if (instance.equals(name) && script.equals(TaskScripts.list())) {
+                listReads.incrementAndGet();
+                if (failList.get()) throw new ToolError(ToolError.Code.UNAVAILABLE, "exec failed");
+            }
+            return "";
+        };
+
+        var failed = call("create_instance", "{\"template\":\"tpl-java\",\"idempotency_key\":\"k-woke\"}");
+        assertEquals("unavailable", code(failed), text(failed));
+        assertFalse(backend.stopped.contains(name));
+        assertTrue(session.holds(name), "an instance the replay started stays held, not left running as an orphan");
+
+        failList.set(false);
+        var retried = call("create_instance", "{\"template\":\"tpl-java\",\"idempotency_key\":\"k-woke\"}");
+        assertFalse(retried.path("isError").asBoolean(false), text(retried));
+        assertEquals(2, listReads.get(), "the retry must read the tasks again");
+    }
 }

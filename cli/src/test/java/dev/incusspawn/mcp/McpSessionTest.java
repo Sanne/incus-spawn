@@ -315,13 +315,13 @@ class McpSessionTest {
         var s = session(3);
         var said = new java.util.ArrayList<String>();
         s.adopt("hung", false);
-        assertTrue(s.wakeIfDormant("hung", said::add));
+        assertTrue(s.wakeIfDormant("hung", "adopt_instance", said::add));
         assertFalse(backend.stopped.contains("hung"), "the sweep stopped it; adopting starts it again");
         assertEquals(1, said.size(), "a start takes seconds: the client is told");
         assertNull(backend.instances.get("hung").get(Metadata.MCP_DORMANT));
         assertNull(backend.instances.get("hung").get(Metadata.MCP_CPU_SAMPLE), "a later orphaning samples afresh");
         s.adopt("stopped", false);
-        assertFalse(s.wakeIfDormant("stopped", said::add));
+        assertFalse(s.wakeIfDormant("stopped", "adopt_instance", said::add));
         assertTrue(backend.stopped.contains("stopped"), "one its session stopped stays stopped, as before");
     }
 
@@ -358,7 +358,7 @@ class McpSessionTest {
         backend.instances.get("hung").remove(Metadata.PENDING_OP); // the sweep's stop ends
         backend.stopped.add("hung");
         s.adopt("hung", false);
-        assertTrue(s.wakeIfDormant("hung", m -> { }), "the repeat starts it");
+        assertTrue(s.wakeIfDormant("hung", "adopt_instance", m -> { }), "the repeat starts it");
         assertFalse(backend.stopped.contains("hung"));
     }
 
@@ -372,7 +372,7 @@ class McpSessionTest {
             backend.stopped.add(name);
             backend.startFailure = new ToolError(code, "could not start '" + name + "'");
             s.adopt(name, false);
-            var e = assertThrows(ToolError.class, () -> s.wakeIfDormant(name, m -> { }));
+            var e = assertThrows(ToolError.class, () -> s.wakeIfDormant(name, "adopt_instance", m -> { }));
             assertEquals(code, e.code, "no retry can start it, so it must not read unavailable");
             assertTrue(backend.instances.get(name).containsKey(Metadata.MCP_DORMANT), "still to be started");
         }
@@ -386,11 +386,11 @@ class McpSessionTest {
         backend.startFailure = new IllegalStateException("proxy down");
         var s = session(3);
         s.adopt("hung", false);
-        var e = assertThrows(ToolError.class, () -> s.wakeIfDormant("hung", m -> { }));
+        var e = assertThrows(ToolError.class, () -> s.wakeIfDormant("hung", "adopt_instance", m -> { }));
         assertEquals(ToolError.Code.UNAVAILABLE, e.code);
         backend.startFailure = null;
         s.adopt("hung", false);
-        assertTrue(s.wakeIfDormant("hung", m -> { }), "the retry unavailable promises does the start");
+        assertTrue(s.wakeIfDormant("hung", "adopt_instance", m -> { }), "the retry unavailable promises does the start");
         assertFalse(backend.stopped.contains("hung"));
     }
 
