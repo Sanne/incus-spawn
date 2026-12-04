@@ -26,6 +26,16 @@ class TasksParseTest {
     }
 
     @Test
+    void nonIntegerExitValueIsNullRatherThanThrowing() {
+        for (var bad : java.util.List.of("", "not-a-number", "99999999999999999")) {
+            var status = Tasks.parse("run=1\nkind=command\nstate=finished\nexit=" + bad + "\n---\n\n---stderr\n");
+            assertEquals("finished", status.state());
+            assertNull(status.exit(), "unparseable exit must be null, not throw: " + bad);
+        }
+        assertEquals(143, Tasks.parse("run=1\nkind=command\nstate=finished\nexit= 143 \n---\n").exit());
+    }
+
+    @Test
     void legacyClaudeAndVersionedCodexSessionsDetectHumanTakeover() {
         var legacy = "run=1\nkind=agent\nstate=finished\nexit=0\nsession_id=saved\ncwd=/work\n"
                 + "presence=claude 12 /elsewhere\npresence=resume 12 saved\n---\n";

@@ -921,7 +921,7 @@ final class Tasks {
                     var f = parts[2].split(" ");
                     task.run = (int) parseLong(f[0]);
                     task.state = f.length > 1 ? f[1] : "unknown";
-                    if (f.length > 2) task.exit = (int) parseLong(f[2]);
+                    if (f.length > 2) task.exit = parseExit(f[2]);
                 }
                 case "sid" -> task.session = parts[2].strip();
                 case "cwd" -> task.cwd = parts[2].strip();
@@ -1066,7 +1066,7 @@ final class Tasks {
         var split = rest.indexOf("\n---stderr\n");
         var output = split >= 0 ? rest.substring(0, split) : rest;
         var stderr = split >= 0 ? rest.substring(split + "\n---stderr\n".length()) : "";
-        Integer exit = header.containsKey("exit") ? Integer.valueOf(header.get("exit").strip()) : null;
+        Integer exit = parseExit(header.get("exit"));
         // Decided in the guest (TaskScripts.RUN_STATE); anything else says nothing about the task.
         var state = header.getOrDefault("state", "unknown");
         if (!List.of("running", "finished", "lost").contains(state)) state = "unknown";
@@ -1088,6 +1088,15 @@ final class Tasks {
     private static Instant epochSeconds(String value) {
         var seconds = value == null ? 0 : parseLong(value);
         return seconds > 0 ? Instant.ofEpochSecond(seconds) : null;
+    }
+
+    private static Integer parseExit(String s) {
+        if (s == null) return null;
+        try {
+            return Integer.valueOf(s.strip());
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     private static long parseLong(String s) {
