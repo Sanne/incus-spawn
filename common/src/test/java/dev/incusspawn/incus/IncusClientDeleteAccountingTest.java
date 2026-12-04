@@ -270,4 +270,115 @@ class IncusClientDeleteAccountingTest {
         assertEquals(List.of("before default", "restore default 3", "after default", "after default"), calls);
         assertEquals(java.util.Set.of(), IncusClient.replacedThresholdPoolsForTest());
     }
+
+    /**
+     * A delete on a pool already at threshold 0 acquires the pool lock with {@code restoreTo == -1}.
+     * When a concurrent batch times out on that lock and records {@code UNAVAILABLE} first, merging
+     * the lock-holding delete into the batch must keep the lock holder so the batch settles and
+     * releases the lock instead of leaking it.
+     */
+    @Test
+    void aBatchKeepsALockHoldingZeroThresholdAccountingOverUnavailable() {
+        var pool = "batch-lock-" + System.nanoTime();
+        var daemon = new FakeIncusDaemon().pool(pool, "btrfs")
+                .profile("default", Map.of("root", Map.of("type", "disk", "path", "/", "pool", pool)))
+                .subvolumeListing(FakeIncusDaemon.listing("dev-1", "dev-2"))
+                .container("dev-1", Map.of()).container("dev-2", Map.of());
+        var client = daemon.client();
+        var alreadyZero = new BtrfsUsage.QgroupStatus(true, true, false, "qgroup", 0);
+        var settled = new java.util.concurrent.CopyOnWriteArrayList<BtrfsUsage.DropAccounting>();
+        var batchRef = new IncusClient.DeleteBatch[1];
+        var lockRef = new PoolQgroupLock[1];
+        var callCount = new java.util.concurrent.atomic.AtomicInteger();
+        client.poolAccounting = new IncusClient.PoolAccounting() {
+            @Override
+            public BtrfsUsage.DropAccounting beforeDeletes(String p) {
+                if (callCount.incrementAndGet() == 1) {
+                    var lock = PoolQgroupLock.acquire(p, java.time.Duration.ofSeconds(5), false).orElseThrow();
+                    lockRef[0] = lock;
+                    // Simulate a concurrent batch starting while this delete holds the lock and timing out.
+                    batchRef[0] = client.deleteBatch();
+                    client.delete("dev-2", true);
+                    return new BtrfsUsage.DropAccounting(alreadyZero, -1, lock);
+                }
+                return BtrfsUsage.DropAccounting.UNAVAILABLE;
+            }
+
+            @Override
+            public void afterDeletes(String p, BtrfsUsage.DropAccounting before) {
+                settled.add(before);
+                if (before.lock() != null) before.lock().release();
+            }
+        };
+        try {
+            client.delete("dev-1", true);
+            assertEquals(List.of(), settled, "still inside the concurrent batch");
+            batchRef[0].close();
+            assertEquals(1, settled.size());
+            org.junit.jupiter.api.Assertions.assertSame(lockRef[0], settled.getFirst().lock(),
+                    "batch settle must receive the lock-holding accounting rather than UNAVAILABLE");
+            org.junit.jupiter.api.Assertions.assertTrue(settled.getFirst().status().skipsDropAccounting());
+            // The lock was released by the batch settle, so another acquirer gets it immediately.
+            var reacquired = PoolQgroupLock.acquire(pool, java.time.Duration.ZERO, false);
+            org.junit.jupiter.api.Assertions.assertTrue(reacquired.isPresent(), "pool lock must not be leaked");
+            reacquired.get().release();
+        } finally {
+            if (batchRef[0] != null) batchRef[0].close();
+            if (lockRef[0] != null) lockRef[0].release();
+        }
+    }
+
+    /**
+     * If two distinct pool locks ever merge into the same batch entry, the discarded lock is
+     * released instead of leaking its holder thread.
+     */
+    @Test
+    void aBatchReleasesADiscardedDistinctLockOnMerge() {
+        var pool = "batch-discard-" + System.nanoTime();
+        var otherPool = "batch-discard-other-" + System.nanoTime();
+        var daemon = new FakeIncusDaemon().pool(pool, "btrfs")
+                .profile("default", Map.of("root", Map.of("type", "disk", "path", "/", "pool", pool)))
+                .subvolumeListing(FakeIncusDaemon.listing("dev-1", "dev-2"))
+                .container("dev-1", Map.of()).container("dev-2", Map.of());
+        var client = daemon.client();
+        var alreadyZero = new BtrfsUsage.QgroupStatus(true, true, false, "qgroup", 0);
+        var settled = new java.util.concurrent.CopyOnWriteArrayList<BtrfsUsage.DropAccounting>();
+        var batchRef = new IncusClient.DeleteBatch[1];
+        var discardedLockRef = new PoolQgroupLock[1];
+        var keptLockRef = new PoolQgroupLock[1];
+        var callCount = new java.util.concurrent.atomic.AtomicInteger();
+        client.poolAccounting = new IncusClient.PoolAccounting() {
+            @Override
+            public BtrfsUsage.DropAccounting beforeDeletes(String p) {
+                if (callCount.incrementAndGet() == 1) {
+                    discardedLockRef[0] = PoolQgroupLock.acquire(otherPool, java.time.Duration.ofSeconds(5), false).orElseThrow();
+                    batchRef[0] = client.deleteBatch();
+                    client.delete("dev-2", true);
+                    return new BtrfsUsage.DropAccounting(alreadyZero, -1, discardedLockRef[0]);
+                }
+                keptLockRef[0] = PoolQgroupLock.acquire(p, java.time.Duration.ofSeconds(5), false).orElseThrow();
+                return new BtrfsUsage.DropAccounting(alreadyZero, 3, keptLockRef[0]);
+            }
+
+            @Override
+            public void afterDeletes(String p, BtrfsUsage.DropAccounting before) {
+                settled.add(before);
+                if (before.lock() != null) before.lock().release();
+            }
+        };
+        try {
+            client.delete("dev-1", true);
+            // The higher-priority restoreTo=3 entry won; the discarded distinct lock was already released.
+            var reacquiredDiscarded = PoolQgroupLock.acquire(otherPool, java.time.Duration.ZERO, false);
+            org.junit.jupiter.api.Assertions.assertTrue(reacquiredDiscarded.isPresent(), "discarded lock must be released");
+            reacquiredDiscarded.get().release();
+            batchRef[0].close();
+            assertEquals(1, settled.size());
+            org.junit.jupiter.api.Assertions.assertSame(keptLockRef[0], settled.getFirst().lock());
+        } finally {
+            if (batchRef[0] != null) batchRef[0].close();
+            if (discardedLockRef[0] != null) discardedLockRef[0].release();
+            if (keptLockRef[0] != null) keptLockRef[0].release();
+        }
+    }
 }
