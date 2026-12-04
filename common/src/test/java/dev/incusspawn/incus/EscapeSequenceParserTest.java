@@ -42,6 +42,20 @@ class EscapeSequenceParserTest {
     }
 
     @Test
+    void kittyAlternateKeysOnShortcutPressAndReleaseAreRecognized() {
+        var parser = new EscapeSequenceParser();
+        parser.setMenuMode(true);
+        var pressWithBase = "\033[118::118;1:1u".getBytes();
+        assertEquals('v', parser.feed(pressWithBase, 0, pressWithBase.length).menuKey());
+        parser.setMenuMode(false);
+        // Shift pressed before releasing 'v' reports shifted key 86 ('V') as :86.
+        var shiftedRelease = "\033[118:86;2:3u".getBytes();
+        assertEquals(0, parser.feed(shiftedRelease, 0, shiftedRelease.length).toForward().length);
+        // Subsequent release no longer belongs to the menu and reaches the guest.
+        assertArrayEquals(shiftedRelease, parser.feed(shiftedRelease, 0, shiftedRelease.length).toForward());
+    }
+
+    @Test
     void kittyF12PressTogglesButRepeatAndReleaseAreConsumed() {
         for (boolean menu : new boolean[]{false, true}) {
             var parser = new EscapeSequenceParser();
