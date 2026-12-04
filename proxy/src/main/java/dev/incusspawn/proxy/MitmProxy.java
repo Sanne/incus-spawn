@@ -2663,10 +2663,8 @@ public class MitmProxy {
      */
     private static boolean isEncodedVertexFormat(HttpServerRequest clientReq) {
         // Every coding of every Content-Encoding header: identity, once or in a list, alone is no coding
-        return isVertexFormat(clientReq.path()) && clientReq.headers().getAll("Content-Encoding").stream()
-                .flatMap(value -> java.util.Arrays.stream(value.split(",")))
-                .map(String::strip)
-                .anyMatch(coding -> !coding.isEmpty() && !"identity".equalsIgnoreCase(coding));
+        return isVertexFormat(clientReq.path())
+                && !dev.incusspawn.util.HttpValidator.codings(clientReq.headers().getAll("Content-Encoding")).isEmpty();
     }
 
     private void logDroppedFields(List<String> dropped) {

@@ -3,7 +3,11 @@ package dev.incusspawn.util;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 
 /**
  * The strong validator of an HTTP response: what a {@code Range} request may continue its body
@@ -12,7 +16,22 @@ import java.util.function.Function;
  */
 public final class HttpValidator {
 
+    private static final Pattern COMMA = Pattern.compile(",");
+
     private HttpValidator() {}
+
+    /**
+     * The codings of a response's {@code Content-Encoding} header values, in order and in lower
+     * case, without {@code identity}, which is no coding (RFC 9110 8.4.1). Empty when the body is
+     * as stored.
+     */
+    public static List<String> codings(List<String> values) {
+        return values.stream()
+                .flatMap(v -> Arrays.stream(COMMA.split(v)))
+                .map(c -> c.strip().toLowerCase(Locale.ROOT))
+                .filter(c -> !c.isEmpty() && !c.equals("identity"))
+                .toList();
+    }
 
     /**
      * A strong {@code ETag}, or else a {@code Last-Modified} at least a second older than the
@@ -37,14 +56,19 @@ public final class HttpValidator {
 
     /**
      * Whether a {@code 206} is the rest, from {@code offset}, of the file of {@code length} bytes a
-     * response with {@code validator} started: to its end, as it is stored (no {@code Content-Encoding}),
+     * response with {@code validator} started: to its end, as it is stored (no coding but {@code identity}),
      * and with that validator itself, since some servers ignore {@code If-Range} (#900).
      */
     public static boolean continues(String validator, long length, long offset, Function<String, String> header) {
         return ("bytes " + offset + "-" + (length - 1) + "/" + length).equals(header.apply("Content-Range"))
-                && header.apply("Content-Encoding") == null
+                && codings(header, "Content-Encoding").isEmpty()
                 && contentLength(header) == length - offset
                 && validator != null && validator.equals(strong(header));
+    }
+
+    private static List<String> codings(Function<String, String> header, String name) {
+        var value = header.apply(name);
+        return value == null ? List.of() : codings(List.of(value));
     }
 
     /** The {@code Content-Length}, or -1 when it is absent or not a number. */
