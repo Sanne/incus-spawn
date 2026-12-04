@@ -71,6 +71,8 @@ final class McpTools {
     private final ModelCheck modelCheck;
     private final HostToolRunner hostToolRunner;
     private final AtomicLong runs = new AtomicLong();
+    /** Held instances whose tasks a read could not get, which a keyed replay reads before it goes on. */
+    private final java.util.Set<String> tasksUnread = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final String runPrefix = ExecScript.runPrefix();
 
     McpTools(McpSession session, InstanceBackend backend, TemplatePolicy policy, Tasks tasks) {
@@ -701,7 +703,7 @@ final class McpTools {
         var adopt = session.replayable(name, config, key);
         var info = policy.requireLineage(McpSession.templateOf(config));
         requireSameInstance(key, name, config, template, source, networkMode, listing);
-        adoptForReplay(name, config, key, adopt, ctx);
+        adoptForReplay("create_instance", name, config, key, adopt, ctx);
         McpAuditLog.record(session.id, "create_instance", name, null, 0, "replayed key=" + key);
         var node = instanceNode(name, info, config.get(Metadata.MCP_PURPOSE), forkedFrom(config),
                 config.get(Metadata.STATIC_IP), IncusInstanceBackend.workdir(config),
@@ -747,32 +749,38 @@ final class McpTools {
     }
 
     /**
-     * Adopt {@code name} for a call repeating the create that made it under {@code key}, waking
-     * it if it was stopped while dormant and reading its tasks, as adopt_instance does. A running
-     * instance whose tasks cannot be read is let go of again and the call refused: without them,
-     * a repeated delegate would not find its task and start a second one. A stopped non-dormant
-     * instance has its tasks read by start_instance.
+     * Adopt {@code name} for a call to {@code tool} repeating the create that made it under
+     * {@code key}, waking it if it was stopped while dormant and reading its tasks, as
+     * adopt_instance does. A running instance whose tasks cannot be read is let go of again, or
+     * when this session held it already or just woke it, kept and remembered as unread, and the
+     * call refused: without them, a repeated delegate would not find its task and start a second
+     * one. Every task read that fails on a held instance marks it so ({@link #tasksUnread}). A stopped
+     * non-dormant instance has its tasks read by start_instance.
      */
-    private void adoptForReplay(String name, java.util.Map<String, String> config, String key,
+    private void adoptForReplay(String tool, String name, java.util.Map<String, String> config, String key,
                                 boolean adopt, ToolContext ctx) {
-        if (!adopt && !config.containsKey(Metadata.MCP_DORMANT)) return;
-        if (adopt) session.adopt(name, false);
+        var dormant = config.containsKey(Metadata.MCP_DORMANT);
+        if (!adopt && !dormant && !tasksUnread.contains(name)) return;
+        if (adopt) session.adopt(name, false, tool);
         var waking = System.nanoTime();
         boolean woke;
         try {
-            woke = session.wakeIfDormant(name, ctx::progress);
+            woke = session.wakeIfDormant(name, tool, ctx::progress);
             if (woke) {
-                McpAuditLog.record(session.id, "create_instance", name, null, millisSince(waking), "started(dormant)");
+                McpAuditLog.record(session.id, tool, name, null, millisSince(waking), "started(dormant)");
             }
         } catch (ToolError e) {
-            McpAuditLog.record(session.id, "create_instance", name, null, millisSince(waking), "failed: " + e.getMessage());
+            McpAuditLog.record(session.id, tool, name, null, millisSince(waking), "failed: " + e.getMessage());
             throw e;
         }
         try {
             tasks.adopt(name);
+            tasksUnread.remove(name);
         } catch (RuntimeException e) {
-            if (!woke && !InstanceBackend.running(config)) return;
-            if (adopt) {
+            // A dormant instance wakeIfDormant let through is running now, whatever the listing said.
+            if (!woke && !dormant && !InstanceBackend.running(config)) return;
+            // One this call started stays held: let go of, it would run unwatched for a new orphan grace.
+            if (adopt && !woke) {
                 try {
                     backend.stamp(name, java.util.Map.of(Metadata.MCP_ORPHANED,
                             Orphans.orphanedStamp(java.time.Instant.now(), session.id.toString())));
@@ -780,6 +788,8 @@ final class McpTools {
                     McpLog.log("could not stamp " + name + " orphaned after task adoption failed: " + stampError.getMessage());
                 }
                 session.abandon(name, McpSession.Hold.RELEASED);
+            } else {
+                tasksUnread.add(name);
             }
             throw new ToolError(ToolError.Code.UNAVAILABLE, "idempotency_key '" + key + "' made '" + name + "', but its tasks "
                     + "could not be read (" + e.getMessage() + "); call again.");
@@ -949,7 +959,7 @@ final class McpTools {
         // Also on a repeat: a session that already holds it may not have started it yet.
         var waking = System.nanoTime();
         try {
-            if (session.wakeIfDormant(name, ctx::progress)) {
+            if (session.wakeIfDormant(name, "adopt_instance", ctx::progress)) {
                 McpAuditLog.record(session.id, "adopt_instance", name, null, millisSince(waking), "started(dormant)");
             }
         } catch (ToolError e) {
@@ -960,7 +970,9 @@ final class McpTools {
         String warning = null;
         try {
             tasks.adopt(name).forEach(ids::add);
+            tasksUnread.remove(name);
         } catch (RuntimeException e) {
+            tasksUnread.add(name);
             warning = "its tasks could not be read, so their ids do not work here: " + e.getMessage();
         }
         var node = JqObject.builder(6)
@@ -1176,7 +1188,7 @@ final class McpTools {
                 var intended = made.getValue().get(Metadata.MCP_DELEGATE_AGENT);
                 if (requested != null && intended != null && !requested.equals(intended))
                     throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "idempotency_key already selected agent " + intended);
-                adoptForReplay(made.getKey(), made.getValue(), key, adopt, ctx);
+                adoptForReplay("delegate", made.getKey(), made.getValue(), key, adopt, ctx);
                 return delegateIn(made.getKey(), cwd, prompt, profile, key, requested == null ? intended : requested, activity);
             }, listing -> {
                 if (key != null) tasks.keyed(null, Tasks.AGENT, key);
@@ -1788,9 +1800,11 @@ final class McpTools {
         var note = "";
         try {
             var ids = tasks.adopt(name);
+            tasksUnread.remove(name);
             ids.forEach(taskIds::add);
             if (!ids.isEmpty()) note = " Its tasks: " + String.join(", ", ids) + ".";
         } catch (RuntimeException e) {
+            tasksUnread.add(name);
             var why = "could not be read, so their ids may not work here: " + e.getMessage();
             node.put("warning", "its tasks " + why);
             note = " Its tasks " + why;

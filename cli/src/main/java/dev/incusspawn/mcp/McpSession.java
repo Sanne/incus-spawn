@@ -479,6 +479,11 @@ final class McpSession {
      * reported adopted, it would be stopped under its new holder.
      */
     Adoption adopt(String name, boolean force) {
+        return adopt(name, force, "adopt_instance");
+    }
+
+    /** {@link #adopt(String, boolean)} for a call to {@code tool}, the one a {@code busy} refusal says to repeat. */
+    Adoption adopt(String name, boolean force, String tool) {
         Owned held;
         synchronized (this) {
             held = owned.get(name);
@@ -522,13 +527,13 @@ final class McpSession {
         if (after == null || !ours(after)) throw new ToolError(ToolError.Code.NOT_HELD, "another session adopted '" + name + "' first.");
         after = settled(name, after);
         var adopted = register(name, template, supportsDelegate(template), after);
-        if (Metadata.OP_STOPPING.equals(Metadata.pendingOp(after))) throw stillStopping(name);
+        if (Metadata.OP_STOPPING.equals(Metadata.pendingOp(after))) throw stillStopping(name, tool);
         return new Adoption(adopted, "airgap".equals(networkModeOf(after)));
     }
 
-    private static ToolError stillStopping(String name) {
+    private static ToolError stillStopping(String name, String tool) {
         return new ToolError(ToolError.Code.BUSY, "'" + name + "' is yours now, but it is still being stopped (the "
-                + "orphan sweep stops one that stayed idle); call adopt_instance again shortly, which starts it.");
+                + "orphan sweep stops one that stayed idle); call " + tool + " again shortly, which starts it.");
     }
 
     /**
@@ -536,11 +541,12 @@ final class McpSession {
      * any {@link Metadata#MCP_DORMANT} stamp, including one a sweep wrote for the previous holder
      * just after this session's adoption -- and clear the stamp. Adoption leaves the stamp for
      * this, so a retry after a start that failed still starts it. Returns whether it started it.
+     * {@code tool} is the call that wakes it, the one a failure says to repeat.
      */
-    boolean wakeIfDormant(String name, java.util.function.Consumer<String> progress) {
+    boolean wakeIfDormant(String name, String tool, java.util.function.Consumer<String> progress) {
         var metadata = backend.metadata(name);
         if (metadata == null || !metadata.containsKey(Metadata.MCP_DORMANT)) return false;
-        if (Metadata.OP_STOPPING.equals(Metadata.pendingOp(metadata))) throw stillStopping(name);
+        if (Metadata.OP_STOPPING.equals(Metadata.pendingOp(metadata))) throw stillStopping(name, tool);
         var stopped = InstanceBackend.stopped(metadata);
         if (stopped) {
             progress.accept("Starting " + name + ", stopped while it was idle");
@@ -553,7 +559,7 @@ final class McpSession {
                 if (e instanceof ToolError t && (t.code == ToolError.Code.REFUSED || t.code == ToolError.Code.NOT_FOUND)) {
                     throw new ToolError(t.code, why);
                 }
-                throw new ToolError(ToolError.Code.UNAVAILABLE, why + ". Call adopt_instance again, or start_instance.");
+                throw new ToolError(ToolError.Code.UNAVAILABLE, why + ". Call " + tool + " again, or start_instance.");
             }
         }
         // A HashMap: a null value removes the key.
