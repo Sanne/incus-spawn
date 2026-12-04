@@ -75,16 +75,20 @@ final class Tasks {
      * {@code key} is the idempotency key it was started under, null for none.
      */
     record Task(String id, String instance, String kind, String cwd, Profile profile, int runs, String state,
-                boolean launching, String key, DelegateAgent agent) {
+                boolean launching, String key, DelegateAgent agent, boolean adopted) {
+        Task(String id, String instance, String kind, String cwd, Profile profile, int runs, String state,
+             boolean launching, String key, DelegateAgent agent) {
+            this(id, instance, kind, cwd, profile, runs, state, launching, key, agent, false);
+        }
         Task(String id, String instance, String kind, String cwd, Profile profile, int runs, String state,
              boolean launching, String key) {
             this(id, instance, kind, cwd, profile, runs, state, launching, key,
-                    AGENT.equals(kind) ? DelegateAgent.CLAUDE : null);
+                    AGENT.equals(kind) ? DelegateAgent.CLAUDE : null, false);
         }
-        Task launchingRun(int n) { return new Task(id, instance, kind, cwd, profile, n, TaskWatcher.RUNNING, true, key, agent); }
-        Task launched() { return new Task(id, instance, kind, cwd, profile, runs, TaskWatcher.RUNNING, false, key, agent); }
-        Task withState(String s) { return launching ? this : new Task(id, instance, kind, cwd, profile, runs, s, false, key, agent); }
-        Task withProfile(Profile p) { return new Task(id, instance, kind, cwd, p, runs, state, launching, key, agent); }
+        Task launchingRun(int n) { return new Task(id, instance, kind, cwd, profile, n, TaskWatcher.RUNNING, true, key, agent, adopted); }
+        Task launched() { return new Task(id, instance, kind, cwd, profile, runs, TaskWatcher.RUNNING, false, key, agent, adopted); }
+        Task withState(String s) { return launching ? this : new Task(id, instance, kind, cwd, profile, runs, s, false, key, agent, adopted); }
+        Task withProfile(Profile p) { return new Task(id, instance, kind, cwd, p, runs, state, launching, key, agent, adopted); }
         boolean running() { return TaskWatcher.RUNNING.equals(state); }
         boolean busy() { return running() || launching; }
     }
@@ -251,6 +255,8 @@ final class Tasks {
     private Task keyedLocked(String instance, String kind, String key) {
         for (var t : tasks.values()) {
             if (!key.equals(t.key())) continue;
+            // Keys read from inside an adopted guest are untrusted and only match within that instance.
+            if (t.adopted() && !t.instance().equals(instance)) continue;
             if (!t.instance().equals(instance) || !t.kind().equals(kind)) {
                 throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "idempotency_key '" + key + "' started task " + t.id()
                         + ", " + (AGENT.equals(t.kind()) ? "an agent" : "a command") + " in " + t.instance()
@@ -413,6 +419,7 @@ final class Tasks {
             } catch (NumberFormatException e) {
                 continue;
             }
+            if (runs < 1 || runs >= 1_000_000) continue;
             var cwd = parts.length > 7 && !parts[7].isBlank() ? parts[7] : IncusInstanceBackend.AGENT_HOME;
             var agent = AGENT.equals(kind) ? identities.getOrDefault(parts[0], DelegateAgent.CLAUDE) : null;
             var profile = parts.length > 5 ? recordedProfile(parts[4], parts[5], agent) : Profile.NONE;
@@ -420,13 +427,22 @@ final class Tasks {
             var key = parts.length > 6 && parts[6].startsWith("=") ? McpSession.keyOf(parts[6].substring(1)) : null;
             // An exit recorded is finished (attached, if a person is in it, is read by task_status).
             var state = "running".equals(parts[3]) ? TaskWatcher.RUNNING : "finished";
-            var task = new Task(parts[0], instance, kind, cwd, profile, runs, state, false, key, agent);
+            var task = new Task(parts[0], instance, kind, cwd, profile, runs, state, false, key, agent, true);
+            boolean added;
             synchronized (this) {
-                // Once reported released, a task this session takes back is reported again.
-                if (tasks.putIfAbsent(task.id(), task) == null) watcher.revive(task.id());
+                var existing = tasks.putIfAbsent(task.id(), task);
+                added = existing == null;
+                if (added) {
+                    // Once reported released, a task this session takes back is reported again.
+                    watcher.revive(task.id());
+                } else if (!existing.instance().equals(instance)) {
+                    McpLog.log("ignoring adopted task id " + task.id() + " in " + instance
+                            + ": already tracked for " + existing.instance());
+                    continue;
+                }
             }
             // A run still going is this session's to see end, though another wrote its start
-            runLog.seen(task, runs, state, null);
+            if (added) runLog.seen(task, runs, state, null);
             adopted.add(task.id());
         }
         // A run recorded as unfinished may have died with a restart: ask systemd.
