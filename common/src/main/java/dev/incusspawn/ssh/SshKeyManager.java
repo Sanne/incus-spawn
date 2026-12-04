@@ -43,7 +43,9 @@ public final class SshKeyManager {
     public static void ensureKeyPairExists() {
         if (exists()) return;
 
-        try {
+        try (var ignored = lockKeyPair()) {
+            if (exists()) return;
+
             if (!isSshKeygenAvailable()) {
                 throw new RuntimeException(
                         "ssh-keygen not found. Install openssh-clients (Fedora/RHEL) " +
@@ -59,37 +61,49 @@ public final class SshKeyManager {
                 Files.deleteIfExists(Environment.sshKeyFile());
             }
 
-            // No usable key pair — generate fresh
-            Files.deleteIfExists(Environment.sshPubKeyFile());
-
-            var pb = new ProcessBuilder(
-                    "ssh-keygen", "-t", "ed25519",
-                    "-f", Environment.sshKeyFile().toString(),
-                    "-N", "",
-                    "-C", "incus-spawn managed key");
-            pb.redirectErrorStream(true);
-            var process = pb.start();
-            boolean exited;
+            // Generate into a private temporary directory inside sshDir, then move the private key
+            // and finally the public key into place so concurrent readers never observe partial keys
+            // and ssh-keygen never prompts to overwrite.
+            Path tmpDir = Files.createTempDirectory(Environment.sshDir(), ".keygen-");
+            Path tmpKey = tmpDir.resolve("id_ed25519");
+            Path tmpPub = tmpDir.resolve("id_ed25519.pub");
             try {
-                exited = process.waitFor(30, TimeUnit.SECONDS);
-            } catch (InterruptedException e) {
-                // Left running, ssh-keygen could still write a key pair after this one gave up
-                process.destroyForcibly();
-                throw e;
-            }
-            if (!exited) {
-                process.destroyForcibly();
-                throw new RuntimeException("ssh-keygen timed out");
-            }
-            var output = new String(process.getInputStream().readAllBytes());
-            if (process.exitValue() != 0) {
-                throw new RuntimeException("ssh-keygen failed: " + output);
-            }
+                Files.setPosixFilePermissions(tmpDir, PosixFilePermissions.fromString("rwx------"));
 
-            Files.setPosixFilePermissions(Environment.sshKeyFile(),
-                    PosixFilePermissions.fromString("rw-------"));
-            Files.setPosixFilePermissions(Environment.sshPubKeyFile(),
-                    PosixFilePermissions.fromString("rw-r--r--"));
+                var pb = new ProcessBuilder(
+                        "ssh-keygen", "-t", "ed25519",
+                        "-f", tmpKey.toString(),
+                        "-N", "",
+                        "-C", "incus-spawn managed key");
+                pb.redirectErrorStream(true);
+                var process = pb.start();
+                boolean exited;
+                try {
+                    exited = process.waitFor(30, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    // Left running, ssh-keygen could still write a key pair after this one gave up
+                    process.destroyForcibly();
+                    throw e;
+                }
+                if (!exited) {
+                    process.destroyForcibly();
+                    throw new RuntimeException("ssh-keygen timed out");
+                }
+                var output = new String(process.getInputStream().readAllBytes());
+                if (process.exitValue() != 0) {
+                    throw new RuntimeException("ssh-keygen failed: " + output);
+                }
+
+                Files.setPosixFilePermissions(tmpKey, PosixFilePermissions.fromString("rw-------"));
+                Files.setPosixFilePermissions(tmpPub, PosixFilePermissions.fromString("rw-r--r--"));
+                Files.deleteIfExists(Environment.sshPubKeyFile());
+                Files.move(tmpKey, Environment.sshKeyFile(), StandardCopyOption.REPLACE_EXISTING);
+                Files.move(tmpPub, Environment.sshPubKeyFile(), StandardCopyOption.REPLACE_EXISTING);
+            } finally {
+                try { Files.deleteIfExists(tmpKey); } catch (IOException ignoredCleanup) {}
+                try { Files.deleteIfExists(tmpPub); } catch (IOException ignoredCleanup) {}
+                try { Files.deleteIfExists(tmpDir); } catch (IOException ignoredCleanup) {}
+            }
 
             // The path is for a log, not for the person setting up (#2528)
             dev.incusspawn.ClientLog.debug("SSH key pair generated at " + Environment.sshDir());
@@ -106,6 +120,7 @@ public final class SshKeyManager {
      * @return true if successful
      */
     private static boolean derivePublicKey() throws InterruptedException {
+        Path tmpPub = null;
         try {
             var pb = new ProcessBuilder(
                     "ssh-keygen", "-y", "-f", Environment.sshKeyFile().toString());
@@ -126,15 +141,21 @@ public final class SshKeyManager {
             var pubKey = new String(process.getInputStream().readAllBytes()).strip();
             if (process.exitValue() != 0 || pubKey.isEmpty()) return false;
 
-            Files.writeString(Environment.sshPubKeyFile(), pubKey + "\n");
-            Files.setPosixFilePermissions(Environment.sshPubKeyFile(),
-                    PosixFilePermissions.fromString("rw-r--r--"));
+            tmpPub = Files.createTempFile(Environment.sshDir(), ".id_ed25519.pub.", ".tmp");
+            Files.writeString(tmpPub, pubKey + "\n");
+            Files.setPosixFilePermissions(tmpPub, PosixFilePermissions.fromString("rw-r--r--"));
+            Files.move(tmpPub, Environment.sshPubKeyFile(), StandardCopyOption.REPLACE_EXISTING);
+            tmpPub = null;
             BuildOutput.note("Wrote the missing SSH public key again, from its private key.");
             return true;
         } catch (InterruptedException e) {
             throw e;
         } catch (Exception e) {
             return false;
+        } finally {
+            if (tmpPub != null) {
+                try { Files.deleteIfExists(tmpPub); } catch (IOException ignored) {}
+            }
         }
     }
 
@@ -675,6 +696,11 @@ public final class SshKeyManager {
      */
     public static void cleanupInstance(String instanceName) {
         removeHostEntry(instanceName);
+    }
+
+    private static HostLock lockKeyPair() {
+        return HostLock.acquireOrDegrade(Environment.lockDir().resolve("ssh-key.lock"),
+                "generating the SSH key pair", Warnings::warn, Warnings::warn);
     }
 
     /**
