@@ -1125,4 +1125,37 @@ class McpToolsTest {
         assertEquals("virtual-machine", vmRes.path("structuredContent").path("instance_type").asText());
         assertEquals("airgap", vmRes.path("structuredContent").path("network_mode").asText());
     }
+
+    @Test
+    void failedTaskAdoptionDuringReplayStampsOrphanedSoInstanceStaysVisibleAndReplayable() throws Exception {
+        var created = call("create_instance", "{\"template\":\"tpl-java\",\"idempotency_key\":\"k-replay\"}");
+        assertFalse(created.path("isError").asBoolean(false), text(created));
+        var name = created.path("structuredContent").path("instance").asText();
+        session.release();
+        wire(new SessionId(5151, 2), s -> false);
+
+        var failList = new java.util.concurrent.atomic.AtomicBoolean(true);
+        backend.instanceResponder = (instance, script) -> {
+            if (script.equals(TaskScripts.list()) && failList.get()) {
+                throw new ToolError(ToolError.Code.UNAVAILABLE, "exec failed");
+            }
+            return "";
+        };
+
+        var failed = call("create_instance", "{\"template\":\"tpl-java\",\"idempotency_key\":\"k-replay\"}");
+        assertEquals("unavailable", code(failed), text(failed));
+        assertFalse(session.holds(name));
+        assertTrue(Orphans.releasedByHolder(backend.instances.get(name)),
+                "instance must carry MCP_ORPHANED for the abandoning session so it remains visible and counted");
+
+        var listed = call("list_instances", "{}").path("structuredContent").path("instances").asList();
+        assertTrue(listed.stream().anyMatch(i -> name.equals(i.path("instance").asText())
+                && "orphaned".equals(i.path("state").asText())), listed.toString());
+
+        failList.set(false);
+        var retried = call("create_instance", "{\"template\":\"tpl-java\",\"idempotency_key\":\"k-replay\"}");
+        assertFalse(retried.path("isError").asBoolean(false), text(retried));
+        assertEquals(name, retried.path("structuredContent").path("instance").asText());
+        assertTrue(session.holds(name));
+    }
 }

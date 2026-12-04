@@ -757,6 +757,12 @@ final class McpTools {
             tasks.adopt(name);
         } catch (RuntimeException e) {
             if (!InstanceBackend.running(config)) return;
+            try {
+                backend.stamp(name, java.util.Map.of(Metadata.MCP_ORPHANED,
+                        Orphans.orphanedStamp(java.time.Instant.now(), session.id.toString())));
+            } catch (RuntimeException stampError) {
+                McpLog.log("could not stamp " + name + " orphaned after task adoption failed: " + stampError.getMessage());
+            }
             session.abandon(name, McpSession.Hold.RELEASED);
             throw new ToolError(ToolError.Code.UNAVAILABLE, "idempotency_key '" + key + "' made '" + name + "', but its tasks "
                     + "could not be read (" + e.getMessage() + "); call again.");
