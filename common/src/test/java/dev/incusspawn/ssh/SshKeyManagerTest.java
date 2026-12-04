@@ -721,4 +721,39 @@ class SshKeyManagerTest {
         }
         assertEquals(original, Files.readString(keyFile), "the private key is kept");
     }
+
+    @Test
+    void concurrentEnsureKeyPairExistsGeneratesOneConsistentKeyPair() throws Exception {
+        int threads = 8;
+        var ready = new java.util.concurrent.CountDownLatch(threads);
+        var start = new java.util.concurrent.CountDownLatch(1);
+        var errors = new java.util.concurrent.CopyOnWriteArrayList<Throwable>();
+        var pubKeys = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        var workers = new ArrayList<Thread>();
+        for (int i = 0; i < threads; i++) {
+            var t = Thread.ofPlatform().start(() -> {
+                ready.countDown();
+                try {
+                    start.await();
+                    SshKeyManager.ensureKeyPairExists();
+                    pubKeys.add(SshKeyManager.publicKeyContent());
+                } catch (Throwable e) {
+                    errors.add(e);
+                }
+            });
+            workers.add(t);
+        }
+        assertTrue(ready.await(5, java.util.concurrent.TimeUnit.SECONDS));
+        start.countDown();
+        for (var t : workers) t.join(30_000);
+
+        assertEquals(List.of(), errors, "concurrent key generation must not fail");
+        assertEquals(threads, pubKeys.size());
+        assertEquals(1, java.util.Set.copyOf(pubKeys).size(), "every caller must observe the same public key");
+        var sshDir = tempDir.resolve(".config/incus-spawn/ssh");
+        try (var listing = Files.list(sshDir)) {
+            assertTrue(listing.noneMatch(p -> p.getFileName().toString().startsWith(".keygen-")),
+                    "no temporary keygen directories should be left behind");
+        }
+    }
 }
