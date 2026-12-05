@@ -22,7 +22,7 @@ paths:
   Environment variables are declared via `env:` entries and collected centrally by `GuestProvisioning.writeEnvFile()`.
 - **Java tools** (CDI `@Dependent` beans implementing `ToolSetup`): for tools needing programmatic logic (`ClaudeSetup`, `CodexSetup`, `CopilotSetup`, `GhSetup`, `GhEnterpriseSetup`, `PiSetup`, `BobSetup`, `GeminiSetup`, `OpencodeSetup`, `AntigravitySetup`).
   Declare env vars via `envEntries(Map<String,String>)` method.
-  Tools can declare a `feature()` to gate themselves behind an opt-in feature flag in `SpawnConfig.features` (no built-in tool does today -- `codex` graduated out of the `openai` flag).
+  Tools can declare a `feature()` to gate themselves behind an opt-in feature flag in `SpawnConfig.features` (no built-in tool does today: `codex` graduated out of the `openai` flag, and `typesafe` out of its own).
 - Bob Shell 2.1 reads `session.maxTurns` and `session.compactionThresholdPercent` in its user settings.
   Parameter resolution rejects negative turn limits and the legacy `checkpointing` parameter with migration guidance (design/templates.md "Bob Shell session settings").
 - npm CLIs install through `NpmGlobalInstall`.
