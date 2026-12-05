@@ -242,9 +242,8 @@ final class ConfirmedCacheHandler {
         var length = HttpValidator.contentLength(resp::getHeader);
         var cacheControl = resp.getHeader("Cache-Control");
         var vary = resp.getHeader("Vary");
-        var encoding = resp.getHeader("Content-Encoding");
         return strong(resp.getHeader("ETag")) && length >= 0 && length <= maxSize
-                && (encoding == null || encoding.equalsIgnoreCase("identity"))
+                && HttpValidator.codings(resp.headers().getAll("Content-Encoding")).isEmpty()
                 && resp.getHeader("Content-Range") == null
                 && (cacheControl == null || !cacheControl.toLowerCase(Locale.ROOT).contains("no-store"))
                 && (vary == null || vary.isBlank() || vary.strip().equalsIgnoreCase("Accept-Encoding"));
