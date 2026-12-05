@@ -754,15 +754,15 @@ final class McpTools {
      * adopt_instance does. When they cannot be read the instance stays held and its tasks
      * {@link Tasks#unread}, so every later replay reads them first: a delegate is refused until
      * then, since without them it would not find its task and start a second one, and any other
-     * call gets the returned warning. A stopped instance has its tasks read by start_instance.
+     * call gets the returned warning. A stopped instance has its tasks read by start_instance or the next keyed call.
      * Returns that warning, or null.
      */
     private String adoptForReplay(String tool, String name, java.util.Map<String, String> config, String key,
                                   boolean adopt, ToolContext ctx) {
         if (!adopt && !config.containsKey(Metadata.MCP_DORMANT) && !tasks.unread(name)) return null;
-        // Unread before the hold is taken: a failed adoption or wake leaves it so, for the next keyed call.
-        tasks.markUnread(name);
-        if (adopt) session.adopt(name, false, tool);
+        // Unread until read below: a failed adoption or wake leaves it so, for the next keyed call.
+        if (adopt) adoptUnread(name, false, tool);
+        else tasks.markUnread(name);
         var waking = System.nanoTime();
         McpSession.Wake wake;
         try {
@@ -790,6 +790,19 @@ final class McpTools {
             }
             throw new ToolError(ToolError.Code.UNAVAILABLE, "idempotency_key '" + key + "' made '" + name + "', but "
                     + why + "; call again.");
+        }
+    }
+
+    /**
+     * {@link McpSession#adopt}, leaving the tasks {@link Tasks#unread} whenever the session holds
+     * {@code name} afterwards, a failed adoption that took the hold included. Marked once held,
+     * never before: until then a concurrent {@code forgetUnheld} drops the mark.
+     */
+    private McpSession.Adoption adoptUnread(String name, boolean force, String tool) {
+        try {
+            return session.adopt(name, force, tool);
+        } finally {
+            if (session.holds(name)) tasks.markUnread(name);
         }
     }
 
@@ -951,7 +964,8 @@ final class McpTools {
     private ToolResult adoptInstance(McpTool.Args args, ToolContext ctx) {
         var name = args.requireString("instance");
         var start = System.nanoTime();
-        var adoption = session.adopt(name, args.bool("force"));
+        // Unread until read below: an adoption or wake that fails leaves them so, for the next keyed call.
+        var adoption = adoptUnread(name, args.bool("force"), "adopt_instance");
         var adopted = adoption.instance();
         // Also on a repeat: a session that already holds it may not have started it yet.
         var waking = System.nanoTime();

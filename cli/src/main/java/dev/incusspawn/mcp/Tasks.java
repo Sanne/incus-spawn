@@ -424,7 +424,7 @@ final class Tasks {
      * {@link #unread} from the start of the read until one succeeds.
      */
     List<String> adopt(String instance) {
-        unread.add(instance);
+        markUnread(instance);
         var adopted = new java.util.ArrayList<String>();
         var identities = new HashMap<String, DelegateAgent>();
         var listing = run(instance, TaskScripts.list(), null).split("\n");
@@ -486,8 +486,12 @@ final class Tasks {
         return unread.contains(instance);
     }
 
-    /** Mark {@code instance} {@link #unread} before a read of its tasks that starts later. */
-    void markUnread(String instance) {
+    /**
+     * Mark {@code instance} {@link #unread} before a read of its tasks that starts later. Under the
+     * lock {@link #forgetIfUnheld} decides under, so one that found it unheld cannot drop the mark
+     * a caller makes once it holds the instance.
+     */
+    synchronized void markUnread(String instance) {
         unread.add(instance);
     }
 

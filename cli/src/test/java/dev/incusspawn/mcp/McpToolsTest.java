@@ -1314,4 +1314,29 @@ class McpToolsTest {
         assertFalse(exec.path("isError").asBoolean(false), text(exec));
         assertEquals("t1-kept", exec.path("structuredContent").path("task_id").asText(), "not run a second time");
     }
+
+    @Test
+    void anAdoptionWhoseStartFailedLeavesTheTasksUnreadForAKeyedExec() throws Exception {
+        var created = call("create_instance", "{\"template\":\"tpl-java\"}");
+        var name = created.path("structuredContent").path("instance").asText();
+        backend.stopped.add(name);
+        backend.stamp(name, Map.of(Metadata.MCP_DORMANT, java.time.Instant.now().toString()));
+        session.release();
+        wire(new SessionId(5151, 6), s -> false);
+        backend.instanceResponder = (instance, script) -> script.equals(TaskScripts.list())
+                ? "t1-kept command 1 running - - =k-exec /home/agentuser\n" : "";
+
+        backend.startFailure = new IllegalStateException("start failed");
+        var failed = call("adopt_instance", "{\"instance\":\"" + name + "\"}");
+        assertEquals("unavailable", code(failed), text(failed));
+        assertTrue(session.holds(name));
+
+        // Started outside isx mcp.
+        backend.startFailure = null;
+        backend.stopped.remove(name);
+        var exec = call("exec", "{\"instance\":\"" + name + "\",\"command\":\"make serve\",\"background\":true,"
+                + "\"idempotency_key\":\"k-exec\"}");
+        assertFalse(exec.path("isError").asBoolean(false), text(exec));
+        assertEquals("t1-kept", exec.path("structuredContent").path("task_id").asText(), "not run a second time");
+    }
 }
