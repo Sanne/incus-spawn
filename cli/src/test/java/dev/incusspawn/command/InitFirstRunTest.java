@@ -391,7 +391,7 @@ class InitFirstRunTest {
         assertTrue(box.contains("   Open Claude Code in a new instance:\n     isx branch my-first-12 --from tpl-agent"), box);
         assertTrue(later.lines().anyMatch(l -> l.strip().startsWith("Return to it ") && l.endsWith(" isx shell my-first-12")), later);
         assertTrue(later.lines().anyMatch(l -> l.strip().startsWith("Change tpl-agent ") && l.endsWith(" isx templates edit tpl-agent")), later);
-        assertTrue(later.contains("https://isx.run/docs/templates"), later);
+        assertTrue(later.lines().anyMatch(l -> l.strip().startsWith("What to set up next ") && l.endsWith(" https://isx.run/guides/next")), later);
         assertTrue(later.lines().anyMatch(l -> l.strip().startsWith("Set up more ") && l.endsWith(" isx init")), later);
     }
 

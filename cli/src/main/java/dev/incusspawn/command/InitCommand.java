@@ -2694,6 +2694,9 @@ public class InitCommand extends BaseCommand {
     /** The closing message: the box's title and lines, then the lines under it, for later. */
     record ClosingMessage(String title, List<String> box, List<String> later) {}
 
+    /** The guide the closing message links: what to set up after a first run, each with its own guide. */
+    static final String NEXT_GUIDE = "https://isx.run/guides/next";
+
     /**
      * The first run's closing message (#2528). The box holds the result and the one next
      * command; when more is left, the steps in the order they have to be done, one command to
@@ -2767,8 +2770,8 @@ public class InitCommand extends BaseCommand {
         later.add(String.format("  %-26s%s", "Return to it", "isx shell " + c.instance()));
         later.add(String.format("  %-26s%s", "See your instances", "isx"));
         if (!plain) later.add(String.format("  %-26s%s", "Change " + c.template(), "isx templates edit " + c.template()));
-        later.add(String.format("  %-26s%s", "Add your own templates",
-                TerminalLink.link("https://isx.run/docs/templates")));
+        // One page that routes to the rest, a template of the person's own first (design/init.md "The completion message")
+        later.add(String.format("  %-26s%s", "What to set up next", TerminalLink.link(NEXT_GUIDE)));
         if (c.listLater()) later.add(String.format("  %-26s%s", "Set up more", "isx init"));
         // Titled by what is left, never "set up" above a list of what is not (#2528)
         var title = ready ? "Setup complete" : steps.size() + " steps left";

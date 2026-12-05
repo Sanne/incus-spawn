@@ -427,6 +427,8 @@ It links to the reference for every option and every mechanism, and never restat
 Its front matter states its `description:`, the line a search result shows, at most 160 characters (`GuidesTest`).
 `site/llms.txt` lists it.
 A guide links to the guides its reader needs next, and a reference section that walks through the same task links to it.
+`docs/guides/next.md` is the one exception to one task per guide: `isx init`'s closing message links it, and it routes to the other guides and the reference by what the reader wants to set up next.
+It lists the tools that run agents in parallel in alphabetical order and recommends none over the others.
 The guides become a section of the site, an index at `/guides`, a sidebar group and a nav link, only once there are `SECTION_FROM` of them in `site/render.js`; until then each one is reached by the links to it.
 `GuidesTest` keeps the nav links, the home page's footer link and the `llms.txt` index line in step with that number.
 Each guide is checked by running it on a clean host before it is published.
