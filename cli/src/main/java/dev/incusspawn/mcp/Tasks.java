@@ -1089,9 +1089,11 @@ final class Tasks {
             return new Status("lost", 0, null, 0, 0, "", "", null, null, null, null, false, false, null);
         }
         var rest = i < lines.length ? String.join("\n", List.of(lines).subList(i + 1, lines.length)) : "";
-        var split = rest.indexOf("\n---stderr\n");
+        var marker = header.get("stderr_marker");
+        var needle = marker == null || marker.isEmpty() ? null : "\n" + marker + "\n";
+        var split = needle == null ? -1 : rest.lastIndexOf(needle);
         var output = split >= 0 ? rest.substring(0, split) : rest;
-        var stderr = split >= 0 ? rest.substring(split + "\n---stderr\n".length()) : "";
+        var stderr = split >= 0 ? rest.substring(split + needle.length()) : "";
         Integer exit = parseExit(header.get("exit"));
         // Decided in the guest (TaskScripts.RUN_STATE); anything else says nothing about the task.
         var state = header.getOrDefault("state", "unknown");

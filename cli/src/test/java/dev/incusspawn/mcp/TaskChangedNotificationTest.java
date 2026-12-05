@@ -77,8 +77,8 @@ class TaskChangedNotificationTest {
                 return sb.toString();
             }
             if (script.contains("echo run=")) { // task_status
-                return guest.equals("running") ? "run=1\nkind=agent\nstate=running\n---\n\n---stderr\n"
-                        : "run=1\nkind=agent\nstate=finished\nexit=" + exit + "\n---\n\n---stderr\n";
+                return guest.equals("running") ? "run=1\nkind=agent\nstate=running\nstderr_marker=---stderr\n---\n\n---stderr\n"
+                        : "run=1\nkind=agent\nstate=finished\nexit=" + exit + "\nstderr_marker=---stderr\n---\n\n---stderr\n";
             }
             if (script.startsWith("for d in")) return listing; // adopt_instance
             return "";
