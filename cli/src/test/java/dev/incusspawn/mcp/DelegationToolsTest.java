@@ -143,17 +143,17 @@ class DelegationToolsTest {
             }
             if (failStatus && script.contains("echo run=")) throw new IllegalStateException("exec failed");
             if (!script.startsWith("D=") || !script.contains("echo run=")) return ""; // cancel
-            if (taskState.equals("unknown")) return "run=1\nkind=agent\nstate=unknown\n---\n\n---stderr\n";
+            if (taskState.equals("unknown")) return "run=1\nkind=agent\nstate=unknown\nstderr_marker=---stderr\n---\n\n---stderr\n";
             // The guest reports its task's latest run
             var asked = java.util.regex.Pattern.compile("(t[0-9]+-[0-9a-z]+)").matcher(script);
             var run = asked.find() ? launchedRun.getOrDefault(asked.group(1), "1") : "1";
             var who = attached ? "cwd=/home/agentuser\nsession_id=s1\npresence=claude 77 /elsewhere\n"
                     + "presence=resume 77 s1\npresence=tty 77\npresence=input 77 1700000000\n" : savedSession == null ? (claudeSession == null || taskState.equals("running") ? "" : "session_id=" + claudeSession + "\n" + (claudeSessionGone ? "session_gone=1\n" : "")) : "identity=1 " + savedAgent + "\nsession_id=" + savedSession + "\n";
             return taskState.equals("running")
-                    ? "run=" + run + "\nkind=agent\nstate=running\n" + who + "events_bytes=10\n---\n" + EVENTS.lines().limit(2)
+                    ? "run=" + run + "\nkind=agent\nstate=running\n" + who + "events_bytes=10\nstderr_marker=---stderr\n---\n" + EVENTS.lines().limit(2)
                             .reduce("", (a, b) -> a + b + "\n") + "\n---stderr\n"
-                    : taskState.equals("lost") ? "run=" + run + "\nkind=agent\nstate=lost\n" + who + "events_bytes=400\n---\n" + EVENTS + "\n---stderr\n"
-                    : "run=" + run + "\nkind=agent\nstate=finished\nexit=0\n" + who + "events_bytes=400\n---\n"
+                    : taskState.equals("lost") ? "run=" + run + "\nkind=agent\nstate=lost\n" + who + "events_bytes=400\nstderr_marker=---stderr\n---\n" + EVENTS + "\n---stderr\n"
+                    : "run=" + run + "\nkind=agent\nstate=finished\nexit=0\n" + who + "events_bytes=400\nstderr_marker=---stderr\n---\n"
                             + (finishedEvents != null ? finishedEvents : EVENTS) + "\n---stderr\n";
         };
     }
