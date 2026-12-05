@@ -1550,6 +1550,7 @@ class ArtifactCacheProxyTest {
         assertEquals(plain, miss.text());
         assertTrue(acceptEncodings.contains(JAR + " identity"), acceptEncodings.toString());
         awaitFile(cached(CENTRAL, JAR), plain);
+        assertTrue(acceptEncodings.contains(JAR + ".sha1 identity"), "the sidecar too: " + acceptEncodings);
     }
 
     @Test
