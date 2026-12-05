@@ -672,12 +672,18 @@ libeatmydata preloaded through the default profile (in a VM, every command start
 share is mounted). In both modes the time includes the `sync -f` on the pool that a build
 without flushes would need before it counts as built. With `--git-repo=<bare repository>` it also
 times clones of that repository in a copy of the built template on the same pool, with Git's
-default flushes and with `core.fsync=none`.
+default flushes and with `core.fsync=none`. With `--atime` it times an offline Maven build of
+a Quarkus application in fresh branches on the same pool, with the branch's root mounted
+`relatime` and `noatime`, and records the bytes the pool's device took and how many files the
+build's first reads gave a new read time (#2860). A container boots `relatime` and a VM
+`noatime`, so the files a container's boot reads are counted in neither mode, and a container
+mounted `noatime` from boot would also save their writes. `--modes=none` skips the build rows.
 
 ```shell
 bench/slow-disk-build.sh tpl-java                                     # sata and poor, block pool, containers
 bench/slow-disk-build.sh tpl-java --disks=none,sata,poor --layouts=block,loopfile --types=container,vm --runs=3
 bench/slow-disk-build.sh tpl-java --git-repo=$HOME/quarkus.git          # adds the clone rows
+bench/slow-disk-build.sh tpl-java --atime --modes=none --types=container,vm --runs=5   # the atime rows alone
 ```
 
 It needs root on the block layer and the kernel's dm-delay target: a scratch Fedora VM or the
