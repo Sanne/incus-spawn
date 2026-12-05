@@ -1625,7 +1625,7 @@ Sanne's decision, in the design conversation of #2298: a general mode, not one f
 **The mode.**
 config.yaml's `confirmed-cache:` (`ConfirmedCache`) lists domains, exact names or `*.` wildcards, and a `max-size` (20 GiB by default).
 `ConfirmedCacheHandler` takes every bodyless request to them, through the same `cacheHandler` seam as the other caches.
-A GET goes upstream as the client sent it, its signed link and any credential included, with `If-None-Match` naming the stored copy's `ETag` and no `Accept-Encoding`.
+A GET goes upstream as the client sent it, its signed link and any credential included, with `If-None-Match` naming the stored copy's `ETag` and `Accept-Encoding: identity` in place of the client's, since a request without one accepts any coding.
 A `304` serves the stored bytes, whole or the one range asked for (`Range`, or Azure's `x-ms-range`), with the headers stored beside the copy, less `Content-MD5` and `x-ms-content-crc64` for a range, which they do not describe.
 Upstream checked the caller before it answered, so a caller without access gets upstream's own `403`, never the copy.
 Anything else is relayed as it came, and a whole `200` that may be stored becomes the new copy as it passes (`Upstream.relayResponse` with a tap).

@@ -228,7 +228,7 @@ final class ConfirmedCacheHandler {
             upReq.idleTimeout(upstream.timeoutLeftMillis(started));
             upstream.copyRequestHeaders(req, upReq, host);
             // A copy is served as stored, so it is stored as sent
-            upReq.headers().remove("Accept-Encoding");
+            ArtifactCacheHandler.askForStoredBytes(upReq.headers());
             if (etag != null) upReq.putHeader("If-None-Match", etag);
             return upReq.send();
         });
@@ -300,6 +300,7 @@ final class ConfirmedCacheHandler {
         upstream.requestWithAsyncDns(options).compose(upReq -> {
             upReq.idleTimeout(FILL_IDLE_MILLIS);
             copyHeaders(headers, upReq, host);
+            ArtifactCacheHandler.askForStoredBytes(upReq.headers());
             return upReq.send();
         }).onComplete(ar -> {
             if (ar.failed()) {
