@@ -209,6 +209,10 @@
       "replayed" : {
         "description" : "true when an earlier call with this idempotency_key made it, and this one did not make anything",
         "type" : "boolean"
+      },
+      "warning" : {
+        "description" : "On a replay: why its tasks could not be read",
+        "type" : "string"
       }
     },
     "required" : [ "instance", "template", "workdir", "tools", "supports_delegate" ],

@@ -315,13 +315,13 @@ class McpSessionTest {
         var s = session(3);
         var said = new java.util.ArrayList<String>();
         s.adopt("hung", false);
-        assertTrue(s.wakeIfDormant("hung", "adopt_instance", said::add));
+        assertEquals(McpSession.Wake.STARTED, s.wakeIfDormant("hung", "adopt_instance", said::add));
         assertFalse(backend.stopped.contains("hung"), "the sweep stopped it; adopting starts it again");
         assertEquals(1, said.size(), "a start takes seconds: the client is told");
         assertNull(backend.instances.get("hung").get(Metadata.MCP_DORMANT));
         assertNull(backend.instances.get("hung").get(Metadata.MCP_CPU_SAMPLE), "a later orphaning samples afresh");
         s.adopt("stopped", false);
-        assertFalse(s.wakeIfDormant("stopped", "adopt_instance", said::add));
+        assertEquals(McpSession.Wake.STOPPED, s.wakeIfDormant("stopped", "adopt_instance", said::add));
         assertTrue(backend.stopped.contains("stopped"), "one its session stopped stays stopped, as before");
     }
 
@@ -358,7 +358,7 @@ class McpSessionTest {
         backend.instances.get("hung").remove(Metadata.PENDING_OP); // the sweep's stop ends
         backend.stopped.add("hung");
         s.adopt("hung", false);
-        assertTrue(s.wakeIfDormant("hung", "adopt_instance", m -> { }), "the repeat starts it");
+        assertEquals(McpSession.Wake.STARTED, s.wakeIfDormant("hung", "adopt_instance", m -> { }), "the repeat starts it");
         assertFalse(backend.stopped.contains("hung"));
     }
 
@@ -390,7 +390,7 @@ class McpSessionTest {
         assertEquals(ToolError.Code.UNAVAILABLE, e.code);
         backend.startFailure = null;
         s.adopt("hung", false);
-        assertTrue(s.wakeIfDormant("hung", "adopt_instance", m -> { }), "the retry unavailable promises does the start");
+        assertEquals(McpSession.Wake.STARTED, s.wakeIfDormant("hung", "adopt_instance", m -> { }), "the retry unavailable promises does the start");
         assertFalse(backend.stopped.contains("hung"));
     }
 
