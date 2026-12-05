@@ -69,6 +69,10 @@ class MavenMirrorProxyTest {
     static volatile boolean mirrorThrottlesAsNotFound;
     /** The X-Checksum-SHA1 the proxy sent with its last answer. */
     static volatile String lastChecksumHeader;
+    /** The Content-Encoding the proxy sent with its last answer, if any. */
+    static volatile String lastContentEncoding;
+    /** The mirror labels an artifact with the coding {@link NegotiatedCoding} chooses, its bytes unchanged. */
+    static volatile boolean mirrorNegotiates;
 
     @BeforeAll
     static void start() throws Exception {
@@ -109,6 +113,8 @@ class MavenMirrorProxyTest {
                         req.response().setStatusCode(404).putHeader("Retry-After", "3600").end();
                         return;
                     }
+                    var coding = mirrorNegotiates && !req.path().endsWith(".sha1") ? NegotiatedCoding.chosen(req) : null;
+                    if (coding != null) req.response().putHeader("Content-Encoding", coding);
                     // A storage bucket's mirror sends no checksum header: its .sha1 vouches for the transfer
                     serve(req, mirrorHolds, false);
                 });
@@ -164,6 +170,7 @@ class MavenMirrorProxyTest {
         centralThrottles = false;
         mirrorFails = false;
         mirrorThrottlesAsNotFound = false;
+        mirrorNegotiates = false;
         proxy.upstream.clearBackoffs();
         proxy.artifactCache.mirrorBackoffs.clear();
         proxy.overrideUpstream(CENTRAL, "127.0.0.1", centralPort);
@@ -189,6 +196,7 @@ class MavenMirrorProxyTest {
                 .compose(req -> req.putHeader("Authorization", "Bearer guest-own").send())
                 .compose(resp -> {
                     lastChecksumHeader = resp.getHeader("X-Checksum-SHA1");
+                    lastContentEncoding = resp.getHeader("Content-Encoding");
                     return resp.body().map(b -> new Answer(resp.statusCode(), b.toString(StandardCharsets.UTF_8)));
                 })
                 .toCompletionStage().toCompletableFuture().get(20, TimeUnit.SECONDS);
@@ -227,6 +235,19 @@ class MavenMirrorProxyTest {
         atCentral.clear();
         assertEquals(new Answer(200, CONTENT), get());
         assertEquals(List.of(), atCentral, "confirmed, the copy is trusted for Central's tiers");
+    }
+
+    @Test
+    void theMirrorIsAskedForTheStoredBytes() throws Exception {
+        // A mirror that compresses whenever the request lets it: without Accept-Encoding, any coding (#2963)
+        centralHolds.put(JAR, CONTENT);
+        mirrorHolds.put(MIRRORED, CONTENT);
+        mirrorNegotiates = true;
+
+        assertEquals(new Answer(200, CONTENT), get());
+        assertNull(lastContentEncoding, "the client got a coding the mirror chose");
+        awaitCopy(CONTENT);
+        assertEquals(List.of(), atCentral, "the mirror's copy served the miss");
     }
 
     @Test

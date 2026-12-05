@@ -7,6 +7,7 @@ import dev.incusspawn.util.HttpRedirect;
 import dev.incusspawn.util.HttpValidator;
 
 import io.vertx.core.Future;
+import io.vertx.core.MultiMap;
 import io.vertx.core.Promise;
 import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
@@ -341,7 +342,7 @@ class ArtifactCacheHandler {
         return retryOnceAfterConnect(() -> upstream.requestWithAsyncDns(upstream.probeClient, options)
                         .compose(req -> {
                             upstream.copyRequestHeaders(clientReq, req, domain);
-                            req.headers().remove("Accept-Encoding");
+                            askForStoredBytes(req.headers());
                             return afterConnect(upstream.sendProbe(req, (resp, read) -> resp.end().map(v -> {
                                 var digest = ManifestCache.usableDigest(resp.getHeader("Docker-Content-Digest"));
                                 var status = Upstream.status(resp);
@@ -439,7 +440,7 @@ class ArtifactCacheHandler {
             upReq.idleTimeout(upstream.timeoutLeftMillis(started));
             upstream.copyRequestHeaders(clientReq, upReq, domain);
             // The copy is served as stored, so it is stored as sent
-            upReq.headers().remove("Accept-Encoding");
+            askForStoredBytes(upReq.headers());
             upReq.send().onSuccess(upResp -> {
                 upstream.throttles.answered(domain, Upstream.status(upResp));
                 var answered = ManifestCache.usableDigest(upResp.getHeader("Docker-Content-Digest"));
@@ -613,9 +614,8 @@ class ArtifactCacheHandler {
             // Never Connection: close, here or on a redirect or resume, so the connection is pooled
             // again (#2082). A server that closes anyway loses nothing: ResponseHold (#2088)
 
-            // Don't let upstream gzip the response — we cache raw bytes
-            // and serve them directly via sendFile on cache hits.
-            upReq.headers().remove("Accept-Encoding");
+            // The copy is served as stored by sendFile on a hit, so it is stored as sent
+            askForStoredBytes(upReq.headers());
 
             upReq.send().onSuccess(upResp -> {
                 var statusCode = Upstream.status(upResp);
@@ -794,6 +794,7 @@ class ArtifactCacheHandler {
             redReq.idleTimeout(upstream.timeoutLeftMillis(started));
             // With its port when not 443, as the target's own Host names it
             redReq.putHeader("Host", dev.incusspawn.util.Authority.of(redirectHost, redirectPort));
+            askForStoredBytes(redReq.headers());
 
             redReq.send().onSuccess(redResp -> {
                 var statusCode = Upstream.status(redResp);
@@ -2518,6 +2519,7 @@ class ArtifactCacheHandler {
         upstream.requestWithAsyncDns(options).onSuccess(req -> {
             req.idleTimeout(wait);
             req.putHeader("Host", mirror.authority());
+            askForStoredBytes(req.headers());
             req.send().onSuccess(resp -> {
                 var status = Upstream.status(resp);
                 // Under the mirror's own name and port: its limit is not the repository's
@@ -2871,6 +2873,16 @@ class ArtifactCacheHandler {
                         // A sidecar is uploaded apart from its artifact: no confirmation where releases are replaced
                         : revalidation.servesOnlyConfirmed() ? Future.succeededFuture(SidecarAnswer.UNUSABLE)
                         : fetchSidecar(domain, path + revalidation.headerChecksum().extension));
+    }
+
+    /**
+     * Asks upstream for the bytes as stored, never only removing the client's
+     * {@code Accept-Encoding}: a request without one accepts any coding (RFC 9110 §12.5.3), and a
+     * body in a coding other than gzip is relayed to a client that may not decode it and never
+     * cached (#2963). A resume repeats the first request's headers, this one included.
+     */
+    static void askForStoredBytes(MultiMap headers) {
+        headers.set("Accept-Encoding", "identity");
     }
 
     private static RequestOptions probeOptions(HttpMethod method, String host, int port, String uri) {

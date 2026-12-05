@@ -65,6 +65,8 @@ class ManifestCacheProxyTest {
     static volatile boolean throttled;
     /** A manifest by digest is answered with other bytes than the digest names. */
     static volatile boolean corrupt;
+    /** A manifest's GET is labelled with the coding {@link NegotiatedCoding} chooses, its bytes unchanged. */
+    static volatile boolean negotiates;
 
     static final AtomicInteger repositories = new AtomicInteger();
     String repository;
@@ -114,6 +116,7 @@ class ManifestCacheProxyTest {
         hits.clear();
         throttled = false;
         corrupt = false;
+        negotiates = false;
     }
 
     static void answer(HttpServerRequest req) {
@@ -154,6 +157,8 @@ class ManifestCacheProxyTest {
         if (req.method() == HttpMethod.HEAD) {
             resp.putHeader("Content-Length", String.valueOf(body.length())).end();
         } else {
+            var coding = negotiates ? NegotiatedCoding.chosen(req) : null;
+            if (coding != null) resp.putHeader("Content-Encoding", coding);
             resp.end(corrupt ? body + " " : body);
         }
     }
@@ -318,6 +323,19 @@ class ManifestCacheProxyTest {
         assertTrue(byTag.startsWith("HTTP/1.1 429"), byTag);
         assertTrue(byDigest.startsWith("HTTP/1.1 429"), byDigest);
         assertFalse(ManifestCache.isPublic(REGISTRY, repository, pushed));
+    }
+
+    /** A registry that compresses whenever the request lets it: without Accept-Encoding, any coding (#2963). */
+    @Test
+    void registryIsAskedForTheStoredBytes() throws Exception {
+        negotiates = true;
+        var digest = digestOf(latest.get(repository));
+
+        var answer = pull(digest, CALLER);
+
+        assertOk(answer, latest.get(repository));
+        assertFalse(answer.contains("Content-Encoding"), answer);
+        awaitCopy(latest.get(repository));
     }
 
     /** Bytes that do not match their digest reach the client, which checks them, but never the cache. */
