@@ -1144,6 +1144,17 @@ class TaskScriptsTest {
     }
 
     @Test
+    void stdoutAndStderrContainingStderrSentinelArePreserved() throws Exception {
+        var id = "t64-abc";
+        sh(TaskScripts.launch(id, 1, Tasks.COMMAND, TaskScripts.commandRun(id, work.toString(), Map.of(),
+                "printf 'out1\\n---stderr\\nout2\\n'; printf 'err1\\n---stderr\\nerr2\\n' >&2")), "");
+        var status = awaitFinished(id);
+        assertEquals(0, status.exit());
+        assertEquals("out1\n---stderr\nout2", status.output());
+        assertEquals("err1\n---stderr\nerr2\n", status.stderr());
+    }
+
+    @Test
     void aTaskStartedUnderAKeyListsItForAnAdoptingSession() throws Exception {
         sh(TaskScripts.launch("t1-abc", 1, Tasks.COMMAND,
                 TaskScripts.commandRun("t1-abc", work.toString(), Map.of(), "true"), "issue-1011:impl.v2_x"), "");

@@ -7,8 +7,10 @@ import java.util.Base64;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -343,6 +345,8 @@ final class TaskScripts {
      */
     static String status(String taskId, int tailBytes) {
         var d = dir(taskId);
+        // Per-call boundary so literal "---stderr" lines in task stdout or stderr cannot split output.
+        var stderrMarker = String.format(Locale.ROOT, "---stderr-%016x", ThreadLocalRandom.current().nextLong());
         return "D=" + d + "; [ -d \"$D\" ] || { echo state=missing; exit 0; }; id=" + taskId + "; " + RUN_STATE
                 + "k=$(" + readFile("$D/kind") + "); echo run=$n; echo kind=$k; echo state=$s; "
                 // When the run started (it writes current once launched) and last wrote output.
@@ -360,15 +364,17 @@ final class TaskScripts {
                 + NOT_A_SESSION_ID + ") ;; *) " + antigravityConversationExists("\"$sid\"") + " || echo session_gone=1;; esac;; esac; "
                 + Presence.script("presence=") + "; "
                 // Size and last write of the events in one stat: this runs on every status read.
-                + "set -- $(stat -c '%s %Y' \"$D/events-$n.jsonl\" 2>/dev/null); echo events_bytes=${1:-0}; echo activity=$2; echo ---; "
+                + "set -- $(stat -c '%s %Y' \"$D/events-$n.jsonl\" 2>/dev/null); echo events_bytes=${1:-0}; echo activity=$2; "
+                + "echo stderr_marker=" + stderrMarker + "; echo ---; "
                 + ifFile("$D/events-$n.jsonl", "tail -c " + tailBytes) + "; echo; "
-                + ifFile("$D/outcome-$n.json", "head -c 16384") + "; echo; echo ---stderr; "
+                + ifFile("$D/outcome-$n.json", "head -c 16384") + "; echo; echo " + stderrMarker + "; "
                 + ifFile("$D/stderr-$n.log", "tail -c 2000") + "; "
                 + ifFile("$D/runner-$n.log", "tail -c 2000") + "; "
                 + "else a=; for t in $(stat -c %Y \"$D/stdout\" \"$D/stderr\" 2>/dev/null); do [ \"$t\" -gt \"${a:-0}\" ] && a=$t; done; echo activity=$a; "
                 + "echo stdout_bytes=$(stat -c %s \"$D/stdout\" 2>/dev/null || echo 0); "
-                + "echo stderr_bytes=$(stat -c %s \"$D/stderr\" 2>/dev/null || echo 0); echo ---; "
-                + ifFile("$D/stdout", "tail -c " + tailBytes) + "; echo; echo ---stderr; "
+                + "echo stderr_bytes=$(stat -c %s \"$D/stderr\" 2>/dev/null || echo 0); "
+                + "echo stderr_marker=" + stderrMarker + "; echo ---; "
+                + ifFile("$D/stdout", "tail -c " + tailBytes) + "; echo; echo " + stderrMarker + "; "
                 + ifFile("$D/stderr", "tail -c " + tailBytes) + "; fi; "
                 // A run that just started has no output files yet: that is not a failure.
                 + "exit 0";
