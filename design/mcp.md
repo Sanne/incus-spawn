@@ -164,6 +164,7 @@ A keyed `create_instance` or `delegate` that repeats the call which made a dorma
 A replay whose task read fails keeps the instance held, with its tasks unread.
 A repeated `delegate` is then refused `unavailable` until a read succeeds, since without the tasks it would start a second one; a `create_instance` gets a warning instead.
 Every read of an instance's tasks marks them unread from its start until one succeeds (`Tasks.unread`), whichever call reads them.
+`adopt_instance` and a replay mark them once they hold the instance, so an adoption or a wake that fails after taking the hold leaves them unread.
 The take-back after a restart marks every instance it holds again, before its background read of a running one begins, so a stopped one started outside `isx mcp` is read by its first keyed replay.
 A replay of an instance whose tasks are unread reads them itself first.
 So does a keyed `delegate` that names the instance, a keyed `exec(background)`, and `start_instance` on one already running, since something outside `isx mcp` may have started it.
