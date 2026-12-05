@@ -463,6 +463,18 @@ class TuiCharacterisationTest {
     }
 
     @Test
+    void branchShowsErrorInsteadOfCrashingWhenIncusReadFails() {
+        var daemon = new FakeIncusDaemon();
+        var tui = tui(true, daemon);
+        tui.incus = daemon.clientReachableWhen(() -> false, System::nanoTime);
+
+        press(tui, ENTER);
+        assertEquals(Tui.Mode.ERROR, tui.mode());
+        press(tui, ESC);
+        assertEquals(Tui.Mode.BROWSE, tui.mode());
+    }
+
+    @Test
     void branchFromAVm() {
         var tui = tui();
         press(tui, TAB);
