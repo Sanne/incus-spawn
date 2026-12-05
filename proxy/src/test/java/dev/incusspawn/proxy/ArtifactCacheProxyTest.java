@@ -147,6 +147,10 @@ class ArtifactCacheProxyTest {
     static volatile String rangeEncoding;
     /** The Content-Encoding GETs claim, if any, their bytes unchanged. */
     static volatile String encoding;
+    /** Whether a 200 to a GET claims the coding {@link NegotiatedCoding} chooses for it, its bytes unchanged. */
+    static volatile boolean negotiates;
+    /** Each GET's path with the Accept-Encoding it came with, if any. */
+    static final List<String> acceptEncodings = new java.util.concurrent.CopyOnWriteArrayList<>();
     /** Bytes a 206 sends past the end of the file, its Content-Range still right. */
     static volatile int rangeExtraBytes;
     static final List<String> rangesAsked = new java.util.concurrent.CopyOnWriteArrayList<>();
@@ -248,7 +252,10 @@ class ArtifactCacheProxyTest {
         var host = req.authority().host();
         var key = host + " " + req.path();
         hits.computeIfAbsent(req.method() + " " + key, k -> new AtomicInteger()).incrementAndGet();
-        if (req.method() == HttpMethod.GET) getConnections.add(req.path() + " " + req.getHeader("Connection"));
+        if (req.method() == HttpMethod.GET) {
+            getConnections.add(req.path() + " " + req.getHeader("Connection"));
+            acceptEncodings.add(req.path() + " " + req.getHeader("Accept-Encoding"));
+        }
         var arrivalGate = arrivalGates.get(req.method() + " " + key);
         if (arrivalGate != null && !arrivalGate.isDone()) {
             var context = vertx.getOrCreateContext();
@@ -355,6 +362,8 @@ class ArtifactCacheProxyTest {
         if (currentLastModified != null && reply.status() == 200) resp.putHeader("Last-Modified", currentLastModified);
         var currentEncoding = encoding;
         if (currentEncoding != null && reply.status() == 200) resp.putHeader("Content-Encoding", currentEncoding);
+        var negotiated = negotiates && req.method() == HttpMethod.GET ? NegotiatedCoding.chosen(req) : null;
+        if (negotiated != null && reply.status() == 200) resp.putHeader("Content-Encoding", negotiated);
         var currentDate = date;
         if (currentDate != null) resp.putHeader("Date", currentDate);
         var range = req.getHeader("Range");
@@ -456,6 +465,8 @@ class ArtifactCacheProxyTest {
         ignoreIfRange = false;
         rangeEncoding = null;
         encoding = null;
+        negotiates = false;
+        acceptEncodings.clear();
         rangeExtraBytes = 0;
         nextGetDelayMs = 0;
         proxy.upstream.probeReadIdleSeconds = 1;
@@ -608,6 +619,14 @@ class ArtifactCacheProxyTest {
     static Future<Response> getAsync(String host, String path) {
         return sendAsync(host, path, resp -> resp.body().map(b -> new Response(resp.statusCode(), b.getBytes(),
                 resp.getHeader("X-Checksum-SHA1"), resp.headers())));
+    }
+
+    /** A GET through the proxy that sends {@code Accept-Encoding: <accepted>}. */
+    static Response getAccepting(String host, String path, String accepted) throws Exception {
+        return requestAsync(host, path, req -> req.putHeader("Accept-Encoding", accepted).send()
+                        .compose(resp -> resp.body().map(b -> new Response(resp.statusCode(), b.getBytes(),
+                                resp.getHeader("X-Checksum-SHA1"), resp.headers()))))
+                .toCompletionStage().toCompletableFuture().get(20, TimeUnit.SECONDS);
     }
 
     /** A GET through the proxy, its response handled by {@code read}, all on the client's context. */
@@ -1515,6 +1534,39 @@ class ArtifactCacheProxyTest {
         await("the upstream connection to close", () -> cutConnectionsClosed.get() > 0);
         assertTrue(noDownloadInFlight(cached(CENTRAL, JAR).getParent()), "no temp file");
         assertStaysAbsent(cached(CENTRAL, JAR));
+    }
+
+    @Test
+    void missAsksUpstreamForTheStoredBytesWhateverTheClientAccepts() throws Exception {
+        // An upstream that compresses whenever the request lets it: without Accept-Encoding, any coding (#2963)
+        var plain = "plain jar payload, never compressed on the way";
+        publish(CENTRAL, JAR, plain, "SHA-1", ".sha1");
+        negotiates = true;
+
+        var miss = getAccepting(CENTRAL, JAR, "br");
+
+        assertEquals(200, miss.status());
+        assertNull(miss.headers().get("Content-Encoding"), "the client got a coding upstream chose");
+        assertEquals(plain, miss.text());
+        assertTrue(acceptEncodings.contains(JAR + " identity"), acceptEncodings.toString());
+        awaitFile(cached(CENTRAL, JAR), plain);
+    }
+
+    @Test
+    void redirectTargetIsAskedForTheStoredBytes() throws Exception {
+        var plain = "plain jar payload behind a redirect";
+        var bytes = plain.getBytes(StandardCharsets.UTF_8);
+        var cdnPath = "/cdn/lib-1.0.jar";
+        routes.put(CENTRAL + " " + JAR, new Reply(302, null, "https://" + CENTRAL + cdnPath));
+        routes.put(CENTRAL + " " + cdnPath, new Reply(200, bytes, null, hex("SHA-1", bytes)));
+        negotiates = true;
+
+        var miss = getAccepting(CENTRAL, JAR, "br");
+
+        assertNull(miss.headers().get("Content-Encoding"), "the client got a coding the redirect target chose");
+        assertEquals(plain, miss.text());
+        assertTrue(acceptEncodings.contains(cdnPath + " identity"), acceptEncodings.toString());
+        awaitFile(cached(CENTRAL, JAR), plain);
     }
 
     @Test
