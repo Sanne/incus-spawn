@@ -71,8 +71,6 @@ final class McpTools {
     private final ModelCheck modelCheck;
     private final HostToolRunner hostToolRunner;
     private final AtomicLong runs = new AtomicLong();
-    /** Held instances whose tasks a read could not get, which a keyed replay reads before it goes on. */
-    private final java.util.Set<String> tasksUnread = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final String runPrefix = ExecScript.runPrefix();
 
     McpTools(McpSession session, InstanceBackend backend, TemplatePolicy policy, Tasks tasks) {
@@ -754,13 +752,13 @@ final class McpTools {
      * adopt_instance does. A running instance whose tasks cannot be read is let go of again, or
      * when this session held it already or just woke it, kept and remembered as unread, and the
      * call refused: without them, a repeated delegate would not find its task and start a second
-     * one. Every task read that fails on a held instance marks it so ({@link #tasksUnread}). A stopped
+     * one. Every task read that fails marks the instance so ({@link Tasks#unread}). A stopped
      * non-dormant instance has its tasks read by start_instance.
      */
     private void adoptForReplay(String tool, String name, java.util.Map<String, String> config, String key,
                                 boolean adopt, ToolContext ctx) {
         var dormant = config.containsKey(Metadata.MCP_DORMANT);
-        if (!adopt && !dormant && !tasksUnread.contains(name)) return;
+        if (!adopt && !dormant && !tasks.unread(name)) return;
         if (adopt) session.adopt(name, false, tool);
         var waking = System.nanoTime();
         boolean woke;
@@ -775,7 +773,6 @@ final class McpTools {
         }
         try {
             tasks.adopt(name);
-            tasksUnread.remove(name);
         } catch (RuntimeException e) {
             // A dormant instance wakeIfDormant let through is running now, whatever the listing said.
             if (!woke && !dormant && !InstanceBackend.running(config)) return;
@@ -789,8 +786,7 @@ final class McpTools {
                 }
                 session.abandon(name, McpSession.Hold.RELEASED);
             } else {
-                tasksUnread.add(name);
-            }
+                }
             throw new ToolError(ToolError.Code.UNAVAILABLE, "idempotency_key '" + key + "' made '" + name + "', but its tasks "
                     + "could not be read (" + e.getMessage() + "); call again.");
         }
@@ -970,9 +966,7 @@ final class McpTools {
         String warning = null;
         try {
             tasks.adopt(name).forEach(ids::add);
-            tasksUnread.remove(name);
         } catch (RuntimeException e) {
-            tasksUnread.add(name);
             warning = "its tasks could not be read, so their ids do not work here: " + e.getMessage();
         }
         var node = JqObject.builder(6)
@@ -1800,11 +1794,9 @@ final class McpTools {
         var note = "";
         try {
             var ids = tasks.adopt(name);
-            tasksUnread.remove(name);
             ids.forEach(taskIds::add);
             if (!ids.isEmpty()) note = " Its tasks: " + String.join(", ", ids) + ".";
         } catch (RuntimeException e) {
-            tasksUnread.add(name);
             var why = "could not be read, so their ids may not work here: " + e.getMessage();
             node.put("warning", "its tasks " + why);
             note = " Its tasks " + why;

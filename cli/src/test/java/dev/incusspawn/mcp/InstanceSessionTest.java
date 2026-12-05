@@ -200,6 +200,42 @@ class InstanceSessionTest {
         assertThrows(ToolError.class, () -> next.reserve(TEMPLATE, null, null, null, null));
     }
 
+    /**
+     * A worker taken back whose task read failed is unread: a keyed delegate repeating the call
+     * that made it is refused until its tasks are read, never starting a second task.
+     */
+    @Test
+    void aKeyedDelegateAfterATakeBackThatCouldNotReadTheTasksReadsThemFirst() throws Exception {
+        var first = connect();
+        var name = first.reserve(TEMPLATE, null, null, null, null);
+        backend.create(TEMPLATE, name, first.stamps(null, "k-resumed"), NetworkMode.FULL);
+        first.created(name);
+
+        var failList = new AtomicBoolean(true);
+        var listReads = new java.util.concurrent.atomic.AtomicInteger();
+        backend.instanceResponder = (instance, script) -> {
+            if (!script.equals(TaskScripts.list())) return "";
+            listReads.incrementAndGet();
+            if (failList.get()) throw new ToolError(ToolError.Code.UNAVAILABLE, "exec failed");
+            return "";
+        };
+        var next = connect();
+        var served = new Served(next, () -> config);
+        var delegate = "{\"instruction\":\"x\",\"template\":\"tpl-dev\",\"idempotency_key\":\"k-resumed\"}";
+        var refused = served.call("delegate", delegate);
+        assertTrue(next.holds(name), "taken back");
+        assertEquals("unavailable", refused.path("_meta").path(ToolResult.ERROR_META).path("code").asText(),
+                refused.toString());
+        dev.incusspawn.util.Eventually.holdsWithin(java.time.Duration.ofSeconds(5), () -> listReads.get() >= 2);
+        assertTrue(backend.scripts.stream().allMatch(TaskScripts.list()::equals), "no task was started: " + backend.scripts);
+
+        failList.set(false);
+        var replayed = served.call("delegate", delegate);
+        assertFalse(replayed.path("isError").asBoolean(false), replayed.toString());
+        assertTrue(backend.scripts.stream().anyMatch(s -> !s.equals(TaskScripts.list())),
+                "the retry read the tasks and went on to start the task: " + backend.scripts);
+    }
+
     /** No call goes ahead without what it could not take back: here, a create past the cap. */
     @Test
     void noCallRunsWithoutWhatItCouldNotTakeBack() throws Exception {
