@@ -102,7 +102,9 @@ A unit that reads `activating`, systemd waiting out `RestartSec` to start a prox
 `ProxyService.restart` counts it as restarted the same way, so `isx proxy restart` and doctor's restart remedies fail when the proxy does not answer within that wait.
 A proxy that systemd stopped for a configuration error (exit 78) is named as that, in each of them and in `isx proxy start` (`ProxyService.notAnsweringAfterRestart`).
 An agent that needs something of the person at its first start says so under its step (`ToolSetup.firstStartNote`): Antigravity CLI on a Google account signs in from the instance.
-Under the box come the commands for later: return to the instance, see your instances, edit the template, the templates guide and `isx init`.
+Under the box come the commands for later: return to the instance, see your instances, edit the template, the guide to what to set up next and `isx init`.
+That guide, `docs/guides/next.md`, routes to the other guides and the reference: a template for the person's project, more agents and accounts, the tools that run agents in parallel, the IDEs, Git and the caches.
+It takes the place of a link to the templates reference, which it links first, so the list stays as short and a person who wants more than a template finds it.
 No line is wider than the box, which `InitFirstRunTest#everyLineOfTheClosingBoxEndsAtItsBorderAsTheTerminalDrawsIt` holds with escapes on: a link is an OSC 8 string, whose URL the terminal does not draw, and padding counted it until #2528.
 
 **A run that stops half way says how to go on.**
