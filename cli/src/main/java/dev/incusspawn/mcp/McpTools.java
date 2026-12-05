@@ -701,13 +701,15 @@ final class McpTools {
         var adopt = session.replayable(name, config, key);
         var info = policy.requireLineage(McpSession.templateOf(config));
         requireSameInstance(key, name, config, template, source, networkMode, listing);
-        adoptForReplay("create_instance", name, config, key, adopt, ctx);
+        var warning = adoptForReplay("create_instance", name, config, key, adopt, ctx);
         McpAuditLog.record(session.id, "create_instance", name, null, 0, "replayed key=" + key);
         var node = instanceNode(name, info, config.get(Metadata.MCP_PURPOSE), forkedFrom(config),
                 config.get(Metadata.STATIC_IP), IncusInstanceBackend.workdir(config),
                 McpSession.networkModeOf(config), McpSession.instanceTypeOf(config));
         node = node.with("replayed", JqBoolean.TRUE);
-        return ToolResult.json(node, "An earlier call with this idempotency_key made it; this call did not make another.");
+        if (warning != null) node = node.with("warning", io.hyperfoil.tools.jjq.value.JqString.of(warning));
+        return ToolResult.json(node, "An earlier call with this idempotency_key made it; this call did not make another."
+                + (warning == null ? "" : " But " + warning + "."));
     }
 
     /** Refuse a call under {@code key} that asks for another instance than the one the key made. */
@@ -749,46 +751,45 @@ final class McpTools {
     /**
      * Adopt {@code name} for a call to {@code tool} repeating the create that made it under
      * {@code key}, waking it if it was stopped while dormant and reading its tasks, as
-     * adopt_instance does. A running instance whose tasks cannot be read is let go of again, or
-     * when this session held it already or just woke it, kept and remembered as unread, and the
-     * call refused: without them, a repeated delegate would not find its task and start a second
-     * one. Every task read that fails marks the instance so ({@link Tasks#unread}). A stopped
-     * non-dormant instance has its tasks read by start_instance.
+     * adopt_instance does. When they cannot be read the instance stays held and its tasks
+     * {@link Tasks#unread}, so every later replay reads them first: a delegate is refused until
+     * then, since without them it would not find its task and start a second one, and any other
+     * call gets the returned warning. A stopped instance has its tasks read by start_instance.
+     * Returns that warning, or null.
      */
-    private void adoptForReplay(String tool, String name, java.util.Map<String, String> config, String key,
-                                boolean adopt, ToolContext ctx) {
-        var dormant = config.containsKey(Metadata.MCP_DORMANT);
-        if (!adopt && !dormant && !tasks.unread(name)) return;
+    private String adoptForReplay(String tool, String name, java.util.Map<String, String> config, String key,
+                                  boolean adopt, ToolContext ctx) {
+        if (!adopt && !config.containsKey(Metadata.MCP_DORMANT) && !tasks.unread(name)) return null;
+        // Unread before the hold is taken: a failed adoption or wake leaves it so, for the next keyed call.
+        tasks.markUnread(name);
         if (adopt) session.adopt(name, false, tool);
         var waking = System.nanoTime();
-        boolean woke;
+        McpSession.Wake wake;
         try {
-            woke = session.wakeIfDormant(name, tool, ctx::progress);
-            if (woke) {
+            wake = session.wakeIfDormant(name, tool, ctx::progress);
+            if (wake == McpSession.Wake.STARTED) {
                 McpAuditLog.record(session.id, tool, name, null, millisSince(waking), "started(dormant)");
             }
         } catch (ToolError e) {
             McpAuditLog.record(session.id, tool, name, null, millisSince(waking), "failed: " + e.getMessage());
             throw e;
         }
+        // Not running as wakeIfDormant read it: no read can succeed, so start_instance or the next keyed
+        // call reads them. A delegate is refused in the words its state calls for, unless it runs by now.
+        if (wake == McpSession.Wake.STOPPED) {
+            if (!"delegate".equals(tool)) return null;
+            session.requireRunning(name);
+        }
         try {
             tasks.adopt(name);
+            return null;
         } catch (RuntimeException e) {
-            // A dormant instance wakeIfDormant let through is running now, whatever the listing said.
-            if (!woke && !dormant && !InstanceBackend.running(config)) return;
-            // One this call started stays held: let go of, it would run unwatched for a new orphan grace.
-            if (adopt && !woke) {
-                try {
-                    backend.stamp(name, java.util.Map.of(Metadata.MCP_ORPHANED,
-                            Orphans.orphanedStamp(java.time.Instant.now(), session.id.toString())));
-                } catch (RuntimeException stampError) {
-                    McpLog.log("could not stamp " + name + " orphaned after task adoption failed: " + stampError.getMessage());
-                }
-                session.abandon(name, McpSession.Hold.RELEASED);
-            } else {
-                }
-            throw new ToolError(ToolError.Code.UNAVAILABLE, "idempotency_key '" + key + "' made '" + name + "', but its tasks "
-                    + "could not be read (" + e.getMessage() + "); call again.");
+            var why = "its tasks could not be read (" + e.getMessage() + ")";
+            if (!"delegate".equals(tool)) {
+                return why + ", so their ids do not work here until the next keyed call, adopt_instance or start_instance reads them";
+            }
+            throw new ToolError(ToolError.Code.UNAVAILABLE, "idempotency_key '" + key + "' made '" + name + "', but "
+                    + why + "; call again.");
         }
     }
 
@@ -955,7 +956,7 @@ final class McpTools {
         // Also on a repeat: a session that already holds it may not have started it yet.
         var waking = System.nanoTime();
         try {
-            if (session.wakeIfDormant(name, "adopt_instance", ctx::progress)) {
+            if (session.wakeIfDormant(name, "adopt_instance", ctx::progress) == McpSession.Wake.STARTED) {
                 McpAuditLog.record(session.id, "adopt_instance", name, null, millisSince(waking), "started(dormant)");
             }
         } catch (ToolError e) {

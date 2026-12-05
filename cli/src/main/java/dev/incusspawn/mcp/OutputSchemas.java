@@ -88,6 +88,7 @@ final class OutputSchemas {
                 .bool("supports_ask", null, false)
                 .string("summary_agent", null, false)
                 .bool("replayed", REPLAYED, false)
+                .string("warning", "On a replay: why its tasks could not be read", false)
                 .build();
     }
 

@@ -158,12 +158,13 @@ Stop rather than freeze: a frozen instance returns no memory, the resource that 
 Adoption itself clears `mcp-cpu-sample` but leaves that stamp, so a repeated `adopt_instance` on an instance the session already holds still does the start.
 A start that fails is `unavailable`, with the instance held, and the retry `unavailable` promises is the same call.
 A start refused as `refused` or `not_found` keeps its code, since no retry can succeed until the user acts.
-A keyed `create_instance` or `delegate` that repeats the call which made a dormant instance wakes it the same way before it reads its tasks (`McpTools.adoptForReplay`), and a failure there says to repeat that call.
-When its tasks could not be read and the session holds the instance, because it held it already or the replay woke it, the session keeps it and remembers the tasks as unread, so the retry reads them before a repeated `delegate` could start a second task.
-Every read of an instance's tasks marks them unread from its start until one succeeds (`Tasks.unread`): a replay's, `adopt_instance`'s, `start_instance`'s, and the take-back's after a restart, which marks them before its background read begins.
-A replay meanwhile reads them itself.
 `start_instance` and `stop_instance` clear a stamp left that way: once the holder has started or stopped the instance itself, a later adoption must not start what an agent stopped on purpose.
 The delegate's run was cut off, so it reads as over, and `send_message` resumes its conversation from the recorded `session_id`.
+A keyed `create_instance` or `delegate` that repeats the call which made a dormant instance wakes it the same way before it reads its tasks (`McpTools.adoptForReplay`), and a failure there says to repeat that call.
+A replay whose task read fails keeps the instance held, with its tasks unread.
+A repeated `delegate` is then refused `unavailable` until a read succeeds, since without the tasks it would start a second one; a `create_instance` gets a warning instead.
+Every read of an instance's tasks marks them unread from its start until one succeeds (`Tasks.unread`), whichever call reads them, and the take-back after a restart marks them before its background read begins.
+A replay of an instance whose tasks are unread reads them itself first.
 The sweep's stop can outlast adoption's 30 s wait for its mark (the stop alone may take Incus's 30 s graceful timeout): reported adopted then, the instance would be stopped under its new holder with nothing saying so.
 So an adoption that still finds the sweep's `stopping` mark after the wait holds the instance (it is stamped as the session's) but is refused `busy`, and the repeat starts it once the stop is done.
 `list_instances` adds `dormant_since` and `dormant_until` to such an orphan, which stays `state: orphaned`.

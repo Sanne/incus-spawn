@@ -540,12 +540,15 @@ final class McpSession {
      * Start {@code name}, which this session holds, if the orphan sweep stopped it as dormant --
      * any {@link Metadata#MCP_DORMANT} stamp, including one a sweep wrote for the previous holder
      * just after this session's adoption -- and clear the stamp. Adoption leaves the stamp for
-     * this, so a retry after a start that failed still starts it. Returns whether it started it.
+     * this, so a retry after a start that failed still starts it. Returns what it did, from its
+     * own read of the instance, never a listing taken before it: another call may have woken it.
      * {@code tool} is the call that wakes it, the one a failure says to repeat.
      */
-    boolean wakeIfDormant(String name, String tool, java.util.function.Consumer<String> progress) {
+    Wake wakeIfDormant(String name, String tool, java.util.function.Consumer<String> progress) {
         var metadata = backend.metadata(name);
-        if (metadata == null || !metadata.containsKey(Metadata.MCP_DORMANT)) return false;
+        if (metadata == null) throw new ToolError(ToolError.Code.NOT_FOUND, "'" + name + "' does not exist any more.");
+        // Frozen or in error counts as stopped too: an exec in it cannot read the tasks.
+        if (!metadata.containsKey(Metadata.MCP_DORMANT)) return InstanceBackend.running(metadata) ? Wake.RUNNING : Wake.STOPPED;
         if (Metadata.OP_STOPPING.equals(Metadata.pendingOp(metadata))) throw stillStopping(name, tool);
         var stopped = InstanceBackend.stopped(metadata);
         if (stopped) {
@@ -566,8 +569,11 @@ final class McpSession {
         var unset = new HashMap<String, String>();
         unset.put(Metadata.MCP_DORMANT, null);
         backend.stamp(name, unset);
-        return stopped;
+        return stopped ? Wake.STARTED : Wake.RUNNING;
     }
+
+    /** What {@link #wakeIfDormant} found: it started the instance, or it was running, or not running and not dormant. */
+    enum Wake { STARTED, RUNNING, STOPPED }
 
     private boolean supportsDelegate(String template) {
         return backend.template(template).map(InstanceBackend.TemplateInfo::supportsDelegate).orElse(false);

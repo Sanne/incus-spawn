@@ -1127,7 +1127,7 @@ class McpToolsTest {
     }
 
     @Test
-    void failedTaskAdoptionDuringReplayStampsOrphanedSoInstanceStaysVisibleAndReplayable() throws Exception {
+    void aCreateReplayWhoseTaskReadFailsKeepsTheInstanceAndWarns() throws Exception {
         var created = call("create_instance", "{\"template\":\"tpl-java\",\"idempotency_key\":\"k-replay\"}");
         assertFalse(created.path("isError").asBoolean(false), text(created));
         var name = created.path("structuredContent").path("instance").asText();
@@ -1135,28 +1135,25 @@ class McpToolsTest {
         wire(new SessionId(5151, 2), s -> false);
 
         var failList = new java.util.concurrent.atomic.AtomicBoolean(true);
+        var listReads = new java.util.concurrent.atomic.AtomicInteger();
         backend.instanceResponder = (instance, script) -> {
-            if (script.equals(TaskScripts.list()) && failList.get()) {
-                throw new ToolError(ToolError.Code.UNAVAILABLE, "exec failed");
+            if (script.equals(TaskScripts.list())) {
+                listReads.incrementAndGet();
+                if (failList.get()) throw new ToolError(ToolError.Code.UNAVAILABLE, "exec failed");
             }
             return "";
         };
 
-        var failed = call("create_instance", "{\"template\":\"tpl-java\",\"idempotency_key\":\"k-replay\"}");
-        assertEquals("unavailable", code(failed), text(failed));
-        assertFalse(session.holds(name));
-        assertTrue(Orphans.releasedByHolder(backend.instances.get(name)),
-                "instance must carry MCP_ORPHANED for the abandoning session so it remains visible and counted");
-
-        var listed = call("list_instances", "{}").path("structuredContent").path("instances").asList();
-        assertTrue(listed.stream().anyMatch(i -> name.equals(i.path("instance").asText())
-                && "orphaned".equals(i.path("state").asText())), listed.toString());
+        var warned = call("create_instance", "{\"template\":\"tpl-java\",\"idempotency_key\":\"k-replay\"}");
+        assertFalse(warned.path("isError").asBoolean(false), text(warned));
+        assertTrue(warned.path("structuredContent").path("warning").asText().contains("exec failed"), text(warned));
+        assertTrue(session.holds(name), "kept, its tasks unread, rather than let go of");
 
         failList.set(false);
         var retried = call("create_instance", "{\"template\":\"tpl-java\",\"idempotency_key\":\"k-replay\"}");
         assertFalse(retried.path("isError").asBoolean(false), text(retried));
-        assertEquals(name, retried.path("structuredContent").path("instance").asText());
-        assertTrue(session.holds(name));
+        assertTrue(retried.path("structuredContent").path("warning").isNull(), text(retried));
+        assertEquals(2, listReads.get(), "the next replay read the tasks again");
     }
 
     @Test
@@ -1210,7 +1207,7 @@ class McpToolsTest {
         };
 
         var failed = call("create_instance", "{\"template\":\"tpl-java\",\"idempotency_key\":\"k-held\"}");
-        assertEquals("unavailable", code(failed), text(failed));
+        assertTrue(failed.path("structuredContent").path("warning").isString(), text(failed));
         assertTrue(session.holds(name));
         assertFalse(backend.stopped.contains(name));
         assertFalse(backend.instances.get(name).containsKey(Metadata.MCP_DORMANT));
@@ -1219,7 +1216,7 @@ class McpToolsTest {
         failList.set(false);
         var retried = call("create_instance", "{\"template\":\"tpl-java\",\"idempotency_key\":\"k-held\"}");
         assertFalse(retried.path("isError").asBoolean(false), text(retried));
-        assertEquals(2, listReads.get(), "the retry the refusal promised must read the tasks again");
+        assertEquals(2, listReads.get(), "the next replay must read the tasks again");
 
         call("create_instance", "{\"template\":\"tpl-java\",\"idempotency_key\":\"k-held\"}");
         assertEquals(2, listReads.get(), "once read, a held instance's tasks are not read again");
@@ -1246,7 +1243,7 @@ class McpToolsTest {
         };
 
         var failed = call("create_instance", "{\"template\":\"tpl-java\",\"idempotency_key\":\"k-woke\"}");
-        assertEquals("unavailable", code(failed), text(failed));
+        assertTrue(failed.path("structuredContent").path("warning").isString(), text(failed));
         assertFalse(backend.stopped.contains(name));
         assertTrue(session.holds(name), "an instance the replay started stays held, not left running as an orphan");
 
@@ -1254,5 +1251,67 @@ class McpToolsTest {
         var retried = call("create_instance", "{\"template\":\"tpl-java\",\"idempotency_key\":\"k-woke\"}");
         assertFalse(retried.path("isError").asBoolean(false), text(retried));
         assertEquals(2, listReads.get(), "the retry must read the tasks again");
+    }
+
+    @Test
+    void aDelegateReplayListedDormantButWokenSinceReadsTheTasksAndStartsNoSecond() throws Exception {
+        var args = "{\"template\":\"tpl-java\",\"instruction\":\"x\",\"idempotency_key\":\"k-raced\"}";
+        var first = call("delegate", args);
+        assertFalse(first.path("isError").asBoolean(false), text(first));
+        var name = first.path("structuredContent").path("instance").asText();
+        var taskId = first.path("structuredContent").path("task_id").asText();
+
+        // The sweep stopped it as dormant; a new session adopts it, its tasks not read yet.
+        backend.stopped.add(name);
+        backend.stamp(name, Map.of(Metadata.MCP_DORMANT, java.time.Instant.now().toString()));
+        session.release();
+        wire(new SessionId(5151, 4), s -> false);
+        session.adopt(name, false);
+        backend.instanceResponder = (instance, script) -> script.equals(TaskScripts.list())
+                ? taskId + " agent 1 running - - =k-raced /home/agentuser\n" : "";
+        // Another call wakes it after this replay listed it stopped and dormant.
+        backend.onListing = () -> {
+            backend.onListing = null;
+            backend.onRead = () -> {
+                backend.onRead = null;
+                backend.stopped.remove(name);
+                var unset = new java.util.HashMap<String, String>();
+                unset.put(Metadata.MCP_DORMANT, null);
+                backend.stamp(name, unset);
+            };
+        };
+        var scripts = backend.scripts.size();
+
+        var replayed = call("delegate", args);
+        assertFalse(replayed.path("isError").asBoolean(false), text(replayed));
+        assertEquals(taskId, replayed.path("structuredContent").path("task_id").asText(), "the first call's task, not a second");
+        assertTrue(backend.scripts.subList(scripts, backend.scripts.size()).contains(TaskScripts.list()),
+                "the replay read the tasks itself");
+    }
+
+    @Test
+    void aReplayWhoseStartFailedLeavesTheTasksUnreadForAKeyedExec() throws Exception {
+        var created = call("create_instance", "{\"template\":\"tpl-java\",\"idempotency_key\":\"k-start\"}");
+        assertFalse(created.path("isError").asBoolean(false), text(created));
+        var name = created.path("structuredContent").path("instance").asText();
+        backend.stopped.add(name);
+        backend.stamp(name, Map.of(Metadata.MCP_DORMANT, java.time.Instant.now().toString()));
+        session.release();
+        wire(new SessionId(5151, 5), s -> false);
+        backend.instanceResponder = (instance, script) -> script.equals(TaskScripts.list())
+                ? "t1-kept command 1 running - - =k-exec /home/agentuser\n" : "";
+
+        backend.startFailure = new IllegalStateException("start failed");
+        var failed = call("create_instance", "{\"template\":\"tpl-java\",\"idempotency_key\":\"k-start\"}");
+        assertEquals("unavailable", code(failed), text(failed));
+        assertTrue(session.holds(name));
+
+        // Started outside isx mcp.
+        backend.startFailure = null;
+        backend.stopped.remove(name);
+        var exec = call("exec", "{\"instance\":\"" + name + "\",\"command\":\"make serve\",\"background\":true,"
+                + "\"idempotency_key\":\"k-exec\"}");
+        assertFalse(exec.path("isError").asBoolean(false), text(exec));
+        assertEquals("t1-kept", exec.path("structuredContent").path("task_id").asText(), "not run a second time");
     }
 }
