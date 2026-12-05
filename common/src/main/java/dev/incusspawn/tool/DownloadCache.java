@@ -2,6 +2,7 @@ package dev.incusspawn.tool;
 
 import dev.incusspawn.RuntimeConstants;
 import dev.incusspawn.util.HostLock;
+import dev.incusspawn.util.HttpRedirect;
 import dev.incusspawn.util.HttpValidator;
 import dev.incusspawn.util.SystemTrust;
 import java.io.IOException;
@@ -760,7 +761,7 @@ public class DownloadCache {
                 fetchOnce(client, uri, url, transfer, listener, watchdog);
                 return;
             }
-            if (!isRedirect(status)) {
+            if (!HttpRedirect.isRedirect(status)) {
                 var reason = "HTTP " + status + " from " + current.getHost();
                 if (RETRIED_STATUSES.contains(status)) {
                     throw new TransientDownloadException(reason, url, null, retryAfter(response));
@@ -1004,10 +1005,6 @@ public class DownloadCache {
             if (t.getMessage() != null) message = t.getMessage();
         }
         return (message != null ? message : e.getClass().getSimpleName()) + " from " + host;
-    }
-
-    private static boolean isRedirect(int status) {
-        return status == 301 || status == 302 || status == 303 || status == 307 || status == 308;
     }
 
     private static URI parse(String url) throws IOException {
