@@ -125,10 +125,15 @@ class TemplatesStalenessTest {
      * changed and {@code --out-of-sync} rebuilds it on every run (#1142).
      */
     @Test
-    void aToolWhoseFeatureIsOffIsLeftOutOfTheFingerprintTheBuildStamps() {
+    void aToolWhoseFeatureIsOffIsLeftOutOfTheFingerprintTheBuildStamps() throws java.io.IOException {
+        // A tool of the person's own: no built-in tool is behind a feature
+        var tools = dev.incusspawn.tool.ToolDefLoader.userToolsDir();
+        java.nio.file.Files.createDirectories(tools);
+        java.nio.file.Files.writeString(tools.resolve("gated.yaml"), "name: gated\ndescription: Behind a feature\nfeature: gated\npackages:\n  - tree\n");
+        assertEquals("gated", new dev.incusspawn.tool.ToolDefLoader(List.of()).allToolSetups().get("gated").feature());
         var def = new ImageDef();
         def.setName("tpl-typed");
-        def.setTools(List.of(new ToolDef.ToolRef("typesafe"), new ToolDef.ToolRef("tmux")));
+        def.setTools(List.of(new ToolDef.ToolRef("gated"), new ToolDef.ToolRef("tmux")));
         var defs = Map.of("tpl-typed", def);
         var stamped = def.contentFingerprint(
                 BuildTools.computeToolFingerprints(def, RuntimeServices.toolDefLoader()));

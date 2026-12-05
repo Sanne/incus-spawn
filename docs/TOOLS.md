@@ -22,6 +22,7 @@ The last column links to what each one sets up in an instance.
 | `codex` | Codex CLI: OpenAI coding assistant | [Codex CLI](AGENTS.md#codex-cli) |
 | `copilot` | GitHub Copilot CLI: AI coding assistant (shares `gh` token) | [GitHub Copilot CLI](AGENTS.md#github-copilot-cli) |
 | `atlassian-mcp` | Atlassian MCP server for Jira and Confluence | [Jira and Confluence](#jira-and-confluence-atlassian-mcp) |
+| `typesafe` | TypeSafe Jev: an API key for TypeSafe's decision model | [TypeSafe](#typesafe-jev-typesafe) |
 | `jasolo` | jasolo MCP server: the Java sources of dependencies, from the template's clones and `~/.m2` | [Java sources](#java-sources-of-dependencies-jasolo) |
 | `maven-3` | Apache Maven | [Maven](#maven-maven-3-and-mvnd) |
 | `mvnd` | Apache Maven Daemon | [Maven](#maven-maven-3-and-mvnd) |
@@ -280,7 +281,7 @@ env:
 
 A tool can register domains with the [MITM proxy](../README.md#credential-isolation), which adds the credentials as the requests leave the instance.
 This gives any HTTPS API authentication without a secret inside the instance.
-The built-in `claude`, `gh`, `gh-enterprise`, `bob`, `codex`, `copilot`, `gemini-cli` and `atlassian-mcp` tools use this mechanism, and your own tools can declare the same.
+The built-in `claude`, `gh`, `gh-enterprise`, `bob`, `codex`, `copilot`, `gemini-cli`, `atlassian-mcp` and `typesafe` tools use this mechanism, and your own tools can declare the same.
 
 A `proxy:` block declares four keys.
 
@@ -915,6 +916,14 @@ It installs nothing: the agents connect to Atlassian's hosted server, and the pr
 
 An API token works on one Atlassian site.
 An administrator of your Atlassian organization must allow API tokens for the MCP server first.
+
+### TypeSafe Jev (typesafe)
+
+The `typesafe` tool lets a program in the instance call TypeSafe's API for Jev, its decision model, with a key that stays on your host.
+It installs nothing: it sets `TYPESAFE_API_KEY` in the instance to a placeholder, and the proxy adds your real key to requests for `api.typesafe.ai`.
+
+`isx account add typesafe` asks for the key and says where to create it.
+Install TypeSafe's SDK or client yourself, in your template.
 
 ### Tool Parameters
 

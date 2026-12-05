@@ -146,6 +146,7 @@ What the proxy can sign in as:
 | IBM API key | Bob Shell (`bob`) | the key |
 | GitHub token | `gh`, `git`, GitHub Copilot CLI (`copilot`); for [GitHub Enterprise Server](docs/GITHUB.md#github-enterprise-server), `gh-enterprise` | the token; for GitHub Enterprise Server, your server's address too |
 | Atlassian API token | the `atlassian-mcp` tool, for Jira and Confluence | your account email and a [scoped personal token](docs/TOOLS.md#atlassian-mcp) |
+| TypeSafe API key | the `typesafe` tool, for programs that call TypeSafe's API | the key |
 | A service of your own | whatever your tool YAML installs | its credential, declared in the YAML's `proxy:` block ([Proxy Credentials](docs/TOOLS.md#proxy-credentials)) |
 
 A credential can have several accounts, for example a personal and a client Claude subscription, or two GitHub identities.
@@ -271,7 +272,6 @@ With `host-paths` in `~/.config/incus-spawn/config.yaml`, isx manages the remote
 # add an explicit repo-paths entry when more than one matches
 host-paths:
   - ~/projects
-  - ~/workspace
 
 # Explicit overrides for repos in non-standard locations or to resolve ambiguity
 repo-paths:

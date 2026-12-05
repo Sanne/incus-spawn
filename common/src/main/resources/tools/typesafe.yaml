@@ -1,7 +1,6 @@
 # yaml-language-server: $schema=https://isx.run/schema/tool.json
 name: typesafe
 description: "TypeSafe Jev — calibrated decision model"
-feature: typesafe
 env:
   - name: TYPESAFE_API_KEY
     value: ts-placeholder
