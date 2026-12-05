@@ -3,11 +3,11 @@
 # describe what was built.
 #
 # Runs as root in a throwaway Alpine chroot of the appliance's own release (build.sh), so it
-# links against the same musl, lxc and cowsql as the rest of incus-feature, and the compiler
+# links against the same musl, lxc and cowsql as the rest of Alpine's incus, and the compiler
 # and -dev packages never reach the appliance. Mirrors how Alpine's APKBUILD builds it: the
 # libsqlite3 tag, the same cgo flags and abuild's GOFLAGS. The source is the release's signed
 # tarball (checked against the pinned sha512), whose vendor/ holds every Go module, so the
-# build fetches none. Only incusd is built: it is all incus-feature ships.
+# build fetches none. Only incusd is built: it is all Alpine's incus package ships.
 #
 # Usage: build-incusd.sh <incus-version> <source-sha512> <out-dir>
 #   Writes <out-dir>/incusd and <out-dir>/isx-incus (the provenance lines for /etc/isx-incus).
