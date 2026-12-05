@@ -71,6 +71,8 @@ class ConfirmedCacheProxyTest {
     static final List<Runnable> stalled = new CopyOnWriteArrayList<>();
     /** The stored copy is removed just before upstream answers 304. */
     static volatile boolean evictBefore304;
+    /** A whole body is labelled with the coding {@link NegotiatedCoding} chooses, its bytes unchanged. */
+    static volatile boolean negotiates;
 
     @BeforeAll
     static void start() throws Exception {
@@ -110,6 +112,7 @@ class ConfirmedCacheProxyTest {
         received.clear();
         wholeBodies.set(0);
         evictBefore304 = false;
+        negotiates = false;
         wholePaths.clear();
         releaseStalled();
         stallWhole = false;
@@ -185,6 +188,8 @@ class ConfirmedCacheProxyTest {
         wholeBodies.incrementAndGet();
         wholePaths.add(req.path());
         resp.putHeader("Content-MD5", java.util.Base64.getEncoder().encodeToString(md5(bytes)));
+        var coding = negotiates ? NegotiatedCoding.chosen(req) : null;
+        if (coding != null) resp.putHeader("Content-Encoding", coding);
         if (stallWhole) {
             // The head and one byte now, the rest when the test lets it go
             resp.putHeader("Content-Length", String.valueOf(bytes.length));
@@ -260,6 +265,37 @@ class ConfirmedCacheProxyTest {
         assertEquals("BlockBlob", second.headers().get("x-ms-blob-type"));
         assertEquals(1, wholeBodies.get(), "the blob was downloaded again");
         assertEquals(List.of("200 null null", "304 null " + etag), received);
+    }
+
+    /** An upstream that compresses whenever the request lets it: without Accept-Encoding, any coding (#2963). */
+    @Test
+    void upstreamIsAskedForTheStoredBytes() throws Exception {
+        negotiates = true;
+
+        var first = get(GOOD, Map.of("Accept-Encoding", "br"));
+
+        assertEquals(200, first.status());
+        assertNull(first.headers().get("Content-Encoding"), "the client got a coding upstream chose");
+        assertEquals(content, first.body());
+        awaitCopy(content);
+    }
+
+    /** The fill a ranged miss starts asks for the stored bytes too, so the next whole request is served from it. */
+    @Test
+    void theFillOfARangedMissIsAskedForTheStoredBytes() throws Exception {
+        negotiates = true;
+
+        var miss = get(GOOD, Map.of("Range", "bytes=0-99", "Accept-Encoding", "br"));
+        assertEquals(206, miss.status());
+        awaitCopy(content);
+        received.clear();
+
+        var whole = get(GOOD, Map.of("Accept-Encoding", "br"));
+
+        assertEquals(200, whole.status());
+        assertNull(whole.headers().get("Content-Encoding"));
+        assertEquals(content, whole.body());
+        assertEquals(List.of("304 null " + etag), received, "the whole request was not served from the fill's copy");
     }
 
     /**
