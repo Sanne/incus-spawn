@@ -37,7 +37,7 @@ isx works with each of these tools and recommends none over the others, so the t
 | herdr | Agents in terminal workspaces, with each instance added to herdr as a machine | [Use herdr with isx sandboxes](herdr.md) |
 | Orca | Each Orca workspace in an instance, created and destroyed with it | [Run Orca workspaces in isx sandboxes](orca.md) |
 | Rex | A terminal multiplexer on your host that reaches a session in each instance | [Rex](../INTEGRATIONS.md#rex) |
-| tmux | A terminal multiplexer inside the instance | [Built-in tools](../TOOLS.md#built-in-tools) |
+| tmux | Sessions inside the instance that outlive your terminal | [Sessions in tmux](../TOOLS.md#sessions-in-tmux) |
 | zmx | A session in the instance that outlives your terminal | [Keep agent sessions alive with zmx and isx](zmx.md) |
 
 A tool that is not in the table can still drive isx: [Driving isx from other tools](../INTEGRATIONS.md) says what isx needs from it.

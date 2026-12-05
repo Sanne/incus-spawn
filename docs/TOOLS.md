@@ -7,37 +7,38 @@ You need it when a template lacks something, or when a tool must carry a credent
 ## Built-in Tools
 
 These tools ship with isx; a template's `tools:` list names them.
+The last column links to what each one sets up in an instance.
 
-| Tool | Description |
-|------|-------------|
-| `claude` | Claude Code: AI coding assistant |
-| `gh` | GitHub: a token for Git and gh |
-| `gh-enterprise` | GitHub Enterprise Server: a token for Git and gh on your organisation's server ([GitHub accounts](GITHUB.md#github-enterprise-server)) |
-| `pi` | Pi: AI coding assistant |
-| `opencode` | opencode: AI coding assistant |
-| `gemini-cli` | Gemini CLI: Google coding assistant (proxied Gemini API key) |
-| `antigravity` | Antigravity CLI (`agy`): Google coding agent (uses the Gemini API key or a Google account) |
-| `bob` | Bob Shell: IBM AI coding assistant |
-| `codex` | Codex CLI: OpenAI coding assistant |
-| `copilot` | GitHub Copilot CLI: AI coding assistant (shares `gh` token) |
-| `atlassian-mcp` | Atlassian MCP server for Jira and Confluence |
-| `jasolo` | jasolo MCP server: the Java sources of dependencies, from the template's clones and `~/.m2` |
-| `maven-3` | Apache Maven |
-| `mvnd` | Apache Maven Daemon |
-| `graalvm` | GraalVM Community Edition JDK with `native-image`, for native builds |
-| `podman` | Podman container runtime configured for Testcontainers |
-| `agent-cli-tools` | `rg`, `fd`, `jq`, `yq`, `tree`, `ast-grep` and `difft`, which `antigravity` installs with it |
-| `perf` | Linux perf tools and tracing utilities for performance analysis |
-| `sshd` | OpenSSH server for remote access |
-| `idea-backend` | JetBrains IntelliJ IDEA Remote Development backend |
-| `vscode-remote` | VS Code Remote Development via SSH |
-| `starship` | Starship cross-shell prompt with an isx indicator |
-| `tmux` | Terminal multiplexer with isx session integration |
-| `zmx` | zmx: session attach/detach for the terminal |
-| `herdr` | herdr terminal workspace manager, with each instance added to the host's herdr |
-| `rex` | Rex terminal multiplexer, with each instance added to the host's Rex |
-| `orca` | What the Orca agent orchestrator needs to run its server over SSH |
-| `headroom` | Headroom context optimization for Claude Code |
+| Tool | Description | More |
+|------|-------------|------|
+| `claude` | Claude Code: AI coding assistant | [Claude Code](AGENTS.md#claude-code) |
+| `gh` | GitHub: a token for Git and gh | [Git Configuration](../README.md#git-configuration), [GitHub accounts](GITHUB.md) |
+| `gh-enterprise` | GitHub Enterprise Server: a token for Git and gh on your organisation's server | [GitHub Enterprise Server](GITHUB.md#github-enterprise-server) |
+| `pi` | Pi: AI coding assistant | [Pi Coding Agent](AGENTS.md#pi-coding-agent) |
+| `opencode` | opencode: AI coding assistant | [opencode](AGENTS.md#opencode) |
+| `gemini-cli` | Gemini CLI: Google coding assistant (proxied Gemini API key) | [Gemini CLI](AGENTS.md#gemini-cli) |
+| `antigravity` | Antigravity CLI (`agy`): Google coding agent (uses the Gemini API key or a Google account) | [Antigravity CLI](AGENTS.md#antigravity-cli) |
+| `bob` | Bob Shell: IBM AI coding assistant | [Bob Shell](AGENTS.md#bob-shell) |
+| `codex` | Codex CLI: OpenAI coding assistant | [Codex CLI](AGENTS.md#codex-cli) |
+| `copilot` | GitHub Copilot CLI: AI coding assistant (shares `gh` token) | [GitHub Copilot CLI](AGENTS.md#github-copilot-cli) |
+| `atlassian-mcp` | Atlassian MCP server for Jira and Confluence | [Jira and Confluence](#jira-and-confluence-atlassian-mcp) |
+| `jasolo` | jasolo MCP server: the Java sources of dependencies, from the template's clones and `~/.m2` | [Java sources](#java-sources-of-dependencies-jasolo) |
+| `maven-3` | Apache Maven | [Maven](#maven-maven-3-and-mvnd) |
+| `mvnd` | Apache Maven Daemon | [Maven](#maven-maven-3-and-mvnd) |
+| `graalvm` | GraalVM Community Edition JDK with `native-image`, for native builds | [Native builds](#native-builds-graalvm) |
+| `podman` | Podman container runtime configured for Testcontainers | [Containers](#containers-in-an-instance-podman) |
+| `agent-cli-tools` | `rg`, `fd`, `jq`, `yq`, `tree`, `ast-grep` and `difft`, which `antigravity` installs with it | [Command line tools](#command-line-tools-for-agents-agent-cli-tools) |
+| `perf` | Linux perf tools and tracing utilities for performance analysis | [Performance analysis](#performance-analysis-perf) |
+| `sshd` | OpenSSH server for remote access | [SSH access](#ssh-access-sshd) |
+| `idea-backend` | JetBrains IntelliJ IDEA Remote Development backend | [IntelliJ](#jetbrains-intellij-gateway) |
+| `vscode-remote` | VS Code Remote Development via SSH | [VS Code](#vs-code-remote-ssh) |
+| `starship` | Starship cross-shell prompt with an isx indicator | [Shell prompt](#shell-prompt-starship) |
+| `tmux` | Terminal multiplexer with isx session integration | [tmux sessions](#sessions-in-tmux) |
+| `zmx` | zmx: session attach/detach for the terminal | [zmx sessions](#terminal-session-persistence-zmx) |
+| `herdr` | herdr terminal workspace manager, with each instance added to the host's herdr | [herdr](#agents-from-the-hosts-herdr) |
+| `rex` | Rex terminal multiplexer, with each instance added to the host's Rex | [Rex](#rex-sessions-from-the-hosts-rex) |
+| `orca` | What the Orca agent orchestrator needs to run its server over SSH | [Orca](#orca-workspaces) |
+| `headroom` | Headroom context optimization for Claude Code | [Headroom](#context-optimization-headroom) |
 
 Run `isx tools list -v` to see all available tools, including user-defined definitions and project-local definitions, which a cloned repository ships in `.incus-spawn/`.
 Use `isx tools show <name>` to inspect a tool's dependencies, packages, configurable parameters, downloads, TUI actions, proxy domains and the architectures it can be installed on.
@@ -827,6 +828,93 @@ tools:
 It scans every repository the template and its parents clone, with no configuration.
 Set its `git_roots` parameter to scan other directories instead, separated by commas.
 A version jasolo finds no tag or branch for in a clone is read from the sources jar.
+
+### Sessions in tmux
+
+The `tmux` tool installs [tmux](https://github.com/tmux/tmux), so a shell or an agent in the instance keeps running after you close your terminal.
+Its configuration turns on extended keys, so an agent's screen receives key combinations such as Shift+Enter.
+
+`isx shell <instance> --session <name>` enters a tmux session of that name, and creates it when it is missing.
+A plain `isx shell` opens a shell outside tmux, unless you set `auto_attach`:
+
+```yaml
+tools:
+  - tmux:
+      auto_attach: "true"
+```
+
+Every `isx shell` then enters the session `isx`, and `--no-attach` opens a plain shell instead.
+From a host terminal that itself runs tmux, isx skips that session, so you do not get one tmux inside another.
+A template with both `tmux` and `zmx` uses the one that auto-attaches, and zmx when neither does.
+[`isx shell`](CLI.md#isx-shell) lists the session options.
+
+### Shell prompt (starship)
+
+The `starship` tool installs the [Starship](https://starship.rs) prompt for the instance's user, in bash.
+The prompt starts with the instance's name in brackets, so you can tell an instance's shell from your host's.
+After it come the directory, the Git branch and status, and the time a long command took.
+Its configuration is `~/.config/starship.toml` in the instance.
+
+### SSH access (sshd)
+
+The `sshd` tool installs an OpenSSH server that starts with the instance and accepts keys only, never a password.
+isx adds its own key and your public key on each start, and writes a `Host` entry on your host, so `ssh <instance-name>` connects.
+[Remote IDE Access](#remote-ide-access) says where isx keeps the key and the entries.
+
+The tools that reach an instance over SSH, such as `vscode-remote`, `idea-backend`, `herdr`, `rex` and `orca`, add `sshd` themselves.
+
+### Containers in an instance (podman)
+
+The `podman` tool installs Podman with the `docker` command and a Docker socket, so a tool that expects Docker, such as Testcontainers, works unchanged.
+It sets `DOCKER_HOST` to that socket, and lets the Testcontainers cleanup container run privileged.
+
+The proxy caches image layers and manifests on your host, as [Caching](CONFIGURATION.md#caching) describes.
+A nested container gets no credential unless you pass one to it: [Credential proofs](CREDENTIAL-PROOFS.md).
+
+| Parameter | Values | What it sets |
+|-----------|--------|--------------|
+| `mode` | `rootful` (default), `rootless` | Whether the socket is the system's, shared by every user, or the instance user's own |
+| `short-names` | `enforcing` (default), `permissive` | Whether an image name with no registry is refused or taken from `docker.io` |
+| `compose` | `false` (default), `true` | Whether to install `podman-compose` |
+
+### Performance analysis (perf)
+
+The `perf` tool installs `perf`, `bpftrace` and the BCC tools, for profiling and tracing what runs in the instance.
+It configures nothing else.
+
+### Native builds (graalvm)
+
+The `graalvm` tool installs GraalVM Community Edition under `/opt/graalvm`, with the C toolchain `native-image` links against.
+It puts `native-image` on the `PATH` and sets `GRAALVM_HOME`.
+It does not set `JAVA_HOME`, so your template chooses the JDK that `java` and Maven run on.
+`isx tools show graalvm` names the version.
+
+A native build needs several gigabytes of memory while it runs, which the tool declares.
+isx warns when you give an instance less, as [Memory a Tool Needs](#memory-a-tool-needs) describes.
+
+### Maven (maven-3 and mvnd)
+
+The `maven-3` tool installs Apache Maven as `mvn`, and `mvnd` installs the Maven Daemon, which keeps a JVM running between builds.
+Both add bash completion, and neither installs a JDK, so add one in your template's `packages:`.
+The `mvnd` tool also tells each agent in the instance to prefer `mvnd` for repeated builds, through an [agent note](AGENTS.md#agent-environment-context).
+
+Instances share the Maven artifacts the proxy caches on your host: [Caching](CONFIGURATION.md#caching).
+
+### Command line tools for agents (agent-cli-tools)
+
+The `agent-cli-tools` tool installs the search, query and diff commands coding agents reach for: `rg`, `fd`, `jq`, `yq`, `tree`, `ast-grep` and `difft`.
+isx tells each agent in the instance that they are on the `PATH`, so it uses them instead of installing them.
+`ast-grep` comes from npm, so the tool also installs Node.js.
+The `antigravity` tool adds this tool itself.
+
+### Jira and Confluence (atlassian-mcp)
+
+The `atlassian-mcp` tool gives every coding agent in the instance Atlassian's MCP server for Jira and Confluence.
+It installs nothing: the agents connect to Atlassian's hosted server, and the proxy on your host adds your email and API token to each request.
+`isx account add atlassian` asks for both and says how to create the token.
+
+An API token works on one Atlassian site.
+An administrator of your Atlassian organization must allow API tokens for the MCP server first.
 
 ### Tool Parameters
 
