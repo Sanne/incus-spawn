@@ -479,8 +479,8 @@ final class Tasks {
 
     /**
      * Whether {@code instance}'s tasks are not known here: a read of them is under way or failed
-     * last. A keyed replay reads them before it goes on, or a repeated delegate that cannot find
-     * its task would start a second one.
+     * last. A keyed call reads them before it looks up its task ({@code McpTools.readUnreadTasks}),
+     * or a repeated delegate or background exec that cannot find its task would start a second one.
      */
     boolean unread(String instance) {
         return unread.contains(instance);

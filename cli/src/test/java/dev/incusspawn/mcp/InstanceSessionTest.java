@@ -282,6 +282,31 @@ class InstanceSessionTest {
         assertEquals("t1-kept", replayed.path("structuredContent").path("task_id").asText(), "no second task");
     }
 
+    /** A keyed background exec after a take-back whose task read failed reads them, and runs nothing twice. */
+    @Test
+    void aKeyedBackgroundExecAfterATakeBackThatCouldNotReadTheTasksReadsThemFirst() throws Exception {
+        var first = connect();
+        var name = create(first);
+        var failList = new AtomicBoolean(true);
+        backend.instanceResponder = (instance, script) -> {
+            if (!script.equals(TaskScripts.list())) return "";
+            if (failList.get()) throw new ToolError(ToolError.Code.UNAVAILABLE, "exec failed");
+            return "t1-kept command 1 running - - =k-exec /home/agentuser\n";
+        };
+        var next = connect();
+        var served = new Served(next, () -> config);
+        var exec = "{\"instance\":\"" + name + "\",\"command\":\"make serve\",\"background\":true,\"idempotency_key\":\"k-exec\"}";
+
+        var refused = served.call("exec", exec);
+        assertEquals("unavailable", refused.path("_meta").path(ToolResult.ERROR_META).path("code").asText(), refused.toString());
+        assertTrue(backend.scripts.stream().allMatch(TaskScripts.list()::equals), "nothing was run: " + backend.scripts);
+
+        failList.set(false);
+        var replayed = served.call("exec", exec);
+        assertFalse(replayed.path("isError").asBoolean(false), replayed.toString());
+        assertEquals("t1-kept", replayed.path("structuredContent").path("task_id").asText(), "not run a second time");
+    }
+
     /** start_instance on a worker started outside isx mcp while its tasks were unread reads them. */
     @Test
     void startInstanceOnAWorkerStartedOutsideReadsItsUnreadTasks() throws Exception {
