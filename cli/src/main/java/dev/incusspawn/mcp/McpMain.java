@@ -191,9 +191,10 @@ public final class McpMain {
         McpLog.log("holding again " + String.join(", ", resumed.keySet()));
         // One exec each, independent of one another.
         resumed.forEach((name, metadata) -> {
-            if (!InstanceBackend.running(metadata)) return;
             // Unread from now, not from when the thread runs: a keyed replay meanwhile reads them itself.
+            // A stopped one too: started outside isx mcp, its first keyed replay must read them.
             tasks.markUnread(name);
+            if (!InstanceBackend.running(metadata)) return;
             Thread.startVirtualThread(() -> {
                 try {
                     tasks.adopt(name);
