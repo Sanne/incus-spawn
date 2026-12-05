@@ -3116,4 +3116,26 @@ class ArtifactCacheProxyTest {
             await(legacy + " to be deleted on start", () -> !Files.exists(legacy));
         }
     }
+
+    @Test
+    void notModified304IsRelayedInsteadOfTurningInto502() throws Exception {
+        routes.put(CENTRAL + " " + JAR, new Reply(304, new byte[0], null, null, Map.of("ETag", "\"v1\"")));
+
+        var resp = get(CENTRAL, JAR);
+        assertEquals(304, resp.status());
+        assertEquals("\"v1\"", resp.headers().get("ETag"));
+        assertStaysAbsent(cached(CENTRAL, JAR));
+    }
+
+    @Test
+    void notModified304AfterRedirectIsRelayedInsteadOfTurningInto502() throws Exception {
+        var target = "/redirected/lib-1.0.jar";
+        routes.put(CENTRAL + " " + JAR, new Reply(302, new byte[0], "https://" + CENTRAL + target, null));
+        routes.put(CENTRAL + " " + target, new Reply(304, new byte[0], null, null, Map.of("ETag", "\"v2\"")));
+
+        var resp = get(CENTRAL, JAR);
+        assertEquals(304, resp.status());
+        assertEquals("\"v2\"", resp.headers().get("ETag"));
+        assertStaysAbsent(cached(CENTRAL, JAR));
+    }
 }
