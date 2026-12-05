@@ -746,7 +746,7 @@ Only an unreachable upstream serves an older one.
   A miss is just the `GET`, streamed to the client and a temp file at once, and committed only if it matches a checksum from upstream: the same response's `X-Checksum-SHA1` on `HEAD_CHECKSUM` domains, else the sidecar fetched once the download is done.
   The sidecar is committed with it.
   With no usable checksum the artifact is served but not cached.
-  The miss and each redirect it follows, the manifest's fetch and the mirror's `GET` ask upstream for `Accept-Encoding: identity`, whatever the client accepts (#2963).
+  The miss and each redirect it follows, the manifest's fetch, the mirror's `GET` and every sidecar or npm lookup ask upstream for `Accept-Encoding: identity`, whatever the client accepts (#2963).
   Removing the client's header is not enough: a request without one accepts any coding, and a CDN may then compress a body that the client cannot decode and the cache does not keep.
   A resume repeats that header with the rest of the first request's.
   The miss reaches the client with upstream's `Content-Encoding`, so its bytes are labelled as they are when upstream compresses anyway.
@@ -921,7 +921,7 @@ So the repository is named by its URL, any cached one: Central's two names (each
 The repository is asked when the mirror answers anything but a `200`, cannot be reached or fails mid-request, so a mirror never makes a build worse than none.
 Each of the mirror's two requests waits at most half of what the client has left, counted against its silence budget and Gradle's 30 s read timeout alike (`mirrorWaitMillis`), so a mirror that hangs leaves the repository at least a quarter of it.
 A mirror that failed, hung or answered `429` or a `5xx` is not asked again for 30 seconds (`mirrorBackoffs`).
-The mirror gets bare `GET`s with only `Host`, and `Accept-Encoding: identity` on the artifact's: no header of the client's reaches a third party, a credential included, and a resume repeats those same headers.
+The mirror gets bare `GET`s with only `Host` and `Accept-Encoding: identity`: no header of the client's reaches a third party, a credential included, and a resume repeats those same headers.
 Its answers are booked under its own name in `Upstream.throttles`, and a mirrored download is one `info` line in the proxy log.
 **Its copy is committed unconfirmed.**
 The mirror's `.sha1` is asked first, and a mirror without a usable one is not asked for the artifact.

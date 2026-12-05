@@ -2925,7 +2925,9 @@ class ArtifactCacheHandler {
     // Fails when no connection could be made or the exchange broke (fetchSmallBody maps
     // both to UNREACHABLE); an answer we cannot use is UNUSABLE.
     private Future<SidecarAnswer> fetchSmallBody(String host, int port, String uri, int depth, int maxBytes) {
-        return upstream.requestWithAsyncDns(upstream.probeClient, probeOptions(HttpMethod.GET, host, port, uri))
+        // The body is read, and a sidecar served, as sent: asked for as stored, like a download
+        var options = probeOptions(HttpMethod.GET, host, port, uri).putHeader("Accept-Encoding", "identity");
+        return upstream.requestWithAsyncDns(upstream.probeClient, options)
                 .compose(req -> afterConnect(upstream.sendProbe(req, (resp, read) -> {
                     var location = resp.getHeader("Location");
                     if (HttpRedirect.isRedirect(resp.statusCode()) && location != null) {
