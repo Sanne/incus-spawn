@@ -163,7 +163,8 @@ The delegate's run was cut off, so it reads as over, and `send_message` resumes 
 A keyed `create_instance` or `delegate` that repeats the call which made a dormant instance wakes it the same way before it reads its tasks (`McpTools.adoptForReplay`), and a failure there says to repeat that call.
 A replay whose task read fails keeps the instance held, with its tasks unread.
 A repeated `delegate` is then refused `unavailable` until a read succeeds, since without the tasks it would start a second one; a `create_instance` gets a warning instead.
-Every read of an instance's tasks marks them unread from its start until one succeeds (`Tasks.unread`), whichever call reads them, and the take-back after a restart marks them before its background read begins.
+Every read of an instance's tasks marks them unread from its start until one succeeds (`Tasks.unread`), whichever call reads them.
+The take-back after a restart marks every instance it holds again, before its background read of a running one begins, so a stopped one started outside `isx mcp` is read by its first keyed replay.
 A replay of an instance whose tasks are unread reads them itself first.
 The sweep's stop can outlast adoption's 30 s wait for its mark (the stop alone may take Incus's 30 s graceful timeout): reported adopted then, the instance would be stopped under its new holder with nothing saying so.
 So an adoption that still finds the sweep's `stopping` mark after the wait holds the instance (it is stamped as the session's) but is refused `busy`, and the repeat starts it once the stop is done.

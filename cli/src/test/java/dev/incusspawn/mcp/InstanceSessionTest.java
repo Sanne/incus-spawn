@@ -236,6 +236,32 @@ class InstanceSessionTest {
                 "the retry read the tasks and went on to start the task: " + backend.scripts);
     }
 
+    /**
+     * A worker taken back while stopped, then started outside isx mcp (isx start, a host reboot):
+     * a keyed delegate repeating the call that made it reads its tasks and finds its task.
+     */
+    @Test
+    void aKeyedDelegateAfterAStoppedWorkerIsStartedOutsideReadsItsTasks() throws Exception {
+        var first = connect();
+        var name = first.reserve(TEMPLATE, null, null, null, null);
+        backend.create(TEMPLATE, name, first.stamps(null, "k-started"), NetworkMode.FULL);
+        first.created(name);
+        backend.stopped.add(name);
+        backend.instanceResponder = (instance, script) -> script.equals(TaskScripts.list())
+                ? "t1-kept agent 1 running - - =k-started /home/agentuser\n" : "";
+
+        var next = connect();
+        var served = new Served(next, () -> config);
+        served.call("list_instances", "{}");
+        assertTrue(next.holds(name), "taken back");
+        backend.stopped.remove(name);
+
+        var replayed = served.call("delegate",
+                "{\"instruction\":\"x\",\"template\":\"tpl-dev\",\"idempotency_key\":\"k-started\"}");
+        assertFalse(replayed.path("isError").asBoolean(false), replayed.toString());
+        assertEquals("t1-kept", replayed.path("structuredContent").path("task_id").asText(), "no second task");
+    }
+
     /** No call goes ahead without what it could not take back: here, a create past the cap. */
     @Test
     void noCallRunsWithoutWhatItCouldNotTakeBack() throws Exception {
