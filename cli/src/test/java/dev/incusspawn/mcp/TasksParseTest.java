@@ -70,4 +70,19 @@ class TasksParseTest {
         assertEquals(new Tasks.Profile(null, "off"), Tasks.recordedProfile("-", "off", DelegateAgent.PI));
         assertEquals(new Tasks.Profile(null, null), Tasks.recordedProfile("-", "--x", DelegateAgent.CODEX));
     }
+
+    @Test
+    void literalStderrMarkerInOutputDoesNotTruncateStdout() {
+        var legacy = "run=1\nkind=command\nstate=finished\nexit=0\n---\n"
+                + "before\n---stderr\nafter\n\n---stderr\nreal stderr\n";
+        var parsedLegacy = Tasks.parse(legacy);
+        assertEquals("before\n---stderr\nafter", parsedLegacy.output());
+        assertEquals("real stderr\n", parsedLegacy.stderr());
+
+        var withMarker = "run=1\nkind=command\nstate=finished\nexit=0\nstderr_marker=---stderr-0123456789abcdef\n---\n"
+                + "out1\n---stderr\nout2\n\n---stderr-0123456789abcdef\nerr1\n---stderr\nerr2\n";
+        var parsedMarker = Tasks.parse(withMarker);
+        assertEquals("out1\n---stderr\nout2", parsedMarker.output());
+        assertEquals("err1\n---stderr\nerr2\n", parsedMarker.stderr());
+    }
 }
