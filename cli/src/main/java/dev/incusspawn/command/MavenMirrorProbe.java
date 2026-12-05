@@ -2,6 +2,7 @@ package dev.incusspawn.command;
 
 import dev.incusspawn.config.MavenMirrors;
 import dev.incusspawn.config.MavenRepositories;
+import dev.incusspawn.util.HttpRedirect;
 import dev.incusspawn.util.SystemTrust;
 
 import javax.net.ssl.SSLException;
@@ -246,7 +247,7 @@ final class MavenMirrorProbe {
     /** The sidecar's answer, its redirects followed as the proxy follows them: over https, an http one included. */
     private Followed followed(URI uri, long deadline) throws IOException, InterruptedException {
         var answer = get(uri, MAX_SIDECAR_BYTES, deadline);
-        for (int hops = 0; answer.status() >= 300 && answer.status() < 400 && answer.location() != null; hops++) {
+        for (int hops = 0; HttpRedirect.isRedirect(answer.status()) && answer.location() != null; hops++) {
             if (hops >= MAX_REDIRECTS) {
                 return new Followed(uri, answer, "its .sha1 redirected more than " + MAX_REDIRECTS + " times, the most the proxy follows");
             }
@@ -273,7 +274,7 @@ final class MavenMirrorProbe {
     /** {@code uri}'s status, and for a redirect, {@code unfollowed}: why it was not followed. */
     private static String answered(Answer answer, URI uri, String unfollowed) {
         var said = "it answered HTTP " + answer.status() + " for " + shown(uri);
-        return answer.status() >= 300 && answer.status() < 400 && unfollowed != null ? said + ", and " + unfollowed : said;
+        return HttpRedirect.isRedirect(answer.status()) && unfollowed != null ? said + ", and " + unfollowed : said;
     }
 
     /** A URL a mirror may have chosen, on one line with no control character. */
