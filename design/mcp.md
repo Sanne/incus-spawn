@@ -166,6 +166,7 @@ A repeated `delegate` is then refused `unavailable` until a read succeeds, since
 Every read of an instance's tasks marks them unread from its start until one succeeds (`Tasks.unread`), whichever call reads them.
 The take-back after a restart marks every instance it holds again, before its background read of a running one begins, so a stopped one started outside `isx mcp` is read by its first keyed replay.
 A replay of an instance whose tasks are unread reads them itself first.
+So does a keyed `delegate` that names the instance, and `start_instance` on one already running, since something outside `isx mcp` may have started it.
 The sweep's stop can outlast adoption's 30 s wait for its mark (the stop alone may take Incus's 30 s graceful timeout): reported adopted then, the instance would be stopped under its new holder with nothing saying so.
 So an adoption that still finds the sweep's `stopping` mark after the wait holds the instance (it is stamped as the session's) but is refused `busy`, and the repeat starts it once the stop is done.
 `list_instances` adds `dormant_since` and `dormant_until` to such an orphan, which stays `state: orphaned`.
