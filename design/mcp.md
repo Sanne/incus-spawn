@@ -160,7 +160,8 @@ A start that fails is `unavailable`, with the instance held, and the retry `unav
 A start refused as `refused` or `not_found` keeps its code, since no retry can succeed until the user acts.
 A keyed `create_instance` or `delegate` that repeats the call which made a dormant instance wakes it the same way before it reads its tasks (`McpTools.adoptForReplay`), and a failure there says to repeat that call.
 When its tasks could not be read and the session holds the instance, because it held it already or the replay woke it, the session keeps it and remembers the tasks as unread, so the retry reads them before a repeated `delegate` could start a second task.
-A failed task read in `adopt_instance` or `start_instance` marks a held instance the same way.
+Every read of an instance's tasks marks them unread from its start until one succeeds (`Tasks.unread`): a replay's, `adopt_instance`'s, `start_instance`'s, and the take-back's after a restart, which marks them before its background read begins.
+A replay meanwhile reads them itself.
 `start_instance` and `stop_instance` clear a stamp left that way: once the holder has started or stopped the instance itself, a later adoption must not start what an agent stopped on purpose.
 The delegate's run was cut off, so it reads as over, and `send_message` resumes its conversation from the recorded `session_id`.
 The sweep's stop can outlast adoption's 30 s wait for its mark (the stop alone may take Incus's 30 s graceful timeout): reported adopted then, the instance would be stopped under its new holder with nothing saying so.

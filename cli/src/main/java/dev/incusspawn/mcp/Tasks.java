@@ -136,6 +136,8 @@ final class Tasks {
     private final InstanceBackend backend;
     private final Supplier<McpConfig> config;
     private final Map<String, Task> tasks = new LinkedHashMap<>();
+    /** Instances whose task read is under way or failed last ({@link #unread}). */
+    private final java.util.Set<String> unread = ConcurrentHashMap.newKeySet();
     private final AtomicLong counter = new AtomicLong();
     // Task ids outlive the session that made them (an adopting session takes the tasks over),
     // so they must not collide with a later session's: a counter alone, or a pid, would.
@@ -191,8 +193,10 @@ final class Tasks {
     private void forgetUnheld() {
         java.util.Set<String> instances;
         synchronized (this) {
-            instances = tasks.values().stream().map(Task::instance).collect(Collectors.toSet());
+            instances = tasks.values().stream().map(Task::instance)
+                    .collect(Collectors.toCollection(java.util.HashSet::new));
         }
+        instances.addAll(unread);
         instances.forEach(this::forgetIfUnheld);
     }
 
@@ -416,9 +420,11 @@ final class Tasks {
 
     /**
      * Take over the tasks recorded in an instance this session just adopted, so their ids work
-     * here as they did in the session that started them. Returns their ids.
+     * here as they did in the session that started them. Returns their ids. The instance is
+     * {@link #unread} from the start of the read until one succeeds.
      */
     List<String> adopt(String instance) {
+        unread.add(instance);
         var adopted = new java.util.ArrayList<String>();
         var identities = new HashMap<String, DelegateAgent>();
         var listing = run(instance, TaskScripts.list(), null).split("\n");
@@ -467,7 +473,22 @@ final class Tasks {
         }
         // A run recorded as unfinished may have died with a restart: ask systemd.
         refreshStates(instance::equals);
+        unread.remove(instance);
         return adopted;
+    }
+
+    /**
+     * Whether {@code instance}'s tasks are not known here: a read of them is under way or failed
+     * last. A keyed replay reads them before it goes on, or a repeated delegate that cannot find
+     * its task would start a second one.
+     */
+    boolean unread(String instance) {
+        return unread.contains(instance);
+    }
+
+    /** Mark {@code instance} {@link #unread} before a read of its tasks that starts later. */
+    void markUnread(String instance) {
+        unread.add(instance);
     }
 
     /**
@@ -836,6 +857,7 @@ final class Tasks {
 
     /** Holds the lock: the watcher hears of it before an adoption can bring the tasks back. */
     private List<Task> forgetLocked(String instance, String reason) {
+        unread.remove(instance);
         var cut = new java.util.ArrayList<Task>();
         tasks.values().removeIf(t -> {
             if (!t.instance().equals(instance)) return false;

@@ -192,6 +192,8 @@ public final class McpMain {
         // One exec each, independent of one another.
         resumed.forEach((name, metadata) -> {
             if (!InstanceBackend.running(metadata)) return;
+            // Unread from now, not from when the thread runs: a keyed replay meanwhile reads them itself.
+            tasks.markUnread(name);
             Thread.startVirtualThread(() -> {
                 try {
                     tasks.adopt(name);
