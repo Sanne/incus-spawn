@@ -1010,6 +1010,7 @@ final class McpTools {
             if (stdin != null) throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "stdin does not apply to a background command");
             if (timeout != null) throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "timeout_seconds does not apply to a background command");
             if (maxOutput != null) throw new ToolError(ToolError.Code.INVALID_ARGUMENT, "max_output_bytes does not apply to a background command; set max_bytes on task_result");
+            readUnreadTasks(name, key);
             var replayed = key == null ? null : tasks.keyed(name, Tasks.COMMAND, key);
             if (replayed != null) {
                 var node = taskNode(replayed)
@@ -1218,15 +1219,7 @@ final class McpTools {
         requireModelNetwork(name, metadata);
         session.requireRunning(name, metadata);
         var template = McpSession.templateOf(metadata);
-        // Its task under this key may be among those not read yet: read them, or a second would start.
-        if (key != null && tasks.unread(name)) {
-            try {
-                tasks.adopt(name);
-            } catch (RuntimeException e) {
-                throw new ToolError(ToolError.Code.UNAVAILABLE, "the tasks of '" + name + "' could not be read ("
-                        + e.getMessage() + "), so isx cannot tell whether idempotency_key '" + key + "' started one there; call again.");
-            }
-        }
+        readUnreadTasks(name, key);
         var replayed = key == null ? null : tasks.keyed(name, Tasks.AGENT, key);
         if (replayed != null) {
             if (requested != null && !requested.equals(replayed.agent().id))
@@ -1239,6 +1232,21 @@ final class McpTools {
         return startDelegate(name, template, metadata.get(Metadata.accountKey(agent.namespace)), cwd,
                 IncusInstanceBackend.workdir(metadata), prompt, forAgent(profile, info, agent), false, key, agent,
                 new Tasks.RunNote(activity, metadata.get(InstanceBackend.CREATED_AT)));
+    }
+
+    /**
+     * Before a keyed task is looked up in {@code name}: read its tasks if they are
+     * {@link Tasks#unread}, since the task under {@code key} may be among them and the guest does
+     * not tell keys apart, so a second would start. Refused {@code unavailable} when they cannot be read.
+     */
+    private void readUnreadTasks(String name, String key) {
+        if (key == null || !tasks.unread(name)) return;
+        try {
+            tasks.adopt(name);
+        } catch (RuntimeException e) {
+            throw new ToolError(ToolError.Code.UNAVAILABLE, "the tasks of '" + name + "' could not be read ("
+                    + e.getMessage() + "), so isx cannot tell whether idempotency_key '" + key + "' started one there; call again.");
+        }
     }
 
     /**
