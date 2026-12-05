@@ -3,6 +3,7 @@ package dev.incusspawn.proxy;
 import dev.incusspawn.Environment;
 import dev.incusspawn.FileTrees;
 import dev.incusspawn.config.Jjq;
+import dev.incusspawn.util.HttpRedirect;
 import dev.incusspawn.util.HttpValidator;
 
 import io.vertx.core.Future;
@@ -611,11 +612,11 @@ class ArtifactCacheHandler {
                                 () -> fetchCacheAndServe(clientReq, started, domain, cacheFile, ref,
                                         credential, verification, resend, throttled + 1))) {
                     // Asked again when the domain's schedule says, within the client's budget (#2302)
-                } else if (statusCode >= 300 && statusCode < 400 && credential != null) {
+                } else if (HttpRedirect.isRedirect(statusCode) && credential != null) {
                     // A private repository's redirect goes to the client, whose next request is proven
                     // and credentialed again: followed here, it would go out without the credential
                     upstream.relayResponse(clientReq, domain, upResp, started);
-                } else if (statusCode >= 300 && statusCode < 400) {
+                } else if (HttpRedirect.isRedirect(statusCode)) {
                     // Follow redirect manually — Vert.x setFollowRedirects carries
                     // the original Host header, which breaks cross-domain redirects
                     // (e.g. plugins.gradle.org -> plugins-artifacts.gradle.org).
@@ -783,7 +784,7 @@ class ArtifactCacheHandler {
                 upstream.throttles.answered(dev.incusspawn.util.Authority.of(redirectHost, redirectPort), statusCode);
                 if (statusCode == 200) {
                     new CachingDownload(clientReq, domain, started, redResp, cacheFile, ref, verification).start();
-                } else if (statusCode >= 300 && statusCode < 400) {
+                } else if (HttpRedirect.isRedirect(statusCode)) {
                     followRedirect(clientReq, domain, redResp, cacheFile, ref, verification, depth + 1, started);
                 } else {
                     ProxyLog.warn("Redirect target " + redirectHost + " returned " + redResp.statusCode()
@@ -2852,7 +2853,7 @@ class ArtifactCacheHandler {
         return upstream.requestWithAsyncDns(upstream.probeClient, probeOptions(HttpMethod.GET, host, port, uri))
                 .compose(req -> afterConnect(upstream.sendProbe(req, (resp, read) -> {
                     var location = resp.getHeader("Location");
-                    if (resp.statusCode() >= 300 && resp.statusCode() < 400 && location != null) {
+                    if (HttpRedirect.isRedirect(resp.statusCode()) && location != null) {
                         var target = redirectTarget(host, port, uri, location);
                         if (depth >= MAX_REDIRECTS || target == null) {
                             ProxyLog.warn("Not following redirect to " + location + " for " + host + uri);
