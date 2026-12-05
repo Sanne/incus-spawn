@@ -42,6 +42,8 @@ It asks its questions first, so the long work then runs while nobody has to watc
    Enter is No.
 5. On Linux, your sudo password.
 
+Before the first question, the welcome says how to be asked [every step](#every-step) instead.
+
 The downloads start before the first question.
 Init then sets up the host and installs the services.
 It writes `~/.config/incus-spawn/images/tpl-agent.yaml` for your agent, and builds it.
@@ -59,7 +61,23 @@ If isx does not find a token that works, you paste the token instead.
 On Linux, isx reads the screen with `script`, which Fedora ships in the `util-linux-script` package.
 Without `script`, you paste the token.
 
+### Every step
+
 `isx init --all` asks every step in turn, those the first run leaves for later included, on a first run or a later one.
+Typing `a` before Enter at the first run's welcome does the same.
+After the first run's questions it asks these, all before the setup starts:
+
+1. Which other coding agents to install beside your preferred one, and each one's account.
+   Init lists them after your agent in `tpl-agent.yaml`, and your agent stays the one an instance opens.
+   It does not ask when you already have a `tpl-agent` of your own, which it never changes.
+2. Which other credentials to set up.
+3. Your template search paths, your code directories and agent access over MCP, as the steps by name below ask them.
+4. Whether to install the services.
+   It does not ask when they are installed, or when you gave `--service` or `--no-service`.
+5. Which template to build first: the example, one of your own templates, or none for now.
+   Init builds one of your own as it is and writes no `tpl-agent.yaml`.
+   It does not ask when you declined the services, since a build needs the proxy.
+
 On a fresh Linux host it adds you to the `incus-admin` group, which other terminals get at your next login or with `newgrp incus-admin`.
 
 At a terminal, a run on a host that completed init once asks none of these questions, and ends with a menu of the steps you can run again.

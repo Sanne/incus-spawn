@@ -107,6 +107,7 @@ Measurements, with the conditions they were taken under, are in [docs/dev/PERFOR
   - A GitHub account in the first run
   - The first run's words (#2528)
   - The continuation under `sg` asks nothing
+  - The full walk
   - Nothing is taken from experienced users
   - A reset keeps what a person wrote (#2666)
 - [Templates, tools and builds](design/templates.md)

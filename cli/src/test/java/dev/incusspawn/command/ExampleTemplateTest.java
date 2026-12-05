@@ -38,6 +38,30 @@ class ExampleTemplateTest {
         }
     }
 
+    /** The agents the full walk adds come after the preferred one, which stays the default action, and the template validates. */
+    @Test
+    void theAgentsAddedAreListedAfterThePreferredOne() throws Exception {
+        var agents = AgentCommand.agents(RuntimeConstants.CDI_TOOLS);
+        var claude = agents.stream().filter(a -> a.name().equals("claude")).findFirst().orElseThrow();
+        var codex = agents.stream().filter(a -> a.name().equals("codex")).findFirst().orElseThrow();
+        var pi = agents.stream().filter(a -> a.name().equals("pi")).findFirst().orElseThrow();
+        var more = List.of(new ExampleTemplate.More(codex, java.util.Map.of()),
+                new ExampleTemplate.More(pi, java.util.Map.of("provider", "openai")));
+
+        var text = ExampleTemplate.text(claude, true, java.util.Map.of(), more);
+
+        var def = ImageDef.parseYaml(text);
+        assertEquals(List.of("claude", "codex", "pi", "gh"), def.getTools().stream().map(t -> t.getName()).toList(), text);
+        assertEquals(java.util.Map.of("provider", "openai"), def.getTools().get(2).getParams(), text);
+        assertEquals("claude", def.getDefaultAction(), text);
+        assertEquals("Claude Code, Codex CLI and Pi on a minimal Fedora machine", def.getDescription(), text);
+        var result = TemplateValidator.validate(text, ExampleTemplate.file(), ImageDef.loadAll());
+        assertFalse(result.hasErrors(), result.errors().toString());
+        assertFalse(result.hasWarnings(), result.warnings().toString());
+        // With none added it is the text every first run writes
+        assertEquals(ExampleTemplate.text(claude, true), ExampleTemplate.text(claude, true, java.util.Map.of(), List.of()));
+    }
+
     /** The first run's answer to an agent's own question is the agent's parameter, and validates (#2536). */
     @Test
     void anAgentsAnswerIsItsParameter() throws Exception {
