@@ -1652,7 +1652,14 @@ public class Tui {
         var suggestedName = suggestBranchName(sourceName);
         // BranchFlow's own defaults, so the dialog offers what 'isx branch' would do (#869)
         // One read of the source serves the defaults and the account rows
-        var source = incus.instanceMetadataOrThrow(sourceName);
+        io.hyperfoil.tools.jjq.value.JqValue source;
+        try {
+            source = incus.instanceMetadataOrThrow(sourceName);
+        } catch (IncusException e) {
+            errorMessage = "Cannot reach Incus: " + e.getMessage();
+            mode = Mode.ERROR;
+            return;
+        }
         if (source == null) {
             mode = Mode.BROWSE;
             statusMessage = sourceName + " no longer exists";
