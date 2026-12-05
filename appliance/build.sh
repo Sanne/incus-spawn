@@ -114,23 +114,24 @@ trap cleanup EXIT
 # release publishes (its .sha256 file and latest-releases.yaml), checked against the release's
 # .asc signature by Natanael Copa's key (0482 D840 22F5 2DF1 C4E7 CD43 293A CD09 07D9 495A).
 # Take a new one from there, never from a build log.
-ALPINE_VERSION="3.24.4"
+ALPINE_VERSION="3.25.0"
 ALPINE_URL="https://dl-cdn.alpinelinux.org/alpine/v${ALPINE_VERSION%.*}/releases/${ISX_ARCH}/alpine-minirootfs-${ALPINE_VERSION}-${ISX_ARCH}.tar.gz"
 case "$ISX_ARCH" in
-    x86_64)  ALPINE_SHA256="cdaa38cb8de3537967ee5b6c9b6cd00cc962da2b018e6eea48696bb274923012" ;;
-    aarch64) ALPINE_SHA256="4b14c18f7e90a063b61462ea1462a5732c154bf6adad594974fe6487cd98a8de" ;;
+    x86_64)  ALPINE_SHA256="2ca566adec81d9e0002c2a50366c3a139236bfc9b5763165fd02809613bab568" ;;
+    aarch64) ALPINE_SHA256="d5b86450b26f7c28fd3a9384615e5b7054d1fb16addcabd8444478598dfb7672" ;;
     *) echo "ERROR: no Alpine $ALPINE_VERSION minirootfs checksum pinned for $ISX_ARCH" >&2; exit 1 ;;
 esac
 
-# The Incus release Alpine's incus-feature is built from. Its packages supply the client, the
-# daemon's dependencies and its service; apk's ~ takes any revision of this release and nothing
-# else, so a new Alpine Incus fails the build here instead of drifting.
-ALPINE_INCUS_VERSION="7.0.0"
-# The LTS release incusd is built from, with incus/*.patch applied (#1313, #2104): Alpine 3.24
-# has no newer 7.0 than ALPINE_INCUS_VERSION, which lacks the release's security fixes. The
-# sha512 is of the release's tarball, incus-<version>.tar.xz on linuxcontainers.org, whose .asc
-# is signed by Stéphane Graber's key (602F 5676 63E5 93BC BD14 F338 C638 974D 6479 2D67, as
-# github.com/stgraber.gpg publishes it). Take a new one from there, never from a build log.
+# The Incus release Alpine's LTS incus packages are built from (#2935), of the same LTS line as
+# INCUS_VERSION. They supply the client, the daemon's dependencies and its service; apk's ~ takes
+# any revision of this release and nothing else, so a new Alpine Incus fails the build here
+# instead of drifting. The upstream watch moves INCUS_VERSION alone, so the two may differ.
+ALPINE_INCUS_VERSION="7.0.2"
+# The LTS release incusd is built from, with incus/*.patch applied (#1313, #2104): Alpine's own
+# incusd lacks those backports. The sha512 is of the release's tarball, incus-<version>.tar.xz
+# on linuxcontainers.org, whose .asc is signed by Stéphane Graber's key
+# (602F 5676 63E5 93BC BD14 F338 C638 974D 6479 2D67, as github.com/stgraber.gpg publishes it).
+# Take a new one from there, never from a build log.
 INCUS_VERSION="7.0.2"
 INCUS_SHA512="8f342d56d90de4afb6b07c3936ec92685283bf82cd29f3209a44a5d8005c8d0e5f8ac2d5dde5b98aef27e0eefef7536c56a9351f7b0621e84653efdf36a1d347"
 
@@ -179,8 +180,8 @@ chroot "$ROOTFS_DIR" /bin/sh -c "
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 set -eu
 apk add --no-cache \
-    incus-feature~$ALPINE_INCUS_VERSION \
-    incus-feature-client~$ALPINE_INCUS_VERSION \
+    incus~$ALPINE_INCUS_VERSION \
+    incus-client~$ALPINE_INCUS_VERSION \
     lxcfs \
     dbus \
     btrfs-progs \
@@ -196,10 +197,9 @@ apk add --no-cache \
 "
 echo "    Size after packages: $(du -sh "$ROOTFS_DIR" | cut -f1)"
 
-# Alpine's incusd is 7.0.0, without the fixes 7.0.2 carries and incus/*.patch adds (#2104), or
-# lxc/incus@2cb2549, without which one local client that sends fewer than 8 bytes stalls every
-# API request behind it (#1313). Replace it with one built from INCUS_VERSION in a separate
-# chroot, so the toolchain stays out of the image, and record what was built.
+# Alpine's incusd lacks the security fixes incus/*.patch adds (#2104). Replace it with one built
+# from INCUS_VERSION in a separate chroot, so the toolchain stays out of the image, and record
+# what was built.
 echo "==> Building incusd $INCUS_VERSION with $(find "$SCRIPT_DIR/incus" -name '*.patch' | wc -l) backport(s)..."
 fetch_rootfs "$INCUS_BUILD_DIR"
 mount_chroot "$INCUS_BUILD_DIR"
@@ -208,7 +208,7 @@ mkdir "$INCUS_BUILD_DIR/out"
 chroot "$INCUS_BUILD_DIR" /incus/build-incusd.sh "$INCUS_VERSION" "$INCUS_SHA512" /out
 install -m 755 "$INCUS_BUILD_DIR/out/incusd" "$ROOTFS_DIR/usr/sbin/incusd"
 {
-    echo "package=$(chroot "$ROOTFS_DIR" /sbin/apk info -e -v incus-feature) (Alpine $ALPINE_VERSION)"
+    echo "package=$(chroot "$ROOTFS_DIR" /sbin/apk info -e -v incus) (Alpine $ALPINE_VERSION)"
     cat "$INCUS_BUILD_DIR/out/isx-incus"
 } > "$ROOTFS_DIR/etc/isx-incus"
 sed 's/^/    /' "$ROOTFS_DIR/etc/isx-incus"
