@@ -262,6 +262,46 @@ class InstanceSessionTest {
         assertEquals("t1-kept", replayed.path("structuredContent").path("task_id").asText(), "no second task");
     }
 
+    /** The same worker, the keyed delegate naming the instance rather than its template. */
+    @Test
+    void aKeyedDelegateOnTheInstanceReadsTheTasksItsTakeBackCouldNot() throws Exception {
+        var first = connect();
+        var name = create(first);
+        backend.stopped.add(name);
+        backend.instanceResponder = (instance, script) -> script.equals(TaskScripts.list())
+                ? "t1-kept agent 1 running - - =k-named /home/agentuser\n" : "";
+
+        var next = connect();
+        var served = new Served(next, () -> config);
+        served.call("list_instances", "{}");
+        backend.stopped.remove(name);
+
+        var replayed = served.call("delegate",
+                "{\"instruction\":\"x\",\"instance\":\"" + name + "\",\"idempotency_key\":\"k-named\"}");
+        assertFalse(replayed.path("isError").asBoolean(false), replayed.toString());
+        assertEquals("t1-kept", replayed.path("structuredContent").path("task_id").asText(), "no second task");
+    }
+
+    /** start_instance on a worker started outside isx mcp while its tasks were unread reads them. */
+    @Test
+    void startInstanceOnAWorkerStartedOutsideReadsItsUnreadTasks() throws Exception {
+        var first = connect();
+        var name = create(first);
+        backend.stopped.add(name);
+        backend.instanceResponder = (instance, script) -> script.equals(TaskScripts.list())
+                ? "t1-kept agent 1 running - - - /home/agentuser\n" : "";
+
+        var next = connect();
+        var served = new Served(next, () -> config);
+        served.call("list_instances", "{}");
+        backend.stopped.remove(name);
+
+        var started = served.call("start_instance", "{\"instance\":\"" + name + "\"}");
+        assertTrue(started.path("structuredContent").path("already").asBoolean(false), started.toString());
+        assertEquals("t1-kept", started.path("structuredContent").path("tasks").getElement(0).asText(), started.toString());
+        assertTrue(started.path("content").getElement(0).path("text").asText().contains("Its tasks: t1-kept."), started.toString());
+    }
+
     /** No call goes ahead without what it could not take back: here, a create past the cap. */
     @Test
     void noCallRunsWithoutWhatItCouldNotTakeBack() throws Exception {

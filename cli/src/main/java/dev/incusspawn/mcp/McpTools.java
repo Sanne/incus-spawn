@@ -1218,6 +1218,15 @@ final class McpTools {
         requireModelNetwork(name, metadata);
         session.requireRunning(name, metadata);
         var template = McpSession.templateOf(metadata);
+        // Its task under this key may be among those not read yet: read them, or a second would start.
+        if (key != null && tasks.unread(name)) {
+            try {
+                tasks.adopt(name);
+            } catch (RuntimeException e) {
+                throw new ToolError(ToolError.Code.UNAVAILABLE, "the tasks of '" + name + "' could not be read ("
+                        + e.getMessage() + "), so isx cannot tell whether idempotency_key '" + key + "' started one there; call again.");
+            }
+        }
         var replayed = key == null ? null : tasks.keyed(name, Tasks.AGENT, key);
         if (replayed != null) {
             if (requested != null && !requested.equals(replayed.agent().id))
@@ -1772,8 +1781,20 @@ final class McpTools {
             // Running is not ready: a box Incus restarted itself still needs its secret (#1975)
             backend.giveSecretIfMissing(name, metadata);
             node.put("already", true);
+            // Started outside isx mcp while its tasks were unread: read them now.
+            var unreadNote = "";
+            if (tasks.unread(name)) {
+                try {
+                    var ids = tasks.adopt(name);
+                    ids.forEach(taskIds::add);
+                    if (!ids.isEmpty()) unreadNote = " Its tasks: " + String.join(", ", ids) + ".";
+                } catch (RuntimeException e) {
+                    node.put("warning", "its tasks could not be read, so their ids may not work here: " + e.getMessage());
+                    unreadNote = " Its tasks could not be read: " + e.getMessage();
+                }
+            }
             node.put("tasks", taskIds.build());
-            return ToolResult.text(name + " is already running.", node.build());
+            return ToolResult.text(name + " is already running." + unreadNote, node.build());
         }
         node.put("already", false);
         if (!InstanceBackend.stopped(metadata)) {
