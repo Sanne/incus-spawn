@@ -174,6 +174,11 @@ class InitTranscriptsTest {
         final List<String> ran = new ArrayList<>();
 
         @Override Prompts prompts() { return prompts; }
+        /** What the person types at the welcome's pause before Enter: {@code a} for the full walk. */
+        String atWelcome = "";
+        /** Whether the host's services are installed before the run, so the full walk does not ask about them. */
+        boolean servicesThere;
+        @Override boolean servicesInstalledAlready() { return servicesThere; }
         @Override Set<String> projectToolsHere() { return inAProject ? Set.of("claude") : Set.of(); }
         @Override InitStep gitRemoteHelper() { return realSetup ? super.gitRemoteHelper() : faked("git-remote-helper"); }
         @Override InitStep dnsStep() { return realSetup ? super.dnsStep() : faked("dns"); }
@@ -590,7 +595,28 @@ class InitTranscriptsTest {
         // Seen on a Mac (#2542): --all asks the steps a first run leaves for later, in the first run's words
         b.add(new Branch("41-all-steps", "isx init --all; Claude Code; everything given; every later step skipped",
                 i -> { i.found = sub; i.all = true; }, claudeHere,
-                new ScriptedPrompts().line("", "").secret(OAUTH_TOKEN).line("1").secret(GITHUB_TOKEN).line("", "", "", "", "", "", "", "", "")));
+                new ScriptedPrompts().line("", "").secret(OAUTH_TOKEN).line("", "1").secret(GITHUB_TOKEN).line("", "", "", "", "", "", "", "", "")));
+        // The full walk from the welcome's own key: two more agents, one with an account to set up, and the services declined
+        b.add(new Branch("42-full-walk-more-agents", "a at the welcome; Claude Code; Codex CLI and Pi added; Codex's account None for now; the services declined",
+                i -> { i.found = sub; i.atWelcome = "a"; neverCompleted(); }, claudeHere,
+                new ScriptedPrompts().line("", "").secret(OAUTH_TOKEN).line("3,7", "1", "4", "2", "", "", "", "", "", "n", ""),
+                true, false));
+        // The full walk builds a template of the person's own in place of the example
+        b.add(new Branch("43-full-walk-own-template", "isx init --all on Linux; Claude Code; a template of your own built first",
+                i -> { i.found = sub; i.all = true; seedTemplate("tpl-mine", """
+                        name: tpl-mine
+                        description: My project, with Claude Code and the packages it builds with
+                        parent: tpl-minimal
+                        tools:
+                          - claude
+                        default-action: claude
+                        """); },
+                claudeHere, new ScriptedPrompts().line("", "").secret(OAUTH_TOKEN).line("", "2", "", "", "", "", "", "", "2", ""),
+                false, true));
+        // The full walk leaves the first build for later
+        b.add(new Branch("44-full-walk-build-later", "isx init --all; Claude Code; the first template left for later",
+                i -> { i.found = sub; i.all = true; }, claudeHere,
+                new ScriptedPrompts().line("", "").secret(OAUTH_TOKEN).line("", "2", "", "", "", "", "", "", "2")));
         b.add(new Branch("30-linux-no-sudo", "Linux with --no-sudo; no agent; GitHub None for now",
                 i -> i.noSudo = true, h -> { },
                 new ScriptedPrompts().line(String.valueOf(probe.none()), "2", ""),
@@ -606,7 +632,7 @@ class InitTranscriptsTest {
         var faults = new ArrayList<String>();
         for (var branch : branches()) {
             IsolatedHome.configFile().toFile().delete();
-            Files.deleteIfExists(ExampleTemplate.file());
+            forgetTemplates();
             var text = transcript(branch);
             Files.writeString(OUT.resolve(branch.name() + ".txt"), text);
             // The closing message's bridging line is the one place "instance" is said
@@ -625,10 +651,16 @@ class InitTranscriptsTest {
                 .collect(java.util.stream.Collectors.joining(" "));
     }
 
+    /** Removes the templates a branch wrote or seeded, so the next one starts with none of the person's own. */
+    static void forgetTemplates() throws java.io.IOException {
+        Files.deleteIfExists(ExampleTemplate.file());
+        Files.deleteIfExists(ExampleTemplate.file().resolveSibling("tpl-mine.yaml"));
+    }
+
     /** The branch named {@code name}, run alone from a fresh home. */
     static String transcriptOf(String name) throws Exception {
         IsolatedHome.configFile().toFile().delete();
-        Files.deleteIfExists(ExampleTemplate.file());
+        forgetTemplates();
         return transcript(branches().stream().filter(b -> b.name().equals(name)).findFirst().orElseThrow());
     }
 
@@ -788,10 +820,24 @@ class InitTranscriptsTest {
 
     /** {@code yaml} as the person's own tpl-agent.yaml, as an earlier run writes it. */
     static void seedTemplate(String yaml) {
+        seedTemplate("tpl-agent", yaml);
+    }
+
+    /** A computer where init never completed, so the run shows the welcome: an earlier branch of this test completed it. */
+    static void neverCompleted() {
+        try {
+            Files.deleteIfExists(dev.incusspawn.Environment.initCompleteMarker());
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
+
+    /** A template of the person's own, which a branch's cleanup removes: {@link #forgetTemplates}. */
+    static void seedTemplate(String name, String yaml) {
         try {
             var dir = dev.incusspawn.config.ImageDef.userImagesDir();
             java.nio.file.Files.createDirectories(dir);
-            java.nio.file.Files.writeString(dir.resolve("tpl-agent.yaml"), yaml);
+            java.nio.file.Files.writeString(dir.resolve(name + ".yaml"), yaml);
         } catch (java.io.IOException e) {
             throw new java.io.UncheckedIOException(e);
         }
@@ -821,8 +867,8 @@ class InitTranscriptsTest {
                 // Every branch presses Enter at the welcome's pause: no script lists it
                 if (atWelcome) {
                     atWelcome = false;
-                    out.println("⏎");
-                    return "";
+                    out.println(init.atWelcome + "⏎");
+                    return init.atWelcome;
                 }
                 return echoing.readLine();
             }

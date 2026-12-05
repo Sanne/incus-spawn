@@ -20,6 +20,7 @@ A run without a terminal, or in a machine format, keeps the walk it always had: 
    It is kept to eight lines of text, so it leaves out what isx installs (the Linux VM, Incus, the proxy) and what a template is for, which the setup block and the closing box say where they happen; on Linux it keeps the sudo password, which the person must be ready for.
    It then waits at `Press Enter to begin, or Ctrl+C to leave:` (`waitToBegin`), since the first question's header would otherwise be drawn straight under the welcome, and a person answers what is asked before reading what is above it.
    Enter begins, and so does end of input; `n`, `no`, `q`, `quit` or `exit` leaves before the first question.
+   `a` or `all` begins the full walk, as `--all` does, and two lines above the prompt say so ("The full walk", below).
    A re-run, which shows its own banner, does not wait, and neither does a run without a terminal.
    The pause costs every first run one keypress.
    Before it waits, it starts the downloads of `tpl-minimal`'s build in the background (`BackgroundDownloads`, `BuildDownloads.plan` with nothing counted as built).
@@ -252,6 +253,32 @@ None of them is a secret.
 The parent stays alive until the continuation ends, so the downloads it started go on, and the continuation's build waits for a file still downloading under the cache's lock.
 The closing offer to open the agent is the continuation's, since it holds the group the branch needs.
 
+## The full walk
+
+The first run left experienced users to find `--all` in `--help`, and `--all` itself still decided three things for them: one agent, the services installed, the example template built.
+So the welcome names the full walk above its prompt, where `a` before Enter starts it, and the walk asks those three as well.
+The offer costs every first run two lines under the welcome.
+
+The walk's own steps come with the other questions, before the setup, in this order:
+
+1. After the agent's account, which other agents the example template installs (`InitCommand.moreAgentsStep`).
+   Each is asked its own question and, when it lacks an account, gets the account step the preferred agent gets, run with that agent in the preferred one's place (`InitCommand.asAgent`).
+   An agent whose account is GitHub's leaves it to the GitHub step's logic, as Copilot does when it is the preferred agent.
+   The agents are listed after the preferred one in `tpl-agent.yaml` (`ExampleTemplate.More`), which stays the template's `default-action`.
+   One template with every agent was chosen over one template per agent: it is one build, and any instance runs any of them.
+   It gives up a lean image, since every instance carries all the agents and the template's memory need is their sum.
+   The step is not asked over a `tpl-agent` of the person's own, which isx never writes.
+2. Credential Setup and the three deferred steps, as `--all` always asked them.
+3. Whether to install the services (`InitCommand.servicesQuestionStep`), unless a flag answered or they are installed.
+   The setup's service step then installs them or records the answer as declined, and asks nothing.
+4. Which template the setup builds first (`InitCommand.firstTemplateStep`): the example, which Enter takes, a trusted template of the person's own, or none for now.
+   One of their own is treated as a kept `tpl-agent` is: built as it is, nothing written, its own agent and account gaps in the closing box.
+   Its accounts are not asked for, since the choice comes after the account steps; the closing box lists what it lacks.
+   The step is not asked after the services were declined, since nothing is built without the proxy.
+
+What these steps decide stores nothing in config.yaml, so the continuation under `sg` gets it in `ISX_INIT_ANSWERS` with the other answers (`InitCommand.walkWords`, `takeWalk`).
+`InitTranscriptsTest` holds the walk's screens to the frame and the vocabulary in its `41` to `44` branches.
+
 ## Nothing is taken from experienced users
 
 The first run gets shorter, and isx does not get smaller.
@@ -259,6 +286,7 @@ The first run gets shorter, and isx does not get smaller.
 - Every step a first run leaves out runs by name, `isx init credentials | search-paths | code-directories | mcp`, and is in the menu of a later run (#2407).
 - `isx init --all` asks every step in turn, those left out included, on a first run or a later one.
   They are asked with the first run's questions, before the plumbing, so DNS still follows the search paths.
+  "The full walk" says what it asks beyond them.
 - The flags that answer init's questions stay; in a first run, a step whose answer flag is given runs with that answer.
 - The completion message names `isx init`, whose menu lists each deferred step.
 - A later run's closing box reads whether any template is built, in one listing (`InitCommand.anyTemplateBuilt`) (#2598).

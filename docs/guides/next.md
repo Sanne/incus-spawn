@@ -79,5 +79,6 @@ The proxy on your host caches what instances download, and every instance shares
 ## Check and change the setup
 
 Run `isx init` again at any time: it repairs what is missing, and lists the steps the first run left for later.
+`isx init --all` asks every step in turn, more agents and the template to build included: [Every step](../CLI.md#every-step).
 Each of those steps also runs by name, as [`isx init`](../CLI.md#one-step-by-name) describes.
 [`isx doctor`](../CLI.md#isx-doctor) checks the host and says how to fix what it finds.
