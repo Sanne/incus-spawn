@@ -48,7 +48,7 @@ class StatusBarInputRelayTest {
     private static ShellStatusBar bar(List<ToolAction> menu) {
         var bar = new ShellStatusBar("dev-1", new ByteArrayOutputStream());
         bar.setMenuActions(menu, null);
-        bar.setup(80, 24);
+        bar.setup(80, 24, true);
         return bar;
     }
 
