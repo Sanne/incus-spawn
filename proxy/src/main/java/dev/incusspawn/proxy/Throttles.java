@@ -19,6 +19,7 @@ final class Throttles {
 
     private final LongSupplier clock;
     private final HashMap<String, Tally> byDomain = new HashMap<>();
+    private volatile boolean anyRefusing;
 
     Throttles() {
         this(System::currentTimeMillis);
@@ -40,25 +41,36 @@ final class Throttles {
      * Upstream {@code domain} answered with {@code status}; any request's answer, whoever asked.
      * Logged under the lock, so a start and the end that follows it are logged in that order.
      */
-    synchronized void answered(String domain, int status) {
-        if (domain == null) return;
-        var tally = byDomain.get(domain);
-        if (status == 429) {
-            if (tally == null) {
-                if (byDomain.size() >= MAX_DOMAINS) return;
-                byDomain.put(domain, tally = new Tally());
+    void answered(String domain, int status) {
+        if (domain == null || (status != 429 && !anyRefusing)) return;
+        synchronized (this) {
+            var tally = byDomain.get(domain);
+            if (status == 429) {
+                if (tally == null) {
+                    if (byDomain.size() >= MAX_DOMAINS) return;
+                    byDomain.put(domain, tally = new Tally());
+                }
+                var now = clock.getAsLong();
+                if (tally.refusals++ == 0) tally.firstAt = now;
+                tally.lastAt = now;
+                if (!tally.refusing) {
+                    tally.refusing = true;
+                    anyRefusing = true;
+                    ProxyLog.warn(domain + " answers 429 (too many requests): the limit is upstream's, not isx's");
+                }
+            } else if (tally != null && tally.refusing && status < 400) {
+                // Only a success ends it: a 404 or a 5xx says nothing of the limit
+                tally.refusing = false;
+                boolean stillRefusing = false;
+                for (var t : byDomain.values()) {
+                    if (t.refusing) {
+                        stillRefusing = true;
+                        break;
+                    }
+                }
+                anyRefusing = stillRefusing;
+                ProxyLog.info(domain + " answers again after " + tally.refusals + " refusal(s) with 429");
             }
-            var now = clock.getAsLong();
-            if (tally.refusals++ == 0) tally.firstAt = now;
-            tally.lastAt = now;
-            if (!tally.refusing) {
-                tally.refusing = true;
-                ProxyLog.warn(domain + " answers 429 (too many requests): the limit is upstream's, not isx's");
-            }
-        } else if (tally != null && tally.refusing && status < 400) {
-            // Only a success ends it: a 404 or a 5xx says nothing of the limit
-            tally.refusing = false;
-            ProxyLog.info(domain + " answers again after " + tally.refusals + " refusal(s) with 429");
         }
     }
 
@@ -68,9 +80,12 @@ final class Throttles {
      * domain still refuses: a copy served during the backoff a 429 started (#2301) is not asked
      * about upstream at all, and is unconfirmed because of that 429 just the same.
      */
-    synchronized void servedUnconfirmed(String domain, int status) {
-        var tally = byDomain.get(domain);
-        if (tally != null && (status == 429 || tally.refusing)) tally.servedUnconfirmed++;
+    void servedUnconfirmed(String domain, int status) {
+        if (domain == null || (status != 429 && !anyRefusing)) return;
+        synchronized (this) {
+            var tally = byDomain.get(domain);
+            if (tally != null && (status == 429 || tally.refusing)) tally.servedUnconfirmed++;
+        }
     }
 
     synchronized Map<String, ProxyActivity.Throttle> snapshot() {
