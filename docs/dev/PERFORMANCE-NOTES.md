@@ -1937,4 +1937,4 @@ Reading it:
 - **The direct-memory limit changes nothing here.** `heap256d64` measures as `heap256` does, so no load in the harness reaches 64 MiB of direct buffers.
   A burst of large TLS relays, the case docs/dev/QUARKUS-4.md D-3 describes, was not measured.
 
-The proxy keeps the 64 MiB heap on Linux, now set explicitly, and sets no direct-memory limit (design/native-image.md "Proxy garbage collector per platform").
+By Sanne's decision on PR #2981, the Linux proxy raises its explicit G1 heap ceiling (`proxy.native.max.heap`) to 256 MiB for burst headroom at negligible steady-state RSS cost, and sets no separate direct-memory limit (design/native-image.md "Proxy garbage collector per platform").

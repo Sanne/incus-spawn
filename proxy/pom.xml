@@ -21,10 +21,11 @@
 <!-- What the proxy takes as physical memory; without a set maximum heap the collector's is a share
      of it (G1 25%, serial 80%). One value for every platform; a property so that a benchmark can build another. -->
         <proxy.native.max.ram>256m</proxy.native.max.ram>
-<!-- Linux's G1 heap, set explicitly (the linux-g1 profile) at what G1's share of MaxRAM gave it
-     before: a 256 MiB heap measured no faster (docs/dev/PERFORMANCE-NOTES.md, "The proxy's heap on
-     Linux"). A property so that a benchmark can build another size. -->
-        <proxy.native.max.heap>64m</proxy.native.max.heap>
+<!-- Linux's G1 heap, set explicitly (the linux-g1 profile) above G1's 25% share of MaxRAM so Linux
+     has burst headroom comparable to macOS's serial heap; idle and benchmark RSS barely move
+     (docs/dev/PERFORMANCE-NOTES.md, "The proxy's heap on Linux", PR #2981). A property so that a
+     benchmark can build another size. -->
+        <proxy.native.max.heap>256m</proxy.native.max.heap>
 <!-- Empty: serial (macOS) keeps its share of MaxRAM. -->
         <proxy.native.heap.args/>
 <!-- Bake os.name at build time to avoid a uname() syscall; macOS doesn't need this (already a build-time constant in GraalVM) -->
