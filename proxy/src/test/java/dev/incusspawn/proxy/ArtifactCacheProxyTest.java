@@ -473,6 +473,7 @@ class ArtifactCacheProxyTest {
         proxy.artifactCache.logCacheStats();
         proxy.artifactCache.useRepositories(CachedRepository.BUILT_IN);
         proxy.artifactCache.warnedHeaderless.clear();
+        proxy.artifactCache.warnedOverExpanding.clear();
         online();
         for (var dir : new Path[] {Environment.mavenCacheDir(), Environment.gradleCacheDir(),
                 Environment.m2Repository()}) {
@@ -1571,6 +1572,13 @@ class ArtifactCacheProxyTest {
 
         await("temp files to be cleaned up after an oversized gzip", () -> noDownloadInFlight(cached(CENTRAL, JAR).getParent()));
         assertStaysAbsent(cached(CENTRAL, JAR));
+        assertEquals(1, proxy.artifactCache.warnedOverExpanding.size());
+
+        // Downloaded again on every request, so the user is told, but once
+        assertArrayEquals(gzBytes, get(CENTRAL, JAR).body());
+        await("the second download to be cleaned up", () -> noDownloadInFlight(cached(CENTRAL, JAR).getParent()));
+        assertStaysAbsent(cached(CENTRAL, JAR));
+        assertEquals(1, proxy.artifactCache.warnedOverExpanding.size());
     }
 
     @Test
