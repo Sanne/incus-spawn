@@ -11,6 +11,7 @@ import io.hyperfoil.tools.jjq.value.JqValue;
 import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.TailBuffer;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;

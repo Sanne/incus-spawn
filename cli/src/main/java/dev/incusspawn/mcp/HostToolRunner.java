@@ -1,6 +1,7 @@
 package dev.incusspawn.mcp;
 
 import dev.incusspawn.config.McpConfig;
+import dev.incusspawn.util.TailBuffer;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
