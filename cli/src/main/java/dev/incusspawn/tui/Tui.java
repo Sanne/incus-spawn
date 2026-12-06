@@ -177,7 +177,7 @@ public class Tui {
     /** An account change finished in the background; an open detail dialog re-reads its accounts. */
     private final AtomicBoolean detailAccountsStale = new AtomicBoolean(false);
     /** Redraw on the next tick without reloading data -- for state that changed off the UI thread. */
-    private final AtomicBoolean needsRepaint = new AtomicBoolean(false);
+    final AtomicBoolean needsRepaint = new AtomicBoolean(false);
     private final AtomicReference<String> pendingStatusMessage = new AtomicReference<>();
     private long lastRefreshTime = 0;
     private static final long REFRESH_DEBOUNCE_MS = 1000;
@@ -1073,23 +1073,42 @@ public class Tui {
     private boolean dispatchEvent(Event event, TuiRunner tui, TableState tableState) {
         if (event instanceof TickEvent) {
             if (deferredBuildForBranch && !proxyRestartInProgress) {
-                deferredBuildForBranch = false;
-                if (ProxyHealthCheck.check(incus) == ProxyHealthCheck.ProxyStatus.RUNNING) {
-                    pendingAction = PendingAction.BUILD_THEN_BRANCH;
-                    pendingBuildArgs = new String[]{branchSourceName};
-                    returnToTemplate = branchSourceName;
-                    tui.quit();
-                    return true;
+                var status = proxyRestartStatus;
+                if (status != null) {
+                    deferredBuildForBranch = false;
+                    proxyRestartStatus = null;
+                    if (status == ProxyHealthCheck.ProxyStatus.RUNNING) {
+                        pendingAction = PendingAction.BUILD_THEN_BRANCH;
+                        pendingBuildArgs = new String[]{branchSourceName};
+                        returnToTemplate = branchSourceName;
+                        tui.quit();
+                        return true;
+                    }
+                    setStatusMessage("Failed to restart the proxy: 'isx proxy status' says why");
+                } else if (!deferredBuildCheckInFlight) {
+                    deferredBuildCheckInFlight = true;
+                    var client = incus;
+                    Thread.ofVirtual().name("tui-proxy-check").start(() -> {
+                        try {
+                            proxyRestartStatus = ProxyHealthCheck.check(client);
+                        } catch (RuntimeException e) {
+                            proxyRestartStatus = ProxyHealthCheck.ProxyStatus.NOT_RUNNING;
+                        } finally {
+                            deferredBuildCheckInFlight = false;
+                            needsRepaint.set(true);
+                        }
+                    });
                 }
-                setStatusMessage("Failed to restart the proxy: 'isx proxy status' says why");
             }
             boolean repaint = needsRepaint.getAndSet(false);
+            repaint |= backgroundTasks.cleanupCompleted(TASK_DISPLAY_DURATION);
+            repaint |= backgroundTasks.consumeCompletedNotification();
             // The event log read off the UI thread may find more for the Work tab's search
             refilterIfStale();
             repaint |= tickLiveRefresh(tableState);
             return repaint || needsRefresh.get() || pendingStatusMessage.get() != null
                     || (warningLog.hasUnannounced() && canAnnounceWarnings())
-                    || !backgroundTasks.getActiveTasks().isEmpty()
+                    || backgroundTasks.hasRunningTasks()
                     || (helpChat != null && helpChat.isLoading());
         }
         if (!(event instanceof KeyEvent key)) return false;
@@ -2024,7 +2043,7 @@ public class Tui {
                     try (var lock = lockOpt.get()) {
                         if (incus.exists(name)) {
                             incus.setPendingOperation(name, Metadata.OP_DELETING);
-                            refreshDataAfterBackground();
+                            refreshListingAfterBackground();
                             try {
                                 incus.delete(name, true);
                                 InstanceLifecycle.removeHostIntegration(name, drawing);
@@ -3171,7 +3190,7 @@ public class Tui {
             try (var lock = lockOpt.get()) {
                 if (pendingOp != null) {
                     incus.setPendingOperation(targetName, pendingOp);
-                    refreshDataAfterBackground();
+                    refreshListingAfterBackground();
                 }
                 try {
                     action.run();
@@ -3196,6 +3215,15 @@ public class Tui {
      */
     private void refreshDataAfterBackground() {
         needsRefresh.set(true);
+    }
+
+    /**
+     * Signal a listing-only refresh while a background operation is in flight (e.g. to show a
+     * pending-operation marker) without stalling the UI thread on YAML or health probes.
+     */
+    private void refreshListingAfterBackground() {
+        if (liveRefreshEnabled) liveRefreshRequested.set(true);
+        else needsRefresh.set(true);
     }
 
     /**
@@ -3697,10 +3725,12 @@ public class Tui {
         }
 
         long now = System.currentTimeMillis();
-        var due = followUpRefreshes.headSet(now, true);
-        if (!due.isEmpty()) {
-            due.clear();
-            liveRefreshRequested.set(true);
+        if (!followUpRefreshes.isEmpty()) {
+            var due = followUpRefreshes.headSet(now, true);
+            if (!due.isEmpty()) {
+                due.clear();
+                liveRefreshRequested.set(true);
+            }
         }
         if (liveRefreshEnabled && !eventWatcher.isConnected() && now - lastDataLoadMs >= FALLBACK_POLL_MS) {
             liveRefreshRequested.set(true);
@@ -4066,6 +4096,8 @@ public class Tui {
     }
 
     private volatile boolean proxyRestartInProgress;
+    private volatile ProxyHealthCheck.ProxyStatus proxyRestartStatus;
+    private volatile boolean deferredBuildCheckInFlight;
     private volatile boolean dnsVerified;
 
     private void tryFixStaleDns() {
@@ -4108,6 +4140,7 @@ public class Tui {
             return true;
         }
         if (ProxyHealthCheck.serviceRestartCanHelp(proxyStatus)) {
+            proxyRestartStatus = null;
             proxyRestartInProgress = true;
             setStatusMessage(proxyStatus == ProxyHealthCheck.ProxyStatus.STALE_GATEWAY
                     ? "Proxy on an old bridge address: restarting its service"
@@ -4123,8 +4156,14 @@ public class Tui {
                     } else {
                         setStatusMessage("Failed to restart the proxy: 'isx proxy status' says why");
                     }
+                    try {
+                        proxyRestartStatus = ProxyHealthCheck.check(incus);
+                    } catch (RuntimeException e) {
+                        proxyRestartStatus = ProxyHealthCheck.ProxyStatus.NOT_RUNNING;
+                    }
                 } finally {
                     proxyRestartInProgress = false;
+                    needsRepaint.set(true);
                 }
             }, "proxy-auto-restart");
             thread.setDaemon(true);
