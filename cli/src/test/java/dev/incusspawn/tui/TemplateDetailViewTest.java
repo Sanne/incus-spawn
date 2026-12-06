@@ -332,6 +332,45 @@ class TemplateDetailViewTest {
     }
 
     @Test
+    void hostRepoMatchIsResolvedOncePerOpenSessionAcrossScrollAndViewToggle() throws Exception {
+        var defs = defs();
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        var source = new TemplateDetailView.Source() {
+            @Override public Map<String, ImageDef> imageDefs() { return defs; }
+            @Override public List<String> autoDeps(List<String> tools) { return List.of(); }
+            @Override public Path hostRepoMatch(String url) {
+                calls.incrementAndGet();
+                return Path.of("/home/me/code/app");
+            }
+            @Override public boolean definitionChanged(String t) { return false; }
+            @Override public boolean parentRebuilt(String t) { return false; }
+            @Override public String overriddenSource(String t) { return null; }
+            @Override public String builtFrom(String t) { return null; }
+            @Override public BuildSource buildSource(String t) { return null; }
+            @Override public String currentVersion() { return "1.4.0"; }
+        };
+        var view = new TemplateDetailView(new ModalRenderer(THEME), THEME, source, () -> NOW);
+        view.open();
+        text(view, NOT_BUILT, 100, 30);
+        assertEquals(1, calls.get());
+
+        // Scrolling and re-rendering reuse cached lines and cached host repo matches
+        view.handleKey(KeyEvent.ofKey(KeyCode.PAGE_DOWN));
+        text(view, NOT_BUILT, 100, 30);
+        // Switching to Tree view and back to Compact still reuses the session's host repo match
+        view.handleKey(KeyEvent.ofKey(KeyCode.TAB));
+        text(view, NOT_BUILT, 100, 30);
+        view.handleKey(KeyEvent.ofKey(KeyCode.TAB));
+        text(view, NOT_BUILT, 100, 30);
+        assertEquals(1, calls.get());
+
+        // Re-opening F3 refreshes the host checkout lookup
+        view.open();
+        text(view, NOT_BUILT, 100, 30);
+        assertEquals(2, calls.get());
+    }
+
+    @Test
     void wrapBreaksOnWordsWithinWidth() {
         assertEquals(List.of("one two", "three"), TemplateDetailView.wrap("one two three", 8));
         assertEquals(List.of("short"), TemplateDetailView.wrap("short", 80));
