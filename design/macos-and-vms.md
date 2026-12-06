@@ -66,6 +66,8 @@ That single fault surfaced in two directions and shaped several design choices:
   Every Incus release since 6.0 reads status 1000 as the end of input, so the command reads its stdin to the end and keeps running.
   A command that answers after its input ends depends on it: git ends the remote helper's stdin as soon as the pack is sent, and receive-pack answers afterwards.
   An exec or shell keepalive stops on a flag, never an interrupt (`IncusApi.Keepalive`): an interrupt that lands during a channel write closes the socket and discards output still unread in it.
+  Keepalive ticks and per-request deadlines (`UnixSocketTransport`, `VmAgentClient`) share one lazily created daemon scheduler, `TransportTimer`, instead of spawning a sleeping virtual thread per request or exec.
+  A fast exec finishes before the first keepalive interval and spawns no ping thread at all; a slow one still dispatches the ping on a virtual thread so a blocked socket write never stalls the timer thread.
   Stopping does not wait for a ping in flight either, since one can be stuck behind a stdin write the guest stopped reading.
   So the socket drops a ping that would follow its close frame (`UnixWsConnection.sendPing`).
   The post-exit drain is **adaptive**: it waits a short minimum for bytes in flight, extends while output is still arriving (so trailing output isn't truncated), and closes shortly after it goes idle (`OutputDrain`).

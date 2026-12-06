@@ -943,3 +943,14 @@ That gate is `TranscriptGate`, run by the transcript tests of the first run, of 
 Its refusals are assembled at run time, so a reviewer reads them.
 A negated noun it may not flag is one of a short list of labels, each meant, such as "None for now", so a new exception is one more phrase in that list, which a reviewer sees.
 What this gives up: a flow without a transcript test is not read, and a term used before it is introduced is left to a reviewer, since a pattern cannot tell which terms a person has met.
+
+## Interactive shell resize and status bar rendering
+
+`IncusApi.execPty` watches for terminal resizes with a `SIGWINCH` signal handler instead of polling `stty size`.
+That removes the `stty` subprocess forks of every idle interactive shell while forwarding resizes immediately; if registering `SIGWINCH` is unsupported, it falls back to the poll.
+It checks the size once when the handler is in place, since a resize before then sent it no signal.
+`execPty` also opens the control and data WebSockets concurrently, saving one handshake round trip on shell attach.
+
+`ShellStatusBar` pre-encodes its repaint frame and invalidates that byte array only when its size, menu, hint, flash message or context changes.
+Streaming shell output then writes the cached byte array directly, without per-chunk ANSI formatting.
+On the input side, `EscapeSequenceParser` skips its escape scan when a chunk of keystrokes holds no ESC byte.
