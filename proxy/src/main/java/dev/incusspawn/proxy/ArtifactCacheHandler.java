@@ -539,7 +539,10 @@ class ArtifactCacheHandler {
     }
 
     private Future<Long> cachedFileSize(Path cacheFile) {
-        return vertx.executeBlocking(() -> Files.isRegularFile(cacheFile) ? Files.size(cacheFile) : -1L);
+        return vertx.executeBlocking(() -> {
+            var attrs = VerifiedArtifactStore.attributesOrNull(cacheFile);
+            return attrs != null && attrs.isRegularFile() ? attrs.size() : -1L;
+        }, false);
     }
 
     /**
@@ -1220,7 +1223,7 @@ class ArtifactCacheHandler {
             closed.onComplete(v -> vertx.executeBlocking(() -> {
                 Files.deleteIfExists(tempFile);
                 return null;
-            }).onFailure(err -> ProxyLog.warn("Could not delete " + tempFile + ": " + err.getMessage())));
+            }, false).onFailure(err -> ProxyLog.warn("Could not delete " + tempFile + ": " + err.getMessage())));
         }
     }
 
@@ -1338,6 +1341,25 @@ class ArtifactCacheHandler {
         upstream.relayRequest(clientReq, domain, started);
     }
 
+    // Per-package serialization for npm disk operations so one package's packument ETag write
+    // stays ahead of its tarball checks without blocking unrelated packages or other handlers.
+    private final ConcurrentHashMap<String, Future<?>> npmPackageQueues = new ConcurrentHashMap<>();
+
+    @SuppressWarnings("unchecked")
+    private <T> Future<T> runForNpmPackage(String packageName, java.util.concurrent.Callable<T> task) {
+        var holder = new Future[1];
+        npmPackageQueues.compute(packageName, (pkg, prev) -> {
+            Future<T> next = prev == null
+                    ? vertx.executeBlocking(task, false)
+                    : prev.transform(ignored -> vertx.executeBlocking(task, false));
+            holder[0] = next;
+            return next;
+        });
+        Future<T> next = (Future<T>) holder[0];
+        next.onComplete(ar -> npmPackageQueues.compute(packageName, (pkg, tail) -> tail == next ? null : tail));
+        return next;
+    }
+
     /**
      * Relay a packument request to upstream and store the response ETag.
      * The ETag is used by tarball cache hits to skip re-verification when
@@ -1348,7 +1370,7 @@ class ArtifactCacheHandler {
         upstream.relayRequest(clientReq, domain, started, upResp -> {
             var etag = upResp.getHeader("ETag");
             if (etag != null && !etag.isBlank()) {
-                vertx.executeBlocking(() -> {
+                runForNpmPackage(packageName, () -> {
                     storePackageEtag(packageName, etag);
                     return null;
                 });
@@ -1421,11 +1443,10 @@ class ArtifactCacheHandler {
     private void fetchNpmTarballAndServe(HttpServerRequest clientReq, long started, String domain,
                                           Path cacheFile, String ref,
                                           String packageName, String version) {
-        // The disk work stays ordered, behind the packument's ETag write (relayNpmPackument) and
-        // other tarballs' settling. That queue is the one every request on this server
-        // shares, so the digest lookup waits outside it: inside, a cold install's lookups ran
-        // one at a time (#960).
-        vertx.executeBlocking(() -> {
+        // The disk work stays ordered per package behind the packument's ETag write (relayNpmPackument)
+        // and other tarballs' settling, while unrelated packages and non-npm handlers run concurrently
+        // on unordered workers (#960).
+        runForNpmPackage(packageName, () -> {
             var cacheDir = npmCacheDir();
             var etagFile = cacheDir.resolve(packageName).resolve(".etag").normalize();
             var packageEtag = etagFile.startsWith(cacheDir)
@@ -1438,8 +1459,8 @@ class ArtifactCacheHandler {
                     ? Future.succeededFuture(NpmLookup.unreachable())
                     : fetchNpmVersion(domain, packageName, version, started,
                             state.cached() ? () -> false : () -> !clientReq.response().closed());
-            // Ordered by when upstream was asked, not by when the request came in: the queue above can be long
-            return lookup.compose(l -> vertx.executeBlocking(
+            // Ordered by when upstream was asked, not by when the request came in
+            return lookup.compose(l -> runForNpmPackage(packageName,
                     () -> checkNpmTarballCache(cacheFile, state.packageEtag(), ref, l.answer(), l.askedAt()))
                     .onSuccess(r -> {
                         // Served unconfirmed: a lookup that could not answer, or none made during a backoff
@@ -1508,7 +1529,7 @@ class ArtifactCacheHandler {
         // Timed from then too, not from the request it followed: no client waits on it.
         inBackground(cacheFile, () -> inBackoff(domain) ? Future.succeededFuture()
                 : fetchNpmVersion(domain, packageName, version, System.nanoTime(), () -> false)
-                        .compose(l -> l.answer().unreachable() ? Future.succeededFuture() : vertx.executeBlocking(() -> {
+                        .compose(l -> l.answer().unreachable() ? Future.succeededFuture() : runForNpmPackage(packageName, () -> {
                             reconcileNpmCopy(cacheFile, ref, l.answer(), l.askedAt());
                             return null;
                         }))

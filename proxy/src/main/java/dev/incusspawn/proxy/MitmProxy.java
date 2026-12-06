@@ -575,7 +575,7 @@ public class MitmProxy {
     private String parentSecret() {
         if (System.nanoTime() - parentSecretReadAt > PARENT_SECRET_MAX_AGE_NANOS
                 && vertx != null && parentSecretReadInFlight.compareAndSet(false, true)) {
-            vertx.executeBlocking(() -> { readParentSecret(); return null; })
+            vertx.executeBlocking(() -> { readParentSecret(); return null; }, false)
                     .onComplete(ar -> parentSecretReadInFlight.set(false));
         }
         return parentSecret;
@@ -693,7 +693,7 @@ public class MitmProxy {
 
     private void scheduleRegistryRefresh(InstanceRegistry registry) {
         if (registryRefreshInFlight.compareAndSet(false, true)) {
-            vertx.executeBlocking(() -> { registry.refresh(); return null; })
+            vertx.executeBlocking(() -> { registry.refresh(); return null; }, false)
                     .onComplete(r -> registryRefreshInFlight.set(false));
         }
     }
@@ -3223,9 +3223,20 @@ public class MitmProxy {
     }
 
     private void sendHealthResponse(HttpServerRequest req) {
+        if (vertx == null) {
+            writeHealthResponse(req, hasConfigChangedSinceLoad());
+            return;
+        }
+        vertx.executeBlocking(this::hasConfigChangedSinceLoad, false)
+                .onComplete(ar -> writeHealthResponse(req, ar.succeeded() && Boolean.TRUE.equals(ar.result())));
+    }
+
+    private void writeHealthResponse(HttpServerRequest req, boolean configDrifted) {
+        var resp = req.response();
+        if (resp.ended() || resp.closed()) return;
         var info = BuildInfo.instance();
         var err = authError;
-        var configDrifted = hasConfigChangedSinceLoad();
+        var hostCaller = isHostCaller(req);
         var body = "{\"status\":\"ok\""
                 + ",\"version\":\"" + info.version() + "\""
                 + ",\"displayVersion\":\"" + escapeJson(info.displayVersion()) + "\""
@@ -3237,16 +3248,15 @@ public class MitmProxy {
                 + (err != null ? ",\"authError\":\"" + escapeJson(err) + "\"" : "")
                 // Lets the CLI signal this process (SIGUSR1: re-read the instance list)
                 // without fuser scanning every process on the host to find it.
-                + (isHostCaller(req) ? ",\"pid\":" + ProcessHandle.current().pid() : "")
+                + (hostCaller ? ",\"pid\":" + ProcessHandle.current().pid() : "")
                 // Host-only too: which exposed ports something else holds is the host's business
-                + (isHostCaller(req) ? unboundHostPortsJson() : "")
+                + (hostCaller ? unboundHostPortsJson() : "")
                 // Host-only: the reason names host paths, such as the VM's vsock socket
-                + (isHostCaller(req) ? incusErrorJson() : "")
+                + (hostCaller ? incusErrorJson() : "")
                 // Host-only: why config.yaml could not be read, so the proxy serves without it (#2848)
-                + (isHostCaller(req) ? configUnreadableJson() : "")
+                + (hostCaller ? configUnreadableJson() : "")
                 + "}";
-        req.response()
-                .putHeader("Content-Type", "application/json")
+        resp.putHeader("Content-Type", "application/json")
                 .end(body);
     }
 
@@ -3349,10 +3359,10 @@ public class MitmProxy {
      */
     static boolean isHostCaller(String remote, String local) {
         if (remote == null || remote.isEmpty()) return false;
-        if (remote.equals(local)) return true;
+        if (remote.equals(local) || "127.0.0.1".equals(remote) || "::1".equals(remote)) return true;
         try {
-            return java.net.InetAddress.getByName(remote).isLoopbackAddress();
-        } catch (java.net.UnknownHostException e) {
+            return java.net.InetAddress.ofLiteral(remote).isLoopbackAddress();
+        } catch (IllegalArgumentException e) {
             return false;
         }
     }
