@@ -395,7 +395,7 @@ final class ConfirmedCacheHandler {
      * A temporary file for {@code length} bytes of {@code object}, or a failure when there is no
      * room. Both are reserved before the file exists, against every fill under way and not only
      * what is on disk now: the fills together stay within {@code max-size}, and the host keeps free
-     * what the proxy's spool keeps ({@link DiskReserve}, shared by every fill). A fill that ends
+     * the caches' floor of the per-filesystem {@link DiskReserve}, shared with the other stores. A fill that ends
      * gives its reservation back ({@link Fill#release}).
      */
     private Future<Fill> openFill(Path object, long length) {
@@ -405,8 +405,8 @@ final class ConfirmedCacheHandler {
             return Future.failedFuture("the fills under way already take what max-size allows");
         }
         return vertx.executeBlocking(() -> {
-            if (!reserve().admit(length)) {
-                throw new java.io.IOException("not enough free disk for " + length + " bytes: " + reserve().describe());
+            if (!reserve().admitCache("the confirmed cache", length)) {
+                throw new java.io.IOException("not enough free disk for " + length + " bytes: " + reserve().describe(DiskReserve.Floor.CACHE));
             }
             try {
                 return ConfirmedCacheStore.newTemp(object);
@@ -432,7 +432,7 @@ final class ConfirmedCacheHandler {
         synchronized (this) {
             if (reserve == null) {
                 Files.createDirectories(ConfirmedCacheStore.dir());
-                reserve = DiskReserve.of("the confirmed cache", ConfirmedCacheStore.dir(), vertx);
+                reserve = DiskReserve.of("the confirmed cache", ConfirmedCacheStore.dir());
             }
             return reserve;
         }

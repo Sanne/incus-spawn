@@ -856,20 +856,69 @@ class BodySpoolTest {
     /** A claim's bytes on disk are not counted again by a sample taken while the file is written. */
     @Test
     void claimHandsWrittenBytesOverToTheSample() throws Exception {
-        var disk = new Disk(3 * GIB + 100 * MIB, 20 * GIB);
+        var base = 3 * GIB + DiskReserve.SPOOL_SHARE;
+        var disk = new Disk(base + 100 * MIB, 20 * GIB);
         var tasks = new ArrayList<Runnable>();
         var now = new long[1];
         var reserve = new DiskReserve("the artifact cache", disk, tasks::add, () -> now[0]);
-        var claim = reserve.new Claim();
+        var claim = reserve.new Claim("the artifact cache");
         assertTrue(claim.grow(80 * MIB));
         claim.wrote(60 * MIB);
         disk.usable -= 60 * MIB;
         now[0] = DiskReserve.RESAMPLE_MILLIS;
         reserve.hasRoom();
         tasks.remove(0).run();
-        assertEquals(3 * GIB + 20 * MIB, reserve.free(), "the sample holds the 60 MiB written, 20 MiB are pending");
+        assertEquals(base + 20 * MIB, reserve.free(), "the sample holds the 60 MiB written, 20 MiB are pending");
         claim.dropped();
-        assertEquals(3 * GIB + 40 * MIB, reserve.free());
+        assertEquals(base + 40 * MIB, reserve.free());
         assertEquals(80 * MIB, claim.claimed());
+    }
+
+    /** The stores on one filesystem get one reserve, whichever directory each writes to (#2982). */
+    @Test
+    void storesOnOneFilesystemShareOneReserve(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        var artifacts = java.nio.file.Files.createDirectories(dir.resolve("cache"));
+        var confirmed = java.nio.file.Files.createDirectories(dir.resolve("cache/confirmed"));
+        var artifactCache = DiskReserve.of("the artifact cache", artifacts);
+        assertSame(artifactCache, DiskReserve.of("the confirmed cache", confirmed));
+        assertTrue(artifactCache.stores().contains("the artifact cache"));
+        assertTrue(artifactCache.stores().contains("the confirmed cache"));
+    }
+
+    /**
+     * A shared reserve counts each store's pending writes against the others: two reserves of one
+     * disk would each see the whole headroom and together write past it (#2982).
+     */
+    @Test
+    void aClaimOfOneStoreRefusesAFillOfAnother() throws Exception {
+        var shared = new java.util.HashMap<String, DiskReserve>();
+        var disk = new Disk(3 * GIB + DiskReserve.SPOOL_SHARE + 6 * GIB, 20 * GIB);
+        DiskReserve.Maker make = () -> new DiskReserve("the artifact cache", disk, task -> { }, () -> 0L);
+        var artifactCache = DiskReserve.shared(shared, "disk", "the artifact cache", make);
+        var confirmedCache = DiskReserve.shared(shared, "disk", "the confirmed cache", make);
+        var claim = artifactCache.new Claim("the artifact cache");
+        assertTrue(claim.grow(5 * GIB), "a 5 GiB blob miss");
+        assertFalse(confirmedCache.admitCache("the confirmed cache", 5 * GIB), "a 5 GiB fill sees it pending");
+        claim.dropped();
+        assertTrue(confirmedCache.admitCache("the confirmed cache", 5 * GIB));
+    }
+
+    /**
+     * The caches leave the spool its share: a cache's copy is served whether stored or not, a body
+     * the spool cannot hold is answered 507, so a pending download never refuses one (#2982).
+     */
+    @Test
+    void theCachesLeaveTheSpoolItsShare() throws Exception {
+        var disk = new Disk(3 * GIB + 5 * GIB, 20 * GIB);
+        var reserve = new DiskReserve("the spool", disk, task -> { }, () -> 0L);
+        var claim = reserve.new Claim("the artifact cache");
+        assertFalse(claim.grow(5 * GIB - 10 * MIB), "would take the spool's share");
+        assertTrue(claim.grow(5 * GIB - DiskReserve.SPOOL_SHARE), "everything but the share");
+        assertTrue(reserve.hasRoom(), "a body may still spill");
+        assertTrue(reserve.admit(DiskReserve.SPOOL_SHARE / 2), "and the spool still stores it");
+        assertFalse(reserve.refusing(DiskReserve.Floor.SPOOL));
+        assertFalse(reserve.admitCache("the confirmed cache", MIB), "the caches are at their floor");
+        assertTrue(reserve.refusing(DiskReserve.Floor.CACHE), "and say the disk is nearly full for them");
+        assertFalse(reserve.refusing(DiskReserve.Floor.SPOOL), "but not for the spool");
     }
 }

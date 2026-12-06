@@ -89,7 +89,7 @@ interface SpoolStore {
             try (var leftovers = Files.list(dir)) {
                 for (var file : leftovers.toList()) Files.deleteIfExists(file);
             }
-            reserve = DiskReserve.of("the spool", dir, vertx);
+            reserve = DiskReserve.of("the spool", dir);
         }
 
         @Override
