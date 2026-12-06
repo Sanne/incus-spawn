@@ -138,9 +138,21 @@ public enum OutputFormat {
      * TUI show an instance stamp by.
      */
     public static String oneLine(String value) {
-        if (value.codePoints().noneMatch(OutputFormat::isControl)) return value;
-        var line = new StringBuilder(value.length());
-        value.codePoints().forEach(c -> line.appendCodePoint(isControl(c) ? ' ' : c));
+        int len = value.length();
+        int first = -1;
+        for (int i = 0; i < len; i++) {
+            if (isControl(value.charAt(i))) {
+                first = i;
+                break;
+            }
+        }
+        if (first < 0) return value;
+        var line = new StringBuilder(len);
+        line.append(value, 0, first).append(' ');
+        for (int i = first + 1; i < len; i++) {
+            char c = value.charAt(i);
+            line.append(isControl(c) ? ' ' : c);
+        }
         return line.toString();
     }
 

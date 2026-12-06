@@ -61,11 +61,10 @@ final class BtrfsSysfs {
         for (var line : mountinfoLines) {
             // mountID parentID major:minor root mountpoint options [optional...] - fstype source superopts
             int sep = line.indexOf(" - ");
-            if (sep < 0) continue;
+            if (sep < 0 || !line.regionMatches(sep + 3, "btrfs ", 0, 6)) continue;
             var head = line.substring(0, sep).split(" ");
             var tail = line.substring(sep + 3).split(" ");
             if (head.length < 5 || tail.length < 2) continue;
-            if (!"btrfs".equals(tail[0])) continue;
             var mountPoint = unescape(head[4]);
             boolean prefix = mountPoint.equals(path)
                     || "/".equals(mountPoint)

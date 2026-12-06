@@ -165,7 +165,10 @@ public final class BuildOutput {
 
     /** Whether {@link #guestText} shows {@code text} as printed: it holds nothing a terminal acts on. */
     public static boolean showsAsPrinted(String text) {
-        return text.codePoints().noneMatch(TerminalLink::actsOnTerminal);
+        for (int i = 0, len = text.length(); i < len; i++) {
+            if (TerminalLink.actsOnTerminal(text.charAt(i))) return false;
+        }
+        return true;
     }
 
     /** {@link #guestText} of {@code raw}, with the source of each character it keeps ({@link Shown}). */
