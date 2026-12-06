@@ -162,6 +162,32 @@ class ShellStatusBarTest {
     }
 
     @Test
+    void aConformanceLevelOrColumnChangeGivesTheRegionBackToTheBar() throws Exception {
+        // DECSCL soft-resets like DECSTR; DECCOLM, alone or among other modes, resets the margins.
+        for (var reset : List.of("\033[62;1\"p", "\033[?3h", "\033[?3l", "\033[?1;3h", "\033[?3;25l")) {
+            bar.setup(80, 24, true);
+            child("\033[5;20r");
+            drained();
+            child(reset);
+            assertTrue(drained().contains("\033[1;22r"), "after " + reset.substring(1));
+            bar.cleanup();
+            drained();
+        }
+    }
+
+    @Test
+    void otherModesLeaveTheChildsRegion() throws Exception {
+        bar.setup(80, 24, true);
+        child("\033[5;20r");
+        // 33, 13 and 3 without the ? are other modes; CSI " q is DECSCA, not DECSCL.
+        for (var other : List.of("\033[?33h", "\033[?13l", "\033[3h", "\033[3l", "\033[1\"q", "\033[?25l")) {
+            drained();
+            child(other);
+            assertFalse(drained().contains("\033[1;22r"), other.substring(1));
+        }
+    }
+
+    @Test
     void sequencesThatOnlyLookLikeAResetLeaveTheChildsRegion() throws Exception {
         bar.setup(80, 24, true);
         child("\033[5;20r");

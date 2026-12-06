@@ -308,7 +308,7 @@ Its `setup` clears the screen only for an action's session, as above; for a plai
 After each frame of the program's output the bar draws its rows again, and sets its scroll region again only while the program has none of its own.
 A region the program set with a bottom row within its rows lies above the bar, and replacing it would make tmux's panes or apt's progress line scroll in the wrong place.
 The repaint's cost per frame is measured in docs/dev/PERFORMANCE-NOTES.md "The shell status bar's repaint per output frame (PR #2976)".
-A region reaching the bar's rows is taken back, and so is any region after a resize or a terminal reset (`reset`'s RIS, or DECSTR), until the program sets its own again.
+A region reaching the bar's rows is taken back, and so is any region after a resize, a terminal reset (`reset`'s RIS, or DECSTR), DECSCL or DECCOLM, until the program sets its own again.
 A resize still clears the visible screen, in a plain shell too: after the terminal reflows, the old bar rows may be anywhere, and the program in the shell redraws on its own `SIGWINCH`.
 A host `TERM` that is blank or `dumb` gets no bar, as it gets no screen clear, since the bar's scroll region and cursor moves would reach it as raw bytes.
 A terminal no taller than the bar, which some serial consoles and `script` ptys report as 0 rows, gets no bar either, and the shell gets every row; growing taller draws it again.
