@@ -59,6 +59,19 @@ class DocsListsTest {
         assertEquals(List.of(), missing, "built-in tools without a row in docs/TOOLS.md \"Built-in Tools\"");
     }
 
+    /** Each row's last cell links to the section or page that says what the tool sets up in an instance. */
+    @Test
+    void everyBuiltInToolsRowLinksToWhatItSetsUp() throws IOException {
+        var table = section(Files.readString(ROOT.resolve("docs/TOOLS.md")), "## Built-in Tools");
+        var unlinked = new ArrayList<String>();
+        for (var tool : builtInTools().values()) {
+            if (tool.feature() != null) continue;
+            var row = table.lines().filter(l -> l.startsWith("| `" + tool.name() + "` |")).findFirst().orElse("");
+            if (!row.substring(row.lastIndexOf(" | ") + 1).contains("](")) unlinked.add(tool.name());
+        }
+        assertEquals(List.of(), unlinked, "built-in tools whose row in docs/TOOLS.md links to no section or page about them");
+    }
+
     @Test
     void everyCredentialedToolIsInTheReadmeCredentialTable() throws IOException {
         var readme = Files.readString(ROOT.resolve("README.md"));

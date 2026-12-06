@@ -391,7 +391,7 @@ class InitFirstRunTest {
         assertTrue(box.contains("   Open Claude Code in a new instance:\n     isx branch my-first-12 --from tpl-agent"), box);
         assertTrue(later.lines().anyMatch(l -> l.strip().startsWith("Return to it ") && l.endsWith(" isx shell my-first-12")), later);
         assertTrue(later.lines().anyMatch(l -> l.strip().startsWith("Change tpl-agent ") && l.endsWith(" isx templates edit tpl-agent")), later);
-        assertTrue(later.contains("https://isx.run/docs/templates"), later);
+        assertTrue(later.lines().anyMatch(l -> l.strip().startsWith("What to set up next ") && l.endsWith(" https://isx.run/guides/next")), later);
         assertTrue(later.lines().anyMatch(l -> l.strip().startsWith("Set up more ") && l.endsWith(" isx init")), later);
     }
 
@@ -900,6 +900,55 @@ class InitFirstRunTest {
         assertTrue(box.contains("Add Claude Code's account:"), box);
         assertTrue(box.contains("refuses to commit until it has a"), box);
         assertTrue(box.contains("newgrp incus-admin"), box);
+    }
+
+    /** What the full walk decided reaches the continuation, which asks nothing: the agents added, the template and the services. */
+    @Test
+    void theFullWalksAnswersReachTheContinuation() {
+        var parent = new FirstRunInit();
+        parent.all = true;
+        parent.servicesDeclined = true;
+        parent.buildLater = true;
+        parent.ownTemplate = "tpl-mine";
+        parent.moreAgents = List.of(new ExampleTemplate.More(parent.agent("codex"), Map.of()),
+                new ExampleTemplate.More(parent.agent("pi"), Map.of("provider", "openai")));
+        var handed = InitCommand.FirstRunAnswers.decode(
+                new InitCommand.FirstRunAnswers(false, false, false, false, Map.of(), parent.walkWords()).encode());
+
+        var continuation = new FirstRunInit();
+        continuation.takeWalk(handed);
+
+        assertTrue(continuation.all);
+        assertTrue(continuation.servicesDeclined);
+        assertTrue(continuation.buildLater);
+        assertEquals("tpl-mine", continuation.ownTemplate);
+        assertEquals(List.of("codex", "pi"), continuation.moreAgents.stream().map(m -> m.agent().name()).toList());
+        assertEquals(Map.of("provider", "openai"), continuation.moreAgents.get(1).params());
+        assertEquals("tpl-mine", continuation.firstTemplateName());
+
+        // A run that asked only the first run's questions hands over none of it
+        var plain = new FirstRunInit();
+        plain.takeWalk(InitCommand.FirstRunAnswers.decode(new InitCommand.FirstRunAnswers(false, false, false, false).encode()));
+        assertFalse(plain.all);
+        assertEquals(List.of(), plain.moreAgents);
+        assertEquals(ExampleTemplate.NAME, plain.firstTemplateName());
+    }
+
+    /** {@code a} at the welcome is {@code isx init --all}; Enter is the first run's few questions. */
+    @Test
+    void aAtTheWelcomeAsksEveryStep() {
+        for (var typed : List.of("a", "A", "all")) {
+            var init = new FirstRunInit();
+            init.prompts = ScriptedPrompts.lines(typed);
+            RecordingOutput.during(() -> assertTrue(init.waitToBegin()));
+            assertTrue(init.all, typed);
+        }
+        var init = new FirstRunInit();
+        var prompts = ScriptedPrompts.lines("");
+        init.prompts = prompts;
+        RecordingOutput.during(() -> assertTrue(init.waitToBegin()));
+        assertFalse(init.all);
+        assertTrue(String.join("\n", prompts.conversation()).contains("type a before Enter"), prompts.conversation().toString());
     }
 
     @Test

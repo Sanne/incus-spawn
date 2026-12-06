@@ -52,10 +52,29 @@ final class ExampleTemplate {
      * A value is one the parameter's pattern accepted, a plain YAML word.
      */
     static String text(ToolSetup agent, boolean withGitHub, java.util.Map<String, String> params) {
+        return text(agent, withGitHub, params, java.util.List.of());
+    }
+
+    /** An agent a person added beside the preferred one, with the answer to its own question. */
+    record More(ToolSetup agent, java.util.Map<String, String> params) {
+        More {
+            params = java.util.Map.copyOf(params);
+        }
+    }
+
+    /**
+     * As {@link #text(ToolSetup, boolean, java.util.Map)}, with the agents the person added beside
+     * {@code agent}, each listed after it in {@code tools:}. {@code agent} stays the
+     * {@code default-action}: the others are run by name inside the instance.
+     */
+    static String text(ToolSetup agent, boolean withGitHub, java.util.Map<String, String> params, java.util.List<More> more) {
         var name = agent.name();
-        var listed = params.isEmpty() ? name : name + ": {" + String.join(", ",
-                params.entrySet().stream().map(e -> e.getKey() + ": " + e.getValue()).toList()) + "}";
-        var title = title(agent);
+        var listed = listed(name, params);
+        for (var other : more) listed += "\n  - " + listed(other.agent().name(), other.params());
+        var titles = new java.util.ArrayList<String>();
+        titles.add(title(agent));
+        for (var other : more) titles.add(title(other.agent()));
+        var title = dev.incusspawn.util.OutputFormat.andList(titles);
         var action = agent.actions().isEmpty() ? "" : "default-action: " + name + "\n";
         return """
                 # yaml-language-server: $schema=https://isx.run/schema/template.json
@@ -80,6 +99,12 @@ final class ExampleTemplate {
                 # A first template needs no other field. 'isx templates new' writes every one,
                 # with a note each (https://isx.run/docs/templates#image-schema-fields).
                 """.formatted(listed, title, NAME, action, withGitHub ? "  - gh\n" : "");
+    }
+
+    /** A tool as {@code tools:} lists it, with the parameters set for it. */
+    private static String listed(String name, java.util.Map<String, String> params) {
+        return params.isEmpty() ? name : name + ": {" + String.join(", ",
+                params.entrySet().stream().map(e -> e.getKey() + ": " + e.getValue()).toList()) + "}";
     }
 
     /**
@@ -113,9 +138,15 @@ final class ExampleTemplate {
 
     /** As {@link #write(Path, ToolSetup, boolean)}, with the agent's {@code params}: {@link #text(ToolSetup, boolean, java.util.Map)}. */
     static boolean write(Path file, ToolSetup agent, boolean withGitHub, java.util.Map<String, String> params) throws IOException {
+        return write(file, agent, withGitHub, params, java.util.List.of());
+    }
+
+    /** As {@link #write(Path, ToolSetup, boolean, java.util.Map)}, with the agents added beside {@code agent}. */
+    static boolean write(Path file, ToolSetup agent, boolean withGitHub, java.util.Map<String, String> params,
+                         java.util.List<More> more) throws IOException {
         Files.createDirectories(file.getParent());
         try {
-            Files.writeString(file, text(agent, withGitHub, params), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+            Files.writeString(file, text(agent, withGitHub, params, more), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
             return true;
         } catch (FileAlreadyExistsException e) {
             return false;
