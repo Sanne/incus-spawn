@@ -115,7 +115,8 @@ class ShellStatusBarTest {
         bar.setup(80, 24, true);
         drained();
         bar.resize(80, 2);
-        assertEquals("\0337\033[r\0338", drained());
+        // Cleared, as any resize is, so the old bar's text does not stay on screen
+        assertEquals("\033[r\033[2J\033[1;1H", drained());
         bar.resize(80, 3);
         var out = drained();
         assertTrue(out.contains("\033[1;1r") && out.contains("\033[3;1H"), out);
