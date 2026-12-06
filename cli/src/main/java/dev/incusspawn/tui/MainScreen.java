@@ -322,17 +322,25 @@ final class MainScreen {
 
         // The description is cut first and the name last; a name is as wide as the longest of every
         // template, so the columns hold still while a search narrows the list
-        var templateWidths = ColumnFit.widths(List.of(
-                new ColumnFit.Column("NAME", 12, tui.templateNatural[0], 0, false),
-                new ColumnFit.Column("BUILT", 9, tui.templateNatural[1], 2, false),
-                ColumnFit.Column.fixed("DISK", Math.max(4, tui.templateNatural[2])),
-                new ColumnFit.Column("DESCRIPTION", 10, tui.templateNatural[3], 1, true)),
-                actualTableArea.width() - HIGHLIGHT_WIDTH);
+        int templateTableWidth = actualTableArea.width() - HIGHLIGHT_WIDTH;
+        var tplLayout = cachedTemplateLayout;
+        if (tplLayout == null || tplLayout.sourceRows() != tui.templateRows
+                || tplLayout.natural() != tui.templateNatural || tplLayout.width() != templateTableWidth) {
+            var templateWidths = ColumnFit.widths(List.of(
+                    new ColumnFit.Column("NAME", 12, tui.templateNatural[0], 0, false),
+                    new ColumnFit.Column("BUILT", 9, tui.templateNatural[1], 2, false),
+                    ColumnFit.Column.fixed("DISK", Math.max(4, tui.templateNatural[2])),
+                    new ColumnFit.Column("DESCRIPTION", 10, tui.templateNatural[3], 1, true)),
+                    templateTableWidth);
+            tplLayout = new TemplateLayout(tui.templateRows, tui.templateNatural, templateTableWidth,
+                    ColumnFit.constraints(templateWidths), ColumnFit.clipped(tui.templateRows, templateWidths));
+            cachedTemplateLayout = tplLayout;
+        }
         var tableBuilder = Table.builder()
                 .header(Row.from("NAME", "BUILT", "DISK", "DESCRIPTION")
                         .style(headerStyle()))
-                .rows(ColumnFit.clipped(tui.templateRows, templateWidths))
-                .widths(ColumnFit.constraints(templateWidths))
+                .rows(tplLayout.clippedRows())
+                .widths(tplLayout.constraints())
                 .highlightSymbol(focused ? "\u25b8 " : "  ")
                 // Always reserved, so renderMarks can draw into it
                 .highlightSpacing(Table.HighlightSpacing.ALWAYS);
@@ -355,7 +363,8 @@ final class MainScreen {
         }
 
         frame.renderStatefulWidget(tableBuilder.build(), actualTableArea, tui.templateTableState);
-        renderMarks(frame, actualTableArea, tui.templateTableState.offset(), tui.templateRows, tui::templateRowMarked);
+        var templateTops = rowTops(tui.templateRows, tui.templateTableState.offset(), actualTableArea);
+        renderMarks(frame, actualTableArea, templateTops, tui::templateRowMarked);
 
         if (scrollArea != null) {
             var scrollbar = Scrollbar.builder()
@@ -376,11 +385,10 @@ final class MainScreen {
      * gutter, which is always reserved and otherwise blank, so marking a row moves nothing else.
      * The table has one header line; a row of two lines is marked on its first.
      */
-    private void renderMarks(dev.tamboui.terminal.Frame frame, dev.tamboui.layout.Rect tableArea, int offset,
-                             List<Row> rows, java.util.function.IntPredicate marked) {
+    private void renderMarks(dev.tamboui.terminal.Frame frame, dev.tamboui.layout.Rect tableArea, int[] tops,
+                             java.util.function.IntPredicate marked) {
         var buffer = frame.buffer();
         int x = tableArea.left() + 1;
-        var tops = rowTops(rows, offset, tableArea);
         for (int row = 0; row < tops.length; row++) {
             int y = tops[row];
             if (y < 0 || !marked.test(row)) continue;
@@ -438,10 +446,9 @@ final class MainScreen {
      * What moves on the instance rows: each row says where it is, for a flash that follows it, and
      * a row with an operation under way turns its still glyph into the spinner and shimmers.
      */
-    private void renderRowMotion(dev.tamboui.terminal.Frame frame, dev.tamboui.layout.Rect tableArea, int offset,
+    private void renderRowMotion(dev.tamboui.terminal.Frame frame, dev.tamboui.layout.Rect tableArea, int[] tops,
                                  List<Row> rows, int nameColumn, boolean work) {
         var buffer = frame.buffer();
-        var tops = rowTops(rows, offset, tableArea);
         for (int row = 0; row < tops.length; row++) {
             int y = tops[row];
             if (y < 0) continue;
@@ -483,11 +490,18 @@ final class MainScreen {
         return CharWidth.of(instance.name()) <= room ? instance.name() : CharWidth.substringByWidth(instance.name(), room);
     }
 
+    private List<Line> cachedLogoLines;
+
     /** No instance yet: the logo, and the one thing to do next, in the middle of the panel. */
     private void renderEmptyInstances(dev.tamboui.terminal.Frame frame, dev.tamboui.layout.Rect inner) {
         var lines = new ArrayList<Line>();
         if (inner.height() >= Glyphs.LOGO.length + 4) {
-            for (var row : Glyphs.LOGO) lines.add(gradient(row));
+            if (cachedLogoLines == null) {
+                var logo = new ArrayList<Line>(Glyphs.LOGO.length);
+                for (var row : Glyphs.LOGO) logo.add(gradient(row));
+                cachedLogoLines = logo;
+            }
+            lines.addAll(cachedLogoLines);
             lines.add(Line.from(""));
         }
         // A search that matches none is not a pool with none: say which, and how to get back
@@ -573,14 +587,17 @@ final class MainScreen {
             return;
         }
 
-        var block = panel(frame, area, tui.overviewShown() ? overviewTitle() : " Instances ", focused);
+        boolean overviewShown = tui.overviewShown();
+        var title = overviewShown ? overviewTitle() : " Instances ";
+        var block = panel(frame, area, title, focused);
         var inner = block.inner(area);
-        if (!tui.overviewShown()) {
+        if (!overviewShown) {
             renderRows(frame, inner, tableState, focused, null);
             return;
         }
+        int titleWidth = CharWidth.of(title);
         // While the title says a read is under way, the spinner turns before it, in the caution colour
-        for (int at = area.left(), end = Math.min(area.right(), area.left() + CharWidth.of(overviewTitle())); at < end; at++) {
+        for (int at = area.left(), end = Math.min(area.right(), area.left() + titleWidth); at < end; at++) {
             var cell = frame.buffer().get(at, area.top());
             if (!Motion.SPINNER_STILL.equals(cell.symbol())) continue;
             frame.buffer().set(at, area.top(), cell.symbol(tui.motion.spinner())
@@ -606,7 +623,7 @@ final class MainScreen {
                 previewArea = new dev.tamboui.layout.Rect(x + 1, inner.top(), previewWidth, inner.height());
                 // The title rule meets the divider, and the instance's name stands on it; a title
                 // longer than the table keeps all it says, the name after it
-                int titleEnd = area.left() + CharWidth.of(overviewTitle());
+                int titleEnd = area.left() + titleWidth;
                 int nameAt;
                 if (titleEnd <= x) {
                     buffer.setString(x, area.top(), "┬─ ", border);
@@ -708,48 +725,58 @@ final class MainScreen {
         if (work != null) {
             var fitted = work.fit(actualArea.width() - HIGHLIGHT_WIDTH);
             nameColumn = fitted.widths()[0];
-            widths = ColumnFit.constraints(fitted.widths());
+            widths = fitted.constraints();
             headers = fitted.headers();
             shownRows = fitted.rows();
         } else {
-            var natural = tui.instanceNatural;
-            // The name is never cut (Sanne, review of the column widths), and its state glyph is
-            // before it, so there is no STATUS column. Where the table does not fit, the purpose
-            // is cut first, then whole columns are left out: RUNTIME, IP, DISK and PARENT in that
-            // order, then OWNER, PURPOSE and AGE. Only then is the name cut.
-            var all = new ArrayList<>(List.of(
-                    new ColumnFit.Column("NAME", 10, natural[0], 0, false),
-                    // Room for an address is kept once the columns stand apart, so they
-                    // hold still when an instance starts and gets one
-                    new ColumnFit.Column("IP", 7, natural[1], 6, false).reserving(IP_WIDTH).dropping(2),
-                    new ColumnFit.Column("PARENT", 8, natural[2], 3, false).dropping(4),
-                    new ColumnFit.Column("RUNTIME", 9, natural[3], 2, false).dropping(1),
-                    new ColumnFit.Column("AGE", 6, natural[4], 5, false).dropping(7),
-                    ColumnFit.Column.fixed("DISK", Math.max(4, natural[5])).dropping(3)));
-            // The cells of the columns drawn, from each row's: OWNER is the seventh, PURPOSE the eighth
-            var source = new java.util.ArrayList<>(IntStream.range(0, all.size()).boxed().toList());
-            boolean showOwner = tui.anyOwner && actualArea.width() >= OWNER_COLUMN_MIN_WIDTH;
-            if (showOwner) {
-                all.add(new ColumnFit.Column("OWNER", 9, natural[6], 4, false).dropping(5));
-                source.add(6);
+            int instanceTableWidth = actualArea.width() - HIGHLIGHT_WIDTH;
+            var layout = cachedInstanceLayout;
+            if (layout == null || layout.sourceRows() != tui.tableRows || layout.natural() != tui.instanceNatural
+                    || layout.width() != instanceTableWidth || layout.anyOwner() != tui.anyOwner
+                    || layout.anyPurpose() != tui.anyPurpose || layout.widestName() != tui.widestName) {
+                var natural = tui.instanceNatural;
+                // The name is never cut (Sanne, review of the column widths), and its state glyph is
+                // before it, so there is no STATUS column. Where the table does not fit, the purpose
+                // is cut first, then whole columns are left out: RUNTIME, IP, DISK and PARENT in that
+                // order, then OWNER, PURPOSE and AGE. Only then is the name cut.
+                var all = new ArrayList<>(List.of(
+                        new ColumnFit.Column("NAME", 10, natural[0], 0, false),
+                        // Room for an address is kept once the columns stand apart, so they
+                        // hold still when an instance starts and gets one
+                        new ColumnFit.Column("IP", 7, natural[1], 6, false).reserving(IP_WIDTH).dropping(2),
+                        new ColumnFit.Column("PARENT", 8, natural[2], 3, false).dropping(4),
+                        new ColumnFit.Column("RUNTIME", 9, natural[3], 2, false).dropping(1),
+                        new ColumnFit.Column("AGE", 6, natural[4], 5, false).dropping(7),
+                        ColumnFit.Column.fixed("DISK", Math.max(4, natural[5])).dropping(3)));
+                // The cells of the columns drawn, from each row's: OWNER is the seventh, PURPOSE the eighth
+                var source = new java.util.ArrayList<>(IntStream.range(0, all.size()).boxed().toList());
+                boolean showOwner = tui.anyOwner && actualArea.width() >= OWNER_COLUMN_MIN_WIDTH;
+                if (showOwner) {
+                    all.add(new ColumnFit.Column("OWNER", 9, natural[6], 4, false).dropping(5));
+                    source.add(6);
+                }
+                if (tui.anyPurpose && actualArea.width() >= (showOwner ? PURPOSE_COLUMN_MIN_WIDTH : PURPOSE_ALONE_MIN_WIDTH)) {
+                    all.add(new ColumnFit.Column("PURPOSE", 12, natural[7], 1, true).dropping(6));
+                    source.add(7);
+                }
+                var shown = ColumnFit.kept(all, instanceTableWidth);
+                // Spare room is kept for an operation's word after the widest name, so a stop starting
+                // neither moves the columns nor has its word cut to a stub; it never leaves a column out
+                var columns = new ArrayList<>(shown.stream().map(all::get).toList());
+                columns.set(0, columns.getFirst().reserving(tui.widestName + Tui.OPERATION_WORD));
+                var cells = shown.stream().map(source::get).toList();
+                var fitted = ColumnFit.widths(columns, instanceTableWidth);
+                var kept = cells.size() == tui.tableRows.get(0).cells().size() ? tui.tableRows
+                        : tui.tableRows.stream().map(row -> Row.from(cells.stream().map(row.cells()::get).toList()).style(row.style())).toList();
+                layout = new InstanceLayout(tui.tableRows, tui.instanceNatural, instanceTableWidth,
+                        tui.anyOwner, tui.anyPurpose, tui.widestName, fitted[0], ColumnFit.constraints(fitted),
+                        columns.stream().map(ColumnFit.Column::header).toList(), ColumnFit.clipped(kept, fitted));
+                cachedInstanceLayout = layout;
             }
-            if (tui.anyPurpose && actualArea.width() >= (showOwner ? PURPOSE_COLUMN_MIN_WIDTH : PURPOSE_ALONE_MIN_WIDTH)) {
-                all.add(new ColumnFit.Column("PURPOSE", 12, natural[7], 1, true).dropping(6));
-                source.add(7);
-            }
-            var shown = ColumnFit.kept(all, actualArea.width() - HIGHLIGHT_WIDTH);
-            // Spare room is kept for an operation's word after the widest name, so a stop starting
-            // neither moves the columns nor has its word cut to a stub; it never leaves a column out
-            var columns = new ArrayList<>(shown.stream().map(all::get).toList());
-            columns.set(0, columns.getFirst().reserving(tui.widestName + Tui.OPERATION_WORD));
-            var cells = shown.stream().map(source::get).toList();
-            var fitted = ColumnFit.widths(columns, actualArea.width() - HIGHLIGHT_WIDTH);
-            nameColumn = fitted[0];
-            widths = ColumnFit.constraints(fitted);
-            headers = columns.stream().map(ColumnFit.Column::header).toList();
-            var kept = cells.size() == tui.tableRows.get(0).cells().size() ? tui.tableRows
-                    : tui.tableRows.stream().map(row -> Row.from(cells.stream().map(row.cells()::get).toList()).style(row.style())).toList();
-            shownRows = ColumnFit.clipped(kept, fitted);
+            nameColumn = layout.nameColumn();
+            widths = layout.widths();
+            headers = layout.headers();
+            shownRows = layout.shownRows();
         }
         // NAME stands over the name, past its state glyph
         var labels = new ArrayList<>(headers);
@@ -794,8 +821,8 @@ final class MainScreen {
             selectedLines = Math.min(shownRows.get(at).height(), actualArea.bottom() - tops[at]);
         }
         if (work != null) renderSecondLines(frame, actualArea, tops, work);
-        renderMarks(frame, actualArea, offset, shownRows, tui::instanceRowMarked);
-        renderRowMotion(frame, actualArea, offset, shownRows, nameColumn, work != null);
+        renderMarks(frame, actualArea, tops, tui::instanceRowMarked);
+        renderRowMotion(frame, actualArea, tops, shownRows, nameColumn, work != null);
 
         if (scrollArea != null) {
             var scrollbar = Scrollbar.builder()
@@ -824,7 +851,7 @@ final class MainScreen {
         if (room <= 0) return;
         for (int row = 0; row < tops.length; row++) {
             if (tops[row] < 0 || tops[row] + 1 >= area.bottom()) continue;
-            var line = WorkTable.secondLine(work.purposes().get(row), work.refs().get(row), room, tui.theme);
+            var line = work.secondLine(row, room);
             if (line == null) continue;
             int y = tops[row] + 1;
             int at = x;
@@ -837,18 +864,70 @@ final class MainScreen {
         }
     }
 
+    private record TemplateLayout(List<Row> sourceRows, int[] natural, int width,
+                                  List<Constraint> constraints, List<Row> clippedRows) {}
+    private TemplateLayout cachedTemplateLayout;
+
+    private record InstanceLayout(List<Row> sourceRows, int[] natural, int width,
+                                  boolean anyOwner, boolean anyPurpose, int widestName,
+                                  int nameColumn, List<Constraint> widths, List<String> headers, List<Row> shownRows) {}
+    private InstanceLayout cachedInstanceLayout;
+
+    private WorkColumns cachedWorkColumns;
+    private List<Row> cachedWorkTableRows;
+    private java.util.Map<InstanceInfo, Row> cachedWorkMeasuredRows;
+    private dev.incusspawn.proxy.EventLogReader.Log cachedWorkLog;
+    private OverviewCommand.Reading cachedWorkReading;
+    private java.util.Set<String> cachedWorkPending;
+    private int cachedWorkPendingSize;
+    private long cachedWorkEpochSecond = Long.MIN_VALUE;
+
+    private WorkPreview.Preview cachedPreview;
+    private InstanceInfo cachedPreviewInstance;
+    private dev.incusspawn.proxy.EventLogReader.Log cachedPreviewLog;
+    private OverviewCommand.Reading cachedPreviewReading;
+    private boolean cachedPreviewAwaits;
+    private int cachedPreviewMerging;
+    private int cachedPreviewWidth;
+    private long cachedPreviewEpochSecond = Long.MIN_VALUE;
+    private java.time.ZoneId cachedPreviewZone;
+
     /** The selected instance's preview: as many of its lines as fit, from where J and K scrolled it. */
     private void renderPreview(dev.tamboui.terminal.Frame frame, dev.tamboui.layout.Rect area, InstanceInfo selected) {
         var log = tui.overviewLog;
         var reading = tui.overviewReading;
+        boolean awaits = tui.overviewAwaits(selected);
         // The spinner is asked for only while it is shown, or an idle preview would ask for frames for ever
         int merging = tui.mergingSessions(selected.name());
-        var subject = new WorkPreview.Subject(selected, tui.stateGlyph(selected), stateWord(selected),
-                log == null ? null : OverviewCommand.effortOf(log, selected), reading, tui.overviewAwaits(selected),
-                merging, merging > 0 ? tui.motion.spinner() : Motion.SPINNER_STILL, tui.overviewClock.get(), tui.overviewZone);
-        var preview = WorkPreview.preview(subject, area.width(), tui.theme);
+        var now = tui.overviewClock.get();
+        long epochSecond = now.getEpochSecond();
+        var zone = tui.overviewZone;
+        var preview = cachedPreview;
+        if (preview == null
+                || !java.util.Objects.equals(cachedPreviewInstance, selected)
+                || cachedPreviewLog != log
+                || cachedPreviewReading != reading
+                || cachedPreviewAwaits != awaits
+                || cachedPreviewMerging != merging
+                || cachedPreviewWidth != area.width()
+                || cachedPreviewEpochSecond != epochSecond
+                || !java.util.Objects.equals(cachedPreviewZone, zone)) {
+            var subject = new WorkPreview.Subject(selected, tui.stateGlyph(selected), stateWord(selected),
+                    log == null ? null : OverviewCommand.effortOf(log, selected), reading, awaits,
+                    merging, Motion.SPINNER_STILL, now, zone);
+            preview = WorkPreview.preview(subject, area.width(), tui.theme);
+            cachedPreview = preview;
+            cachedPreviewInstance = selected;
+            cachedPreviewLog = log;
+            cachedPreviewReading = reading;
+            cachedPreviewAwaits = awaits;
+            cachedPreviewMerging = merging;
+            cachedPreviewWidth = area.width();
+            cachedPreviewEpochSecond = epochSecond;
+            cachedPreviewZone = zone;
+            tui.previewSays(selected.name(), preview.blocks());
+        }
         var lines = preview.lines();
-        tui.previewSays(selected.name(), preview.blocks());
         // A preview that does not all fit says so on its last row, and J and K move it
         boolean cut = lines.size() > area.height();
         int shown = Math.max(0, cut ? area.height() - 1 : area.height());
@@ -865,6 +944,23 @@ final class MainScreen {
             var glyph = frame.buffer().get(area.left() + 1, area.top());
             if (Motion.SPINNER_STILL.equals(glyph.symbol())) {
                 frame.buffer().set(area.left() + 1, area.top(), glyph.symbol(tui.motion.spinner()));
+            }
+        }
+        // Patch the 1-cell merging spinner without re-wrapping the whole preview at 25 FPS
+        if (merging > 0) {
+            var glyph = tui.motion.spinner();
+            if (tui.motion.on()) {
+                int spinnerX = area.left() + 3;
+                if (spinnerX < area.right()) {
+                    for (int i = 0; i < shown; i++) {
+                        int y = area.top() + i;
+                        var cell = frame.buffer().get(spinnerX, y);
+                        if (Motion.SPINNER_STILL.equals(cell.symbol())) {
+                            frame.buffer().set(spinnerX, y, cell.symbol(glyph));
+                            break;
+                        }
+                    }
+                }
             }
         }
         for (var part : preview.blocks()) {
@@ -900,17 +996,51 @@ final class MainScreen {
      * over every instance, the search's or not, so the columns hold still while a search narrows
      * the list (review of #2511).
      */
-    private record WorkColumns(List<InstanceInfo> instances, List<Row> rows, List<WorkTable.Work> work,
-                               List<String> idle, List<WorkTable.Age> ages, List<String> tokens, List<String> purposes,
-                               List<List<WorkTable.Ref>> refs, int nameNatural, int workNatural, MainScreen screen) {
+    private static final class WorkColumns {
+        private final List<InstanceInfo> instances;
+        private final List<Row> rows;
+        private final List<WorkTable.Work> work;
+        private final List<String> idle;
+        private final List<WorkTable.Age> ages;
+        private final List<String> tokens;
+        private final List<String> purposes;
+        private final List<List<WorkTable.Ref>> refs;
+        private final int nameNatural;
+        private final int workNatural;
+        private final MainScreen screen;
 
-        record Fitted(int[] widths, List<String> headers, List<Row> rows) {}
+        private int cachedFitWidth = -1;
+        private Fitted cachedFitted;
+        private int cachedSecondLineRoom = -1;
+        private Line[] cachedSecondLines;
+        private boolean[] secondLineComputed;
+
+        WorkColumns(List<InstanceInfo> instances, List<Row> rows, List<WorkTable.Work> work,
+                    List<String> idle, List<WorkTable.Age> ages, List<String> tokens, List<String> purposes,
+                    List<List<WorkTable.Ref>> refs, int nameNatural, int workNatural, MainScreen screen) {
+            this.instances = instances;
+            this.rows = rows;
+            this.work = work;
+            this.idle = idle;
+            this.ages = ages;
+            this.tokens = tokens;
+            this.purposes = purposes;
+            this.refs = refs;
+            this.nameNatural = nameNatural;
+            this.workNatural = workNatural;
+            this.screen = screen;
+        }
+
+        List<Row> rows() { return rows; }
+
+        record Fitted(int[] widths, List<Constraint> constraints, List<String> headers, List<Row> rows) {}
 
         /**
          * NAME, IDLE, WORK and TOKENS within {@code width}: NAME is cut in its middle, the one
          * column that gives width up, so IDLE, WORK and TOKENS are never cut.
          */
         Fitted fit(int width) {
+            if (cachedFitted != null && cachedFitWidth == width) return cachedFitted;
             var columns = List.of(
                     // Spare room is kept for an operation's word, as on the Instances tab, so a name
                     // shown whole is not cut while F7 runs
@@ -921,7 +1051,7 @@ final class MainScreen {
                     ColumnFit.Column.fixed("TOKENS", WorkTable.TOKENS_WIDTH));
             var widths = ColumnFit.widths(columns, width);
             var theme = screen.tui.theme;
-            var shown = new ArrayList<Row>();
+            var shown = new ArrayList<Row>(rows.size());
             for (int i = 0; i < rows.size(); i++) {
                 var instance = instances.get(i);
                 if (instance == null) {
@@ -952,7 +1082,22 @@ final class MainScreen {
             }
             var headers = List.of("NAME", rightAligned("IDLE", WorkTable.IDLE_WIDTH), "WORK",
                     rightAligned("TOKENS", WorkTable.TOKENS_WIDTH));
-            return new Fitted(widths, headers, shown);
+            cachedFitWidth = width;
+            cachedFitted = new Fitted(widths, ColumnFit.constraints(widths), headers, shown);
+            return cachedFitted;
+        }
+
+        Line secondLine(int row, int room) {
+            if (cachedSecondLineRoom != room || cachedSecondLines == null) {
+                cachedSecondLineRoom = room;
+                cachedSecondLines = new Line[rows.size()];
+                secondLineComputed = new boolean[rows.size()];
+            }
+            if (!secondLineComputed[row]) {
+                cachedSecondLines[row] = WorkTable.secondLine(purposes.get(row), refs.get(row), room, screen.tui.theme);
+                secondLineComputed[row] = true;
+            }
+            return cachedSecondLines[row];
         }
     }
 
@@ -983,24 +1128,41 @@ final class MainScreen {
     private WorkColumns workColumns() {
         var log = tui.overviewLog;
         var reading = tui.overviewReading;
+        var pending = tui.overviewPending;
+        int pendingSize = pending.size();
         var now = tui.overviewClock.get();
+        long epochSecond = now.getEpochSecond();
+        if (cachedWorkColumns != null
+                && cachedWorkTableRows == tui.tableRows
+                && cachedWorkMeasuredRows == tui.measuredRows
+                && cachedWorkLog == log
+                && cachedWorkReading == reading
+                && cachedWorkPending == pending
+                && cachedWorkPendingSize == pendingSize
+                && cachedWorkEpochSecond == epochSecond) {
+            return cachedWorkColumns;
+        }
         int nameNatural = 2 + WorkTable.NAME_LEAST;
         int workNatural = CharWidth.of("WORK");
+        var computedWork = reading == null ? null : new java.util.IdentityHashMap<InstanceInfo, WorkTable.Work>();
         for (var instance : tui.measuredRows.keySet()) {
             nameNatural = Math.max(nameNatural, Math.min(Tui.nameWidth(instance), 2 + WorkTable.NAME_MOST));
             if (reading != null && !tui.overviewAwaits(instance)) {
-                workNatural = Math.max(workNatural, CharWidth.of(WorkTable.work(reading, instance, false).text()));
+                var w = WorkTable.work(reading, instance, false);
+                computedWork.put(instance, w);
+                workNatural = Math.max(workNatural, CharWidth.of(w.text()));
             }
         }
-        var instances = new ArrayList<InstanceInfo>();
-        var rows = new ArrayList<Row>();
-        var work = new ArrayList<WorkTable.Work>();
-        var idle = new ArrayList<String>();
-        var ages = new ArrayList<WorkTable.Age>();
-        var tokens = new ArrayList<String>();
-        var purposes = new ArrayList<String>();
-        var refs = new ArrayList<List<WorkTable.Ref>>();
-        for (int i = 0; i < tui.tableRows.size(); i++) {
+        int rowCount = tui.tableRows.size();
+        var instances = new ArrayList<InstanceInfo>(rowCount);
+        var rows = new ArrayList<Row>(rowCount);
+        var work = new ArrayList<WorkTable.Work>(rowCount);
+        var idle = new ArrayList<String>(rowCount);
+        var ages = new ArrayList<WorkTable.Age>(rowCount);
+        var tokens = new ArrayList<String>(rowCount);
+        var purposes = new ArrayList<String>(rowCount);
+        var refs = new ArrayList<List<WorkTable.Ref>>(rowCount);
+        for (int i = 0; i < rowCount; i++) {
             var instance = tui.instanceOnRow(i);
             var base = tui.tableRows.get(i);
             instances.add(instance);
@@ -1016,7 +1178,14 @@ final class MainScreen {
             }
             var effort = log == null ? null : OverviewCommand.effortOf(log, instance);
             boolean awaits = reading == null || tui.overviewAwaits(instance);
-            work.add(awaits ? WorkTable.work(null, true) : WorkTable.work(reading, instance, false));
+            WorkTable.Work cellWork;
+            if (awaits) {
+                cellWork = WorkTable.work((dev.incusspawn.command.WorkState) null, true);
+            } else {
+                cellWork = computedWork.get(instance);
+                if (cellWork == null) cellWork = WorkTable.work(reading, instance, false);
+            }
+            work.add(cellWork);
             var active = WorkTable.lastActive(instance, effort);
             var since = active == null ? null : java.time.Duration.between(active, now);
             idle.add(WorkTable.idle(since));
@@ -1027,7 +1196,7 @@ final class MainScreen {
             refs.add(references);
             // What a finished read says, for the tint on a row a later read changes
             if (!awaits) {
-                tui.workSays(instance.name(), "clones", work.getLast().text());
+                tui.workSays(instance.name(), "clones", cellWork.text());
                 if (log != null && reading.pulls().containsKey(instance.name())) {
                     tui.workSays(instance.name(), "pulls", references.stream().filter(ref -> !ref.branch())
                             .map(ref -> ref.text() + ref.state()).collect(java.util.stream.Collectors.joining(" ")));
@@ -1037,7 +1206,16 @@ final class MainScreen {
             boolean twoLines = !references.isEmpty() || instance.purpose() != null && !instance.purpose().isBlank();
             rows.add(base.height(twoLines ? 2 : 1));
         }
-        return new WorkColumns(instances, rows, work, idle, ages, tokens, purposes, refs, nameNatural, workNatural, this);
+        var result = new WorkColumns(instances, rows, work, idle, ages, tokens, purposes, refs, nameNatural, workNatural, this);
+        cachedWorkColumns = result;
+        cachedWorkTableRows = tui.tableRows;
+        cachedWorkMeasuredRows = tui.measuredRows;
+        cachedWorkLog = log;
+        cachedWorkReading = reading;
+        cachedWorkPending = pending;
+        cachedWorkPendingSize = pendingSize;
+        cachedWorkEpochSecond = epochSecond;
+        return result;
     }
 
     /** How far the latest refresh has read the running guests, after {@code lead} ({@code , reading 3/12 instances}), or nothing once it has. */
@@ -1253,15 +1431,24 @@ final class MainScreen {
         // Reserve right side for background tasks if any exist
         var tasks = tui.backgroundTasks.getActiveTasks();
         if (!tasks.isEmpty()) {
+            var running = new ArrayList<dev.incusspawn.tui.BackgroundTask>();
+            var completed = new ArrayList<dev.incusspawn.tui.BackgroundTask.Completed>();
+            for (var task : tasks) {
+                if (task.status() == dev.incusspawn.tui.BackgroundTask.TaskStatus.RUNNING) {
+                    running.add(task);
+                } else if (task instanceof dev.incusspawn.tui.BackgroundTask.Completed c) {
+                    completed.add(c);
+                }
+            }
             // Estimate width needed for background tasks
-            int taskWidth = estimateBackgroundTaskWidth(tasks);
+            int taskWidth = estimateBackgroundTaskWidth(running, completed);
             if (taskWidth > 0 && area.width() > 30) {
                 int allocatedWidth = Math.min(taskWidth, area.width() / 2);
                 var parts = Layout.horizontal()
                         .constraints(Constraint.fill(), Constraint.length(allocatedWidth))
                         .split(area);
                 frame.renderWidget(Paragraph.from(line), parts.get(0));
-                renderBackgroundTasksInline(frame, parts.get(1), tasks);
+                renderBackgroundTasksInline(frame, parts.get(1), running, completed);
                 return;
             }
         }
@@ -1269,14 +1456,8 @@ final class MainScreen {
         frame.renderWidget(Paragraph.from(line), area);
     }
 
-    private int estimateBackgroundTaskWidth(List<dev.incusspawn.tui.BackgroundTask> tasks) {
-        var running = tasks.stream()
-                .filter(t -> t.status() == dev.incusspawn.tui.BackgroundTask.TaskStatus.RUNNING)
-                .toList();
-        var completed = tasks.stream()
-                .filter(t -> t.status() != dev.incusspawn.tui.BackgroundTask.TaskStatus.RUNNING)
-                .toList();
-
+    private int estimateBackgroundTaskWidth(List<dev.incusspawn.tui.BackgroundTask> running,
+                                            List<dev.incusspawn.tui.BackgroundTask.Completed> completed) {
         int width = 0;
         if (!running.isEmpty()) {
             width += 17; // " ⠋ Running: X "
@@ -1288,23 +1469,15 @@ final class MainScreen {
                 width += 10; // " +X more "
             }
         }
-        for (var task : completed) {
-            if (task instanceof dev.incusspawn.tui.BackgroundTask.Completed completedTask) {
-                width += completedTask.getDisplayText().length() + 4; // symbol + spaces
-            }
+        for (var completedTask : completed) {
+            width += completedTask.getDisplayText().length() + 4; // symbol + spaces
         }
         return Math.min(width, 80); // Cap at reasonable width
     }
 
     private void renderBackgroundTasksInline(dev.tamboui.terminal.Frame frame, dev.tamboui.layout.Rect area,
-                                             List<dev.incusspawn.tui.BackgroundTask> tasks) {
-        var running = tasks.stream()
-                .filter(t -> t.status() == dev.incusspawn.tui.BackgroundTask.TaskStatus.RUNNING)
-                .toList();
-        var completed = tasks.stream()
-                .filter(t -> t.status() != dev.incusspawn.tui.BackgroundTask.TaskStatus.RUNNING)
-                .toList();
-
+                                             List<dev.incusspawn.tui.BackgroundTask> running,
+                                             List<dev.incusspawn.tui.BackgroundTask.Completed> completed) {
         var spans = new ArrayList<Span>();
 
         // Show running tasks
@@ -1313,8 +1486,9 @@ final class MainScreen {
                     Style.EMPTY.fg(tui.theme.statusWarning()).bg(tui.theme.contextBg())));
             int namesFrom = area.left() + 14 + String.valueOf(running.size()).length();
             int namesWidth = 0;
-            for (var task : running.stream().limit(2).toList()) {
-                var name = " " + task.displayName() + "... ";
+            int limit = Math.min(running.size(), 2);
+            for (int i = 0; i < limit; i++) {
+                var name = " " + running.get(i).displayName() + "... ";
                 spans.add(Span.styled(name,
                         Style.EMPTY.fg(tui.theme.contextSecondaryFg()).bg(tui.theme.contextBg())));
                 namesWidth += name.length();
@@ -1328,13 +1502,11 @@ final class MainScreen {
         }
 
         // Show completed tasks
-        for (var task : completed) {
-            if (task instanceof dev.incusspawn.tui.BackgroundTask.Completed completedTask) {
-                var symbol = task.status() == dev.incusspawn.tui.BackgroundTask.TaskStatus.SUCCESS ? "✓" : "✗";
-                var color = task.status() == dev.incusspawn.tui.BackgroundTask.TaskStatus.SUCCESS ? tui.theme.statusSuccess() : tui.theme.statusFailure();
-                spans.add(Span.styled(" " + symbol + " " + completedTask.getDisplayText() + " ",
-                        Style.EMPTY.fg(color).bg(tui.theme.contextBg())));
-            }
+        for (var completedTask : completed) {
+            var symbol = completedTask.status() == dev.incusspawn.tui.BackgroundTask.TaskStatus.SUCCESS ? "✓" : "✗";
+            var color = completedTask.status() == dev.incusspawn.tui.BackgroundTask.TaskStatus.SUCCESS ? tui.theme.statusSuccess() : tui.theme.statusFailure();
+            spans.add(Span.styled(" " + symbol + " " + completedTask.getDisplayText() + " ",
+                    Style.EMPTY.fg(color).bg(tui.theme.contextBg())));
         }
 
         frame.renderWidget(Paragraph.from(Line.from(spans)), area);

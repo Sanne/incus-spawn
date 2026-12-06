@@ -47,6 +47,7 @@ final class AboutModal {
     private final Source source;
 
     private int infoScrollOffset;
+    private List<Line> cachedLines;
 
     AboutModal(ModalRenderer modal, TuiTheme theme, Source source) {
         this.modal = modal;
@@ -57,6 +58,7 @@ final class AboutModal {
     /** Back at the top, as each F1 (or 1) opens it. */
     void open() {
         infoScrollOffset = 0;
+        cachedLines = null;
     }
 
     Outcome handleKey(KeyEvent key) {
@@ -86,6 +88,39 @@ final class AboutModal {
     }
 
     void render(dev.tamboui.terminal.Frame frame, dev.tamboui.layout.Rect screen) {
+        var lines = contentLines();
+
+        // Paragraph does not wrap, and centerRect clamps the width to the screen: so every line stays
+        // within 63 columns, what a 70-column pane leaves inside the border beside a scrollbar.
+        int width = 76;
+        int maxHeight = screen.height() - 2;
+        int modalHeight = Math.min(lines.size() + 4, maxHeight);
+
+        var modalArea = ModalRenderer.centerRect(screen, width, modalHeight);
+        var block = Block.builder()
+                .borders(Borders.ALL).borderType(BorderType.ROUNDED)
+                .title(modal.styledTitle(" About incus-spawn ", modal.border()))
+                .borderStyle(Style.EMPTY.fg(modal.border()))
+                .style(Style.EMPTY.bg(modal.bg()))
+                .padding(dev.tamboui.layout.Padding.horizontal(1))
+                .build();
+        modal.renderBlock(frame, block, modalArea);
+        var inner = block.inner(modalArea);
+
+        var rows = Layout.vertical()
+                .constraints(Constraint.fill(), Constraint.length(1))
+                .split(inner);
+
+        infoScrollOffset = modal.renderScrollableContent(frame, rows.get(0), lines, infoScrollOffset);
+
+        var hintSpans = new ArrayList<Span>();
+        modal.addKey(hintSpans, "F1/Esc", "Close");
+        modal.addKey(hintSpans, "?", "AI Help");
+        frame.renderWidget(Paragraph.from(Line.from(hintSpans)), rows.get(1));
+    }
+
+    private List<Line> contentLines() {
+        if (cachedLines != null) return cachedLines;
         var info = source;
         var lines = new ArrayList<>(List.of(
                 Line.from(List.of(
@@ -162,34 +197,8 @@ final class AboutModal {
             lines.add(text("                Left Option key: Esc+"));
             lines.add(text("  Ghostty       macos-option-as-alt = true in the config"));
         }
-
-        // Paragraph does not wrap, and centerRect clamps the width to the screen: so every line stays
-        // within 63 columns, what a 70-column pane leaves inside the border beside a scrollbar.
-        int width = 76;
-        int maxHeight = screen.height() - 2;
-        int modalHeight = Math.min(lines.size() + 4, maxHeight);
-
-        var modalArea = ModalRenderer.centerRect(screen, width, modalHeight);
-        var block = Block.builder()
-                .borders(Borders.ALL).borderType(BorderType.ROUNDED)
-                .title(modal.styledTitle(" About incus-spawn ", modal.border()))
-                .borderStyle(Style.EMPTY.fg(modal.border()))
-                .style(Style.EMPTY.bg(modal.bg()))
-                .padding(dev.tamboui.layout.Padding.horizontal(1))
-                .build();
-        modal.renderBlock(frame, block, modalArea);
-        var inner = block.inner(modalArea);
-
-        var rows = Layout.vertical()
-                .constraints(Constraint.fill(), Constraint.length(1))
-                .split(inner);
-
-        infoScrollOffset = modal.renderScrollableContent(frame, rows.get(0), lines, infoScrollOffset);
-
-        var hintSpans = new ArrayList<Span>();
-        modal.addKey(hintSpans, "F1/Esc", "Close");
-        modal.addKey(hintSpans, "?", "AI Help");
-        frame.renderWidget(Paragraph.from(Line.from(hintSpans)), rows.get(1));
+        cachedLines = lines;
+        return lines;
     }
 
     private Line text(String text) {

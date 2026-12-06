@@ -2423,7 +2423,10 @@ public class Tui {
 
     private void renderModal(dev.tamboui.terminal.Frame frame, dev.tamboui.layout.Rect screen,
                               TableState tableState) {
-        modal.renderScrim(frame, screen);
+        // Full-screen template details overwrite the entire buffer, so scrimming under it is wasted work.
+        if (!(mode == Mode.TEMPLATE_DETAIL && selectedTemplate() != null)) {
+            modal.renderScrim(frame, screen);
+        }
         switch (mode) {
             case CONFIRM_DELETE -> deleteConfirm.render(frame, screen);
             case CONFIRM_MARKED_STOP -> markedStopConfirm.render(frame, screen);

@@ -111,11 +111,11 @@ final class WorkTable {
         int from = text.length();
         int used = 0;
         while (from > 0) {
-            int previous = text.offsetByCodePoints(from, -1);
-            int w = CharWidth.of(text.substring(previous, from));
+            int cp = text.codePointBefore(from);
+            int w = CharWidth.of(cp);
             if (used + w > tail) break;
             used += w;
-            from = previous;
+            from -= Character.charCount(cp);
         }
         return start + ColumnFit.ELLIPSIS + text.substring(from);
     }

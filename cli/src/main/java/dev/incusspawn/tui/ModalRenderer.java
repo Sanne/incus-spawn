@@ -80,15 +80,22 @@ final class ModalRenderer {
         return new Rect(x, y, w, h);
     }
 
+    private static final Style DIM_STYLE = Style.EMPTY.dim();
+
     void renderScrim(Frame frame, Rect screen) {
         var buf = frame.buffer();
-        var dimStyle = Style.EMPTY.dim();
+        Style lastStyle = null;
+        Style lastDimmed = null;
         for (int y = screen.y(); y < screen.bottom(); y++) {
             for (int x = screen.x(); x < screen.right(); x++) {
                 var cell = buf.get(x, y);
-                if (!cell.isContinuation()) {
-                    buf.set(x, y, cell.patchStyle(dimStyle));
+                if (cell.isContinuation()) continue;
+                var style = cell.style();
+                if (!style.equals(lastStyle)) {
+                    lastStyle = style;
+                    lastDimmed = style.patch(DIM_STYLE);
                 }
+                buf.set(x, y, cell.style(lastDimmed));
             }
         }
     }
