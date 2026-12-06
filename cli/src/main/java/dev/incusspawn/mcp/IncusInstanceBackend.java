@@ -93,6 +93,25 @@ final class IncusInstanceBackend implements InstanceBackend {
         return def == null ? Optional.empty() : Optional.of(describe(def, defs, metadata(name)));
     }
 
+    @Override
+    public Map<String, TemplateInfo> templates(java.util.Set<String> names) {
+        if (names.isEmpty()) return Map.of();
+        var defs = ImageDef.loadTrusted();
+        if (names.size() == 1) {
+            var only = names.iterator().next();
+            var def = defs.get(only);
+            return def == null ? Map.of() : Map.of(only, describe(def, defs, metadata(only)));
+        }
+        var out = new LinkedHashMap<String, TemplateInfo>();
+        Map<String, Map<String, String>> instances = null;
+        for (var def : defs.values()) {
+            if (!names.contains(def.getName())) continue;
+            if (instances == null) instances = instanceConfigs();
+            out.put(def.getName(), describe(def, defs, instances.get(def.getName())));
+        }
+        return out;
+    }
+
     private static TemplateInfo describe(ImageDef def, Map<String, ImageDef> defs, Map<String, String> config) {
         var built = config != null && Metadata.TYPE_BASE.equals(config.get(Metadata.TYPE));
         var stale = built && !BuildInfo.instance().version().equals(config.getOrDefault(Metadata.BUILD_VERSION, ""));

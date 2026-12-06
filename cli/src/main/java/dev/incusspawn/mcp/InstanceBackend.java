@@ -98,6 +98,19 @@ interface InstanceBackend {
     java.util.Optional<TemplateInfo> template(String name);
 
     /**
+     * The subset of {@link #templates()} whose names are in {@code names}, in definition order,
+     * loaded in one pass instead of reloading trusted definitions per template.
+     */
+    default Map<String, TemplateInfo> templates(java.util.Set<String> names) {
+        if (names.isEmpty()) return Map.of();
+        var out = new java.util.LinkedHashMap<String, TemplateInfo>();
+        for (var info : templates()) {
+            if (names.contains(info.name())) out.put(info.name(), info);
+        }
+        return out;
+    }
+
+    /**
      * Keep {@code template} in place until closed: a rebuild of it waits to swap it (#1212). Held
      * from looking the template up until {@link #create} has copied it.
      */
