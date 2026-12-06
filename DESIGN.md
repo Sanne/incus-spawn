@@ -153,6 +153,7 @@ Measurements, with the conditions they were taken under, are in [docs/dev/PERFOR
   - Terminals the TUI cannot assume
   - The overview of what each instance did
   - Interface text has rules of its own
+  - Interactive shell resize and status bar rendering
 - [The TUI's visual language](design/visual-language.md)
   - What the rules are for
   - Colour

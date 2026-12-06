@@ -186,7 +186,10 @@ So a start issued immediately after a push races that flush, and losing costs ex
 isx pushed terminfo, and for SSH-capable templates the authorized keys, 1 ms before every branch start.
 
 Both now travel inside the post-start setup script as heredocs (`buildSetupScript`), which costs no extra request, and `RuntimeSetup.prefetchAndStart()` -- shared by `isx branch` and the TUI -- does not push any file between reading the config and starting.
-Two related savings on the same path: `GuiPassthrough.removeGui()` returns after one read when the instance has no GUI state (it used to rewrite devices and config and push two empty files on every branch), and the setup script polls for the network address every 50 ms rather than every 0.5 s, which was ~400 ms of idle time per branch.
+The terminal types in `InteractiveShell.STOCK_TERMS`, all in Fedora's `ncurses-base`, skip `infocmp`/`tic` entirely because they are already in the guest image.
+What this gives up: a template whose `image_url` is not Fedora-based and lacks one of them in its base terminfo gets no copy pushed, so curses programs there report an unknown terminal until the template installs it.
+Two related savings on the same path: `GuiPassthrough.removeGui()` returns after one read when the instance has no GUI state (it used to rewrite devices and config and push two empty files on every branch) and folds device and config unsets into one update when GUI state is present, and the setup script polls for the network address every 50 ms rather than every 0.5 s, which was ~400 ms of idle time per branch.
+On the `isx shell`, `isx run` and `isx start` path, `InstancePrep.prepareWithInstance()` reads the instance once and passes that snapshot through repairs, `readyForUse`, GUI health, `ShellPrep` and `ActionResolver`, only re-reading if a repair or start mutated it.
 
 Three kinds of file still go in before the start, because they must be in place at boot: a container's own `/etc/machine-id`, the static `.network` file, and the Wayland profile.d/tmpfiles.d files of a `--gui` branch (or the empty files that clear them, when a branch drops GUI state it inherited).
 All are pushed well before the start.
