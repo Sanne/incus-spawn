@@ -146,6 +146,34 @@ class ShellStatusBarTest {
     }
 
     @Test
+    void aTerminalResetGivesTheRegionBackToTheBar() throws Exception {
+        // vim and tmux leave 1;<rows>r on exit, and reset then gives the terminal its full screen.
+        for (var reset : List.of("\033c", "\033[!p")) {
+            bar.setup(80, 24, true);
+            child("\033[1;22r");
+            drained();
+            child("x");
+            assertFalse(drained().contains("\033[1;22r"), "the child's region is kept");
+            child(reset);
+            assertTrue(drained().contains("\033[1;22r"), "after " + reset.substring(1) + " the bar sets its region");
+            bar.cleanup();
+            drained();
+        }
+    }
+
+    @Test
+    void sequencesThatOnlyLookLikeAResetLeaveTheChildsRegion() throws Exception {
+        bar.setup(80, 24, true);
+        child("\033[5;20r");
+        // ESC ( c designates a character set; CSI ? ! p and CSI p are not DECSTR.
+        for (var other : List.of("\033(c", "\033[?!p", "\033[p")) {
+            drained();
+            child(other);
+            assertFalse(drained().contains("\033[1;22r"), other.substring(1));
+        }
+    }
+
+    @Test
     void aRegionSplitAcrossFramesIsTheChildsToo() throws Exception {
         bar.setup(80, 24, true);
         child("\033[5;");
