@@ -89,21 +89,7 @@ interface SpoolStore {
             try (var leftovers = Files.list(dir)) {
                 for (var file : leftovers.toList()) Files.deleteIfExists(file);
             }
-            var store = Files.getFileStore(dir);
-            reserve = new DiskReserve(new DiskReserve.Probe() {
-                @Override
-                public long usable() throws IOException {
-                    return store.getUsableSpace();
-                }
-
-                @Override
-                public long total() throws IOException {
-                    return store.getTotalSpace();
-                }
-            }, task -> vertx.executeBlocking(() -> {
-                task.run();
-                return null;
-            }, false), System::currentTimeMillis);
+            reserve = DiskReserve.of("the spool", dir, vertx);
         }
 
         @Override

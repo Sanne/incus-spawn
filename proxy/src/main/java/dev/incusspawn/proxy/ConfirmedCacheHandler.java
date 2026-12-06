@@ -432,21 +432,7 @@ final class ConfirmedCacheHandler {
         synchronized (this) {
             if (reserve == null) {
                 Files.createDirectories(ConfirmedCacheStore.dir());
-                var store = Files.getFileStore(ConfirmedCacheStore.dir());
-                reserve = new DiskReserve(new DiskReserve.Probe() {
-                    @Override
-                    public long usable() throws java.io.IOException {
-                        return store.getUsableSpace();
-                    }
-
-                    @Override
-                    public long total() throws java.io.IOException {
-                        return store.getTotalSpace();
-                    }
-                }, task -> vertx.executeBlocking(() -> {
-                    task.run();
-                    return null;
-                }, false), System::currentTimeMillis);
+                reserve = DiskReserve.of("the confirmed cache", ConfirmedCacheStore.dir(), vertx);
             }
             return reserve;
         }

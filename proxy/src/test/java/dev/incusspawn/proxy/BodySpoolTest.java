@@ -730,7 +730,7 @@ class BodySpoolTest {
     void reserveCountsPendingAndUnsampledWrites() throws Exception {
         var disk = new Disk(3 * GIB + 10 * MIB, 20 * GIB);
         var tasks = new ArrayList<Runnable>();
-        var reserve = new DiskReserve(disk, tasks::add, () -> 0L);
+        var reserve = new DiskReserve("the spool", disk, tasks::add, () -> 0L);
         assertTrue(reserve.admit(4 * MIB));
         assertTrue(reserve.admit(4 * MIB), "two writes pending at once");
         assertFalse(reserve.admit(4 * MIB), "a third would eat into the 3 GiB kept free");
@@ -752,7 +752,7 @@ class BodySpoolTest {
         var disk = new Disk(2 * GIB, 20 * GIB);
         var tasks = new ArrayList<Runnable>();
         var now = new long[1];
-        var reserve = new DiskReserve(disk, tasks::add, () -> now[0]);
+        var reserve = new DiskReserve("the spool", disk, tasks::add, () -> now[0]);
         assertFalse(reserve.hasRoom());
         disk.usable = 10 * GIB;
         now[0] = DiskReserve.RESAMPLE_MILLIS;
@@ -769,7 +769,7 @@ class BodySpoolTest {
         var now = new long[1];
         var refuse = new boolean[] {true};
         var tasks = new ArrayList<Runnable>();
-        var reserve = new DiskReserve(disk, task -> {
+        var reserve = new DiskReserve("the spool", disk, task -> {
             if (refuse[0]) throw new java.util.concurrent.RejectedExecutionException("busy");
             tasks.add(task);
         }, () -> now[0]);
@@ -785,7 +785,7 @@ class BodySpoolTest {
         var disk = new Disk(10 * GIB, 20 * GIB);
         var tasks = new ArrayList<Runnable>();
         var now = new long[1];
-        var reserve = new DiskReserve(disk, tasks::add, () -> now[0]);
+        var reserve = new DiskReserve("the spool", disk, tasks::add, () -> now[0]);
         assertTrue(reserve.admit(MIB));
         assertTrue(tasks.isEmpty());
         now[0] = DiskReserve.RESAMPLE_MILLIS;
@@ -793,5 +793,83 @@ class BodySpoolTest {
         assertTrue(reserve.admit(MIB));
         tasks.remove(0).run();
         assertFalse(reserve.hasRoom(), "the new sample shows the disk filled by something else");
+    }
+
+    /** One write larger than ample headroom is refused without the disk counting as nearly full (#2982). */
+    @Test
+    void anOversizedWriteIsRefusedWithoutTheFullState() throws Exception {
+        var disk = new Disk(3 * GIB + 5 * GIB, 20 * GIB);
+        var reserve = new DiskReserve("the artifact cache", disk, task -> { }, () -> 0L);
+        assertFalse(reserve.admit(6 * GIB), "more than the 5 GiB past the reserve");
+        assertFalse(reserve.refusing(), "5 GiB of headroom is no full disk");
+        assertTrue(reserve.admit(MIB), "smaller writes still fit");
+        assertFalse(reserve.refusing());
+    }
+
+    /** A refusal with short headroom is a full disk, and small writes admitted meanwhile do not end it. */
+    @Test
+    void aRefusalWithShortHeadroomMeansTheDiskIsNearlyFull() throws Exception {
+        var disk = new Disk(3 * GIB + 6 * MIB, 20 * GIB);
+        var reserve = new DiskReserve("the artifact cache", disk, task -> { }, () -> 0L);
+        assertFalse(reserve.admit(7 * MIB));
+        assertTrue(reserve.refusing());
+        assertTrue(reserve.admit(MIB), "a small write still fits");
+        assertTrue(reserve.refusing(), "an admitted write is no sample of the disk");
+
+        // The check before a body refuses as for one byte, with no headroom at all
+        var empty = new DiskReserve("the spool", new Disk(3 * GIB, 20 * GIB), task -> { }, () -> 0L);
+        assertFalse(empty.hasRoom());
+        assertTrue(empty.refusing());
+    }
+
+    /** A sample with headroom again ends the state, and the next full disk starts it again. */
+    @Test
+    void aSampleWithHeadroomEndsTheFullStateAndItReArms() throws Exception {
+        var disk = new Disk(3 * GIB, 20 * GIB);
+        var tasks = new ArrayList<Runnable>();
+        var now = new long[1];
+        var reserve = new DiskReserve("the spool", disk, tasks::add, () -> now[0]);
+        assertFalse(reserve.hasRoom());
+        assertTrue(reserve.refusing());
+
+        // Headroom, but just short of twice the threshold: still nearly full
+        disk.usable = 3 * GIB + 2 * DiskReserve.SHORT_HEADROOM - 1;
+        now[0] = DiskReserve.RESAMPLE_MILLIS;
+        reserve.hasRoom();
+        tasks.remove(0).run();
+        assertTrue(reserve.refusing());
+
+        disk.usable = 3 * GIB + 1 * GIB;
+        now[0] = 2 * DiskReserve.RESAMPLE_MILLIS;
+        reserve.hasRoom();
+        tasks.remove(0).run();
+        assertFalse(reserve.refusing(), "the sample shows headroom again");
+
+        disk.usable = 3 * GIB;
+        now[0] = 3 * DiskReserve.RESAMPLE_MILLIS;
+        reserve.hasRoom();
+        tasks.remove(0).run();
+        assertFalse(reserve.hasRoom());
+        assertTrue(reserve.refusing(), "the next full disk is said again");
+    }
+
+    /** A claim's bytes on disk are not counted again by a sample taken while the file is written. */
+    @Test
+    void claimHandsWrittenBytesOverToTheSample() throws Exception {
+        var disk = new Disk(3 * GIB + 100 * MIB, 20 * GIB);
+        var tasks = new ArrayList<Runnable>();
+        var now = new long[1];
+        var reserve = new DiskReserve("the artifact cache", disk, tasks::add, () -> now[0]);
+        var claim = reserve.new Claim();
+        assertTrue(claim.grow(80 * MIB));
+        claim.wrote(60 * MIB);
+        disk.usable -= 60 * MIB;
+        now[0] = DiskReserve.RESAMPLE_MILLIS;
+        reserve.hasRoom();
+        tasks.remove(0).run();
+        assertEquals(3 * GIB + 20 * MIB, reserve.free(), "the sample holds the 60 MiB written, 20 MiB are pending");
+        claim.dropped();
+        assertEquals(3 * GIB + 40 * MIB, reserve.free());
+        assertEquals(80 * MIB, claim.claimed());
     }
 }
