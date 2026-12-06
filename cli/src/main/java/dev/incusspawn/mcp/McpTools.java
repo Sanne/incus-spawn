@@ -903,14 +903,16 @@ final class McpTools {
         for (var t : tasks.allRefreshed()) {
             knownByInstance.computeIfAbsent(t.instance(), k -> new ArrayList<>()).add(t);
         }
-        var listing = session.listing().instances();
+        // One listing for both the instances and their templates' configs.
+        var every = backend.instances();
+        var listing = InstanceBackend.mcpPart(every);
         var sessionInstances = session.instances();
         var neededTemplates = new java.util.LinkedHashSet<String>();
         for (var o : sessionInstances) {
             var config = o.ready() ? listing.get(o.name()) : null;
             if (!"airgap".equals(McpSession.networkModeOf(config))) neededTemplates.add(o.template());
         }
-        var templates = backend.templates(neededTemplates);
+        var templates = backend.templates(neededTemplates, every);
         for (var o : sessionInstances) {
             var owned = JqArray.arrayBuilder();
             for (var t : knownByInstance.getOrDefault(o.name(), List.of())) {

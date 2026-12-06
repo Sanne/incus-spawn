@@ -82,7 +82,7 @@ final class IncusInstanceBackend implements InstanceBackend {
     @Override
     public List<TemplateInfo> templates() {
         var defs = ImageDef.loadTrusted();
-        var instances = instanceConfigs();
+        var instances = instances();
         return defs.values().stream().map(def -> describe(def, defs, instances.get(def.getName()))).toList();
     }
 
@@ -96,18 +96,25 @@ final class IncusInstanceBackend implements InstanceBackend {
     @Override
     public Map<String, TemplateInfo> templates(java.util.Set<String> names) {
         if (names.isEmpty()) return Map.of();
-        var defs = ImageDef.loadTrusted();
         if (names.size() == 1) {
             var only = names.iterator().next();
-            var def = defs.get(only);
-            return def == null ? Map.of() : Map.of(only, describe(def, defs, metadata(only)));
+            return template(only).map(t -> Map.of(only, t)).orElse(Map.of());
         }
+        return describeFrom(names, ImageDef.loadTrusted(), instances());
+    }
+
+    @Override
+    public Map<String, TemplateInfo> templates(java.util.Set<String> names, Map<String, Map<String, String>> every) {
+        if (names.isEmpty()) return Map.of();
+        return describeFrom(names, ImageDef.loadTrusted(), every);
+    }
+
+    /** The templates of {@code names} that are defined, in definition order, each from its config in {@code every}. */
+    private static Map<String, TemplateInfo> describeFrom(java.util.Set<String> names, Map<String, ImageDef> defs,
+                                                          Map<String, Map<String, String>> every) {
         var out = new LinkedHashMap<String, TemplateInfo>();
-        Map<String, Map<String, String>> instances = null;
         for (var def : defs.values()) {
-            if (!names.contains(def.getName())) continue;
-            if (instances == null) instances = instanceConfigs();
-            out.put(def.getName(), describe(def, defs, instances.get(def.getName())));
+            if (names.contains(def.getName())) out.put(def.getName(), describe(def, defs, every.get(def.getName())));
         }
         return out;
     }
@@ -437,11 +444,7 @@ final class IncusInstanceBackend implements InstanceBackend {
 
     @Override
     public Map<String, Map<String, String>> mcpInstances() {
-        var result = new LinkedHashMap<String, Map<String, String>>();
-        instanceConfigs().forEach((name, config) -> {
-            if (config.containsKey(Metadata.MCP_SESSION)) result.put(name, config);
-        });
-        return result;
+        return InstanceBackend.mcpPart(instances());
     }
 
     @Override
@@ -455,7 +458,8 @@ final class IncusInstanceBackend implements InstanceBackend {
     }
 
     /** Every instance's {@code user.incus-spawn.*} config, from one listing. */
-    private Map<String, Map<String, String>> instanceConfigs() {
+    @Override
+    public Map<String, Map<String, String>> instances() {
         var result = new LinkedHashMap<String, Map<String, String>>();
         JqValue list;
         try {
