@@ -245,7 +245,10 @@ final class ApiActivity {
                 if (view > existing.view) existing.view = view;
                 return existing;
             }
-            return view <= existing.view ? existing : new Counters(clock.getAsLong(), incarnation, view);
+            if (view <= existing.view) return existing;
+            // Replaced in the map: the fast paths of begin and Flow.begin must not charge it any more
+            existing.pruned = true;
+            return new Counters(clock.getAsLong(), incarnation, view);
         }
     }
 
@@ -258,7 +261,7 @@ final class ApiActivity {
         final String incarnation;
         /** The latest listing view that confirmed {@link #incarnation}; guarded by {@code this}. */
         long view;
-        /** Set under {@code this} when removed by {@link #snapshot}'s prune; prevents fast-path reuse. */
+        /** Set under {@code this} when the map drops it (a prune, or another incarnation replacing it); prevents fast-path reuse. */
         boolean pruned;
         long requests;
         long inFlight;
