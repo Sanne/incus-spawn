@@ -731,21 +731,25 @@ public final class InstanceRegistry {
      * Failed builds are debris to inspect, not instances to re-point.
      */
     public static Map<String, AccountState> accountStates(IncusClient incus) {
-        var states = new LinkedHashMap<String, AccountState>();
         try {
-            var root = incus.listJsonConfig();
-            if (!root.isArray()) return states;
-            for (var instance : root.asList()) {
-                var name = instance.pathText("name", "");
-                var config = instance.getField("config");
-                if (name.isEmpty() || !(config instanceof JqObject)
-                        || !Metadata.TYPE_CLONE.equals(config.pathText(Metadata.TYPE, ""))) continue;
-                states.put(name, new AccountState(accountsOf(config), identitiesOf(config),
-                        "Running".equalsIgnoreCase(instance.pathText("status", ""))));
-            }
+            return accountStates(incus.listJsonConfig());
         } catch (Exception e) {
             throw new dev.incusspawn.incus.IncusException(
                     "Could not read instance account pinning: " + e.getMessage(), e);
+        }
+    }
+
+    /** {@link #accountStates(IncusClient)} from an already-fetched {@link IncusClient#listJsonConfig()} listing. */
+    public static Map<String, AccountState> accountStates(JqValue root) {
+        var states = new LinkedHashMap<String, AccountState>();
+        if (root == null || !root.isArray()) return states;
+        for (var instance : root.asList()) {
+            var name = instance.pathText("name", "");
+            var config = instance.getField("config");
+            if (name.isEmpty() || !(config instanceof JqObject)
+                    || !Metadata.TYPE_CLONE.equals(config.pathText(Metadata.TYPE, ""))) continue;
+            states.put(name, new AccountState(accountsOf(config), identitiesOf(config),
+                    "Running".equalsIgnoreCase(instance.pathText("status", ""))));
         }
         return states;
     }

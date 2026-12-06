@@ -156,7 +156,7 @@ public class DoctorCommand extends BaseCommand {
         }
         if (account != null) {
             if (!explain) throw new IllegalArgumentException("--account names the account that explains the findings; it needs --explain");
-            var refused = refusedBeforeChecks(SpawnConfig.load(), account);
+            var refused = refusedBeforeChecks(spawnConfig(), account);
             if (refused != null) {
                 BuildOutput.error(refused.getMessage(), refused.advice());
                 return CommandResult.valueOf(1);
@@ -697,7 +697,7 @@ public class DoctorCommand extends BaseCommand {
     }
 
     private List<Finding> checkCredentials() {
-        var config = SpawnConfig.load();
+        var config = spawnConfig();
         var findings = new ArrayList<>(credentialFindings(config, ToolProxyResolver.proxyToolSetups(config),
                 toolInUse(), Inheritance.here()));
         findings.addAll(unreadKeyFindings(config.tree(), UnreadConfigKeys.trustedTools(config)));
@@ -1311,10 +1311,10 @@ public class DoctorCommand extends BaseCommand {
             }
         }
 
-        var instances = incus.list();
+        var instances = instanceList();
 
         // 2. Failed-build instances
-        findings.addAll(findFailedBuilds(incus));
+        findings.addAll(findFailedBuilds(incus, instances));
 
         // 3. Unused base images
         findings.addAll(findUnusedImages(incus));
@@ -1384,9 +1384,9 @@ public class DoctorCommand extends BaseCommand {
         }
     }
 
-    private List<Finding> findFailedBuilds(IncusClient incus) {
+    private List<Finding> findFailedBuilds(IncusClient incus, List<Map<String, String>> instances) {
         var findings = new ArrayList<Finding>();
-        for (var name : CleanCommand.findFailedBuilds(incus)) {
+        for (var name : CleanCommand.findFailedBuilds(instances)) {
             findings.add(Finding.warn("Failed build: " + name, "deleting it frees its space",
                     new Remediation("Delete " + name, true,
                             () -> CleanCommand.deleteFailedBuild(incus, name))));
@@ -1490,7 +1490,7 @@ public class DoctorCommand extends BaseCommand {
             int limit = new IncusDiagnostics(incus).getInotifyMaxInstances();
             if (limit < 0) return Finding.ok("Inotify budget", "(could not read)");
 
-            var instances = incus.list();
+            var instances = instanceList();
             long running = instances.stream()
                     .filter(i -> "Running".equals(i.get("status")))
                     .count();
@@ -1696,12 +1696,14 @@ public class DoctorCommand extends BaseCommand {
         var findings = new ArrayList<Finding>();
         findings.add(checkProxyRunning(incus));
         ProxyHealthCheck.ProxyInfo info;
+        boolean infoFailed = false;
         String address = null;
         try {
             address = ProxyHealthCheck.healthAddress(incus);
             info = ProxyHealthCheck.fetchProxyInfo(address);
         } catch (Exception e) {
             info = null;
+            infoFailed = true;
         }
         var holder = ProxyService.isInstalled() ? ProxyService.foreignHolder(info) : null;
         var holderFinding = holderFinding(holder);
@@ -1709,14 +1711,15 @@ public class DoctorCommand extends BaseCommand {
         // Another user's proxy: its drift, auth and callers are theirs, and their remedies,
         // restarting this user's service among them, cannot help (#1570).
         if (holder != null && holder.otherUser()) return findings;
-        findings.addAll(checkProxyDrift(incus));
+        findings.addAll(checkProxyDrift(incus, info, infoFailed));
         var authFinding = checkProxyAuth(info);
         if (authFinding != null) findings.add(authFinding);
         if (info != null) findings.addAll(checkProxyPlacement(address));
+        var config = spawnConfig();
         var dropped = new ArrayList<String>();
-        var exposed = exposedHostPortsFinding(SpawnConfig.load().exposedHostPorts().ports(dropped::add), dropped, info);
+        var exposed = exposedHostPortsFinding(config.exposedHostPorts().ports(dropped::add), dropped, info);
         if (exposed != null) findings.add(exposed);
-        var confirmed = confirmedCacheFinding(SpawnConfig.load());
+        var confirmed = confirmedCacheFinding(config);
         if (confirmed != null) findings.add(confirmed);
         return findings;
     }
@@ -1728,7 +1731,7 @@ public class DoctorCommand extends BaseCommand {
      * is invisible. The mirrors are asked at once, so several that hang cost one time limit.
      */
     private List<Finding> checkMavenMirrors() {
-        var mirrors = usedMavenMirrors(SpawnConfig.load());
+        var mirrors = usedMavenMirrors(spawnConfig());
         if (mirrors.isEmpty()) return List.of();
         var results = new ArrayList<MavenMirrorProbe.Result>();
         try (var client = MavenMirrorProbe.networkClient();
@@ -2050,9 +2053,9 @@ public class DoctorCommand extends BaseCommand {
                 new Remediation("Start it with 'isx proxy start', or install its service with 'isx init'", false, null));
     }
 
-    private List<Finding> checkProxyDrift(IncusClient incus) {
+    private List<Finding> checkProxyDrift(IncusClient incus, ProxyHealthCheck.ProxyInfo info, boolean infoFailed) {
+        if (infoFailed) return List.of(Finding.ok("Proxy version", "(could not check)"));
         try {
-            var info = ProxyHealthCheck.fetchProxyInfo(ProxyHealthCheck.healthAddress(incus));
             if (info == null) return List.of(Finding.ok("Proxy version", "(not checked: the proxy does not answer)"));
             var report = ProxyHealthCheck.assessDrift(info);
             if (report.isEmpty()) {
@@ -2152,7 +2155,7 @@ public class DoctorCommand extends BaseCommand {
         BridgeDns.Status status;
         ProxyHealthCheck.ProxyStatus proxy;
         try {
-            config = SpawnConfig.load();
+            config = spawnConfig();
             allDomains = ProxyConfig.bridgeDnsDomains(config);
             status = ProxyConfig.bridgeDnsStatus(incus, config);
             proxy = ProxyHealthCheck.check(incus);
@@ -2321,14 +2324,12 @@ public class DoctorCommand extends BaseCommand {
      */
     private Finding checkInstanceAccounts() {
         try {
-            var incus = incus();
-            var config = SpawnConfig.load();
+            var config = spawnConfig();
             var dangling = new ArrayList<String>();
             var refused = new ArrayList<String>();
             var setups = AccountSelection.namespaceSetups(config);
-            // One request for every instance's account state, rather than a full instance GET
-            // each: this check runs on every 'isx doctor', not only under --deep.
-            for (var entry : InstanceRegistry.accountStates(incus).entrySet()) {
+            // Reuse doctor's cached recursion=1 listing rather than fetching it again.
+            for (var entry : InstanceRegistry.accountStates(instanceListing()).entrySet()) {
                 var state = entry.getValue();
                 try {
                     AccountSelection.validate(config, state.pins(), setups);
@@ -2499,6 +2500,28 @@ public class DoctorCommand extends BaseCommand {
     }
 
     private io.hyperfoil.tools.jjq.value.JqValue instanceListing;
+    private SpawnConfig spawnConfig;
+
+    private SpawnConfig spawnConfig() {
+        if (spawnConfig == null) spawnConfig = SpawnConfig.load();
+        return spawnConfig;
+    }
+
+    private List<Map<String, String>> instanceList() {
+        var listing = instanceListing();
+        var result = new ArrayList<Map<String, String>>();
+        if (listing == null || !listing.isArray()) return result;
+        for (var inst : listing.asList()) {
+            var config = inst.path("config");
+            result.add(Map.of(
+                    "name", inst.pathText("name", ""),
+                    "status", inst.pathText("status", ""),
+                    "type", inst.pathText("type", ""),
+                    "isx-type", config.pathText(Metadata.TYPE, "")
+            ));
+        }
+        return result;
+    }
 
     private List<Finding> checkTemplates() {
         var findings = new ArrayList<Finding>();
@@ -2530,12 +2553,33 @@ public class DoctorCommand extends BaseCommand {
             findings.addAll(mcpClientFindings(ImageDef.loadTrusted(), listing));
             if (listing != null) findings.addAll(missingDefinitionFindings(listing, allDefs));
 
+            Map<String, io.hyperfoil.tools.jjq.value.JqValue> byName = null;
+            if (listing != null && listing.isArray()) {
+                byName = new java.util.HashMap<>();
+                for (var entry : listing.asList()) {
+                    var entryName = entry.pathText("name", "");
+                    if (!entryName.isEmpty()) byName.put(entryName, entry);
+                }
+            }
+
             int builtCount = 0;
             for (var name : allDefs.keySet()) {
-                if (!incus.exists(name)) continue;
+                String caFingerprint;
+                String buildVersion;
+                if (byName != null) {
+                    var inst = byName.get(name);
+                    if (inst == null) continue;
+                    var config = inst.path("config");
+                    caFingerprint = config.pathText(Metadata.CA_FINGERPRINT, "");
+                    buildVersion = config.pathText(Metadata.BUILD_VERSION, "");
+                } else {
+                    if (!incus.exists(name)) continue;
+                    caFingerprint = incus.configGet(name, Metadata.CA_FINGERPRINT);
+                    buildVersion = incus.configGet(name, Metadata.BUILD_VERSION);
+                }
                 builtCount++;
 
-                switch (caTrust.classify(incus.configGet(name, Metadata.CA_FINGERPRINT))) {
+                switch (caTrust.classify(caFingerprint)) {
                     // Instances self-repair on first use, so a rebuild only refreshes the
                     // template's own baked copy — informational, not something to act on.
                     case REPAIRABLE -> findings.add(Finding.warn(
@@ -2547,7 +2591,6 @@ public class DoctorCommand extends BaseCommand {
                     default -> { }
                 }
 
-                var buildVersion = incus.configGet(name, Metadata.BUILD_VERSION);
                 if (!buildVersion.isEmpty() && !buildVersion.equals(currentVersion)) {
                     findings.add(Finding.warn("Template " + name + " built with " + buildVersion,
                             "(current: " + currentVersion + ")", null));
@@ -2723,7 +2766,7 @@ public class DoctorCommand extends BaseCommand {
         var findings = new ArrayList<Finding>();
         try {
             var incus = incus();
-            var instances = incus.list();
+            var instances = instanceList();
             var running = instances.stream()
                     .filter(i -> "Running".equals(i.get("status")))
                     .toList();
@@ -2738,10 +2781,28 @@ public class DoctorCommand extends BaseCommand {
                 gatewayIp = ProxyConfig.resolveGatewayIp(incus);
             } catch (Exception ignored) {}
 
-            for (var inst : running) {
-                var name = inst.get("name");
-                if (isTemplate(inst)) continue;
-                findings.addAll(checkSingleInstance(incus, name, gatewayIp));
+            var targets = running.stream()
+                    .filter(inst -> !isTemplate(inst))
+                    .map(inst -> inst.get("name"))
+                    .toList();
+            if (targets.size() <= 1) {
+                for (var name : targets) {
+                    findings.addAll(checkSingleInstance(incus, name, gatewayIp));
+                }
+            } else {
+                var resolvedGateway = gatewayIp;
+                try (var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+                    var futures = targets.stream()
+                            .map(name -> executor.submit(() -> checkSingleInstance(incus, name, resolvedGateway)))
+                            .toList();
+                    for (int i = 0; i < futures.size(); i++) {
+                        try {
+                            findings.addAll(futures.get(i).get());
+                        } catch (java.util.concurrent.ExecutionException e) {
+                            findings.add(Finding.warn(targets.get(i), "(could not check: " + e.getCause().getMessage() + ")", null));
+                        }
+                    }
+                }
             }
         } catch (Exception e) {
             findings.add(Finding.warn("Instances", "(could not check: " + e.getMessage() + ")", null));
@@ -2822,7 +2883,7 @@ public class DoctorCommand extends BaseCommand {
         SpawnConfig config;
         SupportBundle material;
         try {
-            config = SpawnConfig.load();
+            config = spawnConfig();
             material = SupportBundle.collect(config, formatFindings(findings), findingsToJson(findings));
         } catch (Exception e) {
             BuildOutput.error("could not collect the support material: " + failure(e));
