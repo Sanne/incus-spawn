@@ -147,6 +147,8 @@ class ArtifactCacheProxyTest {
     static volatile String rangeEncoding;
     /** The Content-Encoding GETs claim, if any, their bytes unchanged. */
     static volatile String encoding;
+    /** Whether a whole 200 GET goes out chunked, in a few writes and with no Content-Length. */
+    static volatile boolean chunkedBodies;
     /** Bytes a 206 sends past the end of the file, its Content-Range still right. */
     static volatile int rangeExtraBytes;
     static final List<String> rangesAsked = new java.util.concurrent.CopyOnWriteArrayList<>();
@@ -417,6 +419,15 @@ class ArtifactCacheProxyTest {
             }
             return;
         }
+        if (chunkedBodies && req.method() == HttpMethod.GET && reply.status() == 200) {
+            resp.setChunked(true);
+            var piece = Math.max(1, body.length / 8);
+            for (int at = 0; at < body.length; at += piece) {
+                resp.write(Buffer.buffer(java.util.Arrays.copyOfRange(body, at, Math.min(body.length, at + piece))));
+            }
+            resp.end();
+            return;
+        }
         resp.end(Buffer.buffer(body));
     }
 
@@ -474,6 +485,8 @@ class ArtifactCacheProxyTest {
         proxy.artifactCache.useRepositories(CachedRepository.BUILT_IN);
         proxy.artifactCache.warnedHeaderless.clear();
         proxy.artifactCache.warnedOverExpanding.clear();
+        proxy.artifactCache.diskReserve = null;
+        chunkedBodies = false;
         online();
         for (var dir : new Path[] {Environment.mavenCacheDir(), Environment.gradleCacheDir(),
                 Environment.m2Repository()}) {
@@ -1351,6 +1364,19 @@ class ArtifactCacheProxyTest {
         routes.put(CENTRAL + " " + JAR + ".sha1", new Reply(200, hex("SHA-1", "v1".getBytes()).getBytes(), null));
         assertEquals("corrupt", get(CENTRAL, JAR).text(), "the client sees what upstream sent");
         assertStaysAbsent(cached(CENTRAL, JAR));
+        await("the mismatch to be counted", () -> proxy.artifactCache.cacheStats.pending() == 1);
+        assertEquals("Cache: 1 download served but not cached (1 checksum mismatch)",
+                proxy.artifactCache.cacheStats.drainDeclined());
+    }
+
+    @Test
+    void downloadWithNoChecksumIsServedButNotCachedAndCounted() throws Exception {
+        routes.put(CENTRAL + " " + JAR, new Reply(200, "v1".getBytes(), null));
+        assertEquals("v1", get(CENTRAL, JAR).text());
+        await("the download to be counted", () -> proxy.artifactCache.cacheStats.pending() == 1);
+        assertStaysAbsent(cached(CENTRAL, JAR));
+        assertEquals("Cache: 1 download served but not cached (1 no usable checksum)",
+                proxy.artifactCache.cacheStats.drainDeclined());
     }
 
     /** Text that does not repeat, so a resume from the wrong offset cannot look right. */
@@ -1562,12 +1588,95 @@ class ArtifactCacheProxyTest {
         await("temp files to be cleaned up after an oversized gzip", () -> noDownloadInFlight(cached(CENTRAL, JAR).getParent()));
         assertStaysAbsent(cached(CENTRAL, JAR));
         assertEquals(1, proxy.artifactCache.warnedOverExpanding.size());
+        assertEquals("Cache: 1 download served but not cached (1 past the gzip bound)",
+                proxy.artifactCache.cacheStats.drainDeclined());
 
         // Downloaded again on every request, so the user is told, but once
         assertArrayEquals(gzBytes, get(CENTRAL, JAR).body());
         await("the second download to be cleaned up", () -> noDownloadInFlight(cached(CENTRAL, JAR).getParent()));
         assertStaysAbsent(cached(CENTRAL, JAR));
         assertEquals(1, proxy.artifactCache.warnedOverExpanding.size());
+    }
+
+    private static final long MIB = BodySpoolTest.MIB;
+
+    /** A disk with {@code room} bytes free past what the cache's reserve keeps, for the cache to use. */
+    private DiskReserve diskWithRoom(long room) throws Exception {
+        var disk = new BodySpoolTest.Disk(DiskReserve.keepFree(20 * BodySpoolTest.GIB) + room, 20 * BodySpoolTest.GIB);
+        var reserve = new DiskReserve("the artifact cache", disk, Runnable::run, () -> 0L);
+        proxy.artifactCache.diskReserve = reserve;
+        return reserve;
+    }
+
+    /** Every reservation was written or given back. */
+    private static boolean settled(DiskReserve reserve) {
+        return reserve.pending() == 0;
+    }
+
+    @Test
+    void missWithNoDiskRoomIsServedButNotCached() throws Exception {
+        var reserve = diskWithRoom(MIB);
+        var bytes = new byte[(int) (2 * MIB)];
+        new java.util.Random(1).nextBytes(bytes);
+        routes.put(CENTRAL + " " + JAR, new Reply(200, bytes, null));
+        routes.put(CENTRAL + " " + JAR + ".sha1", new Reply(200, hex("SHA-1", bytes).getBytes(), null));
+
+        var resp = get(CENTRAL, JAR);
+        assertEquals(200, resp.status());
+        assertArrayEquals(bytes, resp.body());
+        await("the refused miss to settle", () -> settled(reserve) && noDownloadInFlight(cached(CENTRAL, JAR).getParent()));
+        assertStaysAbsent(cached(CENTRAL, JAR));
+        assertTrue(reserve.refusing(), "the reserve says it stopped storing");
+        assertEquals("Cache: 1 download served but not cached (1 no disk room)",
+                proxy.artifactCache.cacheStats.drainDeclined());
+    }
+
+    @Test
+    void missOfUnknownLengthRunningOutOfDiskRoomIsServedWholeButNotCached() throws Exception {
+        // Room for two of the cache's steps, and a body of six
+        var reserve = diskWithRoom(2 * ArtifactCacheHandler.CLAIM_STEP);
+        var bytes = new byte[(int) (6 * ArtifactCacheHandler.CLAIM_STEP)];
+        new java.util.Random(2).nextBytes(bytes);
+        routes.put(CENTRAL + " " + JAR, new Reply(200, bytes, null));
+        routes.put(CENTRAL + " " + JAR + ".sha1", new Reply(200, hex("SHA-1", bytes).getBytes(), null));
+        chunkedBodies = true;
+
+        var resp = get(CENTRAL, JAR);
+        assertEquals(200, resp.status());
+        assertArrayEquals(bytes, resp.body());
+        await("the abandoned temp file to be deleted", () -> settled(reserve) && noDownloadInFlight(cached(CENTRAL, JAR).getParent()));
+        assertStaysAbsent(cached(CENTRAL, JAR));
+        assertEquals("Cache: 1 download served but not cached (1 no disk room)",
+                proxy.artifactCache.cacheStats.drainDeclined());
+
+        // With room again it is cached
+        diskWithRoom(64 * MIB);
+        assertArrayEquals(bytes, get(CENTRAL, JAR).body());
+        await("the download to be cached", () -> Files.exists(cached(CENTRAL, JAR)));
+    }
+
+    @Test
+    void gzipMissWithNoDiskRoomToExpandIsServedButNotCached() throws Exception {
+        var reserve = diskWithRoom(2 * ArtifactCacheHandler.CLAIM_STEP);
+        var plainBytes = new byte[(int) (8 * ArtifactCacheHandler.CLAIM_STEP)];
+        var buffer = new java.io.ByteArrayOutputStream();
+        try (var gz = new java.util.zip.GZIPOutputStream(buffer)) {
+            gz.write(plainBytes);
+        }
+        var gzBytes = buffer.toByteArray();
+        // Within the gzip bound: only the disk keeps it out
+        assertTrue(plainBytes.length < ArtifactCacheHandler.gunzipLimit(gzBytes.length));
+        routes.put(CENTRAL + " " + JAR, new Reply(200, gzBytes, null));
+        routes.put(CENTRAL + " " + JAR + ".sha1", new Reply(200, hex("SHA-1", plainBytes).getBytes(), null));
+        encoding = "gzip";
+
+        var resp = get(CENTRAL, JAR);
+        assertEquals(200, resp.status());
+        assertArrayEquals(gzBytes, resp.body());
+        await("the expansion to be given up", () -> settled(reserve) && noDownloadInFlight(cached(CENTRAL, JAR).getParent()));
+        assertStaysAbsent(cached(CENTRAL, JAR));
+        assertEquals("Cache: 1 download served but not cached (1 no disk room)",
+                proxy.artifactCache.cacheStats.drainDeclined());
     }
 
     @Test

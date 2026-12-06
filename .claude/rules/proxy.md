@@ -449,6 +449,8 @@ Key design:
   Maven Central's two names carry a default instead (`Revalidation.defaultTiers`, `ArtifactCacheTiers.CENTRAL_DEFAULT`, `fresh` 12h, #2305), used only while config.yaml has no `artifact-cache:`: the handler's `artifactCacheTiers` is null then, and any section, even one key or a malformed one, replaces the default whole, so it never loosens what a user wrote.
   `artifact-cache:` stays a raw value in `SpawnConfig`: a typed binding would let a mistyped section fail the whole config.yaml.
   Hits are counted in `ArtifactCacheStats` and logged as one summary at most every 5 s, only after activity; don't add a per-hit log line back.
+  So are downloads served but not cached, by `ArtifactCacheStats.Declined` reason: a new way for a miss to go uncached counts itself there.
+  A miss's temp files, the download and its gzip expansion, grow a `DiskReserve.Claim` on the cache's reserve before they write, and every path settles it once (`finalizeCacheFile`, `discardTempFile`); a new temp file under the cache goes through the same claim.
   Older is confirmed as the repository's `Revalidation` says: `HEAD_CHECKSUM` (Central: a `HEAD`'s `X-Checksum-SHA1`, falling back to `.sha1`), `HEAD_ETAG` (the same from a SHA-1 `ETag`) or `SIDECAR` (portal, Gradle distributions).
   A path under no `CachedRepository` (the built-in four, and config.yaml's `maven-repositories:`, matched by the longest prefix on the domain) is never cached.
   A repository that replaces releases, or is private, `servesOnlyConfirmed`: tiers forced to zero, no serve when upstream is unreachable or in a backoff (its domain keeps none, `Upstream.backoffDomains`), no stored sidecar served and no `.sha1` fallback for a header-less answer.

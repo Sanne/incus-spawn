@@ -729,6 +729,7 @@ Only an unreachable upstream serves an older one.
   A confirmation time in the future (a clock stepped back) is not trusted.
   Hits are not logged one by one: at thousands per build, a line each on the event loop cost more than a hit served on trust.
   `ArtifactCacheStats` counts Maven/Gradle hits by kind alongside npm and registry blob hits, and the first hit after a quiet spell schedules summary lines 5 s later, so an idle proxy neither logs nor wakes up for it.
+  Downloads served but not cached are counted the same way, by reason (no usable checksum, a checksum mismatch, past the gzip bound, no disk room), and summarized at `INFO` rather than trace (#2982): a build that downloads the same artifacts on every run would otherwise only look slow.
   Evictions, errors and newly cached artifacts are still logged individually.
 - *Confirm a hit* (past the tiers).
   The repository's `Revalidation` says how (`CachedRepository`, one per repository, matched by the longest path prefix on its domain); a path under no repository is never cached (`VerifiedArtifactStoreTest` fails if a built-in Maven/Gradle domain lacks one, `MavenRepositoriesTest` holds what a declared one must say).
@@ -754,6 +755,9 @@ Only an unreachable upstream serves an older one.
   Decompression stops at a bound set by the compressed size (`ArtifactCacheHandler.gunzipLimit`), and a body that would grow past it is served but not cached.
   A few kilobytes of crafted gzip expand to gigabytes, and only the checksum, read after the whole file, would reject them, so without a bound such a miss could fill the cache's disk first.
   The bound gives up only caching an artifact that compresses far better than artifacts do: such an artifact is downloaded again on every request, never failed.
+  The temp files of a miss, the download and its expansion alike, are held under the cache's own `DiskReserve` (#2982): a known length is reserved whole before the file exists, and an unknown length or an expansion as it is written, in steps of `ArtifactCacheHandler.CLAIM_STEP`.
+  A miss the disk has no room for is still served whole and only not cached: refused before its first byte, it is relayed as any response is; refused midway, the temp file is deleted and the rest goes to the client alone, or the download ends when no client is waiting.
+  A host short of disk therefore downloads every miss again, which the reserve's warning and the summary of downloads not cached say.
   The proxy log warns once per artifact, since that is either a crafted body or a misbehaving mirror, and a slower build would otherwise be the only sign.
   A content-addressed body (an OCI blob or manifest, an npm tarball) that upstream mislabels `gzip` therefore fails the client's digest check as it would without the proxy, and is not cached, since the digest is over the bytes as sent.
   A host `~/.m2` copy is the exception: its checksum is fetched first, and a matching copy is imported instead of downloading, with `Files.copy`, never a hardlink.
