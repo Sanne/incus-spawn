@@ -91,8 +91,7 @@ final class InteractiveShell {
 
             var env = Map.of("HOME", homeDir);
 
-            var statusBar = new ShellStatusBar(container, TerminalStreams.out());
-            statusBar.setMenuActions(menu.actions(), menu.context());
+            var statusBar = statusBar(container, term, menu);
 
             var clearScreen = clearsScreen(prep);
             reconnecting(() -> {
@@ -112,6 +111,17 @@ final class InteractiveShell {
             }
             BuildOutput.windowTitle("");
         }
+    }
+
+    /**
+     * The session's status bar, or null on a terminal that does not take its scroll region and
+     * cursor moves: a blank or {@code dumb} {@code TERM}, which gets no screen clear either.
+     */
+    static ShellStatusBar statusBar(String container, String term, ShellMenu menu) {
+        if (!IncusApi.canClearScreen(term)) return null;
+        var statusBar = new ShellStatusBar(container, TerminalStreams.out());
+        statusBar.setMenuActions(menu.actions(), menu.context());
+        return statusBar;
     }
 
     /**
