@@ -22,11 +22,11 @@ set -euo pipefail
 #
 # Requirements: build-essential flex bison bc libelf-dev libssl-dev
 
-KERNEL_VERSION="7.3.7"
+KERNEL_VERSION="7.3.8"
 # sha256 of linux-${KERNEL_VERSION}.tar.xz, taken from kernel.org's signed
 # sha256sums.asc (https://cdn.kernel.org/pub/linux/kernel/v<major>.x/), never
 # from a build log. A version bump updates both lines.
-KERNEL_SHA256="c4cbb90c12f90d59e49320b9ab0b5e7b7de0c15dd56ede5bc0c81ba16b30e59d"
+KERNEL_SHA256="92e118f37ec9971bb20f91144cc5907fac4af7899f60109681ce2462e0e22eec"
 KERNEL_MAJOR="${KERNEL_VERSION%%.*}"
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
