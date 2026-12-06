@@ -3227,9 +3227,21 @@ public class MitmProxy {
             writeHealthResponse(req, hasConfigChangedSinceLoad());
             return;
         }
-        vertx.executeBlocking(this::hasConfigChangedSinceLoad, false)
-                .onComplete(ar -> writeHealthResponse(req, ar.succeeded() && Boolean.TRUE.equals(ar.result())));
+        vertx.executeBlocking(this::hasConfigChangedSinceLoad, false).onComplete(ar -> {
+            if (ar.failed()) {
+                // Once per run of failures: the CLI polls /health, and drift is then reported as none
+                if (driftCheckFailing.compareAndSet(false, true)) {
+                    ProxyLog.warn("Could not check whether config.yaml changed since it was read, so /health"
+                            + " reports no change: " + ar.cause());
+                }
+            } else {
+                driftCheckFailing.set(false);
+            }
+            writeHealthResponse(req, ar.succeeded() && Boolean.TRUE.equals(ar.result()));
+        });
     }
+
+    private final java.util.concurrent.atomic.AtomicBoolean driftCheckFailing = new java.util.concurrent.atomic.AtomicBoolean();
 
     private void writeHealthResponse(HttpServerRequest req, boolean configDrifted) {
         var resp = req.response();
