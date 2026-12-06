@@ -85,6 +85,24 @@ class HostCommandsTest {
         assertTrue(result.output().contains("started"), "what it printed before is kept: " + result.output());
     }
 
+    /** An interrupted caller does not leave the command, or what it started, running. */
+    @Test
+    void anInterruptStopsTheCommandAndItsChildren(@TempDir Path dir) throws Exception {
+        var pidFile = dir.resolve("pid");
+        var result = new java.util.concurrent.atomic.AtomicReference<HostCommands.Result>();
+        var thread = Thread.startVirtualThread(() -> result.set(HostCommands.SYSTEM.run(Duration.ofSeconds(60),
+                List.of("sh", "-c", "sleep 60 & echo $! > '" + pidFile + "'; wait"))));
+        long pid = dev.incusspawn.util.Eventually.poll("the command writes its child's pid", () -> {
+            if (!Files.exists(pidFile)) return null;
+            var text = Files.readString(pidFile).strip();
+            return text.isEmpty() ? null : Long.parseLong(text);
+        });
+        thread.interrupt();
+        thread.join(Duration.ofSeconds(20));
+        assertEquals(-1, result.get().exit());
+        assertFalse(ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false), "the command's child still runs");
+    }
+
     @Test
     void aCommandIsLookedUpOnThePath() {
         assertTrue(HostCommands.SYSTEM.onPath("sh"));

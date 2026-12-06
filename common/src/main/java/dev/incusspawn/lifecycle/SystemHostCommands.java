@@ -19,12 +19,14 @@ class SystemHostCommands implements HostCommands {
 
     @Override
     public Result run(Duration timeout, List<String> command, java.nio.file.Path directory) {
+        Process started = null;
         try {
             var builder = new ProcessBuilder(command).redirectErrorStream(true)
                     .redirectInput(ProcessBuilder.Redirect.from(new File("/dev/null")));
             if (directory != null) builder.directory(directory.toFile());
             builder.environment().put(dev.incusspawn.ssh.SshKeyManager.NO_START_ENV, "1");
             var process = builder.start();
+            started = process;
             // Read while it runs, so a chatty command cannot fill the pipe and stall
             var output = new StringBuilder();
             var reader = Thread.ofVirtual().start(() -> {
@@ -62,6 +64,8 @@ class SystemHostCommands implements HostCommands {
         } catch (IOException e) {
             return new Result(-1, e.getMessage());
         } catch (InterruptedException e) {
+            // Its caller stops waiting: so does the command, with whatever it started
+            if (started != null) OwnSession.stop(List.of(started));
             Thread.currentThread().interrupt();
             return new Result(-1, "interrupted");
         }
