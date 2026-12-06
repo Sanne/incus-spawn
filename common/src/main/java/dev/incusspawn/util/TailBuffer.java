@@ -1,4 +1,4 @@
-package dev.incusspawn.mcp;
+package dev.incusspawn.util;
 
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
@@ -8,7 +8,7 @@ import java.nio.charset.StandardCharsets;
  * command's output is bounded by what a tool result can carry rather than by how much the
  * command prints. Also remembers the last complete line, for progress messages.
  */
-final class TailBuffer extends OutputStream {
+public final class TailBuffer extends OutputStream {
 
     private static final int MAX_LINE = 200;
 
@@ -21,7 +21,7 @@ final class TailBuffer extends OutputStream {
     private int lastLineLen;
     private String cachedLastLine = "";
 
-    TailBuffer(int capacity) {
+    public TailBuffer(int capacity) {
         this.ring = new byte[Math.max(1, capacity)];
     }
 
@@ -89,15 +89,15 @@ final class TailBuffer extends OutputStream {
         return b == ' ' || b == '\t' || b == '\r' || b == '\n' || b == '\f' || b == 0x0B || (b >= 0x1C && b <= 0x1F);
     }
 
-    synchronized long total() {
+    public synchronized long total() {
         return total;
     }
 
-    synchronized boolean truncated() {
+    public synchronized boolean truncated() {
         return total > ring.length;
     }
 
-    synchronized String lastLine() {
+    public synchronized String lastLine() {
         if (cachedLastLine == null) {
             cachedLastLine = new String(lastLineBytes, 0, lastLineLen, StandardCharsets.UTF_8).strip();
         }
@@ -105,7 +105,7 @@ final class TailBuffer extends OutputStream {
     }
 
     /** The retained tail, decoded as UTF-8 (a character cut at the start is replaced). */
-    synchronized String text() {
+    public synchronized String text() {
         int size = (int) Math.min(total, ring.length);
         var out = new byte[size];
         int start = (int) ((total - size) % ring.length);

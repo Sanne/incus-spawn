@@ -1,4 +1,4 @@
-package dev.incusspawn.mcp;
+package dev.incusspawn.util;
 
 import org.junit.jupiter.api.Test;
 
