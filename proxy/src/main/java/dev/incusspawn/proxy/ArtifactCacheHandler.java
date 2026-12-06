@@ -1363,7 +1363,7 @@ class ArtifactCacheHandler {
      *       confirmation is still trusted ({@link #npmTiers}). Otherwise the
      *       tarball's digest is re-verified against per-version metadata. Cache misses
      *       are verified on store.</li>
-     *   <li><b>Packument</b> ({@code GET /<pkg>}): relayed fresh to upstream. The response's
+     *   <li><b>Packument</b> ({@code GET /<pkg>}): relayed fresh to upstream. A 200's or 304's
      *       ETag header is stored so tarball cache hits can be served without re-verification
      *       when the packument is unchanged; a name no package can have does not store one.</li>
      *   <li><b>Everything else</b> (search, audit, publish, per-version metadata):
@@ -1399,7 +1399,7 @@ class ArtifactCacheHandler {
         }
 
         var packumentMatcher = NPM_PACKUMENT_PATTERN.matcher(path);
-        if (packumentMatcher.matches()) {
+        if (clientReq.method() == HttpMethod.GET && packumentMatcher.matches()) {
             var packageName = npmPackumentName(packumentMatcher.group(1));
             if (packageName != null) {
                 relayNpmPackument(clientReq, started, domain, packageName);
@@ -1464,13 +1464,15 @@ class ArtifactCacheHandler {
     /**
      * Relay a packument request to upstream and store the response ETag.
      * The ETag is used by tarball cache hits to skip re-verification when
-     * the packument hasn't changed.
+     * the packument hasn't changed. Only a packument's answer (a 200, or a 304 to npm's
+     * revalidation) carries one: a 404's or an error's would replace it with one no tarball was verified under.
      */
     private void relayNpmPackument(HttpServerRequest clientReq, long started, String domain,
                                     String packageName) {
         upstream.relayRequest(clientReq, domain, started, upResp -> {
             var etag = upResp.getHeader("ETag");
-            if (etag != null && !etag.isBlank()) {
+            var status = upResp.statusCode();
+            if ((status == 200 || status == 304) && etag != null && !etag.isBlank()) {
                 runForNpmPackage(packageName, () -> {
                     storePackageEtag(packageName, etag);
                     return null;
