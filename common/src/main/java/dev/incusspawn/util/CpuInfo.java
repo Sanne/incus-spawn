@@ -30,19 +30,24 @@ public final class CpuInfo {
      * or {@code sysctl hw.logicalcpu} (macOS) rather than
      * {@link Runtime#availableProcessors()}, which the native image pins via
      * {@code -R:ActiveProcessorCount} and so under-reports the real machine.
-     * Always at least 1.
+     * Always at least 1. Not cached: a static field here would be filled at image build if any
+     * build-time initializer called this, and carry the builder's count into the binary.
      */
     public static int logicalCores() {
-        try {
-            var cpuinfo = Files.readString(Path.of("/proc/cpuinfo"));
-            int count = 0;
-            for (var line : cpuinfo.split("\n")) {
-                if (line.startsWith("processor")) count++;
-            }
-            if (count > 0) return count;
-        } catch (IOException ignored) {}
-        int sysctl = sysctlInt("hw.logicalcpu");
-        if (sysctl > 0) return sysctl;
+        if (Platform.isLinux()) {
+            try {
+                var cpuinfo = Files.readString(Path.of("/proc/cpuinfo"));
+                int count = 0;
+                for (var line : cpuinfo.split("\n")) {
+                    if (line.startsWith("processor")) count++;
+                }
+                if (count > 0) return count;
+            } catch (IOException ignored) {}
+        }
+        if (Platform.isMacOS()) {
+            int sysctl = sysctlInt("hw.logicalcpu");
+            if (sysctl > 0) return sysctl;
+        }
         return Math.max(1, Runtime.getRuntime().availableProcessors());
     }
 
