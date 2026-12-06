@@ -1528,7 +1528,7 @@ final class McpTools {
                 return ToolResult.text("No task of this session is running.", none.build());
             }
         } else {
-            for (var id : ids) watched.add(tasks.requireHeld(id));
+            watched.addAll(tasks.requireHeld(ids));
         }
         var timeout = args.integer("timeout_seconds");
         var seconds = timeout == null ? MAX_WAIT_SECONDS : Math.clamp(timeout, 0, MAX_WAIT_SECONDS);
