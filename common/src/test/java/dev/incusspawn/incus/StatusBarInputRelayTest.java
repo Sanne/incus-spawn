@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -97,4 +98,37 @@ class StatusBarInputRelayTest {
         assertFalse(bar.isMenuActive());
         assertArrayEquals(new byte[]{'l', 's'}, shell.received.toByteArray());
     }
+
+    private static ToolAction counted(java.util.concurrent.atomic.AtomicInteger runs) {
+        return new ToolAction() {
+            @Override public String toolName() { return "vscode-remote"; }
+            @Override public String label() { return "Open in VS Code"; }
+            @Override public Optional<String> type() { return Optional.of("url"); }
+            @Override public Optional<String> shortcut() { return Optional.of("v"); }
+            @Override public ActionResult execute(ActionContext context) { throw new AssertionError(); }
+            @Override public ActionResult executeWithoutPrompting(ActionContext context) {
+                runs.incrementAndGet();
+                return ActionResult.ok("ok");
+            }
+        };
+    }
+
+    @Test
+    void aShrinkThatClosesTheMenuGivesTheKeysBackToTheShell() throws Exception {
+        // The menu closed with no menu on screen: Enter and the shortcut's letter are typed text.
+        var runs = new java.util.concurrent.atomic.AtomicInteger();
+        var bar = bar(List.of(counted(runs)));
+        var parser = IncusApi.inputParserFor(bar);
+        var shell = new Shell();
+        IncusApi.relayInput(F12, F12.length, parser, bar, shell);
+        assertTrue(bar.isMenuActive());
+        bar.resize(80, 2);
+        var keys = new byte[]{'v', '\r'};
+        IncusApi.relayInput(keys, keys.length, parser, bar, shell);
+        assertArrayEquals(keys, shell.received.toByteArray());
+        assertFalse(parser.isMenuMode());
+        Thread.sleep(50); // pause is the test: an action would run on a virtual thread
+        assertEquals(0, runs.get(), "no action may run from a menu nobody sees");
+    }
+
 }
