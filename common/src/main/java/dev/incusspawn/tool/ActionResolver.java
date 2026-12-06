@@ -2,6 +2,7 @@ package dev.incusspawn.tool;
 
 import dev.incusspawn.config.Jjq;
 import dev.incusspawn.config.ImageDef;
+import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
@@ -321,18 +322,31 @@ public class ActionResolver {
 
     /** {@link #buildActionContext(String, String)} from an instance its caller already read. */
     public ActionContext buildActionContext(String instanceName, JqValue instance, String parentTemplate) {
+        return buildActionContext(instanceName, instance, parentTemplate, false);
+    }
+
+    /**
+     * @param stampFirst take the {@link Metadata#STATIC_IP} stamp in {@code instance} as the
+     *        address, asking {@code /state} only when it is empty: the shell menu's way, so the
+     *        status bar every shell has adds no round trip
+     */
+    private ActionContext buildActionContext(String instanceName, JqValue instance, String parentTemplate,
+                                             boolean stampFirst) {
         var config = instance.getField("config");
         var status = instance.pathText("status", "");
-        var ipv4 = "";
+        var stamped = config.pathText(Metadata.STATIC_IP, "");
+        var ipv4 = stampFirst ? stamped : "";
+        // An airgapped instance has no network device, so the menu has no address to ask for
+        var lookUp = !stampFirst || !NetworkMode.isAirgapped(instance);
         // A frozen guest is paused, not stopped, and still holds its address.
-        if ("Running".equalsIgnoreCase(status) || "Frozen".equalsIgnoreCase(status)) {
+        if (lookUp && ipv4.isEmpty() && ("Running".equalsIgnoreCase(status) || "Frozen".equalsIgnoreCase(status))) {
             var extracted = incus.getContainerIpv4(instanceName);
             if (extracted != null) {
                 ipv4 = extracted;
             }
         }
         if (ipv4.isEmpty()) {
-            ipv4 = config.pathText(Metadata.STATIC_IP, "");
+            ipv4 = stamped;
         }
         var networkMode = config.pathText(Metadata.NETWORK_MODE, "");
         var installedTools = collectInstalledTools(instance, parentTemplate);
@@ -348,28 +362,36 @@ public class ActionResolver {
     }
 
     /**
-     * The shell status bar's F12 menu for an instance, or {@link ShellMenu#NONE} without a single
-     * Incus request when the feature is off or the instance has no template. The menu's actions
-     * come from the context it builds, so tools and repos are collected once.
+     * The shell status bar's F12 menu for an instance its caller already read, or
+     * {@link ShellMenu#NONE} when the instance has no template. It makes no Incus request of its
+     * own while the instance carries its {@link Metadata#STATIC_IP} stamp, which every isx
+     * instance with a network does, or is airgapped; otherwise it asks {@code /state} for a
+     * running instance's address. The menu's actions come from the context it builds, so tools
+     * and repos are collected once.
      */
-    public ShellMenu shellMenu(String instanceName, String templateName, String workdir) {
-        return shellMenu(instanceName, () -> readInstance(instanceName), templateName, workdir);
-    }
-
-    /** {@link #shellMenu(String, String, String)} from an instance its caller already read. */
     public ShellMenu shellMenu(String instanceName, JqValue instance, String templateName, String workdir) {
-        return shellMenu(instanceName, () -> instance, templateName, workdir);
-    }
-
-    private ShellMenu shellMenu(String instanceName, Supplier<JqValue> instance, String templateName,
-                                String workdir) {
         if (templateName == null || templateName.isBlank()) {
             return ShellMenu.NONE;
         }
-        var context = buildActionContext(instanceName, instance.get(), templateName);
+        var context = buildActionContext(instanceName, instance, templateName, true);
         var actions = resolveActionsForInstance(instanceName, templateName,
                 context.installedTools(), context.repos());
         return ShellMenu.of(actions, workdir, context);
+    }
+
+    /** What a shell opens with: the instance's config, its preparation and its status bar's menu. */
+    public record PreparedShell(Map<String, String> config, IncusClient.ShellPrep prep, ShellMenu menu) {}
+
+    /**
+     * The shell {@code isx shell} and the TUI's shell open, its config and its menu alike from the
+     * one read of the instance their preparation made: no request of its own while the instance
+     * carries its address stamp.
+     */
+    public PreparedShell prepareShell(String instanceName, JqValue instance) {
+        var config = IncusClient.configByPrefix(instance, "");
+        var prep = IncusClient.ShellPrep.fromConfig(incus, config);
+        return new PreparedShell(config, prep,
+                shellMenu(instanceName, instance, prep.templateName(), prep.workdir()));
     }
 
     /**

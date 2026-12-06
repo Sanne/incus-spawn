@@ -1900,3 +1900,19 @@ The Messages body is `bench/messages-body.py`'s, 46,230 B; the Gemini body is sh
 
 A JIT-compiled JVM is not the native image the proxy ships, so these say how much less work the scanners do, not what a model call through the proxy gains.
 Against a model call that lasts seconds, a scan that took about 0.2 ms of a 45 KiB body now takes about 0.07 ms.
+
+## Definitions the shell status bar's menu loads (PR #2976)
+
+Measured 2026-12-06 on a Linux x86_64 box (AMD Ryzen 9 9950X3D2), a native `isx` built from the PR's branch without a PGO profile.
+A temporary timing in a command that reaches no Incus ran what the menu adds to `isx shell` before it connects: `ImageDef.loadAll`, then the template's tools, repos and actions through `ActionResolver`.
+It ran three times per process, against the built-in definitions plus `incus-spawn-templates` as a search path, 26 definitions in all:
+
+| Template | Tools, actions | `loadAll`, first | Tools and actions, first | Later runs, both |
+| --- | --- | --- | --- | --- |
+| `tpl-isx-claude` | 9, 1 | 1.2-1.3 ms | 2.0-2.1 ms | 0.9-1.0 ms |
+| `tpl-quarkus-ide` | 12, 3 | 1.2-1.4 ms | 2.1-2.3 ms | 0.9-1.0 ms |
+
+A shell is one process and pays the first column pair once: about 3.5 ms, of which most of the second is loading the tool definitions the first time.
+With only the built-in definitions, `loadAll` takes 0.4-0.5 ms.
+It is paid on every `isx shell` and TUI shell, since the bar is always on; it adds no Incus request.
+Not done: deferring it to the first F12, since the bar decides up front whether F12 is its own or the program's from whether the menu has any action.

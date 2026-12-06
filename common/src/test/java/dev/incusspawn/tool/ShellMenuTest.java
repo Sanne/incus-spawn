@@ -79,20 +79,48 @@ class ShellMenuTest {
     @Test
     void anInstanceWithoutATemplateGetsNoMenu() {
         var daemon = daemon();
-        assertSame(ShellMenu.NONE, resolver(daemon).shellMenu(NAME, "", null));
-        assertEquals(List.of(), daemon.requests());
+        var resolver = resolver(daemon);
+        var instance = resolver.readInstance(NAME);
+        var before = daemon.requests().size();
+        assertSame(ShellMenu.NONE, resolver.shellMenu(NAME, instance, "", null));
+        assertEquals(before, daemon.requests().size());
     }
 
     @Test
-    void theMenuCostsNoMoreThanItsActionContext() {
-        var contextOnly = daemon();
-        resolver(contextOnly).buildActionContext(NAME, TEMPLATE);
+    void aRunningInstanceShowsItsStampedAddressWithoutAskingForIt() {
+        // Every shell has the bar, so its menu must not add /state to the shell path.
+        var daemon = new FakeIncusDaemon().instance(NAME, "container", "Running",
+                Map.of(Metadata.PARENT, TEMPLATE, Metadata.STATIC_IP, "10.166.11.9"));
+        var resolver = resolver(daemon);
+        var instance = resolver.readInstance(NAME);
+        var before = daemon.requests().size();
+        var menu = resolver.shellMenu(NAME, instance, TEMPLATE, null);
+        assertEquals(List.of(), daemon.requests().subList(before, daemon.requests().size()));
+        assertEquals("10.166.11.9", menu.context().ipv4());
+    }
 
-        var daemon = daemon();
-        var menu = resolver(daemon).shellMenu(NAME, TEMPLATE, null);
-        assertEquals(TEMPLATE, menu.context().parent());
-        assertEquals(contextOnly.requests(), daemon.requests(),
-                "the menu's actions must come from the context, not a second round of reads");
+    @Test
+    void aRunningAirgappedInstanceIsNotAskedForAnAddressItCannotHave() {
+        var daemon = new FakeIncusDaemon().instance(NAME, "container", "Running",
+                Map.of(Metadata.PARENT, TEMPLATE, Metadata.NETWORK_MODE, "AIRGAP"));
+        var resolver = resolver(daemon);
+        var instance = resolver.readInstance(NAME);
+        var before = daemon.requests().size();
+        var menu = resolver.shellMenu(NAME, instance, TEMPLATE, null);
+        assertEquals(List.of(), daemon.requests().subList(before, daemon.requests().size()));
+        assertEquals("", menu.context().ipv4());
+    }
+
+    @Test
+    void aRunningInstanceWithoutAStampIsAskedForItsAddress() {
+        var daemon = new FakeIncusDaemon().instance(NAME, "container", "Running",
+                Map.of(Metadata.PARENT, TEMPLATE));
+        var resolver = resolver(daemon);
+        var instance = resolver.readInstance(NAME);
+        var before = daemon.requests().size();
+        resolver.shellMenu(NAME, instance, TEMPLATE, null);
+        assertEquals(List.of("GET /1.0/instances/" + NAME + "/state"),
+                daemon.requests().subList(before, daemon.requests().size()));
     }
 
     @Test
