@@ -13,6 +13,8 @@ package dev.incusspawn.incus;
  */
 public class EscapeSequenceParser {
 
+    private static final byte[] EMPTY = new byte[0];
+
     /**
      * One parse event. {@code consumed} is how many of the fed bytes it accounts for: after an
      * F12 or a menu key the rest of the read is left unparsed, and the caller feeds it again.
@@ -20,19 +22,22 @@ public class EscapeSequenceParser {
     public record Result(byte[] toForward, boolean f12Detected, byte menuKey, int consumed) {
 
         static Result forward(byte[] data, int len, int consumed) {
+            if (len == 0) return new Result(EMPTY, false, (byte) 0, consumed);
+            if (len == data.length) return new Result(data, false, (byte) 0, consumed);
             var copy = new byte[len];
             System.arraycopy(data, 0, copy, 0, len);
             return new Result(copy, false, (byte) 0, consumed);
         }
 
         static Result f12(byte[] before, int len, int consumed) {
+            if (len == 0) return new Result(EMPTY, true, (byte) 0, consumed);
             var copy = new byte[len];
             System.arraycopy(before, 0, copy, 0, len);
             return new Result(copy, true, (byte) 0, consumed);
         }
 
         static Result menu(byte key, int consumed) {
-            return new Result(new byte[0], false, key, consumed);
+            return new Result(EMPTY, false, key, consumed);
         }
     }
 
@@ -75,9 +80,30 @@ public class EscapeSequenceParser {
      * ESC back would delay it until the next keystroke.
      */
     public Result feed(byte[] data, int off, int len) {
-        if (len == 0) return Result.forward(new byte[0], 0, 0);
+        if (len == 0) return new Result(EMPTY, false, (byte) 0, 0);
 
-        var out = new byte[menuMode ? 0 : len + pendingLen];
+        // Fast path: plain typing/pastes in normal mode with no ESC byte avoid a double copy.
+        if (!menuMode && state == State.NORMAL) {
+            boolean hasEsc = false;
+            int end = off + len;
+            for (int i = off; i < end; i++) {
+                if (data[i] == 0x1b) {
+                    hasEsc = true;
+                    break;
+                }
+            }
+            if (!hasEsc) {
+                for (int i = off; i < end; i++) {
+                    int b = data[i] & 0xff;
+                    if (b >= 32 && b < menuPress.length) menuPress[b] = false;
+                }
+                var copy = new byte[len];
+                System.arraycopy(data, off, copy, 0, len);
+                return new Result(copy, false, (byte) 0, len);
+            }
+        }
+
+        var out = menuMode ? EMPTY : new byte[len + pendingLen];
         int outLen = 0;
         for (int i = off; i < off + len; i++) {
             int b = data[i] & 0xff;
@@ -139,7 +165,8 @@ public class EscapeSequenceParser {
                 if (event != 0 && menuMode) {
                     // A guest-owned F12 event can arrive while the menu has the keyboard.
                     pending[pendingLen++] = data[i];
-                    var result = Result.forward(pending, pendingLen, i + 1 - off);
+                    // A copy: forward() hands back a full array as is, and pending is reused
+                    var result = Result.forward(java.util.Arrays.copyOf(pending, pendingLen), pendingLen, i + 1 - off);
                     reset();
                     return result;
                 }

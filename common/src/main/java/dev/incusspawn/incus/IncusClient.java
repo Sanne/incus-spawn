@@ -835,6 +835,10 @@ public class IncusClient {
         return TerminalStreams.terminal() != null;
     }
 
+    public static boolean isStockTerm(String term) {
+        return InteractiveShell.isStockTerm(term);
+    }
+
     public void interactiveShell(String container, String user, ShellPrep prep, ShellMenu menu) {
         new InteractiveShell(this).interactiveShell(container, user, prep, menu);
     }

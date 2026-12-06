@@ -1159,12 +1159,37 @@ class IncusApi {
         var controlLostConnection = new java.util.concurrent.atomic.AtomicBoolean(false);
         var controlClosedByUs = new java.util.concurrent.atomic.AtomicBoolean(false);
 
+        // Before either socket is opened, so a refusal here leaves no connection behind
+        assertAllFdsConnected(exec.fds, PTY_FDS);
+
+        // Open control and fd "0" concurrently so PTY startup pays one WebSocket handshake RTT, not two.
         IncusTransport.WsConnection controlWs;
+        IncusTransport.WsConnection dataWs;
+        var dataHolder = new IncusTransport.WsConnection[1];
+        // Any failure, unchecked included, is kept as the cause rather than left to the
+        // thread's default handler, which would print it to raw stderr
+        var dataErr = new Exception[1];
+        var dataOpen = Thread.ofVirtual().start(() -> {
+            try {
+                dataHolder[0] = transport.openWebSocket(wsUrl(exec, "0"));
+            } catch (IOException | RuntimeException e) {
+                dataErr[0] = e;
+            }
+        });
         try {
-            controlWs = transport.openWebSocket(exec.opPath + "/websocket?secret=" + exec.fds.pathText("control", ""));
+            controlWs = transport.openWebSocket(wsUrl(exec, "control"));
         } catch (IOException e) {
+            joinQuietly(dataOpen);
+            if (dataHolder[0] != null) dataHolder[0].close();
             throw new IncusException("Failed to open control WebSocket", e);
         }
+        joinQuietly(dataOpen);
+        if (dataErr[0] != null || dataHolder[0] == null) {
+            controlWs.close();
+            throw new IncusException("PTY exec failed", dataErr[0]);
+        }
+        dataWs = dataHolder[0];
+
         Thread controlThread = null;
         try {
             var control = Thread.ofVirtual().start(() -> {
@@ -1187,9 +1212,8 @@ class IncusApi {
                 }
             });
             controlThread = control;
-            assertAllFdsConnected(exec.fds, PTY_FDS);
 
-            try (var ws = transport.openWebSocket(exec.opPath + "/websocket?secret=" + exec.fds.pathText("0", ""))) {
+            try (var ws = dataWs) {
                 // Watcher: closes fd "0" when control closes.
                 Thread.ofVirtual().start(() -> {
                     joinQuietly(control);
@@ -1199,13 +1223,32 @@ class IncusApi {
                 // Keepalive: periodic pings to prevent idle connection timeout.
                 var keepalive = startKeepalive(ws);
 
-                // Terminal resize: poll for size changes and send window-resize control messages.
+                // Terminal resize: react immediately to SIGWINCH instead of forking stty size at 2 Hz.
+                // Falls back to 500 ms polling only if SIGWINCH cannot be registered.
+                var winch = new java.util.concurrent.Semaphore(0);
+                sun.misc.Signal winchSignal = null;
+                sun.misc.SignalHandler prevWinchHandler = null;
+                try {
+                    winchSignal = new sun.misc.Signal("WINCH");
+                    prevWinchHandler = sun.misc.Signal.handle(winchSignal, sig -> winch.release());
+                } catch (IllegalArgumentException ignored) {
+                    winchSignal = null;
+                }
+                final boolean useWinch = winchSignal != null;
+                // A resize between the caller's size read and the handler's registration sent no
+                // signal here: check the size once at the start
+                if (useWinch) winch.release();
                 var resizeThread = Thread.ofVirtual().start(() -> {
                     var lastWidth = width;
                     var lastHeight = height;
                     try {
                         while (!Thread.currentThread().isInterrupted()) {
-                            Thread.sleep(500);
+                            if (useWinch) {
+                                winch.acquire();
+                                winch.drainPermits();
+                            } else {
+                                Thread.sleep(500);
+                            }
                             var size = terminalSize();
                             if (size[0] != lastWidth || size[1] != lastHeight) {
                                 lastWidth = size[0];
@@ -1272,14 +1315,15 @@ class IncusApi {
                     try { stdinThread.join(500); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
                     keepalive.stop();
                     resizeThread.interrupt();
+                    if (winchSignal != null && prevWinchHandler != null) {
+                        try { sun.misc.Signal.handle(winchSignal, prevWinchHandler); } catch (IllegalArgumentException ignored) {}
+                    }
                     if (statusBar != null) {
                         statusBar.cleanup();
                     }
                     restoreTerminal();
                     try { Runtime.getRuntime().removeShutdownHook(terminalHook); } catch (IllegalStateException ignored) {}
                 }
-            } catch (IOException e) {
-                throw new IncusException("PTY exec failed", e);
             }
             // An exit can end fd "0" a moment before control, so control gets a grace window. One
             // still open after it is closed by isx, which is neither an exit nor a cut: the

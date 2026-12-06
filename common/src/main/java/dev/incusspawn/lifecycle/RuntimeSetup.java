@@ -74,7 +74,7 @@ public final class RuntimeSetup {
 
     private static String captureHostTerminfo() {
         var term = System.getenv("TERM");
-        if (term == null || term.isEmpty()) return null;
+        if (term == null || term.isEmpty() || IncusClient.isStockTerm(term)) return null;
         try {
             var pb = new ProcessBuilder("infocmp", "-x", term);
             pb.redirectErrorStream(true);

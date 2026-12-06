@@ -13,16 +13,17 @@ public class ShellStatusBar {
 
     static final int BAR_LINES = 2;
 
-    private static final byte[] SAVE_CURSOR = "\0337".getBytes(StandardCharsets.US_ASCII);
-    private static final byte[] RESTORE_CURSOR = "\0338".getBytes(StandardCharsets.US_ASCII);
+    // Strings, not bytes: these are appended into the cached repaint's StringBuilder.
+    private static final String SAVE_CURSOR = "\0337";
+    private static final String RESTORE_CURSOR = "\0338";
     private static final byte[] CLEAR_SCREEN = "\033[2J".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] CURSOR_HOME = "\033[1;1H".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] RESET_SCROLL_REGION = "\033[r".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] ERASE_BELOW = "\033[J".getBytes(StandardCharsets.US_ASCII);
-    private static final byte[] RESET_STYLE = "\033[0m".getBytes(StandardCharsets.US_ASCII);
-    private static final byte[] STYLE_REVERSE_VIDEO = "\033[0;7m".getBytes(StandardCharsets.US_ASCII);
-    private static final byte[] STYLE_DIM = "\033[0;2m".getBytes(StandardCharsets.US_ASCII);
-    private static final byte[] ERASE_LINE_RIGHT = "\033[K".getBytes(StandardCharsets.US_ASCII);
+    private static final String RESET_STYLE = "\033[0m";
+    private static final String STYLE_REVERSE_VIDEO = "\033[0;7m";
+    private static final String STYLE_DIM = "\033[0;2m";
+    private static final String ERASE_LINE_RIGHT = "\033[K";
     /** CAN: aborts whatever escape sequence the terminal is in the middle of. */
     private static final byte[] CANCEL_SEQUENCE = "\030".getBytes(StandardCharsets.US_ASCII);
     private static final byte ESC = 0x1B;
@@ -52,6 +53,10 @@ public class ShellStatusBar {
     private volatile boolean menuActive = false;
     private volatile String flashMessage;
     private volatile String menuHint;
+    // Pre-encoded steady-state repaint (SAVE_CURSOR + scroll region + bar + RESTORE_CURSOR),
+    // invalidated under lock whenever size, menu, flash, or context changes.
+    private byte[] cachedRepaint;
+    private String cachedInfoLine;
 
     public ShellStatusBar(String instanceName, OutputStream out) {
         this.instanceName = instanceName;
@@ -66,9 +71,13 @@ public class ShellStatusBar {
 
     /** The menu's actions, as {@code ShellMenu.of} selected them: host-side, opted in. */
     public void setMenuActions(List<ToolAction> actions, ActionContext context) {
-        this.menuActions = actions != null ? actions : List.of();
-        this.actionContext = context;
-        this.templateName = context != null && !context.parent().isBlank() ? context.parent() : null;
+        synchronized (lock) {
+            this.menuActions = actions != null ? actions : List.of();
+            this.actionContext = context;
+            this.templateName = context != null && !context.parent().isBlank() ? context.parent() : null;
+            this.cachedInfoLine = buildInfoLine();
+            this.cachedRepaint = null;
+        }
     }
 
     public List<ToolAction> menuActions() {
@@ -94,6 +103,7 @@ public class ShellStatusBar {
             childOutput = new OutputBoundary();
             this.width = width;
             this.height = height;
+            this.cachedRepaint = null;
             paintUnsync(true);
         }
     }
@@ -102,6 +112,7 @@ public class ShellStatusBar {
         synchronized (lock) {
             this.width = newWidth;
             this.height = newHeight;
+            this.cachedRepaint = null;
             // Mid-sequence, a clear would land after the child's next frame -- its SIGWINCH
             // redraw -- and blank it. The child redraws anyway, so the region and bar suffice.
             paintUnsync(childOutput.atBoundary());
@@ -114,8 +125,7 @@ public class ShellStatusBar {
             childOutput.scan(data, off, len);
             // Every frame re-asserts the scroll region and the bar, which the child may have
             // reset or scrolled over.
-            paintUnsync(false);
-            flush();
+            if (!paintUnsync(false)) flush();
         }
     }
 
@@ -125,22 +135,40 @@ public class ShellStatusBar {
      * Nothing once closed. A frame can end inside an escape sequence or a UTF-8 character, and
      * anything written there would cut it short, so while the child's output stands inside one
      * nothing is drawn: writeOutput paints again after every frame.
+     *
+     * @return true if the bar was painted and flushed
      */
-    private void paintUnsync(boolean clear) {
-        if (!open || !childOutput.atBoundary()) return;
+    private boolean paintUnsync(boolean clear) {
+        if (!open || !childOutput.atBoundary()) return false;
         userPaintPending = false;
         if (clear) {
             emit(setScrollRegion(1, height - BAR_LINES));
             emit(CLEAR_SCREEN);
             emit(CURSOR_HOME);
             emit(SAVE_CURSOR);
+            renderBarUnsync();
+            emit(RESTORE_CURSOR);
         } else {
-            emit(SAVE_CURSOR);
-            emit(setScrollRegion(1, height - BAR_LINES));
+            var repaint = cachedRepaint;
+            if (repaint == null) {
+                repaint = buildRepaintBytesUnsync();
+                cachedRepaint = repaint;
+            }
+            try {
+                out.write(repaint);
+            } catch (IOException ignored) {}
         }
-        renderBarUnsync();
-        emit(RESTORE_CURSOR);
         flush();
+        return true;
+    }
+
+    private byte[] buildRepaintBytesUnsync() {
+        var sb = new StringBuilder(Math.max(256, width * 2 + 96));
+        sb.append(SAVE_CURSOR);
+        sb.append(setScrollRegion(1, height - BAR_LINES));
+        appendBarUnsync(sb);
+        sb.append(RESTORE_CURSOR);
+        return sb.toString().getBytes(StandardCharsets.UTF_8);
     }
 
     /**
@@ -272,6 +300,7 @@ public class ShellStatusBar {
             menuActive = false;
             menuHint = null;
             flashMessage = null;
+            cachedRepaint = null;
             userPaintPending = false;
             cancelTimerUnsync();
             // A child killed mid-sequence would swallow what follows into it.
@@ -291,6 +320,7 @@ public class ShellStatusBar {
         synchronized (lock) {
             menuActive = true;
             menuHint = null;
+            cachedRepaint = null;
             requestPaintUnsync();
         }
     }
@@ -300,6 +330,7 @@ public class ShellStatusBar {
             menuActive = false;
             menuHint = null;
             flashMessage = null;
+            cachedRepaint = null;
             cancelTimerUnsync();
             requestPaintUnsync();
         }
@@ -331,9 +362,11 @@ public class ShellStatusBar {
         sb.append(" or Esc");
         synchronized (lock) {
             menuHint = sb.toString();
+            cachedRepaint = null;
             requestPaintUnsync();
             restartTimerUnsync(1500, () -> {
                 menuHint = null;
+                cachedRepaint = null;
                 if (menuActive) requestPaintUnsync();
             });
         }
@@ -362,12 +395,14 @@ public class ShellStatusBar {
             if (!open) return;
             // One row: an action's error can span several lines, and the first says what failed.
             flashMessage = message.lines().findFirst().orElse("");
+            cachedRepaint = null;
             requestPaintUnsync();
             if (isError) {
                 cancelTimerUnsync(); // an error stays until the menu is next used
             } else {
                 restartTimerUnsync(3000, () -> {
                     flashMessage = null;
+                    cachedRepaint = null;
                     if (!menuActive) requestPaintUnsync();
                 });
             }
@@ -375,16 +410,23 @@ public class ShellStatusBar {
     }
 
     private void renderBarUnsync() {
+        var sb = new StringBuilder(Math.max(256, width * 2 + 64));
+        appendBarUnsync(sb);
+        emit(sb.toString());
+    }
+
+    private void appendBarUnsync(StringBuilder sb) {
         int topRow = height - BAR_LINES + 1;
         int bottomRow = height;
 
         if (menuActive) {
-            renderMenuUnsync(topRow, bottomRow);
+            appendMenuUnsync(sb, topRow, bottomRow);
             return;
         }
 
         // Top line: instance info + context (IP, network, repos)
-        emitLine(topRow, padLine(header(), buildInfoLine()), true);
+        var info = cachedInfoLine != null ? cachedInfoLine : buildInfoLine();
+        appendLine(sb, topRow, padLine(header(), info), true);
 
         // Bottom line: flash message or F12 hint
         String bottomContent;
@@ -395,7 +437,7 @@ public class ShellStatusBar {
         } else {
             bottomContent = "";
         }
-        emitLine(bottomRow, bottomContent, false);
+        appendLine(sb, bottomRow, bottomContent, false);
     }
 
     private String header() {
@@ -404,50 +446,53 @@ public class ShellStatusBar {
 
     private String buildInfoLine() {
         if (actionContext == null) return "";
-        var parts = new java.util.ArrayList<String>();
+        var parts = new java.util.ArrayList<String>(3);
         var ip = actionContext.ipv4();
         if (ip != null && !ip.isEmpty()) {
             parts.add(ip);
         }
         var mode = actionContext.networkMode();
         if (mode != null && !mode.isEmpty() && !"FULL".equalsIgnoreCase(mode)) {
-            parts.add(mode.toLowerCase());
+            parts.add(mode.toLowerCase(java.util.Locale.ROOT));
         }
-        if (!actionContext.repos().isEmpty()) {
-            var repoNames = actionContext.repos().stream()
-                    .map(ActionContext.RepoInfo::name)
-                    .toList();
-            if (repoNames.size() <= 3) {
-                parts.add(String.join(", ", repoNames));
+        var repos = actionContext.repos();
+        if (!repos.isEmpty()) {
+            if (repos.size() <= 3) {
+                var joined = new StringBuilder();
+                for (int i = 0; i < repos.size(); i++) {
+                    if (i > 0) joined.append(", ");
+                    joined.append(repos.get(i).name());
+                }
+                parts.add(joined.toString());
             } else {
-                parts.add(repoNames.get(0) + " +" + (repoNames.size() - 1));
+                parts.add(repos.get(0).name() + " +" + (repos.size() - 1));
             }
         }
         return parts.isEmpty() ? "" : String.join("  ", parts) + " ";
     }
 
-    private void renderMenuUnsync(int topRow, int bottomRow) {
+    private void appendMenuUnsync(StringBuilder sb, int topRow, int bottomRow) {
         // Top line: instance name
-        emitLine(topRow, padLine(header(), "[Esc] Close "), true);
+        appendLine(sb, topRow, padLine(header(), "[Esc] Close "), true);
 
         // Bottom line: action shortcuts, or which keys work after a wrong one
         var hint = menuHint;
         if (hint != null) {
-            emitLine(bottomRow, " " + hint, true);
+            appendLine(sb, bottomRow, " " + hint, true);
             return;
         }
-        var sb = new StringBuilder(" ");
+        var actionsLine = new StringBuilder(" ");
         if (menuActions.isEmpty()) {
-            sb.append("No actions available");
+            actionsLine.append("No actions available");
         } else {
             for (var action : menuActions) {
                 var shortcut = action.shortcut();
                 if (shortcut.isPresent()) {
-                    sb.append("[").append(shortcut.get()).append("] ").append(action.label()).append("  ");
+                    actionsLine.append("[").append(shortcut.get()).append("] ").append(action.label()).append("  ");
                 }
             }
         }
-        emitLine(bottomRow, sb.toString(), true);
+        appendLine(sb, bottomRow, actionsLine.toString(), true);
     }
 
     /**
@@ -478,14 +523,21 @@ public class ShellStatusBar {
     }
 
     static int columns(String s) {
-        return s.codePoints().map(ShellStatusBar::columns).sum();
+        int total = 0;
+        for (int i = 0, n = s.length(); i < n; ) {
+            int c = s.codePointAt(i);
+            total += columns(c);
+            i += Character.charCount(c);
+        }
+        return total;
     }
 
     private String padLine(String left, String right) {
         int padding = width - columns(left) - columns(right);
-        var content = new StringBuilder(left);
+        var content = new StringBuilder(left.length() + Math.max(0, padding) + right.length());
+        content.append(left);
         if (padding > 0) {
-            content.append(" ".repeat(padding));
+            for (int i = 0; i < padding; i++) content.append(' ');
         }
         if (padding >= 0) {
             content.append(right);
@@ -493,28 +545,24 @@ public class ShellStatusBar {
         return content.toString();
     }
 
-    private void emitLine(int row, String content, boolean highlight) {
+    private void appendLine(StringBuilder sb, int row, String content, boolean highlight) {
         // Cut to the terminal's columns, never inside a character, so the row cannot wrap and
         // scroll the screen; control characters would move the cursor out of it, so they show
         // as spaces.
-        var line = new StringBuilder();
+        sb.append("\033[").append(row).append(";1H");
+        sb.append(highlight ? STYLE_REVERSE_VIDEO : STYLE_DIM);
         int used = 0;
-        for (int c : content.codePoints().toArray()) {
+        for (int i = 0, n = content.length(); i < n; ) {
+            int c = content.codePointAt(i);
+            i += Character.charCount(c);
             if (Character.isISOControl(c)) c = ' ';
             int w = columns(c);
             if (used + w > width) break;
-            line.appendCodePoint(c);
+            sb.appendCodePoint(c);
             used += w;
         }
-        if (used < width) {
-            line.append(" ".repeat(width - used));
-        }
-
-        emit("\033[" + row + ";1H");
-        emit(highlight ? STYLE_REVERSE_VIDEO : STYLE_DIM);
-        emit(line.toString());
-        emit(RESET_STYLE);
-        emit(ERASE_LINE_RIGHT);
+        for (int i = used; i < width; i++) sb.append(' ');
+        sb.append(RESET_STYLE).append(ERASE_LINE_RIGHT);
     }
 
     private void emit(byte[] seq) {
