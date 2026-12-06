@@ -180,10 +180,17 @@ public class ShellStatusBar {
         userPaintPending = false;
         if (!fits(height)) {
             if (drawn) {
-                // Shrunk too far for the bar: give back the full screen, the cursor kept.
-                emit(SAVE_CURSOR);
-                emit(RESET_SCROLL_REGION);
-                emit(RESTORE_CURSOR);
+                // Shrunk too far for the bar: give back the full screen. A resize clears it, as
+                // any resize does, which takes the old bar's text with it; else the cursor is kept.
+                if (clear) {
+                    emit(RESET_SCROLL_REGION);
+                    emit(CLEAR_SCREEN);
+                    emit(CURSOR_HOME);
+                } else {
+                    emit(SAVE_CURSOR);
+                    emit(RESET_SCROLL_REGION);
+                    emit(RESTORE_CURSOR);
+                }
                 flush();
                 drawn = false;
                 return true;
