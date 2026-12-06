@@ -90,6 +90,40 @@ class ShellStatusBarTest {
     }
 
     @Test
+    void aTerminalWithNoRoomForTheBarGetsNone() throws Exception {
+        // Some serial consoles and script ptys report 0 rows: no negative region or cursor row.
+        for (int rows : new int[] {0, 1, 2}) {
+            assertEquals(rows, bar.effectiveHeight(rows));
+            bar.setup(80, rows, false);
+            bar.writeOutput("x".getBytes(StandardCharsets.UTF_8), 0, 1);
+            bar.showMenu();
+            bar.hideMenu();
+            bar.cleanup();
+            assertEquals("x", drained(), rows + " rows");
+        }
+    }
+
+    @Test
+    void anActionsSessionWithNoRoomForTheBarStillStartsOnACleanScreen() {
+        // #2569 holds without the bar: the screen is cleared, and no region or bar row is drawn.
+        bar.setup(80, 2, true);
+        assertEquals("\033[2J\033[1;1H", drained());
+    }
+
+    @Test
+    void shrinkingBelowTheBarGivesBackTheScreenAndGrowingDrawsItAgain() {
+        bar.setup(80, 24, true);
+        drained();
+        bar.resize(80, 2);
+        assertEquals("\0337\033[r\0338", drained());
+        bar.resize(80, 3);
+        var out = drained();
+        assertTrue(out.contains("\033[1;1r") && out.contains("\033[3;1H"), out);
+        bar.cleanup();
+        assertEquals("\0337\033[2;1H\033[J\033[r\0338", drained());
+    }
+
+    @Test
     void theBarShowsTheInstanceAndItsTemplate() {
         bar.setMenuActions(List.of(), context());
         bar.setup(80, 24, true);

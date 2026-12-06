@@ -307,6 +307,7 @@ What an action gives up is keeping branch progress lines on screen once the agen
 Its `setup` clears the screen only for an action's session, as above; for a plain shell it scrolls up by the bar's two rows only where the cursor stands on them, so what was above the prompt stays.
 A resize still clears the visible screen, in a plain shell too: after the terminal reflows, the old bar rows may be anywhere, and the program in the shell redraws on its own `SIGWINCH`.
 A host `TERM` that is blank or `dumb` gets no bar, as it gets no screen clear, since the bar's scroll region and cursor moves would reach it as raw bytes.
+A terminal of two rows or fewer, which some serial consoles and `script` ptys report as 0, gets no bar either, and the shell gets every row; growing past two draws it again.
 It was opt-in behind the `shell-status-bar` feature until it had proven itself; it is always on now and has no setting to turn it off, so a `features:` list that still names it changes nothing.
 Its menu adds no request: `isx shell` and the TUI build it from the read their shell's config comes from, and a branch from the read made before its start.
 It shows the static address stamped at creation rather than asking `/state`, which for isx's instances is the same address; only a networked instance without the stamp is asked.
