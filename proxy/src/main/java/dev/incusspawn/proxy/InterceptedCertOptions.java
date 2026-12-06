@@ -114,10 +114,12 @@ final class InterceptedCertOptions implements KeyCertOptions {
         if (name.endsWith(".")) name = name.substring(0, name.length() - 1);
         if (!CertStore.isHostname(name)) return null;
         if (interceptedDomains.contains(name)) return name;
-        for (var d : interceptedDomains) {
-            if (name.endsWith("." + d)) {
+        int firstDot = name.indexOf('.');
+        if (firstDot < 0) return null;
+        for (int dot = firstDot; dot >= 0; dot = name.indexOf('.', dot + 1)) {
+            if (interceptedDomains.contains(name.substring(dot + 1))) {
                 // One label below d gives "*.d"; deeper names get their own parent's wildcard.
-                return "*." + name.substring(name.indexOf('.') + 1);
+                return "*." + name.substring(firstDot + 1);
             }
         }
         return null;

@@ -1431,29 +1431,27 @@ public class MitmProxy {
 
     // --- Request routing ---
 
-    /** The handler of a domain served from a cache, or null: it sees only requests without a body. */
-    private Consumer<HttpServerRequest> cacheHandler(String domain, long started) {
-        var cache = artifactCache.cacheHandler(domain, started);
-        if (cache != null || !confirmedCache.handles(domain)) return cache;
-        return req -> confirmedCache.handle(req, started, domain);
-    }
-
     private void routeRequest(HttpServerRequest clientReq) {
         // When the client last heard from us, for waits that must end before its idle timeout
         var started = System.nanoTime();
         try {
             var domain = extractDomain(clientReq);
+            var host = CallerCheck.hostOf(clientReq);
+            var sni = CallerCheck.sniOf(clientReq);
             var address = sourceAddressOf(clientReq);
             var caller = callerAt(address);
             var routes = configState.hostRoutes();
             // The route, decided once: which branch authorizes also decides how the flow is counted
             var hostRoute = domain != null
-                    && (HostRouteRelay.claims(routes, clientReq) || HostRouteRelay.claimsName(routes, domain));
+                    && (HostRouteRelay.claims(routes, host, sni) || HostRouteRelay.claimsName(routes, domain));
             // By its name as extractDomain reads it too: a Host whose port Vert.x cannot parse has
             // no authority, and isx mcp then answers it 421 rather than it being relayed
-            var mcp = McpBridge.claims(clientReq) || ProxyConfig.MCP_DOMAIN.equals(domain);
-            var cache = domain == null || hostRoute || mcp ? null : cacheHandler(domain, started);
-            var authorizes = domain != null && !hostRoute && !mcp && cache == null && isInterceptedDomain(domain);
+            var mcp = McpBridge.claims(host, sni) || ProxyConfig.MCP_DOMAIN.equals(domain);
+            var artifactCacheHandler = domain == null || hostRoute || mcp ? null : artifactCache.cacheHandler(domain, started);
+            var confirmedCacheRoute = domain != null && !hostRoute && !mcp && artifactCacheHandler == null
+                    && confirmedCache.handles(domain);
+            var cached = artifactCacheHandler != null || confirmedCacheRoute;
+            var authorizes = domain != null && !hostRoute && !mcp && !cached && isInterceptedDomain(domain);
             // Secret alone for a host route or isx mcp, proof alone for an intercepted domain
             var byTokenAlone = caller == null
                     && proofIdentifiesCaller(clientReq.remoteAddress(), clientReq.localAddress());
@@ -1485,13 +1483,15 @@ public class MitmProxy {
                 // Google sign-ins (#2443): likewise, by address and the digest a placeholder carries;
                 // on macOS its flow is the instance's the proof names, counted once it does
                 googleAuth.handle(clientReq, domain, address, byTokenAlone, identified -> begin(flow, identified), started);
-            } else if (cache != null) {
+            } else if (cached) {
                 if (hasBody(clientReq)) {
                     // An upload or a query (npm audit, a registry push): never from a cache, keyed by
                     // path alone, and relayed now, since a cache handler waits before it relays (#1164)
                     relayRequest(clientReq, domain, started);
+                } else if (artifactCacheHandler != null) {
+                    artifactCacheHandler.accept(clientReq);
                 } else {
-                    cache.accept(clientReq);
+                    confirmedCache.handle(clientReq, started, domain);
                 }
             } else if (authorizes) {
                 clientReq.pause();

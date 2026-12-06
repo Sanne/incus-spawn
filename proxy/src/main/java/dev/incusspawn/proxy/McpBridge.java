@@ -120,7 +120,11 @@ final class McpBridge {
      * a connection opened for {@code mcp.isx.internal} cannot target a credential domain or vice versa.
      */
     static boolean claims(HttpServerRequest req) {
-        return ProxyConfig.MCP_DOMAIN.equals(CallerCheck.hostOf(req)) || ProxyConfig.MCP_DOMAIN.equals(CallerCheck.sniOf(req));
+        return claims(CallerCheck.hostOf(req), CallerCheck.sniOf(req));
+    }
+
+    static boolean claims(String host, String sni) {
+        return ProxyConfig.MCP_DOMAIN.equals(host) || ProxyConfig.MCP_DOMAIN.equals(sni);
     }
 
     /** As above, for a WebSocket handshake, which {@code isx mcp} refuses. */

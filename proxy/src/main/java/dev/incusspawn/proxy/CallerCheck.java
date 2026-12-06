@@ -108,7 +108,7 @@ final class CallerCheck {
     static String repeatedHeader(HttpServerRequest req) {
         if (req.headers().getAll("Host").size() > 1) return "more than one Host header";
         var secrets = req.headers().getAll(InstanceSecret.HEADER);
-        if (secrets.size() > 1 || secrets.stream().anyMatch(v -> v.contains(","))) {
+        if (secrets.size() > 1 || (secrets.size() == 1 && secrets.getFirst().indexOf(',') >= 0)) {
             return "more than one " + InstanceSecret.HEADER + " header";
         }
         return null;
