@@ -44,4 +44,10 @@ public final class ProofVerifier {
         return digest != null && hash != null && MessageDigest.isEqual(
                 ToolDef.sha256hex(digest).getBytes(StandardCharsets.US_ASCII), hash.getBytes(StandardCharsets.US_ASCII));
     }
+
+    /** Constant-time match against a pre-decoded 32-byte SHA-256 verifier hash. */
+    public static boolean matches(String digest, byte[] expectedHash) {
+        return digest != null && expectedHash != null && MessageDigest.isEqual(
+                ToolDef.sha256bytes(digest), expectedHash);
+    }
 }

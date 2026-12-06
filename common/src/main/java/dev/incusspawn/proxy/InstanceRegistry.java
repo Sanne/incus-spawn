@@ -140,7 +140,7 @@ public final class InstanceRegistry {
      */
     record Parsed(Map<String, InstanceAccounts> byAddress, Map<String, String> secretByAddress,
                   java.util.Set<String> mcpCallers, Map<String, String> incarnationByName,
-                  Map<String, Lineage> lineageByName, Map<String, Map<String, String>> proofsByAddress,
+                  Map<String, Lineage> lineageByName, Map<String, Map<String, byte[]>> proofsByAddress,
                   Map<String, ProofState> proofStates, Map<String, Map<String, String>> addressByProof,
                   Map<String, String> addressBySecret, Map<String, InstanceAccounts> runningByName,
                   Map<String, ChatGptBinding> chatGptByAddress, Map<String, Description> descriptionByName,
@@ -263,16 +263,18 @@ public final class InstanceRegistry {
         var address = normalize(sourceAddress);
         var instance = current.byAddress().get(address);
         if (instance == null) {
-            if (!byProofAlone) return null;
-            var presented = digests.stream().filter(java.util.Objects::nonNull).distinct().toList();
-            if (presented.isEmpty()) return null;
+            if (!byProofAlone || digests.isEmpty()) return null;
             String proven = null;
-            for (var digest : presented) {
+            boolean any = false;
+            for (var digest : digests) {
+                if (digest == null) continue;
+                any = true;
                 // A lookup by the verifier's hash, so its timing tells nothing of the proof
                 var named = current.addressByChatGptVerifier().get(ChatGptProof.verifier(digest));
-                if (named == null || proven != null && !proven.equals(named)) return null;
+                if (named == null || (proven != null && !proven.equals(named))) return null;
                 proven = named;
             }
+            if (!any) return null;
             address = proven;
             instance = current.byAddress().get(address);
         }
@@ -379,7 +381,8 @@ public final class InstanceRegistry {
     public Caller prove(String address, Map<String, java.util.List<String>> digests, boolean byProofAlone) {
         var current = snapshot;
         if (digests.isEmpty()) return null;
-        var instance = find(current.parsed(), address);
+        var normalized = address == null || address.isBlank() ? null : normalize(address);
+        var instance = normalized == null ? null : current.parsed().byAddress().get(normalized);
         if (instance == null && byProofAlone) {
             // Every namespace's proof already verified, by finding its hash
             var proven = addressProven(current.parsed(), digests);
@@ -387,10 +390,19 @@ public final class InstanceRegistry {
             return instance == null ? null : callerOf(current, instance);
         }
         if (instance == null) return null;
-        var hashes = current.parsed().proofsByAddress().getOrDefault(normalize(address), Map.of());
+        var hashes = current.parsed().proofsByAddress().get(normalized);
+        if (hashes == null || hashes.isEmpty()) return null;
         for (var entry : digests.entrySet()) {
-            var hash = hashes.get(entry.getKey());
-            if (entry.getValue().stream().noneMatch(digest -> ProofVerifier.matches(digest, hash))) return null;
+            var expected = hashes.get(entry.getKey());
+            if (expected == null) return null;
+            boolean matched = false;
+            for (var digest : entry.getValue()) {
+                if (ProofVerifier.matches(digest, expected)) {
+                    matched = true;
+                    break;
+                }
+            }
+            if (!matched) return null;
         }
         return callerOf(current, instance);
     }
@@ -402,12 +414,21 @@ public final class InstanceRegistry {
     private static String addressProven(Parsed current, Map<String, java.util.List<String>> digests) {
         String proven = null;
         for (var entry : digests.entrySet()) {
-            var byHash = current.addressByProof().getOrDefault(entry.getKey(), Map.of());
-            var addresses = entry.getValue().stream().filter(java.util.Objects::nonNull)
-                    .map(digest -> byHash.get(dev.incusspawn.tool.ToolDef.sha256hex(digest)))
-                    .filter(java.util.Objects::nonNull).distinct().toList();
-            if (addresses.size() != 1 || proven != null && !proven.equals(addresses.getFirst())) return null;
-            proven = addresses.getFirst();
+            var byHash = current.addressByProof().get(entry.getKey());
+            if (byHash == null || byHash.isEmpty()) return null;
+            String matched = null;
+            for (var digest : entry.getValue()) {
+                if (digest == null) continue;
+                var addr = byHash.get(dev.incusspawn.tool.ToolDef.sha256hex(digest));
+                if (addr == null) continue;
+                if (matched == null) {
+                    matched = addr;
+                } else if (!matched.equals(addr)) {
+                    return null;
+                }
+            }
+            if (matched == null || (proven != null && !proven.equals(matched))) return null;
+            proven = matched;
         }
         return proven;
     }
@@ -768,7 +789,7 @@ public final class InstanceRegistry {
         }
         var byAddress = new LinkedHashMap<String, InstanceAccounts>();
         var secretByAddress = new LinkedHashMap<String, String>();
-        var proofsByAddress = new LinkedHashMap<String, Map<String, String>>();
+        var proofsByAddress = new LinkedHashMap<String, Map<String, byte[]>>();
         var mcpCallers = new java.util.HashSet<String>();
         var incarnationByName = new java.util.HashMap<String, String>();
         var lineageByName = new java.util.HashMap<String, Lineage>();
@@ -789,9 +810,18 @@ public final class InstanceRegistry {
             if (owner == null) return;
             byAddress.put(address, owner.accounts());
             var proofs = ProofVerifier.parse(owner.config().pathText(Metadata.INSTANCE_PROOF_SHA256, ""));
-            proofsByAddress.put(address, proofs);
-            proofs.forEach((namespace, hash) -> stampedWith.computeIfAbsent(namespace, n -> new LinkedHashMap<>())
-                    .computeIfAbsent(hash, h -> new ArrayList<>()).add(owner));
+            if (proofs.isEmpty()) {
+                proofsByAddress.put(address, Map.of());
+            } else {
+                var decoded = new LinkedHashMap<String, byte[]>(proofs.size() * 2);
+                var hex = java.util.HexFormat.of();
+                proofs.forEach((namespace, hash) -> {
+                    decoded.put(namespace, hex.parseHex(hash));
+                    stampedWith.computeIfAbsent(namespace, n -> new LinkedHashMap<>())
+                            .computeIfAbsent(hash, h -> new ArrayList<>()).add(owner);
+                });
+                proofsByAddress.put(address, Map.copyOf(decoded));
+            }
             if (!owner.secretSha256().isEmpty()) {
                 secretByAddress.put(address, owner.secretSha256());
                 givenSecret.computeIfAbsent(owner.secretSha256(), h -> new ArrayList<>()).add(owner);
