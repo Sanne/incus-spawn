@@ -219,7 +219,7 @@ Idle vCPUs cost almost nothing, so the CPU default is not held to the same stand
 
 **Free page reporting.**
 VMs also get virtio-balloon free page reporting, set through `raw.qemu.conf` (`[device "qemu_balloon"] free-page-reporting = "on"`, which Incus merges into its own balloon device).
-Without it QEMU keeps every page the guest ever touched until the VM stops.
+Without it QEMU keeps every page the guest ever touched until the VM stops, unless a balloon target takes it.
 With it, pages the guest frees are returned to the host, so memory freed after a build is given back instead of lingering until shutdown.
 Page cache still counts as used, so this complements the smaller default rather than replacing it.
 `InstanceLifecycle.enableFreePageReporting()` applies it at VM build and at derive (whose parent may predate it).
@@ -234,9 +234,10 @@ The options differ in who decides and what the guest can still grow to:
 - *Reclaim in the guest* (`memory.reclaim` on the root cgroup, or `drop_caches`) leaves the guest's size alone, so the `--memory` a person picks and the memory tools declare (#2355) stay what it can grow to.
   It gives up the cache: the next build reads those files from disk again.
   It needs reporting on, which a VM instance on Linux has unless someone else set its `raw.qemu.conf`.
-- *A balloon target* caps the guest at the target until the host raises it again.
+- *A balloon target* caps the guest at the target until the host raises it again, unless the device offers deflate on OOM, as the Mac's does: then a guest that runs short deflates the balloon itself, slowly.
   On Linux, QEMU returns that memory to the host whether the guest freed it or not.
-  On a Mac, a lower target takes the memory from the guest but gives back only a small part of the machine process's footprint (docs/dev/PERFORMANCE-NOTES.md "What a balloon target gives back on a Mac").
+  On a Mac, a lower target takes the memory from the guest but at first gives back only a small part of the machine process's footprint.
+  Over cache the guest had freed, macOS takes back about a quarter of what the balloon took once the Mac runs short of memory, and only then (docs/dev/PERFORMANCE-NOTES.md "What a balloon target gives back on a Mac").
   Something on the host has to decide the target and raise it before the guest needs the memory, which isx does not do today.
   On Linux the only process isx always keeps running is the proxy, and on macOS the launcher, `isx-vm`, runs beside the VM and is where a target would be set.
 - *Free page hinting* (`free-page-hint`) serves only migration: QEMU reads the hints while it copies a VM to another host, and returns nothing to the host otherwise.
