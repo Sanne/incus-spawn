@@ -21,7 +21,7 @@ The last column links to what each one sets up in an instance.
 | `bob` | Bob Shell: IBM AI coding assistant | [Bob Shell](AGENTS.md#bob-shell) |
 | `codex` | Codex CLI: OpenAI coding assistant | [Codex CLI](AGENTS.md#codex-cli) |
 | `copilot` | GitHub Copilot CLI: AI coding assistant (shares `gh` token) | [GitHub Copilot CLI](AGENTS.md#github-copilot-cli) |
-| `atlassian-mcp` | Atlassian MCP server for Jira and Confluence | [Jira and Confluence](#jira-and-confluence-atlassian-mcp) |
+| `atlassian-mcp` | Atlassian MCP server for Jira and Confluence | [Atlassian MCP](#atlassian-mcp) |
 | `typesafe` | TypeSafe Jev: an API key for TypeSafe's decision model | [TypeSafe](#typesafe-jev-typesafe) |
 | `jasolo` | jasolo MCP server: the Java sources of dependencies, from the template's clones and `~/.m2` | [Java sources](#java-sources-of-dependencies-jasolo) |
 | `maven-3` | Apache Maven | [Maven](#maven-maven-3-and-mvnd) |
@@ -907,15 +907,6 @@ The `agent-cli-tools` tool installs the search, query and diff commands coding a
 isx tells each agent in the instance that they are on the `PATH`, so it uses them instead of installing them.
 `ast-grep` comes from npm, so the tool also installs Node.js.
 The `antigravity` tool adds this tool itself.
-
-### Jira and Confluence (atlassian-mcp)
-
-The `atlassian-mcp` tool gives every coding agent in the instance Atlassian's MCP server for Jira and Confluence.
-It installs nothing: the agents connect to Atlassian's hosted server, and the proxy on your host adds your email and API token to each request.
-`isx account add atlassian` asks for both and says how to create the token.
-
-An API token works on one Atlassian site.
-An administrator of your Atlassian organization must allow API tokens for the MCP server first.
 
 ### TypeSafe Jev (typesafe)
 
