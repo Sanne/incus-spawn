@@ -46,7 +46,8 @@ public enum GuestClock {
         func left() -> Int32? {
             let left = ContinuousClock.now.duration(to: deadline)
             guard left > .zero else { return nil }
-            return Int32(left.components.seconds * 1000 + left.components.attoseconds / 1_000_000_000_000_000) + 1
+            let millis = left.components.seconds * 1000 + left.components.attoseconds / 1_000_000_000_000_000 + 1
+            return Int32(clamping: millis)
         }
         func wait(for events: Int32) -> Bool {
             while let left = left() {
