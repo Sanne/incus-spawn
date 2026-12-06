@@ -2091,7 +2091,8 @@ class IncusApi {
                     parser.setMenuMode(false);
                 } else {
                     statusBar.showMenu();
-                    parser.setMenuMode(true);
+                    // Not when the bar has no room to show it, which leaves it closed
+                    parser.setMenuMode(statusBar.isMenuActive());
                 }
             } else if (parser.isMenuMode() && result.menuKey() != 0) {
                 statusBar.handleMenuKey(result.menuKey());

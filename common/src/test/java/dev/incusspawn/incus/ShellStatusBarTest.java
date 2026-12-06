@@ -188,6 +188,32 @@ class ShellStatusBarTest {
     }
 
     @Test
+    void noMenuOpensWhereThereIsNoRoomToDrawIt() {
+        // An open menu takes every key, which the person could not see.
+        bar.setMenuActions(List.of(urlAction("v", ActionResult.ok("ok"), new AtomicInteger())), context());
+        bar.setup(80, 2, false);
+        bar.showMenu();
+        assertFalse(bar.isMenuActive());
+        bar.resize(80, 24);
+        bar.showMenu();
+        assertTrue(bar.isMenuActive());
+        bar.resize(80, 2);
+        assertFalse(bar.isMenuActive(), "a shrink closes it");
+    }
+
+    @Test
+    void cleanupAfterAShrinkMidSequenceMovesTheCursorNowhere() throws Exception {
+        bar.setup(80, 24, true);
+        child("\033[3");
+        bar.resize(80, 1);
+        drained();
+        bar.cleanup();
+        var out = drained();
+        assertFalse(out.contains("H"), "no cursor move to a row the screen does not have: " + out);
+        assertTrue(out.contains("\033[r"), out);
+    }
+
+    @Test
     void aResizeTakesTheRegionBackForTheBar() throws Exception {
         bar.setup(80, 24, true);
         child("\033[5;20r");
