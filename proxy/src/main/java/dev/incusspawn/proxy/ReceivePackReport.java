@@ -30,7 +30,7 @@ final class ReceivePackReport {
     private int remaining;
     private boolean atPayloadStart;
     private boolean inReport;
-    private final byte[] report = new byte[MAX_REPORT];
+    private byte[] report;
     private int reportLength;
 
     /** One chunk of the answer as it is relayed. */
@@ -77,8 +77,14 @@ final class ReceivePackReport {
     }
 
     private void keep(Buffer chunk, int from, int count) {
-        var take = Math.min(count, report.length - reportLength);
+        var take = Math.min(count, MAX_REPORT - reportLength);
         if (take <= 0) return;
+        int needed = reportLength + take;
+        if (report == null) {
+            report = new byte[Math.min(MAX_REPORT, Math.max(512, needed))];
+        } else if (needed > report.length) {
+            report = java.util.Arrays.copyOf(report, Math.min(MAX_REPORT, Math.max(needed, report.length * 2)));
+        }
         chunk.getBytes(from, from + take, report, reportLength);
         reportLength += take;
     }
@@ -88,6 +94,7 @@ final class ReceivePackReport {
      * was read. A ref refused ({@code ng <ref> <why>}) is not among them.
      */
     Set<String> updated() {
+        if (report == null || reportLength < 4) return Set.of();
         var ok = new HashSet<String>();
         var at = 0;
         while (at + 4 <= reportLength) {
