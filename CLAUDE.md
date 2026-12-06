@@ -487,6 +487,10 @@ Both native builds pass `-H:AbortOnMethodReachable=java.io.ObjectInputStream.rea
 `Pattern.compile`, and with it every `String.matches`, `replaceAll`, `replaceFirst` and regex `split`, costs a compile per call; a constant compiles once, at build time in the native image.
 `PatternConstantGateTest` enforces it; a pattern only known at run time says why with a `// regex at run time:` comment (design/native-image.md "Regular expressions are compiled once").
 
+**A host process starts through `Subprocess`** (#2796).
+Its staged builder makes the time limit, the input and the output each a choice, its sealed `Outcome` has an exit code only when the process exited, and it stops the whole tree whenever the process does not exit by itself, through `OwnSession.stop`.
+`SubprocessGateTest` fails a `ProcessBuilder` or `Runtime.exec` anywhere else; a file that cannot move yet is in its `EXEMPT` with why (design/host-processes.md).
+
 **A test waits through `Eventually`, never a loop of its own that sleeps** (#2686).
 A loop whose pause is the test says so with a `// pause is the test:` comment on the pause's line.
 `PollingLoopGateTest` enforces it in the test sources of every module (design/testing.md "Waiting for another thread or process").
