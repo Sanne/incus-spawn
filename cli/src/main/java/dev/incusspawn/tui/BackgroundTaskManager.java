@@ -10,6 +10,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Manages background tasks for TUI operations (delete, stop, etc.).
@@ -19,6 +20,7 @@ public class BackgroundTaskManager {
 
     private final Map<String, BackgroundTask> tasks = new ConcurrentHashMap<>();
     private final Set<String> instancesWithPendingOps = ConcurrentHashMap.newKeySet();
+    private final AtomicBoolean completedSinceLastPoll = new AtomicBoolean();
     private final Executor executor;
 
     public BackgroundTaskManager() {
@@ -63,6 +65,8 @@ public class BackgroundTaskManager {
             } catch (Throwable t) {
                 tasks.put(id, new BackgroundTask.Completed(id, displayName, completedDisplayName,
                         targetName, false, t.getMessage(), System.currentTimeMillis()));
+            } finally {
+                completedSinceLastPoll.set(true);
             }
         });
 
@@ -88,6 +92,7 @@ public class BackgroundTaskManager {
      * Get all active tasks (running first, then completed by time), in stable order.
      */
     public List<BackgroundTask> getActiveTasks() {
+        if (tasks.isEmpty()) return List.of();
         var list = new ArrayList<>(tasks.values());
         list.sort((a, b) -> {
             boolean aRunning = a.status() == BackgroundTask.TaskStatus.RUNNING;
@@ -109,6 +114,25 @@ public class BackgroundTaskManager {
     }
 
     /**
+     * Check if any task is currently running, without allocating or sorting a snapshot.
+     */
+    public boolean hasRunningTasks() {
+        if (tasks.isEmpty()) return false;
+        for (var task : tasks.values()) {
+            if (task.status() == BackgroundTask.TaskStatus.RUNNING) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Returns true once after any task finishes, so the tick loop paints the completed state even
+     * if no other state flag triggered a redraw.
+     */
+    boolean consumeCompletedNotification() {
+        return completedSinceLastPoll.get() && completedSinceLastPoll.getAndSet(false);
+    }
+
+    /**
      * Check if there's a running task for a specific instance/template.
      */
     public boolean hasRunningTask(String instanceName) {
@@ -117,13 +141,16 @@ public class BackgroundTaskManager {
 
     /**
      * Remove completed tasks older than the specified duration.
-     * Called periodically by the render loop to prevent memory leaks.
+     * Called periodically by the tick and render loops to prevent memory leaks.
+     *
+     * @return true if at least one expired task was removed
      */
-    public void cleanupCompleted(Duration maxAge) {
+    public boolean cleanupCompleted(Duration maxAge) {
+        if (tasks.isEmpty()) return false;
         long now = System.currentTimeMillis();
         long cutoff = now - maxAge.toMillis();
 
-        tasks.entrySet().removeIf(entry -> {
+        return tasks.entrySet().removeIf(entry -> {
             var task = entry.getValue();
             return task instanceof BackgroundTask.Completed completed
                     && completed.completionTime() < cutoff;

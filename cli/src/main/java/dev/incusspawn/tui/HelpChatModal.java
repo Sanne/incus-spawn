@@ -398,16 +398,42 @@ final class HelpChatModal {
      * {@link AiHelpClient#DISCLAIMER} and what the answer cost, indented to line up with the
      * key hints. Only an answer with text gets the disclaimer: an error or a refusal is isx's own word.
      */
+    private List<Line> cachedAnswerLines;
+    private List<String> cachedAnswerSource;
+    private String cachedAnswerError;
+    private String cachedAnswerEndNote;
+    private int cachedAnswerWidth;
+
+    private List<Line> cachedFooterLines;
+    private List<String> cachedFooterSource;
+    private String cachedFooterError;
+    private String cachedFooterUsage;
+    private int cachedFooterWidth;
+
     private List<Line> footerLines(int contentWidth) {
-        var lines = new ArrayList<Line>();
         var answer = responseLines;
+        var err = error;
         var usageNote = usage.summary();
-        boolean answered = error == null && answer != null && answer.stream().anyMatch(l -> !l.isBlank());
-        if (!answered && usageNote == null) return lines;
-        var style = Style.EMPTY.fg(theme.textDim()).bg(modal.bg());
-        lines.add(Line.from(""));
-        if (answered) lines.addAll(disclaimerLines(contentWidth - 1, style));
-        if (usageNote != null) lines.add(Line.styled(" " + usageNote, style));
+        if (cachedFooterLines != null
+                && cachedFooterSource == answer
+                && java.util.Objects.equals(cachedFooterError, err)
+                && java.util.Objects.equals(cachedFooterUsage, usageNote)
+                && cachedFooterWidth == contentWidth) {
+            return cachedFooterLines;
+        }
+        var lines = new ArrayList<Line>();
+        boolean answered = err == null && answer != null && answer.stream().anyMatch(l -> !l.isBlank());
+        if (answered || usageNote != null) {
+            var style = Style.EMPTY.fg(theme.textDim()).bg(modal.bg());
+            lines.add(Line.from(""));
+            if (answered) lines.addAll(disclaimerLines(contentWidth - 1, style));
+            if (usageNote != null) lines.add(Line.styled(" " + usageNote, style));
+        }
+        cachedFooterLines = lines;
+        cachedFooterSource = answer;
+        cachedFooterError = err;
+        cachedFooterUsage = usageNote;
+        cachedFooterWidth = contentWidth;
         return lines;
     }
 
@@ -561,29 +587,43 @@ final class HelpChatModal {
     }
 
     private List<Line> answerLines(int wrapWidth) {
-        var lines = new ArrayList<Line>();
-        if (error != null) {
-            var style = Style.EMPTY.fg(modal.warn()).bg(modal.bg());
-            for (var l : ModalRenderer.wrapText("Error: " + error, wrapWidth)) lines.add(Line.styled(l, style));
-            return lines;
+        var answer = responseLines;
+        var err = error;
+        var note = endNote;
+        if (cachedAnswerLines != null
+                && cachedAnswerSource == answer
+                && java.util.Objects.equals(cachedAnswerError, err)
+                && java.util.Objects.equals(cachedAnswerEndNote, note)
+                && cachedAnswerWidth == wrapWidth) {
+            return cachedAnswerLines;
         }
-        for (var line : responseLines) {
-            var segments = TerminalLink.parseSegments(line);
-            if (SegmentWrap.width(segments) <= wrapWidth) {
-                lines.add(lineFromSegments(segments));
-            } else {
-                for (var wrappedSegs : SegmentWrap.wrap(segments, wrapWidth)) {
-                    lines.add(lineFromSegments(wrappedSegs));
+        var lines = new ArrayList<Line>();
+        if (err != null) {
+            var style = Style.EMPTY.fg(modal.warn()).bg(modal.bg());
+            for (var l : ModalRenderer.wrapText("Error: " + err, wrapWidth)) lines.add(Line.styled(l, style));
+        } else if (answer != null) {
+            for (var line : answer) {
+                var segments = TerminalLink.parseSegments(line);
+                if (SegmentWrap.width(segments) <= wrapWidth) {
+                    lines.add(lineFromSegments(segments));
+                } else {
+                    for (var wrappedSegs : SegmentWrap.wrap(segments, wrapWidth)) {
+                        lines.add(lineFromSegments(wrappedSegs));
+                    }
                 }
             }
+            if (note != null) {
+                // isx's word on the answer, set apart from what the model wrote
+                if (!lines.isEmpty()) lines.add(Line.styled("", Style.EMPTY.bg(modal.bg())));
+                var style = Style.EMPTY.fg(modal.warn()).bg(modal.bg());
+                for (var l : ModalRenderer.wrapText(note, wrapWidth)) lines.add(Line.styled(l, style));
+            }
         }
-        var note = endNote;
-        if (note != null) {
-            // isx's word on the answer, set apart from what the model wrote
-            if (!lines.isEmpty()) lines.add(Line.styled("", Style.EMPTY.bg(modal.bg())));
-            var style = Style.EMPTY.fg(modal.warn()).bg(modal.bg());
-            for (var l : ModalRenderer.wrapText(note, wrapWidth)) lines.add(Line.styled(l, style));
-        }
+        cachedAnswerLines = lines;
+        cachedAnswerSource = answer;
+        cachedAnswerError = err;
+        cachedAnswerEndNote = note;
+        cachedAnswerWidth = wrapWidth;
         return lines;
     }
 

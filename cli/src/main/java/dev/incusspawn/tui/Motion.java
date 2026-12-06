@@ -191,11 +191,20 @@ final class Motion {
     private void drawFlash(Buffer buffer, Rect area, double full, double progress) {
         var clip = area.intersection(buffer.area());
         double strength = full * (1 - progress) * (1 - progress);
+        var canvas = canvas();
+        var accent = theme.accent();
+        Color lastUnder = null;
+        Style lastStyle = null;
         for (int y = clip.y(); y < clip.bottom(); y++) {
             for (int x = clip.x(); x < clip.right(); x++) {
                 var cell = buffer.get(x, y);
-                var under = cell.style().bg().filter(c -> !(c instanceof Color.Reset)).orElse(canvas());
-                buffer.set(x, y, cell.patchStyle(Style.EMPTY.bg(ColorDepth.mix(under, theme.accent(), strength))));
+                var bg = cell.style().bg().orElse(null);
+                var under = bg == null || bg instanceof Color.Reset ? canvas : bg;
+                if (lastStyle == null || !under.equals(lastUnder)) {
+                    lastUnder = under;
+                    lastStyle = Style.EMPTY.bg(ColorDepth.mix(under, accent, strength));
+                }
+                buffer.set(x, y, cell.patchStyle(lastStyle));
             }
         }
     }

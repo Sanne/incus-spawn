@@ -31,8 +31,11 @@ import dev.tamboui.widgets.paragraph.Paragraph;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
@@ -87,6 +90,16 @@ final class TemplateDetailView {
     private int scrollOffset;
     private int pageHeight = 10; // content rows, as last rendered
 
+    // Resolved once per F3 session: hostRepoMatch may load config and scan host git checkouts.
+    private final Map<String, Optional<Path>> hostRepoCache = new HashMap<>();
+    // Rendered lines are invariant across scroll keypresses and 25 FPS ticks until state changes.
+    private List<Line> cachedLines;
+    private boolean cachedCompact;
+    private int cachedWidth;
+    private Map<String, ImageDef> cachedDefs;
+    private InstanceListing.TemplateInfo cachedTemplate;
+    private LocalDateTime cachedAgeKey;
+
     TemplateDetailView(ModalRenderer modal, TuiTheme theme, Source source, Supplier<LocalDateTime> clock) {
         this.modal = modal;
         this.theme = theme;
@@ -98,6 +111,22 @@ final class TemplateDetailView {
     void open() {
         compact = true;
         scrollOffset = 0;
+        hostRepoCache.clear();
+        cachedLines = null;
+    }
+
+    /** Drop cached rendered lines after a data reload; host repo matches stay cached for the open session. */
+    void invalidate() {
+        cachedLines = null;
+    }
+
+    private Path cachedHostRepoMatch(String cloneUrl) {
+        if (cloneUrl == null) return null;
+        var cached = hostRepoCache.get(cloneUrl);
+        if (cached != null) return cached.orElse(null);
+        var resolved = source.hostRepoMatch(cloneUrl);
+        hostRepoCache.put(cloneUrl, Optional.ofNullable(resolved));
+        return resolved;
     }
 
     /** Handle view and scroll keys; false for keys the caller owns. */
@@ -143,7 +172,7 @@ final class TemplateDetailView {
                 .split(block.inner(screen));
 
         int textWidth = rows.get(0).width() - 1; // leave room for the scrollbar
-        var lines = compact ? compactLines(template, textWidth) : treeLines(template.name(), textWidth);
+        var lines = renderedLines(template, textWidth);
         pageHeight = Math.max(1, rows.get(0).height() - 1);
         scrollOffset = modal.renderScrollableContent(frame, rows.get(0), lines, scrollOffset);
 
@@ -154,6 +183,25 @@ final class TemplateDetailView {
         modal.addKey(hints, "n", "New child…");
         modal.addKey(hints, "F3/Esc", "Close");
         frame.renderWidget(Paragraph.from(Line.from(hints)), rows.get(1));
+    }
+
+    private List<Line> renderedLines(InstanceListing.TemplateInfo template, int textWidth) {
+        var defs = source.imageDefs();
+        var ageKey = compact && template.isBuilt() ? Metadata.ageRefreshKey(clock.get()) : null;
+        if (cachedLines == null
+                || cachedCompact != compact
+                || cachedWidth != textWidth
+                || cachedDefs != defs
+                || !Objects.equals(cachedTemplate, template)
+                || !Objects.equals(cachedAgeKey, ageKey)) {
+            cachedLines = compact ? compactLines(template, textWidth) : treeLines(template.name(), textWidth);
+            cachedCompact = compact;
+            cachedWidth = textWidth;
+            cachedDefs = defs;
+            cachedTemplate = template;
+            cachedAgeKey = ageKey;
+        }
+        return cachedLines;
     }
 
     // --- Styles ---
@@ -279,7 +327,7 @@ final class TemplateDetailView {
                             Span.styled("    prime (" + added.template() + "): ", labelStyle),
                             Span.styled(added.repo().primeText(), lineStyle))));
                 }
-                var hostMatch = repo.isHostSource() ? repo.getHostSource() : source.hostRepoMatch(repo.getUrl());
+                var hostMatch = repo.isHostSource() ? repo.getHostSource() : cachedHostRepoMatch(repo.getUrl());
                 lines.add(Line.styled(hostMatch != null
                         ? "    Linked to host repository at " + hostMatch
                         : "    Not linked: the host has no checkout of it", dimStyle));
@@ -592,7 +640,7 @@ final class TemplateDetailView {
                             Span.styled(contentIndent + "  prime: ", labelStyle),
                             Span.styled(repo.primeText(), lineStyle))));
                 }
-                var hostMatch = repo.isHostSource() ? repo.getHostSource() : source.hostRepoMatch(repo.getUrl());
+                var hostMatch = repo.isHostSource() ? repo.getHostSource() : cachedHostRepoMatch(repo.getUrl());
                 lines.add(Line.styled(contentIndent + (hostMatch != null
                         ? "  Linked to host repository at " + hostMatch
                         : "  Not linked: the host has no checkout of it"), dimStyle));

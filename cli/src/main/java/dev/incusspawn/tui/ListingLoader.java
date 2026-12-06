@@ -48,6 +48,9 @@ final class ListingLoader {
     /** Per built template, the file its build stamped, and the stamp it was read from. */
     private Map<String, StampedFile> templatesBuiltFrom = Map.of();
 
+    /** Per stored-source template (no definition on disk), its parsed build stamp cached across live refreshes. */
+    private Map<String, StampedFile> storedBuiltSources = Map.of();
+
     /** A template's build stamp and the file it names; the whole stamp is parsed only when asked for. */
     private static final class StampedFile {
         private final String stamp;
@@ -263,6 +266,11 @@ final class ListingLoader {
     /** Merge the Incus listing with the image definitions into the two panels' entry lists. */
     // Package-private, with buildTemplateRowData and buildContextLine, for the wiring tests
     void mergeInstances(List<InstanceInfo> allInstances) {
+        var byName = new java.util.HashMap<String, InstanceInfo>(Math.max(16, allInstances.size() * 2));
+        for (var inst : allInstances) {
+            byName.put(inst.name(), inst);
+        }
+
         // Build template panel data by merging ImageDef definitions with Incus state
         tui.templateEntries = new ArrayList<>();
         var templateNames = new java.util.HashSet<String>();
@@ -272,13 +280,7 @@ final class ListingLoader {
             // A stamp's definition an earlier merge added is no definition: its template is listed below
             if (mergedFromStamps.contains(name)) continue;
             // Find matching Incus instance
-            InstanceInfo match = null;
-            for (var inst : allInstances) {
-                if (inst.name().equals(name)) {
-                    match = inst;
-                    break;
-                }
-            }
+            var match = byName.get(name);
             if (match != null) {
                 tui.templateEntries.add(new TemplateInfo(name, def.getDescription(),
                         match.created().isEmpty() ? "built" : match.created(), match.runtime(),
@@ -300,13 +302,19 @@ final class ListingLoader {
         loaded.keySet().removeAll(mergedFromStamps);
         var storedNames = new java.util.HashSet<String>();
         var missing = new java.util.HashMap<String, MissingDefinition>();
+        var nextStored = new java.util.HashMap<String, StampedFile>();
         for (var inst : allInstances) {
             if (templateNames.contains(inst.name())) continue;
             if (inst.name().endsWith(BuildCommand.REBUILDING_SUFFIX)) continue;
             if (!Metadata.TYPE_BASE.equals(inst.type())) continue;
 
-            var buildSource = BuildSource.fromJson(inst.buildSourceJson());
+            var json = inst.buildSourceJson();
+            var previous = storedBuiltSources.get(inst.name());
+            var stamped = previous != null && java.util.Objects.equals(json, previous.stamp())
+                    ? previous : new StampedFile(json, null);
+            var buildSource = stamped.buildSource();
             if (buildSource == null) continue;
+            nextStored.put(inst.name(), stamped);
 
             for (var entry : buildSource.getDefinitions().entrySet()) {
                 if (tui.imageDefs.putIfAbsent(entry.getKey(), entry.getValue()) == null) {
@@ -327,6 +335,7 @@ final class ListingLoader {
         tui.storedSourceTemplates = storedNames;
         tui.missingDefinitions = missing;
         templatesBuiltFrom = builtFrom;
+        storedBuiltSources = nextStored;
 
         // Instance panel: exclude template instances (they're shown in the template panel)
         tui.entries = new ArrayList<>();
@@ -343,8 +352,7 @@ final class ListingLoader {
             }
         }
 
-        tui.liveInstanceNames = allInstances.stream().map(InstanceInfo::name)
-                .collect(java.util.stream.Collectors.toUnmodifiableSet());
+        tui.liveInstanceNames = java.util.Set.copyOf(byName.keySet());
     }
 
     /**
@@ -413,32 +421,59 @@ final class ListingLoader {
         }
     }
 
+    private final java.util.concurrent.atomic.AtomicBoolean proxyAuthInFlight =
+            new java.util.concurrent.atomic.AtomicBoolean();
+    private final java.util.concurrent.atomic.AtomicBoolean applianceSkewInFlight =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
     private void refreshProxyAuthError() {
         long now = System.currentTimeMillis();
         if (now - proxyAuthCheckMs < Tui.PROXY_AUTH_CHECK_INTERVAL_MS) return;
+        if (!proxyAuthInFlight.compareAndSet(false, true)) return;
         proxyAuthCheckMs = now;
-        try {
-            tui.proxyInfo = ProxyHealthCheck.fetchProxyInfo(ProxyHealthCheck.healthAddress(tui.incus), 500);
-            var info = tui.proxyInfo;
-            // Once per reason in the warnings, as for any other configuration problem (#2848)
-            if (info != null && info.hasConfigUnreadable()) {
-                dev.incusspawn.Warnings.warn(ProxyHealthCheck.configUnreadableWarning(info));
+        var client = tui.incus;
+        Thread.ofVirtual().name("tui-proxy-health").start(() -> {
+            try {
+                var prev = tui.proxyInfo;
+                var info = ProxyHealthCheck.fetchProxyInfo(ProxyHealthCheck.healthAddress(client), 500);
+                tui.proxyInfo = info;
+                // Once per reason in the warnings, as for any other configuration problem (#2848)
+                if (info != null && info.hasConfigUnreadable()) {
+                    Warnings.warn(tui.drawing, ProxyHealthCheck.configUnreadableWarning(info));
+                }
+                if (!java.util.Objects.equals(prev, info)) tui.needsRepaint.set(true);
+            } catch (Exception e) {
+                if (tui.proxyInfo != null) {
+                    tui.proxyInfo = null;
+                    tui.needsRepaint.set(true);
+                }
+            } finally {
+                proxyAuthInFlight.set(false);
             }
-        } catch (Exception e) {
-            tui.proxyInfo = null;
-        }
+        });
     }
 
     private void refreshApplianceSkew() {
         if (!Platform.isMacOS()) { tui.applianceSkewMessage = null; return; }
         if (applianceSkewFirstLoad) { applianceSkewFirstLoad = false; return; }
-        try {
-            var skew = VmManager.applianceSkew();
-            tui.applianceSkewMessage = skew == null ? null
-                    : "Appliance " + skew.running() + ": restart VM for " + skew.installed();
-        } catch (Exception e) {
-            tui.applianceSkewMessage = null;
-        }
+        if (!applianceSkewInFlight.compareAndSet(false, true)) return;
+        Thread.ofVirtual().name("tui-appliance-skew").start(() -> {
+            try {
+                var prev = tui.applianceSkewMessage;
+                var skew = VmManager.applianceSkew();
+                var next = skew == null ? null
+                        : "Appliance " + skew.running() + ": restart VM for " + skew.installed();
+                tui.applianceSkewMessage = next;
+                if (!java.util.Objects.equals(prev, next)) tui.needsRepaint.set(true);
+            } catch (Exception e) {
+                if (tui.applianceSkewMessage != null) {
+                    tui.applianceSkewMessage = null;
+                    tui.needsRepaint.set(true);
+                }
+            } finally {
+                applianceSkewInFlight.set(false);
+            }
+        });
     }
 
     /**
