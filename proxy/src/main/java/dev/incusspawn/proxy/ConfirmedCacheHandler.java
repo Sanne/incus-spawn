@@ -445,6 +445,8 @@ final class ConfirmedCacheHandler {
         final AsyncFile file;
         // What openFill reserved for this fill, given back once by release
         final long reserved;
+        // Of it, what has reached the disk and was handed to the reserve as written
+        long onDisk;
         long written;
         boolean failed;
         boolean over;
@@ -467,19 +469,27 @@ final class ConfirmedCacheHandler {
             if (failed && hook != null) hook.run();
         }
 
-        /** Gives the reservation back: as written when the copy stayed on disk, else as never written. */
+        /** Gives back what is left of the reservation: as written when the copy stayed on disk, else as never written. */
         void release(boolean kept) {
             if (released) return;
             released = true;
             inFlight.addAndGet(-reserved);
-            if (kept) reserve.written(reserved);
-            else reserve.abandoned(reserved);
+            var rest = reserved - onDisk;
+            if (kept) reserve.written(rest);
+            else reserve.abandoned(rest);
         }
 
         void write(Buffer chunk) {
             if (over || failed) return;
             written += chunk.length();
-            file.write(chunk);
+            // Handed over as it lands, as the spool's writes are: a sample taken meanwhile sees
+            // these bytes on disk, and would count them twice while they stayed pending
+            file.write(chunk).onSuccess(v -> {
+                if (released) return;
+                var share = Math.min(chunk.length(), reserved - onDisk);
+                reserve.written(share);
+                onDisk += share;
+            });
         }
 
         /** Commits the bytes as the copy at {@code etag} when they are all of them, else drops them. */
