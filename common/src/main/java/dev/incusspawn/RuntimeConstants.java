@@ -1,10 +1,6 @@
 package dev.incusspawn;
 
-import dev.incusspawn.tool.ToolDefLoader;
-import dev.incusspawn.tool.ToolSetup;
-
 import java.nio.file.Path;
-import java.util.List;
 
 /**
  * Host-derived constants resolved once per process. All path fields are initialized eagerly at
@@ -28,13 +24,6 @@ public final class RuntimeConstants {
 
     /** Host-side Claude skill cache; see {@link dev.incusspawn.tool.SkillsCache}. */
     public static final Path SKILLS_CACHE_DIR = Environment.skillsCacheDir();
-
-    /**
-     * Alias for {@link ToolDefLoader#CDI_TOOLS}, kept for callers that reference it here.
-     * Production metadata lookups read {@link ToolDefLoader#CDI_TOOLS} directly so they do not
-     * trigger host-path resolution in this class.
-     */
-    public static final List<ToolSetup> CDI_TOOLS = ToolDefLoader.CDI_TOOLS;
 
     private RuntimeConstants() {}
 }

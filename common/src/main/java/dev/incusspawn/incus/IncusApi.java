@@ -804,13 +804,13 @@ class IncusApi {
         }
     }
 
+    private static final Set<String> PTY_FDS = Set.of("0", "control");
+    private static final Set<String> NON_INTERACTIVE_FDS = Set.of("0", "1", "2", "control");
+
     /**
      * Serialize a request body: the builders pass {@link Map}s, collections, scalars and
      * {@link JqValue}s. Like Jackson's {@code writeValueAsBytes}, a bare string is quoted.
      */
-    private static final Set<String> PTY_FDS = Set.of("0", "control");
-    private static final Set<String> NON_INTERACTIVE_FDS = Set.of("0", "1", "2", "control");
-
     private static byte[] serializeBody(Object body) {
         if (body instanceof byte[] raw) return raw;
         if (body instanceof JqValue already) return JqValues.serializeToBytes(already);

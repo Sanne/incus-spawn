@@ -1,6 +1,6 @@
 package dev.incusspawn.command;
 
-import dev.incusspawn.RuntimeConstants;
+import dev.incusspawn.tool.ToolDefLoader;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.util.RecordingOutput;
 import org.junit.jupiter.api.Test;
@@ -20,7 +20,7 @@ class AgentCommandTest {
         var command = new AgentCommand();
         command.agent = agent;
         int[] code = new int[1];
-        RecordingOutput.during(() -> code[0] = command.run(RuntimeConstants.CDI_TOOLS, List.of()));
+        RecordingOutput.during(() -> code[0] = command.run(ToolDefLoader.CDI_TOOLS, List.of()));
         return code[0];
     }
 
@@ -45,13 +45,13 @@ class AgentCommandTest {
         java.nio.file.Files.createDirectories(file.getParent());
         var broken = "claude: [unclosed\n";
         java.nio.file.Files.writeString(file, broken);
-        assertThrows(IllegalStateException.class, () -> new AgentCommand() {{ agent = "codex"; }}.run(RuntimeConstants.CDI_TOOLS, List.of()));
+        assertThrows(IllegalStateException.class, () -> new AgentCommand() {{ agent = "codex"; }}.run(ToolDefLoader.CDI_TOOLS, List.of()));
         assertEquals(broken, java.nio.file.Files.readString(file));
     }
 
     @Test
     void anAgentsTitleCarriesNoVersion() {
-        for (var agent : AgentCommand.agents(RuntimeConstants.CDI_TOOLS)) {
+        for (var agent : AgentCommand.agents(ToolDefLoader.CDI_TOOLS)) {
             assertFalse(VERSION.matcher(ExampleTemplate.title(agent)).find(), agent.name() + ": " + ExampleTemplate.title(agent));
         }
     }
@@ -59,7 +59,7 @@ class AgentCommandTest {
     @Test
     void theListSaysWhatIsPreferredAndWhatTheHostHas() {
         var found = new HostAgentProbe.HostAgent("claude", true, HostAgentProbe.Kind.SUBSCRIPTION, null, null, null, null, "~/.claude.json");
-        var claude = AgentCommand.agents(RuntimeConstants.CDI_TOOLS).stream().filter(a -> a.name().equals("claude")).findFirst().orElseThrow();
+        var claude = AgentCommand.agents(ToolDefLoader.CDI_TOOLS).stream().filter(a -> a.name().equals("claude")).findFirst().orElseThrow();
         var record = AgentCommand.record(claude, "claude", List.of(found));
         assertEquals("claude", record.get("agent"));
         assertEquals("Claude Code", record.get("title"));

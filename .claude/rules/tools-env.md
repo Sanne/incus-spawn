@@ -123,7 +123,7 @@ Every figure comes from a measurement in docs/dev/PERFORMANCE-NOTES.md.
 
 Resolution via `ToolDefLoader` (later overrides earlier): built-in YAML -> user YAML -> search paths -> project-local YAML.
 Java CDI tools are used as fallback when no YAML tool matches.
-The Java tool instances themselves live in `RuntimeConstants.CDI_TOOLS` (module `common`), not in `ToolDefLoader`: they hold a `DownloadCache`, so their holder must be on the native-image `--initialize-at-run-time` list or the builder's `$HOME` gets baked into the binary (see `.claude/rules/native-image.md`).
+The Java tool instances themselves live in `ToolDefLoader.CDI_TOOLS`; what they may hold, since it is initialized at native-image build time, is in `.claude/rules/native-image.md`.
 
 Tools can declare runtime actions (`ActionEntry`) shown in the TUI's F9 actions menu and available via `RunCommand` (`isx run`).
 Both YAML tools (via `actions:` in the YAML) and Java/CDI tools (via `ToolSetup.actions()`) can contribute actions.

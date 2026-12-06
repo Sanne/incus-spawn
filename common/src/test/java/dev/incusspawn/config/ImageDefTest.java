@@ -1884,4 +1884,46 @@ class ImageDefTest {
         assertEquals(originalTag, fromLoadAll.getImageTag());
     }
 
+    /**
+     * Every built-in template a load returns is a {@link ImageDef#copy()} of its prototype, so a
+     * field {@code copy()} forgets would silently fall back to its default in all of them.
+     */
+    @Test
+    void copyKeepsEveryInstanceField() throws Exception {
+        var original = new ImageDef();
+        var fields = new java.util.ArrayList<java.lang.reflect.Field>();
+        for (Class<?> c = ImageDef.class; c != Object.class; c = c.getSuperclass()) {
+            for (var f : c.getDeclaredFields()) {
+                if (java.lang.reflect.Modifier.isStatic(f.getModifiers()) || f.isSynthetic()) continue;
+                f.setAccessible(true);
+                fields.add(f);
+            }
+        }
+        var defaults = new ImageDef();
+        for (var f : fields) {
+            var sample = sampleFor(f);
+            assertNotEquals(f.get(defaults), sample, f + ": the sample must differ from the default");
+            f.set(original, sample);
+        }
+
+        var copy = original.copy();
+
+        for (var f : fields) {
+            assertEquals(f.get(original), f.get(copy), f + " is not kept by ImageDef.copy()");
+        }
+    }
+
+    /** A value of {@code f}'s type that no new {@link ImageDef} holds. */
+    private static Object sampleFor(java.lang.reflect.Field f) {
+        var type = f.getType();
+        if (type == String.class) return "sample-" + f.getName();
+        if (type == boolean.class) return true;
+        if (type == Path.class) return Path.of("/sample", f.getName());
+        if (type == List.class) return List.of("sample-" + f.getName());
+        if (type == Map.class) return Map.of("sample", f.getName());
+        if (type == ImageDef.SkillsDef.class) return new ImageDef.SkillsDef("sample-repo", List.of("sample"));
+        if (type == ImageDef.Coordinator.class) return new ImageDef.Coordinator();
+        throw new AssertionError(f + ": give copyKeepsEveryInstanceField a sample value of " + type);
+    }
+
 }

@@ -1,6 +1,5 @@
 package dev.incusspawn.tool;
 
-import dev.incusspawn.RuntimeConstants;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -22,7 +21,7 @@ class ToolDescriptionTest {
 
     @Test
     void allCdiToolsHaveDescriptions() {
-        for (var tool : RuntimeConstants.CDI_TOOLS) {
+        for (var tool : ToolDefLoader.CDI_TOOLS) {
             assertFalse(tool.description().isBlank(),
                     "CDI tool '" + tool.name() + "' must have a non-empty description");
         }

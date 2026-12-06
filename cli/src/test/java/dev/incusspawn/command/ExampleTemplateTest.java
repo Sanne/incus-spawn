@@ -1,6 +1,6 @@
 package dev.incusspawn.command;
 
-import dev.incusspawn.RuntimeConstants;
+import dev.incusspawn.tool.ToolDefLoader;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.TemplateValidator;
 import org.junit.jupiter.api.Test;
@@ -17,7 +17,7 @@ class ExampleTemplateTest {
 
     @Test
     void everyAgentsTemplateLoadsAndValidates() throws Exception {
-        var agents = AgentCommand.agents(RuntimeConstants.CDI_TOOLS);
+        var agents = AgentCommand.agents(ToolDefLoader.CDI_TOOLS);
         assertFalse(agents.isEmpty());
         var known = ImageDef.loadAll();
         for (var agent : agents) {
@@ -42,7 +42,7 @@ class ExampleTemplateTest {
     @Test
     void anAgentsAnswerIsItsParameter() throws Exception {
         var known = ImageDef.loadAll();
-        for (var agent : AgentCommand.agents(RuntimeConstants.CDI_TOOLS)) {
+        for (var agent : AgentCommand.agents(ToolDefLoader.CDI_TOOLS)) {
             var question = agent.firstRunQuestion();
             if (question == null) continue;
             assertTrue(agent.parameters().containsKey(question.parameter()), agent.name());
@@ -60,7 +60,7 @@ class ExampleTemplateTest {
 
     @Test
     void anExistingFileIsLeftUntouched() throws Exception {
-        var claude = AgentCommand.agents(RuntimeConstants.CDI_TOOLS).stream().filter(a -> a.name().equals("claude")).findFirst().orElseThrow();
+        var claude = AgentCommand.agents(ToolDefLoader.CDI_TOOLS).stream().filter(a -> a.name().equals("claude")).findFirst().orElseThrow();
         var file = ExampleTemplate.file();
         assertTrue(ExampleTemplate.write(file, claude, false));
         assertEquals(ExampleTemplate.text(claude), Files.readString(file));
@@ -71,7 +71,7 @@ class ExampleTemplateTest {
 
     @Test
     void theGhToolIsListedOnlyWithAGitHubAccount() throws Exception {
-        var claude = AgentCommand.agents(RuntimeConstants.CDI_TOOLS).stream().filter(a -> a.name().equals("claude")).findFirst().orElseThrow();
+        var claude = AgentCommand.agents(ToolDefLoader.CDI_TOOLS).stream().filter(a -> a.name().equals("claude")).findFirst().orElseThrow();
         var with = ImageDef.parseYaml(ExampleTemplate.text(claude, true));
         assertEquals(List.of("claude", "gh"), with.getTools().stream().map(t -> t.getName()).toList());
         var result = TemplateValidator.validate(ExampleTemplate.text(claude, true), ExampleTemplate.file(), ImageDef.loadAll());

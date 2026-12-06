@@ -1,6 +1,6 @@
 package dev.incusspawn.lifecycle;
 
-import dev.incusspawn.RuntimeConstants;
+import dev.incusspawn.tool.ToolDefLoader;
 import dev.incusspawn.config.AccountSelection;
 import dev.incusspawn.config.Jjq;
 import dev.incusspawn.config.SpawnConfig;
@@ -53,7 +53,7 @@ class AntigravityAccountModeTest {
     @Test
     void everyToolThatCanRederiveIsTheOneItsNamespaceFinds() {
         var rederivable = AccountSelection.rederivableSetups();
-        for (var tool : RuntimeConstants.CDI_TOOLS) {
+        for (var tool : ToolDefLoader.CDI_TOOLS) {
             if (!tool.canRebakeForAccount()) continue;
             assertNotNull(tool.proxy(), tool.name() + " re-derives an account's identity but declares no"
                     + " proxy entry, so no namespace lookup ever finds it");

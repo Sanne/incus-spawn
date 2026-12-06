@@ -1,6 +1,5 @@
 package dev.incusspawn.proxy;
 
-import dev.incusspawn.RuntimeConstants;
 import dev.incusspawn.lifecycle.TempHome;
 import dev.incusspawn.tool.ToolDef;
 import dev.incusspawn.tool.ToolDefLoader;
@@ -145,7 +144,7 @@ class ProofTokenTest {
 
     @Test
     void aBorrowedCredentialsPlaceholderBelongsToTheNamespaceItBorrows() {
-        var copilot = RuntimeConstants.CDI_TOOLS.stream().filter(t -> t.name().equals("copilot")).findFirst().orElseThrow();
+        var copilot = ToolDefLoader.CDI_TOOLS.stream().filter(t -> t.name().equals("copilot")).findFirst().orElseThrow();
         assertEquals(List.of(new ProofToken.Placeholder("COPILOT_GITHUB_TOKEN", "gho_", "github")), copilot.placeholders());
     }
 
@@ -282,7 +281,7 @@ class ProofTokenTest {
      */
     @Test
     void claudesApiKeyGetsAProofOnlyWhereClaudeCodeApprovesIt(@org.junit.jupiter.api.io.TempDir java.nio.file.Path home) throws Exception {
-        var claude = RuntimeConstants.CDI_TOOLS.stream().filter(t -> t.name().equals("claude")).findFirst().orElseThrow();
+        var claude = ToolDefLoader.CDI_TOOLS.stream().filter(t -> t.name().equals("claude")).findFirst().orElseThrow();
         var apiKey = claude.placeholders().stream().filter(p -> p.env().equals("ANTHROPIC_API_KEY")).findFirst().orElseThrow();
         var authScript = home.resolve("isx-zz-claude-auth.sh");
         var guarded = apiKey.onlyWhen(apiKey.guard().replace(dev.incusspawn.tool.ClaudeSetup.LOGIN_AUTH_PATH, authScript.toString()));

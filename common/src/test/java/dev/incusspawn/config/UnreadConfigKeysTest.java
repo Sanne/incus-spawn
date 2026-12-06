@@ -1,6 +1,6 @@
 package dev.incusspawn.config;
 
-import dev.incusspawn.RuntimeConstants;
+import dev.incusspawn.tool.ToolDefLoader;
 import dev.incusspawn.tool.ToolSetup;
 import org.junit.jupiter.api.Test;
 
@@ -19,7 +19,7 @@ class UnreadConfigKeysTest {
     /** Built-in tools only, so no tool YAML on the developer's machine can leak in. */
     private static Map<String, ToolSetup> tools() {
         var map = new LinkedHashMap<String, ToolSetup>();
-        RuntimeConstants.CDI_TOOLS.forEach(t -> map.put(t.name(), t));
+        ToolDefLoader.CDI_TOOLS.forEach(t -> map.put(t.name(), t));
         return map;
     }
 
