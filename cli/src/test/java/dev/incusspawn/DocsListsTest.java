@@ -88,7 +88,7 @@ class DocsListsTest {
         var shipped = new TreeSet<String>();
         for (var file : ToolDefLoader.BUILTIN_TOOLS) shipped.add(file.replace(".yaml", ""));
         var tools = new LinkedHashMap<String, ToolSetup>();
-        for (var tool : RuntimeConstants.CDI_TOOLS) tools.put(tool.name(), tool);
+        for (var tool : ToolDefLoader.CDI_TOOLS) tools.put(tool.name(), tool);
         for (var e : new ToolDefLoader().allToolSetups().entrySet()) {
             if (shipped.contains(e.getKey())) tools.put(e.getKey(), e.getValue());
         }

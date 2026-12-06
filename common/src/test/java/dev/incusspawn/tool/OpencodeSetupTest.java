@@ -6,7 +6,6 @@ import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
 import io.hyperfoil.tools.jjq.value.JqObject;
 import io.hyperfoil.tools.jjq.value.JqValues;
-import dev.incusspawn.RuntimeConstants;
 import dev.incusspawn.proxy.ProofToken;
 import org.junit.jupiter.api.Test;
 
@@ -207,7 +206,7 @@ class OpencodeSetupTest {
      */
     @Test
     void everyProviderKeyIsFilledWithoutTheToolThatDeclaresIt() {
-        var ungated = RuntimeConstants.CDI_TOOLS.stream().filter(t -> t.feature() == null).toList();
+        var ungated = ToolDefLoader.CDI_TOOLS.stream().filter(t -> t.feature() == null).toList();
         var declared = ProofToken.declaredBy(ungated).stream()
                 .collect(Collectors.toMap(ProofToken.Placeholder::env, p -> p));
         for (var provider : List.of("anthropic", "openai", "google")) {

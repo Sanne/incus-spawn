@@ -12,7 +12,6 @@ import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.tool.ToolDef;
 import dev.incusspawn.tool.ToolDefLoader;
 import dev.incusspawn.tool.ToolSetup;
-import dev.incusspawn.RuntimeConstants;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
@@ -796,7 +795,7 @@ class BuildCommandBatchTest {
 
     private static Map<String, ToolSetup> builtInTools() {
         var map = new LinkedHashMap<String, ToolSetup>();
-        RuntimeConstants.CDI_TOOLS.forEach(t -> map.put(t.name(), t));
+        ToolDefLoader.CDI_TOOLS.forEach(t -> map.put(t.name(), t));
         return map;
     }
 

@@ -220,14 +220,6 @@ public final class AccountResolver {
         return navigate(configTree, namespace + "." + key);
     }
 
-    /**
-     * The shape the tool owning {@code namespace} declares.
-     *
-     * <p>The built-in Java tools are consulted first, because answering from them costs nothing
-     * and they own every namespace but a YAML tool's. Only a namespace none of them declares
-     * scans for tool definitions -- the same set and feature gate, never a project's
-     * {@code .incus-spawn/tools/}, that the proxy resolves against.
-     */
     /** Shapes of the built-in Java tools, indexed once by namespace at class-init (build time). */
     private static final Map<String, AccountShape> BUILTIN_SHAPES = indexBuiltinShapes();
 
@@ -242,6 +234,14 @@ public final class AccountResolver {
         return Map.copyOf(map);
     }
 
+    /**
+     * The shape the tool owning {@code namespace} declares.
+     *
+     * <p>The built-in Java tools are consulted first, because answering from them costs nothing
+     * and they own every namespace but a YAML tool's. Only a namespace none of them declares
+     * scans for tool definitions -- the same set and feature gate, never a project's
+     * {@code .incus-spawn/tools/}, that the proxy resolves against.
+     */
     public static AccountShape shapeOf(SpawnConfig config, String namespace) {
         var builtIn = BUILTIN_SHAPES.get(namespace);
         if (builtIn != null) return builtIn;

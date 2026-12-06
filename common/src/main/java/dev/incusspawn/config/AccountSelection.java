@@ -449,12 +449,6 @@ public final class AccountSelection {
                 java.util.Collections.unmodifiableMap(unverified), verified);
     }
 
-    /**
-     * The built-in tools that {@linkplain ToolSetup#canRebakeForAccount can re-derive}, by the
-     * namespace each owns -- every tool that can, since re-deriving takes Java code a tool YAML
-     * cannot supply. Built without reading anything from disk. Filtered before keying, so a tool
-     * that merely borrows a namespace's credential (Copilot) cannot hide the one that owns it.
-     */
     private static final Map<String, ToolSetup> REDERIVABLE_SETUPS = buildRederivableSetups();
 
     private static Map<String, ToolSetup> buildRederivableSetups() {
@@ -465,6 +459,12 @@ public final class AccountSelection {
         return java.util.Collections.unmodifiableMap(byNamespace(tools));
     }
 
+    /**
+     * The built-in tools that {@linkplain ToolSetup#canRebakeForAccount can re-derive}, by the
+     * namespace each owns -- every tool that can, since re-deriving takes Java code a tool YAML
+     * cannot supply. Built without reading anything from disk. Filtered before keying, so a tool
+     * that merely borrows a namespace's credential (Copilot) cannot hide the one that owns it.
+     */
     public static Map<String, ToolSetup> rederivableSetups() {
         return REDERIVABLE_SETUPS;
     }

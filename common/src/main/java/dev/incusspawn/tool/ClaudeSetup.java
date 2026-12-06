@@ -70,6 +70,13 @@ public class ClaudeSetup implements ToolSetup {
         return account != null && account.isComplete() ? "" : "Anthropic API key, OAuth token, or Vertex AI";
     }
 
+    private static final ToolDef.ProxyDef PROXY = buildProxy();
+    private static final List<ToolDef.ActionEntry> ACTIONS = buildActions();
+    private static final Map<String, ToolDef.ParameterDef> PARAMETERS = buildParameters();
+
+    /** Derived from {@link #PROXY}'s placeholders once per instance, so the two never drift. */
+    private final List<ProofToken.Placeholder> placeholders = derivePlaceholders();
+
     /**
      * {@code ANTHROPIC_API_KEY} gets a proof only where Claude Code can take a key that changes
      * on every start: an image whose {@link #LOGIN_AUTH_PATH} approves each login's key, or one
@@ -77,23 +84,17 @@ public class ClaudeSetup implements ToolSetup {
      * before that script approves only the static placeholder, and would ask about every new
      * key, defaulting to no: it keeps the placeholder until it is rebuilt.
      */
-    private static final ToolDef.ProxyDef PROXY = buildProxy();
-    private static final List<ProofToken.Placeholder> PLACEHOLDERS = buildPlaceholders();
-    private static final List<ToolDef.ActionEntry> ACTIONS = buildActions();
-    private static final Map<String, ToolDef.ParameterDef> PARAMETERS = buildParameters();
-
-    private static List<ProofToken.Placeholder> buildPlaceholders() {
-        return List.of(
-                new ProofToken.Placeholder("ANTHROPIC_API_KEY", "sk-ant-", SpawnConfig.ClaudeConfig.NAMESPACE)
-                        .onlyWhen("[ -e " + LOGIN_AUTH_PATH + " ] || ! [ -e \"$HOME/.claude.json\" ]"),
-                new ProofToken.Placeholder("CLAUDE_CODE_OAUTH_TOKEN", SpawnConfig.ClaudeConfig.OAUTH_TOKEN_PREFIX,
-                        SpawnConfig.ClaudeConfig.NAMESPACE),
-                new ProofToken.Placeholder(VERTEX_TOKEN_ENV, "ya29.", SpawnConfig.ClaudeConfig.NAMESPACE));
+    private List<ProofToken.Placeholder> derivePlaceholders() {
+        return ToolSetup.super.placeholders().stream()
+                .map(p -> p.env().equals("ANTHROPIC_API_KEY")
+                        ? p.onlyWhen("[ -e " + LOGIN_AUTH_PATH + " ] || ! [ -e \"$HOME/.claude.json\" ]")
+                        : p)
+                .toList();
     }
 
     @Override
     public List<ProofToken.Placeholder> placeholders() {
-        return PLACEHOLDERS;
+        return placeholders;
     }
 
     @Override

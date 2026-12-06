@@ -1,6 +1,5 @@
 package dev.incusspawn.tool;
 
-import dev.incusspawn.RuntimeConstants;
 import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.proxy.ProofToken;
 import org.junit.jupiter.api.Test;
@@ -22,7 +21,7 @@ class ProofScrubTest {
     @Test
     void everyBuiltInToolsProofIsScrubbed() throws Exception {
         var placeholders = new ArrayList<ProofToken.Placeholder>();
-        for (var tool : RuntimeConstants.CDI_TOOLS) placeholders.addAll(tool.placeholders());
+        for (var tool : ToolDefLoader.CDI_TOOLS) placeholders.addAll(tool.placeholders());
         for (var file : ToolDefLoader.BUILTIN_TOOLS) {
             try (var in = getClass().getClassLoader().getResourceAsStream("tools/" + file)) {
                 placeholders.addAll(new YamlToolSetup(ToolDef.loadFromStream(in)).declaredPlaceholders());

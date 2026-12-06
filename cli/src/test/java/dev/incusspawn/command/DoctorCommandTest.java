@@ -677,7 +677,7 @@ class DoctorCommandTest {
 
     private static Map<String, dev.incusspawn.tool.ToolSetup> builtInTools() {
         var tools = new java.util.LinkedHashMap<String, dev.incusspawn.tool.ToolSetup>();
-        dev.incusspawn.RuntimeConstants.CDI_TOOLS.forEach(t -> tools.put(t.name(), t));
+        dev.incusspawn.tool.ToolDefLoader.CDI_TOOLS.forEach(t -> tools.put(t.name(), t));
         return tools;
     }
 

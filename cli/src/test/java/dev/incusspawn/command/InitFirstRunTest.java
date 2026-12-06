@@ -1,6 +1,6 @@
 package dev.incusspawn.command;
 
-import dev.incusspawn.RuntimeConstants;
+import dev.incusspawn.tool.ToolDefLoader;
 import dev.incusspawn.config.CredentialCheck;
 import dev.incusspawn.config.GitIdentity;
 import dev.incusspawn.config.SpawnConfig;
@@ -1219,7 +1219,7 @@ class InitFirstRunTest {
     @Test
     void everyAgentsFirstTemplateIsKnownToTheCredentialCheck() {
         var init = new InitCommand();
-        for (var agent : AgentCommand.agents(RuntimeConstants.CDI_TOOLS)) {
+        for (var agent : AgentCommand.agents(ToolDefLoader.CDI_TOOLS)) {
             init.chosenAgent = agent;
             for (var gap : init.agentGaps().keySet()) assertFalse(gap.command().isBlank(), agent.name());
         }
