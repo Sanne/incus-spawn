@@ -1024,6 +1024,47 @@ Medians of 3 runs, in seconds, the clone plus that `sync -f`:
 
 What this does not cover: VM builds and clones (`--types=vm`), the `sata` disk under a loop-file pool, and a real slow disk rather than an emulated one.
 
+## A branch's first reads under `relatime` and `noatime`, on emulated slow disks (issue #2860)
+
+**Mounting a branch's root `noatime` saves its first build 5 to 10 MiB of pool writes, and no build time that this setup can measure.**
+- **`relatime` gave about 2,100 files a new read time on every first build, and `noatime` none.**
+  That is 2,123 and 2,120 files in a container, on `sata` and `poor`, and 2,152 in a VM, the same count in every run.
+- **The writes those read times cost are small.**
+  In a container the pool's device took a median of 13 MiB under `relatime` and 3 MiB under `noatime` on `sata`, and 12 against 7 MiB on `poor`.
+  In a VM it took 64 or 65 MiB against 59 or 60 MiB, since the guest's own flushes and journal write more.
+- **The time did not move.**
+  In a container every median was between 9.9 and 10.4 s, and each mode's range overlapped the other's.
+  The VM medians went opposite ways on the two disks: `noatime` was 4 s slower on `sata` and 13 s faster on `poor`, within runs that spread about 20 s.
+- **`sync -f` on the pool after a container's build took 0.37 to 0.42 s under `relatime`, against 0.14 to 0.15 s under `noatime`.**
+  That is the one time the read times cost, under half a second, and only when something flushes the pool.
+
+`relatime` gives a file a new read time when its read time is older than its last change or more than a day old.
+The prepare dated every file under `/root`, `/usr` and `/opt` as read three days ago with `touch -a`, which also set each file's last change to that moment.
+So every file was due a new read time by its last change alone, and the three days decided nothing.
+An installed package's files are the same: rpm dates them as the package's build, and their last change is the install.
+A template's other files are due too once it is more than a day old, so a branch of such a template likely sees as many updates.
+In a container, the files its boot read had their new read time before the build started, so neither mode counted them or their writes.
+A container whose root is `noatime` from its first moment would save those as well, so its rows understate that saving.
+
+Measured on 2026-12-03 and 04 with `bench/slow-disk-build.sh tpl-java --atime --modes=none --disks=sata,poor --types=container,vm --runs=5`.
+The host was a Fedora 45 Cloud VM (7 vCPUs, 12 GiB, kernel 7.2.11, Incus 6.23) nested in an isx VM on the AMD Ryzen 9 9950X3D2 workstation.
+It was set up as in the section above, with the pool btrfs straight on the dm-delay device.
+Each row branched one prepared instance with 4 CPUs and 8 GB, and remounted the branch's root `relatime` or `noatime` with a bind remount from inside the guest.
+It then dropped the caches and ran an offline `mvn package` of a Quarkus 4.0.1 application (REST Jackson, Hibernate ORM Panache, the PostgreSQL driver, OpenAPI).
+A VM there is nested three levels deep, so its build took about 13 times a container's, and its rows say nothing about a VM's speed.
+`tpl-java` installs gh, so `isx branch` needs a GitHub token, and the host's `config.yaml` held a placeholder token with a fixed name and email (the script's header).
+The build's memory peak was 750 to 885 MiB in a container and about 1 GiB in a VM, in both modes.
+Medians of 5 runs; the total is the build plus `sync -f` on the pool, in seconds, and written is what the pool's device took over both, in MiB:
+
+| disk | type | `relatime` total | `noatime` total | `relatime` written | `noatime` written |
+|---|---|---|---|---|---|
+| `sata` | container | 10.35 (10.10-11.25) | 9.88 (9.43-10.95) | 13 | 3 |
+| `poor` | container | 10.20 (10.01-10.95) | 10.40 (10.03-12.12) | 12 | 7 |
+| `sata` | VM | 133.81 (124.32-140.70) | 137.82 (122.97-143.62) | 65 | 60 |
+| `poor` | VM | 135.89 (126.77-142.10) | 123.05 (118.98-137.15) | 64 | 59 |
+
+`noatime`'s writes split into two groups: 3 MiB in some runs and 7 to 9 MiB in others, in a container on both disks, which the median hides.
+
 ## Branch setup: the static address (issue #801)
 
 A branch's setup script used to wait for systemd-networkd to configure the static address isx had already written into `/etc/systemd/network/10-eth0.network`.
