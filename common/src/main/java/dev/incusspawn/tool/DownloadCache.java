@@ -473,17 +473,14 @@ public class DownloadCache {
      */
     private void sweep(String current) {
         var now = System.currentTimeMillis();
-        try (var old = Files.newDirectoryStream(cacheDir, "download-*.tmp")) {
-            for (var file : old) {
-                if (olderThan(file, STALE_TEMPORARY, now)) deleteQuietly(file);
-            }
-        } catch (IOException ignored) {
-            // Swept again on the next use
-        }
-        try (var files = Files.newDirectoryStream(cacheDir,
-                f -> OLD_NAME.matcher(f.getFileName().toString()).matches() && Files.isRegularFile(f))) {
-            for (var file : files) {
-                if (olderThan(file, STALE_OLD_NAME, now)) deleteQuietly(file);
+        try (var entries = Files.newDirectoryStream(cacheDir)) {
+            for (var file : entries) {
+                var name = file.getFileName().toString();
+                if (name.startsWith("download-") && name.endsWith(".tmp")) {
+                    if (olderThan(file, STALE_TEMPORARY, now)) deleteQuietly(file);
+                } else if (OLD_NAME.matcher(name).matches() && Files.isRegularFile(file)) {
+                    if (olderThan(file, STALE_OLD_NAME, now)) deleteQuietly(file);
+                }
             }
         } catch (IOException ignored) {
             // Swept again on the next use
@@ -1075,7 +1072,9 @@ public class DownloadCache {
         var bytes = 0;
         while (start > 0) {
             var cp = basename.codePointBefore(start);
-            var size = new String(Character.toChars(cp)).getBytes(StandardCharsets.UTF_8).length;
+            // A lone surrogate encodes as '?', one byte, as it did through String.getBytes
+            var size = cp < 0x80 || cp >= Character.MIN_SURROGATE && cp <= Character.MAX_SURROGATE ? 1
+                    : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
             if (bytes + size > room) break;
             bytes += size;
             start -= Character.charCount(cp);

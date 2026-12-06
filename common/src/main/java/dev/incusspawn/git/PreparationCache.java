@@ -207,21 +207,27 @@ final class PreparationCache {
         return trim(root.resolve("snapshots"), policy.snapshotBytes(), 128);
     }
 
+    private record CacheEntry(Path path, long modified, long size) {}
+
     private java.util.List<Long> trim(Path directory, long budget, int maxEntries) throws IOException {
         var evicted = new java.util.ArrayList<Long>();
-        var entries = new java.util.ArrayList<>(children(directory));
-        entries.sort(Comparator.comparingLong(PreparationCache::modified));
+        var raw = children(directory);
+        var entries = new java.util.ArrayList<CacheEntry>(raw.size());
         long total = 0;
-        for (var path : entries) total += size(path);
+        for (var path : raw) {
+            long bytes = size(path);
+            entries.add(new CacheEntry(path, modified(path), bytes));
+            total += bytes;
+        }
+        entries.sort(Comparator.comparingLong(CacheEntry::modified));
         long cutoff = Instant.now().minus(policy.maxAge()).toEpochMilli();
         int count = entries.size();
-        for (var path : entries) {
-            boolean fresh = modified(path) > cutoff;
+        for (var entry : entries) {
+            boolean fresh = entry.modified() > cutoff;
             if (total <= budget && count <= maxEntries && fresh) continue;
-            long bytes = size(path);
-            if (fresh && total > budget) evicted.add(bytes);
-            delete(path);
-            total -= bytes;
+            if (fresh && total > budget) evicted.add(entry.size());
+            delete(entry.path());
+            total -= entry.size();
             count--;
         }
         return evicted;

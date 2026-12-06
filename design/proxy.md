@@ -62,6 +62,11 @@ Such a directory would have to be the one whose entries change, such as `images`
    - Tool-contributed domains (GitHub, OpenAI, Bob, and user-defined tools) — credential injection is declared in YAML tool definitions via `proxy:` entries (see "Tool-contributed proxy definitions" below)
    - Container registry, Maven, and npm domains — relayed transparently with caching (no auth injection)
 5. The proxy re-encrypts and forwards to the real upstream over TLS, trusting the host's system CA bundle (`SystemTrust.findBundle()`) alone, or the JDK store when there is none; the CLI's own TLS clients add that bundle to the JDK store instead (`SystemTrust.httpClient()`), so both work behind TLS inspection whose CA is in the system store, and the CLI run on a JVM also keeps a CA imported into that JVM's `cacerts` (a native binary's JDK store is fixed at build time).
+   The CLI keeps the `SSLContext` it builds (`SystemTrust.sslContext()`), so each new HTTPS client does not parse the system bundle again.
+   It builds a new one when the bundle's file or the JDK store's file has another identity, mtime or size, or when the `javax.net.ssl.trustStore` properties or the Keychain's reading change.
+   So a CA removed by replacing a store's file, as `update-ca-trust` does, stops being trusted at the next client a running isx builds.
+   A client already built keeps the trust it was given.
+   The key does not see a rewrite in place that keeps the file's size within one mtime tick, so a CA removed that way stays trusted until isx restarts.
    On macOS the Keychain's admin trust joins the bundle for both (`MacKeychainTrust`, #1467); see "Host trust on macOS: the admin domain only" below.
 
 **Host trust on macOS: the admin domain only.**

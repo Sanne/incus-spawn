@@ -197,8 +197,9 @@ public class AiHelpClient {
                 result.add(claudeTarget(name, account));
             }
         });
-        for (var name : apiKeyAccounts(config, OPENAI_NAMESPACE)) result.add(new Target(Provider.OPENAI, name, OPENAI_MODEL));
-        for (var name : apiKeyAccounts(config, GoogleAccounts.NAMESPACE)) result.add(new Target(Provider.GEMINI, name, GEMINI_MODEL));
+        var tree = config.tree();
+        for (var name : apiKeyAccounts(config, tree, OPENAI_NAMESPACE)) result.add(new Target(Provider.OPENAI, name, OPENAI_MODEL));
+        for (var name : apiKeyAccounts(config, tree, GoogleAccounts.NAMESPACE)) result.add(new Target(Provider.GEMINI, name, GEMINI_MODEL));
         return result;
     }
 
@@ -209,8 +210,11 @@ public class AiHelpClient {
      * proxy serves only for its agent's own operations, so it cannot answer, while a key beside it can.
      */
     static List<String> apiKeyAccounts(SpawnConfig config, String namespace) {
-        var tree = config.tree();
-        var names = new ArrayList<>(AccountResolver.accountNames(config, namespace));
+        return apiKeyAccounts(config, config.tree(), namespace);
+    }
+
+    private static List<String> apiKeyAccounts(SpawnConfig config, JqValue tree, String namespace) {
+        var names = new ArrayList<>(AccountResolver.accountNames(tree, namespace, AccountResolver.shapeOf(config, namespace)));
         var preferred = AccountResolver.defaultName(tree, namespace);
         if (names.remove(preferred)) names.addFirst(preferred);
         var result = new ArrayList<String>();
@@ -218,7 +222,7 @@ public class AiHelpClient {
             if (AccountResolver.INHERIT.equals(name)) continue;
             var type = AccountResolver.value(tree, namespace, name, "type");
             if (!type.isBlank() && !type.equals("api-key")) continue;
-            if (!apiKey(config, namespace, name).isBlank()) result.add(name);
+            if (!AccountResolver.value(tree, namespace, name, API_KEY).isBlank()) result.add(name);
         }
         return result;
     }
@@ -319,8 +323,9 @@ public class AiHelpClient {
                     claudeAccount(config, target), onChunk);
             case VERTEX -> streamVertex(question, systemBlocks, target.model(),
                     claudeAccount(config, target), onChunk);
-            case OPENAI -> streamOpenAI(question, String.join("", systemBlocks), target.model(),
-                    targetKey(config, target), HELP, onChunk);
+            case OPENAI -> streamOpenAI(question,
+                    systemBlocks.size() == 1 ? systemBlocks.getFirst() : String.join("", systemBlocks),
+                    target.model(), targetKey(config, target), HELP, onChunk);
             case GEMINI -> streamGemini(question, systemBlocks, target.model(), targetKey(config, target), HELP, onChunk);
         };
     }

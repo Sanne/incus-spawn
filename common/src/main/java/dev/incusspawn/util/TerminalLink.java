@@ -108,9 +108,21 @@ public final class TerminalLink {
      * words a line separator or carriage return stood between.
      */
     public static String plainText(String text) {
-        if (text.codePoints().noneMatch(TerminalLink::actsOnTerminal)) return text;
-        var sb = new StringBuilder(text.length());
-        text.codePoints().forEach(c -> sb.appendCodePoint(actsOnTerminal(c) ? ' ' : c));
+        int len = text.length();
+        int first = -1;
+        for (int i = 0; i < len; i++) {
+            if (actsOnTerminal(text.charAt(i))) {
+                first = i;
+                break;
+            }
+        }
+        if (first < 0) return text;
+        var sb = new StringBuilder(len);
+        sb.append(text, 0, first).append(' ');
+        for (int i = first + 1; i < len; i++) {
+            char c = text.charAt(i);
+            sb.append(actsOnTerminal(c) ? ' ' : c);
+        }
         return sb.toString();
     }
 
@@ -120,9 +132,21 @@ public final class TerminalLink {
 
     /** Drops what a terminal may act on ({@link OutputFormat#isControl}): C1 included, as U+009B is an 8-bit CSI. */
     private static String sanitize(String s) {
-        if (s.codePoints().noneMatch(OutputFormat::isControl)) return s;
-        var sb = new StringBuilder(s.length());
-        s.codePoints().filter(c -> !OutputFormat.isControl(c)).forEach(sb::appendCodePoint);
+        int len = s.length();
+        int first = -1;
+        for (int i = 0; i < len; i++) {
+            if (OutputFormat.isControl(s.charAt(i))) {
+                first = i;
+                break;
+            }
+        }
+        if (first < 0) return s;
+        var sb = new StringBuilder(len);
+        sb.append(s, 0, first);
+        for (int i = first + 1; i < len; i++) {
+            char c = s.charAt(i);
+            if (!OutputFormat.isControl(c)) sb.append(c);
+        }
         return sb.toString();
     }
 }

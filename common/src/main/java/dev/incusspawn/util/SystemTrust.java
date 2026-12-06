@@ -11,6 +11,8 @@ import java.io.InputStream;
 import java.net.http.HttpClient;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
 import java.security.KeyStoreException;
@@ -29,8 +31,12 @@ import java.util.List;
  * The bundle's certificates are added to the JDK store, never in place of it: a CA a user
  * imported into a JVM's {@code cacerts} or named with {@code javax.net.ssl.trustStore} (the usual
  * workaround before this) keeps working, and a bundle that cannot be read leaves the JDK store as
- * before. Nothing is cached: this class is initialized at image build time, and the store may
- * change while a long-running isx is up.
+ * before. The built {@link SSLContext} is kept at run time, never at image build time, and built
+ * again when the bundle's file or the JDK store's file ({@link #jdkStore}) has another identity,
+ * mtime or size, or the {@code javax.net.ssl.trustStore} properties or the Keychain's reading
+ * change. A CA removed by replacing a store's file, as {@code update-ca-trust} does, or by a
+ * rewrite that changes its size or mtime, stops being trusted at the next call; one removed by an
+ * in-place rewrite that keeps the file's size within one mtime tick stays trusted until isx restarts.
  * <p>
  * On macOS an inspection CA is in the Keychain, not in {@code /etc/ssl/cert.pem}, so the
  * certificates an administrator trusts for SSL there are added too, and those an administrator or
@@ -45,11 +51,26 @@ public final class SystemTrust {
             "/etc/ssl/certs/ca-certificates.crt",                   // Debian, Ubuntu
             "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem");   // RHEL, CentOS
 
+    private record CacheKey(FileStamp bundle, FileStamp jdkStore, String trustStore, String trustStoreType,
+                            String trustStoreProvider, String trustStorePassword, MacKeychainTrust.Trust keychain) {}
+
+    /** A file's identity, mtime and size, which replacing or rewriting it changes; all null when it is absent. */
+    private record FileStamp(Path path, Object fileKey, FileTime modified, long size) {}
+
+    private record CachedContext(CacheKey key, SSLContext context) {}
+
+    /** Runtime-only cache; stays null at image build time. */
+    private static volatile CachedContext cached;
+
     private SystemTrust() {}
 
     /** The first system CA bundle (PEM) that exists, or null. */
     public static Path findBundle() {
-        return CA_BUNDLES.stream().map(Path::of).filter(Files::exists).findFirst().orElse(null);
+        for (var candidate : CA_BUNDLES) {
+            var path = Path.of(candidate);
+            if (Files.exists(path)) return path;
+        }
+        return null;
     }
 
     /** An {@code HttpClient} builder that trusts the system CA store. */
@@ -63,14 +84,68 @@ public final class SystemTrust {
      * {@code HTTPS} on it before the handshake, as {@code DumpProxy.openUpstream} does.
      */
     public static SSLContext sslContext() {
-        return sslContext(findBundle(), keychain());
+        return sslContext(findBundle(), jdkStore(), keychain());
+    }
+
+    /**
+     * {@link #sslContext(Path, MacKeychainTrust.Trust)}, kept while {@code bundle}, {@code jdkStore},
+     * the trust store properties and {@code keychain} are as they were for the kept one.
+     */
+    static SSLContext sslContext(Path bundle, Path jdkStore, MacKeychainTrust.Trust keychain) {
+        CacheKey key;
+        try {
+            key = new CacheKey(stamp(bundle), stamp(jdkStore),
+                    System.getProperty("javax.net.ssl.trustStore"),
+                    System.getProperty("javax.net.ssl.trustStoreType"),
+                    System.getProperty("javax.net.ssl.trustStoreProvider"),
+                    System.getProperty("javax.net.ssl.trustStorePassword"),
+                    keychain);
+        } catch (IOException e) {
+            return sslContext(bundle, keychain);
+        }
+        var hit = cached;
+        if (hit != null && hit.key().equals(key)) return hit.context();
+        var bundled = bundleCertificates(bundle);
+        var built = sslContext(bundled, keychain);
+        // A bundle that could not be read or parsed is left out, and asked again next time: making
+        // it readable (chmod) or a read that failed once changes none of the stamp, so a kept
+        // context would never add it
+        if (bundle == null || bundled != null) cached = new CachedContext(key, built);
+        return built;
+    }
+
+    /**
+     * The file the JDK's default trust manager reads, or null when there is none to watch: the
+     * one {@code javax.net.ssl.trustStore} names, else the JVM's {@code jssecacerts} or
+     * {@code cacerts}. A native binary has no {@code java.home}, its store being baked in.
+     */
+    static Path jdkStore() {
+        var named = System.getProperty("javax.net.ssl.trustStore");
+        if (named != null && !named.isBlank() && !"NONE".equals(named)) return Path.of(named);
+        var javaHome = System.getProperty("java.home");
+        if (javaHome == null || javaHome.isBlank()) return null;
+        var security = Path.of(javaHome, "lib", "security");
+        var jsse = security.resolve("jssecacerts");
+        return Files.exists(jsse) ? jsse : security.resolve("cacerts");
+    }
+
+    /** Follows symlinks: /etc/ssl/cert.pem points at the extracted bundle, whose replacement changes the target. */
+    private static FileStamp stamp(Path file) throws IOException {
+        if (file == null || !Files.exists(file)) return new FileStamp(file, null, null, -1);
+        var attrs = Files.readAttributes(file, BasicFileAttributes.class);
+        return new FileStamp(file, attrs.fileKey(), attrs.lastModifiedTime(), attrs.size());
     }
 
     /** A TLS context trusting {@link #anchors}: {@code bundle} may be null. */
     static SSLContext sslContext(Path bundle, MacKeychainTrust.Trust keychain) {
+        return sslContext(bundleCertificates(bundle), keychain);
+    }
+
+    /** A TLS context trusting {@link #anchors} with the bundle's certificates already read: {@code bundled} may be null. */
+    private static SSLContext sslContext(List<X509Certificate> bundled, MacKeychainTrust.Trust keychain) {
         try {
             var tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
-            tmf.init(anchors(bundle, keychain));
+            tmf.init(anchors(bundled, keychain));
             var tls = SSLContext.getInstance("TLS");
             tls.init(null, DeniedChainTrustManager.wrap(tmf.getTrustManagers(), keychain), null);
             return tls;
@@ -109,6 +184,10 @@ public final class SystemTrust {
 
     /** The JDK store's anchors, then the bundle's and the Keychain's, less what the Keychain denied. */
     static KeyStore anchors(Path bundle, MacKeychainTrust.Trust keychain) throws GeneralSecurityException {
+        return anchors(bundleCertificates(bundle), keychain);
+    }
+
+    private static KeyStore anchors(List<X509Certificate> bundled, MacKeychainTrust.Trust keychain) throws GeneralSecurityException {
         var anchors = KeyStore.getInstance("PKCS12");
         try {
             anchors.load(null, null);
@@ -116,7 +195,6 @@ public final class SystemTrust {
             throw new KeyStoreException(e);
         }
         var certs = jdkAnchors();
-        var bundled = bundleCertificates(bundle);
         if (bundled != null) certs.addAll(bundled);
         int i = 0;
         for (var cert : withKeychain(certs, keychain)) anchors.setCertificateEntry("anchor-" + i++, cert);

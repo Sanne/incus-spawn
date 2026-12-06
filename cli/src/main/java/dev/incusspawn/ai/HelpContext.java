@@ -32,16 +32,14 @@ public class HelpContext {
             "help/design/mcp.md", "help/design/native-image.md", "help/design/network.md", "help/design/proxy.md",
             "help/design/storage.md", "help/design/templates.md", "help/design/terminal.md", "help/design/testing.md",
             "help/design/upstream.md", "help/design/visual-language.md");
-    private static volatile String cachedBasePrompt;
+    private static volatile String cachedDocumentation;
 
     static String introduction(BuildInfo build) {
         return "You are the built-in help assistant for incus-spawn (isx) version " + build.displayVersion() + ".\n\n";
     }
 
-    private static String basePrompt() {
-        var cached = cachedBasePrompt;
-        if (cached != null) return cached;
-        var sb = new StringBuilder();
+    private static String buildDocumentation() {
+        var sb = new StringBuilder(2 * 1024 * 1024);
         sb.append(introduction(BuildInfo.instance()));
         sb.append("""
                 Output renders in a plain-text terminal. Do not use markdown \
@@ -97,9 +95,9 @@ public class HelpContext {
                 sb.append(content).append("\n\n");
             }
         }
-        cached = sb.toString();
-        cachedBasePrompt = cached;
-        return cached;
+        sb.append("The user is running on ").append(Platform.isMacOS() ? "macOS" : "Linux")
+                .append(" (").append(System.getProperty("os.arch", "unknown")).append(").\n\n");
+        return sb.toString();
     }
 
     /**
@@ -114,8 +112,11 @@ public class HelpContext {
 
     /** The fixed first block: instructions, the documentation, and the host platform. */
     public static String documentation() {
-        return basePrompt() + "The user is running on " + (Platform.isMacOS() ? "macOS" : "Linux")
-                + " (" + System.getProperty("os.arch", "unknown") + ").\n\n";
+        var cached = cachedDocumentation;
+        if (cached != null) return cached;
+        cached = buildDocumentation();
+        cachedDocumentation = cached;
+        return cached;
     }
 
     /**
