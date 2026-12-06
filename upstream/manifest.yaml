@@ -287,24 +287,26 @@ items:
     gates: [kernel-mac-verified]
   alpine-minirootfs:
     class: mechanical
-    # 3.24.x only: the successors feed lists the latest stable release, so Alpine 3.25 opens an issue.
+    # The pinned series only: the successors feed lists the latest stable release, so a new series
+    # opens an issue. Alpine lists each series on its own page, so the URLs name {series}: a person's
+    # move to the next series is derived from that series' page with no manifest change (#2935).
     within: series
     cooling: 0
     judgement: design
     source:
       type: signed-file
       index:
-        url: https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/x86_64/
-        regex: 'alpine-minirootfs-(3\.24\.[0-9]+)-x86_64\.tar\.gz'
+        url: https://dl-cdn.alpinelinux.org/alpine/v{series}/releases/x86_64/
+        regex: 'alpine-minirootfs-([0-9]+\.[0-9]+\.[0-9]+)-x86_64\.tar\.gz'
       successors:
         url: https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64/latest-releases.yaml
         regex: ' +version: ([0-9]+\.[0-9]+\.[0-9]+)'
       files:
         x86_64:
-          url: https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/x86_64/alpine-minirootfs-{version}-x86_64.tar.gz
+          url: https://dl-cdn.alpinelinux.org/alpine/v{series}/releases/x86_64/alpine-minirootfs-{version}-x86_64.tar.gz
           proof: artifact
         aarch64:
-          url: https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/aarch64/alpine-minirootfs-{version}-aarch64.tar.gz
+          url: https://dl-cdn.alpinelinux.org/alpine/v{series}/releases/aarch64/alpine-minirootfs-{version}-aarch64.tar.gz
           proof: artifact
       pins:
         - file: appliance/build.sh
