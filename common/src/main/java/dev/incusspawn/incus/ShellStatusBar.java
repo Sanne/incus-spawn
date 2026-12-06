@@ -308,6 +308,10 @@ public class ShellStatusBar {
         /** The CSI being read: its first two parameters, which one, and whether it is not plain. */
         private int csiTop, csiBottom, csiParam;
         private boolean csiNotPlain;
+        /** Whether the CSI being read has a private prefix, and whether its intermediate is {@code !}. */
+        private boolean csiPrivate, csiBang;
+        /** Whether the ESC sequence being read has an intermediate byte: then {@code c} is not RIS. */
+        private boolean escIntermediate;
         /**
          * Whether the child's last {@code CSI top;bottom r} set a bounded region of its own, which
          * lies within the guest's rows and so above the bar: then the bar leaves it alone. A
@@ -350,6 +354,7 @@ public class ShellStatusBar {
                     case GROUND -> {
                         if (b == 0x1B) {
                             state = State.ESC;
+                            escIntermediate = false;
                             continuationBytes = 0;
                         } else if ((b & 0xC0) == 0x80) {
                             if (continuationBytes > 0) continuationBytes--;
@@ -359,21 +364,37 @@ public class ShellStatusBar {
                     }
                     case ESC -> state = afterEscape(b);
                     case CSI -> {
-                        if (b == 0x1B) state = State.ESC; // starts a new sequence
+                        if (b == 0x1B) { // starts a new sequence
+                            state = State.ESC;
+                            escIntermediate = false;
+                        }
                         else if (b >= '0' && b <= '9') addDigit(b - '0');
                         else if (b == ';') csiParam++;
-                        else if (b >= 0x3A && b <= 0x3F || b >= 0x20 && b <= 0x2F) csiNotPlain = true;
+                        else if (b >= 0x3A && b <= 0x3F || b >= 0x20 && b <= 0x2F) {
+                            if (b >= 0x3C && b <= 0x3F) csiPrivate = true;
+                            if (b == '!' && !csiNotPlain) csiBang = true;
+                            else csiBang = false;
+                            csiNotPlain = true;
+                        }
                         else if (b >= 0x40 && b <= 0x7E) {
                             state = State.GROUND;
                             if (b == 'r' && !csiNotPlain) childRegionBottom = csiBottom;
+                            // DECSTR, a soft reset, gives the terminal its full screen back
+                            if (b == 'p' && csiBang && !csiPrivate) childRegionBottom = 0;
                         }
                     }
                     case OSC -> {
                         if (b == 0x07) state = State.GROUND;
-                        else if (b == 0x1B) state = State.STRING_ESC;
+                        else if (b == 0x1B) {
+                            state = State.STRING_ESC;
+                            escIntermediate = false;
+                        }
                     }
                     case STRING -> {
-                        if (b == 0x1B) state = State.STRING_ESC;
+                        if (b == 0x1B) {
+                            state = State.STRING_ESC;
+                            escIntermediate = false;
+                        }
                     }
                     // ST ends the string; ESC and anything else aborts it and starts a sequence.
                     case STRING_ESC -> state = b == '\\' ? State.GROUND : afterEscape(b);
@@ -390,8 +411,12 @@ public class ShellStatusBar {
         private State afterEscape(int b) {
             if (b == '[') {
                 csiTop = csiBottom = csiParam = 0;
-                csiNotPlain = false;
+                csiNotPlain = csiPrivate = csiBang = false;
             }
+            // RIS, a full reset, gives the terminal its full screen back
+            if (b == 'c' && !escIntermediate) childRegionBottom = 0;
+            if (b == 0x1B) escIntermediate = false;
+            else if (b >= 0x20 && b <= 0x2F) escIntermediate = true;
             return switch (b) {
                 case '[' -> State.CSI;
                 case ']' -> State.OSC;
