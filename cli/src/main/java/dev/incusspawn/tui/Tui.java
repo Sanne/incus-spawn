@@ -130,12 +130,14 @@ public class Tui {
     private boolean holdingStatus;
     /** The latest status message that arrived while {@link #holdingStatus}; shown after the next key. */
     private String deferredStatus;
+    private SpawnConfig templateDetailConfig;
     private final TemplateDetailView templateDetail = new TemplateDetailView(modal, theme,
             new TemplateDetailView.Source() {
                 @Override public Map<String, dev.incusspawn.config.ImageDef> imageDefs() { return imageDefs; }
                 @Override public List<String> autoDeps(List<String> explicitTools) { return instanceActions.collectAutoDeps(explicitTools); }
                 @Override public java.nio.file.Path hostRepoMatch(String cloneUrl) {
-                    return resolveHostRepoMatch(cloneUrl, SpawnConfig.load());
+                    if (templateDetailConfig == null) templateDetailConfig = SpawnConfig.load();
+                    return resolveHostRepoMatch(cloneUrl, templateDetailConfig);
                 }
                 @Override public boolean definitionChanged(String template) { return templatesDefChanged.contains(template); }
                 @Override public boolean parentRebuilt(String template) { return templatesParentRebuilt.contains(template); }
@@ -1053,6 +1055,7 @@ public class Tui {
         markedInstances.retainAll(entries.stream().map(InstanceInfo::name).collect(java.util.stream.Collectors.toSet()));
         allTemplateEntries = new ArrayList<>(templateEntries);
         allEntries = new ArrayList<>(entries);
+        templateDetail.invalidate();
         rebuildRowData();
     }
 
@@ -1271,6 +1274,7 @@ public class Tui {
 
         // F3: Show template details
         if (key.isKey(KeyCode.F3)) {
+            templateDetailConfig = null;
             templateDetail.open();
             mode = Mode.TEMPLATE_DETAIL;
             return true;
