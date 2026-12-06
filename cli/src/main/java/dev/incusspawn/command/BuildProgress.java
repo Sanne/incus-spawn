@@ -255,24 +255,38 @@ final class BuildProgress {
     }
 
     /**
-     * Shared dnf options: keep the download cache, cap metadata refresh, skip
-     * docs, and parallelize downloads. {@code max_parallel_downloads} is bounded
-     * to dnf's practical ceiling (20) and scaled to the host's logical cores so
-     * beefier machines fetch more concurrently — the download phase is the only
-     * parallelizable part; the rpm transaction itself is serial.
+     * Shared dnf options that do not depend on the host: keep the download cache,
+     * cap metadata refresh, and skip docs. {@code max_parallel_downloads} is added
+     * at run time in {@link #dnfCommand} from {@link CpuInfo#logicalCores()} so the
+     * native image never bakes the builder's core count into the image heap.
      */
-    private static final String[] DNF_BASE_OPTS = {
+    private static final String[] DNF_STATIC_OPTS = {
             "--setopt=keepcache=true",
             "--setopt=metadata_expire=3600",
             "--setopt=tsflags=nodocs",
-            "--setopt=max_parallel_downloads=" + Math.min(20, Math.max(8, CpuInfo.logicalCores())),
     };
 
     /** Build a full {@code dnf} command line: {@code dnf <shared opts> <rest>}. */
     static String[] dnfCommand(String... rest) {
-        var cmd = new ArrayList<String>();
+        var cmd = new ArrayList<String>(1 + DNF_STATIC_OPTS.length + 1 + rest.length);
         cmd.add("dnf");
-        cmd.addAll(List.of(DNF_BASE_OPTS));
+        cmd.addAll(List.of(DNF_STATIC_OPTS));
+        // Bounded to dnf's practical ceiling (20) and scaled to the host's logical cores;
+        // the download phase is the only parallelizable part; the rpm transaction is serial.
+        cmd.add("--setopt=max_parallel_downloads=" + Math.min(20, Math.max(8, CpuInfo.logicalCores())));
+        cmd.addAll(List.of(rest));
+        return cmd.toArray(String[]::new);
+    }
+
+    /**
+     * Build a {@code dnf} command line with only the host-independent options (no
+     * {@code max_parallel_downloads}), for single-package static commands such as
+     * {@link GuestFlushes#INSTALL} that stay build-time constants.
+     */
+    static String[] dnfStaticCommand(String... rest) {
+        var cmd = new ArrayList<String>(1 + DNF_STATIC_OPTS.length + rest.length);
+        cmd.add("dnf");
+        cmd.addAll(List.of(DNF_STATIC_OPTS));
         cmd.addAll(List.of(rest));
         return cmd.toArray(String[]::new);
     }

@@ -436,4 +436,17 @@ class BuildProgressTest {
         assertEquals("    Downloading image...\n", shown[0]);
         assertEquals("", shown[1]);
     }
+
+    @Test
+    void dnfCommandAddsParallelDownloadsAtRuntimeWhileStaticCommandOmitsHostCount() {
+        var dynamic = java.util.List.of(BuildProgress.dnfCommand("install", "-y", "git"));
+        assertTrue(dynamic.stream().anyMatch(arg -> arg.startsWith("--setopt=max_parallel_downloads=")),
+                "dnfCommand should include host-derived max_parallel_downloads: " + dynamic);
+
+        var staticCmd = java.util.List.of(BuildProgress.dnfStaticCommand("install", "-y", "libeatmydata"));
+        assertFalse(staticCmd.stream().anyMatch(arg -> arg.startsWith("--setopt=max_parallel_downloads=")),
+                "dnfStaticCommand must stay free of host CPU count: " + staticCmd);
+        assertFalse(GuestFlushes.INSTALL.contains("max_parallel_downloads"),
+                "GuestFlushes.INSTALL is a build-time constant and must not bake builder core count");
+    }
 }

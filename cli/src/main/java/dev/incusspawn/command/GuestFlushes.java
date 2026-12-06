@@ -41,7 +41,7 @@ final class GuestFlushes {
      * and dnf's output when the install failed, or nothing when the loader refused the library.
      */
     static final String INSTALL = "if rpm -q --quiet " + PACKAGE + "; then s=present; "
-            + "elif out=$(" + String.join(" ", BuildProgress.dnfCommand("install", "-y", "-q",
+            + "elif out=$(" + String.join(" ", BuildProgress.dnfStaticCommand("install", "-y", "-q",
                     // Without its weak dependency, the eatmydata script, which would keep it from being removed
                     "--setopt=install_weak_deps=False", PACKAGE))
             + " 2>&1); then s=installed; else echo " + DNF_FAILED + "; printf '%s\\n' \"$out\"; exit 0; fi; "
