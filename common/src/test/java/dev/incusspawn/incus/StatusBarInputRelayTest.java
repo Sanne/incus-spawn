@@ -131,4 +131,16 @@ class StatusBarInputRelayTest {
         assertEquals(0, runs.get(), "no action may run from a menu nobody sees");
     }
 
+    @Test
+    void onATerminalTooSmallForTheMenuF12IsTheShells() throws Exception {
+        var bar = new ShellStatusBar("dev-1", new ByteArrayOutputStream());
+        bar.setMenuActions(List.of(action()), null);
+        bar.setup(80, 2, false);
+        var parser = IncusApi.inputParserFor(bar);
+        var shell = new Shell();
+        var input = new byte[]{'a', F12[0], F12[1], F12[2], F12[3], F12[4], 'b'};
+        IncusApi.relayInput(input, input.length, parser, bar, shell);
+        assertFalse(bar.isMenuActive());
+        assertArrayEquals(input, shell.received.toByteArray());
+    }
 }

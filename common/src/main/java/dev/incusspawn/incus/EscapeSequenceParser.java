@@ -48,6 +48,8 @@ public class EscapeSequenceParser {
     // Several keys can be down when a shortcut closes the menu.
     private final boolean[] menuPress = new boolean[127];
     private boolean menuOwnsF12;
+    /** The bytes of the last F12 press taken out of the input, for {@link #giveF12Back}. */
+    private byte[] lastF12 = new byte[0];
     private int pendingLen = 0;
     // Kitty's modifier bits of the last event kittyEvent read, less Caps Lock and Num Lock.
     private int eventModifiers;
@@ -65,6 +67,15 @@ public class EscapeSequenceParser {
 
     public boolean isMenuMode() {
         return menuMode;
+    }
+
+    /**
+     * The last F12 press, for the shell after all, when the menu could not open: its repeats and
+     * release are then the shell's too, as with any F12 the menu does not own.
+     */
+    public byte[] giveF12Back() {
+        menuOwnsF12 = false;
+        return lastF12.clone();
     }
 
     /**
@@ -154,6 +165,9 @@ public class EscapeSequenceParser {
                 if (Math.abs(event) == 1) {
                     menuOwnsF12 = event == 1;
                     if (menuOwnsF12) {
+                        lastF12 = new byte[pendingLen + 1];
+                        System.arraycopy(pending, 0, lastF12, 0, pendingLen);
+                        lastF12[pendingLen] = data[i];
                         reset();
                         return Result.f12(out, outLen, i + 1 - off);
                     }

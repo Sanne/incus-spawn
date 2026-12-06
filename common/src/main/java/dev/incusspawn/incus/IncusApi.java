@@ -2094,8 +2094,13 @@ class IncusApi {
                     parser.setMenuMode(false);
                 } else {
                     statusBar.showMenu();
-                    // Not when the bar has no room to show it, which leaves it closed
-                    parser.setMenuMode(statusBar.isMenuActive());
+                    if (statusBar.isMenuActive()) {
+                        parser.setMenuMode(true);
+                    } else {
+                        // No room to show it: F12 is the shell's, as with no bar (mc binds it)
+                        var f12 = parser.giveF12Back();
+                        ws.sendData(f12, 0, f12.length);
+                    }
                 }
             } else if (parser.isMenuMode() && result.menuKey() != 0) {
                 if (!statusBar.isMenuActive()) {
