@@ -453,7 +453,7 @@ final class ApiActivity {
                 return;
             }
             tap = new UsageTap(contentType != null
-                    && contentType.toLowerCase(java.util.Locale.ROOT).startsWith("text/event-stream"));
+                    && contentType.regionMatches(true, 0, "text/event-stream", 0, 17));
         }
 
         /** One chunk of the response being relayed. */
@@ -524,7 +524,7 @@ final class ApiActivity {
 
         private final boolean eventStream;
         private final int limit;
-        private byte[] pending = new byte[1024];
+        private byte[] pending;
         private int count;
         private final Usage usage = new Usage();
         private boolean overflow;
@@ -537,17 +537,31 @@ final class ApiActivity {
         }
 
         void accept(Buffer chunk) {
-            int from = 0;
-            int length = chunk.length();
+            var buf = ((io.vertx.core.internal.buffer.BufferInternal) chunk).getByteBuf();
+            int from = buf.readerIndex();
+            int end = from + buf.readableBytes();
+            if (from == end) return;
             if (eventStream) {
-                for (int i = 0; i < length; i++) {
-                    if (chunk.getByte(i) != '\n') continue;
-                    append(chunk, from, i);
-                    line();
-                    from = i + 1;
+                while (from < end) {
+                    int nl = buf.indexOf(from, end, (byte) '\n');
+                    if (nl < 0) break;
+                    if (count == 0 && !overflow) {
+                        int lineLen = nl - from;
+                        if (lineLen <= limit && lineLen >= DATA.length + USAGE.length
+                                && matchesBytes(buf, from, DATA)
+                                && containsBytes(buf, from + DATA.length, nl, USAGE)) {
+                            var slice = new byte[lineLen - DATA.length];
+                            buf.getBytes(from + DATA.length, slice);
+                            readBytes(slice);
+                        }
+                    } else {
+                        append(buf, from, nl);
+                        line();
+                    }
+                    from = nl + 1;
                 }
             }
-            append(chunk, from, length);
+            append(buf, from, end);
         }
 
         /** The model the response names, or null; a stream names it in {@code message_start}. */
@@ -563,28 +577,57 @@ final class ApiActivity {
                 read(0, count);
             }
             count = 0;
+            pending = null;
             return seen ? usage : null;
         }
 
-        private void append(Buffer chunk, int from, int to) {
+        private void append(io.netty.buffer.ByteBuf buf, int from, int to) {
             int length = to - from;
-            if (overflow || length == 0) return;
+            if (overflow || length <= 0) return;
             if (count + length > limit) {
                 overflow = true;
                 count = 0;
                 return;
             }
-            if (count + length > pending.length) {
+            if (pending == null) {
+                pending = new byte[Math.min(limit, Math.max(1024, count + length))];
+            } else if (count + length > pending.length) {
                 pending = java.util.Arrays.copyOf(pending, Math.min(limit, Math.max(count + length, pending.length * 2)));
             }
-            chunk.getBytes(from, to, pending, count);
+            buf.getBytes(from, pending, count, length);
             count += length;
+        }
+
+        private static boolean matchesBytes(io.netty.buffer.ByteBuf buf, int offset, byte[] prefix) {
+            for (int i = 0; i < prefix.length; i++) {
+                if (buf.getByte(offset + i) != prefix[i]) return false;
+            }
+            return true;
+        }
+
+        private static boolean containsBytes(io.netty.buffer.ByteBuf buf, int from, int to, byte[] needle) {
+            int limit = to - needle.length;
+            byte first = needle[0];
+            for (int i = from; i <= limit; i++) {
+                if (buf.getByte(i) != first) continue;
+                boolean match = true;
+                for (int k = 1; k < needle.length; k++) {
+                    if (buf.getByte(i + k) != needle[k]) {
+                        match = false;
+                        break;
+                    }
+                }
+                if (match) return true;
+            }
+            return false;
         }
 
         private void line() {
             var whole = !overflow;
             overflow = false;
-            if (whole && startsWith(DATA) && contains(USAGE)) read(DATA.length, count - DATA.length);
+            if (whole && count >= DATA.length + USAGE.length && startsWith(DATA) && contains(USAGE)) {
+                read(DATA.length, count - DATA.length);
+            }
             count = 0;
         }
 
@@ -605,15 +648,25 @@ final class ApiActivity {
 
         /** A model name is the upstream's, shown beside the guest's: bounded, with no control character. */
         private static String bounded(String name) {
-            var b = new StringBuilder();
-            name.codePoints().limit(100).forEach(cp -> b.appendCodePoint(Character.isISOControl(cp) ? ' ' : cp));
+            var b = new StringBuilder(Math.min(name.length(), 100));
+            int cps = 0;
+            for (int i = 0; i < name.length() && cps < 100; ) {
+                int cp = name.codePointAt(i);
+                b.appendCodePoint(Character.isISOControl(cp) ? ' ' : cp);
+                i += Character.charCount(cp);
+                cps++;
+            }
             return b.toString();
         }
 
         private void read(int offset, int length) {
+            readBytes(java.util.Arrays.copyOfRange(pending, offset, offset + length));
+        }
+
+        private void readBytes(byte[] slice) {
             JqValue node;
             try {
-                node = Jjq.parseForeign(java.util.Arrays.copyOfRange(pending, offset, offset + length), "the API event");
+                node = Jjq.parseForeign(slice, "the API event");
             } catch (RuntimeException e) {
                 return;
             }

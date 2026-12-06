@@ -127,8 +127,8 @@ class VertexBodyRewriter {
 
     // Containers: bit d of isObject/emittedAny is depth d (1-based); the top object is depth 1
     private int depth;
-    private final long[] isObject = new long[MAX_DEPTH / 64 + 2];
-    private final long[] emittedAny = new long[MAX_DEPTH / 64 + 2];
+    private long[] isObject = new long[2];
+    private long[] emittedAny = new long[2];
     /** The depth from which everything is skipped (0: none). */
     private int skipFrom;
     /** The depth of the cache_control object being copied, whose members' values are copied as they are. */
@@ -180,8 +180,8 @@ class VertexBodyRewriter {
     private boolean stream;
     private final Set<String> dropped = new java.util.LinkedHashSet<>();
 
-    // Output of the chunk being read
-    private byte[] out = new byte[8192];
+    // Output of the chunk being read (allocated lazily on first emit)
+    private byte[] out;
     private int outLen;
 
     VertexBodyRewriter(String originalPath, String projectId, String region, Consumer<Buffer> output) {
@@ -208,9 +208,50 @@ class VertexBodyRewriter {
     }
 
     void accept(Buffer chunk) throws InvalidBody, RefusedBody {
-        var bytes = chunk.getBytes();
+        var buf = ((io.vertx.core.internal.buffer.BufferInternal) chunk).getByteBuf();
+        int readable = buf.readableBytes();
+        if (readable == 0) return;
         try {
-            for (var b : bytes) step(b & 0xff);
+            if (buf.hasArray()) {
+                byte[] src = buf.array();
+                int idx = buf.arrayOffset() + buf.readerIndex();
+                int end = idx + readable;
+                while (idx < end) {
+                    if (state == STRING && !inKey && !validateUnicode && escape == 0) {
+                        int start = idx;
+                        while (idx < end) {
+                            byte v = src[idx];
+                            if (v == '"' || v == '\\') break;
+                            idx++;
+                        }
+                        int run = idx - start;
+                        if (run > 0 && (passthrough || valueMode == EMIT)) {
+                            emitBulk(src, start, run, readable);
+                        }
+                        if (idx == end) break;
+                    }
+                    step(src[idx++] & 0xff);
+                }
+            } else {
+                int idx = buf.readerIndex();
+                int end = idx + readable;
+                while (idx < end) {
+                    if (state == STRING && !inKey && !validateUnicode && escape == 0) {
+                        int start = idx;
+                        while (idx < end) {
+                            byte v = buf.getByte(idx);
+                            if (v == '"' || v == '\\') break;
+                            idx++;
+                        }
+                        int run = idx - start;
+                        if (run > 0 && (passthrough || valueMode == EMIT)) {
+                            emitBulk(buf, start, run, readable);
+                        }
+                        if (idx == end) break;
+                    }
+                    step(buf.getByte(idx++) & 0xff);
+                }
+            }
         } finally {
             flush();
         }
@@ -399,6 +440,12 @@ class VertexBodyRewriter {
     private void openContainer(boolean object) throws InvalidBody {
         if (depth == MAX_DEPTH) throw new InvalidBody("nested deeper than " + MAX_DEPTH + " levels");
         depth++;
+        int word = depth >> 6;
+        if (word >= isObject.length) {
+            int nextLen = Math.min(MAX_DEPTH / 64 + 2, isObject.length * 2);
+            isObject = Arrays.copyOf(isObject, nextLen);
+            emittedAny = Arrays.copyOf(emittedAny, nextLen);
+        }
         set(isObject, depth, object);
         set(emittedAny, depth, false);
         if (valueMode == SKIP && skipFrom == 0) skipFrom = depth;
@@ -464,7 +511,7 @@ class VertexBodyRewriter {
         keyRawOverflow = false;
         keyStreaming = false;
         keyName.setLength(0);
-        keyNameMatchable = true;
+        keyNameMatchable = keyInterpreted;
         beginString(true);
         keyByte('"');
     }
@@ -509,9 +556,13 @@ class VertexBodyRewriter {
         for (int i = 0; i < keyRawLen; i++) emit(keyRaw[i]);
     }
 
+    private boolean keyNameEquals(String expected) {
+        return keyNameMatchable && keyName.length() == expected.length()
+                && expected.contentEquals(keyName);
+    }
+
     private void endKey() throws RefusedBody {
         inKey = false;
-        var name = keyNameMatchable ? keyName.toString() : null;
         var mode = modeAt(depth);
         nextIsCacheControl = false;
         nextIsTools = false;
@@ -519,6 +570,7 @@ class VertexBodyRewriter {
         if (mode != EMIT) {
             valueMode = mode;
         } else if (depth == 1) {
+            var name = keyNameMatchable ? keyName.toString() : null;
             if (translating() && "model".equals(name)) {
                 if (++modelSeen > 1) throw new RefusedBody("the body names its model twice");
                 valueMode = MODEL;
@@ -535,13 +587,13 @@ class VertexBodyRewriter {
             }
         } else if (depth == ccDepth) {
             // Everything below a cache_control member is copied as it is (openContainer)
-            valueMode = "scope".equals(name) ? SKIP : EMIT;
-        } else if (isToolDefinition() && "strict".equals(name)) {
+            valueMode = keyNameEquals("scope") ? SKIP : EMIT;
+        } else if (isToolDefinition() && keyNameEquals("strict")) {
             valueMode = SKIP;
             if (dropped.size() < MAX_DROPPED_NAMES) dropped.add(TOOL_STRICT);
         } else {
             valueMode = EMIT;
-            nextIsCacheControl = translating() && "cache_control".equals(name) && (rawFrom == 0);
+            nextIsCacheControl = translating() && rawFrom == 0 && keyNameEquals("cache_control");
         }
         if (valueMode == EMIT && !keyStreaming) writeMemberStart();
         if (valueMode == EMIT) emit(':');
@@ -778,20 +830,51 @@ class VertexBodyRewriter {
 
     // --- Output ---
 
+    private void ensureCapacity(int additional, int hint) {
+        int needed = outLen + additional;
+        if (out == null) {
+            out = new byte[Math.max(256, Math.max(needed, Math.min(hint, 65536)))];
+        } else if (needed > out.length) {
+            out = Arrays.copyOf(out, Math.max(needed, out.length * 2));
+        }
+    }
+
     private void emit(int b) {
-        if (outLen == out.length) out = Arrays.copyOf(out, out.length * 2);
+        if (out == null) out = new byte[1024];
+        else if (outLen == out.length) out = Arrays.copyOf(out, out.length * 2);
         out[outLen++] = (byte) b;
     }
 
+    private void emitBulk(byte[] src, int offset, int length, int chunkHint) {
+        ensureCapacity(length, chunkHint);
+        System.arraycopy(src, offset, out, outLen, length);
+        outLen += length;
+    }
+
+    private void emitBulk(io.netty.buffer.ByteBuf src, int offset, int length, int chunkHint) {
+        ensureCapacity(length, chunkHint);
+        src.getBytes(offset, out, outLen, length);
+        outLen += length;
+    }
+
     private void emitAscii(String s) {
-        for (int i = 0; i < s.length(); i++) emit(s.charAt(i));
+        ensureCapacity(s.length(), s.length());
+        for (int i = 0; i < s.length(); i++) out[outLen++] = (byte) s.charAt(i);
     }
 
     private void flush() {
         if (outLen == 0) return;
-        output.accept(Buffer.buffer(Arrays.copyOf(out, outLen)));
+        Buffer delivered;
+        if (outLen >= out.length / 2 || out.length <= 1024) {
+            delivered = io.vertx.core.internal.buffer.BufferInternal.buffer(
+                    io.netty.buffer.Unpooled.wrappedBuffer(out, 0, outLen));
+            out = null;
+        } else {
+            delivered = Buffer.buffer(Arrays.copyOf(out, outLen));
+            if (out.length > 65536) out = null;
+        }
         outLen = 0;
-        if (out.length > 65536) out = new byte[8192];
+        output.accept(delivered);
     }
 
     private static boolean isWhitespace(int b) {

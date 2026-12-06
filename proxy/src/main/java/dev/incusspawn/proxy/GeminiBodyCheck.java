@@ -74,7 +74,7 @@ final class GeminiBodyCheck {
 
     /** The container at depth d (1-based) is roles[d]: its role, with {@link #OBJECT} for an object. */
     private int depth;
-    private final byte[] roles = new byte[MAX_DEPTH + 1];
+    private byte[] roles = new byte[64];
     /** The role of the value starting next. */
     private byte next = TOP;
 
@@ -103,7 +103,39 @@ final class GeminiBodyCheck {
 
     /** Reads {@code chunk} and, unless it refuses the body, passes it on as it is. */
     void accept(Buffer chunk) throws Refused {
-        for (int i = 0, n = chunk.length(); i < n; i++) dispatch(chunk.getByte(i) & 0xff);
+        var buf = ((io.vertx.core.internal.buffer.BufferInternal) chunk).getByteBuf();
+        int readable = buf.readableBytes();
+        if (buf.hasArray()) {
+            byte[] src = buf.array();
+            int idx = buf.arrayOffset() + buf.readerIndex();
+            int end = idx + readable;
+            while (idx < end) {
+                if (state == STRING && !inKey && escape == 0 && utf8Remaining == 0) {
+                    while (idx < end) {
+                        byte v = src[idx];
+                        // Signed v >= 0x20 is ASCII printable [0x20, 0x7F]; control chars (< 0x20) and UTF-8 (>= 0x80, negative) break out
+                        if (v < 0x20 || v == '"' || v == '\\') break;
+                        idx++;
+                    }
+                    if (idx == end) break;
+                }
+                dispatch(src[idx++] & 0xff);
+            }
+        } else {
+            int idx = buf.readerIndex();
+            int end = idx + readable;
+            while (idx < end) {
+                if (state == STRING && !inKey && escape == 0 && utf8Remaining == 0) {
+                    while (idx < end) {
+                        byte v = buf.getByte(idx);
+                        if (v < 0x20 || v == '"' || v == '\\') break;
+                        idx++;
+                    }
+                    if (idx == end) break;
+                }
+                dispatch(buf.getByte(idx++) & 0xff);
+            }
+        }
         output.accept(chunk);
     }
 
@@ -213,6 +245,9 @@ final class GeminiBodyCheck {
     private void openContainer(boolean object, byte role) throws Refused {
         if (depth == MAX_DEPTH) throw invalid("nested deeper than " + MAX_DEPTH + " levels");
         depth++;
+        if (depth >= roles.length) {
+            roles = java.util.Arrays.copyOf(roles, Math.min(MAX_DEPTH + 1, roles.length * 2));
+        }
         roles[depth] = (byte) (role | (object ? OBJECT : 0));
         state = object ? OBJ_FIRST : ARR_FIRST;
     }
@@ -244,6 +279,10 @@ final class GeminiBodyCheck {
         beginString(true);
     }
 
+    private boolean keyNameEquals(String expected) {
+        return !keyTruncated && keyName.length() == expected.length() && expected.contentEquals(keyName);
+    }
+
     private void endKey() throws Refused {
         inKey = false;
         var role = roleAt(depth);
@@ -252,9 +291,9 @@ final class GeminiBodyCheck {
             next = OPAQUE;
             return;
         }
-        var name = keyTruncated ? null : keyName.toString();
         next = switch (role) {
             case TOP -> {
+                var name = keyTruncated ? null : keyName.toString();
                 if (name == null || !TOP_FIELDS.contains(name)) throw refusedField(shownName());
                 yield switch (name) {
                     case "contents" -> CONTENTS;
@@ -263,14 +302,15 @@ final class GeminiBodyCheck {
                     default -> OPAQUE;
                 };
             }
-            case CONTENT, RESPONSE -> "parts".equals(name) ? PARTS : OPAQUE;
+            case CONTENT, RESPONSE -> keyNameEquals("parts") ? PARTS : OPAQUE;
             case PART -> {
-                if ("fileData".equals(name) || "file_data".equals(name)) {
-                    throw new Refused(403, "did not send this request: with a Vertex AI account, the proxy does not send a part's " + name);
+                if (keyNameEquals("fileData") || keyNameEquals("file_data")) {
+                    throw new Refused(403, "did not send this request: with a Vertex AI account, the proxy does not send a part's " + keyName);
                 }
-                yield "functionResponse".equals(name) || "function_response".equals(name) ? RESPONSE : OPAQUE;
+                yield keyNameEquals("functionResponse") || keyNameEquals("function_response") ? RESPONSE : OPAQUE;
             }
             case TOOL -> {
+                var name = keyTruncated ? null : keyName.toString();
                 if (name == null || !TOOL_FIELDS.contains(name)) throw refusedField("tools[]." + shownName());
                 yield OPAQUE;
             }
