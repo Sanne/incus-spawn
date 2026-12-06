@@ -437,7 +437,10 @@ The proxy's tools are read from that same config's search paths (`new ToolDefLoa
 Before #890 the loader read `config.yaml` again for them, so an edit could be served without showing as drift.
 Tool definitions under a search path were neither fingerprinted nor watched, so the proxy kept their old domains and credential paths until restarted by hand.
 `ConfigWatcher` watches the same tool directories (`tools/` and each search path's), following the config loaded last, so an edit there reloads the proxy as one to `config.yaml` does.
-Each `/health` request takes a fresh one and reports drift when it differs in any entry; a file added or removed changes the set of entries.
+Each `/health` request is answered from a fingerprint taken after it arrived, and reports drift when it differs in any entry; a file added or removed changes the set of entries.
+So a command that asks once, right after `isx account add` or an edit, is told of it.
+The fingerprint is taken on a worker (`MitmProxy.driftCheck`): while one is being taken, every request that arrives waits for the next, which starts when it ends and answers them all.
+A flood of `/health` thus keeps at most two scans on the worker pool, one running and one waiting, rather than one each ahead of DNS lookups and cache disk work.
 This avoids the cost of re-parsing configuration on every health poll.
 It used to compare mtimes against the wall-clock time of the load instead.
 A file with a future mtime (`cp -p` from a machine whose clock ran ahead, a clock stepped back, a restored backup) then read as drifted after every restart, so every command restarted the proxy until the clock caught up (#818).
