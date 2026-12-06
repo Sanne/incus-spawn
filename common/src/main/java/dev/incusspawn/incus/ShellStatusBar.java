@@ -150,6 +150,11 @@ public class ShellStatusBar {
             // A resize resets the terminal's margins, and the child sets its own again in its
             // SIGWINCH redraw; until then the region is the bar's.
             childOutput.barRegion();
+            if (!fits(newHeight)) {
+                // No room to draw the menu: an open one would take keys the person cannot see
+                menuActive = false;
+                menuHint = null;
+            }
             // Mid-sequence, a clear would land after the child's next frame -- its SIGWINCH
             // redraw -- and blank it. The child redraws anyway, so the region and bar suffice.
             paintUnsync(childOutput.atBoundary());
@@ -418,8 +423,12 @@ public class ShellStatusBar {
             // shell left it: resetting the scroll region homes the cursor, hence the save.
             if (drawn) {
                 emit(SAVE_CURSOR);
-                emit("\033[" + (height - BAR_LINES + 1) + ";1H");
-                emit(ERASE_BELOW);
+                // A shrink mid-sequence can leave the bar drawn on a screen with no room for it:
+                // its rows are not where height says, so only the region is given back
+                if (fits(height)) {
+                    emit("\033[" + (height - BAR_LINES + 1) + ";1H");
+                    emit(ERASE_BELOW);
+                }
                 emit(RESET_SCROLL_REGION);
                 emit(RESTORE_CURSOR);
                 drawn = false;
@@ -430,6 +439,8 @@ public class ShellStatusBar {
 
     public void showMenu() {
         synchronized (lock) {
+            // No room to draw it: an open menu would take keys the person cannot see
+            if (!fits(height)) return;
             menuActive = true;
             menuHint = null;
             cachedRepaint = null;
