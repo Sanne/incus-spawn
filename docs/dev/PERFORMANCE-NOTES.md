@@ -2337,7 +2337,7 @@ The device the framework attaches offers deflate on OOM (feature bit 2) and the 
 **A lower target takes memory from the guest, but not from the machine process's footprint.**
 Inflating by 3.2 GiB left the guest 2.7 GiB free instead of 5.9 GiB, and the footprint fell by 260 MB in three minutes.
 `vmmap` shows the framework does mark the ballooned pages: after the inflate the region's dirty size was 585 MB while its resident size was 2.9 GB, and `footprint` still charged them; neither was read before the inflate.
-Whether macOS takes these pages back under memory pressure was not measured: the pressure run below ballooned guest memory the Mac had never held, not the cache freed here.
+Under memory pressure macOS takes part of these pages back, and only then ("Over cache the guest had freed", below).
 Raising the target again made them dirty again (2.7 GB) without the guest using them.
 
 **A guest that needs more than the target still gets it, slowly.**
@@ -2368,6 +2368,26 @@ So pressure made macOS compress about half as much of the region with the balloo
 The region's resident size did not fall, and the footprint stayed where the inflate had left it, about 200 MB below the full-size run.
 The 3.2 GiB the balloon took were mostly memory the guest had free, and the region's resident size before the inflate (3.7 GB) was close to what the guest was using (about 3.4 GiB).
 Free guest memory was largely not resident on the Mac to begin with, so a balloon over it has little to hand back, under pressure or not.
-The case of the first table was not measured: whether macOS reclaims ballooned pages the guest had used and then freed, which are resident, when the Mac runs short.
-It needs `drop_caches=3` in the appliance before the inflate, then the same pressure.
 Raising the target back to 6553 MiB gave the guest its memory back at once, and a package install and a compile in the instance then ran with no OOM kill or hung task in the appliance's log.
+
+**Over cache the guest had freed, a balloon lets macOS take back part of the memory under pressure, and keep it.**
+Measured by the Mac runner on 2026-12-06, on the same Mac with appliance 0.6.0, the scratch launcher rebuilt from `main` at `4feab448`, and the method above.
+This is the case of the first table: 2 GiB written and read back in an instance, then `drop_caches=3` in the appliance, so the Mac holds pages the guest no longer uses.
+Each pair was filled and dropped afresh; the Mac had less free memory before the first pair (293 MB) than before the second (3536 MB), and `memory_pressure` held both at the same warning level.
+
+| Step, in order | Mac free | Mac compressor holds | Region resident | Region dirty | Region compressed or swapped | Footprint | Guest free | Guest balloon |
+|---|---|---|---|---|---|---|---|---|
+| cache filled, balloon at 6553 MiB | 173 MB | 5.1 GB | 2.5 GB | 1.5 GB | 1.1 GB | 2614 MB | 3959 MiB | 0 |
+| `drop_caches=3`, 60 s later | 293 MB | 5.2 GB | 2.6 GB | 1.4 GB | 1.2 GB | 2689 MB | 6015 MiB | 0 |
+| pressure, at the start and after 2 min | 179, 175 MB | 13.3, 13.0 GB | 2.6, 2.6 GB | 1.0, 1.0 GB | 1.6, 1.6 GB | 2689 MB | 6019, 6016 MiB | 0 |
+| pressure released, 30 s later | 4663 MB | 6.1 GB | 2.6 GB | 1.0 GB | 1.6 GB | 2689 MB | 6020 MiB | 0 |
+| filled again, `drop_caches=3`, 60 s later | 3536 MB | 4.7 GB | 2.7 GB | 2.4 GB | 0.2 GB | 2758 MB | 6029 MiB | 0 |
+| balloon target 3276 MiB, 60 s later | 3525 MB | 4.6 GB | 2.6 GB | 0.8 GB | 0.1 GB | 2678 MB | 2747 MiB | 3277 MiB |
+| pressure, at the start and after 2 min | 180, 219 MB | 14.1, 13.6 GB | 1.7, 1.7 GB | 0.6, 0.5 GB | 0.5, 0.5 GB | 1744 MB | 2747, 2740 MiB | 3277 MiB |
+| pressure released, 30 s later | 6495 MB | 4.7 GB | 1.7 GB | 0.5 GB | 0.5 GB | 1744 MB | 2741 MiB | 3277 MiB |
+| balloon target back to 6553 MiB, 30 s later | 7451 MB | 4.7 GB | 1.7 GB | 1.2 GB | 0.5 GB | 1744 MB | 6018 MiB | 0 |
+
+Without the balloon, the pressure left the region's resident size and the footprint where they were (2.6 GB, 2689 MB), and macOS only compressed 0.4 GB more of the region.
+With the balloon inflated over the freed cache, the same pressure took the region's resident size from 2.6 to 1.7 GB and the footprint from 2678 to 1744 MB within 30 s, and compressed about as much more (0.4 GB): macOS gave back 0.9 GB, about a quarter of the 3.2 GiB the balloon took.
+The memory stayed given back after the pressure ended, and raising the target again returned the guest its memory without the footprint rising until the guest used it; a compile in the instance then ran with no OOM kill or hung task.
+The inflate alone, before the pressure, lowered the footprint by 80 MB, as in the first table.
