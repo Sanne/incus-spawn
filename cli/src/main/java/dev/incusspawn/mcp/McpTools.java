@@ -448,8 +448,8 @@ final class McpTools {
     }
 
     private ToolResult listTemplates() {
-        var approved = policy.approved();
         var config = session.config();
+        var approved = policy.approved(config);
         var list = JqArray.arrayBuilder();
         for (var t : approved) {
             var tools = JqArray.arrayBuilder();
@@ -469,7 +469,7 @@ final class McpTools {
                 .put("max_concurrent_tasks", (long) config.maxConcurrentTasks())
                 .put("orphan_grace_hours", (long) config.orphanGraceHours());
         if (approved.isEmpty()) {
-            var scope = policy.scope();
+            var scope = policy.scope(config);
             if (scope.isCoordinator() && !scope.mismatches().isEmpty()) {
                 var note = String.join(" ", scope.mismatches());
                 result.put("scope_note", note);
@@ -898,17 +898,26 @@ final class McpTools {
 
     private ToolResult listInstances() {
         var list = JqArray.arrayBuilder();
-        var templates = new java.util.HashMap<String, java.util.Optional<InstanceBackend.TemplateInfo>>();
         // One exec per instance with a running task, as task_status would: a state shown is not a stale one.
-        var known = tasks.allRefreshed();
+        var knownByInstance = new java.util.HashMap<String, List<Tasks.Task>>();
+        for (var t : tasks.allRefreshed()) {
+            knownByInstance.computeIfAbsent(t.instance(), k -> new ArrayList<>()).add(t);
+        }
         var listing = session.listing().instances();
-        for (var o : session.instances()) {
+        var sessionInstances = session.instances();
+        var neededTemplates = new java.util.LinkedHashSet<String>();
+        for (var o : sessionInstances) {
+            var config = o.ready() ? listing.get(o.name()) : null;
+            if (!"airgap".equals(McpSession.networkModeOf(config))) neededTemplates.add(o.template());
+        }
+        var templates = backend.templates(neededTemplates);
+        for (var o : sessionInstances) {
             var owned = JqArray.arrayBuilder();
-            known.stream().filter(t -> t.instance().equals(o.name())).forEach(t -> {
+            for (var t : knownByInstance.getOrDefault(o.name(), List.of())) {
                 var tn = JqObject.builder(4).put("task_id", t.id()).put("kind", t.kind());
                 if (t.agent() != null) tn.put("agent", t.agent().id);
                 owned.add(tn.put("state", t.state()).build());
-            });
+            }
             var node = JqObject.builder(9)
                     .put("instance", o.name())
                     .put("template", o.template());
@@ -923,7 +932,8 @@ final class McpTools {
             if ("airgap".equals(networkMode)) {
                 node.put("supports_delegate", false);
             } else {
-                templates.computeIfAbsent(o.template(), backend::template).ifPresent(t -> describeAgents(node, t));
+                var info = templates.get(o.template());
+                if (info != null) describeAgents(node, info);
             }
             node.put("tasks", owned.build());
             list.add(node.build());

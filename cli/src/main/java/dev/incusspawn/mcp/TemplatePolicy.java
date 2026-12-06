@@ -55,10 +55,15 @@ final class TemplatePolicy {
 
     /** The approved templates that are defined and trusted, built or not. */
     List<InstanceBackend.TemplateInfo> approved() {
-        var listed = scope().templates();
+        return approved(config.get());
+    }
+
+    /** {@link #approved()} under a config the caller already read. */
+    List<InstanceBackend.TemplateInfo> approved(McpConfig current) {
+        var listed = scope(current).templates();
         if (listed.isEmpty()) return List.of();
-        return backend.templates().stream()
-                .filter(t -> listed.contains(t.name()) && !t.projectLocal())
+        return backend.templates(java.util.Set.copyOf(listed)).values().stream()
+                .filter(t -> !t.projectLocal())
                 .toList();
     }
 
