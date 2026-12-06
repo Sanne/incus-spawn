@@ -85,8 +85,8 @@ public class ShellStatusBar {
     }
 
     /**
-     * Whether F12 is the bar's. Not with an empty menu: then it is the shell's, as without the
-     * feature (mc and others bind it).
+     * Whether F12 is the bar's. Not with an empty menu: then it is the shell's, as without a
+     * bar (mc and others bind it).
      */
     public boolean interceptsF12() {
         return !menuActions.isEmpty();

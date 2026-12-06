@@ -628,7 +628,7 @@ On the host, install [JetBrains Gateway](https://www.jetbrains.com/remote-develo
 Press F9 on a running instance and choose **Open repo '*name*' in Gateway**, one entry per repository, to open it.
 Gateway connects with isx's managed SSH key through the instance's entry in `~/.ssh/config`, so no key or host setup is needed.
 
-With the `shell-status-bar` feature on, `g` in the F12 menu of `isx shell` opens the repository the session starts in, or else the first one.
+In `isx shell`, `g` in the F12 menu opens the repository the session starts in, or else the first one.
 
 If Gateway shows its connection dialog, keep the instance name as the host.
 The instance's IP does not match any entry in `~/.ssh/config`, and on macOS the host cannot reach it.
@@ -1059,7 +1059,6 @@ Each type takes one field of its own.
 Two fields control where else an action shows.
 
 - `shell_menu`: when `true`, the action also appears in the F12 shell status bar menu during `isx shell` sessions.
-  The menu exists only with the `shell-status-bar` feature enabled in `config.yaml`.
   Only `url` actions can appear in that menu, as they open on the host without taking over the terminal.
 - `shortcut`: the single key that runs the action from that menu.
   It is one printable ASCII character, not shared with another menu action (case-insensitively); an action without a usable shortcut is left out of the menu with a warning.

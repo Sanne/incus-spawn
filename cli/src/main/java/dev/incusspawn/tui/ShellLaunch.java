@@ -67,14 +67,6 @@ final class ShellLaunch {
         return thread;
     }
 
-    private ShellMenu shellMenu(String instanceName, IncusClient.ShellPrep prep) {
-        // Read fresh, as isx shell does, not from the list's cache: its entry can predate the
-        // instance (a branch just made from the dialog) or its start (no IP yet), and its parent
-        // is the direct one where the bar shows the leaf template.
-        return new ActionResolver(tui.incus, tui.toolDefLoader, tui.cdiTools, tui.imageDefs)
-                .shellMenu(instanceName, prep.templateName(), prep.workdir());
-    }
-
     private ShellMenu shellMenu(String instanceName, io.hyperfoil.tools.jjq.value.JqValue instance,
                                 IncusClient.ShellPrep prep) {
         return new ActionResolver(tui.incus, tui.toolDefLoader, tui.cdiTools, tui.imageDefs)
@@ -112,7 +104,9 @@ final class ShellLaunch {
         if (defaultCmd != null) {
             shellPrep = shellPrep.withActionCommand(defaultCmd);
         }
-        tui.incus.interactiveShell(name, "agentuser", shellPrep, shellMenu(name, shellPrep));
+        // From the instance read before its start, as isx branch does: no request of its own
+        tui.incus.interactiveShell(name, "agentuser", shellPrep,
+                shellMenu(name, prefetched.instance(), shellPrep));
     }
 
     /**

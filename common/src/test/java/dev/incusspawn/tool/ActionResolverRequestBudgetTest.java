@@ -12,9 +12,6 @@ import dev.incusspawn.lifecycle.TempHome;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -155,10 +152,7 @@ class ActionResolverRequestBudgetTest {
     }
 
     @Test
-    void runFallsBackToAShellWithItsMenuFromOneRead() throws IOException {
-        var config = Path.of(System.getProperty("user.home"), ".config/incus-spawn/config.yaml");
-        Files.createDirectories(config.getParent());
-        Files.writeString(config, "features:\n  - " + ShellMenu.FEATURE + "\n");
+    void runFallsBackToAShellWithItsMenuFromOneRead() {
         var daemon = runningClone(Map.of());
         var resolver = resolver(daemon);
         var instance = resolver.readInstance(NAME);
@@ -168,6 +162,18 @@ class ActionResolverRequestBudgetTest {
         var prep = IncusClient.ShellPrep.fromInstance(daemon.client(), instance);
         resolver.shellMenu(NAME, instance, TEMPLATE, prep.workdir());
         assertInstanceReadOnce(daemon, "isx run's shell with no default action");
+    }
+
+    @Test
+    void shellReadsTheInstanceOnceForItsConfigAndItsMenu() {
+        // isx shell and the TUI's shell: the status bar is always on, so its menu shares the read
+        // the shell's own config comes from, rather than paying a second one (#979).
+        var daemon = runningClone(Map.of());
+        var resolver = resolver(daemon);
+        var instance = resolver.readInstance(NAME);
+        var prep = IncusClient.ShellPrep.fromConfig(daemon.client(), IncusClient.configByPrefix(instance, ""));
+        resolver.shellMenu(NAME, instance, TEMPLATE, prep.workdir());
+        assertInstanceReadOnce(daemon, "isx shell's config and status bar menu");
     }
 
     private static FakeIncusDaemon runningClone(Map<String, String> extra) {
