@@ -70,25 +70,30 @@ class Upstream {
     // Overridable for tests
     long dnsCacheTtlMillis = 60_000;
     // While resolving, keep is the expired entry's address, which the lookup keeps if DNS still lists it
-    private record DnsEntry(String ip, long expiresAt, Future<String> inflight, AtomicReference<String> keep) {
+    private record DnsEntry(String ip, long expiresAtNanos, Future<String> inflight, AtomicReference<String> keep) {
         static DnsEntry resolving(Future<String> f, String previous) {
             return new DnsEntry(null, 0, f, new AtomicReference<>(previous));
         }
-        boolean isValid() { return ip != null && System.currentTimeMillis() < expiresAt; }
+        boolean isValid() { return ip != null && expiresAtNanos - System.nanoTime() > 0; }
         boolean isResolving() { return inflight != null; }
     }
     private final ConcurrentHashMap<String, DnsEntry> dns = new ConcurrentHashMap<>();
 
     private DnsEntry resolved(String ip) {
-        return new DnsEntry(ip, System.currentTimeMillis() + dnsCacheTtlMillis, null, null);
+        return new DnsEntry(ip, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(dnsCacheTtlMillis), null, null);
     }
 
     // Overridable for tests
     boolean upstreamTrustAll = false;
     // Overridable for tests: see sendProbe()
     int probeReadIdleSeconds = 15;
-    // Per probeClient connection, when an exchange on it last read something (sendProbe())
-    private final Map<HttpConnection, Long> probeLastRead = Collections.synchronizedMap(new WeakHashMap<>());
+    // Per probeClient connection, when an exchange on it last read something (sendProbe()).
+    // Stored on the Netty channel for real Vert.x connections (zero global map, zero boxing);
+    // weak fallback only for non-Vert.x connections in tests.
+    private static final io.netty.util.AttributeKey<java.util.concurrent.atomic.AtomicLong> PROBE_LAST_READ =
+            io.netty.util.AttributeKey.valueOf(Upstream.class, "probeLastRead");
+    private final Map<HttpConnection, java.util.concurrent.atomic.AtomicLong> probeLastReadFallback =
+            Collections.synchronizedMap(new WeakHashMap<>());
     // How long a client fetching into the cache may go without a byte from us. Below the MITM
     // server's idle timeout, which drops the client silently, with the upstream read still
     // pending: the upstream client's read-idle timeout (300s) outlasts it. Waiting for a
@@ -255,28 +260,86 @@ class Upstream {
                             BiFunction<HttpClientResponse, Runnable, Future<T>> exchange) {
         var connection = req.connection();
         long sent = System.nanoTime();
-        Runnable read = () -> probeLastRead.put(connection, System.nanoTime());
-        // Over when the response has ended, not when the exchange has: it may go on to follow a redirect
-        var over = Promise.<Void>promise();
+        var lastRead = probeLastReadOf(connection, sent);
+        Runnable read = () -> lastRead.set(System.nanoTime());
+        long idleNanos = TimeUnit.SECONDS.toNanos(probeReadIdleSeconds);
+        // Over when the response has ended, not when the exchange has: it may go on to follow a redirect.
+        // Cancels its active timer immediately so completed probes do not stay pinned in HashedWheelTimer.
+        var idleTimer = new ProbeIdleTimer(vertx, connection, lastRead, sent, idleNanos);
         var result = req.send().compose(resp -> {
             throttles.answered(tallied(req.authority()), status(resp));
             read.run();
-            resp.end().onComplete(r -> over.tryComplete());
+            resp.end().onComplete(r -> idleTimer.cancel());
             return exchange.apply(resp, read);
         });
-        result.onComplete(r -> over.tryComplete());
-        long idleNanos = TimeUnit.SECONDS.toNanos(probeReadIdleSeconds);
-        closeWhenReadIdle(connection, sent, over.future(), idleNanos, idleNanos);
+        result.onComplete(r -> idleTimer.cancel());
+        idleTimer.schedule(idleNanos);
         return result;
     }
 
-    private void closeWhenReadIdle(HttpConnection connection, long sent, Future<Void> over, long idleNanos, long delayNanos) {
-        vertx.setTimer(Math.max(1, TimeUnit.NANOSECONDS.toMillis(delayNanos)), t -> {
-            if (over.isComplete()) return;
-            long idle = System.nanoTime() - Math.max(sent, probeLastRead.getOrDefault(connection, sent));
+    private java.util.concurrent.atomic.AtomicLong probeLastReadOf(HttpConnection connection, long initialNanos) {
+        if (connection instanceof io.vertx.core.http.impl.HttpClientConnection conn) {
+            var attr = conn.channelHandlerContext().channel().attr(PROBE_LAST_READ);
+            var existing = attr.get();
+            if (existing != null) return existing;
+            var created = new java.util.concurrent.atomic.AtomicLong(initialNanos);
+            var prev = attr.setIfAbsent(created);
+            return prev != null ? prev : created;
+        }
+        synchronized (probeLastReadFallback) {
+            return probeLastReadFallback.computeIfAbsent(connection,
+                    k -> new java.util.concurrent.atomic.AtomicLong(initialNanos));
+        }
+    }
+
+    private static final class ProbeIdleTimer {
+        private static final long UNSCHEDULED = -1L;
+
+        private final Vertx vertx;
+        private final HttpConnection connection;
+        private final java.util.concurrent.atomic.AtomicLong lastRead;
+        private final long sent;
+        private final long idleNanos;
+        // Guarded by this: UNSCHEDULED or the active Vert.x timer id (>= 0; Vert.x ids start at 0)
+        private long timerId = UNSCHEDULED;
+        private boolean cancelled;
+
+        ProbeIdleTimer(Vertx vertx, HttpConnection connection, java.util.concurrent.atomic.AtomicLong lastRead,
+                       long sent, long idleNanos) {
+            this.vertx = vertx;
+            this.connection = connection;
+            this.lastRead = lastRead;
+            this.sent = sent;
+            this.idleNanos = idleNanos;
+        }
+
+        synchronized void schedule(long delayNanos) {
+            if (cancelled) return;
+            timerId = vertx.setTimer(Math.max(1, TimeUnit.NANOSECONDS.toMillis(delayNanos)), this::onTick);
+        }
+
+        void cancel() {
+            long id;
+            synchronized (this) {
+                if (cancelled) return;
+                cancelled = true;
+                id = timerId;
+                timerId = UNSCHEDULED;
+            }
+            if (id >= 0) vertx.cancelTimer(id);
+        }
+
+        private void onTick(long firedId) {
+            synchronized (this) {
+                if (cancelled || timerId != firedId) return;
+                timerId = UNSCHEDULED;
+            }
+            long last = lastRead.get();
+            long ref = last - sent < 0 ? sent : last;
+            long idle = System.nanoTime() - ref;
             if (idle >= idleNanos) connection.close();
-            else closeWhenReadIdle(connection, sent, over, idleNanos, idleNanos - idle);
-        });
+            else schedule(idleNanos - idle);
+        }
     }
 
     Future<HttpClientRequest> requestWithAsyncDns(RequestOptions options) {
@@ -400,6 +463,11 @@ class Upstream {
     // A refresh keeps the expired entry's address while the answer still lists it: upstream
     // connections are pooled per address, and CDNs reorder their answers on every lookup (#862).
     Future<String> resolveHost(String host) {
+        var cached = dns.get(host);
+        if (cached != null) {
+            if (cached.isValid()) return Future.succeededFuture(cached.ip());
+            if (cached.isResolving()) return cached.inflight();
+        }
         var claimed = new AtomicReference<Promise<String>>();
         var entry = dns.compute(host, (h, existing) -> {
             if (existing != null && (existing.isValid() || existing.isResolving()))
