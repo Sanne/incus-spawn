@@ -205,6 +205,7 @@ Which of the two comes from `McpSession.whyNotHeld()`/`hold()`.
 Every way out of the session's registry is `abandon(name, why)` (`destroy`, a 404 and a failed create are `GONE`, another session's stamp and `release()` are `RELEASED`), so a destroy racing a poll round is never reported as an adoption, and forgetting costs no request.
 `Tasks.forgetIfUnheld` decides and forgets under the lock `adopt` takes, and tells the watcher inside it, so an adoption completing meanwhile never has its tasks forgotten behind it.
 The poller (`Tasks.watchRound`) runs `TaskScripts.watch()`, one exec per instance, for tasks last reported running; every `SLOW_EVERY`th round it also covers finished agents (`attached`) and calls `McpSession.hold()` per instance, whose one read says held, gone (`lost`) or released.
+Every per-instance fan-out of the poller, `wait_any` and `list_instances` goes through `Tasks.forEachInstance`, which caps how many run at once and rethrows what an action threw; never hand-write another executor for one (`busyElsewhere`'s bounded `probeElsewhere` probes are apart).
 An instance whose watch exec failed (stopped, unreachable) is skipped until the next slow round (`unanswered`).
 Tests run rounds themselves (`autoPoll = false`), never on the timer.
 

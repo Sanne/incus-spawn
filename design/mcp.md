@@ -360,6 +360,9 @@ A stamp older than that (or from the future) is a cancel that died midway, and t
 Every state read means `status()` too: it now prints the guest's own `RUN_STATE` rather than the raw unit state for Java to interpret, so the rules are written once.
 A cancel is also the one path that reports at once, and costs nothing: the watch script rides the cancel's own exec, because `stop_instance(force)` stops the instance straight after and a stopped instance cannot be asked.
 An instance the poller cannot exec into (stopped behind the session's back, unreachable) is left until the next slow round rather than costing a failed exec every two seconds with `TaskScripts.watch()` (one exec per instance, re-reading the exit file after asking systemd so a run that just ended is never called lost, and one `Presence` scan only when a finished agent is among the tasks): tasks last reported running every two seconds, as `wait_any` does; every fifth round, finished agents (a person may join or leave) and whether the session still holds each instance, so a set of idle tasks does not become a steady stream of execs and Incus reads.
+The instances of one round, of `wait_any` and of `list_instances` are asked in parallel, at most `Tasks.MAX_CONCURRENT_PROBES` at once, so a session holding many instances does not send an exec to each at the same moment.
+On macOS those execs share the VM's guest connections with the person's own shells.
+What one probe threw is thrown once all have ended, as with a single instance, so a failed probe is never read as a finished task.
 `unknown` is never reported, as it never changes a recorded state.
 A task whose instance is gone is `lost` if it was running (a finished task lost nothing).
 One whose instance another session adopted is `released`, whatever its state, because its id no longer works here and calling it lost would claim the run died.
