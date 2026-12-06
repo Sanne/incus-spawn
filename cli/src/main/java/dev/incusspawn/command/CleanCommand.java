@@ -614,8 +614,12 @@ public class CleanCommand extends BaseCommand {
     }
 
     static List<String> findFailedBuilds(IncusClient incus) {
+        return findFailedBuilds(incus.list());
+    }
+
+    static List<String> findFailedBuilds(List<java.util.Map<String, String>> instances) {
         var result = new ArrayList<String>();
-        for (var inst : incus.list()) {
+        for (var inst : instances) {
             var name = inst.get("name");
             if (name.endsWith("-failed-build")) result.add(name);
         }
