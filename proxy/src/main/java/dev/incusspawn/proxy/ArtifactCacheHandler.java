@@ -286,8 +286,9 @@ class ArtifactCacheHandler {
 
     // How often one manifest is checked for being public, at most: the check is three requests
     private static final long PUBLIC_CHECK_INTERVAL_NANOS = TimeUnit.HOURS.toNanos(6);
+    static final int MAX_PUBLIC_CHECKS = 4096;
     /** When this proxy last checked each manifest ({@code domain/name@digest}) for being public (nanoTime). */
-    private final ConcurrentHashMap<String, Long> publicChecks = new ConcurrentHashMap<>();
+    final ConcurrentHashMap<String, Long> publicChecks = new ConcurrentHashMap<>();
 
     /**
      * A manifest GET, by digest or by tag. A copy is served only on a {@code HEAD} carrying the
@@ -486,12 +487,7 @@ class ArtifactCacheHandler {
     private void checkPublicInBackground(String domain, String name, String digest, String type) {
         var key = domain + "/" + name + "@" + digest;
         var now = System.nanoTime();
-        var due = new boolean[1];
-        publicChecks.compute(key, (k, last) -> {
-            due[0] = last == null || now - last >= PUBLIC_CHECK_INTERVAL_NANOS;
-            return due[0] ? now : last;
-        });
-        if (!due[0]) return;
+        if (!claimPublicCheck(key, now)) return;
         var path = "/v2/" + name + "/manifests/" + digest;
         anonymousManifestHead(domain, path, type, null).compose(ArtifactCacheHandler::answered).compose(first -> {
             if (first.status() == 200) return Future.succeededFuture(true);
@@ -534,6 +530,26 @@ class ArtifactCacheHandler {
                     return new SidecarAnswer(Upstream.status(resp), null, true,
                             challenge == null ? List.of() : List.of(Map.entry("WWW-Authenticate", challenge)));
                 })))));
+    }
+
+    boolean claimPublicCheck(String key, long now) {
+        if (publicChecks.size() >= MAX_PUBLIC_CHECKS && !publicChecks.containsKey(key)) {
+            publicChecks.entrySet().removeIf(e -> now - e.getValue() >= PUBLIC_CHECK_INTERVAL_NANOS);
+            // Still full: the check longest ago gives way, so every other manifest keeps its interval
+            while (publicChecks.size() >= MAX_PUBLIC_CHECKS) {
+                Map.Entry<String, Long> oldest = null;
+                for (var e : publicChecks.entrySet()) {
+                    if (oldest == null || e.getValue() - oldest.getValue() < 0) oldest = e;
+                }
+                if (oldest == null || !publicChecks.remove(oldest.getKey(), oldest.getValue())) break;
+            }
+        }
+        var due = new boolean[1];
+        publicChecks.compute(key, (k, last) -> {
+            due[0] = last == null || now - last >= PUBLIC_CHECK_INTERVAL_NANOS;
+            return due[0] ? now : last;
+        });
+        return due[0];
     }
 
     private Future<Long> cachedFileSize(Path cacheFile) {
