@@ -67,8 +67,8 @@ public class ShellCommand extends BaseCommand {
         if (!IncusClient.hasTerminal()) throw new NoTerminalForShellException(name);
         var incus = RuntimeServices.incus();
 
-        var parent = InstancePrep.prepareInstance(incus, name);
-        if (parent == null) {
+        var prepared = InstancePrep.prepareInstanceWithMetadata(incus, name);
+        if (prepared == null) {
             return CommandResult.valueOf(1);
         }
 
@@ -78,7 +78,7 @@ public class ShellCommand extends BaseCommand {
         // Names this join, so a refusal in the guest can be told from the conversation ending.
         var nonce = joined != null ? TaskJoin.nonce() : null;
         var command = joined != null ? joined.guestCommand(nonce) : null;
-        var config = incus.configByPrefix(name, "");
+        var config = IncusClient.configByPrefix(prepared.instance(), "");
         var prep = IncusClient.ShellPrep.fromConfig(incus, config);
         if (command != null) {
             prep = prep.withCommandOnly(command);
@@ -96,7 +96,7 @@ public class ShellCommand extends BaseCommand {
         if (ShellMenu.enabled()) {
             menu = new ActionResolver(incus, RuntimeServices.toolDefLoader(),
                     RuntimeServices.toolSetups(), ImageDef.loadAll(w -> {}))
-                    .shellMenu(name, prep.templateName(), prep.workdir());
+                    .shellMenu(name, prepared.instance(), prep.templateName(), prep.workdir());
         }
         incus.interactiveShell(name, "agentuser", prep, menu);
         // A session the shell made, as a new one the guest named, now has a socket to link

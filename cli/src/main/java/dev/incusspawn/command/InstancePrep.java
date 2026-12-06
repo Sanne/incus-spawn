@@ -2,6 +2,7 @@ package dev.incusspawn.command;
 
 import io.hyperfoil.tools.jjq.value.JqValue;
 import dev.incusspawn.Platform;
+import dev.incusspawn.config.Jjq;
 import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Output;
@@ -27,6 +28,9 @@ import java.util.function.BiConsumer;
  */
 public class InstancePrep {
 
+    /** Prepared instance metadata alongside the leaf template it descends from. */
+    public record Prepared(String templateName, JqValue instance) {}
+
     /**
      * Prepare an instance for use: validate it exists, check proxy/network,
      * start if stopped, and verify GUI health.
@@ -36,15 +40,24 @@ public class InstancePrep {
      * @return the parent template name, or null if validation fails
      */
     public static String prepareInstance(IncusClient incus, String name) {
-        String templateName;
+        var prepared = prepareInstanceWithMetadata(incus, name);
+        return prepared == null ? null : prepared.templateName();
+    }
+
+    /**
+     * {@link #prepareInstance}, returning the post-prep instance metadata so callers ({@code isx shell},
+     * {@code isx run}) do not re-fetch the same instance from Incus.
+     */
+    public static Prepared prepareInstanceWithMetadata(IncusClient incus, String name) {
+        Prepared prepared;
         try {
-            templateName = prepare(incus, name, BuildOutput.bound());
+            prepared = prepareWithInstance(incus, name, BuildOutput.bound());
         } catch (Refused e) {
             if (!e.reported()) reportRefusal(e.getMessage());
             return null;
         }
-        GuiPassthrough.checkGuiHealth(incus, name, BuildOutput.bound());
-        return templateName;
+        GuiPassthrough.checkGuiHealth(prepared.instance(), name, BuildOutput.bound());
+        return prepared;
     }
 
     /** A refusal's first line as the error, and the lines under it as its advice. */
@@ -94,14 +107,21 @@ public class InstancePrep {
      * @return the leaf template the instance descends from
      */
     public static String prepare(IncusClient incus, String name, Output out) {
-        if (!incus.exists(name)) {
+        return prepareWithInstance(incus, name, out).templateName();
+    }
+
+    /** {@link #prepare}, returning the leaf template and the instance metadata read once along the way. */
+    public static Prepared prepareWithInstance(IncusClient incus, String name, Output out) {
+        var instance = incus.instanceMetadataOrThrow(name);
+        if (Jjq.isMissing(instance)) {
             throw new Refused("no instance named '" + name + "' found.\n"
                     + "Run 'isx list' to see available instances.", false, true);
         }
 
         // Validate parent template before any side effects
-        var parent = incus.configGet(name, Metadata.PARENT);
-        if (parent == null || parent.isEmpty()) {
+        var config = instance.path("config");
+        var parent = config.path(Metadata.PARENT).asText("");
+        if (parent.isEmpty()) {
             // macOS has no incus client on the host: its Incus runs in isx's VM
             throw new Refused("'" + name + "' does not record a parent template, so isx cannot prepare it."
                     + (Platform.isMacOS() ? "" : "\n'incus shell " + name + "' opens a shell in it without isx's preparation."), false);
@@ -109,11 +129,11 @@ public class InstancePrep {
 
         // Prefer PROFILE (always the leaf template name) for chain resolution;
         // PARENT may point to a clone when branching from another clone.
-        var profile = incus.configGet(name, Metadata.PROFILE);
-        var templateName = (profile != null && !profile.isEmpty()) ? profile : parent;
+        var profile = config.path(Metadata.PROFILE).asText("");
+        var templateName = !profile.isEmpty() ? profile : parent;
 
-        var networkMode = incus.configGet(name, Metadata.NETWORK_MODE);
-        var machineType = incus.machineType(name);
+        var networkMode = config.path(Metadata.NETWORK_MODE).asText("");
+        var machineType = IncusClient.machineType(instance);
         if (!NetworkMode.AIRGAP.name().equals(networkMode)) {
             if (!ProxyHealthCheck.checkOrWarn(incus)) {
                 // checkOrWarn printed why; the reason may be DNS or a stale gateway as well as a stop.
@@ -121,13 +141,16 @@ public class InstancePrep {
             }
             BridgeSubnetCheck.warnIfConflict(incus);
             FirewallDetector.warnIfNotRunning();
-            repairBeforeUse(incus, name, machineType, new Notices(out, out::warnBanner));
+            instance = repairBeforeUse(incus, name, instance, machineType, new Notices(out, out::warnBanner));
         }
 
-        // Read after the repair above, so a VM it just reassigned is seen to owe its file
-        var instance = incus.instanceMetadata(name);
+        boolean wasStopped = "Stopped".equalsIgnoreCase(instance.path("status").asText(""));
         readyForUse(incus, name, instance, machineType, out);
-        return templateName;
+        if (wasStopped) {
+            // An airgap instance started in readyForUse now has a Running status for downstream callers
+            instance = incus.instanceMetadata(name);
+        }
+        return new Prepared(templateName, instance);
     }
 
     /**
@@ -168,25 +191,50 @@ public class InstancePrep {
      * {@link Notices} that print nothing.
      */
     public static void repairBeforeUse(IncusClient incus, String name, MachineType machineType, Notices out) {
-        fixStaticIpMismatch(incus, name, machineType, out);
-        fixCaMismatch(incus, name, machineType, out);
-        fixResolvConfMismatch(incus, name, out);
+        var instance = incus.instanceMetadata(name);
+        if (Jjq.isMissing(instance)) return;
+        repairBeforeUse(incus, name, instance, machineType, out);
     }
 
-    private static void fixStaticIpMismatch(IncusClient incus, String name, MachineType machineType, Notices out) {
-        if (!"Stopped".equalsIgnoreCase(incus.getInstanceStatus(name))) return;
+    /**
+     * {@link #repairBeforeUse(IncusClient, String, MachineType, Notices)} from an already-read
+     * instance, returning the freshest metadata after any start or static-IP reassignment.
+     */
+    public static JqValue repairBeforeUse(IncusClient incus, String name, JqValue instance,
+                                          MachineType machineType, Notices out) {
+        boolean stopped = "Stopped".equalsIgnoreCase(instance.path("status").asText(""));
+        boolean mutated = false;
+        if (stopped) {
+            mutated = fixStaticIpMismatch(incus, name, instance, machineType, out);
+        }
+        var postCa = fixCaMismatch(incus, name, instance, stopped, machineType, out);
+        if (postCa != null) {
+            instance = postCa;
+            stopped = false;
+            mutated = false;
+        }
+        if (!stopped) {
+            fixResolvConfMismatch(incus, name, out);
+        }
+        return mutated ? incus.instanceMetadata(name) : instance;
+    }
+
+    private static boolean fixStaticIpMismatch(IncusClient incus, String name, JqValue instance,
+                                               MachineType machineType, Notices out) {
+        if (instance.path("config").path(Metadata.STATIC_IP).asText("").isEmpty()) return false;
         try {
             if (InstanceNetwork.fixStaticIpIfNeeded(incus, name, out.output(), machineType)) {
                 out.repaired().accept("Network address moved", name + " has an address on the bridge's current subnet now.");
+                return true;
             }
         } catch (Exception e) {
             out.output().warn("Could not move " + name + " to the bridge's current subnet: " + e.getMessage(),
                     "It may not reach the network until it is moved. The next 'isx shell " + name + "' tries again.");
         }
+        return false;
     }
 
     private static void fixResolvConfMismatch(IncusClient incus, String name, Notices out) {
-        if ("Stopped".equalsIgnoreCase(incus.getInstanceStatus(name))) return;
         try {
             if (ProxyConfig.fixResolvConfIfNeeded(incus, name)) {
                 out.repaired().accept("DNS settings updated", "/etc/resolv.conf in " + name + " names the bridge's DNS server now.");
@@ -195,18 +243,24 @@ public class InstancePrep {
         }
     }
 
-    private static void fixCaMismatch(IncusClient incus, String container, MachineType machineType, Notices out) {
+    private static JqValue fixCaMismatch(IncusClient incus, String container, JqValue instance,
+                                         boolean stopped, MachineType machineType, Notices out) {
         // Ensure the container is running so we can push the cert
         JqValue started = null;
-        if ("Stopped".equalsIgnoreCase(incus.getInstanceStatus(container))) {
+        if (stopped) {
             // A header, as ensureReady's start has: the start's own steps go under it
             out.output().header("Starting " + container, null);
             started = InstanceLifecycle.startForUse(incus, container, machineType, out.output());
+            if (started == null) {
+                started = incus.instanceMetadata(container);
+            }
         }
 
-        // The start's own read of the instance, when there was one: no need to read it again
-        if (CertificateAuthority.fixContainerCaIfNeeded(incus, container, started, out.output()::warn)) {
+        // The start's own read of the instance, or the caller's read when already running
+        var current = started != null ? started : instance;
+        if (CertificateAuthority.fixContainerCaIfNeeded(incus, container, current, out.output()::warn)) {
             out.repaired().accept("Proxy certificate updated", container + " trusts the proxy's current certificate now.");
         }
+        return started;
     }
 }

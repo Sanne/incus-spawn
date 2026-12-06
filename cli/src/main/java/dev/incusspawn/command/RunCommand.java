@@ -35,10 +35,11 @@ public class RunCommand extends BaseCommand {
     protected CommandResult doExecute() throws Exception {
         var incus = RuntimeServices.incus();
 
-        var parent = InstancePrep.prepareInstance(incus, name);
-        if (parent == null) {
+        var prepared = InstancePrep.prepareInstanceWithMetadata(incus, name);
+        if (prepared == null) {
             return CommandResult.valueOf(1);
         }
+        var parent = prepared.templateName();
 
         // Build the action resolver
         var toolDefLoader = RuntimeServices.toolDefLoader();
@@ -46,9 +47,9 @@ public class RunCommand extends BaseCommand {
         var imageDefs = ImageDef.loadAll(w -> {});
         var resolver = new ActionResolver(incus, toolDefLoader, cdiTools, imageDefs);
 
-        // One read for the tools, the default action's stamp, the action's context and the shell
-        // (#1159); the context is built only where it is used, since it may ask for /state.
-        var instance = resolver.readInstance(name);
+        // Reuse the post-prep read for the tools, the default action's stamp, the action's context
+        // and the shell (#1159); the context is built only where it is used, since it may ask for /state.
+        var instance = prepared.instance();
         var installedTools = resolver.collectInstalledTools(instance, parent);
         var repos = resolver.collectRepos(instance, parent);
         var allActions = resolver.resolveActionsForInstance(name, parent, installedTools, repos);

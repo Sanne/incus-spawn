@@ -34,8 +34,8 @@ public final class InstanceStart {
 
         /** {@code isx shell}'s: the preparation, then the GUI passthrough's health (#1720). */
         Preparer FOR_USE = (incus, name, out) -> {
-            InstancePrep.prepare(incus, name, out);
-            dev.incusspawn.lifecycle.GuiPassthrough.checkGuiHealth(incus, name, out);
+            var prepared = InstancePrep.prepareWithInstance(incus, name, out);
+            dev.incusspawn.lifecycle.GuiPassthrough.checkGuiHealth(prepared.instance(), name, out);
         };
     }
 
