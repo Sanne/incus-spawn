@@ -2080,8 +2080,14 @@ class IncusApi {
     static void relayInput(byte[] data, int len, EscapeSequenceParser parser,
                                    ShellStatusBar statusBar, IncusTransport.WsConnection ws) throws IOException {
         for (int off = 0; off < len; ) {
-            // A shrink below the bar closes the menu without the parser knowing: the keys are the shell's again
-            if (parser.isMenuMode() && !statusBar.isMenuActive()) parser.setMenuMode(false);
+            // A shrink below the bar closes the menu without the parser knowing: the keys are the shell's
+            // again, from the start of a sequence the menu holds back (an SS3 keeps no O of its own)
+            if (parser.isMenuMode() && !statusBar.isMenuActive()) {
+                var held = parser.heldBytes();
+                parser.dropHeld();
+                parser.setMenuMode(false);
+                if (held.length > 0) ws.sendData(held, 0, held.length);
+            }
             int start = off;
             boolean menuMode = parser.isMenuMode();
             // A sequence an earlier read began, which the menu holds back unforwarded
