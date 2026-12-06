@@ -1857,3 +1857,46 @@ The launcher now keeps every connection held across a sleep, as vfkit did, and e
 A clock 1 s off is the reading's own rounding: it was -1 before the sleep too.
 The API answers within tens of milliseconds of the wake on both sides; one sample each does not separate 24 ms from 42 ms.
 In the 600 s run's load phase vfkit's tunnel wedged after the third burst of 70 connections, so its held and burst rows are missing; isx-vm refused none.
+
+## The proxy's hot path: `/health`, cached artifacts and the body scanners (PR #2975)
+
+Measured 2026-12-06 in an isx instance (Incus container, AMD Ryzen 9 9950X3D2, 32 threads, 51 GB, Fedora 45, kernel 7.3.6), during a quiet window with nothing else running on the host.
+Native builds of `c88101f77` (`main`) and of the PR's code at `6671c2e32` ("proxy: bound the map of manifest public checks", the last code commit as first pushed), both on GraalVM 25.0.5 with the shipped flags: G1, `-R:MaxRAM=256m`, so a 64 MiB heap, and no PGO profile.
+`python3 -I bench/ab.py proxy --rounds=3 --loads=maven,saturate`, the builds interleaved and the order turned each round, Hyperfoil in Podman, 100% 2xx throughout.
+
+| | `main` | PR |
+|---|---|---|
+| `--load=maven`, best rung, 3 rounds | 1,662 / 1,677 / 1,673 req/s | 1,677 / 1,682 / 1,690 req/s |
+| `--load=maven`, p50 at 32 concurrent | 19.1 ms | 19.0 ms |
+| `--load=maven`, peak RSS | 131.5 MB | 130.8 MB |
+| `--load=saturate`, best rung, 3 rounds | 91,985 / 92,189 / 91,140 req/s | 135,821 / 134,507 / 135,445 req/s |
+| `--load=saturate`, p50 at 64 concurrent | 692 µs | 432 µs |
+| `--load=saturate`, peak RSS | 117.6 MB | 119.9 MB |
+| Idle RSS | 90.8 to 91.0 MB | 91.6 MB |
+| Startup | 261 ms | 261 to 262 ms |
+
+Reading it:
+
+- **The cached Maven artifact path does not move.** The PR's median is 0.5% higher, inside the spread between one build's rounds (0.9% for `main`).
+  That path is bound by TLS and the file it serves, not by the allocations the PR removes.
+- **`saturate` measures `/health` alone, and it gains 47%.** Every round of each build is within 1.2% of its others, so the gap is real.
+  It describes the health endpoint, not the proxy's request path: `saturate` sends no TLS, no body and no credential.
+  Two of the PR's changes reach that handler: it asks once rather than four times whether the caller is the host, now from the address's literal, and it reads `config.yaml`'s fingerprint on a worker rather than on the event loop.
+  Which of them carries the gain was not measured commit by commit.
+  After this measurement, `/health` was made to keep at most one drift check running and one waiting behind it, which every request arriving meanwhile joins; that change was not measured.
+- **Memory does not move.** Idle and peak RSS stay within 2% on both loads, so neither the heap nor the spool budget gives a reason for a smaller default: the PR keeps `SpoolBudget.DEFAULT_LIMIT` and `HostPortRelay`'s buffer as they were.
+
+The body scanners were not measured through the proxy: `--load=vertex` needs `tpl-isx-bench`, which a nested container cannot build (Incus refuses the `tun` device's `mode` there).
+They were measured in process instead, on the JVM (Java 25, G1, `-Xmx64m`), by a harness kept outside the repository that feeds one body in 16 KiB chunks to `VertexBodyRewriter` or `GeminiBodyCheck` for 3 s per sample, after a 3 s warm-up.
+Each build ran in a fresh JVM three times, in the order main, PR, PR, main, main, PR; the figures are the median of those rounds.
+The Messages body is `bench/messages-body.py`'s, 46,230 B; the Gemini body is shaped like Pi's, 33,422 B, with two dozen function declarations and some non-ASCII text.
+
+| | `main` | PR | |
+|---|---|---|---|
+| Vertex translation, heap chunks | 245 MB/s, 203,136 B allocated per body | 725 MB/s, 89,168 B | 2.95x |
+| Vertex translation, direct chunks | 245 MB/s, 203,136 B | 562 MB/s, 89,192 B | 2.29x |
+| Gemini check, heap chunks | 370 MB/s, 17,112 B | 1,200 MB/s, 664 B | 3.24x |
+| Gemini check, direct chunks | 339 MB/s, 17,112 B | 827 MB/s, 736 B | 2.44x |
+
+A JIT-compiled JVM is not the native image the proxy ships, so these say how much less work the scanners do, not what a model call through the proxy gains.
+Against a model call that lasts seconds, a scan that took about 0.2 ms of a 45 KiB body now takes about 0.07 ms.
