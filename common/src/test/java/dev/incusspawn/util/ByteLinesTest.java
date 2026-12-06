@@ -20,6 +20,14 @@ class ByteLinesTest {
         assertEquals(List.of(), lines(""));
     }
 
+    @Test
+    void handlesLinesSpanningBufferBoundariesAndSplitCrLf() throws IOException {
+        var longA = "a".repeat(8191); // puts '\r' at index 8191 and '\n' at 8192 across the 8 KiB buffer boundary
+        var longB = "b".repeat(20_000);
+        assertEquals(List.of(longA, longB, "tail"), lines(longA + "\r\n" + longB + "\ntail"));
+        assertEquals(List.of("only"), lines("only\r"));
+    }
+
     private static List<String> lines(String text) throws IOException {
         var out = new ArrayList<String>();
         try (var lines = new ByteLines(new ByteArrayInputStream(text.getBytes(StandardCharsets.US_ASCII)))) {

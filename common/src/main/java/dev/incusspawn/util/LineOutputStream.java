@@ -43,8 +43,30 @@ public final class LineOutputStream extends OutputStream {
 
     @Override
     public void write(byte[] b, int off, int len) {
-        for (int i = 0; i < len; i++) {
-            write(b[off + i]);
+        int end = off + len;
+        int start = off;
+        for (int i = off; i < end; i++) {
+            byte c = b[i];
+            if (c == '\r') {
+                if (i > start) buf.write(b, start, i - start);
+                start = i + 1;
+            } else if (c == '\n') {
+                int runLen = i - start;
+                if (buf.size() == 0) {
+                    if (runLen > 0) {
+                        sink.accept(new String(b, start, runLen, StandardCharsets.UTF_8));
+                    } else if (keepBlank) {
+                        sink.accept("");
+                    }
+                } else {
+                    if (runLen > 0) buf.write(b, start, runLen);
+                    emit();
+                }
+                start = i + 1;
+            }
+        }
+        if (start < end) {
+            buf.write(b, start, end - start);
         }
     }
 
