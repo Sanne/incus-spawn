@@ -75,16 +75,17 @@ public class ShellStatusBar {
     }
 
     /**
-     * The rows the shell gets. All of them on a terminal with no room for the bar below a row of
-     * the shell's own, where the bar stays off: some serial consoles and {@code script} ptys
-     * report 0 rows, which would otherwise make a negative scroll region and cursor row.
+     * The rows the shell gets. All of them on a terminal with no room for the bar below two rows
+     * of the shell's own, where the bar stays off: some serial consoles and {@code script} ptys
+     * report 0 rows, which would otherwise make a negative scroll region and cursor row, and a
+     * terminal ignores a region of one row, so the shell's output would scroll the bar away.
      */
     public int effectiveHeight(int realHeight) {
         return fits(realHeight) ? realHeight - BAR_LINES : realHeight;
     }
 
     static boolean fits(int height) {
-        return height > BAR_LINES;
+        return height > BAR_LINES + 1;
     }
 
     /** The menu's actions, as {@code ShellMenu.of} selected them: host-side, opted in. */

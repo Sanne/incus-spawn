@@ -92,7 +92,7 @@ class ShellStatusBarTest {
     @Test
     void aTerminalWithNoRoomForTheBarGetsNone() throws Exception {
         // Some serial consoles and script ptys report 0 rows: no negative region or cursor row.
-        for (int rows : new int[] {0, 1, 2}) {
+        for (int rows : new int[] {0, 1, 2, 3}) {
             assertEquals(rows, bar.effectiveHeight(rows));
             bar.setup(80, rows, false);
             bar.writeOutput("x".getBytes(StandardCharsets.UTF_8), 0, 1);
@@ -117,11 +117,11 @@ class ShellStatusBarTest {
         bar.resize(80, 2);
         // Cleared, as any resize is, so the old bar's text does not stay on screen
         assertEquals("\033[r\033[2J\033[1;1H", drained());
-        bar.resize(80, 3);
+        bar.resize(80, 4);
         var out = drained();
-        assertTrue(out.contains("\033[1;1r") && out.contains("\033[3;1H"), out);
+        assertTrue(out.contains("\033[1;2r") && out.contains("\033[4;1H"), out);
         bar.cleanup();
-        assertEquals("\0337\033[2;1H\033[J\033[r\0338", drained());
+        assertEquals("\0337\033[3;1H\033[J\033[r\0338", drained());
     }
 
     private void child(String output) throws Exception {
