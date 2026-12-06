@@ -1672,7 +1672,7 @@ What it gives up: every download still costs one round trip, and nothing is serv
 **What may be stored.**
 A `200` with a strong, quoted `ETag`, a `Content-Length` within `max-size`, no `Content-Encoding` and no `Content-Range`, no `Cache-Control: no-store`, and no `Vary` beyond `Accept-Encoding`.
 A copy is committed only when every byte arrived.
-Each fill's length is reserved before its file exists, on two counts kept across every fill under way: together they stay within `max-size`, and the host keeps the spool's free-space reserve (one `DiskReserve` shared by the fills, `admit` before and `written` or `abandoned` after).
+Each fill's length is reserved before its file exists, on two counts kept across every fill under way: together they stay within `max-size`, and the host keeps the free-space reserve the caches keep (the shared per-filesystem `DiskReserve` at the caches' floor, "A body the proxy must hold" above, `admitCache` before, `written` as each write lands, and the rest `written` or `abandoned` at the end).
 A check of free space alone saw only one fill, since those under way had written nothing yet, so a guest asking one byte of many large blobs could have started a fill for each and written past both limits.
 A commit evicts down to `max-size` less what the other fills under way will add.
 A fill's file write is paced like the client: while its queue is full, upstream's response is held back (`ResponseHold`), on the relayed download as on a background fill, so a slow disk never queues an object in the heap.
