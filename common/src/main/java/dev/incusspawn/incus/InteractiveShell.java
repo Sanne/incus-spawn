@@ -338,8 +338,21 @@ final class InteractiveShell {
         }
     }
 
+    /**
+     * Terminfo names guaranteed to exist in Fedora's {@code ncurses-base}, which every isx guest
+     * image carries; skipping {@code infocmp} for these avoids a guest exec on {@code isx shell}
+     * and a host fork + {@code tic} on {@code isx branch}.
+     */
+    public static final java.util.Set<String> STOCK_TERMS = java.util.Set.of(
+            "xterm", "xterm-256color", "screen", "screen-256color",
+            "tmux", "tmux-256color", "vt100", "vt220", "linux", "dumb", "ansi");
+
+    public static boolean isStockTerm(String term) {
+        return term != null && STOCK_TERMS.contains(term);
+    }
+
     private void propagateTerminfo(String container, String term) {
-        if (term == null || term.isEmpty()) return;
+        if (term == null || term.isEmpty() || isStockTerm(term)) return;
         var check = incus.shellExec(container, "infocmp", term);
         if (check.exitCode() == 0) return;
         String terminfo = hostExecCapture("infocmp", "-x", term);
