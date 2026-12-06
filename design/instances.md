@@ -305,6 +305,8 @@ What an action gives up is keeping branch progress lines on screen once the agen
 
 **Shell status bar**: `ShellStatusBar` pins a two-line bar at the bottom of the terminal during every `isx shell` session, showing instance name, template, IP and network mode.
 Its `setup` clears the screen only for an action's session, as above; for a plain shell it scrolls up by the bar's two rows only where the cursor stands on them, so what was above the prompt stays.
+After each frame of the program's output the bar draws its rows again, and sets its scroll region again only while the program has none of its own: a region the program set with a bottom row within its rows lies above the bar, and replacing it would make tmux's panes or apt's progress line scroll in the wrong place.
+A region reaching the bar's rows is taken back, and so is any region after a resize, until the program sets its own again in its redraw.
 A resize still clears the visible screen, in a plain shell too: after the terminal reflows, the old bar rows may be anywhere, and the program in the shell redraws on its own `SIGWINCH`.
 A host `TERM` that is blank or `dumb` gets no bar, as it gets no screen clear, since the bar's scroll region and cursor moves would reach it as raw bytes.
 A terminal of two rows or fewer, which some serial consoles and `script` ptys report as 0, gets no bar either, and the shell gets every row; growing past two draws it again.

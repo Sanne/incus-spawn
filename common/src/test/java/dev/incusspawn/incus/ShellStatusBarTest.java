@@ -123,6 +123,80 @@ class ShellStatusBarTest {
         assertEquals("\0337\033[2;1H\033[J\033[r\0338", drained());
     }
 
+    private void child(String output) throws Exception {
+        var bytes = output.getBytes(StandardCharsets.UTF_8);
+        bar.writeOutput(bytes, 0, bytes.length);
+    }
+
+    @Test
+    void aRegionTheChildSetIsKeptUntilItResetsIt() throws Exception {
+        // tmux's panes and apt's progress line keep a region of their own across writes.
+        bar.setup(80, 24, true);
+        drained();
+        child("\033[5;20r");
+        var out = drained();
+        assertFalse(out.contains("\033[1;22r"), "the child's region must stay: " + out);
+        assertTrue(out.contains("\033[23;1H"), "the bar is still drawn: " + out);
+        child("x");
+        assertFalse(drained().contains("\033[1;22r"));
+        // Its reset gives the bar's rows to the child, so the bar takes them back.
+        child("\033[r");
+        assertTrue(drained().contains("\033[1;22r"));
+    }
+
+    @Test
+    void aRegionSplitAcrossFramesIsTheChildsToo() throws Exception {
+        bar.setup(80, 24, true);
+        child("\033[5;");
+        child("20r");
+        drained();
+        child("x");
+        assertFalse(drained().contains("\033[1;22r"));
+    }
+
+    @Test
+    void aRegionWithNoBottomOrAPrivateSequenceIsNotTheChilds() throws Exception {
+        bar.setup(80, 24, true);
+        // A top alone reaches the bottom of the screen, over the bar's rows.
+        child("\033[3r");
+        assertTrue(drained().contains("\033[1;22r"));
+        child("\033[5;20r");
+        drained();
+        // CSI ? Pm r restores DEC private modes; it sets no region.
+        child("\033[?1;2r");
+        assertFalse(drained().contains("\033[1;22r"));
+    }
+
+    @Test
+    void aRegionReachingTheBarsRowsIsTakenBack() throws Exception {
+        // A child that has not seen the resize yet, or ignores its size, would scroll the bar.
+        bar.setup(80, 24, true);
+        child("\033[1;24r");
+        assertTrue(drained().contains("\033[1;22r"));
+    }
+
+    @Test
+    void aResizeMidSequenceTakesTheRegionBackToo() throws Exception {
+        bar.setup(80, 24, true);
+        child("\033[5;20r");
+        drained();
+        child("\033[3");
+        bar.resize(80, 16);
+        child("1m");
+        assertTrue(drained().contains("\033[1;14r"), "the old region would reach the bar's rows");
+    }
+
+    @Test
+    void aResizeTakesTheRegionBackForTheBar() throws Exception {
+        bar.setup(80, 24, true);
+        child("\033[5;20r");
+        drained();
+        bar.resize(80, 30);
+        assertTrue(drained().contains("\033[1;28r"));
+        child("x");
+        assertTrue(drained().contains("\033[1;28r"), "until the child sets its own again");
+    }
+
     @Test
     void theBarShowsTheInstanceAndItsTemplate() {
         bar.setMenuActions(List.of(), context());
