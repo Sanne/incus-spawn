@@ -1,14 +1,14 @@
 # yaml-language-server: $schema=https://isx.run/schema/tool.json
 name: starship
-description: Starship cross-shell prompt 1.27.0 with an isx indicator
+description: Starship cross-shell prompt 1.28.0 with an isx indicator
 
 downloads:
-  - url: https://github.com/starship/starship/releases/download/v1.27.0/starship-x86_64-unknown-linux-gnu.tar.gz
-    sha256: 3b94758850901717eb36aa1b53f8492c1322506ec6d41273bc6151e79ed8e4a1
+  - url: https://github.com/starship/starship/releases/download/v1.28.0/starship-x86_64-unknown-linux-gnu.tar.gz
+    sha256: 354eb37cf2e7ccbaead900d07e7b2f20e3e981ad0b2e6ea1390572fc5cb1d136
     extract: /tmp/starship
     arch: x86_64
-  - url: https://github.com/starship/starship/releases/download/v1.27.0/starship-aarch64-unknown-linux-musl.tar.gz
-    sha256: 341f5cbf24699fa0b27ec88965ad25f862ea09e15d35a543fd6ffdff1d2aa00d
+  - url: https://github.com/starship/starship/releases/download/v1.28.0/starship-aarch64-unknown-linux-musl.tar.gz
+    sha256: d29296faadd11db877086492dca0a3e8bb042ddaf9c3501323102a35ea20a499
     extract: /tmp/starship
     arch: aarch64
 
