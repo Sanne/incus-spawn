@@ -58,9 +58,25 @@ class IncusApi {
     private final IncusTransport transport;
     private final long pingIntervalMs;
     private final DrainClock drainClock;
+    /** Raw {@code /1.0} response captured by {@link #tryConnect} so callers need not re-fetch or eagerly parse it. */
+    private volatile IncusTransport.RawResponse initialServerInfo;
+    /** Parsed {@code /1.0} response, cached lazily on first {@link #serverInfo()} call. */
+    private volatile ApiResponse cachedServerInfo;
+    /** When {@link #cachedServerInfo} was read, by {@link System#nanoTime()}. */
+    private volatile long cachedServerInfoAt;
+    /**
+     * How long {@link #serverInfo()} trusts its copy: a command's own calls share one read, while
+     * a long-lived TUI or {@code isx mcp} sees a daemon upgraded or reconfigured since.
+     */
+    private static final long SERVER_INFO_MAX_AGE_NANOS = java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
 
     IncusApi(IncusTransport transport) {
         this(transport, WS_PING_INTERVAL_MS);
+    }
+
+    private IncusApi(IncusTransport transport, IncusTransport.RawResponse initialServerInfo) {
+        this(transport, WS_PING_INTERVAL_MS, DrainClock.SYSTEM);
+        this.initialServerInfo = initialServerInfo;
     }
 
     /** Test seam: a shorter keepalive interval, so exec ping coverage runs in milliseconds. */
@@ -75,20 +91,56 @@ class IncusApi {
         this.drainClock = drainClock;
     }
 
+    /**
+     * {@code GET /1.0}, reusing the unparsed bytes {@link #tryConnect} already read when present
+     * and caching a successful response for {@link #SERVER_INFO_MAX_AGE_NANOS}.
+     */
+    ApiResponse serverInfo() {
+        var cached = cachedServerInfo;
+        if (cached != null && System.nanoTime() - cachedServerInfoAt < SERVER_INFO_MAX_AGE_NANOS) return cached;
+        var initial = initialServerInfo;
+        if (initial != null) {
+            initialServerInfo = null;
+            var parsed = toApiResponse(initial);
+            if (parsed.isSuccess()) cacheServerInfo(parsed);
+            return parsed;
+        }
+        return serverInfoFresh();
+    }
+
+    private void cacheServerInfo(ApiResponse resp) {
+        cachedServerInfoAt = System.nanoTime();
+        cachedServerInfo = resp;
+    }
+
+    /**
+     * {@code GET /1.0} asked now, for a caller that must see a daemon reconfigured or upgraded
+     * since this process connected (a long-lived TUI or {@code isx mcp}); it refreshes the cache.
+     */
+    ApiResponse serverInfoFresh() {
+        var resp = get("/1.0");
+        if (resp.isSuccess()) cacheServerInfo(resp);
+        return resp;
+    }
+
     // Short enough that a stalled vsock fails fast (a healthy connect is sub-millisecond),
     // so reachability polling stays responsive instead of blocking the full request watchdog.
     private static final int PROBE_TIMEOUT_SECONDS = 3;
 
     /**
-     * Try each candidate Unix socket path: Linux daemon sockets, then vsock (macOS).
+     * Try each candidate Unix socket path: vsock first on macOS, Linux daemon sockets first on Linux.
      * Returns an IncusApi instance if a probe request succeeds, or null if nothing is accessible.
      * Uses a short timeout for the probe so a wedged vsock fails fast instead of hanging.
      */
     static IncusApi tryConnect() {
-        var socketCandidates = new ArrayList<>(UnixSocketTransport.SOCKET_CANDIDATES);
+        var socketCandidates = new ArrayList<String>(UnixSocketTransport.SOCKET_CANDIDATES.size() + 1);
         var vsockSocket = Environment.vmVsockSocket();
-        if (Files.exists(vsockSocket)) {
-            socketCandidates.add(vsockSocket.toString());
+        if (dev.incusspawn.Platform.isMacOS()) {
+            if (Files.exists(vsockSocket)) socketCandidates.add(vsockSocket.toString());
+            socketCandidates.addAll(UnixSocketTransport.SOCKET_CANDIDATES);
+        } else {
+            socketCandidates.addAll(UnixSocketTransport.SOCKET_CANDIDATES);
+            if (Files.exists(vsockSocket)) socketCandidates.add(vsockSocket.toString());
         }
         return tryConnect(socketCandidates);
     }
@@ -99,11 +151,11 @@ class IncusApi {
             if (!Files.exists(Path.of(candidate))) continue;
             try {
                 var probeTransport = new UnixSocketTransport(candidate, PROBE_TIMEOUT_SECONDS);
-                var http = new IncusApi(probeTransport);
-                if (http.get("/1.0").isSuccess()) {
-                    return new IncusApi(new UnixSocketTransport(candidate));
+                var raw = probeTransport.request("GET", "/1.0", null, Map.of(), new byte[0]);
+                if (raw.isSuccess()) {
+                    return new IncusApi(new UnixSocketTransport(candidate), raw);
                 }
-            } catch (IncusException ignored) {}
+            } catch (IOException | IncusException ignored) {}
         }
         return null;
     }
@@ -291,6 +343,11 @@ class IncusApi {
             public String next() throws IOException {
                 var message = ws.readMessage();
                 return message == null ? null : new String(message, java.nio.charset.StandardCharsets.UTF_8);
+            }
+
+            @Override
+            public byte[] nextBytes() throws IOException {
+                return ws.readMessage();
             }
 
             @Override
@@ -669,6 +726,21 @@ class IncusApi {
     }
 
     /**
+     * Push in-memory bytes directly with explicit ownership and mode over a pooled connection,
+     * avoiding temp-file creation and unpooled socket setup for small files.
+     */
+    ApiResponse filePushBytes(String instanceName, String destPath, byte[] content,
+                              String uid, String gid, String mode) {
+        var extraHeaders = Map.of(
+                "X-Incus-uid", uid,
+                "X-Incus-gid", gid,
+                "X-Incus-mode", mode != null ? mode : "0644",
+                "X-Incus-type", "file");
+        return requestRawPooled("POST", filesPath(instanceName, destPath),
+                "application/octet-stream", extraHeaders, content);
+    }
+
+    /**
      * Create a directory inside an instance at the given path.
      */
     ApiResponse mkdirInInstance(String instanceName, String destPath) {
@@ -677,7 +749,7 @@ class IncusApi {
                 "X-Incus-gid", "0",
                 "X-Incus-mode", "0755",
                 "X-Incus-type", "directory");
-        return requestRaw("POST", filesPath(instanceName, destPath),
+        return requestRawPooled("POST", filesPath(instanceName, destPath),
                 "application/octet-stream", extraHeaders, new byte[0]);
     }
 
@@ -774,6 +846,16 @@ class IncusApi {
                                    Map<String, String> extraHeaders, byte[] bodyBytes) {
         try {
             var raw = transport.request(method, path, contentType, extraHeaders, bodyBytes);
+            return toApiResponse(raw);
+        } catch (IOException e) {
+            throw new IncusException("Incus REST request failed: " + method + " " + path, e);
+        }
+    }
+
+    private ApiResponse requestRawPooled(String method, String path, String contentType,
+                                         Map<String, String> extraHeaders, byte[] bodyBytes) {
+        try {
+            var raw = transport.requestPooled(method, path, contentType, extraHeaders, bodyBytes);
             return toApiResponse(raw);
         } catch (IOException e) {
             throw new IncusException("Incus REST request failed: " + method + " " + path, e);
@@ -1382,8 +1464,9 @@ class IncusApi {
                     var lastData = new java.util.concurrent.atomic.AtomicLong(drainClock.nanoTime());
                     stdoutThread = Thread.ofVirtual().start(() -> wsWriteTo(stdoutWs, outDst, lastData));
                     // A discarded stderr's data does not hold stdout's drain open (drainThenClose)
-                    var stderrData = stderr == null ? new java.util.concurrent.atomic.AtomicLong() : lastData;
-                    stderrThread = Thread.ofVirtual().start(() -> wsWriteTo(stderrWs, errDst, stderrData));
+                    stderrThread = stderr == null
+                            ? Thread.ofVirtual().start(() -> drainQuietly(stderrWs))
+                            : Thread.ofVirtual().start(() -> wsWriteTo(stderrWs, errDst, lastData));
 
                     Thread stdinThread = null;
                     if (stdin != null) {
@@ -1469,14 +1552,21 @@ class IncusApi {
     }
 
     /**
-     * Pings a socket on a virtual thread until stopped. Stopping never interrupts the thread:
+     * Pings a socket on a scheduled timer until stopped. Stopping never interrupts any thread:
      * an interrupt that lands during a channel write closes the socket
      * ({@code ClosedByInterruptException}), discarding output still unread in it. Nor does it
      * wait for a ping in flight, which can be stuck behind a stalled write on the same socket;
-     * the socket itself drops a ping that would follow its close frame.
+     * the socket itself drops a ping that would follow its close frame. Short-lived execs that
+     * finish before the first interval spawn no virtual thread at all; when a tick does fire,
+     * the socket write runs on a virtual thread so a stalled socket never delays other timers.
      */
     static final class Keepalive {
+        private final IncusTransport.WsConnection ws;
+        private final long intervalMs;
+        private final long silenceLimitMs;
+        private final Runnable onSilence;
         private boolean stopped; // guarded by this
+        private java.util.concurrent.ScheduledFuture<?> pending; // guarded by this
 
         Keepalive(IncusTransport.WsConnection ws, long intervalMs) {
             this(ws, intervalMs, Long.MAX_VALUE, () -> {});
@@ -1488,29 +1578,48 @@ class IncusApi {
          * reader never blocks on anything but the socket, or a stalled reader reads as a dead link.
          */
         Keepalive(IncusTransport.WsConnection ws, long intervalMs, long silenceLimitMs, Runnable onSilence) {
-            Thread.ofVirtual().start(() -> {
-                try {
-                    while (awaitNextPing(intervalMs)) {
-                        if (ws.millisSinceLastReceived() > silenceLimitMs) {
-                            onSilence.run();
-                            return;
-                        }
-                        ws.sendPing();
-                    }
-                } catch (IOException | InterruptedException ignored) {}
-            });
+            this.ws = ws;
+            this.intervalMs = intervalMs;
+            this.silenceLimitMs = silenceLimitMs;
+            this.onSilence = onSilence;
+            scheduleNext();
         }
 
-        /** Wait out one interval; whether to ping, false once stopped. */
-        private synchronized boolean awaitNextPing(long intervalMs) throws InterruptedException {
-            if (!stopped) wait(intervalMs);
-            return !stopped;
+        private synchronized void scheduleNext() {
+            if (stopped) return;
+            pending = TransportTimer.shared().schedule(
+                    this::onTimer, intervalMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+        }
+
+        private void onTimer() {
+            synchronized (this) {
+                if (stopped) return;
+                pending = null;
+            }
+            Thread.ofVirtual().start(() -> {
+                synchronized (this) {
+                    if (stopped) return;
+                }
+                try {
+                    if (ws.millisSinceLastReceived() > silenceLimitMs) {
+                        onSilence.run();
+                        return;
+                    }
+                    ws.sendPing();
+                } catch (IOException ignored) {
+                    return;
+                }
+                scheduleNext();
+            });
         }
 
         /** Stop pinging. Returns at once: a ping already being written is left to finish. */
         synchronized void stop() {
             stopped = true;
-            notifyAll();
+            if (pending != null) {
+                pending.cancel(false);
+                pending = null;
+            }
         }
     }
 
@@ -1813,7 +1922,7 @@ class IncusApi {
     /** {@link #getText}, but null when the endpoint could not be read, so an empty body is told apart. */
     String getTextOrNull(String path) {
         try {
-            var raw = transport.request("GET", path, null, Map.of(), new byte[0]);
+            var raw = transport.requestPooled("GET", path, null, Map.of(), new byte[0]);
             if (!raw.isSuccess()) return null;
             return new String(raw.body(), StandardCharsets.UTF_8);
         } catch (IOException e) {

@@ -1083,7 +1083,14 @@ public final class VmManager {
      * is none a restart would clear. Every "restart the VM" hint goes through here.
      */
     public static ApplianceSkew applianceSkew() {
-        return applianceSkew(runningApplianceVersion());
+        var installed = applianceVersion();
+        var diskVersion = readVersionFile();
+        // When disk.version already matches the installed release, a restart boots the same disk
+        // regardless of what the live agent reports — skip the vsock round trip entirely.
+        if (diskIsCurrent(installed, diskVersion)) return null;
+        var running = runningApplianceVersion();
+        if (running == null || running.equals(installed)) return null;
+        return new ApplianceSkew(running, installed);
     }
 
     /**
@@ -1116,12 +1123,20 @@ public final class VmManager {
 
     private static void warnIfApplianceStale() {
         try {
+            var marker = Environment.vmStateDir().resolve(".appliance-skew-warned");
+            if (isSkewWarningThrottled(marker)) return;
             var skew = applianceSkew();
             if (skew == null) return;
-            warnOfSkew(skew, Environment.vmStateDir().resolve(".appliance-skew-warned"));
+            warnOfSkew(skew, marker);
         } catch (Exception ignored) {
             // Best-effort; never block a command for a stale-version warning.
         }
+    }
+
+    private static boolean isSkewWarningThrottled(Path marker) throws IOException {
+        if (!Files.exists(marker)) return false;
+        long age = System.currentTimeMillis() - Files.getLastModifiedTime(marker).toMillis();
+        return age < SKEW_WARN_INTERVAL_MS;
     }
 
     /**
@@ -1130,10 +1145,7 @@ public final class VmManager {
      * draw over a line printed straight to stderr (#1154).
      */
     static void warnOfSkew(ApplianceSkew skew, Path marker) throws IOException {
-        if (Files.exists(marker)) {
-            long age = System.currentTimeMillis() - Files.getLastModifiedTime(marker).toMillis();
-            if (age < SKEW_WARN_INTERVAL_MS) return;
-        }
+        if (isSkewWarningThrottled(marker)) return;
         Warnings.warn(skew.message());
         Files.createDirectories(marker.getParent());
         Files.writeString(marker, "");

@@ -194,7 +194,7 @@ public class IncusClient {
         var http = IncusApi.tryConnect();
         if (http == null) return null;
         try {
-            var resp = http.get("/1.0");
+            var resp = http.serverInfo();
             if (resp.isSuccess()) {
                 cached = resp.body().path("metadata");
                 cachedDaemonMetadata = cached;
@@ -877,7 +877,7 @@ public class IncusClient {
      */
     public boolean hasApiExtension(String extension) {
         try {
-            var resp = http().get("/1.0");
+            var resp = http().serverInfo();
             if (!resp.isSuccess()) return false;
             for (var ext : resp.body().path("metadata").getField("api_extensions").asList()) {
                 if (extension.equals(ext.asText())) return true;
@@ -895,7 +895,7 @@ public class IncusClient {
      * answered for here: that throws {@link IncusException}, as any other request to it would.
      */
     public Optional<Boolean> supportsVirtualMachines() {
-        var resp = http().get("/1.0");
+        var resp = http().serverInfo();
         if (!resp.isSuccess()) return Optional.empty();
         return supportsVirtualMachines(resp.body().path("metadata").path("environment"));
     }
@@ -1524,7 +1524,8 @@ public class IncusClient {
      * @throws IncusException when the daemon cannot be asked
      */
     public NetworkFiltering networkFiltering() {
-        var resp = http().get("/1.0");
+        // Asked now: ProxyOnlyAcl explains a refusal by an Incus whose firewall changed since
+        var resp = http().serverInfoFresh();
         if (!resp.isSuccess()) {
             throw new IncusException("Failed to read the Incus server info (HTTP " + resp.statusCode() + ")");
         }
@@ -1921,8 +1922,11 @@ public class IncusClient {
      * If force is true, stops the instance first (REST API does not accept delete of a running instance).
      */
     public void delete(String name, boolean force) {
+        delete(name, force, instanceMetadata(name));
+    }
+
+    private void delete(String name, boolean force, JqValue meta) {
         // One read of each, for the storage check, the accounting and the stale volumes below
-        var meta = instanceMetadata(name);
         var pools = listPools();
         // Before the stop: a refused delete must leave a running instance running.
         requireStorageOnDisk(name, meta, pools);
@@ -1933,7 +1937,7 @@ public class IncusClient {
         // until the next mount
         try {
             var http = http();
-            if (force) {
+            if (force && !"Stopped".equalsIgnoreCase(meta.pathText("status", ""))) {
                 try {
                     http.requestAndWait("PUT", "/1.0/instances/" + name + "/state",
                             Map.of("action", "stop", "timeout", 30, "force", true));
@@ -2256,8 +2260,9 @@ public class IncusClient {
     }
 
     public void deleteIfExists(String name) {
-        if (exists(name)) {
-            delete(name, true);
+        var meta = instanceMetadata(name);
+        if (meta != null) {
+            delete(name, true, meta);
         }
     }
 
@@ -2273,11 +2278,11 @@ public class IncusClient {
         var resp = http().requestAndWait("POST", "/1.0/instances/" + oldName,
                 Map.of("name", newName, "migration", false));
         if (!resp.isSuccess()) throw new IncusException("Failed to rename " + oldName + " to " + newName);
-        if (exists(oldName) || !exists(newName)) {
+        var meta = instanceMetadata(newName);
+        if (meta == null || exists(oldName)) {
             throw new IncusException("Incus reported renaming " + oldName + " to " + newName
                     + ", but it does not list the instance under the new name");
         }
-        var meta = instanceMetadata(newName);
         requireStorageArrived("Renaming " + oldName + " to " + newName, newName, meta);
         return meta;
     }
@@ -2962,16 +2967,12 @@ public class IncusClient {
         if (!resp.isSuccess()) throw new IncusException("Failed to push file to " + container + destPath);
     }
 
-    /** Push {@code content} as a file with explicit ownership and mode, through a temp file. */
+    /** Push {@code content} as a file with explicit ownership and mode over a pooled connection. */
     public void filePushContent(String content, String container, String destPath,
                                 String uid, String gid, String mode) throws IOException {
-        var tmp = Files.createTempFile("isx-push-", "");
-        try {
-            Files.writeString(tmp, content);
-            filePush(tmp.toString(), container, destPath, uid, gid, mode);
-        } finally {
-            Files.deleteIfExists(tmp);
-        }
+        var resp = http().filePushBytes(container, destPath,
+                content.getBytes(java.nio.charset.StandardCharsets.UTF_8), uid, gid, mode);
+        if (!resp.isSuccess()) throw new IncusException("Failed to push file to " + container + destPath);
     }
 
     /**

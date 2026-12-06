@@ -21,8 +21,9 @@ import java.nio.file.Path;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ThreadLocalRandom;
-import java.util.regex.Pattern;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Unix-socket-based transport for the Incus REST API: the daemon's socket on Linux, the VM's
@@ -31,7 +32,6 @@ import java.util.regex.Pattern;
  * and opens a fresh Unix domain socket connection for one-shot requests and WebSockets.
  */
 class UnixSocketTransport implements IncusTransport {
-    private static final Pattern QUERY = Pattern.compile("\\?.*");
 
     static final List<String> SOCKET_CANDIDATES = List.of(
             "/run/incus/unix.socket",
@@ -56,6 +56,7 @@ class UnixSocketTransport implements IncusTransport {
             "the Incus daemon may be unreachable. On macOS, try: isx vm restart";
 
     private final String socketPath;
+    private final UnixDomainSocketAddress socketAddress;
     private final int timeoutSeconds;
     // What a timeout most likely means, for its message: not every peer is the Incus daemon.
     private final String timeoutHint;
@@ -178,6 +179,7 @@ class UnixSocketTransport implements IncusTransport {
 
     UnixSocketTransport(String socketPath, int timeoutSeconds, String timeoutHint) {
         this.socketPath = socketPath;
+        this.socketAddress = UnixDomainSocketAddress.of(socketPath);
         this.timeoutSeconds = timeoutSeconds;
         this.timeoutHint = timeoutHint;
     }
@@ -249,13 +251,12 @@ class UnixSocketTransport implements IncusTransport {
     public RawResponse request(String method, String path,
                                String contentType, Map<String, String> extraHeaders,
                                byte[] bodyBytes, int requestTimeout) throws IOException {
-        var addr = UnixDomainSocketAddress.of(socketPath);
         try (var channel = SocketChannel.open(StandardProtocolFamily.UNIX)) {
             var watchdog = startWatchdog(channel, requestTimeout);
             boolean opened = false;
             boolean permit = false;
             try {
-                channel.connect(addr);
+                channel.connect(socketAddress);
                 opened = true;
                 permit = connectionOpened();
                 var out = Channels.newOutputStream(channel);
@@ -278,13 +279,12 @@ class UnixSocketTransport implements IncusTransport {
     public RawResponse request(String method, String path,
                                String contentType, Map<String, String> extraHeaders,
                                Path bodyFile) throws IOException {
-        var addr = UnixDomainSocketAddress.of(socketPath);
         try (var channel = SocketChannel.open(StandardProtocolFamily.UNIX)) {
             var watchdog = startWatchdog(channel, timeoutSeconds);
             boolean opened = false;
             boolean permit = false;
             try {
-                channel.connect(addr);
+                channel.connect(socketAddress);
                 opened = true;
                 permit = connectionOpened();
                 var out = Channels.newOutputStream(channel);
@@ -300,27 +300,30 @@ class UnixSocketTransport implements IncusTransport {
         }
     }
 
+    private static String stripQuery(String wsPath) {
+        int q = wsPath.indexOf('?');
+        return q < 0 ? wsPath : wsPath.substring(0, q);
+    }
+
     @Override
     public WsConnection openWebSocket(String wsPath) throws IOException {
-        var addr = UnixDomainSocketAddress.of(socketPath);
         var channel = SocketChannel.open(StandardProtocolFamily.UNIX);
         // Bound the connect + handshake like any request: a wedged tunnel accepts and then says
         // nothing. Only the setup is bounded -- the open socket's reads are not (see UnixWsConnection).
         var watchdog = startWatchdog(channel, timeoutSeconds);
-        // The fd secret is a credential for this operation: keep it out of error messages.
-        var loggablePath = QUERY.matcher(wsPath).replaceFirst("");
         try {
-            channel.connect(addr);
+            channel.connect(socketAddress);
             var out = Channels.newOutputStream(channel);
             var in  = socketInput(channel);
             wsHandshake(out, in, wsPath);
-            if (!watchdog.cancel()) throw timeoutException(loggablePath, timeoutSeconds);
+            if (!watchdog.cancel()) throw timeoutException(stripQuery(wsPath), timeoutSeconds);
             boolean permit = connectionOpened();
             return new UnixWsConnection(channel, out, in, permit);
         } catch (ClosedChannelException e) {
             boolean cancelledBeforeTimeout = watchdog.cancel();
             try { channel.close(); } catch (IOException ignored) {}
-            throw closedFailure(e, !cancelledBeforeTimeout, loggablePath, timeoutSeconds);
+            // The fd secret is a credential for this operation: keep it out of error messages.
+            throw closedFailure(e, !cancelledBeforeTimeout, stripQuery(wsPath), timeoutSeconds);
         } catch (IOException | RuntimeException e) {
             watchdog.cancel();
             try { channel.close(); } catch (IOException ignored) {}
@@ -328,10 +331,26 @@ class UnixSocketTransport implements IncusTransport {
         }
     }
 
+    static void writeHttpFrame(OutputStream out, String header, byte[] bodyBytes) throws IOException {
+        var headerBytes = header.getBytes(StandardCharsets.US_ASCII);
+        if (bodyBytes.length == 0) {
+            out.write(headerBytes);
+        } else if (bodyBytes.length <= 16 * 1024) {
+            var combined = new byte[headerBytes.length + bodyBytes.length];
+            System.arraycopy(headerBytes, 0, combined, 0, headerBytes.length);
+            System.arraycopy(bodyBytes, 0, combined, headerBytes.length, bodyBytes.length);
+            out.write(combined);
+        } else {
+            out.write(headerBytes);
+            out.write(bodyBytes);
+        }
+        out.flush();
+    }
+
     private void writeRequest(OutputStream out, String method, String path,
                               String contentType, Map<String, String> extraHeaders,
                               byte[] bodyBytes) throws IOException {
-        var header = new StringBuilder();
+        var header = new StringBuilder(128 + path.length());
         header.append(method).append(' ').append(path).append(" HTTP/1.1\r\n");
         header.append("Host: localhost\r\n");
         header.append("Accept: application/json\r\n");
@@ -342,13 +361,8 @@ class UnixSocketTransport implements IncusTransport {
         for (var entry : extraHeaders.entrySet()) {
             header.append(entry.getKey()).append(": ").append(entry.getValue()).append("\r\n");
         }
-        header.append("Content-Length: ").append(bodyBytes.length).append("\r\n");
-        header.append("\r\n");
-        out.write(header.toString().getBytes(StandardCharsets.US_ASCII));
-        if (bodyBytes.length > 0) {
-            out.write(bodyBytes);
-        }
-        out.flush();
+        header.append("Content-Length: ").append(bodyBytes.length).append("\r\n\r\n");
+        writeHttpFrame(out, header.toString(), bodyBytes);
     }
 
     private void writeRequestFromFile(OutputStream out, String method, String path,
@@ -551,6 +565,31 @@ class UnixSocketTransport implements IncusTransport {
             return true;
         }
 
+        /**
+         * Reads a CRLF- or LF-terminated line into {@code sb} without the terminator, updating
+         * {@link #unread} once per buffer segment instead of per byte.
+         * @return true if a line was read, false on EOF before any byte
+         * @throws java.io.EOFException on EOF partway through a line
+         */
+        boolean readLineInto(StringBuilder sb) throws IOException {
+            sb.setLength(0);
+            if (pos == limit && !fill(1)) return false;
+            while (true) {
+                while (pos < limit) {
+                    int c = buf[pos++] & 0xFF;
+                    if (c == '\n') {
+                        unread = limit - pos;
+                        return true;
+                    }
+                    if (c != '\r') sb.append((char) c);
+                }
+                unread = 0;
+                if (!fill(1)) {
+                    throw new java.io.EOFException("connection closed mid-line: " + sb);
+                }
+            }
+        }
+
         @Override
         public int read() throws IOException {
             if (pos == limit && !fill(1)) return -1;
@@ -647,27 +686,26 @@ class UnixSocketTransport implements IncusTransport {
      * closed one.
      */
     static final class Watchdog {
-        private final Thread thread;
+        private final ScheduledFuture<?> future;
         private boolean cancelled;
         private boolean fired;
 
         Watchdog(SocketChannel channel, int timeoutSeconds) {
-            thread = Thread.ofVirtual().start(() -> {
+            future = TransportTimer.shared().schedule(() -> {
+                synchronized (this) {
+                    if (cancelled) return;
+                    fired = true;
+                }
                 try {
-                    Thread.sleep(timeoutSeconds * 1000L);
-                    synchronized (this) {
-                        if (cancelled) return;
-                        fired = true;
-                    }
                     channel.close();
-                } catch (InterruptedException | IOException ignored) {}
-            });
+                } catch (IOException ignored) {}
+            }, timeoutSeconds, TimeUnit.SECONDS);
         }
 
         /** @return true if cancelled before the deadline fired. */
         synchronized boolean cancel() {
             cancelled = true;
-            thread.interrupt();
+            future.cancel(false);
             return !fired;
         }
     }
