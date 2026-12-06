@@ -167,7 +167,7 @@ public final class SecretRedactor {
             return builder.build();
         }
         var field = (String) at.get(i);
-        if (!(node instanceof JqObject object) || !object.keys().contains(field)) return node;
+        if (!(node instanceof JqObject object) || object.indexOfKey(field) < 0) return node;
         var builder = JqObject.builder(object.size());
         object.forEach((key, value) -> builder.put(key,
                 key.equals(field) ? setSegments(value, at, i + 1, leaf) : value));
@@ -230,7 +230,7 @@ public final class SecretRedactor {
         }
         var leaf = segments[segments.length - 1];
         if (node instanceof JqObject parent) {
-            redactDeclared(parent, leaf, Arrays.<Object>asList(segments), replacements, values);
+            redactDeclared(parent, leaf, Arrays.<Object>asList((Object[]) segments), replacements, values);
         }
         if (segments.length > 1 && root instanceof JqObject rootObj) {
             redactNested(rootObj.getField(segments[0]), List.of(segments[0]), leaf, replacements, values);
@@ -263,8 +263,9 @@ public final class SecretRedactor {
      */
     private static void redactDeclared(JqObject parent, String field, List<Object> at,
                                    Map<List<Object>, String> replacements, Map<String, String> values) {
-        if (!parent.keys().contains(field)) return;
-        var child = parent.getField(field);
+        int idx = parent.indexOfKey(field);
+        if (idx < 0) return;
+        var child = parent.valueAt(idx);
         if (child.isContainer()) {
             redactSubtree(child, at, replacements, values);
         } else {
@@ -309,8 +310,9 @@ public final class SecretRedactor {
      */
     private static void redactUndeclared(JqObject parent, String field, List<Object> at,
                                      Map<List<Object>, String> replacements, Map<String, String> values) {
-        if (!parent.keys().contains(field)) return;
-        var child = parent.getField(field);
+        int idx = parent.indexOfKey(field);
+        if (idx < 0) return;
+        var child = parent.valueAt(idx);
         if (looksSecret(field) && (child.isString() || child.isArray())) {
             redactDeclared(parent, field, at, replacements, values);
             return;
@@ -362,22 +364,35 @@ public final class SecretRedactor {
      * {@code Authorization:} header is far more useful in a log when it still reads as one).
      * A match whose groups do not frame it so is redacted whole ({@link #secret}).
      */
-    record ScrubPattern(String label, Pattern pattern) {
+    record ScrubPattern(String label, Pattern pattern, java.util.function.Predicate<String> precheck) {
         ScrubPattern {
             int groups = pattern.matcher("").groupCount();
             if (groups > 2) throw new IllegalArgumentException(label + ": only the text around the secret is a group");
         }
         static ScrubPattern whole(String label, String regex) {
-            return whole(label, Pattern.compile(regex)); // regex at run time: once per shape, building a static table
+            return whole(label, regex, null);
+        }
+        static ScrubPattern whole(String label, String regex, java.util.function.Predicate<String> precheck) {
+            return whole(label, Pattern.compile(regex), precheck); // regex at run time: once per shape, building a static table
         }
         static ScrubPattern whole(String label, Pattern pattern) {
+            return whole(label, pattern, null);
+        }
+        static ScrubPattern whole(String label, Pattern pattern, java.util.function.Predicate<String> precheck) {
             if (pattern.matcher("").groupCount() != 0) throw new IllegalArgumentException(label + ": the whole match is the secret");
-            return new ScrubPattern(label, pattern);
+            return new ScrubPattern(label, pattern, precheck);
         }
         static ScrubPattern keeping(String label, String regex) {
+            return keeping(label, regex, null);
+        }
+        static ScrubPattern keeping(String label, String regex, java.util.function.Predicate<String> precheck) {
             var pattern = Pattern.compile(regex); // regex at run time: once per shape, building a static table
             if (pattern.matcher("").groupCount() == 0) throw new IllegalArgumentException(label + ": keeps nothing");
-            return new ScrubPattern(label, pattern);
+            return new ScrubPattern(label, pattern, precheck);
+        }
+
+        boolean mayMatch(String text) {
+            return precheck == null || precheck.test(text);
         }
 
         /**
@@ -399,9 +414,32 @@ public final class SecretRedactor {
 
     private static final String KEY_HEADER = "-----BEGIN [A-Z ]*PRIVATE KEY-----";
 
-    private static final List<ScrubPattern> PATTERNS = List.of(
+    /** ASCII-only case-insensitive substring check matching Java regex {@code (?i)} without {@code (?u)}. */
+    private static boolean containsAsciiIgnoreCase(String text, String lowerNeedle) {
+        int nLen = lowerNeedle.length();
+        int limit = text.length() - nLen;
+        if (limit < 0) return false;
+        char firstLower = lowerNeedle.charAt(0);
+        char firstUpper = (char) (firstLower - ('a' - 'A'));
+        for (int i = 0; i <= limit; i++) {
+            char c = text.charAt(i);
+            if (c != firstLower && c != firstUpper) continue;
+            int j = 1;
+            while (j < nLen) {
+                char tc = text.charAt(i + j);
+                char nc = lowerNeedle.charAt(j);
+                if (tc != nc && (tc < 'A' || tc > 'Z' || (char) (tc + ('a' - 'A')) != nc)) break;
+                j++;
+            }
+            if (j == nLen) return true;
+        }
+        return false;
+    }
+
+    static final List<ScrubPattern> PATTERNS = List.of(
             // First, so an isx proof is named as one whatever the token shape its prefix borrows
-            ScrubPattern.whole("isx-proof", dev.incusspawn.proxy.ProofToken.ANY_PROOF),
+            ScrubPattern.whole("isx-proof", dev.incusspawn.proxy.ProofToken.ANY_PROOF,
+                    s -> s.indexOf(dev.incusspawn.proxy.ProofToken.MARKER) >= 0),
             // A key runs to its END line, or, cut short, to the next key's header or the end of the
             // text: all of it is secret. No match scans past another key's header, so the search is
             // linear; a lazy .*? to an END that never came was quadratic over guest output. A
@@ -409,32 +447,39 @@ public final class SecretRedactor {
             // header starts with one, so no two attempts read the same run
             ScrubPattern.whole("private-key",
                     "(?s)" + KEY_HEADER + "(?:(?!" + KEY_HEADER + ").)*?"
-                            + "(?:-----END [A-Z ]*PRIVATE KEY-----|(?=" + KEY_HEADER + ")|\\z)"),
-            ScrubPattern.whole("anthropic-key", "sk-ant-[A-Za-z0-9_-]{8,}"),
-            ScrubPattern.whole("openai-key", "sk-(?!ant-)[A-Za-z0-9_-]{20,}"),
-            ScrubPattern.whole("github-token", "github_pat_[A-Za-z0-9_]{20,}"),
-            ScrubPattern.whole("github-token", "gh[pousr]_[A-Za-z0-9]{20,}"),
-            ScrubPattern.whole("google-key", "AIza[A-Za-z0-9_-]{30,}"),
+                            + "(?:-----END [A-Z ]*PRIVATE KEY-----|(?=" + KEY_HEADER + ")|\\z)",
+                    s -> s.indexOf("PRIVATE KEY-----") >= 0),
+            ScrubPattern.whole("anthropic-key", "sk-ant-[A-Za-z0-9_-]{8,}", s -> s.indexOf("sk-ant-") >= 0),
+            ScrubPattern.whole("openai-key", "sk-(?!ant-)[A-Za-z0-9_-]{20,}", s -> s.indexOf("sk-") >= 0),
+            ScrubPattern.whole("github-token", "github_pat_[A-Za-z0-9_]{20,}", s -> s.indexOf("github_pat_") >= 0),
+            ScrubPattern.whole("github-token", "gh[pousr]_[A-Za-z0-9]{20,}", s -> s.indexOf("gh") >= 0 && s.indexOf('_') >= 0),
+            ScrubPattern.whole("google-key", "AIza[A-Za-z0-9_-]{30,}", s -> s.indexOf("AIza") >= 0),
             ScrubPattern.keeping("bearer-token",
-                    "(?i)(authorization\\s*[:=]\\s*bearer\\s+)[A-Za-z0-9._~+/-]{8,}=*"),
+                    "(?i)(authorization\\s*[:=]\\s*bearer\\s+)[A-Za-z0-9._~+/-]{8,}=*",
+                    s -> containsAsciiIgnoreCase(s, "authorization")),
             ScrubPattern.keeping("basic-auth",
-                    "(?i)(authorization\\s*[:=]\\s*basic\\s+)[A-Za-z0-9+/]{8,}=*"),
+                    "(?i)(authorization\\s*[:=]\\s*basic\\s+)[A-Za-z0-9+/]{8,}=*",
+                    s -> containsAsciiIgnoreCase(s, "authorization")),
             // The value scrub runs first, so skip anything it already marked: re-matching a
             // marker would relabel it and lose the name of the key it came from.
             ScrubPattern.keeping("url-credentials",
-                    "(?i)(https?://[^/\\s:@]+:)(?!" + Pattern.quote(MARKER_PREFIX) + ")[^/\\s@]+(@)")
+                    "(?i)(https?://[^/\\s:@]+:)(?!" + Pattern.quote(MARKER_PREFIX) + ")[^/\\s@]+(@)",
+                    s -> s.indexOf("://") >= 0 && s.indexOf('@') >= 0)
     );
 
     /** Whether the text contains anything shaped like a credential (the patterns {@link #scrubText} removes). */
     public static boolean hasSecretShape(String text) {
         if (text == null || text.isEmpty()) return false;
-        return PATTERNS.stream().anyMatch(scrub -> scrub.pattern().matcher(text).find());
+        for (var scrub : PATTERNS) {
+            if (scrub.mayMatch(text) && scrub.pattern().matcher(text).find()) return true;
+        }
+        return false;
     }
 
     /** Scrub known secret values and credential shapes out of unstructured text. */
     public static Scrubbed scrubText(String text, Map<String, String> secretValues) {
         if (text == null || text.isEmpty()) return new Scrubbed(text == null ? "" : text, Map.of());
-        var scrub = scrub(text, secretValues);
+        var scrub = scrub(text, secretValues, false);
         return new Scrubbed(scrub.text, Map.copyOf(scrub.hits));
     }
 
@@ -1862,6 +1907,7 @@ public final class SecretRedactor {
      */
     private static final class Scrub {
         String text;
+        private final boolean trackSpans;
         /** Null while nothing is replaced: each character is then its own origin. */
         int[] from;
         int[] to;
@@ -1874,8 +1920,9 @@ public final class SecretRedactor {
         /** Spans visited keeping {@link #spans}: linear in the matches, which a test pins. */
         long work;
 
-        Scrub(String text) {
+        Scrub(String text, boolean trackSpans) {
             this.text = text;
+            this.trackSpans = trackSpans;
         }
 
         private int from(int i) {
@@ -1888,34 +1935,62 @@ public final class SecretRedactor {
 
         /** Replace each of {@code regions}, start and end in the current text, in order and apart, by {@code label}'s marker. */
         void replace(List<int[]> regions, String label) {
-            if (regions.isEmpty()) return;
+            if (regions == null || regions.isEmpty()) return;
             hits.merge(label, regions.size(), Integer::sum);
             var marker = marker(label);
             var next = new StringBuilder(text.length());
+            if (!trackSpans) {
+                int pos = 0;
+                for (var region : regions) {
+                    next.append(text, pos, region[0]).append(marker);
+                    pos = region[1];
+                }
+                next.append(text, pos, text.length());
+                text = next.toString();
+                return;
+            }
             var nextFrom = new int[text.length() + regions.size() * marker.length()];
             var nextTo = new int[nextFrom.length];
             int pos = 0;
+            int outPos = 0;
             var added = new ArrayList<Span>(regions.size());
+            int markerLen = marker.length();
             for (var region : regions) {
-                for (int i = pos; i < region[0]; i++) {
-                    nextFrom[next.length()] = from(i);
-                    nextTo[next.length()] = to(i);
-                    next.append(text.charAt(i));
+                int rStart = region[0];
+                int rEnd = region[1];
+                next.append(text, pos, rStart);
+                if (from == null) {
+                    for (int i = pos; i < rStart; i++) {
+                        nextFrom[outPos] = i;
+                        nextTo[outPos] = i + 1;
+                        outPos++;
+                    }
+                } else {
+                    int spanLen = rStart - pos;
+                    System.arraycopy(from, pos, nextFrom, outPos, spanLen);
+                    System.arraycopy(to, pos, nextTo, outPos, spanLen);
+                    outPos += spanLen;
                 }
-                int start = from(region[0]);
-                int end = to(region[1] - 1);
+                int start = from(rStart);
+                int end = to(rEnd - 1);
                 added.add(new Span(start, end, label));
-                for (int i = 0; i < marker.length(); i++) {
-                    nextFrom[next.length()] = start;
-                    nextTo[next.length()] = end;
-                    next.append(marker.charAt(i));
-                }
-                pos = region[1];
+                next.append(marker);
+                Arrays.fill(nextFrom, outPos, outPos + markerLen, start);
+                Arrays.fill(nextTo, outPos, outPos + markerLen, end);
+                outPos += markerLen;
+                pos = rEnd;
             }
-            for (int i = pos; i < text.length(); i++) {
-                nextFrom[next.length()] = from(i);
-                nextTo[next.length()] = to(i);
-                next.append(text.charAt(i));
+            int tailLen = text.length() - pos;
+            next.append(text, pos, text.length());
+            if (from == null) {
+                for (int i = pos; i < text.length(); i++) {
+                    nextFrom[outPos] = i;
+                    nextTo[outPos] = i + 1;
+                    outPos++;
+                }
+            } else {
+                System.arraycopy(from, pos, nextFrom, outPos, tailLen);
+                System.arraycopy(to, pos, nextTo, outPos, tailLen);
             }
             text = next.toString();
             from = nextFrom;
@@ -1964,26 +2039,38 @@ public final class SecretRedactor {
     }
 
     private static Scrub scrub(String text, Map<String, String> secretValues) {
-        var scrub = new Scrub(text);
+        return scrub(text, secretValues, true);
+    }
+
+    private static Scrub scrub(String text, Map<String, String> secretValues, boolean trackSpans) {
+        var scrub = new Scrub(text, trackSpans);
         // Longest first: a secret that contains another must not be half-replaced.
-        var byLength = new ArrayList<>(secretValues.keySet());
-        byLength.sort((a, b) -> Integer.compare(b.length(), a.length()));
-        for (var value : byLength) {
-            if (value.length() < MIN_SCRUBBABLE_LENGTH) continue;
-            var regions = new ArrayList<int[]>();
-            for (int i = scrub.text.indexOf(value); i >= 0; i = scrub.text.indexOf(value, i + value.length())) {
-                regions.add(new int[] {i, i + value.length()});
+        if (!secretValues.isEmpty()) {
+            var byLength = new ArrayList<>(secretValues.keySet());
+            byLength.sort((a, b) -> Integer.compare(b.length(), a.length()));
+            for (var value : byLength) {
+                if (value.length() < MIN_SCRUBBABLE_LENGTH) continue;
+                int first = scrub.text.indexOf(value);
+                if (first < 0) continue;
+                var regions = new ArrayList<int[]>();
+                for (int i = first; i >= 0; i = scrub.text.indexOf(value, i + value.length())) {
+                    regions.add(new int[] {i, i + value.length()});
+                }
+                scrub.replace(regions, secretValues.get(value));
             }
-            scrub.replace(regions, secretValues.get(value));
         }
         for (var pattern : PATTERNS) {
-            var regions = new ArrayList<int[]>();
+            if (!pattern.mayMatch(scrub.text)) continue;
+            List<int[]> regions = null;
             var matcher = pattern.pattern().matcher(scrub.text);
             while (matcher.find()) {
                 // An empty match has nothing to redact, and no character to say where it came from
-                if (matcher.end() > matcher.start()) regions.add(ScrubPattern.secret(matcher));
+                if (matcher.end() > matcher.start()) {
+                    if (regions == null) regions = new ArrayList<>();
+                    regions.add(ScrubPattern.secret(matcher));
+                }
             }
-            scrub.replace(regions, pattern.label());
+            if (regions != null) scrub.replace(regions, pattern.label());
         }
         return scrub;
     }

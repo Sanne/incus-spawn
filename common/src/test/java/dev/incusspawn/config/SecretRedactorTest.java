@@ -1090,4 +1090,47 @@ class SecretRedactorTest {
         assertEquals("https://u:<isx:redacted:url-credentials>@host",
                 SecretRedactor.scrubText("https://u:pre-ghp_" + "C".repeat(25) + "-post@host", Map.of()).text());
     }
+
+    /**
+     * Each shape's pre-check only skips text its regex cannot match: a sample of every shape,
+     * in each case its regex accepts, passes the pre-check of every pattern that finds in it.
+     * A shape with no sample here fails, so a new one gets one.
+     */
+    @Test
+    void everyPreCheckPassesWhatItsPatternMatches() {
+        var proof = dev.incusspawn.proxy.ProofToken.MARKER + "0123456789abcdef".repeat(2);
+        // Built here, never written whole, so no secret scanner reads a key or token in this file
+        var armour = "-----";
+        var letters = "abcdefghijklmnopqrstuvwxyz";
+        var basic = "dXNlcjpw" + "YXNzd29yZA==";
+        var userinfo = "user" + ":" + "pass" + "@";
+        var samples = List.of(
+                proof,
+                "sk-ant-" + "api03-" + proof,
+                armour + "BEGIN PRIVATE KEY" + armour + "\nMIIEvQ\n" + armour + "END PRIVATE KEY" + armour,
+                armour + "BEGIN OPENSSH PRIVATE KEY" + armour + "\nb3Blbn",
+                "sk-ant-" + "api03-abcdefgh12345",
+                "sk-" + "proj-" + letters,
+                "github_" + "pat_" + letters,
+                "gh" + "p_" + letters,
+                "gh" + "s_" + letters,
+                "AI" + "za" + letters + "0123456789",
+                "Authorization: " + "Bearer abcdefgh12345",
+                "AUTHORIZATION=" + "BEARER abcdefgh12345",
+                "authorization: " + "basic " + basic,
+                "Authorization: " + "Basic " + basic,
+                "https://" + userinfo + "example.com/",
+                "HTTP://" + userinfo + "example.com/");
+        var matched = new java.util.HashSet<SecretRedactor.ScrubPattern>();
+        for (var sample : samples) {
+            for (var pattern : SecretRedactor.PATTERNS) {
+                if (!pattern.pattern().matcher(sample).find()) continue;
+                matched.add(pattern);
+                assertTrue(pattern.mayMatch(sample), pattern.label() + "'s pre-check skips " + sample);
+            }
+        }
+        for (var pattern : SecretRedactor.PATTERNS) {
+            assertTrue(matched.contains(pattern), pattern.label() + " (" + pattern.pattern() + ") has no sample here");
+        }
+    }
 }
