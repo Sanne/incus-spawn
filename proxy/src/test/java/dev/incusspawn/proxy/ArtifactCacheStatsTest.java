@@ -26,4 +26,23 @@ class ArtifactCacheStatsTest {
         stats.record(UNCONFIRMED, 10);
         assertEquals("Maven/Gradle cache: 1 hit, 10 B (1 unconfirmed, upstream unreachable)", stats.drain());
     }
+
+    @Test
+    void summarizesNpmAndRegistryHitsAndFormatsSizes() {
+        var stats = new ArtifactCacheStats();
+        assertNull(stats.drainNpm());
+        assertNull(stats.drainRegistry());
+        stats.recordNpm(1536);
+        stats.recordNpm(512);
+        stats.recordRegistry(1024L * 1024);
+        assertEquals(3, stats.pending());
+        assertEquals("npm cache: 2 hits, 2.0 KB", stats.drainNpm());
+        assertNull(stats.drainNpm());
+        assertEquals("Registry cache: 1 hit, 1.0 MB", stats.drainRegistry());
+        assertNull(stats.drainRegistry());
+        assertEquals(0, stats.pending());
+        assertEquals("0 B", ArtifactCacheHandler.formatSize(0));
+        assertEquals("1.5 KB", ArtifactCacheHandler.formatSize(1536));
+        assertEquals("1.0 GB", ArtifactCacheHandler.formatSize(1024L * 1024 * 1024));
+    }
 }
