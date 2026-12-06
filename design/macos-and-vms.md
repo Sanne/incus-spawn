@@ -349,23 +349,27 @@ So the code that decides when a connection ends is the same in both places.
 - **The accept loop does not end on an error.**
   It retries `EINTR` and `ECONNABORTED` at once.
   When the process is out of descriptors or memory it reports the error once, waits 100 ms and accepts again, so the connection waiting in the backlog is served when there is room.
-  It returns only when the listener is no longer a listening socket, and the caller treats that as fatal.
+  It returns only when the listener is no longer a listening socket or the relay's event loop has ended, and the caller treats that as fatal.
+  An event loop whose wait fails closes every connection it holds or was handed, so none is left accepted and unserved.
   A loop that ends on its first error leaves a socket that accepts connections and serves none, which is the suspected cause of P2.
-- **Each connection has one thread of its own, and it waits only in `poll()`.**
-  The thread carries both directions, and its reads and writes never wait (`MSG_DONTWAIT`), so no call of one thread has to end a call of another.
+- **One event-loop thread per relay multiplexes every waiting and active connection (`kqueue` on macOS, `epoll` on Linux).**
+  The loop carries both directions of every connection on non-blocking descriptors (`O_NONBLOCK`, since macOS's `send` does not take `MSG_DONTWAIT`), so no call of one thread has to end a call of another.
   The first version did depend on that: a thread per direction, each in a blocking `read()`, and a `shutdown()` to end the other's read.
   On macOS it kept a connection the guest had closed, the host still sending into it, in 3 of 600 rounds, until the host closed too.
   That is the fault this relay exists to remove, and Linux never showed it.
   The cause is in XNU, read in the published source (xnu-11417): `soreceive()` on a Unix socket can release the socket's lock in `uipc_rcvd()` just before it sleeps, and then sleeps without looking at the socket's state again.
   A `shutdown()` from another thread in that window wakes nobody, and what the peer sends afterwards is dropped without a wakeup.
-  What this gives up: an extra `poll()` call for each read.
-- **It asks `poll()` only about a descriptor a direction waits for.**
+  The second version used one thread and two buffers of `Relay.chunk` per connection in `poll()`, so a full room held a thread and two buffers for every connection in it.
+  One reactor thread shares a single scratch buffer of `Relay.chunk` across all connections and allocates a per-direction pending buffer only while a write hits `EAGAIN`, releasing it as soon as it drains.
+  What it gives up: a call that blocks on the loop delays every connection of that relay, where a thread per connection kept a stall to one.
+  So every socket call on it must return at once, and the callbacks it runs (`log`, `hangUp`) must not wait for anything.
+- **It watches only descriptors a direction needs next.**
   A direction waits for its source to be readable or, while bytes it read are still unwritten, for its destination to be writable.
-  A side that closed is reported on every `poll()` call, asked for or not.
-  Its end must wait while bytes read from it are unwritten, so a relay that kept it in the call would spin until the other side took them (`testWhatAHostSentBeforeClosingWaitsForAGuestThatReadsLate`).
-- **The thread is never a Dispatch queue's.**
-  It waits for as long as its connection lives, and a Dispatch queue's pool is bounded, so a few dozen held connections would stop every later one.
-  When no thread can be made, the connection is closed and counted as refused.
+  When neither direction watches a descriptor, it is removed from `epoll` or `kqueue`.
+  A side that closed is reported on every `epoll_wait` even with an empty event mask, so leaving it registered while its unwritten bytes wait would spin (`testWhatAHostSentBeforeClosingWaitsForAGuestThatReadsLate`).
+- **Long-lived threads are never a Dispatch queue's.**
+  Each accept loop and event loop runs on a pthread of its own, because a Dispatch queue's pool is bounded and long-lived waiters would starve other work.
+  When no thread can be made for a synchronous dial, the connection is closed and counted as refused.
 - **It counts what it holds.**
   `waiting`, `held`, `total` and `refused` per socket are what the launcher's control socket will report in place of the `lsof` guess in `leakLayer()` (stage 3).
   `waiting` is the host connections whose `dial` has not returned: a guest that stopped answering shows there, where `held` stays at zero.
@@ -414,6 +418,8 @@ A JBang install has no `isx-vm`: on a Mac, a JBang user downloads `isx-vm-macos-
 **The control socket replaces vfkit's REST endpoint and the `lsof` guess.**
 `vm.control.sock` in the VM's state directory, for this user alone, takes one verb a connection, as the guest's agent does (`Control`, `VmControl`).
 `state` answers `running` or `stopping` with the launcher's pid, `counts` gives each relay's `waiting`, `held`, `total` and `refused`, and `stop` stops the machine as `SIGTERM` does.
+Both the request read and the reply write are bounded by a monotonic deadline that `Control` sets, so a stalled peer cannot hold the loop.
+`stop` runs only after the reply is written and the client closed, so `exit(0)` cannot race with `"stopping\n"`.
 isx reads the Incus relay's `held` as the forwarder connection count (`isx vm status`, `isx doctor`, `leakLayer()`), where it once counted vfkit's descriptors with `lsof`.
 A stop asks the guest's agent first; a guest that did not go down by itself is stopped on the control socket, with `SIGTERM` as the fallback, and either cuts the disks off as a power cut would.
 It can do no more than a signal from the same user could, and it interprets no other bytes.
@@ -505,10 +511,12 @@ vfkit runs the machine on the same framework and limits nothing, so the same loa
 The rest is for what that process has open anyway (8, if the 248 filled it), for the files of the home's share, which it opens as well, for the clock's own connection after a wake, and for connections whose close is still on its way to the main queue.
 How many descriptors a busy share takes is not known: the measurement records that process's count, with connections held and after the share was read under isx.
 With the limit the machine stayed up on the Mac with 192 held, and between 47 and 56 of the 256 were left, since the count read that day is an upper bound (the same section of the notes).
-The room is one object for the process (`GuestRoom`), since the three sockets' connections are counted together in that other process.
-A connection that waits is counted as `waiting`, as one inside a dial is, and the relay says once that the room is full.
+The room is one non-blocking FIFO queue for the process (`GuestRoom`), since the three sockets' connections are counted together in that other process.
+A connection that waits holds no thread and is counted as `waiting`, as one inside a dial is, and the relay says once that the room is full.
 One whose client left while it waited is closed without a dial and counted as `refused`: its request would otherwise reach the guest after its sender gave up on the answer.
-The relay notices within a second, while the room is still full, so callers that give up and try again do not each leave a thread and a descriptor behind.
+The relay's event loop watches waiting clients for peer close (`EV_EOF` on macOS, `EPOLLRDHUP` on Linux) while the room is full, so callers that give up are dropped at once rather than accumulating descriptors.
+On Linux a waiter that only half-closed keeps its place and is dialled when given room: the guest gets what it sent, and the client gets no reply, as with the per-connection threads this loop replaced.
+On macOS `poll` reports a half-close as a hang-up, so such a waiter is refused like one that closed.
 What the limit gives up: with 192 connections held, the next one waits for as long as they stay, whoever asks, the next `isx` command and `isx doctor` included.
 Refusing it at once was the alternative, and lost: a burst of short requests beyond the room would then fail where it now only takes longer, and one isx process holds at most 150 of the 192 (its own cap, below).
 
@@ -557,8 +565,10 @@ On Linux the batch measured no faster, since incusd's own socket makes a handsha
 The gain is the Mac's: with 31 guests whose reads take about 1.5 s each, `isx overview` went from 6.7 s to 5.1 s (docs/dev/PERFORMANCE-NOTES.md "Probe batches on one operation subscription, on a Mac").
 
 The framework's objects are used on the main queue alone, the queue the machine is made on.
-A relay's thread reaches the guest through `dial`, which asks the main queue and waits for it; nothing on the main queue waits for a relay.
+Each relay reaches the guest through `dialAsync`, which asks the main queue to connect and delivers the descriptor back to the relay's event loop when ready.
+No thread is spawned and no semaphore blocked for it, and nothing on the main queue waits for a relay.
 A connection that ends is closed there too: `hangUp` hands the close to the main queue and returns before it, since the relay has already shut the descriptor down.
+The relay decrements `held` after `hangUp` and before returning room to `GuestRoom`, so the close is queued on the main queue before the next connect and `held` never exceeds the room limit.
 Apple's page for `VZVirtioSocketConnection.close()` names no queue, so the launcher keeps to its rule rather than lean on that silence.
 What it gives up: a guest descriptor stays open for a moment after the relay has counted its connection as ended, until the main queue reaches the close.
 
