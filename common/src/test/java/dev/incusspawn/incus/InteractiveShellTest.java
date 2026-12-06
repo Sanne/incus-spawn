@@ -28,6 +28,15 @@ class InteractiveShellTest {
     Path bin;
 
     @Test
+    void aTerminalThatTakesNoCursorMovesGetsNoStatusBar() {
+        // Its scroll region and cursor moves would reach a dumb terminal as raw bytes.
+        assertNull(InteractiveShell.statusBar("dev-1", "dumb", dev.incusspawn.tool.ShellMenu.NONE));
+        assertNull(InteractiveShell.statusBar("dev-1", "", dev.incusspawn.tool.ShellMenu.NONE));
+        assertNull(InteractiveShell.statusBar("dev-1", null, dev.incusspawn.tool.ShellMenu.NONE));
+        assertNotNull(InteractiveShell.statusBar("dev-1", "xterm-256color", dev.incusspawn.tool.ShellMenu.NONE));
+    }
+
+    @Test
     void geminiActionPreservesTheLegacyLoginGuardWhenZmxExecutesIt() throws Exception {
         var binary = bin.resolve("gemini");
         Files.writeString(binary, "#!/bin/sh\necho 'Gemini binary launched'\nexit 42\n");
