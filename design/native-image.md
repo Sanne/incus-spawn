@@ -389,14 +389,18 @@ The script itself is fetched from `main` over TLS, so whoever can change `main` 
 Quarkus initializes application classes at image-build time unless they are listed in `--initialize-at-run-time`, so anything reachable from a static initializer is constructed by the *builder* and snapshotted into the image heap — fields and all.
 On Linux the builder is **root inside the GraalVM builder container** (`install.sh` drives native-image through docker/podman, where `$HOME=/root`), so a field holding an `Environment` path freezes the builder's home rather than the user's.
 
-Host-derived state that must be resolved eagerly therefore lives in exactly two classes, both on the flag: **`RuntimeConstants`** in `common` (the download and skills cache directories, plus the Java tool setups holding them) and **`RuntimeServices`** in the CLI (Incus client, lock manager, tool-def loader).
+Host-derived state that must be resolved once per process therefore lives in two classes, both on the flag: **`RuntimeConstants`** in `common` (the download and skills cache directories) and **`RuntimeServices`** in the CLI (Incus client, background tasks, lock manager, tool-def loader, each resolved lazily on first use).
 Both say so in their javadoc; `Environment` itself is on the list too and stays method-based, which is also what lets tests retarget `user.home`.
-Everywhere else, call the `Environment` method rather than storing its result.
+Everywhere else, call the `Environment` or `CpuInfo` method at run time rather than storing its result in a static initializer.
 
-Deferring the class that *resolves* the path is not sufficient on its own — the **holder** must be deferred too, which is why `CDI_TOOLS` lives in `RuntimeConstants`.
+Pure static metadata that never depends on the host, environment or user configuration is instead initialized at image-build time so short-lived CLI commands and proxy reloads do not re-parse or re-allocate it.
+`YamlToolSetup`, `ClaudeSetup` and `AntigravitySetup` construct `DownloadCache` lazily only when a tool actually installs, so `ToolDefLoader.CDI_TOOLS`, the built-in `tools/*.yaml` setups (with precomputed content fingerprints and account shapes), the Java tools' static `ProxyDef` / `ParameterDef` / `ActionEntry` definitions, and `ImageDef`'s built-in `images/*.yaml` prototypes all live in the image heap.
+`ImageDef` returns shallow copies of those prototypes on load so runtime mutations (`applyBaseImagePin`, `inheritTypes`) leave the image-heap prototypes untouched.
+`BuildProgress.dnfCommand` computes `max_parallel_downloads` from `CpuInfo.logicalCores()` at run time rather than in a static array, because `BakedHostStateFeature` watches strings and paths rather than integers and a static call freezes the CI builder's core count into the shipped binary.
+
+Deferring a class that *resolves* host state is still not sufficient on its own — any **holder** that captures it in a static initializer must be deferred too.
 GraalVM does not reject a build-time initializer that touches a run-time-initialized class; it initializes it early and folds the value, with no error (what `Environment`'s header comment warns about, confirmed by building it both ways).
-That is how this shipped: `DownloadCache` resolves `RuntimeConstants.DOWNLOAD_CACHE_DIR` in its constructor and `ClaudeSetup` holds one.
-Those instances used to be created in `RuntimeServices`, and commit 08a8ea0 (2026-08-26) moved the list into `ToolDefLoader`, which is not on the flag.
+Before `DownloadCache` became lazy, `ClaudeSetup` captured `RuntimeConstants.DOWNLOAD_CACHE_DIR` in its constructor, and commit 08a8ea0 (2026-08-26) moved the tool-setup list into `ToolDefLoader`, which is not on the flag.
 So the binary carried `/root/.cache/incus-spawn/downloads` as a constant and `isx build` failed on any template with a `claude` or `bob` tool.
 The diagnosis was a bare path: `Failed to install Claude Code: /root/.cache/incus-spawn`, an `AccessDeniedException` message from `Files.createDirectories` walking into a directory only root can read.
 Everything else kept working, because every other `Environment` read happens at runtime — so it read as a container problem, not a build-host leak.

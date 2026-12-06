@@ -110,8 +110,16 @@ public class GeminiSetup implements ToolSetup {
     @Override
     public String description() { return "Gemini CLI — Google coding assistant"; }
 
+    private static final ToolDef.ProxyDef PROXY = buildProxy();
+    private static final Map<String, ToolDef.ParameterDef> PARAMETERS = buildParameters();
+    private static final List<ToolDef.ActionEntry> ACTIONS = buildActions();
+
     @Override
     public ToolDef.ProxyDef proxy() {
+        return PROXY;
+    }
+
+    private static ToolDef.ProxyDef buildProxy() {
         var apiKey = new ToolDef.ConfigEntry();
         apiKey.setConfigPath(API_KEY);
         apiKey.setDescription("Gemini API key");
@@ -229,6 +237,10 @@ public class GeminiSetup implements ToolSetup {
 
     @Override
     public Map<String, ToolDef.ParameterDef> parameters() {
+        return PARAMETERS;
+    }
+
+    private static Map<String, ToolDef.ParameterDef> buildParameters() {
         var model = new ToolDef.ParameterDef();
         model.setType("string");
         model.setDescription("Gemini model ID (e.g. " + ModelIds.get("example-gemini") + "); omitted to use the CLI default");
@@ -247,11 +259,15 @@ public class GeminiSetup implements ToolSetup {
         var params = new LinkedHashMap<String, ToolDef.ParameterDef>();
         params.put("model", model);
         params.put("effort", effort);
-        return params;
+        return java.util.Collections.unmodifiableMap(params);
     }
 
     @Override
     public List<ToolDef.ActionEntry> actions() {
+        return ACTIONS;
+    }
+
+    private static List<ToolDef.ActionEntry> buildActions() {
         var action = new ToolDef.ActionEntry();
         action.setLabel("Gemini CLI");
         action.setType("shell");

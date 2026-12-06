@@ -386,25 +386,33 @@ public final class Completers {
 
     /** A value of {@code --format}. */
     public static class Format extends Names {
+        private static final List<String> VALUES =
+                Arrays.stream(OutputFormat.values()).map(f -> f.name().toLowerCase(Locale.ROOT)).toList();
+
         @Override
         Collection<String> names(CompleterInvocation invocation) {
-            return Arrays.stream(OutputFormat.values()).map(f -> f.name().toLowerCase(Locale.ROOT)).toList();
+            return VALUES;
         }
     }
 
     /** A shell {@code isx completion} writes a script for. */
     public static class Shell extends Names {
+        private static final List<String> VALUES =
+                Arrays.stream(CompletionCommand.Shell.values()).map(Enum::name).toList();
+
         @Override
         Collection<String> names(CompleterInvocation invocation) {
-            return Arrays.stream(CompletionCommand.Shell.values()).map(Enum::name).toList();
+            return VALUES;
         }
     }
 
     /** {@code running} or {@code stopped}, as {@code isx list --status} takes. */
     public static class Status extends Names {
+        private static final List<String> VALUES = List.of("running", "stopped");
+
         @Override
         Collection<String> names(CompleterInvocation invocation) {
-            return List.of("running", "stopped");
+            return VALUES;
         }
     }
 }

@@ -69,7 +69,9 @@ public class IncusClient {
         // Monotonic: a wall clock stepped back would postpone the retry by as much
         this(IncusClient::connectWithRetry, IncusApi::tryConnect, IncusClient::diagnoseUnreachable,
                 () -> System.nanoTime() / 1_000_000L);
-        this.readyTimeouts = ReadyTimeoutsConfig.fromConfig();
+        // Resolved lazily on first readyTimeout()/waitForReady() so commands that never start or
+        // build an instance do not read and parse config.yaml on IncusClient construction.
+        this.readyTimeouts = null;
     }
 
     /** Talk to {@code api} instead of discovering the local daemon; lets tests count requests. */
@@ -447,16 +449,23 @@ public class IncusClient {
     /** A VM's agent takes seconds to come up, so probing it at the container cadence buys nothing. */
     private static final long VM_POLL_INTERVAL_MS = 250;
 
-    private ReadyTimeouts readyTimeouts;
+    private volatile ReadyTimeouts readyTimeouts;
 
     /** Override {@link #waitForReady}'s timeouts; tests only. */
     void readyTimeouts(ReadyTimeouts timeouts) {
         this.readyTimeouts = timeouts;
     }
 
+    private ReadyTimeouts readyTimeouts() {
+        var t = readyTimeouts;
+        if (t == null) readyTimeouts = t = ReadyTimeoutsConfig.fromConfig();
+        return t;
+    }
+
     /** How long {@link #waitForReady} waits for an instance of {@code type}. */
     public Duration readyTimeout(MachineType type) {
-        return type == MachineType.VM ? readyTimeouts.vm() : readyTimeouts.container();
+        var t = readyTimeouts();
+        return type == MachineType.VM ? t.vm() : t.container();
     }
 
     /**
@@ -495,9 +504,9 @@ public class IncusClient {
      *     answers isx without a request of its own (its SSH host keys, #1863); "" for no script
      */
     public String waitForReady(String name, MachineType type, String guestScript, Map<String, String> env) {
-        var t = readyTimeouts;
+        var t = readyTimeouts();
         long start = System.nanoTime();
-        long deadline = start + readyTimeout(type).toNanos();
+        long deadline = start + (type == MachineType.VM ? t.vm() : t.container()).toNanos();
         boolean vm = type == MachineType.VM;
         // A VM is not probed with exec while its state says the agent is not connected (#954)
         boolean execGateOpen = !vm;
@@ -1855,12 +1864,20 @@ public class IncusClient {
         return http().getText(logPath);
     }
 
+    private static final byte[] START_STATE_BODY =
+            "{\"action\":\"start\",\"timeout\":30,\"force\":false}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    private static final byte[] STOP_30_STATE_BODY =
+            "{\"action\":\"stop\",\"timeout\":30,\"force\":false}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    private static final byte[] FORCE_STOP_STATE_BODY =
+            "{\"action\":\"stop\",\"timeout\":30,\"force\":true}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    private static final byte[] RESTART_STATE_BODY =
+            "{\"action\":\"restart\",\"timeout\":30,\"force\":false}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+
     /**
      * Start a stopped container/VM.
      */
     public void start(String name) {
-        var resp = http().requestAndWait("PUT", "/1.0/instances/" + name + "/state",
-                Map.of("action", "start", "timeout", 30, "force", false));
+        var resp = http().requestAndWait("PUT", "/1.0/instances/" + name + "/state", START_STATE_BODY);
         if (!resp.isSuccess()) throw new IncusException("Failed to start " + name);
     }
 
@@ -1876,8 +1893,10 @@ public class IncusClient {
      * asked through ACPI, which needs no incus-agent; the stop fails if the guest ignores it.
      */
     public void stop(String name, int timeoutSeconds) {
-        var resp = http().requestAndWait("PUT", "/1.0/instances/" + name + "/state",
-                Map.of("action", "stop", "timeout", timeoutSeconds, "force", false));
+        Object body = timeoutSeconds == 30
+                ? STOP_30_STATE_BODY
+                : Map.of("action", "stop", "timeout", timeoutSeconds, "force", false);
+        var resp = http().requestAndWait("PUT", "/1.0/instances/" + name + "/state", body);
         if (!resp.isSuccess()) throw new IncusException("Failed to stop " + name);
     }
 
@@ -1885,8 +1904,7 @@ public class IncusClient {
      * Force-stop a container/VM, even if it is in an Error state.
      */
     public void forceStop(String name) {
-        var resp = http().requestAndWait("PUT", "/1.0/instances/" + name + "/state",
-                Map.of("action", "stop", "timeout", 30, "force", true));
+        var resp = http().requestAndWait("PUT", "/1.0/instances/" + name + "/state", FORCE_STOP_STATE_BODY);
         if (!resp.isSuccess()) throw new IncusException("Failed to force-stop " + name);
     }
 
@@ -1894,8 +1912,7 @@ public class IncusClient {
      * Restart a container/VM.
      */
     public void restart(String name) {
-        var resp = http().requestAndWait("PUT", "/1.0/instances/" + name + "/state",
-                Map.of("action", "restart", "timeout", 30, "force", false));
+        var resp = http().requestAndWait("PUT", "/1.0/instances/" + name + "/state", RESTART_STATE_BODY);
         if (!resp.isSuccess()) throw new IncusException("Failed to restart " + name);
     }
 

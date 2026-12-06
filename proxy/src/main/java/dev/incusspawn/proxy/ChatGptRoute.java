@@ -112,6 +112,8 @@ final class ChatGptRoute {
             this.query = query;
         }
 
+        private static final Operation[] ALL = values();
+
         /**
          * The operation a request target names, or null. {@code target} has already passed
          * {@link #safeTarget}, so plain string comparison is what upstream will see too.
@@ -120,7 +122,7 @@ final class ChatGptRoute {
             var q = target.indexOf('?');
             var path = q < 0 ? target : target.substring(0, q);
             var query = q < 0 ? null : target.substring(q + 1);
-            for (var op : values()) {
+            for (var op : ALL) {
                 if (!op.host.equals(host) || !op.method.equals(method) || !op.path.equals(path)) continue;
                 if ((op == RESPONSES_WEBSOCKET) != webSocket) continue;
                 if (query == null || (op.query != null && op.query.matcher(query).matches())) return op;

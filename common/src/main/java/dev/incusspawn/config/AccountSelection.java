@@ -455,12 +455,18 @@ public final class AccountSelection {
      * cannot supply. Built without reading anything from disk. Filtered before keying, so a tool
      * that merely borrows a namespace's credential (Copilot) cannot hide the one that owns it.
      */
-    public static Map<String, ToolSetup> rederivableSetups() {
+    private static final Map<String, ToolSetup> REDERIVABLE_SETUPS = buildRederivableSetups();
+
+    private static Map<String, ToolSetup> buildRederivableSetups() {
         var tools = new LinkedHashMap<String, ToolSetup>();
-        for (var tool : dev.incusspawn.RuntimeConstants.CDI_TOOLS) {
+        for (var tool : dev.incusspawn.tool.ToolDefLoader.CDI_TOOLS) {
             if (canRebake(tool)) tools.put(tool.name(), tool);
         }
-        return byNamespace(tools);
+        return java.util.Collections.unmodifiableMap(byNamespace(tools));
+    }
+
+    public static Map<String, ToolSetup> rederivableSetups() {
+        return REDERIVABLE_SETUPS;
     }
 
     /**

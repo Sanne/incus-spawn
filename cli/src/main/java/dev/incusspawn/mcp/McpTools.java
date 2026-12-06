@@ -577,13 +577,16 @@ final class McpTools {
         if (turns != null) node.put("turns", turns);
         putNumber(node, "cost_usd", result.getField("cost_usd"));
         var usage = result.getField("usage");
-        for (var field : List.of("input_tokens", "output_tokens", "cached_input_tokens", "cache_creation_input_tokens")) {
+        for (var field : USAGE_FIELDS) {
             var count = Jjq.exactLong(usage.getField(field));
             if (count != null) node.put(field, count);
         }
         if (failed) node.put("agent_stderr", (JsonRpc.text(result, "result", "") + "\n" + status.stderr()).strip());
         return ToolResult.json(node.build(), "Review the changes with get_diff; continue this conversation with send_message.");
     }
+
+    private static final List<String> USAGE_FIELDS =
+            List.of("input_tokens", "output_tokens", "cached_input_tokens", "cache_creation_input_tokens");
 
     private static NetworkMode parseNetworkMode(String mode) {
         if (mode == null || mode.isBlank()) return null;

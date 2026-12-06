@@ -99,9 +99,11 @@ final class SupportBundle {
     /** The name of the archive's guide for a person, which {@code --explain} leaves out. */
     static final String README = "README.txt";
 
+    private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
+
     /** Write the files into a tar.gz and return what was written and what was withheld. */
     Result writeArchive() throws Exception {
-        var timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
+        var timestamp = LocalDateTime.now().format(STAMP);
         var dir = Files.createTempDirectory("isx-doctor-");
         try {
             for (var file : files.entrySet()) {

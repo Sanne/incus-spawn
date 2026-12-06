@@ -22,17 +22,28 @@ public class YamlToolSetup implements ToolSetup {
 
     private final ToolDef def;
     private final DownloadCache downloadCache;
+    private final dev.incusspawn.config.AccountShape accountShape;
 
     public YamlToolSetup(ToolDef def) {
-        this(def, new DownloadCache());
+        this(def, null);
     }
 
     YamlToolSetup(ToolDef def, DownloadCache downloadCache) {
         this.def = def;
         this.downloadCache = downloadCache;
+        this.accountShape = dev.incusspawn.config.AccountShape.declaredBy(def.getProxy());
+    }
+
+    private DownloadCache downloadCache() {
+        return downloadCache != null ? downloadCache : new DownloadCache();
     }
 
     public ToolDef toolDef() { return def; }
+
+    @Override
+    public dev.incusspawn.config.AccountShape accountShape() {
+        return accountShape;
+    }
 
     @Override
     public String name() {
@@ -323,7 +334,7 @@ public class YamlToolSetup implements ToolSetup {
                         + " must set extract, destination_file, or both");
             }
 
-            var cached = downloadCache.download(dl.getUrl(), dl.getSha256());
+            var cached = downloadCache().download(dl.getUrl(), dl.getSha256());
             var machineType = container.machineType();
 
             if (hasDestinationFile) {

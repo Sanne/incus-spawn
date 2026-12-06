@@ -13,18 +13,18 @@ public class ShellStatusBar {
 
     static final int BAR_LINES = 2;
 
-    private static final String SAVE_CURSOR = "\0337";
-    private static final String RESTORE_CURSOR = "\0338";
-    private static final String CLEAR_SCREEN = "\033[2J";
-    private static final String CURSOR_HOME = "\033[1;1H";
-    private static final String RESET_SCROLL_REGION = "\033[r";
-    private static final String ERASE_BELOW = "\033[J";
-    private static final String RESET_STYLE = "\033[0m";
-    private static final String STYLE_REVERSE_VIDEO = "\033[0;7m";
-    private static final String STYLE_DIM = "\033[0;2m";
-    private static final String ERASE_LINE_RIGHT = "\033[K";
+    private static final byte[] SAVE_CURSOR = "\0337".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] RESTORE_CURSOR = "\0338".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] CLEAR_SCREEN = "\033[2J".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] CURSOR_HOME = "\033[1;1H".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] RESET_SCROLL_REGION = "\033[r".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] ERASE_BELOW = "\033[J".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] RESET_STYLE = "\033[0m".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] STYLE_REVERSE_VIDEO = "\033[0;7m".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] STYLE_DIM = "\033[0;2m".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] ERASE_LINE_RIGHT = "\033[K".getBytes(StandardCharsets.US_ASCII);
     /** CAN: aborts whatever escape sequence the terminal is in the middle of. */
-    private static final String CANCEL_SEQUENCE = "\030";
+    private static final byte[] CANCEL_SEQUENCE = "\030".getBytes(StandardCharsets.US_ASCII);
     private static final byte ESC = 0x1B;
     static final long FORCED_PAINT_DELAY_MS = 150;
 
@@ -511,8 +511,16 @@ public class ShellStatusBar {
         }
 
         emit("\033[" + row + ";1H");
-        emit((highlight ? STYLE_REVERSE_VIDEO : STYLE_DIM) + line + RESET_STYLE);
+        emit(highlight ? STYLE_REVERSE_VIDEO : STYLE_DIM);
+        emit(line.toString());
+        emit(RESET_STYLE);
         emit(ERASE_LINE_RIGHT);
+    }
+
+    private void emit(byte[] seq) {
+        try {
+            out.write(seq);
+        } catch (IOException ignored) {}
     }
 
     private void emit(String seq) {

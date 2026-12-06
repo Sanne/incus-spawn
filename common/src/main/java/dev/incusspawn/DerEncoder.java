@@ -95,12 +95,15 @@ public final class DerEncoder {
         return result;
     }
 
+    private static final java.time.format.DateTimeFormatter UTC_TIME =
+            java.time.format.DateTimeFormatter.ofPattern("yyMMddHHmmss'Z'", java.util.Locale.ROOT)
+                    .withZone(java.time.ZoneOffset.UTC);
+    private static final Base64.Encoder PEM_ENCODER = Base64.getMimeEncoder(64, new byte[]{'\n'});
+
     // --- X.509 helpers ---
 
     public static byte[] derUtcTime(Date date) {
-        var sdf = new java.text.SimpleDateFormat("yyMMddHHmmss'Z'");
-        sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
-        byte[] ascii = sdf.format(date).getBytes(StandardCharsets.US_ASCII);
+        byte[] ascii = UTC_TIME.format(date.toInstant()).getBytes(StandardCharsets.US_ASCII);
         return concat(new byte[]{0x17}, derLength(ascii.length), ascii);
     }
 
@@ -132,7 +135,7 @@ public final class DerEncoder {
 
     public static String toPem(String label, byte[] der) {
         return "-----BEGIN " + label + "-----\n"
-                + Base64.getMimeEncoder(64, "\n".getBytes()).encodeToString(der)
+                + PEM_ENCODER.encodeToString(der)
                 + "\n-----END " + label + "-----\n";
     }
 }

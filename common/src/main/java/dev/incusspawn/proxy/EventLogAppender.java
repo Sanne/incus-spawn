@@ -22,6 +22,13 @@ import java.util.Set;
  */
 public final class EventLogAppender {
 
+    private static final java.nio.file.attribute.FileAttribute<Set<java.nio.file.attribute.PosixFilePermission>> DIR_ATTR =
+            PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"));
+    private static final java.nio.file.attribute.FileAttribute<Set<java.nio.file.attribute.PosixFilePermission>> FILE_ATTR =
+            PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"));
+    private static final Set<StandardOpenOption> APPEND_OPTIONS =
+            Set.of(StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.APPEND);
+
     private EventLogAppender() {}
 
     /** Whether the line was written. Never throws: the log loses the line, never the work it records. */
@@ -29,10 +36,8 @@ public final class EventLogAppender {
         var bytes = ByteBuffer.wrap((line + "\n").getBytes(StandardCharsets.UTF_8));
         try {
             var dir = file.getParent();
-            if (!Files.isDirectory(dir)) Files.createDirectories(dir,
-                    PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
-            try (var channel = FileChannel.open(file, Set.of(StandardOpenOption.CREATE, StandardOpenOption.WRITE,
-                    StandardOpenOption.APPEND), PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))) {
+            if (!Files.isDirectory(dir)) Files.createDirectories(dir, DIR_ATTR);
+            try (var channel = FileChannel.open(file, APPEND_OPTIONS, FILE_ATTR)) {
                 while (bytes.hasRemaining()) channel.write(bytes);
             }
             return true;

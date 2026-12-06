@@ -54,8 +54,18 @@ public class OpencodeSetup implements ToolSetup {
     @Override
     public String description() { return "opencode — AI coding assistant"; }
 
+    private static final Map<String, ToolDef.ParameterDef> PARAMETERS = buildParameters();
+    private static final List<ToolDef.ActionEntry> ACTIONS = buildActions();
+    private static final Set<String> CREDENTIAL_NAMESPACES = java.util.Collections.unmodifiableSet(
+            new LinkedHashSet<>(List.of(SpawnConfig.ClaudeConfig.NAMESPACE, "openai", PiSetup.GEMINI_NAMESPACE)));
+    private static final List<ProofToken.Placeholder> PLACEHOLDERS = List.of(ANTHROPIC_KEY);
+
     @Override
     public Map<String, ToolDef.ParameterDef> parameters() {
+        return PARAMETERS;
+    }
+
+    private static Map<String, ToolDef.ParameterDef> buildParameters() {
         var params = new LinkedHashMap<String, ToolDef.ParameterDef>();
 
         var provider = new ToolDef.ParameterDef();
@@ -98,11 +108,15 @@ public class OpencodeSetup implements ToolSetup {
         effort.setOptional(true);
         effort.setReconfigurable(true);
         params.put("effort", effort);
-        return params;
+        return java.util.Collections.unmodifiableMap(params);
     }
 
     @Override
     public List<ToolDef.ActionEntry> actions() {
+        return ACTIONS;
+    }
+
+    private static List<ToolDef.ActionEntry> buildActions() {
         var a = new ToolDef.ActionEntry();
         a.setLabel("opencode");
         a.setType("shell");
@@ -123,7 +137,7 @@ public class OpencodeSetup implements ToolSetup {
 
     @Override
     public Set<String> credentialNamespaces() {
-        return new LinkedHashSet<>(List.of(SpawnConfig.ClaudeConfig.NAMESPACE, "openai", PiSetup.GEMINI_NAMESPACE));
+        return CREDENTIAL_NAMESPACES;
     }
 
     /**
@@ -134,7 +148,7 @@ public class OpencodeSetup implements ToolSetup {
      */
     @Override
     public List<ProofToken.Placeholder> placeholders() {
-        return List.of(ANTHROPIC_KEY);
+        return PLACEHOLDERS;
     }
 
     @Override

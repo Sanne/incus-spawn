@@ -216,8 +216,14 @@ public class AntigravitySetup implements ToolSetup {
     public static final String MODEL_ENV = "ISX_AGY_MODEL";
     public static final String EFFORT_ENV = "ISX_AGY_EFFORT";
 
+    private static final Map<String, ToolDef.ParameterDef> PARAMETERS = buildParameters();
+
     @Override
     public Map<String, ToolDef.ParameterDef> parameters() {
+        return PARAMETERS;
+    }
+
+    private static Map<String, ToolDef.ParameterDef> buildParameters() {
         var params = new java.util.LinkedHashMap<String, ToolDef.ParameterDef>();
         // Neither declares a default: a free-tier Gemini key has no quota for agy's own default
         // model, and `agy models` lists the IDs a key can use.
@@ -236,7 +242,7 @@ public class AntigravitySetup implements ToolSetup {
         effort.setOptional(true);
         effort.setReconfigurable(true);
         params.put("effort", effort);
-        return params;
+        return java.util.Collections.unmodifiableMap(params);
     }
 
     /** Node is for {@code isx mcp}'s delegation, whose guest runner ({@code antigravity-runner.cjs}) is a Node script; agy needs none. */
@@ -245,12 +251,20 @@ public class AntigravitySetup implements ToolSetup {
 
     @Override
     public List<ToolDef.ActionEntry> actions() {
-        var action = new ToolDef.ActionEntry();
-        action.setLabel("Antigravity CLI");
-        action.setType("shell");
-        action.setCommand(ACTION_COMMAND);
-        action.setAutoReturn(true);
-        return List.of(action);
+        return Actions.ALL;
+    }
+
+    private static final class Actions {
+        static final List<ToolDef.ActionEntry> ALL = build();
+
+        private static List<ToolDef.ActionEntry> build() {
+            var action = new ToolDef.ActionEntry();
+            action.setLabel("Antigravity CLI");
+            action.setType("shell");
+            action.setCommand(ACTION_COMMAND);
+            action.setAutoReturn(true);
+            return List.of(action);
+        }
     }
 
     /** The template's model and effort, each passed only when the login exports it. */
@@ -284,11 +298,15 @@ public class AntigravitySetup implements ToolSetup {
     private final DownloadCache downloadCache;
 
     public AntigravitySetup() {
-        this(new DownloadCache());
+        this(null);
     }
 
     AntigravitySetup(DownloadCache downloadCache) {
         this.downloadCache = downloadCache;
+    }
+
+    private DownloadCache downloadCache() {
+        return downloadCache != null ? downloadCache : new DownloadCache();
     }
 
     @Override
@@ -301,7 +319,7 @@ public class AntigravitySetup implements ToolSetup {
         BuildOutput.stepStart("Installing Antigravity CLI");
         var download = download(c.getArchitecture());
         try {
-            var cached = downloadCache.download(download.url(), download.sha256());
+            var cached = downloadCache().download(download.url(), download.sha256());
             var dir = INSTALL_DIR + "/" + VERSION;
             var tarball = "/tmp/antigravity-cli.tar.gz";
             c.filePush(cached.toString(), tarball);

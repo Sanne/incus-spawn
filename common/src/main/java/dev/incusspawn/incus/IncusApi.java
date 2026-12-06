@@ -808,8 +808,12 @@ class IncusApi {
      * Serialize a request body: the builders pass {@link Map}s, collections, scalars and
      * {@link JqValue}s. Like Jackson's {@code writeValueAsBytes}, a bare string is quoted.
      */
+    private static final Set<String> PTY_FDS = Set.of("0", "control");
+    private static final Set<String> NON_INTERACTIVE_FDS = Set.of("0", "1", "2", "control");
+
     private static byte[] serializeBody(Object body) {
-        if (body instanceof JqValue already) return already.toJsonString().getBytes(StandardCharsets.UTF_8);
+        if (body instanceof byte[] raw) return raw;
+        if (body instanceof JqValue already) return JqValues.serializeToBytes(already);
         return JqValues.serializeToBytes(JqValues.fromJavaObject(body));
     }
 
@@ -946,7 +950,7 @@ class IncusApi {
                 dataThread = reader;
 
                 try {
-                    assertAllFdsConnected(exec.fds, Set.of("0", "control"));
+                    assertAllFdsConnected(exec.fds, PTY_FDS);
 
                     // Completion for an INTERACTIVE op cannot be taken from waitForExecOp the way the
                     // non-interactive execWebSocket does: the daemon does not finalize an interactive
@@ -1101,7 +1105,7 @@ class IncusApi {
                 }
             });
             controlThread = control;
-            assertAllFdsConnected(exec.fds, Set.of("0", "control"));
+            assertAllFdsConnected(exec.fds, PTY_FDS);
 
             try (var ws = transport.openWebSocket(exec.opPath + "/websocket?secret=" + exec.fds.pathText("0", ""))) {
                 // Watcher: closes fd "0" when control closes.
@@ -1386,7 +1390,7 @@ class IncusApi {
                         // The forwarder opens the stdin fd off this thread, so no handshake is added here.
                         stdinThread = Thread.ofVirtual().start(() -> wsForward(wsUrl(exec, "0"), stdin, stdinSocket));
                     }
-                    assertAllFdsConnected(exec.fds, Set.of("0", "1", "2", "control"));
+                    assertAllFdsConnected(exec.fds, NON_INTERACTIVE_FDS);
 
                     // Authoritative completion + exit code (HTTP, reliable over vsock).
                     int exitCode = waitForExecOp(exec, deadline, controlWs, end);

@@ -36,6 +36,14 @@ public final class Logo {
     static final Color.Rgb FROM = new Color.Rgb(0x37, 0xa6, 0xbb);
     static final Color.Rgb TO = new Color.Rgb(0x92, 0x63, 0xf4);
 
+    private static final List<String> PLAIN_ROWS = List.of(ROWS);
+    private static final List<String> ANSI_ROWS = Arrays.stream(ROWS)
+            .map(row -> BuildOutput.BOLD + BuildOutput.CYAN + row + BuildOutput.RESET).toList();
+    private static final List<String> INDEXED_ROWS = Arrays.stream(ROWS)
+            .map(row -> gradient(row, ColorDepth.INDEXED)).toList();
+    private static final List<String> TRUECOLOR_ROWS = Arrays.stream(ROWS)
+            .map(row -> gradient(row, ColorDepth.TRUECOLOR)).toList();
+
     /**
      * The rows for a terminal that is not the TUI's, coloured as far as that terminal is known
      * to draw: the gradient in 24-bit colour on proof of it ({@code COLORTERM}, or
@@ -46,10 +54,12 @@ public final class Logo {
      * @param env reads an environment variable, null or empty when unset
      */
     public static List<String> forTerminal(UnaryOperator<String> env) {
-        if (!BuildOutput.ansi()) return List.of(ROWS);
-        var depth = depth(env);
-        return Arrays.stream(ROWS).map(row -> depth == ColorDepth.ANSI
-                ? BuildOutput.styled(BuildOutput.BOLD + BuildOutput.CYAN, row) : gradient(row, depth)).toList();
+        if (!BuildOutput.ansi()) return PLAIN_ROWS;
+        return switch (depth(env)) {
+            case TRUECOLOR -> TRUECOLOR_ROWS;
+            case INDEXED -> INDEXED_ROWS;
+            case ANSI -> ANSI_ROWS;
+        };
     }
 
     /** The gap between the logo and the text beside it. */

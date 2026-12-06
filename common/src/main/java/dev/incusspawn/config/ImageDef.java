@@ -61,20 +61,12 @@ public class ImageDef extends DefinitionOrigin {
     public static Path projectImagesDir() { return PROJECT_IMAGES_DIR; }
 
     public static ImageDef loadBuiltinByName(String name) {
-        var builtin = findBuiltin(name);
-        return builtin == null ? null : builtin.def();
+        var builtin = Builtins.BY_NAME.get(name);
+        return builtin == null ? null : builtin.def().copy();
     }
 
     /** A built-in definition and the resource file it is read from. */
     private record Builtin(String filename, ImageDef def) {}
-
-    private static Builtin findBuiltin(String name) {
-        for (var filename : BUILTIN_FILES) {
-            var def = loadResource(RESOURCE_DIR + filename, w -> {});
-            if (def != null && name.equals(def.getName())) return new Builtin(filename, def);
-        }
-        return null;
-    }
 
     /**
      * Parse an image definition from a YAML file on disk (via jjq).
@@ -101,7 +93,7 @@ public class ImageDef extends DefinitionOrigin {
      * built-in has that name.
      */
     public static String builtinFilenameFor(String name) {
-        var builtin = findBuiltin(name);
+        var builtin = Builtins.BY_NAME.get(name);
         return builtin == null ? null : builtin.filename();
     }
 
@@ -1268,14 +1260,10 @@ public class ImageDef extends DefinitionOrigin {
     }
 
     private static void loadBuiltins(LayeredDefinitions<ImageDef> defs, Consumer<String> warnings) {
-        // Built-ins are the first layer and their names are unique by construction
-        // (hardcoded BUILTIN_FILES), so no conflict/override tracking is needed here.
-        for (var filename : BUILTIN_FILES) {
-            var def = loadResource(RESOURCE_DIR + filename, warnings);
-            if (def != null) {
-                def.setSource("built-in");
-                if (validate(def, filename, warnings)) defs.putBuiltin(def.getName(), def);
-            }
+        // Built-ins are parsed and validated once at image-build time; return a fresh copy per
+        // load so runtime mutations (applyBaseImagePin, inheritTypes) never touch the prototypes.
+        for (var builtin : Builtins.ALL) {
+            defs.putBuiltin(builtin.def().getName(), builtin.def().copy());
         }
     }
 
@@ -1396,6 +1384,83 @@ public class ImageDef extends DefinitionOrigin {
         if (InstanceNames.isValid(name)) return null;
         return what + " '" + OutputFormat.oneLine(String.valueOf(name)) + "' is not a valid Incus instance name ("
                 + InstanceNames.RULE + ")";
+    }
+
+    /**
+     * Shallow copy of this definition so runtime layers ({@link #applyBaseImagePin},
+     * {@link #inheritTypes}) can mutate their copy without touching the build-time built-in
+     * prototypes. All list/map fields are already immutable.
+     */
+    ImageDef copy() {
+        var c = new ImageDef();
+        c.name = name;
+        c.description = description;
+        c.image = image;
+        c.imageUrl = imageUrl;
+        c.imageTag = imageTag;
+        c.imageSha256 = imageSha256 == null ? null : Map.copyOf(imageSha256);
+        c.vmImageUrl = vmImageUrl;
+        c.vmImageSha256 = vmImageSha256 == null ? null : Map.copyOf(vmImageSha256);
+        c.parent = parent;
+        c.packages = packages;
+        c.removePackages = removePackages;
+        c.tools = tools;
+        c.repos = repos;
+        c.skills = skills;
+        c.packageRepos = packageRepos;
+        c.hostResources = hostResources;
+        c.maskServices = maskServices;
+        c.gui = gui;
+        c.pinned = pinned;
+        c.type = type;
+        c.workdir = workdir;
+        c.shellCommand = shellCommand;
+        c.env = env;
+        c.defaultAction = defaultAction;
+        c.agentNote = agentNote;
+        c.accounts = accounts;
+        c.deprecated = deprecated;
+        c.coordinator = coordinator;
+        c.setSource(getSource());
+        c.setProjectRoot(getProjectRoot());
+        for (var unknown : unknownKeys()) c.addUnknownKey(unknown);
+        return c;
+    }
+
+    /**
+     * Built-in {@code images/*.yaml} templates, parsed and validated once at image-build time in
+     * native binaries. Held in a nested class so every static field of {@link ImageDef} is
+     * initialized before {@link #validate} runs.
+     */
+    private static final class Builtins {
+        static final List<Builtin> ALL = load();
+        static final Map<String, Builtin> BY_NAME = index(ALL);
+
+        private static List<Builtin> load() {
+            var list = new ArrayList<Builtin>(BUILTIN_FILES.size());
+            for (var filename : BUILTIN_FILES) {
+                var def = loadResource(RESOURCE_DIR + filename, msg -> {
+                    throw new IllegalStateException("Failed to load built-in image " + filename + ": " + msg);
+                });
+                if (def == null) {
+                    throw new IllegalStateException("Built-in image resource missing: " + RESOURCE_DIR + filename);
+                }
+                def.setSource("built-in");
+                if (!validate(def, filename, msg -> {
+                    throw new IllegalStateException("Invalid built-in image " + filename + ": " + msg);
+                })) {
+                    throw new IllegalStateException("Built-in image refused: " + filename);
+                }
+                list.add(new Builtin(filename, def));
+            }
+            return List.copyOf(list);
+        }
+
+        private static Map<String, Builtin> index(List<Builtin> builtins) {
+            var map = new java.util.LinkedHashMap<String, Builtin>(builtins.size() * 2);
+            for (var b : builtins) map.put(b.def().getName(), b);
+            return Collections.unmodifiableMap(map);
+        }
     }
 
     private static ImageDef loadResource(String path, Consumer<String> warnings) {

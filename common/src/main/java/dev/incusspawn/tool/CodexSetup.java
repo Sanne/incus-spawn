@@ -62,8 +62,16 @@ public class CodexSetup implements ToolSetup {
                 + " which OpenAI bills.";
     }
 
+    private static final ToolDef.ProxyDef PROXY = buildProxy();
+    private static final List<ToolDef.ActionEntry> ACTIONS = buildActions();
+    private static final Map<String, ToolDef.ParameterDef> PARAMETERS = buildParameters();
+
     @Override
     public ToolDef.ProxyDef proxy() {
+        return PROXY;
+    }
+
+    private static ToolDef.ProxyDef buildProxy() {
         var apiKey = new ToolDef.ConfigEntry();
         apiKey.setConfigPath("apiKey");
         apiKey.setDescription("OpenAI API key");
@@ -93,6 +101,10 @@ public class CodexSetup implements ToolSetup {
 
     @Override
     public List<ToolDef.ActionEntry> actions() {
+        return ACTIONS;
+    }
+
+    private static List<ToolDef.ActionEntry> buildActions() {
         var a = new ToolDef.ActionEntry();
         a.setLabel("Codex CLI");
         a.setType("shell");
@@ -123,6 +135,10 @@ public class CodexSetup implements ToolSetup {
 
     @Override
     public Map<String, ToolDef.ParameterDef> parameters() {
+        return PARAMETERS;
+    }
+
+    private static Map<String, ToolDef.ParameterDef> buildParameters() {
         var params = new java.util.LinkedHashMap<String, ToolDef.ParameterDef>();
 
         // Neither parameter declares a default: see configureSettings().
@@ -142,7 +158,7 @@ public class CodexSetup implements ToolSetup {
         effort.setReconfigurable(true);
         params.put("effort", effort);
 
-        return params;
+        return java.util.Collections.unmodifiableMap(params);
     }
 
     @Override

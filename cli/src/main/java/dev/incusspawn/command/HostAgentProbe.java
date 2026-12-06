@@ -146,6 +146,10 @@ public final class HostAgentProbe {
         return probe(Environment.home(), env, pathDirs(env.get("PATH")));
     }
 
+    private static final List<Function<Host, Optional<HostAgent>>> PROBES = List.of(
+            HostAgentProbe::claude, HostAgentProbe::codex, HostAgentProbe::gemini, HostAgentProbe::antigravity,
+            HostAgentProbe::pi, HostAgentProbe::opencode, HostAgentProbe::copilot, HostAgentProbe::bob);
+
     /**
      * The agents found under {@code home}, with {@code env} as the environment and commands looked
      * for in {@code path}; in the order isx lists its agents. Nothing is written and nothing is run.
@@ -153,9 +157,7 @@ public final class HostAgentProbe {
     public static List<HostAgent> probe(Path home, Map<String, String> env, List<Path> path) {
         var host = new Host(home, env, path);
         var found = new ArrayList<HostAgent>();
-        for (Function<Host, Optional<HostAgent>> agent : List.<Function<Host, Optional<HostAgent>>>of(
-                HostAgentProbe::claude, HostAgentProbe::codex, HostAgentProbe::gemini, HostAgentProbe::antigravity,
-                HostAgentProbe::pi, HostAgentProbe::opencode, HostAgentProbe::copilot, HostAgentProbe::bob)) {
+        for (var agent : PROBES) {
             try {
                 agent.apply(host).ifPresent(found::add);
             } catch (RuntimeException unreadable) {
