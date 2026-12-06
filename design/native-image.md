@@ -289,6 +289,13 @@ macOS x86_64 has no choice in any case: GraalVM dropped it after 25.0.1, before 
 
 The figures and their conditions are in `docs/dev/PERFORMANCE-NOTES.md`, "G1 on Apple Silicon".
 
+On Linux the `linux-g1` profile sets G1's maximum heap explicitly (`proxy.native.max.heap` in `proxy/pom.xml`), at the size G1's share of `MaxRAM` gave it, while macOS keeps serial's share.
+A Linux heap larger than the Mac's was measured and gave no gain: throughput and peak RSS stayed within the spread between rounds under the `maven`, `npm` and `saturate` loads.
+So the proxy, a daemon every instance shares, keeps the smaller heap.
+No direct-memory limit is set, so Native Image takes the maximum heap as that limit: a build with the larger heap and the limit pinned at the smaller heap's size measured the same as one without it.
+What this gives up: the two platforms keep different heap ceilings.
+The figures are in `docs/dev/PERFORMANCE-NOTES.md`, "The proxy's heap on Linux".
+
 ## The minimum macOS is set by the build
 
 isx supports **macOS 15 (Sequoia) or later**; macOS 14 and older were dropped by decision (#1086).

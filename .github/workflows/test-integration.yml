@@ -1530,7 +1530,7 @@ jobs:
             echo "Proxy peak RSS: ${PEAK_RSS_MB}MB (VmHWM: ${PEAK_RSS_KB}kB)"
 
             if [ "$PEAK_RSS_MB" -gt 200 ]; then
-              echo "::warning::Proxy peak RSS (${PEAK_RSS_MB}MB) is approaching the 256MB MaxRAM ceiling"
+              echo "::warning::Proxy peak RSS (${PEAK_RSS_MB}MB) is above 200MB, above the peaks the benchmarks measured (docs/dev/PERFORMANCE-NOTES.md); the heap ceiling is proxy.native.max.heap in proxy/pom.xml"
             fi
           fi
 
