@@ -2,17 +2,20 @@ package dev.incusspawn.mcp;
 
 import dev.incusspawn.config.McpConfig;
 import dev.incusspawn.util.TailBuffer;
+import dev.incusspawn.util.Subprocess;
 
+import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
-import java.util.concurrent.TimeUnit;
 
 /**
  * Runs user-defined host tools from {@code host-tools:} in {@code mcp.yaml}. Each tool's command
  * is fixed by the user's configuration; the agent can only trigger it, never influence the command
- * string. Only this class may use {@code ProcessBuilder} in the {@code mcp} package
- * ({@code McpNoWritePathTest}).
+ * string. Only this class may start a host process in the {@code mcp} package
+ * ({@code McpNoWritePathTest}), and it does through {@code Subprocess}, which stops the tool's whole
+ * process tree on a timeout, a cancel or an interrupt.
  */
 final class HostToolRunner {
 
@@ -88,85 +91,30 @@ final class HostToolRunner {
     }
 
     private static Result execute(McpConfig.HostTool tool, ToolContext ctx) {
-        var out = new TailBuffer(DEFAULT_MAX_OUTPUT);
-        var err = new TailBuffer(DEFAULT_MAX_OUTPUT);
         var start = System.nanoTime();
-        boolean timedOut = false;
-        int exitCode;
-        Process process = null;
-        try {
-            var pb = new ProcessBuilder("bash", "-c", tool.command());
-            pb.environment().put("ISX_HOST_TOOL", tool.name());
-            pb.redirectErrorStream(false);
-            process = pb.start();
-            var started = process;
-            // From a virtual thread, as the kill waits and cancellation arrives on the protocol reader.
-            ctx.onCancel(() -> Thread.startVirtualThread(() -> destroyTree(started)));
-            started.getOutputStream().close();
-            var stdoutReader = Thread.startVirtualThread(() -> {
-                try (var is = started.getInputStream()) {
-                    is.transferTo(out);
-                } catch (Exception ignored) {}
-            });
-            var stderrReader = Thread.startVirtualThread(() -> {
-                try (var is = started.getErrorStream()) {
-                    is.transferTo(err);
-                } catch (Exception ignored) {}
-            });
-            if (tool.timeout() > 0) {
-                if (!started.waitFor(tool.timeout(), TimeUnit.SECONDS)) {
-                    timedOut = true;
-                    destroyTree(started);
-                }
-            } else {
-                started.waitFor();
-            }
-            exitCode = started.isAlive() ? -1 : started.exitValue();
-            stdoutReader.join(2000);
-            stderrReader.join(2000);
-        } catch (InterruptedException e) {
-            if (process != null) destroyTree(process);
-            Thread.currentThread().interrupt();
-            throw new ToolError(ToolError.Code.UNAVAILABLE,
-                    "host tool '" + tool.toolName() + "' was interrupted", e);
-        } catch (Exception e) {
-            if (process != null) destroyTree(process);
-            throw new ToolError(ToolError.Code.UNAVAILABLE,
-                    "host tool '" + tool.toolName() + "' failed to run: " + e.getMessage(), e);
-        }
+        var command = Subprocess.command(List.of("bash", "-c", tool.command()));
+        var outcome = (tool.timeout() > 0
+                ? command.timeout(Duration.ofSeconds(tool.timeout()))
+                : command.untilCancelled(ctx::onCancel))
+                .noInput()
+                .capture(DEFAULT_MAX_OUTPUT, DEFAULT_MAX_OUTPUT)
+                .env("ISX_HOST_TOOL", tool.name())
+                .cancelOn(ctx::onCancel)
+                .run();
         var durationMs = (System.nanoTime() - start) / 1_000_000;
-        return new Result(exitCode, out.text(), err.text(),
-                out.total(), err.total(), durationMs, timedOut,
-                out.truncated() || err.truncated());
+        return switch (outcome) {
+            case Subprocess.Outcome.Exited exited -> result(exited.code(), exited.out(), durationMs, false);
+            case Subprocess.Outcome.TimedOut timedOut -> result(-1, timedOut.partial(), durationMs, true);
+            case Subprocess.Outcome.Cancelled cancelled -> result(-1, cancelled.partial(), durationMs, false);
+            case Subprocess.Outcome.Interrupted interrupted -> throw new ToolError(ToolError.Code.UNAVAILABLE,
+                    "host tool '" + tool.toolName() + "' was interrupted");
+            case Subprocess.Outcome.FailedToStart failed -> throw new ToolError(ToolError.Code.UNAVAILABLE,
+                    "host tool '" + tool.toolName() + "' failed to run: " + failed.cause().getMessage(), failed.cause());
+        };
     }
 
-    /**
-     * Kill the tool's whole process tree: {@code bash -c 'a; b'} or {@code a | b} runs children
-     * that outlive {@code bash}, holding its pipes and overlapping the next call once the slot is
-     * released. The descendants are listed before {@code bash} dies, since they are no longer its
-     * descendants once it has, and each gets up to five seconds in all to exit.
-     */
-    private static void destroyTree(Process process) {
-        var descendants = process.descendants().toList();
-        descendants.forEach(ProcessHandle::destroyForcibly);
-        process.destroyForcibly();
-        var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-        var interrupted = Thread.interrupted();
-        try {
-            process.waitFor(5, TimeUnit.SECONDS);
-            for (var handle : descendants) {
-                var left = deadline - System.nanoTime();
-                if (left <= 0) break;
-                try {
-                    handle.onExit().get(left, TimeUnit.NANOSECONDS);
-                } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException e) {
-                    break;
-                }
-            }
-        } catch (InterruptedException e) {
-            interrupted = true;
-        } finally {
-            if (interrupted) Thread.currentThread().interrupt();
-        }
+    private static Result result(int exitCode, Subprocess.Output out, long durationMs, boolean timedOut) {
+        return new Result(exitCode, out.stdout(), out.stderr(), out.stdoutBytes(), out.stderrBytes(),
+                durationMs, timedOut, out.truncated());
     }
 }
