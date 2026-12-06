@@ -5,8 +5,15 @@
 // framework's (its arguments, the wake) in a library that is tested on Linux too.
 import PackageDescription
 
-var targets: [Target] = [
-    .target(name: "IsxRelay"),
+var relayDependencies: [Target.Dependency] = []
+var targets: [Target] = []
+#if os(Linux)
+// Swift's Glibc modulemap omits <sys/epoll.h> and <sys/eventfd.h>.
+targets.append(.target(name: "CIsxEpoll"))
+relayDependencies.append("CIsxEpoll")
+#endif
+targets += [
+    .target(name: "IsxRelay", dependencies: relayDependencies),
     .testTarget(name: "IsxRelayTests", dependencies: ["IsxRelay"]),
     .target(name: "IsxVmCore"),
     .testTarget(name: "IsxVmCoreTests", dependencies: ["IsxVmCore"]),

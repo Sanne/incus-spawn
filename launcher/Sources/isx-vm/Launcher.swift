@@ -68,9 +68,9 @@ private final class Answer: @unchecked Sendable {
 /// The machine, the relays and what happens on a wake.
 ///
 /// The framework's objects are used on the main queue alone, which is the queue the machine is
-/// made on. Everything else here that changes is touched there too. The relays' threads reach
-/// the guest through `dial`, which asks the main queue and waits for it; nothing on the main
-/// queue ever waits for a relay.
+/// made on. Everything else here that changes is touched there too. Each relay's event loop
+/// reaches the guest through `dialAsync`, which asks the main queue and delivers the descriptor
+/// back to the relay when ready; nothing on the main queue ever waits for a relay.
 final class Launcher: NSObject, VZVirtualMachineDelegate, @unchecked Sendable {
     private let spec: VmSpec
     private let machine: VZVirtualMachine
@@ -193,7 +193,7 @@ final class Launcher: NSObject, VZVirtualMachineDelegate, @unchecked Sendable {
         for socket in spec.sockets {
             let path = socket.path, port = socket.port
             let relay = Relay(
-                dial: { self.dial(port: port) },
+                dialAsync: { done in self.dialAsync(port: port, done) },
                 hangUp: { self.connections.hangUp($0) },
                 log: { complain("\(path): \($0)") },
                 room: room)
@@ -219,6 +219,12 @@ final class Launcher: NSObject, VZVirtualMachineDelegate, @unchecked Sendable {
         timer.setEventHandler { self.onMain { self.wakeIfSlept() } }
         timer.resume()
         sources.append(timer)
+    }
+
+    /// Opens a connection to a port of the guest asynchronously on the main queue and delivers
+    /// its descriptor (or -1) to `done` without blocking the caller's event loop.
+    nonisolated func dialAsync(port: UInt32, _ done: @escaping @Sendable (Int32) -> Void) {
+        onMain { self.connect(port, done) }
     }
 
     /// Opens a connection to a port of the guest and returns its descriptor, or -1 when the

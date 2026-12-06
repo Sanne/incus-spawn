@@ -518,6 +518,85 @@ final class RelayTests: XCTestCase {
         XCTAssertThrowsError(try Relay.listen(at: ""))
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: rig.directory), ["relay.sock"])
     }
+
+    // `isx-vm` dials asynchronously on the main queue (`Relay(dialAsync:)`): data crosses both
+    // ways, room limits and refusals work identically, and no descriptors leak.
+    func testAsyncDialRelaysAndRespectsRoom() throws {
+        let queue = DispatchQueue(label: "isx-relay-async-dial-test")
+        let rig = try Rig(room: GuestRoom(connections: 2), asyncQueue: queue)
+        defer { rig.close() }
+        let before = openDescriptors()
+
+        let first = try rig.newClient()
+        let second = try rig.newClient()
+        XCTAssertTrue(eventually { rig.relay.counts == Relay.Counts(held: 2, total: 2) }, "\(rig.relay.counts)")
+
+        let third = try rig.newClient()
+        XCTAssertTrue(writeAll(third, Array("queued".utf8)))
+        XCTAssertTrue(eventually { rig.relay.counts == Relay.Counts(waiting: 1, held: 2, total: 2) }, "\(rig.relay.counts)")
+
+        close(first)
+        XCTAssertTrue(eventually { rig.relay.counts == Relay.Counts(held: 2, total: 3) }, "\(rig.relay.counts)")
+        let thirdGuest = try rig.guestEnd(2)
+        XCTAssertEqual(readSome(thirdGuest), Array("queued".utf8))
+        XCTAssertTrue(writeAll(thirdGuest, Array("ok".utf8)))
+        XCTAssertEqual(readSome(third), Array("ok".utf8))
+
+        close(second)
+        close(try rig.guestEnd(0))
+        close(try rig.guestEnd(1))
+        XCTAssertTrue(eventually { rig.relay.counts == Relay.Counts(held: 1, total: 3) }, "\(rig.relay.counts)")
+
+        // Async dial failure returns the room slot and refuses the client.
+        rig.guest.state.withLock { $0.refuses = true }
+        let failed = try rig.newClient()
+        XCTAssertTrue(seesTheEnd(failed, within: 1))
+        XCTAssertTrue(eventually { rig.relay.counts == Relay.Counts(held: 1, total: 3, refused: 1) }, "\(rig.relay.counts)")
+        close(failed)
+
+        _ = rig.relay.dropAll()
+        XCTAssertTrue(eventually { rig.relay.counts.held == 0 }, "\(rig.relay.counts)")
+        close(third)
+        close(thirdGuest)
+        XCTAssertEqual(openDescriptors(), before, "the async-dial relay kept descriptors open")
+    }
+
+    // One event loop carries every connection, so a write to a client that stopped reading must
+    // return at once. On macOS, where send(2) does not take MSG_DONTWAIT, it waited for room
+    // unless the descriptor itself was non-blocking, and every other connection waited with it.
+    func testAClientThatStopsReadingDoesNotHoldTheOthers() throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        let stalled = try rig.newClient()
+        defer { close(stalled) }
+        XCTAssertTrue(writeAll(stalled, Array("flood".utf8)))
+        let flooding = try rig.guestEnd(0)
+        XCTAssertEqual(readSome(flooding), Array("flood".utf8))
+        // What makes the rest hold on every platform: Linux's send takes MSG_DONTWAIT, so only
+        // this shows there that the descriptor itself was made non-blocking.
+        let relayEnd = rig.guest.state.withLock { $0.nearEnds[0] }
+        XCTAssertNotEqual(fcntl(relayEnd, F_GETFL) & O_NONBLOCK, 0, "the relay's end of the guest connection blocks")
+        // Fill every buffer between the guest and the stalled client: write without waiting until
+        // nothing more is taken for half a second, so the relay holds bytes it cannot deliver.
+        let flags = fcntl(flooding, F_GETFL)
+        _ = fcntl(flooding, F_SETFL, flags | O_NONBLOCK)
+        let flood = [UInt8](repeating: 0x61, count: 65536)
+        var lastTaken = Date()
+        while Date().timeIntervalSince(lastTaken) < 0.5 {
+            let wrote = flood.withUnsafeBytes { write(flooding, $0.baseAddress, $0.count) }
+            if wrote > 0 { lastTaken = Date() } else { usleep(10_000) }
+        }
+        defer { close(flooding) }
+
+        let next = try rig.newClient()
+        defer { close(next) }
+        XCTAssertTrue(writeAll(next, Array("ping".utf8)))
+        let answering = try rig.guestEnd(1)
+        defer { close(answering) }
+        XCTAssertEqual(readSome(answering, within: 3), Array("ping".utf8), "the stalled client held the event loop")
+        XCTAssertTrue(writeAll(answering, Array("pong".utf8)))
+        XCTAssertEqual(readSome(next, within: 3), Array("pong".utf8))
+    }
 }
 
 /// The guest's side of every connection the relay dials.
@@ -525,6 +604,8 @@ final class Guest: Sendable {
     struct State {
         /// The test's end of each dial, in the order they were dialled.
         var farEnds: [Int32] = []
+        /// The relay's end of each dial, in the same order.
+        var nearEnds: [Int32] = []
         /// The relay's ends it has not hung up yet.
         var dialled: Set<Int32> = []
         var dials = 0
@@ -547,6 +628,7 @@ final class Guest: Sendable {
             $0.dials += 1
             $0.dialled.insert(ends[0])
             $0.farEnds.append(ends[1])
+            $0.nearEnds.append(ends[0])
         }
         return ends[0]
     }
@@ -574,18 +656,28 @@ final class Rig: Sendable {
     /// Signalled when `serve` returns.
     let served = DispatchSemaphore(value: 0)
 
-    init(room: GuestRoom? = nil) throws {
+    init(room: GuestRoom? = nil, asyncQueue: DispatchQueue? = nil) throws {
         // Under /tmp and not the user's temporary directory, which on macOS is too long a path.
         var template = Array("/tmp/isx-relay-XXXXXX".utf8CString)
         guard mkdtemp(&template) != nil else { throw RelayError.system(call: "mkdtemp", path: "/tmp", errno: errno) }
         directory = template.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
         path = directory + "/relay.sock"
         let guest = self.guest
-        relay = Relay(
-            dial: { guest.dial() },
-            hangUp: { guest.hangUp($0) },
-            log: { line in guest.state.withLock { $0.log.append(line) } },
-            room: room)
+        if let asyncQueue {
+            relay = Relay(
+                dialAsync: { done in
+                    asyncQueue.async { done(guest.dial()) }
+                },
+                hangUp: { guest.hangUp($0) },
+                log: { line in guest.state.withLock { $0.log.append(line) } },
+                room: room)
+        } else {
+            relay = Relay(
+                dial: { guest.dial() },
+                hangUp: { guest.hangUp($0) },
+                log: { line in guest.state.withLock { $0.log.append(line) } },
+                room: room)
+        }
         listener = try Relay.listen(at: path)
         let relay = self.relay, listener = self.listener, served = self.served
         Thread.detachNewThread {

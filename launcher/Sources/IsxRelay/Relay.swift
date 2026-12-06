@@ -10,6 +10,9 @@
 // Nothing here knows Virtualization.framework: a connection to the guest is whatever file
 // descriptor `dial` returns (on macOS a VZVirtioSocketConnection's, on Linux an AF_VSOCK
 // socket to a QEMU guest), and `hangUp` gives it back to whoever owns it.
+// One event-loop thread per relay (kqueue on macOS, epoll on Linux) multiplexes all waiting and
+// active connections over a single shared scratch buffer, allocating per-direction pending
+// buffers only under write backpressure.
 // No Foundation: the Linux bridge links what it imports statically, and Foundation is 50 MB of it.
 import Synchronization
 
@@ -53,81 +56,73 @@ public enum RelayError: Error, CustomStringConvertible {
 /// connection that does not fit stops the machine, and that limit is another process's, so the
 /// launcher cannot raise it. It asks for no more connections than there is room for instead:
 /// a host connection beyond that waits, accepted and not dialled, until another one ends.
-public final class GuestRoom: @unchecked Sendable {
+public final class GuestRoom: Sendable {
     /// The most connections to the guest that are open at once.
     public let connections: Int
-    // pthread's, not a `Mutex`: a caller sleeps until there is room, and a `Mutex` has no
-    // condition to wait for. Allocated, since neither may move once it is initialized.
-    private let lock = UnsafeMutablePointer<pthread_mutex_t>.allocate(capacity: 1)
-    private let freed = UnsafeMutablePointer<pthread_cond_t>.allocate(capacity: 1)
-    private var taken = 0
-    private var waiters = 0
+
+    enum TakeResult {
+        case granted
+        case queued(id: UInt64, becameFull: Bool)
+    }
+
+    private struct Waiter {
+        let id: UInt64
+        let grant: @Sendable (UInt64) -> Void
+    }
+
+    private struct State {
+        var taken = 0
+        var nextID: UInt64 = 1
+        var waiters: [Waiter] = []
+    }
+
+    private let state = Mutex(State())
 
     public init(connections: Int) {
         precondition(connections > 0, "room for no connection would keep every one waiting")
         self.connections = connections
-        lock.initialize(to: pthread_mutex_t())
-        freed.initialize(to: pthread_cond_t())
-        pthread_mutex_init(lock, nil)
-        pthread_cond_init(freed, nil)
     }
 
-    deinit {
-        pthread_cond_destroy(freed)
-        pthread_mutex_destroy(lock)
-        freed.deallocate()
-        lock.deallocate()
+    /// Takes room immediately if a slot is free and nobody is ahead in the queue, or enqueues a
+    /// non-blocking waiter whose `onGrant` callback will be invoked in FIFO order when a slot is
+    /// handed over by `give()`.
+    func takeOrEnqueue(onGrant: @escaping @Sendable (UInt64) -> Void) -> TakeResult {
+        state.withLock { state in
+            if state.taken < connections && state.waiters.isEmpty {
+                state.taken += 1
+                return .granted
+            }
+            let becameFull = state.waiters.isEmpty
+            let id = state.nextID
+            state.nextID &+= 1
+            state.waiters.append(Waiter(id: id, grant: onGrant))
+            return .queued(id: id, becameFull: becameFull)
+        }
     }
 
-    /// Takes room for one connection, and waits for it when there is none. False when
-    /// `stillWanted` said no before there was room, and nothing was taken then.
-    ///
-    /// `full` is called first by a caller that has to wait with nobody waiting ahead of it,
-    /// so a full room is said once and not by every connection it keeps waiting. It is called
-    /// without the lock: a line that cannot be written must not keep every other connection
-    /// from starting or ending. `stillWanted` is asked once a second while waiting, and once
-    /// more when there is room, with the lock held: it must not wait for anything.
-    func take(full: () -> Void, stillWanted: () -> Bool) -> Bool {
-        pthread_mutex_lock(lock)
-        guard taken >= connections else {
-            taken += 1
-            pthread_mutex_unlock(lock)
+    /// Removes a queued waiter before it is granted room. Returns true if removed, or false if a
+    /// slot was already transferred to that waiter (in which case its `onGrant` callback will run).
+    func cancel(waiterID: UInt64) -> Bool {
+        state.withLock { state in
+            guard let index = state.waiters.firstIndex(where: { $0.id == waiterID }) else { return false }
+            state.waiters.remove(at: index)
             return true
         }
-        let first = waiters == 0
-        waiters += 1
-        pthread_mutex_unlock(lock)
-        if first { full() }
-        pthread_mutex_lock(lock)
-        defer {
-            waiters -= 1
-            pthread_mutex_unlock(lock)
-        }
-        while true {
-            guard stillWanted() else {
-                // Room this caller was woken for goes to another that waits.
-                if taken < connections { pthread_cond_signal(freed) }
-                return false
-            }
-            if taken < connections {
-                taken += 1
-                return true
-            }
-            // By the wall clock, the one a condition counts by on every system: a clock that
-            // is set meanwhile moves one of these checks, and nothing else.
-            var until = timespec()
-            clock_gettime(CLOCK_REALTIME, &until)
-            until.tv_sec += 1
-            pthread_cond_timedwait(freed, lock, &until)
-        }
     }
 
-    /// Gives back what `take` took, once the connection it was for is closed or was never made.
+    /// Gives back a slot once the connection it was for is closed or never made, handing it
+    /// directly to the oldest queued waiter (if any) without releasing the slot in between.
     func give() {
-        pthread_mutex_lock(lock)
-        taken -= 1
-        pthread_cond_signal(freed)
-        pthread_mutex_unlock(lock)
+        let next: Waiter? = state.withLock { state in
+            if !state.waiters.isEmpty {
+                return state.waiters.removeFirst()
+            }
+            state.taken -= 1
+            return nil
+        }
+        if let next {
+            next.grant(next.id)
+        }
     }
 }
 
@@ -141,7 +136,7 @@ public final class Relay: Sendable {
         /// Connections relayed since the start, the held ones included.
         public var total: Int
         /// Host connections closed unanswered: the guest could not be dialled, there was no
-        /// thread to relay on, or the host's side ended while it waited for room.
+        /// thread to dial on or no event loop, or the host's side ended while it waited for room.
         public var refused: Int
 
         public init(waiting: Int = 0, held: Int = 0, total: Int = 0, refused: Int = 0) {
@@ -157,18 +152,26 @@ public final class Relay: Sendable {
         }
     }
 
-    private let dial: @Sendable () -> Int32
-    private let hangUp: @Sendable (Int32) -> Void
-    private let log: @Sendable (String) -> Void
-    private let room: GuestRoom?
-    private struct State {
+    fileprivate struct State {
         var counts = Counts()
         /// The guest's descriptor of every connection being relayed, by the host's descriptor.
         /// An entry leaves here before either descriptor is closed, so both are open while it is here.
         var live: [Int32: Int32] = [:]
     }
-    private let state = Mutex(State())
 
+    fileprivate final class SharedState: Sendable {
+        let lock = Mutex(State())
+        func withLock<T>(_ body: (inout State) -> sending T) -> sending T { lock.withLock(body) }
+    }
+
+    private let log: @Sendable (String) -> Void
+    private let state = SharedState()
+    private let reactor: Reactor?
+
+    /// Synchronous-dial initializer: `dial` may block and is run off the event loop so it never
+    /// stalls active connections; once connected, the connection is multiplexed on the relay's
+    /// single event-loop thread.
+    ///
     /// - Parameters:
     ///   - dial: opens a connection to the guest and returns its descriptor, or a negative
     ///     number when the guest does not answer. It may block. The descriptor is a connected
@@ -180,14 +183,35 @@ public final class Relay: Sendable {
     ///   - room: when given, `dial` is called only with room taken in it, which is given back
     ///     after `hangUp` returned or when the dial failed. Without one, every connection is
     ///     dialled as it is accepted.
-    public init(dial: @escaping @Sendable () -> Int32,
+    public convenience init(dial: @escaping @Sendable () -> Int32,
+                            hangUp: @escaping @Sendable (Int32) -> Void,
+                            log: @escaping @Sendable (String) -> Void = { _ in },
+                            room: GuestRoom? = nil) {
+        self.init(
+            dialAsync: { done in
+                if !Relay.detach({ done(dial()) }) {
+                    log("no thread to dial a connection, closed it")
+                    done(-1)
+                }
+            },
+            hangUp: hangUp,
+            log: log,
+            room: room)
+    }
+
+    /// Asynchronous-dial initializer: `dialAsync` must not block the event loop and invokes its
+    /// completion closure once with the guest descriptor, or a negative number when the guest
+    /// does not answer.
+    public init(dialAsync: @escaping @Sendable (@escaping @Sendable (Int32) -> Void) -> Void,
                 hangUp: @escaping @Sendable (Int32) -> Void,
                 log: @escaping @Sendable (String) -> Void = { _ in },
                 room: GuestRoom? = nil) {
-        self.dial = dial
-        self.hangUp = hangUp
         self.log = log
-        self.room = room
+        self.reactor = Reactor(state: state, dialAsync: dialAsync, hangUp: hangUp, log: log, room: room)
+    }
+
+    deinit {
+        reactor?.stopAndJoin()
     }
 
     public var counts: Counts { state.withLock { $0.counts } }
@@ -198,20 +222,12 @@ public final class Relay: Sendable {
     /// with it what it left open.
     @discardableResult
     public func dropAll() -> Int {
-        state.withLock { state in
-            // Shut down, not closed: each connection's own thread wakes from poll(), sees the
-            // end and closes its two descriptors, once, as for any other end.
-            for (client, guest) in state.live {
-                shutdown(client, Int32(SHUT_RDWR))
-                shutdown(guest, Int32(SHUT_RDWR))
-            }
-            return state.live.count
-        }
+        guard let reactor else { return 0 }
+        return reactor.dropAll()
     }
 
     /// Runs `body` on a thread of its own, or returns false when there is none to be had. Never
-    /// a Dispatch queue: its pool is bounded, and a connection's thread waits in poll() for as
-    /// long as the connection lives, so a few dozen held connections would stop every later one.
+    /// a Dispatch queue: its pool is bounded, and a long-lived caller must not starve others.
     public static func detach(_ body: @escaping @Sendable () -> Void) -> Bool {
         final class Body {
             let run: @Sendable () -> Void
@@ -311,20 +327,23 @@ public final class Relay: Sendable {
         return fd
     }
 
-    /// Accepts on `listener` and relays each connection on a thread of its own. It returns only
-    /// when `listener` is no longer a listening socket, which a caller treats as fatal: a
-    /// failed accept is otherwise tried again, because a loop that ends on one leaves a socket
-    /// that still takes connections and serves none of them.
+    /// Accepts on `listener` and hands each connection to the relay's event loop. It returns only
+    /// when `listener` is no longer a listening socket or the relay has no event loop to relay
+    /// on, which a caller treats as fatal: a failed accept is otherwise tried again, because a
+    /// loop that ends on one leaves a socket that still takes connections and serves none of them.
     public func serve(listener: Int32) {
+        guard let reactor else {
+            log("no event loop to relay on, not accepting")
+            return
+        }
         var reported: Int32 = 0
         while true {
             let client = accept(listener, nil, nil)
             if client >= 0 {
                 reported = 0
-                if !Relay.detach({ self.relay(client) }) {
-                    close(client)
-                    state.withLock { $0.counts.refused += 1 }
-                    log("no thread for a connection, closed it")
+                if !reactor.enqueueAccept(client) {
+                    log("the event loop ended, no longer accepting")
+                    return
                 }
                 continue
             }
@@ -344,169 +363,596 @@ public final class Relay: Sendable {
         }
     }
 
-    // The first side to end is the end of the connection, and both sides are closed.
-    // The tunnel has no use for a half-close: isx never sends one, since Incus cancels a
-    // request on it. Each descriptor is closed once, here.
-    //
-    // One thread carries both directions, and it waits in poll() on the two descriptors and
-    // nowhere else. Two threads, one blocking read each, with shutdown() to end the other's
-    // read, lost connections on macOS: a read() on a Unix socket that is about to sleep does not
-    // see a shutdown() from another thread (XNU's soreceive() lets go of the socket's lock in
-    // uipc_rcvd() and then sleeps without looking at the socket's state again), so the relay
-    // held a connection the guest had closed until the host closed it too.
-    private func relay(_ client: Int32) {
+    // Whether the other side of `descriptor` has closed, whatever it sent before that is
+    // still unread. Asked without waiting.
+    fileprivate static func hasEnded(_ descriptor: Int32) -> Bool {
+        var polled = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
+        return poll(&polled, 1, 0) > 0 && polled.revents & Int16(POLLHUP | POLLERR) != 0
+    }
+
+    fileprivate static let chunk = 65536
+
+    // Every write on the loop must return at once. `MSG_DONTWAIT` alone does not see to that:
+    // macOS's send(2) does not take it, so one side that stopped reading would hold the loop
+    // and every connection on it.
+    fileprivate static func nonBlocking(_ fd: Int32) {
+        let flags = fcntl(fd, F_GETFL)
+        if flags >= 0 { _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK) }
+    }
+
+    // A write to a side that already closed must fail, not raise SIGPIPE and end the process,
+    // and one to a side that is not reading must fail with EAGAIN, not wait.
+    #if canImport(Glibc)
+    fileprivate static func write(_ fd: Int32, _ bytes: UnsafeRawPointer, _ count: Int) -> Int {
+        send(fd, bytes, count, Int32(MSG_NOSIGNAL) | Int32(MSG_DONTWAIT))
+    }
+    fileprivate static func noSigPipe(_ fd: Int32) {}
+    #else
+    fileprivate static func write(_ fd: Int32, _ bytes: UnsafeRawPointer, _ count: Int) -> Int {
+        send(fd, bytes, count, Int32(MSG_DONTWAIT))
+    }
+    fileprivate static func noSigPipe(_ fd: Int32) {
+        var on: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+    }
+    #endif
+}
+
+// One direction of an active connection. Holds no heap buffer unless a write hits EAGAIN.
+private struct Way {
+    var pending: [UInt8] = []
+    var offset = 0
+    /// False once `to` refused a write: what is read from then on is dropped so an answer sent
+    /// by `to` before closing still arrives in the other direction.
+    var taken = true
+
+    var hasPending: Bool { offset < pending.count }
+}
+
+private final class Connection {
+    let client: Int32
+    let guest: Int32
+    let hasRoom: Bool
+    var clientToGuest = Way()
+    var guestToClient = Way()
+    var clientWatch: Watch = []
+    var guestWatch: Watch = []
+    var closed = false
+
+    init(client: Int32, guest: Int32, hasRoom: Bool) {
+        self.client = client
+        self.guest = guest
+        self.hasRoom = hasRoom
+    }
+}
+
+// Single event-loop thread multiplexing all waiting and active connections of one `Relay`.
+//
+// The first side to end is the end of the connection, and both sides are closed once any bytes
+// already read from the closing side have been written to its peer. Because all socket I/O runs
+// non-blocking on this single thread (never two threads in blocking read/shutdown), it also
+// avoids the XNU soreceive()/uipc_rcvd() wake-up race on macOS.
+private final class Reactor: @unchecked Sendable {
+    private enum Action {
+        case accept(Int32)
+        case roomGranted(UInt64)
+        case dialCompleted(client: Int32, guest: Int32, hasRoom: Bool)
+        case drop([(client: Int32, guest: Int32)])
+        case stop
+    }
+
+    private struct Inbox {
+        var items: [Action] = []
+        var stopped = false
+    }
+
+    private let poller: Poller
+    private let state: Relay.SharedState
+    private let dialAsync: @Sendable (@escaping @Sendable (Int32) -> Void) -> Void
+    private let hangUp: @Sendable (Int32) -> Void
+    private let log: @Sendable (String) -> Void
+    private let room: GuestRoom?
+    private let inbox = Mutex(Inbox())
+
+    #if canImport(Glibc)
+    private var thread = pthread_t()
+    #else
+    private var thread: pthread_t?
+    #endif
+    private var threadStarted = false
+
+    // Accessed only on the reactor thread.
+    private var waitingByID: [UInt64: Int32] = [:]
+    private var waitingByFd: [Int32: UInt64] = [:]
+    private var connectionsByFd: [Int32: Connection] = [:]
+
+    init?(state: Relay.SharedState,
+          dialAsync: @escaping @Sendable (@escaping @Sendable (Int32) -> Void) -> Void,
+          hangUp: @escaping @Sendable (Int32) -> Void,
+          log: @escaping @Sendable (String) -> Void,
+          room: GuestRoom?) {
+        guard let poller = Poller() else { return nil }
+        self.poller = poller
+        self.state = state
+        self.dialAsync = dialAsync
+        self.hangUp = hangUp
+        self.log = log
+        self.room = room
+
+        let unretained = Unmanaged.passUnretained(self).toOpaque()
+        #if canImport(Glibc)
+        var handle = pthread_t()
+        let created = pthread_create(&handle, nil, { argument in
+            Unmanaged<Reactor>.fromOpaque(argument!).takeUnretainedValue().run()
+            return nil
+        }, unretained)
+        guard created == 0 else {
+            poller.close()
+            return nil
+        }
+        self.thread = handle
+        self.threadStarted = true
+        #else
+        var handle: pthread_t?
+        let created = pthread_create(&handle, nil, { argument in
+            Unmanaged<Reactor>.fromOpaque(argument).takeUnretainedValue().run()
+            return nil
+        }, unretained)
+        guard created == 0, let handle else {
+            poller.close()
+            return nil
+        }
+        self.thread = handle
+        self.threadStarted = true
+        #endif
+    }
+
+    func stopAndJoin() {
+        inbox.withLock { inbox in
+            // A loop that ended after a failed wait already set `stopped` and returned: it is
+            // still joined and its poller still closed below.
+            guard !inbox.stopped else { return }
+            inbox.stopped = true
+            inbox.items.append(.stop)
+            poller.wake()
+        }
+        if threadStarted {
+            #if canImport(Glibc)
+            pthread_join(thread, nil)
+            #else
+            if let thread { pthread_join(thread, nil) }
+            #endif
+            threadStarted = false
+        }
+        poller.close()
+    }
+
+    /// Hands `client` to the loop, or closes it and returns false when the loop has ended.
+    @discardableResult
+    func enqueueAccept(_ client: Int32) -> Bool {
         state.withLock { $0.counts.waiting += 1 }
-        if let room {
-            // One whose host side ended while it waited is not dialled: what it had sent would
-            // reach the guest long after its sender gave up on the answer. And it stops
-            // waiting within a second, so callers that give up and try again do not add up.
-            let taken = room.take(
-                full: { log("\(room.connections) connections to the guest are open, the most there is room for: the next waits for one to end") },
-                stillWanted: { !Relay.hasEnded(client) })
-            guard taken else {
-                close(client)
-                state.withLock { $0.counts.waiting -= 1; $0.counts.refused += 1 }
+        let accepted = inbox.withLock { inbox -> Bool in
+            guard !inbox.stopped else { return false }
+            inbox.items.append(.accept(client))
+            poller.wake()
+            return true
+        }
+        if !accepted {
+            close(client)
+            state.withLock {
+                $0.counts.waiting -= 1
+                $0.counts.refused += 1
+            }
+        }
+        return accepted
+    }
+
+    private func enqueueRoomGrant(_ waiterID: UInt64) {
+        let accepted = inbox.withLock { inbox -> Bool in
+            guard !inbox.stopped else { return false }
+            inbox.items.append(.roomGranted(waiterID))
+            poller.wake()
+            return true
+        }
+        if !accepted {
+            room?.give()
+        }
+    }
+
+    private func enqueueDialCompleted(client: Int32, guest: Int32, hasRoom: Bool) {
+        let accepted = inbox.withLock { inbox -> Bool in
+            guard !inbox.stopped else { return false }
+            inbox.items.append(.dialCompleted(client: client, guest: guest, hasRoom: hasRoom))
+            poller.wake()
+            return true
+        }
+        if !accepted {
+            close(client)
+            if guest >= 0 {
+                shutdown(guest, Int32(SHUT_RDWR))
+                hangUp(guest)
+            }
+            state.withLock {
+                $0.counts.waiting -= 1
+                $0.counts.refused += 1
+            }
+            if hasRoom { room?.give() }
+        }
+    }
+
+    func dropAll() -> Int {
+        // With each guest descriptor: by the time the loop reads this, a client's number may
+        // name a newer connection, which must not be ended in its place.
+        let clients: [(client: Int32, guest: Int32)] = state.withLock { state in
+            for (client, guest) in state.live {
+                shutdown(client, Int32(SHUT_RDWR))
+                shutdown(guest, Int32(SHUT_RDWR))
+            }
+            return state.live.map { (client: $0.key, guest: $0.value) }
+        }
+        if !clients.isEmpty {
+            _ = inbox.withLock { inbox -> Bool in
+                guard !inbox.stopped else { return false }
+                inbox.items.append(.drop(clients))
+                poller.wake()
+                return true
+            }
+        }
+        return clients.count
+    }
+
+    private func run() {
+        let scratch = UnsafeMutableRawPointer.allocate(byteCount: Relay.chunk, alignment: 16)
+        defer { scratch.deallocate() }
+
+        while true {
+            if !drainInbox() { return }
+            let ok = poller.wait { event in
+                switch event {
+                case .wakeup:
+                    break
+                case .fd(let fd, let readable, let writable, let peerClosed):
+                    if let waiterID = waitingByFd[fd] {
+                        if peerClosed {
+                            if Relay.hasEnded(fd) {
+                                cancelWaiting(fd: fd, waiterID: waiterID)
+                            } else {
+                                // Only its write side ended (EPOLLRDHUP and EV_EOF also mean a
+                                // half-close). It keeps its place, watched now only for a full
+                                // close, and is dialled when given room: the guest gets what it
+                                // sent, and the relay ends both sides at that first EOF, so the
+                                // client gets no reply, as with the per-connection threads this
+                                // loop replaced.
+                                poller.watchFullCloseOnly(fd: fd)
+                            }
+                        }
+                    } else if let conn = connectionsByFd[fd], !conn.closed {
+                        handleIO(conn, fd: fd, readable: readable, writable: writable, scratch: scratch)
+                    }
+                }
+            }
+            if !ok {
+                log("event loop: \(String(cString: strerror(errno))), no longer relaying")
+                endAfterFailure()
                 return
             }
         }
-        let guest = dial()
-        guard guest >= 0 else {
+    }
+
+    // The loop cannot wait any more: nothing is taken from now on, and everything it holds or
+    // was handed is closed, so no connection is left accepted and never served.
+    private func endAfterFailure() {
+        let items: [Action] = inbox.withLock { inbox in
+            inbox.stopped = true
+            let pending = inbox.items
+            inbox.items.removeAll()
+            return pending
+        }
+        refuse(items)
+        shutdownAll()
+    }
+
+    // Closes what `items` handed the loop without dialling any of it: the loop is ending.
+    private func refuse(_ items: [Action]) {
+        for action in items {
+            switch action {
+            case .accept(let client):
+                close(client)
+                state.withLock {
+                    $0.counts.waiting -= 1
+                    $0.counts.refused += 1
+                }
+            case .roomGranted(let waiterID):
+                if let client = waitingByID.removeValue(forKey: waiterID) {
+                    waitingByFd.removeValue(forKey: client)
+                    poller.unwatchPeerClose(fd: client)
+                    close(client)
+                    state.withLock {
+                        $0.counts.waiting -= 1
+                        $0.counts.refused += 1
+                    }
+                }
+                room?.give()
+            case .dialCompleted(let client, let guest, let hasRoom):
+                handleDialCompleted(client: client, guest: -1, hasRoom: hasRoom)
+                if guest >= 0 {
+                    shutdown(guest, Int32(SHUT_RDWR))
+                    hangUp(guest)
+                }
+            case .drop, .stop:
+                break
+            }
+        }
+    }
+
+    private func drainInbox() -> Bool {
+        let items: [Action] = inbox.withLock { inbox in
+            let pending = inbox.items
+            inbox.items.removeAll(keepingCapacity: true)
+            return pending
+        }
+        // Handed over before `.stop`: refused, never dialled only to be hung up at once.
+        if items.contains(where: { if case .stop = $0 { true } else { false } }) {
+            refuse(items)
+            shutdownAll()
+            return false
+        }
+        for action in items {
+            switch action {
+            case .accept(let client):
+                handleAccept(client)
+            case .roomGranted(let waiterID):
+                handleRoomGranted(waiterID)
+            case .dialCompleted(let client, let guest, let hasRoom):
+                handleDialCompleted(client: client, guest: guest, hasRoom: hasRoom)
+            case .drop(let clients):
+                for (client, guest) in clients {
+                    if let conn = connectionsByFd[client], conn.client == client, conn.guest == guest, !conn.closed {
+                        closeConnection(conn)
+                    }
+                }
+            case .stop:
+                shutdownAll()
+                return false
+            }
+        }
+        return true
+    }
+
+    private func handleAccept(_ client: Int32) {
+        if let room {
+            // A client given room at once is dialled even when it already closed, so what it
+            // sent before closing still reaches the guest; only one that left while it waited
+            // for room is refused.
+            switch room.takeOrEnqueue(onGrant: { [weak self] waiterID in
+                if let self {
+                    self.enqueueRoomGrant(waiterID)
+                } else {
+                    room.give()
+                }
+            }) {
+            case .granted:
+                startDial(client, hasRoom: true)
+            case .queued(let id, let becameFull):
+                waitingByID[id] = client
+                waitingByFd[client] = id
+                poller.watchPeerClose(fd: client)
+                if becameFull {
+                    log("\(room.connections) connections to the guest are open, the most there is room for: the next waits for one to end")
+                }
+            }
+        } else {
+            startDial(client, hasRoom: false)
+        }
+    }
+
+    private func cancelWaiting(fd: Int32, waiterID: UInt64) {
+        poller.unwatchPeerClose(fd: fd)
+        waitingByFd.removeValue(forKey: fd)
+        waitingByID.removeValue(forKey: waiterID)
+        close(fd)
+        state.withLock {
+            $0.counts.waiting -= 1
+            $0.counts.refused += 1
+        }
+        // If `cancel` returns false, a slot was already handed to this waiter and its
+        // `.roomGranted(waiterID)` action will see `waitingByID[waiterID] == nil` and call `give()`.
+        _ = room?.cancel(waiterID: waiterID)
+    }
+
+    private func handleRoomGranted(_ waiterID: UInt64) {
+        guard let client = waitingByID.removeValue(forKey: waiterID) else {
             room?.give()
-            close(client)
-            state.withLock { $0.counts.waiting -= 1; $0.counts.refused += 1 }
             return
         }
+        waitingByFd.removeValue(forKey: client)
+        poller.unwatchPeerClose(fd: client)
+        if Relay.hasEnded(client) {
+            close(client)
+            state.withLock {
+                $0.counts.waiting -= 1
+                $0.counts.refused += 1
+            }
+            room?.give()
+            return
+        }
+        startDial(client, hasRoom: true)
+    }
+
+    private func startDial(_ client: Int32, hasRoom: Bool) {
+        dialAsync { guest in
+            self.enqueueDialCompleted(client: client, guest: guest, hasRoom: hasRoom)
+        }
+    }
+
+    private func handleDialCompleted(client: Int32, guest: Int32, hasRoom: Bool) {
+        guard guest >= 0 else {
+            close(client)
+            state.withLock {
+                $0.counts.waiting -= 1
+                $0.counts.refused += 1
+            }
+            if hasRoom { room?.give() }
+            return
+        }
+        Relay.noSigPipe(client)
+        Relay.noSigPipe(guest)
+        Relay.nonBlocking(client)
+        Relay.nonBlocking(guest)
+        let conn = Connection(client: client, guest: guest, hasRoom: hasRoom)
+        connectionsByFd[client] = conn
+        connectionsByFd[guest] = conn
         state.withLock {
             $0.counts.waiting -= 1
             $0.counts.held += 1
             $0.counts.total += 1
             $0.live[client] = guest
         }
-        Relay.noSigPipe(client)
-        Relay.noSigPipe(guest)
-        Relay.copyBothWays(client, guest)
-        // Before either descriptor is closed: `dropAll` must never shut down a number that
-        // already names another connection.
-        state.withLock { $0.live[client] = nil }
-        // The guest is told now, whatever `hangUp` then does with the descriptor.
-        shutdown(guest, Int32(SHUT_RDWR))
-        close(client)
-        hangUp(guest)
-        room?.give()
-        state.withLock { $0.counts.held -= 1 }
+        syncWatch(conn)
     }
 
-    // Whether the other side of `descriptor` has closed, whatever it sent before that is
-    // still unread. Asked without waiting.
-    private static func hasEnded(_ descriptor: Int32) -> Bool {
-        var polled = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
-        return poll(&polled, 1, 0) > 0 && polled.revents & Int16(POLLHUP | POLLERR) != 0
-    }
-
-    private static let chunk = 65536
-
-    // One direction of a connection, between the two descriptors of `copyBothWays`.
-    private struct Way {
-        /// Which of the two descriptors this way reads, and which it writes.
-        let from: Int
-        let to: Int
-        let buffer: UnsafeMutableRawPointer
-        /// What was read into `buffer`, and how much of it `to` has taken.
-        var count = 0
-        var offset = 0
-        /// False once `to` refused a write: what is read from then on is dropped.
-        var taken = true
-
-        var unwritten: Bool { offset < count }
-
-        // Reads once when nothing is left to write, then writes as much as `to` takes now.
-        // False when `from` has ended: its end of stream, or an error reading it.
-        //
-        // What was read is written whole before the next read, so a reply the guest sent
-        // before closing arrives complete, and `from`'s end is not looked at before then.
-        //
-        // A write `to` refuses does not end the connection. The side that refused it has
-        // stopped reading and may have answered first, as Incus does when it turns an upload
-        // down, and the other way may not have carried that answer across yet. So this way
-        // reads on and drops what it reads, until either side's read ends.
-        mutating func advance(_ descriptors: [Int32], _ polled: [pollfd]) -> Bool {
-            if !unwritten {
-                // Anything but "writable", which the other way asked for: data, the end, or
-                // an error, which the read then reports.
-                guard polled[from].revents & ~Int16(POLLOUT) != 0 else { return true }
-                let read = recv(descriptors[from], buffer, Relay.chunk, Int32(MSG_DONTWAIT))
-                if read < 0 && (errno == EAGAIN || errno == EINTR) { return true }
-                if read <= 0 { return false }
-                guard taken else { return true }
-                count = read
-                offset = 0
-            } else if polled[to].revents & ~Int16(POLLIN) == 0 {
-                return true
+    private func handleIO(_ conn: Connection, fd: Int32, readable: Bool, writable: Bool, scratch: UnsafeMutableRawPointer) {
+        let isClient = (fd == conn.client)
+        if writable {
+            if isClient && conn.guestToClient.hasPending {
+                flushPending(&conn.guestToClient, to: conn.client)
+            } else if !isClient && conn.clientToGuest.hasPending {
+                flushPending(&conn.clientToGuest, to: conn.guest)
             }
-            while unwritten {
-                let written = Relay.write(descriptors[to], buffer + offset, count - offset)
-                if written < 0 && errno == EINTR { continue }
-                if written < 0 && errno == EAGAIN { break }
-                if written <= 0 {
-                    taken = false
-                    count = 0
-                    offset = 0
-                    break
-                }
-                offset += written
-            }
-            return true
         }
-    }
-
-    // Copies both ways until either side's read ends. No read and no write waits: the one
-    // place this thread sleeps is poll(), for whichever each way needs next, its source
-    // readable or, while something read is still unwritten, its destination writable.
-    private static func copyBothWays(_ client: Int32, _ guest: Int32) {
-        let buffers = UnsafeMutableRawPointer.allocate(byteCount: 2 * chunk, alignment: 16)
-        defer { buffers.deallocate() }
-        let descriptors = [client, guest]
-        var ways = [Way(from: 0, to: 1, buffer: buffers), Way(from: 1, to: 0, buffer: buffers + chunk)]
-        var polled = descriptors.map { pollfd(fd: $0, events: 0, revents: 0) }
-        while true {
-            polled[0].events = 0
-            polled[1].events = 0
-            for way in ways {
-                if way.unwritten {
-                    polled[way.to].events |= Int16(POLLOUT)
-                } else {
-                    polled[way.from].events |= Int16(POLLIN)
+        if readable {
+            if isClient && !conn.clientToGuest.hasPending {
+                if !pumpRead(&conn.clientToGuest, from: conn.client, to: conn.guest, scratch: scratch) {
+                    closeConnection(conn)
+                    return
+                }
+            } else if !isClient && !conn.guestToClient.hasPending {
+                if !pumpRead(&conn.guestToClient, from: conn.guest, to: conn.client, scratch: scratch) {
+                    closeConnection(conn)
+                    return
                 }
             }
-            // A descriptor neither way waits for is left out, which a negative one is: poll()
-            // reports a hang-up whether asked or not, and would return at once, again and
-            // again, for a closed side whose end must wait for the bytes still unwritten.
-            for side in 0..<2 {
-                polled[side].fd = polled[side].events == 0 ? -1 : descriptors[side]
-                polled[side].revents = 0
+        }
+        syncWatch(conn)
+    }
+
+    private func flushPending(_ way: inout Way, to: Int32) {
+        while way.offset < way.pending.count {
+            let written = way.pending.withUnsafeBytes {
+                Relay.write(to, $0.baseAddress! + way.offset, way.pending.count - way.offset)
             }
-            if poll(&polled, 2, -1) < 0 {
+            if written > 0 {
+                way.offset += written
+                continue
+            }
+            if written < 0 && errno == EINTR { continue }
+            if written < 0 && errno == EAGAIN { return }
+            way.taken = false
+            way.pending.removeAll(keepingCapacity: false)
+            way.offset = 0
+            return
+        }
+        way.pending.removeAll(keepingCapacity: false)
+        way.offset = 0
+    }
+
+    private func pumpRead(_ way: inout Way, from: Int32, to: Int32, scratch: UnsafeMutableRawPointer) -> Bool {
+        for _ in 0..<4 {
+            let read = recv(from, scratch, Relay.chunk, Int32(MSG_DONTWAIT))
+            if read < 0 {
                 if errno == EINTR { continue }
-                return
+                if errno == EAGAIN { return true }
+                return false
             }
-            for index in 0..<2 where !ways[index].advance(descriptors, polled) { return }
+            if read == 0 { return false }
+            if !way.taken {
+                if read < Relay.chunk { return true }
+                continue
+            }
+            var offset = 0
+            while offset < read {
+                let written = Relay.write(to, scratch + offset, read - offset)
+                if written > 0 {
+                    offset += written
+                    continue
+                }
+                if written < 0 && errno == EINTR { continue }
+                if written < 0 && errno == EAGAIN {
+                    let remaining = UnsafeRawBufferPointer(start: scratch + offset, count: read - offset)
+                    way.pending = Array(remaining)
+                    way.offset = 0
+                    return true
+                }
+                way.taken = false
+                break
+            }
+            if read < Relay.chunk { return true }
+        }
+        return true
+    }
+
+    private func syncWatch(_ conn: Connection) {
+        var wantClient: Watch = []
+        if !conn.clientToGuest.hasPending { wantClient.insert(.read) }
+        if conn.guestToClient.hasPending { wantClient.insert(.write) }
+
+        var wantGuest: Watch = []
+        if !conn.guestToClient.hasPending { wantGuest.insert(.read) }
+        if conn.clientToGuest.hasPending { wantGuest.insert(.write) }
+
+        if wantClient != conn.clientWatch {
+            poller.update(fd: conn.client, from: conn.clientWatch, to: wantClient)
+            conn.clientWatch = wantClient
+        }
+        if wantGuest != conn.guestWatch {
+            poller.update(fd: conn.guest, from: conn.guestWatch, to: wantGuest)
+            conn.guestWatch = wantGuest
         }
     }
 
-    // A write to a side that already closed must fail, not raise SIGPIPE and end the process,
-    // and one to a side that is not reading must fail with EAGAIN, not wait.
-    #if canImport(Glibc)
-    private static func write(_ fd: Int32, _ bytes: UnsafeRawPointer, _ count: Int) -> Int {
-        send(fd, bytes, count, Int32(MSG_NOSIGNAL) | Int32(MSG_DONTWAIT))
+    private func closeConnection(_ conn: Connection) {
+        guard !conn.closed else { return }
+        conn.closed = true
+        // Unregister both descriptors before closing or calling `hangUp`: on macOS `hangUp`
+        // closes the guest descriptor asynchronously on the main queue.
+        poller.update(fd: conn.client, from: conn.clientWatch, to: [])
+        poller.update(fd: conn.guest, from: conn.guestWatch, to: [])
+        conn.clientWatch = []
+        conn.guestWatch = []
+        connectionsByFd.removeValue(forKey: conn.client)
+        connectionsByFd.removeValue(forKey: conn.guest)
+
+        // Remove from `live` before closing either descriptor so `dropAll` never touches a
+        // reused descriptor; decrement `held` after `hangUp` (so `held == 0` means `hangUp` has
+        // run) and before `room?.give()` (so `held` never exceeds `room.connections`).
+        state.withLock { $0.live[conn.client] = nil }
+        // The guest is told now, whatever `hangUp` then does with the descriptor.
+        shutdown(conn.guest, Int32(SHUT_RDWR))
+        close(conn.client)
+        hangUp(conn.guest)
+        state.withLock { $0.counts.held -= 1 }
+        if conn.hasRoom {
+            room?.give()
+        }
     }
-    private static func noSigPipe(_ fd: Int32) {}
-    #else
-    private static func write(_ fd: Int32, _ bytes: UnsafeRawPointer, _ count: Int) -> Int {
-        send(fd, bytes, count, Int32(MSG_DONTWAIT))
+
+    private func shutdownAll() {
+        // Each connection is in the map twice; `closeConnection` ends it once.
+        for conn in Array(connectionsByFd.values) where !conn.closed {
+            closeConnection(conn)
+        }
+        for (waiterID, client) in waitingByID {
+            poller.unwatchPeerClose(fd: client)
+            close(client)
+            state.withLock {
+                $0.counts.waiting -= 1
+                $0.counts.refused += 1
+            }
+            // Any in-flight grant not already processed before `.stop` will see `inbox.stopped`
+            // and return its slot directly.
+            _ = room?.cancel(waiterID: waiterID)
+        }
+        waitingByID.removeAll()
+        waitingByFd.removeAll()
     }
-    private static func noSigPipe(_ fd: Int32) {
-        var on: Int32 = 1
-        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
-    }
-    #endif
 }
