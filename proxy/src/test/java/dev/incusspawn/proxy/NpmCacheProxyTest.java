@@ -72,6 +72,8 @@ class NpmCacheProxyTest {
     /** Keyed by path; anything else is a 404. */
     static final Map<String, byte[]> routes = new ConcurrentHashMap<>();
     static final Map<String, AtomicInteger> hits = new ConcurrentHashMap<>();
+    /** The ETag the registry answers a path with, as it does a packument. */
+    static final Map<String, String> etags = new ConcurrentHashMap<>();
     /** Version lookups held until this many are waiting, then all answered: only concurrent ones get through. */
     static volatile int lookupsToGather;
     static final List<HttpServerRequest> gathered = new ArrayList<>();
@@ -175,6 +177,8 @@ class NpmCacheProxyTest {
         if (body == null) {
             req.response().setStatusCode(404).end("not found");
         } else {
+            var etag = etags.get(req.path());
+            if (etag != null) req.response().putHeader("ETag", etag);
             req.response().putHeader("Content-Type", "application/json").end(Buffer.buffer(body));
         }
     }
@@ -193,6 +197,7 @@ class NpmCacheProxyTest {
     void reset() {
         routes.clear();
         hits.clear();
+        etags.clear();
         lookupsToGather = 0;
         unavailable.clear();
         unavailableStatus = 503;
@@ -519,6 +524,31 @@ class NpmCacheProxyTest {
         assertEquals(new Response(200, "tarball of fresh"), get(path, 10));
 
         assertEquals(1, hits.get("/fresh/1.0.0").get(), "within fresh, the hit is not confirmed again");
+    }
+
+    @Test
+    void scopedTarballIsServedOnItsPackumentsEtag() throws Exception {
+        // npm asks for a scoped packument with its slash encoded, and for its tarballs with it plain (#2978)
+        var tarball = "tarball of @scoped/pkg".getBytes(StandardCharsets.UTF_8);
+        var integrity = "sha512-" + Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-512").digest(tarball));
+        var path = "/@scoped/pkg/-/pkg-1.0.0.tgz";
+        var lookup = "/@scoped%2Fpkg/1.0.0";
+        routes.put(path, tarball);
+        routes.put(lookup, ("{\"name\":\"@scoped/pkg\",\"version\":\"1.0.0\",\"dist\":{\"shasum\":\""
+                + ArtifactCacheProxyTest.hex("SHA-1", tarball) + "\",\"integrity\":\"" + integrity + "\"}}")
+                .getBytes(StandardCharsets.UTF_8));
+        routes.put("/@scoped%2fpkg", "{}".getBytes(StandardCharsets.UTF_8));
+        etags.put("/@scoped%2fpkg", "\"scoped-etag\"");
+
+        assertEquals(200, get("/@scoped%2fpkg", 10).status());
+        var packageEtag = Environment.npmCacheDir().resolve("@scoped/pkg/.etag");
+        ArtifactCacheProxyTest.await("the packument's ETag under the name its tarballs use",
+                () -> "\"scoped-etag\"".equals(ArtifactCacheHandler.readFileOrNull(packageEtag)));
+        assertEquals(new Response(200, "tarball of @scoped/pkg"), get(path, 10));
+        awaitCached(path);
+
+        assertEquals(new Response(200, "tarball of @scoped/pkg"), get(path, 10));
+        assertEquals(1, hits.get(lookup).get(), "the hit is served on the packument's ETag, without a lookup");
     }
 
     @Test

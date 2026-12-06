@@ -90,6 +90,22 @@ class NpmCacheTest {
         assertEquals("../-/..-1.0.tgz", m.group(1));
     }
 
+    @Test
+    void aScopedPackumentIsNamedAsItsTarballsNameIt() {
+        assertEquals("@types/node", ArtifactCacheHandler.npmPackumentName("@types%2fnode"));
+        assertEquals("@types/node", ArtifactCacheHandler.npmPackumentName("%40types%2Fnode"));
+        assertEquals("left-pad", ArtifactCacheHandler.npmPackumentName("left-pad"));
+    }
+
+    @Test
+    void aPackumentNameNoPackageCanHaveStoresNoEtag() {
+        // Decoding must not let a request name the cache's root or another package's directory (#2978)
+        for (var requested : List.of("foo%2f..", "%40a%2f..%2fb", "@a%2f..", "..", ".hidden", "@.x%2fy",
+                "foo%2fbar", "@a%2fb%2fc", "@a%2f%40b", "@scope")) {
+            assertNull(ArtifactCacheHandler.npmPackumentName(requested), requested);
+        }
+    }
+
     // --- path traversal ---
 
     @Test
