@@ -22,6 +22,19 @@ import static org.junit.jupiter.api.Assertions.*;
 class NpmCacheTest {
 
     @Test
+    void aScopedPackumentAndItsTarballsJoinOneQueue() {
+        // npm asks for the packument as /@types%2fnode and for a tarball under /@types/node/-/
+        var packument = ArtifactCacheHandler.NPM_PACKUMENT_PATTERN.matcher("/@types%2fnode");
+        var tarball = ArtifactCacheHandler.NPM_TARBALL_PATTERN.matcher("/@types/node/-/node-20.0.0.tgz");
+        assertTrue(packument.matches() && tarball.matches());
+        var tarballName = ArtifactCacheHandler.parseNpmTarballPath(tarball.group(1)).packageName();
+        assertEquals(ArtifactCacheHandler.npmQueueKey(tarballName), ArtifactCacheHandler.npmQueueKey(packument.group(1)));
+        assertEquals("@types/node", ArtifactCacheHandler.npmQueueKey("@types%2Fnode"));
+        assertEquals("@types/node", ArtifactCacheHandler.npmQueueKey("%40types%2fnode"));
+        assertEquals("left-pad", ArtifactCacheHandler.npmQueueKey("left-pad"));
+    }
+
+    @Test
     void npmDomainsAreIntercepted() {
         for (var domain : ProxyConfig.NPM_DOMAINS) {
             assertTrue(ProxyConfig.isInterceptedDomain(domain, ProxyConfig.builtinInterceptedDomains(), java.util.List.of()),
