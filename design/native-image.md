@@ -291,7 +291,7 @@ The figures and their conditions are in `docs/dev/PERFORMANCE-NOTES.md`, "G1 on 
 
 On Linux the `linux-g1` profile sets G1's maximum heap explicitly (`proxy.native.max.heap` in `proxy/pom.xml`) above G1's default share of `MaxRAM`, while macOS keeps serial's share.
 Measured under the `maven`, `npm` and `saturate` loads, the larger heap kept throughput within the spread between rounds and added only a couple of megabytes to idle and peak RSS because G1 commits regions lazily.
-Raising it gives Linux headroom for bursts comparable to macOS at negligible steady-state cost (Sanne's decision on PR #2981).
+So Linux gets room for bursts comparable to macOS's for that cost (`docs/dev/PERFORMANCE-NOTES.md`, "The proxy's heap on Linux").
 No direct-memory limit is set, so Native Image takes the maximum heap as that limit: a build with the larger heap and the limit pinned at the smaller heap's size measured the same as one without it.
 What this gives up: under heavy concurrent traffic or large TLS-relay bursts, the proxy can hold more resident memory on Linux than before.
 The figures are in `docs/dev/PERFORMANCE-NOTES.md`, "The proxy's heap on Linux".
