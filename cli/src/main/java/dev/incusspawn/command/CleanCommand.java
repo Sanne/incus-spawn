@@ -207,7 +207,7 @@ public class CleanCommand extends BaseCommand {
         }
         var kept = new ArrayList<>(KeptPaths.in(dirs));
         kept.addAll(zmxInUse(dirs, incus));
-        var keep = new ArrayList<>(KeptPaths.paths(kept));
+        var keep = new java.util.LinkedHashSet<>(KeptPaths.paths(kept));
         if (holdsDisk && !deleteInstances) keep.add(disk);
         var infos = collectInfo(dirs, keep);
         if (infos.isEmpty() && dnfCache == null) {

@@ -6,6 +6,7 @@ import dev.incusspawn.config.AccountSelection;
 import dev.incusspawn.config.AccountUsage;
 import dev.incusspawn.config.CredentialCheck;
 import dev.incusspawn.config.ImageDef;
+import dev.incusspawn.config.Jjq;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.Metadata;
@@ -585,19 +586,20 @@ public class AccountCommand extends BaseCommand {
         protected CommandResult doExecute() throws Exception {
             var outputFormat = OutputFormat.parse(format);
             var incus = RuntimeServices.incus();
-            if (!incus.exists(instance)) {
+            var instanceMeta = incus.instanceMetadata(instance);
+            if (Jjq.isMissing(instanceMeta)) {
                 return noInstance(instance);
             }
             var config = SpawnConfig.load();
             var setups = AccountSelection.namespaceSetups(config);
-            // One instance read for the pins, the identities and the template.
-            var metadata = incus.configByPrefix(instance, Metadata.PREFIX);
+            // One instance read for existence, pins, identities, template, and stale-identity check.
+            var metadata = IncusClient.configByPrefix(instanceMeta, Metadata.PREFIX);
             var pins = subMap(metadata, Metadata.ACCOUNT_PREFIX);
             var template = templateOf(instance, metadata);
             var uses = AccountUsage.of(config, setups, pins,
                     AccountSelection.originsFromMetadata(metadata), templateAccounts(template), instance,
                     subMap(metadata, Metadata.ACCOUNT_IDENTITY_PREFIX));
-            var staleIdentities = pendingIdentityRefresh(config, incus, instance, uses);
+            var staleIdentities = pendingIdentityRefresh(config, instanceMeta, uses);
             if (outputFormat != OutputFormat.TABLE) {
                 outputFormat.print(BuildOutput.results(), showRecords(template, uses, staleIdentities));
                 return CommandResult.SUCCESS;
@@ -613,11 +615,12 @@ public class AccountCommand extends BaseCommand {
      * so a pin to a missing account throws -- and that instance is exactly the one {@code show}
      * must still describe. Its problem is already on the account line; nothing is pending.
      */
-    private static Map<String, String> pendingIdentityRefresh(SpawnConfig config, IncusClient incus,
-                                                              String instance, List<AccountUsage.Use> uses) {
+    private static Map<String, String> pendingIdentityRefresh(SpawnConfig config,
+                                                              io.hyperfoil.tools.jjq.value.JqValue instanceMeta,
+                                                              List<AccountUsage.Use> uses) {
         if (uses.stream().anyMatch(u -> !u.problem().isEmpty())) return Map.of();
         try {
-            return AccountSelection.staleIdentities(config, incus, instance);
+            return AccountSelection.identityReconcile(config, instanceMeta, null).stale();
         } catch (RuntimeException e) {
             return Map.of();
         }

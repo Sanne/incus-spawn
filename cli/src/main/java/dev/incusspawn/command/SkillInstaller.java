@@ -112,45 +112,48 @@ final class SkillInstaller {
         var resolvedNames = new ArrayList<>(resolvedSet);
 
         try (var skillsGroup = BuildOutput.group("Skills", (resolvedNames.size() + packs.size()) + " to install")) {
-
-            var http = SystemTrust.httpClient().connectTimeout(Duration.ofSeconds(10))
-                    .followRedirects(HttpClient.Redirect.NORMAL).build();
+            HttpClient http = null;
             var cache = new SkillsCache();
+            try {
+                container.exec("mkdir", "-p", SKILLS_DIR);
 
-            container.exec("mkdir", "-p", SKILLS_DIR);
-
-            for (var source : resolvedNames) {
-                var resolved = source.resolved();
-                BuildOutput.stepStart(resolved);
-                Path staging = null;
-                try {
-                    Map<String, Path> skills;
-                    if (isLocal(resolved)) {
-                        staging = Files.createTempDirectory("isx-skills-");
-                        skills = LocalSkills.stage(Path.of(resolved), source.name(), staging);
-                    } else {
-                        skills = fetchGitHubSkills(resolved, http, cache);
+                for (var source : resolvedNames) {
+                    var resolved = source.resolved();
+                    BuildOutput.stepStart(resolved);
+                    Path staging = null;
+                    try {
+                        Map<String, Path> skills;
+                        if (isLocal(resolved)) {
+                            staging = Files.createTempDirectory("isx-skills-");
+                            skills = LocalSkills.stage(Path.of(resolved), source.name(), staging);
+                        } else {
+                            if (http == null) http = newSkillHttpClient();
+                            skills = fetchGitHubSkills(resolved, http, cache);
+                        }
+                        for (var skill : skills.entrySet()) {
+                            container.exec("rm", "-rf", "--", SKILLS_DIR + "/" + skill.getKey())
+                                    .assertSuccess("Failed to replace skill " + skill.getKey());
+                            container.filePushRecursive(skill.getValue().toString(), SKILLS_DIR);
+                        }
+                        BuildOutput.stepDone();
+                    } catch (IOException | InterruptedException e) {
+                        if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+                        BuildOutput.stepBreak();
+                        BuildOutput.error("could not fetch skill '" + resolved + "': " + BaseCommand.failure(e));
+                        throw new BuildFailedException();
+                    } finally {
+                        if (staging != null) FileTrees.deleteQuietly(staging);
                     }
-                    for (var skill : skills.entrySet()) {
-                        container.exec("rm", "-rf", "--", SKILLS_DIR + "/" + skill.getKey())
-                                .assertSuccess("Failed to replace skill " + skill.getKey());
-                        container.filePushRecursive(skill.getValue().toString(), SKILLS_DIR);
-                    }
-                    BuildOutput.stepDone();
-                } catch (IOException | InterruptedException e) {
-                    if (e instanceof InterruptedException) Thread.currentThread().interrupt();
-                    BuildOutput.stepBreak();
-                    BuildOutput.error("could not fetch skill '" + resolved + "': " + BaseCommand.failure(e));
-                    throw new BuildFailedException();
-                } finally {
-                    if (staging != null) FileTrees.deleteQuietly(staging);
                 }
-            }
 
-            // Pinned packs go last: each skill replaces whatever an unpinned source wrote under its name.
-            var installedFrom = new LinkedHashMap<String, PinnedSkills.Pack>();
-            for (var pack : packs.entrySet()) {
-                installPack(container, pack.getKey(), pack.getValue(), installedFrom, pinnedSkills, http);
+                // Pinned packs go last: each skill replaces whatever an unpinned source wrote under its name.
+                var installedFrom = new LinkedHashMap<String, PinnedSkills.Pack>();
+                for (var pack : packs.entrySet()) {
+                    if (http == null) http = newSkillHttpClient();
+                    installPack(container, pack.getKey(), pack.getValue(), installedFrom, pinnedSkills, http);
+                }
+            } finally {
+                if (http != null) http.close();
             }
         }
         // Fix ownership so agentuser owns the agents / skills directories
@@ -163,6 +166,11 @@ final class SkillInstaller {
                 + " && ln -sfn " + SKILLS_DIR + " /home/agentuser/.claude/skills; }; }; "
                 + "! " + AntigravitySetup.INSTALLED_TEST + " || { " + AntigravitySetup.linkSkillsScript()
                 + " && chown -h agentuser:agentuser " + AntigravitySetup.SKILLS_LINK + "; }");
+    }
+
+    private static HttpClient newSkillHttpClient() {
+        return SystemTrust.httpClient().connectTimeout(Duration.ofSeconds(10))
+                .followRedirects(HttpClient.Redirect.NORMAL).build();
     }
 
     /** The name a pinned pack's empty {@code list} stands for: every skill under its path. */

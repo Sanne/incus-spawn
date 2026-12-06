@@ -309,23 +309,19 @@ public class DestroyCommand extends BaseCommand {
         // before parents.
         var definedSet = new HashSet<>(definedNames);
         var orphans = new ArrayList<String>();
+        var parentOf = new java.util.HashMap<String, String>();
         for (var inst : allInstances) {
             var name = inst.get("name");
             if (definedSet.contains(name)) continue;
             if (name.endsWith(BuildCommand.REBUILDING_SUFFIX)) continue;
-            var type = inst.get("isx-type"); // the listing carries the type: no request per instance
+            var type = inst.get("isx-type"); // the listing carries type and parent: no request per instance
             if (Metadata.TYPE_BASE.equals(type) || Metadata.TYPE_PROJECT.equals(type)) {
                 orphans.add(name);
+                var parent = inst.getOrDefault("isx-parent", "");
+                if (!parent.isEmpty()) parentOf.put(name, parent);
             }
         }
         if (orphans.size() > 1) {
-            var parentOf = new java.util.HashMap<String, String>();
-            for (var name : orphans) {
-                try {
-                    var parent = incus.configGet(name, Metadata.PARENT);
-                    if (!parent.isEmpty()) parentOf.put(name, parent);
-                } catch (Exception ignored) {}
-            }
             orphans.sort((a, b) -> {
                 if (a.equals(parentOf.get(b))) return 1;  // a is parent of b → b first
                 if (b.equals(parentOf.get(a))) return -1;  // b is parent of a → a first

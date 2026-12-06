@@ -42,10 +42,25 @@ public final class BaseImageReleases {
             Pattern.compile("^https://github\\.com/([^/]+)/([^/]+)/releases/");
 
     private final String releasesApi;
-    private final HttpClient client = SystemTrust.httpClient()
-            .connectTimeout(Duration.ofSeconds(10))
-            .followRedirects(HttpClient.Redirect.NORMAL)
-            .build();
+
+    /** Shared lazy runtime client so constructing BaseImageReleases does not leak SelectorManager threads. */
+    private static volatile HttpClient sharedClient;
+
+    private static HttpClient client() {
+        var c = sharedClient;
+        if (c != null) return c;
+        synchronized (BaseImageReleases.class) {
+            c = sharedClient;
+            if (c == null) {
+                c = SystemTrust.httpClient()
+                        .connectTimeout(Duration.ofSeconds(10))
+                        .followRedirects(HttpClient.Redirect.NORMAL)
+                        .build();
+                sharedClient = c;
+            }
+            return c;
+        }
+    }
 
     private BaseImageReleases(String ownerRepo) {
         this.releasesApi = "https://api.github.com/repos/" + ownerRepo + "/releases";
@@ -260,7 +275,7 @@ public final class BaseImageReleases {
 
     private <T> HttpResponse<T> send(HttpRequest request, HttpResponse.BodyHandler<T> body) throws IOException {
         try {
-            return client.send(request, body);
+            return client().send(request, body);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IOException("Request interrupted", e);
