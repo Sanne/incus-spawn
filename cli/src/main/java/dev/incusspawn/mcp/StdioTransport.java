@@ -29,8 +29,11 @@ final class StdioTransport implements McpTransport {
 
     @Override
     public void send(String json) throws IOException {
-        // Messages must not contain embedded newlines; Jackson's compact output never does.
-        var bytes = (json + "\n").getBytes(StandardCharsets.UTF_8);
+        // Messages must not contain embedded newlines; compact JSON output never does.
+        var encoded = json.getBytes(StandardCharsets.UTF_8);
+        // One write: the stream is an unbuffered FileOutputStream, so each write is a syscall.
+        var bytes = java.util.Arrays.copyOf(encoded, encoded.length + 1);
+        bytes[encoded.length] = '\n';
         synchronized (out) {
             out.write(bytes);
             out.flush();

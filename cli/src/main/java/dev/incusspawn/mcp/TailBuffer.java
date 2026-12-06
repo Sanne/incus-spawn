@@ -1,6 +1,5 @@
 package dev.incusspawn.mcp;
 
-import java.io.ByteArrayOutputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 
@@ -15,20 +14,26 @@ final class TailBuffer extends OutputStream {
 
     private final byte[] ring;
     private long total;
-    private final ByteArrayOutputStream currentLine = new ByteArrayOutputStream();
-    private volatile String lastLine = "";
+    private final byte[] singleByte = new byte[1];
+    private final byte[] currentLine = new byte[MAX_LINE];
+    private int currentLen;
+    private final byte[] lastLineBytes = new byte[MAX_LINE];
+    private int lastLineLen;
+    private String cachedLastLine = "";
 
     TailBuffer(int capacity) {
         this.ring = new byte[Math.max(1, capacity)];
     }
 
     @Override
-    public void write(int b) {
-        write(new byte[] {(byte) b}, 0, 1);
+    public synchronized void write(int b) {
+        singleByte[0] = (byte) b;
+        write(singleByte, 0, 1);
     }
 
     @Override
     public synchronized void write(byte[] b, int off, int len) {
+        if (len <= 0) return;
         // Only the part of this chunk that can survive in the ring is copied, in at most two runs.
         int keep = Math.min(len, ring.length);
         int from = off + len - keep;
@@ -41,20 +46,47 @@ final class TailBuffer extends OutputStream {
     }
 
     private void trackLines(byte[] b, int off, int len) {
+        int end = off + len;
         int start = off;
-        for (int i = off; i < off + len; i++) {
+        for (int i = off; i < end; i++) {
             if (b[i] != '\n') continue;
             appendToLine(b, start, i - start);
-            var line = currentLine.toString(StandardCharsets.UTF_8).strip();
-            if (!line.isEmpty()) lastLine = line;
-            currentLine.reset();
+            if (hasNonWhitespace(currentLine, currentLen)) {
+                System.arraycopy(currentLine, 0, lastLineBytes, 0, currentLen);
+                lastLineLen = currentLen;
+                cachedLastLine = null;
+            }
+            currentLen = 0;
             start = i + 1;
         }
-        appendToLine(b, start, off + len - start);
+        appendToLine(b, start, end - start);
     }
 
     private void appendToLine(byte[] b, int off, int len) {
-        currentLine.write(b, off, Math.min(len, Math.max(0, MAX_LINE - currentLine.size())));
+        int copy = Math.min(len, MAX_LINE - currentLen);
+        if (copy > 0) {
+            System.arraycopy(b, off, currentLine, currentLen, copy);
+            currentLen += copy;
+        }
+    }
+
+    /** True iff decoding {@code buf[0..len)} as UTF-8 and calling {@link String#strip()} is non-empty. */
+    private static boolean hasNonWhitespace(byte[] buf, int len) {
+        boolean hasNonAscii = false;
+        for (int i = 0; i < len; i++) {
+            int b = buf[i];
+            if (b < 0) {
+                hasNonAscii = true;
+            } else if (!isAsciiWhitespace(b)) {
+                return true;
+            }
+        }
+        if (!hasNonAscii) return false;
+        return !new String(buf, 0, len, StandardCharsets.UTF_8).strip().isEmpty();
+    }
+
+    private static boolean isAsciiWhitespace(int b) {
+        return b == ' ' || b == '\t' || b == '\r' || b == '\n' || b == '\f' || b == 0x0B || (b >= 0x1C && b <= 0x1F);
     }
 
     synchronized long total() {
@@ -65,8 +97,11 @@ final class TailBuffer extends OutputStream {
         return total > ring.length;
     }
 
-    String lastLine() {
-        return lastLine;
+    synchronized String lastLine() {
+        if (cachedLastLine == null) {
+            cachedLastLine = new String(lastLineBytes, 0, lastLineLen, StandardCharsets.UTF_8).strip();
+        }
+        return cachedLastLine;
     }
 
     /** The retained tail, decoded as UTF-8 (a character cut at the start is replaced). */

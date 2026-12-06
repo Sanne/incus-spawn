@@ -35,4 +35,21 @@ class TailBufferTest {
         assertEquals("line 999", b.lastLine());
         assertTrue(b.total() > 8000);
     }
+
+    @Test
+    void lastLineSkipsBlankAndUnicodeWhitespaceLinesAndCapsLength() {
+        var b = new TailBuffer(64);
+        write(b, "  first line  \n");
+        write(b, "   \t\r\n");
+        write(b, "\u2003\u2003\n"); // em spaces are stripped by String.strip()
+        assertEquals("first line", b.lastLine());
+
+        var longLine = "x".repeat(300) + "\n";
+        write(b, longLine);
+        assertEquals(200, b.lastLine().length());
+
+        // Single-byte writes update lastLine once terminated
+        for (byte c : "done\n".getBytes(StandardCharsets.UTF_8)) b.write(c);
+        assertEquals("done", b.lastLine());
+    }
 }
