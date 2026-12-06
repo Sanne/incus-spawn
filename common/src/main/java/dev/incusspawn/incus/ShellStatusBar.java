@@ -52,6 +52,8 @@ public class ShellStatusBar {
     private Thread timer;
     private int width;
     private int height;
+    /** Whether the scroll region and the bar are on the screen, to be taken off by a resize or cleanup. */
+    private boolean drawn;
 
     private List<ToolAction> menuActions = List.of();
     private ActionContext actionContext;
@@ -71,8 +73,17 @@ public class ShellStatusBar {
         this.out = new BufferedOutputStream(out, 131072);
     }
 
+    /**
+     * The rows the shell gets. All of them on a terminal with no room for the bar below a row of
+     * the shell's own, where the bar stays off: some serial consoles and {@code script} ptys
+     * report 0 rows, which would otherwise make a negative scroll region and cursor row.
+     */
     public int effectiveHeight(int realHeight) {
-        return Math.max(realHeight - BAR_LINES, 1);
+        return fits(realHeight) ? realHeight - BAR_LINES : realHeight;
+    }
+
+    static boolean fits(int height) {
+        return height > BAR_LINES;
     }
 
     /** The menu's actions, as {@code ShellMenu.of} selected them: host-side, opted in. */
@@ -115,11 +126,16 @@ public class ShellStatusBar {
             this.width = width;
             this.height = height;
             this.cachedRepaint = null;
-            if (!clear) {
+            if (!clear && fits(height)) {
                 // An index at the bottom row scrolls; elsewhere it only moves down. Coming back
                 // up leaves the cursor's line above the bar's rows, which the region then excludes.
                 // No region is set here: none before a session, and cleanup reset it before a reconnect.
                 emit(MAKE_ROOM_FOR_BAR);
+            } else if (clear && !fits(height)) {
+                // No room for the bar, but an action's session still starts on a clean screen
+                emit(CLEAR_SCREEN);
+                emit(CURSOR_HOME);
+                flush();
             }
             paintUnsync(clear);
         }
@@ -158,6 +174,19 @@ public class ShellStatusBar {
     private boolean paintUnsync(boolean clear) {
         if (!open || !childOutput.atBoundary()) return false;
         userPaintPending = false;
+        if (!fits(height)) {
+            if (drawn) {
+                // Shrunk too far for the bar: give back the full screen, the cursor kept.
+                emit(SAVE_CURSOR);
+                emit(RESET_SCROLL_REGION);
+                emit(RESTORE_CURSOR);
+                flush();
+                drawn = false;
+                return true;
+            }
+            return false;
+        }
+        drawn = true;
         if (clear) {
             emit(setScrollRegion(1, height - BAR_LINES));
             emit(CLEAR_SCREEN);
@@ -324,11 +353,14 @@ public class ShellStatusBar {
             if (!childOutput.atBoundary()) emit(CANCEL_SEQUENCE);
             // Erase both bar rows, and give back the full screen with the cursor where the
             // shell left it: resetting the scroll region homes the cursor, hence the save.
-            emit(SAVE_CURSOR);
-            emit("\033[" + (height - BAR_LINES + 1) + ";1H");
-            emit(ERASE_BELOW);
-            emit(RESET_SCROLL_REGION);
-            emit(RESTORE_CURSOR);
+            if (drawn) {
+                emit(SAVE_CURSOR);
+                emit("\033[" + (height - BAR_LINES + 1) + ";1H");
+                emit(ERASE_BELOW);
+                emit(RESET_SCROLL_REGION);
+                emit(RESTORE_CURSOR);
+                drawn = false;
+            }
             flush();
         }
     }
