@@ -274,10 +274,15 @@ The walk's own steps come with the other questions, before the setup, in this or
 4. Which template the setup builds first (`InitCommand.firstTemplateStep`): the example, which Enter takes, a trusted template of the person's own, or none for now.
    One of their own is treated as a kept `tpl-agent` is: built as it is, nothing written, its own agent and account gaps in the closing box.
    Its accounts are not asked for, since the choice comes after the account steps; the closing box lists what it lacks.
-   The step is not asked after the services were declined, since nothing is built without the proxy.
+   The agents added in step 1 were for the example, so one of their own leaves them in no template: the step says so, and the recap marks each as not in that template.
+   Asking for the template first would have avoided that, and was not chosen: the question would come before the agent that the example is named for.
+   The step is not asked after the services were declined, by the walk's question or by `--no-service`, since nothing is built without the proxy.
+   It is not asked either when another command started init (`InitCommand.requireInit`), which builds nothing; the walk's other steps still take effect there.
+
+The recap gives each added agent a line of its own, with its answer and what became of its account, as the preferred agent has.
 
 What these steps decide stores nothing in config.yaml, so the continuation under `sg` gets it in `ISX_INIT_ANSWERS` with the other answers (`InitCommand.walkWords`, `takeWalk`).
-`InitTranscriptsTest` holds the walk's screens to the frame and the vocabulary in its `41` to `44` branches.
+`InitTranscriptsTest` holds the walk's screens to the frame and the vocabulary in its `41` to `47` branches.
 
 ## Nothing is taken from experienced users
 

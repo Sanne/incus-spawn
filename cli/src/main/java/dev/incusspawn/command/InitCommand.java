@@ -1918,9 +1918,14 @@ public class InitCommand extends BaseCommand {
         // drop at the next header and never reads "+" (#2528)
         // The full walk's own steps: the services, unless a flag answered or they are installed, and the template
         var askServices = all && !service && !noService && !servicesInstalledAlready();
-        var extra = (all ? 1 : 0) + later.size() + (all ? 1 : 0) + (askServices ? 1 : 0);
+        // Declined by the flag as by the walk's own question: without the proxy nothing is built
+        var declinedByFlag = noService && !servicesInstalledAlready();
+        // Not for another command's init, which builds nothing: that command carries on with its own template
+        var askTemplate = all && !automatic && !declinedByFlag;
+        var extra = (all ? 1 : 0) + later.size() + (askTemplate ? 1 : 0) + (askServices ? 1 : 0);
         moreAgents = List.of();
-        servicesDeclined = false;
+        moreAnswers.clear();
+        servicesDeclined = declinedByFlag;
         ownTemplate = null;
         buildLater = false;
         var suggested = suggestedAgent();
@@ -1962,16 +1967,33 @@ public class InitCommand extends BaseCommand {
             if (all && offersMoreAgents()) {
                 totalSteps++;
                 begin(moreAgentsStep());
-                recap.add(moreAgents.isEmpty() ? new Answered("More agents", "none for now", Mark.LATER)
-                        : new Answered("More agents", OutputFormat.andList(moreAgents.stream()
-                                .map(m -> ExampleTemplate.title(m.agent())).toList()), Mark.DONE));
+                if (moreAgents.isEmpty()) recap.add(new Answered("More agents", "none for now", Mark.LATER));
+                moreLines.clear();
                 for (var more : moreAgents) {
                     startDownloadsAhead(more.agent());
-                    if (asAgent(more, () -> agentGaps().isEmpty())) continue;
-                    totalSteps++;
                     var title = ExampleTemplate.title(more.agent());
-                    begin(new InitStep("agent-credential", title + " Account", accountHint(title),
-                            () -> asAgent(more, () -> { setUpAgentCredential(); return null; }), null));
+                    // With the answer to its own question, as the preferred agent's line
+                    var answer = moreAnswers.get(more.agent().name());
+                    var label = title + (answer == null ? "" : " (" + answer + ")");
+                    Answered line;
+                    if (asAgent(more, () -> agentGaps().isEmpty())) {
+                        var managed = !more.agent().credentialNamespaces(more.params()).isEmpty();
+                        line = new Answered(MORE_AGENT, label + (managed ? ", account set up already" : ", account not managed here"), Mark.DONE);
+                    } else {
+                        totalSteps++;
+                        var outcome = new java.util.concurrent.atomic.AtomicReference<Answered>();
+                        begin(new InitStep("agent-credential", title + " Account", accountHint(title), () -> asAgent(more, () -> {
+                            setUpAgentCredential();
+                            // Read here: what the step filled is put back for the preferred agent when it ends
+                            var spendsGitHub = accountNamespaces.contains(dev.incusspawn.tool.GhSetup.NAMESPACE);
+                            outcome.set(agentGaps().isEmpty() ? checkedAnswer(MORE_AGENT, label + ", " + accountAnswer(spendsGitHub), Set.copyOf(accountNamespaces))
+                                    : new Answered(MORE_AGENT, label + ", account left for later", Mark.LATER));
+                            return null;
+                        }), null));
+                        line = outcome.get() != null ? outcome.get() : new Answered(MORE_AGENT, label + ", account left for later", Mark.LATER);
+                    }
+                    moreLines.put(recap.size(), label);
+                    recap.add(line);
                 }
             }
             var noGitHub = false;
@@ -2017,10 +2039,18 @@ public class InitCommand extends BaseCommand {
                 recap.add(servicesDeclined ? new Answered("Services", "not installed", Mark.LATER)
                         : new Answered("Services", "installed with the setup", Mark.DONE));
             }
+            // The flag's answer among the walk's, so the box shows why no template is asked for
+            if (all && declinedByFlag) recap.add(new Answered("Services", "not installed, as --no-service asks", Mark.LATER));
             // Not after the services were declined: nothing is built without the proxy
-            if (all && servicesDeclined) totalSteps--;
-            if (all && !servicesDeclined) {
+            if (askTemplate && servicesDeclined) totalSteps--;
+            if (askTemplate && !servicesDeclined) {
                 begin(firstTemplateStep());
+                // One of the person's own is built as it is: the agents added are in no template
+                if (ownTemplate != null) {
+                    for (var at : moreLines.keySet()) {
+                        recap.set(at, new Answered(MORE_AGENT, moreLines.get(at) + ", not in " + ownTemplate, Mark.LATER));
+                    }
+                }
                 recap.add(buildLater ? new Answered("Template", "left for later", Mark.LATER)
                         : new Answered("Template", chosenAgent == null && ownTemplate == null ? "tpl-minimal" : firstTemplateName(), Mark.DONE));
             }
@@ -2052,7 +2082,7 @@ public class InitCommand extends BaseCommand {
         out.add(boxLine(""));
         var template = ownTemplate != null ? ownTemplate : chosenAgent == null ? "a first template" : "an example template";
         // With the services declined nothing is built either: a build needs the proxy
-        var then = buildLater || servicesDeclined ? "." : ", and will then build " + template + ".";
+        var then = buildLater || servicesDeclined || automatic ? "." : ", and will then build " + template + ".";
         for (var line : Lines.wrap("Next, isx installs " + whatItNeeds(macOs, noSudo) + then, BOX_WIDTH - 4)) {
             out.add(boxLine("  " + line));
         }
@@ -2069,7 +2099,12 @@ public class InitCommand extends BaseCommand {
      * account from before never reads "Claude subscription". Never a credential.
      */
     String accountAnswer() {
-        if (gitHubAsked) return "GitHub, " + gitHubAnswer();
+        return accountAnswer(gitHubAsked);
+    }
+
+    /** As {@link #accountAnswer()}, for the step that just ran: {@code gitHub} when GitHub's is the account it asked for. */
+    String accountAnswer(boolean gitHub) {
+        if (gitHub) return "GitHub, " + gitHubAnswer();
         try {
             var config = SpawnConfig.load();
             if (accountNamespaces.contains(SpawnConfig.ClaudeConfig.NAMESPACE)) {
@@ -2222,11 +2257,21 @@ public class InitCommand extends BaseCommand {
             // Its own question, as the preferred agent's: the answer is its parameter in the template
             more.add(asAgent(new ExampleTemplate.More(agent, Map.of()), () -> {
                 askAgentQuestion(prompts);
+                if (agentAnswer != null) moreAnswers.put(agent.name(), agentAnswer);
                 return new ExampleTemplate.More(agent, agentParams);
             }));
         }
         moreAgents = List.copyOf(more);
     }
+
+    /** The recap's question for each agent the full walk added. */
+    private static final String MORE_AGENT = "More agent";
+
+    /** What each added agent answered to its own question (Pi's provider), by tool name, for the recap. */
+    private final Map<String, String> moreAnswers = new java.util.HashMap<>();
+
+    /** Each added agent's recap line: where it is in the recap, and the agent with its answer. */
+    private final Map<Integer, String> moreLines = new java.util.LinkedHashMap<>();
 
     /** A piece of the first run's agent steps, which can fail as a credential step can. */
     interface AgentWork<T> {
@@ -2325,6 +2370,14 @@ public class InitCommand extends BaseCommand {
                 if (n == 1) return;
                 if (n >= 2 && n <= own.size() + 1) {
                     ownTemplate = own.get(n - 2).getName();
+                    if (!moreAgents.isEmpty()) {
+                        // Said here, where it is decided: the agents added above were for the example
+                        var added = OutputFormat.andList(moreAgents.stream().map(m -> ExampleTemplate.title(m.agent())).toList());
+                        var name = OutputFormat.oneLine(ownTemplate);
+                        Lines.wrap("isx builds " + name + " as it is, so it does not install " + added
+                                + ". 'isx templates edit " + name + "' adds " + (moreAgents.size() == 1 ? "it" : "them")
+                                + ". An account saved above is kept.").forEach(BuildOutput::note);
+                    }
                     return;
                 }
                 if (n == options.size()) {

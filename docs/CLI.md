@@ -76,7 +76,8 @@ After the first run's questions it asks these, all before the setup starts:
    It does not ask when they are installed, or when you gave `--service` or `--no-service`.
 5. Which template to build first: the example, one of your own templates, or none for now.
    Init builds one of your own as it is and writes no `tpl-agent.yaml`.
-   It does not ask when you declined the services, since a build needs the proxy.
+   It then leaves out the agents you added in step 1, and says so.
+   It does not ask when you declined the services or gave `--no-service`: a build needs the proxy.
 
 On a fresh Linux host it adds you to the `incus-admin` group, which other terminals get at your next login or with `newgrp incus-admin`.
 
