@@ -10,24 +10,68 @@ import dev.incusspawn.tui.InstanceLockManager;
 import java.util.List;
 
 /**
- * Singleton service registry. All fields are initialized eagerly at class-load
- * time, which means this class MUST be listed in the native-image
- * {@code --initialize-at-run-time} flag (see application.properties). Without
- * that, GraalVM would capture these instances into the image heap at build
- * time, baking in stale sockets, file handles, and host-specific paths.
+ * Singleton service registry. Services are initialized lazily at runtime on first access so a
+ * short-lived command ({@code isx list}, {@code isx exec}, tab completion) never initializes
+ * TUI-only services ({@link BackgroundTaskManager}, {@link FlockInstanceLockManager}) or
+ * {@link ToolDefLoader}.
+ *
+ * <p>This class MUST remain listed in the native-image {@code --initialize-at-run-time} flag
+ * (see {@code cli/src/main/resources-filtered/application.properties}), and lazy fields stay
+ * directly on this class rather than in nested holder classes so GraalVM never captures host
+ * sockets, file handles, or paths into the image heap.
  */
 public final class RuntimeServices {
 
-    private static final IncusClient INCUS = new IncusClient();
-    private static final BackgroundTaskManager BG_TASKS = new BackgroundTaskManager();
-    private static final FlockInstanceLockManager LOCK_MGR = new FlockInstanceLockManager();
-    private static final ToolDefLoader TOOL_DEF_LOADER = new ToolDefLoader();
+    private static volatile IncusClient incus;
+    private static volatile BackgroundTaskManager bgTasks;
+    private static volatile FlockInstanceLockManager lockMgr;
+    private static volatile ToolDefLoader toolDefLoader;
 
     private RuntimeServices() {}
 
-    public static IncusClient incus() { return INCUS; }
-    public static BackgroundTaskManager backgroundTasks() { return BG_TASKS; }
-    public static InstanceLockManager lockManager() { return LOCK_MGR; }
-    public static ToolDefLoader toolDefLoader() { return TOOL_DEF_LOADER; }
-    public static List<ToolSetup> toolSetups() { return RuntimeConstants.CDI_TOOLS; }
+    public static IncusClient incus() {
+        var c = incus;
+        if (c == null) {
+            synchronized (RuntimeServices.class) {
+                c = incus;
+                if (c == null) incus = c = new IncusClient();
+            }
+        }
+        return c;
+    }
+
+    public static BackgroundTaskManager backgroundTasks() {
+        var t = bgTasks;
+        if (t == null) {
+            synchronized (RuntimeServices.class) {
+                t = bgTasks;
+                if (t == null) bgTasks = t = new BackgroundTaskManager();
+            }
+        }
+        return t;
+    }
+
+    public static InstanceLockManager lockManager() {
+        var m = lockMgr;
+        if (m == null) {
+            synchronized (RuntimeServices.class) {
+                m = lockMgr;
+                if (m == null) lockMgr = m = new FlockInstanceLockManager();
+            }
+        }
+        return m;
+    }
+
+    public static ToolDefLoader toolDefLoader() {
+        var l = toolDefLoader;
+        if (l == null) {
+            synchronized (RuntimeServices.class) {
+                l = toolDefLoader;
+                if (l == null) toolDefLoader = l = new ToolDefLoader();
+            }
+        }
+        return l;
+    }
+
+    public static List<ToolSetup> toolSetups() { return ToolDefLoader.CDI_TOOLS; }
 }

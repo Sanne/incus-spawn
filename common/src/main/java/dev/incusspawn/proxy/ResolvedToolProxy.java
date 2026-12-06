@@ -108,36 +108,65 @@ public record ResolvedToolProxy(
      * </ul>
      */
     public static boolean mayResolveElsewhere(String path) {
-        if (path.chars().anyMatch(c -> PATH_CHARS.indexOf(c) < 0)) return true;
-        for (int i = path.indexOf('%'); i >= 0; i = path.indexOf('%', i + 3)) {
-            int c = escapedByte(path, i);
-            if (c < 0 || (c < 0x80 && ESCAPABLE.indexOf(c) < 0)) return true;
+        boolean hasPercent = false;
+        for (int i = 0, n = path.length(); i < n; i++) {
+            char c = path.charAt(i);
+            if (c >= 128 || !PATH_CHAR_TABLE[c]) return true;
+            if (c == '%') hasPercent = true;
         }
         String decoded;
-        try {
-            decoded = decode(path);
-        } catch (CharacterCodingException e) {
-            return true;
-        }
-        if (!decoded.codePoints().filter(c -> c >= 0x80).allMatch(ResolvedToolProxy::isLiteral)) return true;
-        // Compatibility mappings fold into ASCII ('．' to '.', 'ﬁ' to "fi"); composition alone never does
-        if (!ascii(Normalizer.normalize(decoded, Normalizer.Form.NFKC))
-                .equals(ascii(Normalizer.normalize(decoded, Normalizer.Form.NFC)))) {
-            return true;
-        }
-        // No escape decodes to '/' or ';', so the decoded path splits as the raw one does
-        var segments = decoded.split("/", -1);
-        for (int i = 1; i < segments.length; i++) {
-            var segment = segments[i];
-            int semicolon = segment.indexOf(';');
-            var name = semicolon >= 0 ? segment.substring(0, semicolon) : segment;
-            if (name.isEmpty()) {
-                if (semicolon >= 0 || i < segments.length - 1) return true;
-            } else if (isDotLike(name)) {
+        boolean asciiOnly = true;
+        if (!hasPercent) {
+            decoded = path;
+        } else {
+            for (int i = path.indexOf('%'); i >= 0; i = path.indexOf('%', i + 3)) {
+                int c = escapedByte(path, i);
+                if (c < 0 || (c < 0x80 && !ESCAPABLE_TABLE[c])) return true;
+                if (c >= 0x80) asciiOnly = false;
+            }
+            try {
+                decoded = decode(path);
+            } catch (CharacterCodingException e) {
                 return true;
             }
         }
+        if (!asciiOnly) {
+            if (!decoded.codePoints().filter(c -> c >= 0x80).allMatch(ResolvedToolProxy::isLiteral)) return true;
+            // Compatibility mappings fold into ASCII ('．' to '.', 'ﬁ' to "fi"); composition alone never does
+            if (!ascii(Normalizer.normalize(decoded, Normalizer.Form.NFKC))
+                    .equals(ascii(Normalizer.normalize(decoded, Normalizer.Form.NFC)))) {
+                return true;
+            }
+        }
+        // No escape decodes to '/' or ';', so the decoded path splits as the raw one does
+        int len = decoded.length();
+        int segStart = decoded.indexOf('/') + 1;
+        if (segStart == 0) return false;
+        while (true) {
+            int slash = decoded.indexOf('/', segStart);
+            boolean last = slash < 0;
+            int segEnd = last ? len : slash;
+            int semi = decoded.indexOf(';', segStart);
+            boolean hasSemi = semi >= 0 && semi < segEnd;
+            int nameEnd = hasSemi ? semi : segEnd;
+            if (nameEnd == segStart) {
+                if (hasSemi || !last) return true;
+            } else if (asciiOnly ? isAsciiDotLike(decoded, segStart, nameEnd)
+                    : isDotLike(decoded.substring(segStart, nameEnd))) {
+                return true;
+            }
+            if (last) break;
+            segStart = slash + 1;
+        }
         return false;
+    }
+
+    private static boolean isAsciiDotLike(String text, int start, int end) {
+        for (int i = start; i < end; i++) {
+            char c = text.charAt(i);
+            if (c != '.' && c != ' ' && c != '+') return false;
+        }
+        return true;
     }
 
     /**
@@ -162,6 +191,7 @@ public record ResolvedToolProxy(
     /** RFC 3986 {@code pchar} and {@code /}: unreserved, sub-delims, {@code :}, {@code @}, {@code %}. */
     private static final String PATH_CHARS =
             "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~!$&'()*+,;=:@%/";
+    private static final boolean[] PATH_CHAR_TABLE = asciiTable(PATH_CHARS);
 
     /**
      * The ASCII an escape may decode to: printable characters that are not unreserved, {@code /},
@@ -169,6 +199,13 @@ public record ResolvedToolProxy(
      * path at. A control, DEL or anything else is refused.
      */
     private static final String ESCAPABLE = " !\"$&'()*+,:<=>@[]^`{|}";
+    private static final boolean[] ESCAPABLE_TABLE = asciiTable(ESCAPABLE);
+
+    private static boolean[] asciiTable(String chars) {
+        var table = new boolean[128];
+        for (int i = 0; i < chars.length(); i++) table[chars.charAt(i)] = true;
+        return table;
+    }
 
     /** The byte the escape at {@code i} encodes, or -1 when it is not {@code %} and two hex digits. */
     private static int escapedByte(String path, int i) {

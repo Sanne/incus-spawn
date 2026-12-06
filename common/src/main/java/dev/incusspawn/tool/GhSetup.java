@@ -32,8 +32,16 @@ public class GhSetup implements ToolSetup {
         return "GitHub — a token for Git and gh";
     }
 
+    private static final ToolDef.ProxyDef PROXY = buildProxy();
+    private static final dev.incusspawn.config.AccountShape ACCOUNT_SHAPE =
+            dev.incusspawn.config.AccountShape.declared(List.of("token"), List.of("token", "email", "name"));
+
     @Override
     public ToolDef.ProxyDef proxy() {
+        return PROXY;
+    }
+
+    private static ToolDef.ProxyDef buildProxy() {
         var token = new ToolDef.ConfigEntry();
         token.setConfigPath("token");
         token.setDescription("GitHub personal access token");
@@ -70,7 +78,7 @@ public class GhSetup implements ToolSetup {
      */
     @Override
     public dev.incusspawn.config.AccountShape accountShape() {
-        return dev.incusspawn.config.AccountShape.declared(List.of("token"), List.of("token", "email", "name"));
+        return ACCOUNT_SHAPE;
     }
 
     /** The configured identity, when the account names one: which identity it is, without the token. */

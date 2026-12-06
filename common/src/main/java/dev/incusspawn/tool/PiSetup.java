@@ -73,45 +73,59 @@ public class PiSetup implements ToolSetup {
         return "Pi — AI coding assistant";
     }
 
+    private static final List<ToolDef.ActionEntry> ACTIONS = buildActions();
+
     @Override
     public java.util.Map<String, ToolDef.ParameterDef> parameters() {
-        var params = new java.util.LinkedHashMap<String, ToolDef.ParameterDef>();
+        return Parameters.ALL;
+    }
 
-        var provider = new ToolDef.ParameterDef();
-        provider.setType("string");
-        provider.setDescription("Pi provider (e.g. anthropic, openai, google, google-vertex)");
-        provider.setPattern("^[a-z][a-z0-9_-]*$");
-        provider.setOptional(true);
-        provider.setReconfigurable(true);
-        provider.setDefault(DEFAULT_PROVIDER);
-        params.put("provider", provider);
-        params.put(PROVIDERS, providersParameter("Pi", MANAGED_PROVIDERS));
+    private static final class Parameters {
+        static final java.util.Map<String, ToolDef.ParameterDef> ALL = build();
 
-        var model = new ToolDef.ParameterDef();
-        model.setType("string");
-        model.setDescription("Model ID (e.g. " + ModelIds.get("example-claude-sonnet") + ", " + ModelIds.get("example-openai")
-                + ", " + ModelIds.get("example-gemini-flash") + "); omitted, "
-                + DEFAULT_MODEL + " for " + DEFAULT_PROVIDER + " and Pi's own default otherwise");
-        model.setPattern(MODEL_ID_PATTERN);
-        model.setOptional(true);
-        model.setReconfigurable(true);
-        // No declared default: one would be resolved before the build, so configureSettings could
-        // not tell it from a model the template chose, and every provider would get a Claude model.
-        params.put("model", model);
+        private static java.util.Map<String, ToolDef.ParameterDef> build() {
+            var params = new java.util.LinkedHashMap<String, ToolDef.ParameterDef>();
 
-        var effort = new ToolDef.ParameterDef();
-        effort.setType("string");
-        effort.setDescription("Thinking level (off, minimal, low, medium, high, xhigh); omitted, Pi's own default");
-        effort.setPattern("^(off|minimal|low|medium|high|xhigh)$");
-        effort.setOptional(true);
-        effort.setReconfigurable(true);
-        params.put("effort", effort);
+            var provider = new ToolDef.ParameterDef();
+            provider.setType("string");
+            provider.setDescription("Pi provider (e.g. anthropic, openai, google, google-vertex)");
+            provider.setPattern("^[a-z][a-z0-9_-]*$");
+            provider.setOptional(true);
+            provider.setReconfigurable(true);
+            provider.setDefault(DEFAULT_PROVIDER);
+            params.put("provider", provider);
+            params.put(PROVIDERS, providersParameter("Pi", MANAGED_PROVIDERS));
 
-        return params;
+            var model = new ToolDef.ParameterDef();
+            model.setType("string");
+            model.setDescription("Model ID (e.g. " + ModelIds.get("example-claude-sonnet") + ", " + ModelIds.get("example-openai")
+                    + ", " + ModelIds.get("example-gemini-flash") + "); omitted, "
+                    + DEFAULT_MODEL + " for " + DEFAULT_PROVIDER + " and Pi's own default otherwise");
+            model.setPattern(MODEL_ID_PATTERN);
+            model.setOptional(true);
+            model.setReconfigurable(true);
+            // No declared default: one would be resolved before the build, so configureSettings could
+            // not tell it from a model the template chose, and every provider would get a Claude model.
+            params.put("model", model);
+
+            var effort = new ToolDef.ParameterDef();
+            effort.setType("string");
+            effort.setDescription("Thinking level (off, minimal, low, medium, high, xhigh); omitted, Pi's own default");
+            effort.setPattern("^(off|minimal|low|medium|high|xhigh)$");
+            effort.setOptional(true);
+            effort.setReconfigurable(true);
+            params.put("effort", effort);
+
+            return java.util.Collections.unmodifiableMap(params);
+        }
     }
 
     @Override
     public List<ToolDef.ActionEntry> actions() {
+        return ACTIONS;
+    }
+
+    private static List<ToolDef.ActionEntry> buildActions() {
         var a = new ToolDef.ActionEntry();
         a.setLabel("Pi Coding Agent");
         a.setType("shell");
@@ -127,6 +141,11 @@ public class PiSetup implements ToolSetup {
         return List.of("nodejs", "fd-find", "ripgrep");
     }
 
+    static final String GEMINI_NAMESPACE = "gemini";
+
+    private static final java.util.Set<String> CREDENTIAL_NAMESPACES = java.util.Collections.unmodifiableSet(
+            new java.util.LinkedHashSet<>(List.of(SpawnConfig.ClaudeConfig.NAMESPACE, "openai", GEMINI_NAMESPACE)));
+
     /**
      * Pi spends Claude Code's credential, OpenAI's with {@code provider: openai}, or Gemini's with
      * {@code provider: google}, through the proxy entries those tools declare -- it has none of its
@@ -135,10 +154,8 @@ public class PiSetup implements ToolSetup {
      */
     @Override
     public java.util.Set<String> credentialNamespaces() {
-        return new java.util.LinkedHashSet<>(List.of(SpawnConfig.ClaudeConfig.NAMESPACE, "openai", GEMINI_NAMESPACE));
+        return CREDENTIAL_NAMESPACES;
     }
-
-    static final String GEMINI_NAMESPACE = "gemini";
 
     /**
      * What Pi's google-vertex provider sends as its API key ({@code x-goog-api-key}): the claude
@@ -148,6 +165,11 @@ public class PiSetup implements ToolSetup {
     static final ProofToken.Placeholder VERTEX_KEY =
             new ProofToken.Placeholder("GOOGLE_CLOUD_API_KEY", "AIza", SpawnConfig.ClaudeConfig.NAMESPACE);
 
+    private static final List<ProofToken.Placeholder> PLACEHOLDERS = List.of(
+            new ProofToken.Placeholder("ANTHROPIC_OAUTH_TOKEN",
+                    SpawnConfig.ClaudeConfig.OAUTH_TOKEN_PREFIX, SpawnConfig.ClaudeConfig.NAMESPACE),
+            VERTEX_KEY);
+
     /**
      * Pi reads {@code ANTHROPIC_API_KEY}, {@code OPENAI_API_KEY} and {@code GEMINI_API_KEY} as
      * Claude Code, Codex and Gemini CLI do, which declare them; Claude's OAuth token and the
@@ -155,8 +177,7 @@ public class PiSetup implements ToolSetup {
      */
     @Override
     public List<ProofToken.Placeholder> placeholders() {
-        return List.of(new ProofToken.Placeholder("ANTHROPIC_OAUTH_TOKEN",
-                SpawnConfig.ClaudeConfig.OAUTH_TOKEN_PREFIX, SpawnConfig.ClaudeConfig.NAMESPACE), VERTEX_KEY);
+        return PLACEHOLDERS;
     }
 
     /**

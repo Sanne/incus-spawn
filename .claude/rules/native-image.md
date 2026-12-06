@@ -21,23 +21,23 @@ Quarkus initializes application classes **at image-build time** unless they are 
 Everything reachable from a static initializer is therefore constructed by the *builder* and snapshotted into the image heap, fields and all.
 On Linux the builder is **root inside the GraalVM builder container** (`install.sh` runs native-image through docker/podman, where `$HOME=/root`), so a field holding an `Environment` path freezes `/root/...` into the binary and every user's run then fails on a directory they cannot even stat.
 
-**Two classes may hold eagerly resolved host state, and both are on the flag:**
+**Two classes may hold host-derived state, and both are on the flag:**
 
-- `RuntimeConstants` (`common`) — `DOWNLOAD_CACHE_DIR`, `SKILLS_CACHE_DIR`, and `CDI_TOOLS` (the Java tool setups, which hold a `DownloadCache`).
-- `RuntimeServices` (`cli`) — Incus client, background tasks, lock manager, tool-def loader.
+- `RuntimeConstants` (`common`) — `DOWNLOAD_CACHE_DIR` and `SKILLS_CACHE_DIR`.
+- `RuntimeServices` (`cli`) — lazily resolved Incus client, background tasks, lock manager, tool-def loader (keep lazy fields directly on `RuntimeServices`, never in undeferred inner holder classes).
 
 `Environment` is on the list too and stays **method-based** on purpose: that is what lets tests point `user.home` at a temp dir.
 `Platform` is deliberately *not* on it — its `os.name` lookup is meant to be constant-folded so platform branches die at build time.
 `NativeImageInitializationTest` fails if it is listed: deferred, it would read `os.name` when the binary runs, where `-Dos.name` sets it.
 An `os.name` claiming macOS stands only where `/System/Library/CoreServices/SystemVersion.plist` exists and `/proc/sys/kernel/ostype` is not Linux (otherwise Linux, or isx refuses to start), so `-Dos.name` or `JAVA_TOOL_OPTIONS` cannot put the released uber-jars in macOS's role either (#1800).
 
-Anywhere else: call the `Environment` method, never store its result.
+Anywhere else: call `Environment` or `CpuInfo` at run time, never in a static initializer (including integer counts such as `CpuInfo.logicalCores()`, which `BakedHostStateFeature` does not catch).
+Pure host-independent metadata (`ToolDefLoader.CDI_TOOLS`, built-in `tools/*.yaml` and `images/*.yaml` prototypes, static `ProxyDef` / `ParameterDef` / `ActionEntry` definitions) stays build-time initialized, with host-dependent objects such as `DownloadCache` constructed lazily only when needed.
 
-**Deferring the class that resolves the path is not enough.**
+**Deferring the class that resolves host state is not enough.**
 GraalVM does not reject a build-time initializer that touches a run-time-initialized class.
-It initializes it early and folds the value, silently (this is what `Environment`'s header comment warns about, and it was measured here: listing `RuntimeConstants` while leaving the tool-setup list in `ToolDefLoader`'s static initializer still baked `/root/.cache/incus-spawn/downloads`).
-The *holder* has to be deferred too, which is why `CDI_TOOLS` lives in `RuntimeConstants` rather than in `ToolDefLoader`.
-That regression was commit 08a8ea0 (2026-08-26), which moved the tool-setup list out of the already-deferred `RuntimeServices` and into `ToolDefLoader`'s static initializer.
+It initializes it early and folds the value, silently (design/native-image.md "Build-time initialization must not capture host paths").
+Any static holder that captures host state has to be deferred too.
 
 The flag is declared **once per module**, in its `resources-filtered/application.properties`.
 Arguments only one platform takes come in through placeholders the list includes, empty by default and set by a pom profile: `svm.target.name.args` (`-Dsvm.targetName=Linux`, from an `<os><name>linux</name></os>` profile, in both modules), `macos.min.args` (the `-mmacosx-version-min` linker option for the root pom's `macos.deployment.target`, from its `<os><family>mac</family></os>` profile, in both modules), and the CLI's `macos.plist.args` (the Info.plist linker options, from `macos-native`).

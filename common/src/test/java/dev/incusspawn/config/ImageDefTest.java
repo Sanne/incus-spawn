@@ -1864,4 +1864,24 @@ class ImageDefTest {
         assertNull(ImageDef.builtinFilenameFor("isx-presentation"));
     }
 
+    @Test
+    void mutatingALoadedBuiltinDoesNotAffectSubsequentLoads() {
+        var first = ImageDef.loadBuiltinByName("tpl-minimal");
+        assertNotNull(first);
+        var originalTag = first.getImageTag();
+        var originalType = first.getType();
+        first.setImageTag("mutated-tag");
+        first.setType("vm");
+        first.setSource("/tmp/override.yaml");
+
+        var second = ImageDef.loadBuiltinByName("tpl-minimal");
+        assertNotNull(second);
+        assertEquals(originalTag, second.getImageTag());
+        assertEquals(originalType, second.getType());
+        assertEquals("built-in", second.getSource());
+
+        var fromLoadAll = ImageDef.loadAll().get("tpl-minimal");
+        assertEquals(originalTag, fromLoadAll.getImageTag());
+    }
+
 }

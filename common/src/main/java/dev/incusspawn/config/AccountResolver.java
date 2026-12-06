@@ -228,8 +228,22 @@ public final class AccountResolver {
      * scans for tool definitions -- the same set and feature gate, never a project's
      * {@code .incus-spawn/tools/}, that the proxy resolves against.
      */
+    /** Shapes of the built-in Java tools, indexed once by namespace at class-init (build time). */
+    private static final Map<String, AccountShape> BUILTIN_SHAPES = indexBuiltinShapes();
+
+    private static Map<String, AccountShape> indexBuiltinShapes() {
+        var map = new java.util.HashMap<String, AccountShape>();
+        for (var tool : dev.incusspawn.tool.ToolDefLoader.CDI_TOOLS) {
+            var proxy = tool.proxy();
+            if (proxy != null && proxy.getConfigNamespace() != null) {
+                map.putIfAbsent(proxy.getConfigNamespace(), tool.accountShape());
+            }
+        }
+        return Map.copyOf(map);
+    }
+
     public static AccountShape shapeOf(SpawnConfig config, String namespace) {
-        var builtIn = shapeAmong(dev.incusspawn.RuntimeConstants.CDI_TOOLS, namespace);
+        var builtIn = BUILTIN_SHAPES.get(namespace);
         if (builtIn != null) return builtIn;
         var declared = shapeAmong(
                 dev.incusspawn.proxy.ToolProxyResolver.proxyToolSetups(config).values(), namespace);
@@ -240,7 +254,7 @@ public final class AccountResolver {
     public static AccountShape shapeOf(java.util.Map<String, dev.incusspawn.tool.ToolSetup> toolSetups,
                                        String namespace) {
         var found = shapeAmong(toolSetups.values(), namespace);
-        if (found == null) found = shapeAmong(dev.incusspawn.RuntimeConstants.CDI_TOOLS, namespace);
+        if (found == null) found = BUILTIN_SHAPES.get(namespace);
         return found != null ? found : AccountShape.UNDECLARED;
     }
 

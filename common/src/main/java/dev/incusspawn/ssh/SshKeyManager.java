@@ -31,6 +31,12 @@ public final class SshKeyManager {
     private static final String INCLUDE_PATH = "~/.config/incus-spawn/ssh/config";
     private static final String INCLUDE_LINE = "Include " + INCLUDE_PATH;
     private static final String CONFIG_HEADER = "# Auto-managed by incus-spawn -- do not edit\n";
+    private static final java.util.Set<java.nio.file.attribute.PosixFilePermission> DIR_PERMS =
+            PosixFilePermissions.fromString("rwx------");
+    private static final java.util.Set<java.nio.file.attribute.PosixFilePermission> PRIVATE_PERMS =
+            PosixFilePermissions.fromString("rw-------");
+    private static final java.util.Set<java.nio.file.attribute.PosixFilePermission> PUBLIC_PERMS =
+            PosixFilePermissions.fromString("rw-r--r--");
     private SshKeyManager() {}
 
     public static boolean exists() {
@@ -69,7 +75,7 @@ public final class SshKeyManager {
             Path tmpKey = tmpDir.resolve("id_ed25519");
             Path tmpPub = tmpDir.resolve("id_ed25519.pub");
             try {
-                Files.setPosixFilePermissions(tmpDir, PosixFilePermissions.fromString("rwx------"));
+                Files.setPosixFilePermissions(tmpDir, DIR_PERMS);
 
                 var pb = new ProcessBuilder(
                         "ssh-keygen", "-t", "ed25519",
@@ -95,8 +101,8 @@ public final class SshKeyManager {
                     throw new RuntimeException("ssh-keygen failed: " + output);
                 }
 
-                Files.setPosixFilePermissions(tmpKey, PosixFilePermissions.fromString("rw-------"));
-                Files.setPosixFilePermissions(tmpPub, PosixFilePermissions.fromString("rw-r--r--"));
+                Files.setPosixFilePermissions(tmpKey, PRIVATE_PERMS);
+                Files.setPosixFilePermissions(tmpPub, PUBLIC_PERMS);
                 Files.deleteIfExists(Environment.sshPubKeyFile());
                 Files.move(tmpKey, Environment.sshKeyFile(), StandardCopyOption.REPLACE_EXISTING);
                 Files.move(tmpPub, Environment.sshPubKeyFile(), StandardCopyOption.REPLACE_EXISTING);
@@ -144,7 +150,7 @@ public final class SshKeyManager {
 
             tmpPub = Files.createTempFile(Environment.sshDir(), ".id_ed25519.pub.", ".tmp");
             Files.writeString(tmpPub, pubKey + "\n");
-            Files.setPosixFilePermissions(tmpPub, PosixFilePermissions.fromString("rw-r--r--"));
+            Files.setPosixFilePermissions(tmpPub, PUBLIC_PERMS);
             Files.move(tmpPub, Environment.sshPubKeyFile(), StandardCopyOption.REPLACE_EXISTING);
             tmpPub = null;
             BuildOutput.note("Wrote the missing SSH public key again, from its private key.");
@@ -178,7 +184,7 @@ public final class SshKeyManager {
         try {
             var sshDir = Environment.home().resolve(".ssh");
             OwnDirectory.create(sshDir);
-            Files.setPosixFilePermissions(sshDir, PosixFilePermissions.fromString("rwx------"));
+            Files.setPosixFilePermissions(sshDir, DIR_PERMS);
 
             var sshConfig = sshDir.resolve("config");
             // Resolve symlinks so dotfile-managed configs are updated in place
@@ -831,7 +837,7 @@ public final class SshKeyManager {
         var tmp = Files.createTempFile(target.getParent(), ".isx-ssh-", ".tmp");
         try {
             Files.writeString(tmp, content);
-            Files.setPosixFilePermissions(tmp, PosixFilePermissions.fromString("rw-------"));
+            Files.setPosixFilePermissions(tmp, PRIVATE_PERMS);
             Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (Exception e) {
             Files.deleteIfExists(tmp);

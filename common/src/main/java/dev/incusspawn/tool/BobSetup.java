@@ -34,8 +34,23 @@ public class BobSetup implements ToolSetup {
         return "Bob Shell — IBM AI coding assistant";
     }
 
+    private static final ToolDef.ProxyDef PROXY = buildProxy();
+    private static final dev.incusspawn.config.AccountShape ACCOUNT_SHAPE =
+            dev.incusspawn.config.AccountShape.declaredBy(PROXY);
+    private static final Map<String, ToolDef.ParameterDef> PARAMETERS = buildParameters();
+    private static final List<ToolDef.ActionEntry> ACTIONS = buildActions();
+
     @Override
     public ToolDef.ProxyDef proxy() {
+        return PROXY;
+    }
+
+    @Override
+    public dev.incusspawn.config.AccountShape accountShape() {
+        return ACCOUNT_SHAPE;
+    }
+
+    private static ToolDef.ProxyDef buildProxy() {
         var apiKey = new ToolDef.ConfigEntry();
         apiKey.setConfigPath("apiKey");
         apiKey.setDescription("IBM Bob API key");
@@ -69,7 +84,7 @@ public class BobSetup implements ToolSetup {
         var config = new LinkedHashMap<String, ToolDef.ConfigEntry>();
         config.put("api-key", apiKey);
         config.put("license", license);
-        proxy.setConfiguration(config);
+        proxy.setConfiguration(java.util.Collections.unmodifiableMap(config));
         proxy.setAuth(List.of(auth));
         proxy.setPlaceholders(List.of(new ToolDef.PlaceholderDef("BOBSHELL_API_KEY", "bob-")));
         return proxy;
@@ -77,6 +92,10 @@ public class BobSetup implements ToolSetup {
 
     @Override
     public Map<String, ToolDef.ParameterDef> parameters() {
+        return PARAMETERS;
+    }
+
+    private static Map<String, ToolDef.ParameterDef> buildParameters() {
         var params = new LinkedHashMap<String, ToolDef.ParameterDef>();
 
         var maxTurns = new ToolDef.ParameterDef();
@@ -95,7 +114,7 @@ public class BobSetup implements ToolSetup {
         compression.setReconfigurable(true);
         params.put("compression-threshold", compression);
 
-        return params;
+        return java.util.Collections.unmodifiableMap(params);
     }
 
     @Override
@@ -114,6 +133,10 @@ public class BobSetup implements ToolSetup {
 
     @Override
     public List<ToolDef.ActionEntry> actions() {
+        return ACTIONS;
+    }
+
+    private static List<ToolDef.ActionEntry> buildActions() {
         var a = new ToolDef.ActionEntry();
         a.setLabel("Bob Shell");
         a.setType("shell");

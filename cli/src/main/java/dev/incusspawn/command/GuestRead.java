@@ -106,22 +106,38 @@ public record GuestRead(WorkState work, AgentSessions sessions, java.time.Instan
         }
     }
 
+    private static final Map<String, Integer> HEADER_INDEX = indexHeaders();
+    private static final List<String> READER_AGENTS = READERS.stream().map(AgentSessions.GuestReader::agent).toList();
+    private static final List<Boolean> READER_READS_SESSIONS =
+            READERS.stream().map(AgentSessions.GuestReader::readsSessions).toList();
+
+    private static Map<String, Integer> indexHeaders() {
+        var map = new java.util.HashMap<String, Integer>(READERS.size() * 2);
+        for (int i = 0; i < READERS.size(); i++) map.put(READERS.get(i).header(), i);
+        return Map.copyOf(map);
+    }
+
     /** The script's exit and output, each section on its own. */
     static GuestRead parse(int exit, String output, boolean cut) {
         var lines = output.lines().toList();
-        var starts = new ArrayList<Integer>();
-        for (var reader : READERS) starts.add(lines.indexOf(reader.header()));
-        int firstReader = starts.stream().filter(i -> i >= 0).min(Integer::compare).orElse(lines.size());
+        var starts = new int[READERS.size()];
+        java.util.Arrays.fill(starts, -1);
+        int firstReader = lines.size();
+        for (int i = 0; i < lines.size(); i++) {
+            var idx = HEADER_INDEX.get(lines.get(i));
+            if (idx != null && starts[idx] < 0) {
+                starts[idx] = i;
+                if (i < firstReader) firstReader = i;
+            }
+        }
         var workLines = lines.subList(0, firstReader);
         var workText = String.join("\n", workLines) + "\n";
         // The bound cut the last section only: a work section followed by another is whole
         boolean workCut = firstReader == lines.size() ? cut : workText.length() > WorkState.MAX_OUTPUT;
         var work = WorkState.parse(exit, workText, workCut);
-        var read = new ArrayList<AgentSessions>();
-        var agents = new ArrayList<String>();
+        var read = new ArrayList<AgentSessions>(READERS.size());
         for (int r = 0; r < READERS.size(); r++) {
-            agents.add(READERS.get(r).agent());
-            int start = starts.get(r);
+            int start = starts[r];
             if (start < 0) {
                 read.add(AgentSessions.unknown(cut ? "its answer was too long" : "its answer was cut short"));
                 continue;
@@ -132,7 +148,7 @@ public record GuestRead(WorkState work, AgentSessions sessions, java.time.Instan
             read.add(last && cut ? AgentSessions.unknown("its answer was too long")
                     : READERS.get(r).parse(lines.subList(start, end)));
         }
-        return new GuestRead(work, AgentSessions.merge(agents, read, READERS.stream().map(AgentSessions.GuestReader::readsSessions).toList()));
+        return new GuestRead(work, AgentSessions.merge(READER_AGENTS, read, READER_READS_SESSIONS));
     }
 
     /**

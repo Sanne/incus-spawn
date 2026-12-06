@@ -15,6 +15,7 @@ import io.vertx.core.http.HttpClientRequest;
 import io.vertx.core.http.HttpClientResponse;
 import io.vertx.core.http.HttpClosedException;
 import io.vertx.core.http.HttpConnection;
+import io.vertx.core.http.HttpHeaders;
 import io.vertx.core.http.HttpMethod;
 import io.vertx.core.http.HttpServerRequest;
 import io.vertx.core.http.HttpServerResponse;
@@ -956,24 +957,34 @@ class Upstream {
     // --- Vert.x helpers ---
 
     /** Hop-by-hop request headers (RFC 9110 7.6.1), and Proxy-Authorization, which is for us (11.7.2). */
-    private static final List<String> HOP_BY_HOP = List.of("Connection", "Keep-Alive", "Proxy-Connection",
-            "Proxy-Authorization", "TE", "Transfer-Encoding", "Upgrade");
-    /** What the relay itself reads from the client's head to frame and send the body: never named away. */
-    private static final List<String> RELAY_READS = List.of("Content-Length", "Expect");
+    private static final CharSequence[] HOP_BY_HOP = {
+            HttpHeaders.CONNECTION,
+            HttpHeaders.KEEP_ALIVE,
+            HttpHeaders.createOptimized("Proxy-Connection"),
+            HttpHeaders.PROXY_AUTHORIZATION,
+            HttpHeaders.createOptimized("TE"),
+            HttpHeaders.TRANSFER_ENCODING,
+            HttpHeaders.UPGRADE,
+    };
 
     void copyRequestHeaders(HttpServerRequest clientReq, HttpClientRequest upReq,
                                     String domain) {
         var headers = upReq.headers();
         headers.setAll(clientReq.headers());
         // What Connection names is hop-by-hop for this message alone
-        for (var value : clientReq.headers().getAll("Connection")) {
+        for (var value : clientReq.headers().getAll(HttpHeaders.CONNECTION)) {
+            if ("keep-alive".equalsIgnoreCase(value) || "close".equalsIgnoreCase(value)) continue;
             for (var token : value.split(",")) {
                 var name = token.strip();
-                if (!name.isEmpty() && RELAY_READS.stream().noneMatch(name::equalsIgnoreCase)) headers.remove(name);
+                if (!name.isEmpty()
+                        && !"Content-Length".equalsIgnoreCase(name)
+                        && !"Expect".equalsIgnoreCase(name)) {
+                    headers.remove(name);
+                }
             }
         }
-        HOP_BY_HOP.forEach(headers::remove);
-        headers.set("Host", domain);
+        for (var hop : HOP_BY_HOP) headers.remove(hop);
+        headers.set(HttpHeaders.HOST, domain);
     }
 
     /** Relays a request whose body has already been read, as it came. */

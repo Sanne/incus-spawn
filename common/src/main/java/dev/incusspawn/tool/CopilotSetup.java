@@ -36,8 +36,22 @@ public class CopilotSetup implements ToolSetup {
         return "GitHub Copilot CLI — AI coding assistant";
     }
 
+    private static final ToolDef.ProxyDef PROXY = buildProxy();
+    private static final dev.incusspawn.config.AccountShape ACCOUNT_SHAPE =
+            dev.incusspawn.config.AccountShape.declaredBy(PROXY);
+    private static final Map<String, ToolDef.ParameterDef> PARAMETERS = buildParameters();
+
     @Override
     public ToolDef.ProxyDef proxy() {
+        return PROXY;
+    }
+
+    @Override
+    public dev.incusspawn.config.AccountShape accountShape() {
+        return ACCOUNT_SHAPE;
+    }
+
+    private static ToolDef.ProxyDef buildProxy() {
         var token = new ToolDef.ConfigEntry();
         // Reuses the gh tool's PAT: Copilot access is tied to the same GitHub account/token,
         // so this tool works standalone (without gh installed) but never prompts separately.
@@ -74,6 +88,10 @@ public class CopilotSetup implements ToolSetup {
 
     @Override
     public Map<String, ToolDef.ParameterDef> parameters() {
+        return PARAMETERS;
+    }
+
+    private static Map<String, ToolDef.ParameterDef> buildParameters() {
         var params = new LinkedHashMap<String, ToolDef.ParameterDef>();
 
         // None declares a default: Copilot resolves them from a server-side catalog that moves,
@@ -102,7 +120,7 @@ public class CopilotSetup implements ToolSetup {
         context.setReconfigurable(true);
         params.put("context", context);
 
-        return params;
+        return java.util.Collections.unmodifiableMap(params);
     }
 
     @Override

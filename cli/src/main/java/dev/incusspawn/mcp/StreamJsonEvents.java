@@ -101,8 +101,10 @@ final class StreamJsonEvents {
         return new Summary(List.copyOf(recent.subList(from, recent.size())), assistant, result);
     }
 
+    private static final List<String> INPUT_KEYS = List.of("command", "file_path", "pattern", "url", "description");
+
     private static String describeInput(JqValue input) {
-        for (var key : List.of("command", "file_path", "pattern", "url", "description")) {
+        for (var key : INPUT_KEYS) {
             var v = JsonRpc.text(input, key, "");
             if (!v.isEmpty()) return ": " + snippet(v);
         }

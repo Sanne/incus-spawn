@@ -1,6 +1,5 @@
 package dev.incusspawn.tool;
 
-import dev.incusspawn.RuntimeConstants;
 import dev.incusspawn.Warnings;
 import dev.incusspawn.config.HostResourceSetup;
 import dev.incusspawn.config.LayeredDefinitions;
@@ -9,9 +8,11 @@ import dev.incusspawn.config.YamlErrors;
 import dev.incusspawn.util.OutputFormat;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -60,6 +61,45 @@ public class ToolDefLoader {
             "typesafe.yaml",
             "zmx.yaml"
     );
+
+    /**
+     * Tools declared in Java rather than YAML: proxy entries, build steps, and actions are defined
+     * programmatically. Resolved by {@code ToolDefLoader} as a fallback when no YAML tool matches.
+     * None of them resolves host paths at construction time ({@link DownloadCache} is created lazily
+     * only when a tool installs), so this list is safely initialized at native-image build time.
+     */
+    public static final List<ToolSetup> CDI_TOOLS = List.of(
+            new ClaudeSetup(), new GhSetup(), new GhEnterpriseSetup(), new PiSetup(), new BobSetup(),
+            new CodexSetup(), new CopilotSetup(), new GeminiSetup(), new OpencodeSetup(), new AntigravitySetup()
+    );
+
+    /**
+     * Built-in YAML tool definitions, parsed once at class-init (image-build time in native binaries)
+     * with their content fingerprints and account shapes precomputed. None of these definitions
+     * depends on host paths, environment, or user configuration; user, search-path and project-local
+     * layers still override them at runtime in {@link #load()}.
+     */
+    private static final Map<String, YamlToolSetup> BUILTIN_SETUPS = loadBuiltinSetups();
+
+    private static Map<String, YamlToolSetup> loadBuiltinSetups() {
+        var map = new LinkedHashMap<String, YamlToolSetup>(BUILTIN_TOOLS.size() * 2);
+        for (var filename : BUILTIN_TOOLS) {
+            try (var is = ToolDefLoader.class.getClassLoader().getResourceAsStream(RESOURCE_DIR + filename)) {
+                if (is == null) {
+                    throw new IllegalStateException("Built-in tool resource missing: " + RESOURCE_DIR + filename);
+                }
+                var def = ToolDef.loadFromStream(is);
+                if (def.getName() != null) {
+                    // Precompute SHA-256 content fingerprint into the image heap as well.
+                    def.contentFingerprint();
+                    map.put(def.getName(), new YamlToolSetup(def));
+                }
+            } catch (IOException e) {
+                throw new UncheckedIOException("Failed to load built-in tool " + filename, e);
+            }
+        }
+        return Collections.unmodifiableMap(map);
+    }
 
     private static final Path PROJECT_TOOLS_DIR = Path.of(".incus-spawn/tools");
 
@@ -248,8 +288,12 @@ public class ToolDefLoader {
             }
             ToolSetup trusted = beforeProject.get(name);
             if (trusted == null) {
-                trusted = RuntimeConstants.CDI_TOOLS.stream().filter(cdi -> cdi.name().equals(name))
-                        .findFirst().orElse(null);
+                for (var cdi : CDI_TOOLS) {
+                    if (cdi.name().equals(name)) {
+                        trusted = cdi;
+                        break;
+                    }
+                }
             }
             if (trusted != null) result.put(name, trusted);
         }
@@ -270,7 +314,7 @@ public class ToolDefLoader {
      */
     public Map<String, ToolSetup> allToolSetups() {
         var result = new LinkedHashMap<String, ToolSetup>();
-        for (var cdi : RuntimeConstants.CDI_TOOLS) {
+        for (var cdi : CDI_TOOLS) {
             result.put(cdi.name(), cdi);
         }
         result.putAll(load().defs());
@@ -316,19 +360,9 @@ public class ToolDefLoader {
     }
 
     private void loadBuiltins() {
-        // Built-ins are the first layer with unique names by construction, so no
-        // conflict/override tracking is needed here.
-        for (var filename : BUILTIN_TOOLS) {
-            try (var is = getClass().getClassLoader().getResourceAsStream(RESOURCE_DIR + filename)) {
-                if (is == null) continue;
-                var def = ToolDef.loadFromStream(is);
-                if (def.getName() != null) {
-                    defs.putBuiltin(def.getName(), new YamlToolSetup(def));
-                }
-            } catch (IOException e) {
-                warnings.add(YamlErrors.friendly(filename, e));
-            }
-        }
+        // Built-ins are parsed once at class-init (image-build time) with unique names by
+        // construction, so no conflict/override tracking or runtime YAML parsing is needed here.
+        BUILTIN_SETUPS.forEach(defs::putBuiltin);
     }
 
     private void loadFromDirectory(Path dir) {

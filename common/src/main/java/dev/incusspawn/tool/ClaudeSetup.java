@@ -27,11 +27,15 @@ public class ClaudeSetup implements ToolSetup {
     private final DownloadCache downloadCache;
 
     public ClaudeSetup() {
-        this(new DownloadCache());
+        this(null);
     }
 
     ClaudeSetup(DownloadCache downloadCache) {
         this.downloadCache = downloadCache;
+    }
+
+    private DownloadCache downloadCache() {
+        return downloadCache != null ? downloadCache : new DownloadCache();
     }
 
     @Override
@@ -73,17 +77,31 @@ public class ClaudeSetup implements ToolSetup {
      * before that script approves only the static placeholder, and would ask about every new
      * key, defaulting to no: it keeps the placeholder until it is rebuilt.
      */
+    private static final ToolDef.ProxyDef PROXY = buildProxy();
+    private static final List<ProofToken.Placeholder> PLACEHOLDERS = buildPlaceholders();
+    private static final List<ToolDef.ActionEntry> ACTIONS = buildActions();
+    private static final Map<String, ToolDef.ParameterDef> PARAMETERS = buildParameters();
+
+    private static List<ProofToken.Placeholder> buildPlaceholders() {
+        return List.of(
+                new ProofToken.Placeholder("ANTHROPIC_API_KEY", "sk-ant-", SpawnConfig.ClaudeConfig.NAMESPACE)
+                        .onlyWhen("[ -e " + LOGIN_AUTH_PATH + " ] || ! [ -e \"$HOME/.claude.json\" ]"),
+                new ProofToken.Placeholder("CLAUDE_CODE_OAUTH_TOKEN", SpawnConfig.ClaudeConfig.OAUTH_TOKEN_PREFIX,
+                        SpawnConfig.ClaudeConfig.NAMESPACE),
+                new ProofToken.Placeholder(VERTEX_TOKEN_ENV, "ya29.", SpawnConfig.ClaudeConfig.NAMESPACE));
+    }
+
     @Override
     public List<ProofToken.Placeholder> placeholders() {
-        return ToolSetup.super.placeholders().stream()
-                .map(p -> p.env().equals("ANTHROPIC_API_KEY")
-                        ? p.onlyWhen("[ -e " + LOGIN_AUTH_PATH + " ] || ! [ -e \"$HOME/.claude.json\" ]")
-                        : p)
-                .toList();
+        return PLACEHOLDERS;
     }
 
     @Override
     public ToolDef.ProxyDef proxy() {
+        return PROXY;
+    }
+
+    private static ToolDef.ProxyDef buildProxy() {
         var apiKey = new ToolDef.ConfigEntry();
         apiKey.setConfigPath("apiKey");
         apiKey.setDescription("Anthropic API key");
@@ -142,6 +160,10 @@ public class ClaudeSetup implements ToolSetup {
 
     @Override
     public List<ToolDef.ActionEntry> actions() {
+        return ACTIONS;
+    }
+
+    private static List<ToolDef.ActionEntry> buildActions() {
         var a = new ToolDef.ActionEntry();
         a.setLabel("Claude Code");
         a.setType("shell");
@@ -166,6 +188,10 @@ public class ClaudeSetup implements ToolSetup {
 
     @Override
     public Map<String, ToolDef.ParameterDef> parameters() {
+        return PARAMETERS;
+    }
+
+    private static Map<String, ToolDef.ParameterDef> buildParameters() {
         var params = new java.util.LinkedHashMap<String, ToolDef.ParameterDef>();
 
         var model = new ToolDef.ParameterDef();
@@ -231,7 +257,7 @@ public class ClaudeSetup implements ToolSetup {
         outputStyle.setReconfigurable(true);
         params.put("output-style", outputStyle);
 
-        return params;
+        return java.util.Collections.unmodifiableMap(params);
     }
 
     @Override
@@ -335,16 +361,17 @@ public class ClaudeSetup implements ToolSetup {
                 "chown -R agentuser:agentuser /home/agentuser/.local");
 
         try {
+            var cache = downloadCache();
             var version = Files.readString(
-                    downloadCache.download(DOWNLOAD_BASE_URL + "/latest", null)).strip();
+                    cache.download(DOWNLOAD_BASE_URL + "/latest", null)).strip();
 
             var platform = detectPlatform(c.getArchitecture());
             var manifestJson = Files.readString(
-                    downloadCache.download(DOWNLOAD_BASE_URL + "/" + version + "/manifest.json", null));
+                    cache.download(DOWNLOAD_BASE_URL + "/" + version + "/manifest.json", null));
             var sha256 = extractChecksum(manifestJson, platform);
 
             var binaryUrl = DOWNLOAD_BASE_URL + "/" + version + "/" + platform + "/claude";
-            var cached = downloadCache.download(binaryUrl, sha256);
+            var cached = cache.download(binaryUrl, sha256);
 
             var versionBin = "/home/agentuser/.local/share/claude/versions/" + version;
             c.sh("mkdir -p /home/agentuser/.local/share/claude/versions"

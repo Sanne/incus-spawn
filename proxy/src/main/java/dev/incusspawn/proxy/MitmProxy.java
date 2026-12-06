@@ -2049,9 +2049,14 @@ public class MitmProxy {
         }
     }
 
+    private static final ProxyCredentials EMPTY_CREDENTIALS =
+            new ProxyCredentials("", "", false, "", "", List.of());
+    private static final ToolProxyRouting EMPTY_ROUTING =
+            buildRouting(List.of(), List.of(), false);
+
     private RequestContext passthroughContext(String domain, InstanceRegistry.Caller caller, ApiActivity.Flow flow) {
-        return new RequestContext(domain, caller, new ProxyCredentials("", "", false, "", "", List.of()),
-                buildRouting(List.of(), List.of(), false), false, flow, null, Set.of());
+        return new RequestContext(domain, caller, EMPTY_CREDENTIALS,
+                EMPTY_ROUTING, false, flow, null, Set.of());
     }
 
     /**

@@ -1,22 +1,13 @@
 package dev.incusspawn;
 
-import dev.incusspawn.tool.AntigravitySetup;
-import dev.incusspawn.tool.BobSetup;
-import dev.incusspawn.tool.ClaudeSetup;
-import dev.incusspawn.tool.CodexSetup;
-import dev.incusspawn.tool.CopilotSetup;
-import dev.incusspawn.tool.GhEnterpriseSetup;
-import dev.incusspawn.tool.GhSetup;
-import dev.incusspawn.tool.GeminiSetup;
-import dev.incusspawn.tool.OpencodeSetup;
-import dev.incusspawn.tool.PiSetup;
+import dev.incusspawn.tool.ToolDefLoader;
 import dev.incusspawn.tool.ToolSetup;
 
 import java.nio.file.Path;
 import java.util.List;
 
 /**
- * Host-derived constants resolved once per process. All fields are initialized eagerly at
+ * Host-derived constants resolved once per process. All path fields are initialized eagerly at
  * class-load time from {@link Environment}, which means this class MUST be listed in the
  * native-image {@code --initialize-at-run-time} flag (see each module's
  * {@code resources-filtered/application.properties}) — the {@code common} counterpart of {@code RuntimeServices}
@@ -27,12 +18,8 @@ import java.util.List;
  * no user can read. {@link dev.incusspawn.graal.BakedHostStateFeature} fails the build if it
  * happens, and {@code .claude/rules/native-image.md} has the full rationale.
  *
- * <p>This is therefore the one place in {@code common} that may capture a host path, and also
- * where anything <em>holding</em> one is constructed — hence {@link #CDI_TOOLS} living here rather
- * than in {@code ToolDefLoader}. Deferring only the class that resolves the path is not enough:
- * GraalVM does not reject a build-time initializer that touches a run-time-initialized class, it
- * initializes it early and folds the value. Everywhere else, call the {@link Environment} method
- * instead of storing its result.
+ * <p>This is therefore the one place in {@code common} that may capture a host path. Everywhere
+ * else, call the {@link Environment} method instead of storing its result.
  */
 public final class RuntimeConstants {
 
@@ -43,15 +30,11 @@ public final class RuntimeConstants {
     public static final Path SKILLS_CACHE_DIR = Environment.skillsCacheDir();
 
     /**
-     * Tools declared in Java rather than YAML: proxy entries, build steps, and actions are defined
-     * programmatically. Resolved by {@code ToolDefLoader} as a fallback when no YAML tool matches.
-     * They hold a {@link dev.incusspawn.tool.DownloadCache}, so their holder has to be deferred
-     * too — which is why they are declared here, after the paths they capture.
+     * Alias for {@link ToolDefLoader#CDI_TOOLS}, kept for callers that reference it here.
+     * Production metadata lookups read {@link ToolDefLoader#CDI_TOOLS} directly so they do not
+     * trigger host-path resolution in this class.
      */
-    public static final List<ToolSetup> CDI_TOOLS = List.of(
-            new ClaudeSetup(), new GhSetup(), new GhEnterpriseSetup(), new PiSetup(), new BobSetup(), new CodexSetup(), new CopilotSetup(),
-            new GeminiSetup(), new OpencodeSetup(), new AntigravitySetup()
-    );
+    public static final List<ToolSetup> CDI_TOOLS = ToolDefLoader.CDI_TOOLS;
 
     private RuntimeConstants() {}
 }

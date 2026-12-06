@@ -44,8 +44,21 @@ public class GhEnterpriseSetup implements ToolSetup {
         return "GitHub Enterprise Server — a token for Git and gh on your organisation's server";
     }
 
+    private static final ToolDef.ProxyDef PROXY = buildProxy();
+    private static final dev.incusspawn.config.AccountShape ACCOUNT_SHAPE =
+            dev.incusspawn.config.AccountShape.declaredBy(PROXY);
+
     @Override
     public ToolDef.ProxyDef proxy() {
+        return PROXY;
+    }
+
+    @Override
+    public dev.incusspawn.config.AccountShape accountShape() {
+        return ACCOUNT_SHAPE;
+    }
+
+    private static ToolDef.ProxyDef buildProxy() {
         var host = new ToolDef.ConfigEntry();
         host.setConfigPath("host");
         host.setDescription("Your server's address");
@@ -71,7 +84,7 @@ public class GhEnterpriseSetup implements ToolSetup {
         var configuration = new java.util.LinkedHashMap<String, ToolDef.ConfigEntry>();
         configuration.put("host", host);
         configuration.put("token", token);
-        proxy.setConfiguration(configuration);
+        proxy.setConfiguration(java.util.Collections.unmodifiableMap(configuration));
         proxy.setAuth(List.of(basicAuth));
         proxy.setPlaceholders(List.of(new ToolDef.PlaceholderDef(TOKEN_ENV, "gho_")));
         return proxy;

@@ -485,6 +485,28 @@ public class GuestProvisioning {
         }
     }
 
+    private static final String TRUST_ENVIRONMENT_D_CONTENT = buildTrustEnvironmentD();
+    private static final String TRUST_SYSTEM_CONF_D_CONTENT = "[Manager]\nDefaultEnvironment="
+            + TRUST_ENV.entrySet().stream().map(e -> e.getKey() + "=" + e.getValue())
+                    .collect(java.util.stream.Collectors.joining(" "))
+            + "\n";
+    private static final String TRUST_HELPER_SCRIPT = loadTrustHelperScript();
+
+    private static String buildTrustEnvironmentD() {
+        var sb = new StringBuilder();
+        TRUST_ENV.forEach((name, value) -> sb.append(name).append('=').append(value).append('\n'));
+        return sb.toString();
+    }
+
+    private static String loadTrustHelperScript() {
+        try (var is = GuestProvisioning.class.getClassLoader().getResourceAsStream("isx-trust")) {
+            if (is == null) throw new IllegalStateException("isx-trust resource missing");
+            return new String(is.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
     /**
      * Writes {@link #TRUST_ENV} for systemd: as plain assignments in {@code environment.d}'s
      * {@code 00-isx-trust.conf} for user sessions, and as the system manager's
@@ -499,13 +521,8 @@ public class GuestProvisioning {
      * its drop-in when it starts, so a branch's services have the variables from its first boot.
      */
     static void writeTrustEnvironmentD(Container container) {
-        var sb = new StringBuilder();
-        TRUST_ENV.forEach((name, value) -> sb.append(name).append('=').append(value).append('\n'));
-        container.writeFile(TRUST_ENVIRONMENT_D, sb.toString());
-        container.writeFile(TRUST_SYSTEM_CONF_D, "[Manager]\nDefaultEnvironment="
-                + TRUST_ENV.entrySet().stream().map(e -> e.getKey() + "=" + e.getValue())
-                        .collect(java.util.stream.Collectors.joining(" "))
-                + "\n");
+        container.writeFile(TRUST_ENVIRONMENT_D, TRUST_ENVIRONMENT_D_CONTENT);
+        container.writeFile(TRUST_SYSTEM_CONF_D, TRUST_SYSTEM_CONF_D_CONTENT);
     }
 
     static final String TRUST_ENVIRONMENT_D = "/etc/environment.d/00-isx-trust.conf";
@@ -513,14 +530,7 @@ public class GuestProvisioning {
 
     /** Installs {@code isx-trust}, the one helper that applies the file bindings. */
     static void installTrustHelper(Container container) {
-        String script;
-        try (var is = GuestProvisioning.class.getClassLoader().getResourceAsStream("isx-trust")) {
-            if (is == null) throw new IllegalStateException("isx-trust resource missing");
-            script = new String(is.readAllBytes(), StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
-        container.writeFile(TRUST_HELPER_PATH, script);
+        container.writeFile(TRUST_HELPER_PATH, TRUST_HELPER_SCRIPT);
         container.exec("chmod", "755", TRUST_HELPER_PATH).assertSuccess("Failed to install " + TRUST_HELPER_PATH);
     }
 
@@ -592,22 +602,29 @@ public class GuestProvisioning {
                         + String.join(" ", TRUST_HOME_DIRS.stream().map(Container::shellQuote).toList()))).toList();
     }
 
+    private static final String TRUST_SYSTEM_PATH_UNIT = trustPathUnit(TRUST_SYSTEM_DIRS);
+    private static final String TRUST_SYSTEM_SERVICE_UNIT = trustServiceUnit(null, TRUST_SYSTEM_DIRS);
+    private static final String TRUST_HOME_PATH_UNIT = trustPathUnit(TRUST_HOME_DIRS);
+    private static final String TRUST_HOME_SERVICE_UNIT = trustServiceUnit("agentuser", TRUST_HOME_DIRS);
+
     /**
      * Two path units, one per owner, run {@code isx-trust --settle} on their directories when an
      * entry appears in one of them: root for the system directories, {@code agentuser} for the
      * home ones. No resident process: systemd holds the watches.
      */
     static void installTrustPathUnits(Container container) {
-        writeTrustUnits(container, "system", null, TRUST_SYSTEM_DIRS);
-        writeTrustUnits(container, "home", "agentuser", TRUST_HOME_DIRS);
+        container.writeFile(TRUST_UNIT_DIR + "/isx-trust-system.path", TRUST_SYSTEM_PATH_UNIT);
+        container.writeFile(TRUST_UNIT_DIR + "/isx-trust-system.service", TRUST_SYSTEM_SERVICE_UNIT);
+        container.writeFile(TRUST_UNIT_DIR + "/isx-trust-home.path", TRUST_HOME_PATH_UNIT);
+        container.writeFile(TRUST_UNIT_DIR + "/isx-trust-home.service", TRUST_HOME_SERVICE_UNIT);
         container.exec("systemctl", "enable", "isx-trust-system.path", "isx-trust-home.path")
                 .assertSuccess("Failed to enable the isx-trust path units");
     }
 
-    private static void writeTrustUnits(Container container, String group, String user, List<String> dirs) {
+    private static String trustPathUnit(List<String> dirs) {
         var watches = new StringBuilder();
         dirs.forEach(dir -> watches.append("PathChanged=").append(dir).append('\n'));
-        container.writeFile(TRUST_UNIT_DIR + "/isx-trust-" + group + ".path", """
+        return """
                 [Unit]
                 Description=Watch where runtimes land, to bind them to the system trust store (isx-trust)
 
@@ -615,15 +632,18 @@ public class GuestProvisioning {
                 %s
                 [Install]
                 WantedBy=paths.target
-                """.formatted(watches));
-        container.writeFile(TRUST_UNIT_DIR + "/isx-trust-" + group + ".service", """
+                """.formatted(watches);
+    }
+
+    private static String trustServiceUnit(String user, List<String> dirs) {
+        return """
                 [Unit]
                 Description=Bind runtimes that just landed to the system trust store (isx-trust)
 
                 [Service]
                 Type=oneshot
                 %sExecStart=%s --settle %s
-                """.formatted(user == null ? "" : "User=" + user + "\n", TRUST_HELPER_PATH, String.join(" ", dirs)));
+                """.formatted(user == null ? "" : "User=" + user + "\n", TRUST_HELPER_PATH, String.join(" ", dirs));
     }
 
     /**
