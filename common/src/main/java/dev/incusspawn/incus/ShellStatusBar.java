@@ -19,6 +19,12 @@ public class ShellStatusBar {
     private static final byte[] CLEAR_SCREEN = "\033[2J".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] CURSOR_HOME = "\033[1;1H".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] RESET_SCROLL_REGION = "\033[r".getBytes(StandardCharsets.US_ASCII);
+    /**
+     * {@link #BAR_LINES} indexes (IND, a line feed no tty setting turns into CR LF), then as many
+     * rows up: room at the bottom, scrolling only what must, the cursor's column kept.
+     */
+    private static final byte[] MAKE_ROOM_FOR_BAR = ("\033D".repeat(BAR_LINES) + "\033[" + BAR_LINES + "A")
+            .getBytes(StandardCharsets.US_ASCII);
     private static final byte[] ERASE_BELOW = "\033[J".getBytes(StandardCharsets.US_ASCII);
     private static final String RESET_STYLE = "\033[0m";
     private static final String STYLE_REVERSE_VIDEO = "\033[0;7m";
@@ -96,15 +102,26 @@ public class ShellStatusBar {
         return menuActive;
     }
 
-    /** Start drawing, for a session (or a reconnect) whose output starts fresh. */
-    public void setup(int width, int height) {
+    /**
+     * Start drawing, for a session (or a reconnect) whose output starts fresh. With
+     * {@code clear}, an action's session, the visible screen is cleared first (#2569). Without it,
+     * a plain shell, what is above the cursor stays: the screen scrolls up by the bar's rows only
+     * where the cursor stands on them, and the cursor stays on its line of text.
+     */
+    public void setup(int width, int height, boolean clear) {
         synchronized (lock) {
             open = true;
             childOutput = new OutputBoundary();
             this.width = width;
             this.height = height;
             this.cachedRepaint = null;
-            paintUnsync(true);
+            if (!clear) {
+                // An index at the bottom row scrolls; elsewhere it only moves down. Coming back
+                // up leaves the cursor's line above the bar's rows, which the region then excludes.
+                // No region is set here: none before a session, and cleanup reset it before a reconnect.
+                emit(MAKE_ROOM_FOR_BAR);
+            }
+            paintUnsync(clear);
         }
     }
 

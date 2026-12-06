@@ -65,16 +65,34 @@ class ShellStatusBarTest {
     @Test
     void theShellGetsTheRowsAboveTheBar() {
         assertEquals(22, bar.effectiveHeight(24));
-        bar.setup(80, 24);
+        bar.setup(80, 24, true);
         var out = drained();
         assertTrue(out.contains("\033[1;22r"), "scroll region must stop above the bar: " + out);
         assertTrue(out.contains("\033[23;1H") && out.contains("\033[24;1H"), "bar on the last two rows");
     }
 
     @Test
+    void aPlainShellKeepsWhatIsAboveItsPrompt() {
+        // #2569: only an action's session clears the screen; a plain shell scrolls up by the bar's
+        // rows where the cursor stands on them, and draws the bar with the cursor kept.
+        bar.setup(80, 24, false);
+        var out = drained();
+        assertFalse(out.contains("\033[2J"), "a plain shell must not clear: " + out);
+        assertTrue(out.startsWith("\033D\033D\033[2A\0337\033[1;22r"),
+                "room for the bar, then the region with the cursor saved: " + out);
+        assertTrue(out.endsWith("\0338"), "the cursor back on its line: " + out);
+    }
+
+    @Test
+    void anActionsSessionStartsOnACleanScreen() {
+        bar.setup(80, 24, true);
+        assertTrue(drained().startsWith("\033[1;22r\033[2J\033[1;1H"));
+    }
+
+    @Test
     void theBarShowsTheInstanceAndItsTemplate() {
         bar.setMenuActions(List.of(), context());
-        bar.setup(80, 24);
+        bar.setup(80, 24, true);
         var out = drained();
         assertTrue(out.contains(" isx dev-1 [tpl-dev]"), out);
         assertTrue(out.contains("10.0.0.5"), out);
@@ -82,7 +100,7 @@ class ShellStatusBarTest {
 
     @Test
     void leavingRemovesTheWholeBarAndPutsTheCursorBack() {
-        bar.setup(80, 24);
+        bar.setup(80, 24, true);
         drained();
         bar.cleanup();
         var out = drained();
@@ -96,7 +114,7 @@ class ShellStatusBarTest {
         var release = new CountDownLatch(1);
         var action = urlAction("v", ActionResult.error("no handler"), runs, release);
         bar.setMenuActions(List.of(action), context());
-        bar.setup(80, 24);
+        bar.setup(80, 24, true);
         bar.showMenu();
 
         // handleMenuKey runs on the thread relaying keystrokes: it must return while the
@@ -114,7 +132,7 @@ class ShellStatusBarTest {
     void anUnknownKeyKeepsTheMenuOpenAndSaysWhatToPress() {
         var runs = new AtomicInteger();
         bar.setMenuActions(List.of(urlAction("v", ActionResult.ok("ok"), runs)), context());
-        bar.setup(80, 24);
+        bar.setup(80, 24, true);
         bar.showMenu();
         drained();
 
@@ -127,7 +145,7 @@ class ShellStatusBarTest {
     @Test
     void aBarWiderThanTheTerminalIsCut() {
         var bar = new ShellStatusBar("an-instance-with-a-very-long-name", terminal);
-        bar.setup(20, 10);
+        bar.setup(20, 10, true);
         var out = drained();
         assertTrue(out.contains(" isx an-instance-wit"), out);
         assertFalse(out.contains("very-long-name"), out);
@@ -136,7 +154,7 @@ class ShellStatusBarTest {
     @Test
     void theBarWaitsForAnEscapeSequenceSplitAcrossFramesToEnd() throws Exception {
         // ls --color can end a frame mid-sequence; a repaint there would cancel it.
-        bar.setup(80, 24);
+        bar.setup(80, 24, true);
         drained();
         var first = "\033[3".getBytes(StandardCharsets.UTF_8);
         bar.writeOutput(first, 0, first.length);
@@ -150,7 +168,7 @@ class ShellStatusBarTest {
 
     @Test
     void theBarWaitsForACharacterSplitAcrossFramesToEnd() throws Exception {
-        bar.setup(80, 24);
+        bar.setup(80, 24, true);
         drained();
         var check = "✓".getBytes(StandardCharsets.UTF_8);
         bar.writeOutput(check, 0, 1);
@@ -161,7 +179,7 @@ class ShellStatusBarTest {
 
     @Test
     void anOscTitleSplitAcrossFramesIsNotCutShort() throws Exception {
-        bar.setup(80, 24);
+        bar.setup(80, 24, true);
         drained();
         var title = "\033]0;my title\007$ ".getBytes(StandardCharsets.UTF_8);
         bar.writeOutput(title, 0, 6);
@@ -180,7 +198,7 @@ class ShellStatusBarTest {
     @Test
     void aFrameAfterCleanupGetsNoScrollRegionOrBar() throws Exception {
         // SIGTERM while the shell prints (tail -f): the hook's cleanup races the output loop.
-        bar.setup(80, 24);
+        bar.setup(80, 24, true);
         bar.cleanup();
         drained();
         write(bar, "late output");
@@ -190,7 +208,7 @@ class ShellStatusBarTest {
     @Test
     void nothingRepaintsAfterCleanup() {
         bar.setMenuActions(List.of(urlAction("v", ActionResult.ok("ok"), new AtomicInteger())), context());
-        bar.setup(80, 24);
+        bar.setup(80, 24, true);
         bar.cleanup();
         drained();
         bar.showMenu();
@@ -207,7 +225,7 @@ class ShellStatusBarTest {
         var release = new CountDownLatch(1);
         var runs = new AtomicInteger();
         bar.setMenuActions(List.of(urlAction("v", ActionResult.ok("ok"), runs, release)), context());
-        bar.setup(80, 24);
+        bar.setup(80, 24, true);
         var running = bar.runAction(bar.menuActions().get(0));
         bar.cleanup();
         drained();
@@ -219,9 +237,9 @@ class ShellStatusBarTest {
 
     @Test
     void aReconnectDrawsAgain() throws Exception {
-        bar.setup(80, 24);
+        bar.setup(80, 24, true);
         bar.cleanup();
-        bar.setup(80, 24);
+        bar.setup(80, 24, true);
         drained();
         write(bar, "x");
         assertTrue(drained().contains("\033[1;22r"));
@@ -229,7 +247,7 @@ class ShellStatusBarTest {
 
     @Test
     void cleanupFirstCancelsASequenceTheChildLeftOpen() throws Exception {
-        bar.setup(80, 24);
+        bar.setup(80, 24, true);
         write(bar, "\033]0;a title the child never ended");
         drained();
         bar.cleanup();
@@ -241,7 +259,7 @@ class ShellStatusBarTest {
     @Test
     void theMenuWaitsForTheChildsSequenceToEnd() throws Exception {
         bar.setMenuActions(List.of(urlAction("v", ActionResult.ok("ok"), new AtomicInteger())), context());
-        bar.setup(80, 24);
+        bar.setup(80, 24, true);
         write(bar, "\033[3");
         drained();
         bar.showMenu();
@@ -254,7 +272,7 @@ class ShellStatusBarTest {
     @Test
     void aResizeMidSequenceRedrawsAtTheNextBoundaryWithoutClearingTheChildsRedraw() throws Exception {
         // The next frame is typically the child's SIGWINCH redraw; a clear after it blanks vim.
-        bar.setup(80, 24);
+        bar.setup(80, 24, true);
         write(bar, "\033[3");
         drained();
         bar.resize(100, 30);
@@ -267,7 +285,7 @@ class ShellStatusBarTest {
 
     @Test
     void aResizeAtABoundaryClearsAndRedraws() {
-        bar.setup(80, 24);
+        bar.setup(80, 24, true);
         drained();
         bar.resize(100, 30);
         assertTrue(drained().startsWith("\033[1;28r\033[2J"));
@@ -277,7 +295,7 @@ class ShellStatusBarTest {
     void theMenuShowsEvenIfTheChildWentQuietInsideASequence() throws Exception {
         // F12 already sent the parser to menu mode; a menu that never showed would eat every key.
         bar.setMenuActions(List.of(urlAction("v", ActionResult.ok("ok"), new AtomicInteger())), context());
-        bar.setup(80, 24);
+        bar.setup(80, 24, true);
         write(bar, "\033]0;a title never ended");
         drained();
         bar.showMenu();
@@ -293,7 +311,7 @@ class ShellStatusBarTest {
     @Test
     void aWrongKeysHintDoesNotOutliveTheMenu() {
         bar.setMenuActions(List.of(urlAction("v", ActionResult.ok("ok"), new AtomicInteger())), context());
-        bar.setup(80, 24);
+        bar.setup(80, 24, true);
         bar.showMenu();
         bar.handleMenuKey((byte) 'x');
         bar.hideMenu(); // within the hint's 1.5 s
@@ -308,18 +326,18 @@ class ShellStatusBarTest {
     void aMenuOpenWhenTheConnectionDropsIsClosedOnReconnect() throws Exception {
         // The reconnect builds a fresh input parser, which is not in menu mode.
         bar.setMenuActions(List.of(urlAction("v", ActionResult.ok("ok"), new AtomicInteger())), context());
-        bar.setup(80, 24);
+        bar.setup(80, 24, true);
         bar.showMenu();
         bar.cleanup();
         drained();
-        bar.setup(80, 24);
+        bar.setup(80, 24, true);
         assertFalse(bar.isMenuActive());
         assertFalse(drained().contains("[Esc] Close"));
     }
 
     @Test
     void cancelledAndRestartedSequencesAreTrackedAsTheTerminalDoes() throws Exception {
-        bar.setup(80, 24);
+        bar.setup(80, 24, true);
         drained();
         write(bar, "\033]0;x\030"); // an OSC cancelled by CAN: the terminal is back in ground
         assertTrue(drained().startsWith("\033]0;x\030\0337"));
@@ -331,7 +349,7 @@ class ShellStatusBarTest {
 
     @Test
     void belEndsAnOscButNotADcs() throws Exception {
-        bar.setup(80, 24);
+        bar.setup(80, 24, true);
         drained();
         write(bar, "\033]0;title\007");
         assertTrue(drained().startsWith("\033]0;title\007\0337"), "BEL ends an OSC");
@@ -347,7 +365,7 @@ class ShellStatusBarTest {
     void aMultiLineErrorFlashesItsFirstLineOnly() throws Exception {
         var error = ActionResult.error("VS Code does not appear to be installed.\nInstall it from: https://x");
         bar.setMenuActions(List.of(urlAction("v", error, new AtomicInteger())), context());
-        bar.setup(80, 24);
+        bar.setup(80, 24, true);
         drained();
         bar.runAction(bar.menuActions().get(0)).join(5000);
         var out = drained();
@@ -360,7 +378,7 @@ class ShellStatusBarTest {
     void theBarIsCutByColumnsAndShowsNoControlCharacters() {
         // 19 columns of text, then a two-column emoji (a surrogate pair) that would need 20-21.
         var bar = new ShellStatusBar("abcdefghijklmn\uD83D\uDE00xyz", terminal);
-        bar.setup(20, 10);
+        bar.setup(20, 10, true);
         var out = drained();
         assertTrue(out.contains(" isx abcdefghijklmn \033[0m"), out);
         assertFalse(out.contains("\uD83D"), out);
@@ -369,10 +387,10 @@ class ShellStatusBarTest {
         assertEquals(2, ShellStatusBar.columns("\u26A1"));
         assertEquals(1, ShellStatusBar.columns("✓"));
         var rocket = new ShellStatusBar("abcdefghijklmn\uD83D\uDE80xyz", terminal);
-        rocket.setup(20, 10);
+        rocket.setup(20, 10, true);
         assertFalse(drained().contains("\uD83D\uDE80"), "a row never takes more columns than it has");
         var wide = new ShellStatusBar("bell\u0007", terminal);
-        wide.setup(40, 10);
+        wide.setup(40, 10, true);
         assertFalse(drained().contains("\u0007"));
     }
 

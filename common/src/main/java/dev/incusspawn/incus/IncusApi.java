@@ -1288,7 +1288,7 @@ class IncusApi {
                 Runtime.getRuntime().addShutdownHook(terminalHook);
                 setRawTerminal();
                 if (statusBar != null) {
-                    statusBar.setup(width, height);
+                    statusBar.setup(width, height, clearScreen);
                 } else if (clearScreen && canClearScreen(term)) {
                     try {
                         stdout.write(CLEAR_SCREEN);
