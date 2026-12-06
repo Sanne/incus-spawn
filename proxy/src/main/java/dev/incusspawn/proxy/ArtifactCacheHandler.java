@@ -858,6 +858,11 @@ class ArtifactCacheHandler {
         private ResponseHold current;
         private io.vertx.core.file.AsyncFile file;
         private Path tempFile;
+        // The temp file's disk space, from the cache's reserve; settled by finalizeCacheFile or discardTempFile
+        private DiskReserve.Claim claim;
+        private boolean discarded;
+        // The disk had no room for the rest: what is left goes to the client alone, and nothing is cached
+        private boolean uncached;
         private long received;
         // Resumes since the download last got further
         private int resumes;
@@ -929,17 +934,27 @@ class ArtifactCacheHandler {
             // It may have left while we waited for the head, before there was a handler to tell
             if (clientResp.closed()) clientLeft();
 
-            vertx.executeBlocking(() -> {
-                Files.createDirectories(cacheFile.getParent());
-                return Files.createTempFile(cacheFile.getParent(), "dl-", ".tmp");
-            }, false).compose(temp -> {
+            diskReserve().compose(disk -> {
+                claim = disk.new Claim("the artifact cache");
+                // A known length is reserved whole before anything is written; any other as it arrives
+                if (length >= 0 && !claim.grow(length)) {
+                    return Future.failedFuture(new NoDiskRoom());
+                }
+                return vertx.executeBlocking(() -> {
+                    Files.createDirectories(cacheFile.getParent());
+                    return Files.createTempFile(cacheFile.getParent(), "dl-", ".tmp");
+                }, false);
+            }).compose(temp -> {
                 tempFile = temp;
                 return vertx.fileSystem().open(temp.toString(),
                         new io.vertx.core.file.OpenOptions().setCreate(true).setWrite(true));
             }).onSuccess(opened -> {
                 file = opened;
                 file.exceptionHandler(err -> {
+                    // A write still queued when the file was given up for lack of room
+                    if (uncached) return;
                     ProxyLog.warn("Disk write error caching " + ref + ": " + err.getMessage());
+                    if (!failed && !done) recordDeclined(ArtifactCacheStats.Declined.FAILED);
                     fail("Cache write error");
                 });
                 if (failed) {
@@ -950,8 +965,14 @@ class ArtifactCacheHandler {
                     resumeWhenWritable();
                 }
             }).onFailure(err -> {
-                ProxyLog.warn("Failed to open temp file for caching: " + err.getMessage());
-                if (tempFile != null) discardTempFile();
+                if (err instanceof NoDiskRoom) {
+                    ProxyLog.trace("Not caching " + ref + ": no disk room for its " + length + " bytes");
+                    recordDeclined(ArtifactCacheStats.Declined.NO_DISK_ROOM);
+                } else {
+                    ProxyLog.warn("Failed to open temp file for caching: " + err.getMessage());
+                    if (!failed) recordDeclined(ArtifactCacheStats.Declined.FAILED);
+                }
+                discardTempFile();
                 if (failed) return;
                 if (current == null || clientGone) {
                     fail("Cache write error");
@@ -966,6 +987,11 @@ class ArtifactCacheHandler {
 
         private void clientLeft() {
             if (failed || done || clientGone) return;
+            if (uncached) {
+                // Nobody to send it to, and nowhere to keep it
+                fail("Client left");
+                return;
+            }
             ProxyLog.info("Client left before " + ref + " was downloaded (" + received
                     + " of " + length + " bytes); finishing it for the cache");
             clientGone = true;
@@ -982,9 +1008,17 @@ class ArtifactCacheHandler {
                 received += chunk.length();
                 resumes = 0;
                 clientActive = upstreamActive = System.nanoTime();
+                if (!uncached && received > claim.claimed()
+                        && !claim.grow(Math.max(received - claim.claimed(), CLAIM_STEP))) {
+                    stopCaching();
+                    if (failed) return;
+                }
                 if (!clientGone) clientResp.write(chunk);
-                file.write(chunk);
-                if (clientBackedUp() || file.writeQueueFull()) {
+                if (!uncached) {
+                    var held = claim;
+                    file.write(chunk).onSuccess(v -> held.wrote(chunk.length()));
+                }
+                if (clientBackedUp() || fileBackedUp()) {
                     upResp.hold();
                     waitingForDrain = true;
                     resumeWhenWritable();
@@ -1012,7 +1046,7 @@ class ArtifactCacheHandler {
                     clientActive = System.nanoTime();
                     resumeWhenWritable();
                 });
-            } else if (file.writeQueueFull()) {
+            } else if (fileBackedUp()) {
                 file.drainHandler(v -> resumeWhenWritable());
             } else if (current != null) {
                 if (waitingForDrain) {
@@ -1029,6 +1063,23 @@ class ArtifactCacheHandler {
 
         private boolean clientBackedUp() {
             return !clientGone && clientResp.writeQueueFull();
+        }
+
+        private boolean fileBackedUp() {
+            return !uncached && file.writeQueueFull();
+        }
+
+        /**
+         * The disk has no room for the rest of a body whose length was not known up front: the
+         * temp file is given up and the rest goes to the client alone, or, with nobody waiting,
+         * the download ends.
+         */
+        private void stopCaching() {
+            uncached = true;
+            ProxyLog.trace("Not caching " + ref + ": no disk room past " + received + " bytes");
+            recordDeclined(ArtifactCacheStats.Declined.NO_DISK_ROOM);
+            discardTempFile();
+            if (clientGone) fail("No disk room");
         }
 
         /**
@@ -1092,6 +1143,10 @@ class ArtifactCacheHandler {
 
         private void complete() {
             finish();
+            if (uncached) {
+                if (!clientGone) clientResp.end();
+                return;
+            }
             // Named before the client can hear the end, so its next request waits for the commit (#2491)
             var committed = Promise.<Void>promise();
             // A second download of the same file in flight is waited for too, so its commit is never hidden
@@ -1101,7 +1156,7 @@ class ArtifactCacheHandler {
                 // compose, so a throw from the function is a failure and the promise below still completes
                 Future.<Void>succeededFuture().compose(v -> verification.expected().apply(first)).onComplete(ar -> vertx.executeBlocking(() -> {
                     finalizeCacheFile(tempFile, cacheFile, ref, isGzip,
-                            verification, ar.succeeded() ? ar.result() : null);
+                            verification, ar.succeeded() ? ar.result() : null, claim);
                     return null;
                 }, false).onComplete(done -> (earlier == null ? Future.<Void>succeededFuture()
                         : earlier.future().timeout(CLIENT_READ_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS))
@@ -1233,41 +1288,101 @@ class ArtifactCacheHandler {
             if (file != null) discardTempFile();
         }
 
+        /** Close and delete the temp file, if there is one yet, and give its disk space back; once. */
         private void discardTempFile() {
+            if (discarded) return;
+            discarded = true;
             var closed = file != null ? file.close() : Future.<Void>succeededFuture();
+            var temp = tempFile;
+            var held = claim;
             closed.onComplete(v -> vertx.executeBlocking(() -> {
-                Files.deleteIfExists(tempFile);
+                if (temp != null) Files.deleteIfExists(temp);
                 return null;
-            }, false).onFailure(err -> ProxyLog.warn("Could not delete " + tempFile + ": " + err.getMessage())));
+            }, false).onComplete(deleted -> {
+                if (held != null) held.dropped();
+                if (deleted.failed()) ProxyLog.warn("Could not delete " + temp + ": " + deleted.cause().getMessage());
+            }));
         }
     }
 
+    /** The cache's reserve refused a download's known length. */
+    private static final class NoDiskRoom extends RuntimeException {
+        NoDiskRoom() {
+            super("no disk room", null, false, false);
+        }
+    }
+
+    /**
+     * Verify the downloaded {@code tempFile} and commit it as {@code cacheFile}, or delete it.
+     * {@code claim} holds its disk space and is settled here: kept for a commit, else dropped.
+     */
     private void finalizeCacheFile(Path tempFile, Path cacheFile, String ref, boolean isGzip,
-                                   Verification verification, byte[] expected) {
+                                   Verification verification, byte[] expected, DiskReserve.Claim claim) {
+        var kept = false;
         try {
             var checksum = verification.checksum();
-            // Only a download that can be verified is worth expanding
-            if (expected != null && isGzip && !gunzipBounded(tempFile, cacheFile.getParent())) {
-                warnOverExpanding(ref, Files.size(tempFile));
+            if (expected == null) {
+                ProxyLog.trace("No usable " + checksum.extension + " for " + ref + ", not caching");
+                recordDeclined(ArtifactCacheStats.Declined.NO_CHECKSUM);
                 Files.deleteIfExists(tempFile);
                 return;
             }
-            if (expected == null) {
-                ProxyLog.trace("No usable " + checksum.extension + " for " + ref + ", not caching");
+            // Only a download that can be verified is worth expanding
+            var expanded = isGzip ? gunzipBounded(tempFile, cacheFile.getParent(), claim) : Gunzip.EXPANDED;
+            if (expanded != Gunzip.EXPANDED) {
+                if (expanded == Gunzip.OVER_BOUND) {
+                    warnOverExpanding(ref, Files.size(tempFile));
+                    recordDeclined(ArtifactCacheStats.Declined.OVER_GZIP_BOUND);
+                } else {
+                    ProxyLog.trace("Not caching " + ref + ": no disk room to expand its gzip body");
+                    recordDeclined(ArtifactCacheStats.Declined.NO_DISK_ROOM);
+                }
                 Files.deleteIfExists(tempFile);
-            } else switch (VerifiedArtifactStore.verifyAndCommit(tempFile, cacheFile, checksum, expected,
+                return;
+            }
+            switch (VerifiedArtifactStore.verifyAndCommit(tempFile, cacheFile, checksum, expected,
                     verification.storeSidecar(), verification.alongside(), verification.lookedUp())) {
-                case COMMITTED -> ProxyLog.trace("Cached: " + ref + " (" + checksum.extension + " verified, " +
-                        formatSize(Files.size(cacheFile)) + ")");
+                case COMMITTED -> {
+                    kept = true;
+                    ProxyLog.trace("Cached: " + ref + " (" + checksum.extension + " verified, " +
+                            formatSize(Files.size(cacheFile)) + ")");
+                }
                 case SUPERSEDED -> ProxyLog.trace("Not caching " + ref
                         + ": upstream confirmed the cached copy after this download's lookup");
-                case REJECTED -> ProxyLog.trace("Cache: " + checksum.extension + " mismatch for " +
-                        ref + ", not caching");
+                case REJECTED -> {
+                    ProxyLog.trace("Cache: " + checksum.extension + " mismatch for " + ref + ", not caching");
+                    recordDeclined(ArtifactCacheStats.Declined.MISMATCH);
+                }
             }
         } catch (Exception e) {
             ProxyLog.trace("Failed to finalize cache for " + ref + ": " + e.getMessage());
+            recordDeclined(ArtifactCacheStats.Declined.FAILED);
             try { Files.deleteIfExists(tempFile); } catch (IOException ignored) {}
+        } finally {
+            if (kept) claim.kept();
+            else claim.dropped();
         }
+    }
+
+    /** How much more a download or expansion of unknown size reserves at a time, so not every chunk asks. */
+    static final long CLAIM_STEP = 1024 * 1024;
+
+    // The cache's reserve of free disk (#2982), made at the first download; a test may set its own
+    volatile DiskReserve diskReserve;
+
+    /** The cache's reserve of free disk, made at the first download (blocking: it samples the filesystem). */
+    private Future<DiskReserve> diskReserve() {
+        var made = diskReserve;
+        if (made != null) return Future.succeededFuture(made);
+        return vertx.executeBlocking(() -> {
+            synchronized (this) {
+                if (diskReserve == null) {
+                    Files.createDirectories(Environment.cacheDir());
+                    diskReserve = DiskReserve.of("the artifact cache", Environment.cacheDir());
+                }
+                return diskReserve;
+            }
+        }, false);
     }
 
     // Artifacts already warned about for expanding past the gzip bound, by reference
@@ -1302,11 +1417,15 @@ class ArtifactCacheHandler {
                 : compressed * GUNZIP_RATIO);
     }
 
+    /** How {@link #gunzipBounded} ended. */
+    enum Gunzip { EXPANDED, OVER_BOUND, NO_ROOM }
+
     /**
      * Replace {@code file} with its gzip decompression, written in {@code dir}, or delete what was
-     * written and return false once it would grow past {@link #gunzipLimit}: nothing past it reaches disk.
+     * written once it would grow past {@link #gunzipLimit} or eat into the disk's reserve, which
+     * {@code claim} grows on as it writes: nothing past either reaches disk.
      */
-    static boolean gunzipBounded(Path file, Path dir) throws IOException {
+    static Gunzip gunzipBounded(Path file, Path dir, DiskReserve.Claim claim) throws IOException {
         var limit = gunzipLimit(Files.size(file));
         var decompFile = Files.createTempFile(dir, "gz-", ".tmp");
         try {
@@ -1316,15 +1435,22 @@ class ArtifactCacheHandler {
                  var decompOut = Files.newOutputStream(decompFile)) {
                 var buffer = new byte[64 * 1024];
                 long written = 0;
+                long room = 0;
                 for (int n; (n = gzIn.read(buffer)) > 0; ) {
-                    if (n > limit - written) return false;
+                    if (n > limit - written) return Gunzip.OVER_BOUND;
+                    if (written + n > room) {
+                        var more = Math.max(n, CLAIM_STEP);
+                        if (!claim.grow(more)) return Gunzip.NO_ROOM;
+                        room += more;
+                    }
                     decompOut.write(buffer, 0, n);
+                    claim.wrote(n);
                     written += n;
                 }
             }
             Files.move(decompFile, file, StandardCopyOption.REPLACE_EXISTING);
             decompFile = null;
-            return true;
+            return Gunzip.EXPANDED;
         } finally {
             if (decompFile != null) {
                 try { Files.deleteIfExists(decompFile); } catch (IOException ignored) {}
@@ -2267,6 +2393,11 @@ class ArtifactCacheHandler {
         scheduleCacheStats();
     }
 
+    private void recordDeclined(ArtifactCacheStats.Declined why) {
+        cacheStats.recordDeclined(why);
+        scheduleCacheStats();
+    }
+
     private void recordNpmHit(long size) {
         cacheStats.recordNpm(size);
         scheduleCacheStats();
@@ -2292,6 +2423,9 @@ class ArtifactCacheHandler {
         if (npmSummary != null) ProxyLog.trace(npmSummary);
         var registrySummary = cacheStats.drainRegistry();
         if (registrySummary != null) ProxyLog.trace(registrySummary);
+        // Not trace like the hits: a build downloading the same artifacts every run is told why
+        var declined = cacheStats.drainDeclined();
+        if (declined != null) ProxyLog.info(declined);
     }
 
     // Artifacts with a background confirmation queued or in flight, so overlapping hits queue one; the

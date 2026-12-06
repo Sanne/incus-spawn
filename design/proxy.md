@@ -597,9 +597,16 @@ A spool is only ever used on its own event loop: a replay asked for elsewhere (t
 So the heap held for bodies is the budget plus what Netty holds for any connection, a few TLS records each, whatever the size or the number of bodies.
 `DiskReserve` keeps the host's disk from filling: the spool leaves free min(15% of the filesystem, 4 GiB), journald's `SystemKeepFree` default, the rule the same host's logger keeps (3 GiB on 20 GiB, 4 GiB on 2 TiB; 5% would keep about 100 GiB on 2 TiB).
 Free space is sampled off the event loop every 8 MiB written or every second, and a write is admitted only if the sample, less every write pending and every write completed since the sample began, leaves the reserve free.
-The confirmed cache and the artifact cache keep the same reserve: the confirmed cache for the filesystem of its directory, the artifact cache one for the filesystem of `~/.cache/incus-spawn`, so a cache root under it symlinked onto another disk is not guarded.
-A reserve warns in the proxy log once when the disk is nearly full and once when a sample shows room again (#2982), so a store that stopped storing does not look like one working normally.
-Nearly full means a write was refused with the headroom past the reserve under `DiskReserve.SHORT_HEADROOM`, and room again means a sample with twice that, so a disk hovering at the line does not repeat the warning.
+The confirmed cache and the artifact cache keep the same reserve, and every store on one filesystem shares one `DiskReserve` (`DiskReserve.of`, keyed by the filesystem), so each counts the others' pending writes (#2982).
+Two reserves of one disk would each see the whole headroom, and a large download in one cache and a large fill in the other could together write past it, as one fill alone could before pending fills were counted.
+The confirmed cache asks for the filesystem of its directory, and the artifact cache for that of `~/.cache/incus-spawn`, so a cache root under it symlinked onto another disk is not guarded.
+The key is the mount, as Java's `FileStore` compares them, not the device under it: two btrfs subvolumes or two bind mounts of one disk get a reserve each, and do not count each other's writes.
+The caches stop short of the spool: a cache's write is admitted only while it leaves `DiskReserve.SPOOL_SHARE` free above the reserve, and the spool's down to the reserve itself (`DiskReserve.Floor`).
+A cache's copy is served whether it is stored or not, while a body the spool cannot hold is answered `507`, so a large download pending in a cache must never refuse a request body such as a `git push`.
+This gives up that much of the disk for the caches on a nearly full host: they stop storing, and serve uncached, while that share is still free.
+A reserve warns in the proxy log once when the disk is nearly full for a floor and once when a sample shows room again (#2982), so a store that stopped storing does not look like one working normally.
+Nearly full means a write was refused with the headroom past its floor under `DiskReserve.SHORT_HEADROOM`, and room again means a sample with twice that, so a disk hovering at the line does not repeat the warning.
+The caches' warning and the spool's are separate, so a cache reaching its floor does not hide the spool reaching its own.
 One write larger than ample headroom, such as a multi-GiB image layer, is refused with a line of its own, at most once per `DiskReserve.OVERSIZED_LOG_MILLIS`, and does not count as a full disk: smaller writes are still stored, and the next real full disk is still said.
 A body that does not fit is answered `507 Insufficient Storage`, naming the host's free space and not the body, with nothing sent upstream.
 The connection closes once the rest of the body has been read and dropped, once none has come for 5 s, or 30 s after the 507 however it keeps coming (#1617): nginx's `lingering_timeout` and `lingering_time` (`LingeringClose`, which the plain relay shares).
@@ -735,6 +742,7 @@ Only an unreachable upstream serves an older one.
   A confirmation time in the future (a clock stepped back) is not trusted.
   Hits are not logged one by one: at thousands per build, a line each on the event loop cost more than a hit served on trust.
   `ArtifactCacheStats` counts Maven/Gradle hits by kind alongside npm and registry blob hits, and the first hit after a quiet spell schedules summary lines 5 s later, so an idle proxy neither logs nor wakes up for it.
+  Downloads not cached are counted the same way, by reason (no usable checksum, a checksum mismatch, past the gzip bound, no disk room, or a temp file that could not be written or read back, such as a corrupt gzip body), and summarized at `INFO` rather than trace (#2982): a build that downloads the same artifacts on every run would otherwise only look slow.
   Evictions, errors and newly cached artifacts are still logged individually.
 - *Confirm a hit* (past the tiers).
   The repository's `Revalidation` says how (`CachedRepository`, one per repository, matched by the longest path prefix on its domain); a path under no repository is never cached (`VerifiedArtifactStoreTest` fails if a built-in Maven/Gradle domain lacks one, `MavenRepositoriesTest` holds what a declared one must say).
@@ -764,6 +772,9 @@ Only an unreachable upstream serves an older one.
   A few kilobytes of crafted gzip expand to gigabytes, and only the checksum, read after the whole file, would reject them, so without a bound such a miss could fill the cache's disk first.
   The bound gives up only caching an artifact that compresses far better than artifacts do: such an artifact is downloaded again on every request, never failed.
   The proxy log warns once per artifact, since such a body is likely crafted or from a misbehaving mirror, and a slower build would otherwise be the only sign.
+  The temp files of a miss, the download and its expansion alike, are held under the shared per-filesystem `DiskReserve` at the caches' floor (#2982, "A body the proxy must hold" above): a known length is reserved whole before the file exists, and an unknown length or an expansion as it is written, in steps of `ArtifactCacheHandler.CLAIM_STEP`.
+  A miss the disk has no room for is still served whole and only not cached: refused before its first byte, it is relayed as any response is; refused midway, the temp file is deleted and the rest goes to the client alone, or the download ends when no client is waiting.
+  A host short of disk therefore downloads every miss again, which the reserve's warning and the summary of downloads not cached say.
   A content-addressed body (an OCI blob or manifest, an npm tarball) that upstream mislabels `gzip` therefore fails the client's digest check as it would without the proxy, and is not cached, since the digest is over the bytes as sent.
   A host `~/.m2` copy is the exception: its checksum is fetched first, and a matching copy is imported instead of downloading, with `Files.copy`, never a hardlink.
   On JDK 25 `Files.copy` clones where the filesystem can (`copy_file_range`, which btrfs and XFS turn into a reflink, verified in the native image too; `clonefile` on APFS), so the copy costs no space there.
