@@ -654,6 +654,8 @@ quay.io does not limit anonymous pulls except under abuse, and ghcr.io publishes
   The realm must be an `https` URL on a registry domain with no port, and the token request follows no redirect, so a registry's challenge cannot send the proxy anywhere else.
   The scope is the proxy's own, never the challenge's.
   The check runs after a manifest's fetch and after its confirmed hits, at most every 6 hours per digest and proxy, since a manifest that never moves is never fetched again.
+  The proxy remembers when it checked a bounded number of digests (`ArtifactCacheHandler.MAX_PUBLIC_CHECKS`).
+  A full map first forgets the checks older than that interval, then the check made longest ago, so that digest may be checked again sooner.
   A digest new to the repository is therefore checked at its first fetch, and is not served during a throttle until that check got an answer.
   The marker is there exactly while the last check that got an answer found the digest public: a `5xx`, a `429` or a failed exchange leaves it as it was, so a flaky registry does not drop the marker exactly when it is needed.
 - There are no confirmation tiers for tags: every hit is confirmed, since the `HEAD` costs no pull, so `:latest` is never served stale while the registry answers.
