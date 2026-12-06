@@ -441,9 +441,10 @@ Incus doesn't ping exec sockets, and a pong written from the reader thread would
 Event messages are read with `readMessage()`, which reassembles fragmented frames: the exec path could ignore frame boundaries because its payloads are byte streams, but an event is one JSON document per message.
 
 **A cheap refresh path.**
-`reloadData()` does far more than list instances -- it re-reads every YAML definition, measures pool usage, reads btrfs accounting status (an agent round trip on macOS), may run a privileged rfer probe, and checks proxy health -- all on the UI thread.
-Running that per event would stall the UI during bursts (`isx clean`, a template rebuild's create/rename/delete).
-So events drive a *light* refresh: the instance listing and pool usage are fetched on a background thread and merged on the UI thread with the definitions already in memory, reusing the last full reload's disk-accounting results.
+`reloadData()` does far more than list instances -- it re-reads every YAML definition, measures pool usage, reads btrfs accounting status (an agent round trip on macOS), and may run a privileged rfer probe -- all on the UI thread.
+Proxy health and macOS appliance-skew checks still ride `reloadData()`'s cadence, but run off the UI thread on virtual threads and request a repaint only when their result changes.
+Running `reloadData()` per event would stall the UI during bursts (`isx clean`, a template rebuild's create/rename/delete).
+So events -- and intermediate pending-operation markers while a background task runs -- drive a *light* refresh: the instance listing and pool usage are fetched on a background thread and merged on the UI thread with the definitions already in memory, reusing the last full reload's disk-accounting results.
 Definitions cannot change because an instance did, and the accounting reads are deliberately on their own cadence ("the privileged read is rare, not per-refresh").
 Full reloads remain on `r`, on TUI re-entry and after the TUI's own background tasks, and a generation counter discards a light result that a full reload overtook.
 
