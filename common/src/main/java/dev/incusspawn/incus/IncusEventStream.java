@@ -12,6 +12,12 @@ public interface IncusEventStream extends AutoCloseable {
     /** Block until the next event and return its raw JSON, or null once the stream has closed. */
     String next() throws IOException;
 
+    /** Block until the next event and return its raw UTF-8 JSON bytes, or null once closed. */
+    default byte[] nextBytes() throws IOException {
+        var text = next();
+        return text == null ? null : text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    }
+
     @Override
     void close(); // best-effort, no throw
 }

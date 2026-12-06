@@ -66,8 +66,8 @@ class TuiRenameTest {
             tui.handleEvent(key, runner);
         }
 
-        // Only rename's own check reads the new name: host integration reuses that read.
-        assertEquals(2, daemon.requests().stream().filter("GET /1.0/instances/alpha2"::equals).count(),
+        // Only rename's own check reads the new name once: host integration reuses that read.
+        assertEquals(1, daemon.requests().stream().filter("GET /1.0/instances/alpha2"::equals).count(),
                 daemon.requests().toString());
         assertTrue(daemon.client().exists("alpha2"), daemon.requests().toString());
         var sshConfig = Files.readString(Environment.sshConfigFile());

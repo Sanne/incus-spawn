@@ -8,7 +8,6 @@ import java.net.UnixDomainSocketAddress;
 import java.nio.channels.Channels;
 import java.nio.channels.ClosedByInterruptException;
 import java.nio.channels.SocketChannel;
-import java.nio.charset.StandardCharsets;
 import java.util.Map;
 
 /**
@@ -139,7 +138,7 @@ final class KeepAliveConnection {
 
     private void writeRequest(String method, String path, String contentType,
                              Map<String, String> extraHeaders, byte[] body) throws IOException {
-        var header = new StringBuilder();
+        var header = new StringBuilder(128 + path.length());
         header.append(method).append(' ').append(path).append(" HTTP/1.1\r\n");
         header.append("Host: localhost\r\n");
         header.append("Accept: application/json\r\n");
@@ -152,9 +151,7 @@ final class KeepAliveConnection {
         }
         header.append("Content-Length: ").append(body.length).append("\r\n\r\n");
         try {
-            out.write(header.toString().getBytes(StandardCharsets.US_ASCII));
-            if (body.length > 0) out.write(body);
-            out.flush();
+            UnixSocketTransport.writeHttpFrame(out, header.toString(), body);
         } catch (ClosedByInterruptException e) {
             // The caller was interrupted, which closed the channel: not a stale connection, and
             // a retry would fail at once on the same interrupt.

@@ -30,7 +30,6 @@ public final class VmAgentClient {
 
     private static final String VERSION_UNAVAILABLE = "";
     private static volatile String cachedApplianceVersion;
-
     private VmAgentClient() {}
 
     /** Send a raw verb; returns the trimmed response, or empty if the agent is unreachable. */
@@ -51,12 +50,9 @@ public final class VmAgentClient {
         if (!Files.exists(socketPath)) return Optional.empty();
         var addr = UnixDomainSocketAddress.of(socketPath.toString());
         try (var ch = SocketChannel.open(StandardProtocolFamily.UNIX)) {
-            var watchdog = Thread.ofVirtual().start(() -> {
-                try {
-                    Thread.sleep(TIMEOUT_SECONDS * 1000L);
-                    ch.close();
-                } catch (InterruptedException | IOException ignored) {}
-            });
+            var watchdog = dev.incusspawn.incus.TransportTimer.shared().schedule(() -> {
+                try { ch.close(); } catch (IOException ignored) {}
+            }, TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS);
             try {
                 ch.connect(addr);
                 var out = Channels.newOutputStream(ch);
@@ -65,7 +61,7 @@ public final class VmAgentClient {
                 var body = Channels.newInputStream(ch).readAllBytes();
                 return Optional.of(new String(body, StandardCharsets.UTF_8).strip());
             } finally {
-                watchdog.interrupt();
+                watchdog.cancel(false);
             }
         } catch (IOException e) {
             return Optional.empty();

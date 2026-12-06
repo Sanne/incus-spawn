@@ -94,12 +94,12 @@ final class OperationWatcher implements AutoCloseable {
 
     private void read() {
         try {
-            String message;
-            while ((message = stream.next()) != null) {
+            byte[] message;
+            while ((message = stream.nextBytes()) != null) {
                 End end;
                 String id;
                 try {
-                    var event = JqValues.parseStrict(message.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    var event = JqValues.parseStrict(message);
                     if (!"operation".equals(event.pathText("type", ""))) continue;
                     var op = event.getField("metadata");
                     id = op.pathText("id", "");
