@@ -44,7 +44,30 @@ final class GuestStderr extends OutputStream {
 
     @Override
     public synchronized void write(byte[] b, int off, int len) {
-        for (int i = off; i < off + len; i++) write(b[i]);
+        int end = off + len;
+        int pos = off;
+        while (pos < end) {
+            if (line.size() >= MAX_LINE) {
+                write(b[pos++] & 0xFF);
+                continue;
+            }
+            int limit = Math.min(end, pos + (MAX_LINE - line.size()));
+            int nl = -1;
+            for (int i = pos; i < limit; i++) {
+                if (b[i] == '\n') {
+                    nl = i;
+                    break;
+                }
+            }
+            if (nl >= 0) {
+                line.write(b, pos, nl - pos + 1);
+                emit();
+                pos = nl + 1;
+            } else {
+                line.write(b, pos, limit - pos);
+                pos = limit;
+            }
+        }
     }
 
     @Override

@@ -668,8 +668,7 @@ public final class SshKeyManager {
             if (Files.exists(config)) {
                 var content = Files.readString(config);
                 afterConfigRead.run();
-                var blocks = parseWithoutHostBlocks(content, instanceName);
-                blocks = parseWithoutHostBlocks(String.join("\n", blocks), startAlias(instanceName));
+                var blocks = parseWithoutHostBlocks(content, instanceName, startAlias(instanceName));
                 writeIfChanged(content, String.join("\n", blocks));
             }
             // Its pinned keys go with it: a later instance of that name has its own (#1863)
@@ -771,6 +770,10 @@ public final class SshKeyManager {
      * the named Host block.
      */
     private static List<String> parseWithoutHostBlocks(String content, String instanceName) {
+        return parseWithoutHostBlocks(content, instanceName, null);
+    }
+
+    private static List<String> parseWithoutHostBlocks(String content, String instanceName, String alsoRemove) {
         var result = new ArrayList<String>();
         var lines = content.lines().toList();
         boolean skipping = false;
@@ -778,7 +781,8 @@ public final class SshKeyManager {
         for (var line : lines) {
             var trimmed = line.strip();
             if (trimmed.startsWith("Host ")) {
-                skipping = isHostFor(trimmed, instanceName);
+                skipping = isHostFor(trimmed, instanceName)
+                        || (alsoRemove != null && isHostFor(trimmed, alsoRemove));
                 if (!skipping) result.add(line);
             } else if (skipping) {
                 if (!trimmed.isEmpty() && !trimmed.startsWith("#") && !Character.isWhitespace(line.charAt(0))) {

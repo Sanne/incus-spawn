@@ -1,6 +1,7 @@
 package dev.incusspawn.command;
 
 import dev.incusspawn.RuntimeServices;
+import dev.incusspawn.config.Jjq;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.InstanceUpdate;
 import dev.incusspawn.incus.Metadata;
@@ -49,11 +50,12 @@ public class PurposeCommand extends BaseCommand {
             BuildOutput.error("--clear takes no text.");
             return CommandResult.valueOf(1);
         }
-        if (!incus.exists(name)) {
+        var read = incus.readInstance(name);
+        if (Jjq.isMissing(read.metadata())) {
             BuildOutput.error("no instance named '" + shown + "' found.", "Run 'isx list' to see available instances.");
             return CommandResult.valueOf(1);
         }
-        var config = incus.readInstance(name).metadata().path("config");
+        var config = read.metadata().path("config");
         var type = config.pathText(Metadata.TYPE, "");
         if (Metadata.TYPE_BASE.equals(type) || Metadata.TYPE_PROJECT.equals(type)) {
             BuildOutput.error(shown + " is a template, and a purpose is for instances only.");
@@ -65,7 +67,7 @@ public class PurposeCommand extends BaseCommand {
             return CommandResult.SUCCESS;
         }
         if (clear) {
-            incus.updateFresh(name, new InstanceUpdate().unset(Metadata.PURPOSE));
+            incus.update(name, read, new InstanceUpdate().unset(Metadata.PURPOSE));
             BuildOutput.success("Cleared the purpose of " + shown);
             return CommandResult.SUCCESS;
         }
@@ -75,7 +77,7 @@ public class PurposeCommand extends BaseCommand {
             BuildOutput.error(problem + "; to remove the purpose, use --clear");
             return CommandResult.valueOf(1);
         }
-        incus.updateFresh(name, new InstanceUpdate().config(Metadata.PURPOSE, purpose));
+        incus.update(name, read, new InstanceUpdate().config(Metadata.PURPOSE, purpose));
         BuildOutput.success("Set the purpose of " + shown);
         return CommandResult.SUCCESS;
     }

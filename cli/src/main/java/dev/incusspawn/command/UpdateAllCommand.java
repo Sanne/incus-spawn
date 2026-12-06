@@ -49,17 +49,20 @@ public class UpdateAllCommand extends BaseCommand {
     int updateAll(IncusClient incus) {
         var instances = incus.list();
         var templates = new ArrayList<String>();
+        var profileByName = new java.util.HashMap<String, String>();
 
         // Collect base images first, then project images (order matters for dependencies)
         for (var instance : instances) {
             var name = instance.get("name");
             // A build's or an update's copy, which the update of its template deletes (#1760)
             if (name.endsWith(BuildCommand.REBUILDING_SUFFIX)) continue;
-            var type = instance.get("isx-type"); // the listing carries the type: no request per instance
+            var type = instance.get("isx-type"); // the listing carries type and profile: no request per instance
             if (Metadata.TYPE_BASE.equals(type)) {
                 templates.add(0, name); // bases first
+                profileByName.put(name, instance.getOrDefault("isx-profile", ""));
             } else if (Metadata.TYPE_PROJECT.equals(type)) {
                 templates.add(name);
+                profileByName.put(name, instance.getOrDefault("isx-profile", ""));
             }
         }
 
@@ -71,8 +74,8 @@ public class UpdateAllCommand extends BaseCommand {
         var defs = ImageDef.loadAll();
         var resolved = new LinkedHashMap<String, ImageDef>();
         for (var name : templates) {
-            var profile = incus.configGet(name, Metadata.PROFILE);
-            var templateName = (profile != null && !profile.isEmpty()) ? profile : name;
+            var profile = profileByName.getOrDefault(name, "");
+            var templateName = !profile.isEmpty() ? profile : name;
             resolved.put(name, defs.get(templateName));
         }
 

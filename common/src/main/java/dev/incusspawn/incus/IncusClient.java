@@ -2268,7 +2268,7 @@ public class IncusClient {
 
     public void deleteIfExists(String name) {
         var meta = instanceMetadata(name);
-        if (meta != null) {
+        if (!dev.incusspawn.config.Jjq.isMissing(meta)) {
             delete(name, true, meta);
         }
     }
@@ -2286,7 +2286,7 @@ public class IncusClient {
                 Map.of("name", newName, "migration", false));
         if (!resp.isSuccess()) throw new IncusException("Failed to rename " + oldName + " to " + newName);
         var meta = instanceMetadata(newName);
-        if (meta == null || exists(oldName)) {
+        if (dev.incusspawn.config.Jjq.isMissing(meta) || exists(oldName)) {
             throw new IncusException("Incus reported renaming " + oldName + " to " + newName
                     + ", but it does not list the instance under the new name");
         }
@@ -2891,11 +2891,14 @@ public class IncusClient {
         }
         var result = new ArrayList<Map<String, String>>();
         for (var instance : resp.body().getField("metadata").asList()) {
+            var config = instance.path("config");
             result.add(Map.of(
                     "name", instance.path("name").asText(""),
                     "status", instance.path("status").asText(""),
                     "type", instance.path("type").asText(""),
-                    "isx-type", instance.path("config").path(Metadata.TYPE).asText("")
+                    "isx-type", config.path(Metadata.TYPE).asText(""),
+                    "isx-profile", config.path(Metadata.PROFILE).asText(""),
+                    "isx-parent", config.path(Metadata.PARENT).asText("")
             ));
         }
         return result;

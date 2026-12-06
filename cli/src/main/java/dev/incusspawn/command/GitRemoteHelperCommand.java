@@ -1,6 +1,7 @@
 package dev.incusspawn.command;
 
 import dev.incusspawn.config.ImageDef;
+import dev.incusspawn.config.Jjq;
 import dev.incusspawn.git.GitRemoteUtils;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.OutputFormat;
@@ -65,11 +66,12 @@ public class GitRemoteHelperCommand extends BaseCommand {
 
     private boolean checkInstanceRunning(dev.incusspawn.incus.IncusClient incus) {
         try {
-            if (!incus.exists(instance)) {
+            var meta = incus.instanceMetadata(instance);
+            if (Jjq.isMissing(meta)) {
                 BuildOutput.error("no instance named '" + OutputFormat.oneLine(instance) + "' found.", "Run 'isx list' to see available instances.");
                 return false;
             }
-            var status = incus.getInstanceStatus(instance);
+            var status = meta.path("status").asText("");
             if (!"Running".equalsIgnoreCase(status)) {
                 BuildOutput.error("'" + OutputFormat.oneLine(instance) + "' is not running: its status is " + OutputFormat.oneLine(status) + ".",
                         "Start it with 'isx start " + OutputFormat.oneLine(instance) + "', then run git again.");

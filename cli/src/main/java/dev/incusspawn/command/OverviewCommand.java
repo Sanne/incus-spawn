@@ -169,9 +169,38 @@ public class OverviewCommand extends BaseCommand {
     public static Reading read(IncusClient incus, List<InstanceInfo> instances, EventLogReader.Log log,
                                SpawnConfig config, PullRequestStates.GitHub github, KeptReads kept,
                                java.util.function.Consumer<String> failed) {
+        return read(incus, instances, () -> log, config, github, kept, failed);
+    }
+
+    static Reading read(IncusClient incus, List<InstanceInfo> instances,
+                        java.util.function.Supplier<EventLogReader.Log> logSupplier,
+                        SpawnConfig config, PullRequestStates.GitHub github, KeptReads kept,
+                        java.util.function.Consumer<String> failed) {
         try (var pool = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
-            var pulls = pool.submit(() -> PullRequestStates.read(instances, log, config, github, failed));
+            var logFuture = pool.submit(logSupplier::get);
+            var pulls = pool.submit(() -> {
+                EventLogReader.Log log;
+                try {
+                    log = logFuture.get();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return Map.<String, Map<EventLogReader.PullRequest, PullRequestStates.State>>of();
+                } catch (java.util.concurrent.ExecutionException e) {
+                    throw new RuntimeException(e.getCause());
+                }
+                return PullRequestStates.read(instances, log, config, github, failed);
+            });
             var work = GuestRead.readAll(incus, instances, kept);
+            EventLogReader.Log log;
+            try {
+                log = logFuture.get();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                log = EventLogReader.Log.EMPTY;
+            } catch (java.util.concurrent.ExecutionException e) {
+                if (e.getCause() instanceof RuntimeException re) throw re;
+                throw new RuntimeException(e.getCause());
+            }
             try {
                 return new Reading(log, work, pulls.get());
             } catch (InterruptedException e) {
@@ -208,7 +237,7 @@ public class OverviewCommand extends BaseCommand {
         var host = config.get();
         var summaries = cache.get();
         var readings = kept.get();
-        var reading = read(incus, instances, eventLog.get(), host, github, readings, BuildOutput::warn);
+        var reading = read(incus, instances, eventLog, host, github, readings, BuildOutput::warn);
         reading = reading.withMerged(SessionMerge.mergeAll(instances, reading.guests(), host, model, summaries, BuildOutput::warn));
         // Only a listing of every instance says which were destroyed
         if (wanted == null) {

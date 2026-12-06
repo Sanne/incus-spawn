@@ -100,12 +100,13 @@ public final class BuildTools {
         }
         var resolved = new LinkedHashMap<String, ResolvedTool>();
         var explicitlyResolved = new HashSet<String>();
+        var configLoader = lazyConfig();
 
         for (var toolRef : imageDef.getTools()) {
             resolveWithDeps(toolRef.getName(), toolRef.getParams(), resolved,
                 new LinkedHashSet<>(), explicit, explicitlyResolved, true,
                 toolDefLoader, cdiTools, in(imageDef), quiet ? null : problem -> Warnings.warn(problem.message()),
-                autoAdded);
+                autoAdded, configLoader);
         }
         return new ArrayList<>(resolved.values());
     }
@@ -132,6 +133,7 @@ public final class BuildTools {
         var explicitlyResolved = new HashSet<String>();
         var checks = new ArrayList<EntryCheck>();
         var tools = imageDef.getTools();
+        var configLoader = lazyConfig();
         for (int i = 0; i < tools.size(); i++) {
             var problems = new ArrayList<Problem>();
             var before = new HashSet<>(resolved.keySet());
@@ -139,7 +141,7 @@ public final class BuildTools {
             try {
                 resolveWithDeps(tools.get(i).getName(), tools.get(i).getParams(), resolved,
                         new LinkedHashSet<>(), explicit, explicitlyResolved, true,
-                        toolDefLoader, cdiTools, in(imageDef), problems::add, new LinkedHashMap<>());
+                        toolDefLoader, cdiTools, in(imageDef), problems::add, new LinkedHashMap<>(), configLoader);
             } catch (IllegalArgumentException e) {
                 error = e.getMessage();
             }
@@ -216,13 +218,22 @@ public final class BuildTools {
      * build of several. {@code report} receives each problem, or is null for a quiet resolution.
      * {@code autoAdded} collects each implicitly added dependency with the tools that required it.
      */
+    private static java.util.function.Supplier<SpawnConfig> lazyConfig() {
+        var holder = new SpawnConfig[1];
+        return () -> {
+            if (holder[0] == null) holder[0] = SpawnConfig.load();
+            return holder[0];
+        };
+    }
+
     private static void resolveWithDeps(String name, Map<String, String> params,
                                   LinkedHashMap<String, ResolvedTool> resolved,
                                   LinkedHashSet<String> visiting, Set<String> explicit,
                                   Set<String> explicitlyResolved, boolean isExplicit,
                                   ToolDefLoader toolDefLoader, Iterable<ToolSetup> cdiTools, String in,
                                   java.util.function.Consumer<Problem> report,
-                                  Map<String, LinkedHashSet<String>> autoAdded) {
+                                  Map<String, LinkedHashSet<String>> autoAdded,
+                                  java.util.function.Supplier<SpawnConfig> configLoader) {
         var quiet = report == null;
         var requiredBy = visiting.isEmpty() ? null : visiting.getLast();
         if (!visiting.add(name)) {
@@ -232,7 +243,7 @@ public final class BuildTools {
             }
             return;
         }
-        var tool = findTool(name, toolDefLoader, cdiTools);
+        var tool = findTool(name, toolDefLoader, cdiTools, configLoader);
         if (tool == null) {
             if (!quiet) {
                 var ungated = findToolUngated(name, toolDefLoader, cdiTools);
@@ -325,14 +336,14 @@ public final class BuildTools {
                 if (!explicit.contains(depRef.getName()) && !visiting.contains(depRef.getName())) {
                     autoAdded.computeIfAbsent(depRef.getName(), k -> new LinkedHashSet<>()).add(name);
                 }
-                resolveWithDeps(depRef.getName(), depRef.getParams(), resolved, visiting, explicit, explicitlyResolved, false, toolDefLoader, cdiTools, in, report, autoAdded);
+                resolveWithDeps(depRef.getName(), depRef.getParams(), resolved, visiting, explicit, explicitlyResolved, false, toolDefLoader, cdiTools, in, report, autoAdded, configLoader);
             }
         } else {
             for (var dep : tool.requires()) {
                 if (!explicit.contains(dep) && !visiting.contains(dep)) {
                     autoAdded.computeIfAbsent(dep, k -> new LinkedHashSet<>()).add(name);
                 }
-                resolveWithDeps(dep, Map.of(), resolved, visiting, explicit, explicitlyResolved, false, toolDefLoader, cdiTools, in, report, autoAdded);
+                resolveWithDeps(dep, Map.of(), resolved, visiting, explicit, explicitlyResolved, false, toolDefLoader, cdiTools, in, report, autoAdded, configLoader);
             }
         }
 
@@ -343,13 +354,19 @@ public final class BuildTools {
         visiting.remove(name);
     }
 
-    private static ToolSetup findTool(String name, ToolDefLoader toolDefLoader, Iterable<ToolSetup> cdiTools) {
+    private static ToolSetup findTool(String name, ToolDefLoader toolDefLoader, Iterable<ToolSetup> cdiTools,
+                                      java.util.function.Supplier<SpawnConfig> configLoader) {
         var tool = toolDefLoader.find(name);
-        if (tool != null) return isFeatureGated(tool) ? null : tool;
+        if (tool != null) return isFeatureGated(tool, configLoader) ? null : tool;
         for (var t : cdiTools) {
-            if (t.name().equals(name)) return isFeatureGated(t) ? null : t;
+            if (t.name().equals(name)) return isFeatureGated(t, configLoader) ? null : t;
         }
         return null;
+    }
+
+    private static boolean isFeatureGated(ToolSetup tool, java.util.function.Supplier<SpawnConfig> configLoader) {
+        var feature = tool.feature();
+        return feature != null && !configLoader.get().isFeatureEnabled(feature);
     }
 
     static boolean isFeatureGated(ToolSetup tool) {
