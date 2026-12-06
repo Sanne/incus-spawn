@@ -142,12 +142,21 @@ final class ChatGptRoute {
     static boolean safeTarget(String target, Pattern allowed) {
         if (target == null || target.isEmpty() || target.charAt(0) != '/') return false;
         if (!allowed.matcher(target).matches()) return false;
-        var q = target.indexOf('?');
-        var path = q < 0 ? target : target.substring(0, q);
-        for (var segment : path.substring(1).split("/", -1)) {
-            if (segment.isEmpty() || segment.equals(".") || segment.equals("..")) return false;
+        int q = target.indexOf('?');
+        int pathEnd = q < 0 ? target.length() : q;
+        int segStart = 1;
+        while (true) {
+            int slash = target.indexOf('/', segStart);
+            int segEnd = slash < 0 || slash >= pathEnd ? pathEnd : slash;
+            int len = segEnd - segStart;
+            if (len == 0
+                    || (len == 1 && target.charAt(segStart) == '.')
+                    || (len == 2 && target.charAt(segStart) == '.' && target.charAt(segStart + 1) == '.')) {
+                return false;
+            }
+            if (segEnd == pathEnd) return true;
+            segStart = segEnd + 1;
         }
-        return true;
     }
 
     private static final Pattern SAFE_TARGET = Pattern.compile("[A-Za-z0-9/._~+=&?-]{1,512}");
@@ -390,7 +399,7 @@ final class ChatGptRoute {
     static String shapeProblem(MultiMap headers, String domain, String target, String sni, Pattern safeTarget) {
         for (var name : SINGLE_HEADERS) {
             var values = headers.getAll(name);
-            if (values.size() > 1 || values.stream().anyMatch(v -> v.contains(","))) {
+            if (values.size() > 1 || (values.size() == 1 && values.getFirst().indexOf(',') >= 0)) {
                 return "more than one " + name;
             }
         }

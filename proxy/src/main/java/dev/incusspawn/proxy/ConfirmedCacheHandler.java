@@ -123,8 +123,10 @@ final class ConfirmedCacheHandler {
 
     /** Whether requests to {@code host} are this cache's. */
     boolean handles(String requestHost) {
+        var configured = domains;
+        if (configured.isEmpty()) return false;
         var host = requestHost.toLowerCase(Locale.ROOT);
-        for (var domain : domains) {
+        for (var domain : configured) {
             if (ConfirmedCache.covers(domain, host)) return true;
         }
         return false;

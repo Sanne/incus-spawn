@@ -91,7 +91,11 @@ final class HostRouteRelay {
      * name or a name under one. Such a request never reaches credential injection or a relay.
      */
     static boolean claims(Map<String, Served> routes, HttpServerRequest req) {
-        return !routes.isEmpty() && (isRouted(routes, CallerCheck.hostOf(req)) || isRouted(routes, CallerCheck.sniOf(req)));
+        return claims(routes, CallerCheck.hostOf(req), CallerCheck.sniOf(req));
+    }
+
+    static boolean claims(Map<String, Served> routes, String host, String sni) {
+        return !routes.isEmpty() && (isRouted(routes, host) || isRouted(routes, sni));
     }
 
     /**
@@ -112,8 +116,12 @@ final class HostRouteRelay {
     }
 
     private static boolean isRouted(Map<String, Served> routes, String name) {
-        return name != null && routes.keySet().stream()
-                .anyMatch(route -> name.equals(route) || HostRoutes.isUnder(name, route));
+        if (name == null) return false;
+        if (routes.containsKey(name)) return true;
+        for (var route : routes.keySet()) {
+            if (HostRoutes.isUnder(name, route)) return true;
+        }
+        return false;
     }
 
     /**
