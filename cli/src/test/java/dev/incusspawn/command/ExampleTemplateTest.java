@@ -41,7 +41,7 @@ class ExampleTemplateTest {
     /** The agents the full walk adds come after the preferred one, which stays the default action, and the template validates. */
     @Test
     void theAgentsAddedAreListedAfterThePreferredOne() throws Exception {
-        var agents = AgentCommand.agents(RuntimeConstants.CDI_TOOLS);
+        var agents = AgentCommand.agents(ToolDefLoader.CDI_TOOLS);
         var claude = agents.stream().filter(a -> a.name().equals("claude")).findFirst().orElseThrow();
         var codex = agents.stream().filter(a -> a.name().equals("codex")).findFirst().orElseThrow();
         var pi = agents.stream().filter(a -> a.name().equals("pi")).findFirst().orElseThrow();

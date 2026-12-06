@@ -617,6 +617,27 @@ class InitTranscriptsTest {
         b.add(new Branch("44-full-walk-build-later", "isx init --all; Claude Code; the first template left for later",
                 i -> { i.found = sub; i.all = true; }, claudeHere,
                 new ScriptedPrompts().line("", "").secret(OAUTH_TOKEN).line("", "2", "", "", "", "", "", "", "2")));
+        // An agent added, then a template of the person's own: the walk says the agent is in no template
+        b.add(new Branch("45-full-walk-agent-added-own-template", "isx init --all on Linux; Claude Code; Codex CLI added; a template of your own built first",
+                i -> { i.found = sub; i.all = true; seedTemplate("tpl-mine", """
+                        name: tpl-mine
+                        description: My project, with Claude Code and the packages it builds with
+                        parent: tpl-minimal
+                        tools:
+                          - claude
+                        default-action: claude
+                        """); },
+                claudeHere, new ScriptedPrompts().line("", "").secret(OAUTH_TOKEN).line("3", "4", "2", "", "", "", "", "", "", "2", ""),
+                false, true));
+        // --no-service declines the services as the walk's own question does: no template is asked for
+        b.add(new Branch("46-full-walk-no-service", "isx init --all --no-service on Linux; Claude Code; no template question",
+                i -> { i.found = sub; i.all = true; i.noService = true; }, claudeHere,
+                new ScriptedPrompts().line("", "").secret(OAUTH_TOKEN).line("", "2", "", "", "", "", "", ""),
+                false, false));
+        // Another command's init builds nothing, so its full walk asks for no template
+        b.add(new Branch("47-full-walk-automatic", "isx build starts init; a at the welcome; Claude Code; no template question",
+                i -> { i.found = sub; i.automatic = true; i.atWelcome = "a"; neverCompleted(); }, claudeHere,
+                new ScriptedPrompts().line("", "").secret(OAUTH_TOKEN).line("", "2", "", "", "", "", "", "")));
         b.add(new Branch("30-linux-no-sudo", "Linux with --no-sudo; no agent; GitHub None for now",
                 i -> i.noSudo = true, h -> { },
                 new ScriptedPrompts().line(String.valueOf(probe.none()), "2", ""),
@@ -816,6 +837,43 @@ class InitTranscriptsTest {
         assertFalse(text.contains("set up already"), text);
         // The GitHub menu is asked once, answered "None for now"
         assertEquals(1, text.split("Which GitHub account should GitHub Copilot CLI use\\?", -1).length - 1, text);
+    }
+
+    /** An agent the full walk added has a recap line of its own, with what became of its account. */
+    @Test
+    void anAddedAgentsAccountIsInTheRecap() throws Exception {
+        var text = transcriptOf("42-full-walk-more-agents");
+        assertTrue(text.contains("- More agent     Codex CLI, account left for later"), text);
+        assertTrue(text.contains("\u2713 More agent     Pi (Claude), account set up already"), text);
+    }
+
+    /** An agent added before a template of the person's own was chosen is said to be in no template, never shown as done. */
+    @Test
+    void anAgentAddedBeforeAnOwnTemplateIsSaidToBeLeftOut() throws Exception {
+        var text = transcriptOf("45-full-walk-agent-added-own-template");
+        assertTrue(flowing(text).contains("isx builds tpl-mine as it is, so it does not install Codex CLI."), text);
+        var done = text.substring(text.indexOf("Questions done"));
+        assertTrue(done.contains("- More agent     Codex CLI, not in tpl-mine"), done);
+        assertFalse(Files.exists(ExampleTemplate.file()), "no tpl-agent.yaml is written beside a template of the person's own");
+    }
+
+    /** {@code --no-service} declines the services for the full walk too: no template is asked for and no build promised. */
+    @Test
+    void noServiceLeavesTheFullWalkWithoutATemplateQuestion() throws Exception {
+        var text = transcriptOf("46-full-walk-no-service");
+        assertFalse(text.contains("First Template"), text);
+        var done = flowing(text.substring(text.indexOf("Questions done")));
+        assertTrue(done.contains("- Services       not installed, as --no-service asks"), done);
+        assertFalse(done.substring(0, done.indexOf("Next, isx installs") + 80).contains("will then build"), done);
+    }
+
+    /** Another command's init builds nothing, so its full walk asks the other steps and no template. */
+    @Test
+    void anotherCommandsInitAsksForNoTemplate() throws Exception {
+        var text = transcriptOf("47-full-walk-automatic");
+        assertTrue(text.contains("More Coding Agents"), text);
+        assertFalse(text.contains("First Template"), text);
+        assertFalse(text.substring(text.indexOf("Questions done")).contains("will then build"), text);
     }
 
     /** {@code yaml} as the person's own tpl-agent.yaml, as an earlier run writes it. */
