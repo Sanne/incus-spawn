@@ -378,7 +378,7 @@ public class ShellStatusBar {
                         }
                         else if (b >= 0x40 && b <= 0x7E) {
                             state = State.GROUND;
-                            if (b == 'r' && !csiNotPlain) childRegionBottom = csiBottom;
+                            if (b == 'r' && !csiNotPlain) regionSet();
                             // DECSTR, a soft reset, gives the terminal its full screen back
                             if (b == 'p' && csiBang && !csiPrivate) childRegionBottom = 0;
                         }
@@ -406,6 +406,15 @@ public class ShellStatusBar {
             // Capped: a value past any screen's height is as good as the cap
             if (csiParam == 0) csiTop = Math.min(csiTop * 10 + digit, 100_000);
             else if (csiParam == 1) csiBottom = Math.min(csiBottom * 10 + digit, 100_000);
+        }
+
+        /**
+         * The child's {@code CSI top;bottom r}. A terminal ignores a region whose top is not above
+         * its bottom, so that one changes nothing; a bottom left out is the screen's last row.
+         */
+        private void regionSet() {
+            if (csiBottom == 0) childRegionBottom = 0;
+            else if (Math.max(csiTop, 1) < csiBottom) childRegionBottom = csiBottom;
         }
 
         private State afterEscape(int b) {

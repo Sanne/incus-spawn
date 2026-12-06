@@ -174,6 +174,22 @@ class ShellStatusBarTest {
     }
 
     @Test
+    void aRegionTheTerminalIgnoresChangesNothing() throws Exception {
+        bar.setup(80, 24, true);
+        // Top not above bottom: the terminal ignores it, so the bar still owns the region.
+        for (var ignored : List.of("\033[5;3r", "\033[20;20r", "\033[;1r")) {
+            drained();
+            child(ignored);
+            assertTrue(drained().contains("\033[1;22r"), ignored.substring(1));
+        }
+        child("\033[5;20r");
+        child("\033[20;20r");
+        drained();
+        child("x");
+        assertFalse(drained().contains("\033[1;22r"), "the child's earlier region still holds");
+    }
+
+    @Test
     void aRegionSplitAcrossFramesIsTheChildsToo() throws Exception {
         bar.setup(80, 24, true);
         child("\033[5;");
