@@ -592,6 +592,9 @@ A spool is only ever used on its own event loop: a replay asked for elsewhere (t
 So the heap held for bodies is the budget plus what Netty holds for any connection, a few TLS records each, whatever the size or the number of bodies.
 `DiskReserve` keeps the host's disk from filling: the spool leaves free min(15% of the filesystem, 4 GiB), journald's `SystemKeepFree` default, the rule the same host's logger keeps (3 GiB on 20 GiB, 4 GiB on 2 TiB; 5% would keep about 100 GiB on 2 TiB).
 Free space is sampled off the event loop every 8 MiB written or every second, and a write is admitted only if the sample, less every write pending and every write completed since the sample began, leaves the reserve free.
+The confirmed cache and the artifact cache keep the same reserve, each for its own filesystem.
+A reserve warns in the proxy log once when it starts refusing and once when it admits again a write as large as the smallest it refused (#2982), so a store that stopped storing on a full disk does not look like one working normally.
+A small write admitted beside a large one refused does not count as room again, so mixed sizes on a nearly full disk do not repeat the warning.
 A body that does not fit is answered `507 Insufficient Storage`, naming the host's free space and not the body, with nothing sent upstream.
 The connection closes once the rest of the body has been read and dropped, once none has come for 5 s, or 30 s after the 507 however it keeps coming (#1617): nginx's `lingering_timeout` and `lingering_time` (`LingeringClose`, which the plain relay shares).
 The cap is what stops a client trickling bytes from holding a refused connection, which every read would otherwise keep open.
