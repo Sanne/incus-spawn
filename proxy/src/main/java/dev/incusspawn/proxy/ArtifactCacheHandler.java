@@ -1359,10 +1359,21 @@ class ArtifactCacheHandler {
     // stays ahead of its tarball checks without blocking unrelated packages or other handlers.
     private final ConcurrentHashMap<String, Future<?>> npmPackageQueues = new ConcurrentHashMap<>();
 
+    /**
+     * The queue a package's disk work joins: npm asks for a scoped packument as {@code @scope%2fname}
+     * (or {@code %40scope%2fname}) and for its tarballs under {@code @scope/name}, and both must join
+     * one queue.
+     */
+    static String npmQueueKey(String packageName) {
+        if (packageName.indexOf('%') < 0) return packageName;
+        return packageName.replace("%2f", "/").replace("%2F", "/").replace("%40", "@");
+    }
+
     @SuppressWarnings("unchecked")
     private <T> Future<T> runForNpmPackage(String packageName, java.util.concurrent.Callable<T> task) {
+        var key = npmQueueKey(packageName);
         var holder = new Future[1];
-        npmPackageQueues.compute(packageName, (pkg, prev) -> {
+        npmPackageQueues.compute(key, (pkg, prev) -> {
             Future<T> next = prev == null
                     ? vertx.executeBlocking(task, false)
                     : prev.transform(ignored -> vertx.executeBlocking(task, false));
@@ -1370,7 +1381,7 @@ class ArtifactCacheHandler {
             return next;
         });
         Future<T> next = (Future<T>) holder[0];
-        next.onComplete(ar -> npmPackageQueues.compute(packageName, (pkg, tail) -> tail == next ? null : tail));
+        next.onComplete(ar -> npmPackageQueues.compute(key, (pkg, tail) -> tail == next ? null : tail));
         return next;
     }
 
