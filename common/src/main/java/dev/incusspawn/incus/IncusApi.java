@@ -2080,6 +2080,9 @@ class IncusApi {
     static void relayInput(byte[] data, int len, EscapeSequenceParser parser,
                                    ShellStatusBar statusBar, IncusTransport.WsConnection ws) throws IOException {
         for (int off = 0; off < len; ) {
+            // A shrink below the bar closes the menu without the parser knowing: the keys are the shell's again
+            if (parser.isMenuMode() && !statusBar.isMenuActive()) parser.setMenuMode(false);
+            int start = off;
             var result = parser.feed(data, off, len - off);
             off += result.consumed();
             if (result.toForward().length > 0) {
@@ -2095,6 +2098,12 @@ class IncusApi {
                     parser.setMenuMode(statusBar.isMenuActive());
                 }
             } else if (parser.isMenuMode() && result.menuKey() != 0) {
+                if (!statusBar.isMenuActive()) {
+                    // Closed while this read was parsed: what the menu took is the shell's
+                    parser.setMenuMode(false);
+                    ws.sendData(data, start, result.consumed());
+                    continue;
+                }
                 statusBar.handleMenuKey(result.menuKey());
                 if (!statusBar.isMenuActive()) parser.setMenuMode(false);
             }
