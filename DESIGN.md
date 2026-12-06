@@ -188,6 +188,8 @@ Measurements, with the conditions they were taken under, are in [docs/dev/PERFOR
   - The help assistant (`isx ask`)
 - [Host resources](design/host-resources.md)
   - Host Resources
+- [Host processes](design/host-processes.md)
+  - Host processes go through Subprocess
 - [Storage and copy-on-write](design/storage.md)
   - Storage and COW
 - [Git: clones, remotes and the remote helper](design/git.md)
