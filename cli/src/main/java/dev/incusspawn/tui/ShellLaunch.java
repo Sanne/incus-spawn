@@ -167,13 +167,16 @@ final class ShellLaunch {
         BuildOutput.step("Connecting to " + name);
         var titleMonitor = startAuthTitleMonitor(name);
         try {
-            var prep = IncusClient.ShellPrep.fromInstance(tui.incus, instance);
+            // The shell's config and the status bar's menu from the read above, made after any start
+            var shell = new ActionResolver(tui.incus, tui.toolDefLoader, tui.cdiTools, tui.imageDefs)
+                    .prepareShell(name, instance);
+            var prep = shell.prep();
             if (commandOverride != null) {
                 prep = commandOnly ? prep.withCommandOnly(commandOverride) : prep.withActionCommand(commandOverride);
             } else {
                 prep = prep.withSession(session);
             }
-            tui.incus.interactiveShell(name, "agentuser", prep, shellMenu(name, instance, prep));
+            tui.incus.interactiveShell(name, "agentuser", prep, shell.menu());
             // A session the shell made, as a new one the guest named, now has a socket to link
             ZmxSocketForward.relinkAfterShell(name);
         } finally {

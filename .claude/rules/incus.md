@@ -284,8 +284,9 @@ Give a new user-facing flow in `common` a budget, and prefer one `instanceMetada
 See design/testing.md "Request budgets".
 
 **Shell status bar** (`ShellStatusBar` + `EscapeSequenceParser`), on in every shell.
-Its F12 menu must not add an instance read: resolve it with `ActionResolver.shellMenu(name, instance, ...)` from the read the shell already made, and on a branch from the instance prefetched before its start.
-`ShellMenuTest` and `ActionResolverRequestBudgetTest` pin both.
+Its F12 menu must not add a request: a shell opens through `ActionResolver.prepareShell`, given the one instance read its preparation made (`InstancePrep`) for its config and the menu alike, and a branch resolves it with `ActionResolver.shellMenu(name, instance, ...)` from the instance prefetched before its start.
+Why the menu takes the `STATIC_IP` stamp rather than asking `/state` is in design/instances.md "Shell status bar".
+`ShellMenuTest`, `ActionResolverRequestBudgetTest` and `InstancePrepTest` pin the requests.
 Everything the bar writes goes through its one buffered stream inside the render lock, each fixup wrapped in a single DECSC/DECRC pair (never nested: DECSC has one slot), and only where `OutputBoundary` says the child's output is between sequences and characters -- frame fixups, menu, flashes and resizes alike, except that a user-awaited paint is forced after `FORCED_PAINT_DELAY_MS` (a quiet child sends no next frame) and a mid-sequence resize skips its clear.
 Timers act only if still current, under the lock.
 The menu offers only `url` actions, run off the stdin thread.

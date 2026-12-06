@@ -153,7 +153,8 @@ class ActionResolverRequestBudgetTest {
 
     @Test
     void runFallsBackToAShellWithItsMenuFromOneRead() {
-        var daemon = runningClone(Map.of());
+        // The menu takes the stamped address, so the shell asks no /state.
+        var daemon = runningClone(Map.of(Metadata.STATIC_IP, "10.166.11.99"));
         var resolver = resolver(daemon);
         var instance = resolver.readInstance(NAME);
         var tools = resolver.collectInstalledTools(instance, TEMPLATE);
@@ -161,19 +162,20 @@ class ActionResolverRequestBudgetTest {
         assertNull(resolver.defaultActionRef(instance, TEMPLATE));
         var prep = IncusClient.ShellPrep.fromInstance(daemon.client(), instance);
         resolver.shellMenu(NAME, instance, TEMPLATE, prep.workdir());
-        assertInstanceReadOnce(daemon, "isx run's shell with no default action");
+        assertInstanceRequests(daemon, "isx run's shell with no default action", false);
     }
 
     @Test
-    void shellReadsTheInstanceOnceForItsConfigAndItsMenu() {
-        // isx shell and the TUI's shell: the status bar is always on, so its menu shares the read
-        // the shell's own config comes from, rather than paying a second one (#979).
-        var daemon = runningClone(Map.of());
+    void aShellReadsTheInstanceOnceAndNotItsState() {
+        // isx shell and the TUI's shell: every shell has the status bar, so what they run,
+        // prepareShell, builds the shell's config and the menu from the one read their preparation
+        // made (InstancePrepTest pins that one), and the menu takes the stamped address rather
+        // than asking /state (#979).
+        var daemon = runningClone(Map.of(Metadata.PARENT, TEMPLATE, Metadata.STATIC_IP, "10.166.11.99"));
         var resolver = resolver(daemon);
-        var instance = resolver.readInstance(NAME);
-        var prep = IncusClient.ShellPrep.fromConfig(daemon.client(), IncusClient.configByPrefix(instance, ""));
-        resolver.shellMenu(NAME, instance, TEMPLATE, prep.workdir());
-        assertInstanceReadOnce(daemon, "isx shell's config and status bar menu");
+        var shell = resolver.prepareShell(NAME, resolver.readInstance(NAME));
+        assertEquals("10.166.11.99", shell.menu().context().ipv4());
+        assertInstanceRequests(daemon, "isx shell's config and status bar menu", false);
     }
 
     private static FakeIncusDaemon runningClone(Map<String, String> extra) {
@@ -185,12 +187,19 @@ class ActionResolverRequestBudgetTest {
 
     /** The instance read once and its /state once; the shell's subnet check may add its own reads. */
     private static void assertInstanceReadOnce(FakeIncusDaemon daemon, String flow) {
+        assertInstanceRequests(daemon, flow, true);
+    }
+
+    private static void assertInstanceRequests(FakeIncusDaemon daemon, String flow, boolean state) {
         var instanceRequests = daemon.requests().stream()
                 .filter(r -> r.startsWith("GET /1.0/instances/" + NAME))
                 .toList();
-        assertEquals(List.of("GET /1.0/instances/" + NAME, "GET /1.0/instances/" + NAME + "/state"),
-                instanceRequests, () -> flow + " should read the instance once and its /state once, made:\n  "
-                        + String.join("\n  ", daemon.requests()));
+        var expected = state
+                ? List.of("GET /1.0/instances/" + NAME, "GET /1.0/instances/" + NAME + "/state")
+                : List.of("GET /1.0/instances/" + NAME);
+        assertEquals(expected, instanceRequests, () -> flow + " should read the instance once"
+                + (state ? " and its /state once" : " and not its /state") + ", made:\n  "
+                + String.join("\n  ", daemon.requests()));
     }
 
     @Test
