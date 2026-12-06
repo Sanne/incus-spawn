@@ -405,6 +405,9 @@ It replaced vfkit after its prototype was measured against vfkit on one Mac (doc
 
 isx is its only caller, so it takes arguments of its own, each with one value (`VmManager.launcherCommand`, read by `VmSpec`): `--disk` (or `--disk-nosync` for swap) for each disk in the guest's order, `--nat <mac>`, `--console`, `--share <tag>=<dir>`, `--vsock <port>=<path>`, `--clock-port` and `--control`.
 An option it does not know is refused by name with exit code 64, so a device isx asked for is never missing from the machine without a word.
+An `isx-vm` older than `--disk-nosync` refuses it that way, and one on the PATH or in `~/.local/bin`, such as a JBang install's, is not replaced by an upgrade of isx.
+So each start first asks the launcher for that option alone, and one that refuses it by name gets the swap disk as a plain `--disk` and a warning to update it (`VmManager.launcherNosync`).
+One that does not answer in time, or cannot be asked, gets a plain `--disk` with no warning, since that costs one boot's swap flushes, while `--disk-nosync` sent to an older launcher would stop the VM from starting.
 The arguments and what a wake needs are in the module `IsxVmCore`, which imports no framework and is tested on Linux as well (`VmSpecTests`, `WakeTests`).
 The machine itself is `launcher/Sources/isx-vm`, which only a Mac compiles.
 
@@ -460,7 +463,7 @@ Each setting is chosen for isx, and where it is vfkit's own that is a decision t
 
 | Setting | `isx-vm` | vfkit, as isx runs it | Why, and what it gives up |
 |---|---|---|---|
-| Disks | host page cache; durable disks (`--disk`) flush via `fsync()`, swap (`--disk-nosync`) uses `synchronizationMode: .none` | all disks `fsync()` | Swap is ephemeral across reboots and needs no host durability; root and data disks keep `fsync()`. |
+| Disks | host page cache; a guest flush is an `fsync()` on the root and data disks (`--disk`), and nothing on the swap disk (`--disk-nosync`, `synchronizationMode: .none`) | host page cache, a guest flush is an `fsync()` on every disk | No boot reads what an earlier one swapped out, so the swap disk needs no durability. A later boot reads only the swap header the first boot's `mkswap` wrote, and `rcS` writes it again when `blkid` finds no swap signature. It gives up the swap writes a host crash catches in the page cache, and the launcher and vfkit no longer run on identical disks. A header such a crash tore in the first boot would fail `rcS`'s `swapon` and stop the next boot. It was taken without a measurement, because the swap disk needs no flush at all (PR #2991); Linux rarely asks a swap device for one, so the time saved may be small. |
 | Initial ramdisk | none | required, so isx wrote an empty one | The appliance kernel is built without support for one (`CONFIG_BLK_DEV_INITRD=n`) and the framework does not ask for one. Nothing is given up. |
 | Network | the host's NAT, with isx's fixed MAC address | the same | isx finds the VM's address in the host's DHCP leases by that MAC address (`VmNetwork`). |
 | Console | written to a file that is not appended to | the same | isx reads a boot's console from the start of the file. |

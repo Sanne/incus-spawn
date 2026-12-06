@@ -65,6 +65,18 @@ class VmManagerTest {
         var dev = VmManager.launcherMissing(null, localBin, true, new dev.incusspawn.BuildInfo("0.0.0-SNAPSHOT", "abc", "jvm"));
         assertTrue(dev.contains("launcher/build-isx-vm.sh"), dev);
         assertFalse(dev.contains("curl"), dev);
+
+        // An older isx-vm found at a start is replaced the same way, without saying it is missing
+        var update = VmManager.launcherInstall("/Users/u/.jbang/bin/isx", localBin, localBin, true, release, false);
+        assertTrue(update.startsWith("Download it from release v0.6.0"), update);
+        assertFalse(update.contains("did not include"), update);
+        // ...in the directory it was found in, and install.sh is named only for ~/.local/bin
+        var usrLocal = Path.of("/usr/local/bin");
+        var beside = VmManager.launcherInstall("/usr/local/bin/isx", localBin, usrLocal, false, release, false);
+        assertFalse(beside.contains("install.sh"), beside);
+        assertTrue(beside.contains("install -m 755 isx-vm-macos-aarch64 \"/usr/local/bin/isx-vm\""), beside);
+        var script2 = VmManager.launcherInstall("/Users/u/.local/bin/isx", localBin, usrLocal, true, release, false);
+        assertFalse(script2.contains("install.sh"), script2);
     }
 
     @Test
@@ -82,16 +94,51 @@ class VmManagerTest {
      */
     @Test
     void theLauncherIsGivenTheMachineInItsOwnArguments() {
-        var cmd = VmManager.launcherCommand("isx-vm", 2, 2048);
+        var cmd = VmManager.launcherCommand("isx-vm", 2, 2048, true);
         var state = Environment.vmStateDir();
 
         assertEquals(List.of("--disk", state.resolve("disk.img").toString(), "--disk-nosync", state.resolve("swap.img").toString(),
                 "--disk", state.resolve("data.img").toString()), cmd.subList(cmd.indexOf("--disk"), cmd.indexOf("--disk") + 6));
+        // An isx-vm before --disk-nosync gets the swap disk as one more --disk
+        var older = VmManager.launcherCommand("isx-vm", 2, 2048, false);
+        assertEquals(List.of("--disk", state.resolve("disk.img").toString(), "--disk", state.resolve("swap.img").toString(),
+                "--disk", state.resolve("data.img").toString()), older.subList(older.indexOf("--disk"), older.indexOf("--disk") + 6));
         assertEquals("hostfs=" + System.getProperty("user.home"), cmd.get(cmd.indexOf("--share") + 1));
         assertEquals("8443=" + state.resolve("vm.incus.sock"), cmd.get(cmd.indexOf("--vsock") + 1));
         assertEquals("1025=" + state.resolve("vm.agent.sock"), cmd.get(cmd.lastIndexOf("--vsock") + 1));
         assertEquals(state.resolve("vm.control.sock").toString(), cmd.get(cmd.indexOf("--control") + 1));
         assertTrue(cmd.stream().noneMatch(arg -> arg.startsWith("--device") || arg.contains("initrd")), cmd.toString());
+    }
+
+    /**
+     * An isx-vm older than this isx, one a JBang install downloaded once, refuses --disk-nosync by
+     * name and exits 64: the VM must still start, with the swap disk as a plain --disk.
+     */
+    @Test
+    void anOlderLauncherIsToldFromOneThatReadsNosync(@TempDir Path dir) throws Exception {
+        var older = fakeLauncher(dir.resolve("older"), "isx-vm: " + VmManager.NOSYNC_UNKNOWN);
+        var current = fakeLauncher(dir.resolve("current"), "isx-vm: --cpus is required");
+
+        assertEquals(VmManager.Nosync.REFUSED, VmManager.launcherNosync(older));
+        assertEquals(VmManager.Nosync.READ, VmManager.launcherNosync(current));
+        assertEquals(VmManager.Nosync.UNANSWERED, VmManager.launcherNosync(dir.resolve("absent")),
+                "a launcher that cannot be asked gets a plain --disk, which every one reads");
+    }
+
+    /** A launcher that does not answer in time gets a plain --disk, which every launcher reads. */
+    @Test
+    void aLauncherThatDoesNotAnswerIsGivenAPlainDisk(@TempDir Path dir) throws Exception {
+        var silent = dir.resolve("silent");
+        Files.writeString(silent, "#!/bin/sh\nexec sleep 30\n");
+        silent.toFile().setExecutable(true);
+
+        assertEquals(VmManager.Nosync.UNANSWERED, VmManager.launcherNosync(silent, java.time.Duration.ofMillis(300)));
+    }
+
+    private static Path fakeLauncher(Path file, String says) throws IOException {
+        Files.writeString(file, "#!/bin/sh\necho \"" + says + "\" >&2\nexit 64\n");
+        file.toFile().setExecutable(true);
+        return file;
     }
 
     @Test

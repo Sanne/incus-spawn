@@ -339,6 +339,17 @@ public final class VmManager {
         if (Files.isExecutable(local)) return local;
         var found = HostPath.find(LAUNCHER);
         if (found != null) return Path.of(found);
+        throw new VmException(launcherInstallText(null));
+    }
+
+    /**
+     * {@link #launcherMissing} for this isx when {@code older} is null, else how to install the
+     * {@code isx-vm} of its release in place of {@code older}, in its directory: one beside the
+     * {@code isx} on the PATH, or elsewhere on it, comes before {@code ~/.local/bin}.
+     */
+    private static String launcherInstallText(Path older) {
+        var self = ProcessHandle.current().info().command();
+        var onPath = dev.incusspawn.proxy.ProxyService.resolveIsxPath();
         boolean onJvm = self.map(c -> Path.of(c).getFileName().toString().equals("java")).orElse(false);
         var isx = onJvm ? onPath : self.orElse(onPath);
         String realIsx = null;
@@ -349,45 +360,57 @@ public final class VmManager {
                 realIsx = isx;
             }
         }
-        throw new VmException(launcherMissing(realIsx, Environment.localBinIsx().getParent(), onJvm, BuildInfo.instance()));
+        var localBin = Environment.localBinIsx().getParent();
+        return older == null ? launcherMissing(realIsx, localBin, onJvm, BuildInfo.instance())
+                : launcherInstall(realIsx, localBin, older.toAbsolutePath().getParent(), onJvm, BuildInfo.instance(), false);
     }
 
     /** The release asset {@code isx-vm} ships as, the only macOS arch released (#1693). */
     static final String LAUNCHER_ASSET = "isx-vm-macos-aarch64";
 
     /**
-     * Why no VM can start without {@code isx-vm}, and how to install it the way this isx was
-     * installed (#2552): Homebrew's formula ships it, {@code install.sh} builds it on a Mac, and a
-     * JBang install (the JVM, from neither) downloads it from its release. {@code realIsx} is the
-     * running isx's real path, or the one on the PATH on a JVM; null when neither is known.
+     * Why no VM can start without {@code isx-vm}, and {@link #launcherInstall how to install it}.
      */
     static String launcherMissing(String realIsx, Path localBin, boolean onJvm, BuildInfo build) {
-        var headline = LAUNCHER + ", the program that runs the VM, was not found beside isx or on the PATH.";
+        return LAUNCHER + ", the program that runs the VM, was not found beside isx or on the PATH.\n"
+                + launcherInstall(realIsx, localBin, localBin, onJvm, build, true);
+    }
+
+    /**
+     * How to install {@code isx-vm} the way this isx was installed (#2552): Homebrew's formula
+     * ships it, {@code install.sh} builds it on a Mac, and a JBang install (the JVM, from neither)
+     * downloads it from its release. {@code realIsx} is the running isx's real path, or the one on
+     * the PATH on a JVM; null when neither is known. {@code localBin} is where {@code install.sh}
+     * puts isx, {@code into} the directory {@code isx-vm} goes in, and {@code missing} says why the
+     * install left it out.
+     */
+    static String launcherInstall(String realIsx, Path localBin, Path into, boolean onJvm, BuildInfo build, boolean missing) {
         if (realIsx != null) {
             var cellar = HOMEBREW_CELLAR.matcher(realIsx);
             if (cellar.find()) {
-                return headline + "\nReinstall isx with Homebrew, which installs " + LAUNCHER + " beside it:"
+                return "Reinstall isx with Homebrew, which installs " + LAUNCHER + " beside it:"
                         + "\n  brew reinstall Sanne/tap/" + cellar.group(1);
             }
-            if (Path.of(realIsx).getParent() != null && Path.of(realIsx).getParent().equals(localBin)) {
-                return headline + "\nRun ./install.sh again from your incus-spawn checkout: on a Mac it builds "
+            // Only for an isx-vm in ~/.local/bin: one elsewhere is not install.sh's to replace
+            if (localBin.equals(into) && Path.of(realIsx).getParent() != null && Path.of(realIsx).getParent().equals(localBin)) {
+                return "Run ./install.sh again from your incus-spawn checkout: on a Mac it builds "
                         + LAUNCHER + " and installs it beside isx.";
             }
         }
         if (build.isDev()) {
-            return headline + "\nBuild it in your incus-spawn checkout with launcher/build-isx-vm.sh,"
-                    + " and copy the file it prints to " + localBin.resolve(LAUNCHER) + ".";
+            return "Build it in your incus-spawn checkout with launcher/build-isx-vm.sh,"
+                    + " and copy the file it prints to " + into.resolve(LAUNCHER) + ".";
         }
         var release = "https://github.com/Sanne/incus-spawn/releases/download/v" + build.version();
-        return headline + "\n" + (onJvm ? "This isx runs on a JVM, so its install (such as JBang's) did not include "
-                        + LAUNCHER + "." : "This install did not include " + LAUNCHER + ".")
-                + "\nDownload it from release v" + build.version() + ", check it against the release's SHA256SUMS,"
-                + " and install it in " + localBin + ", where isx looks for it:"
+        var why = !missing ? "" : (onJvm ? "This isx runs on a JVM, so its install (such as JBang's) did not include "
+                        + LAUNCHER + ".\n" : "This install did not include " + LAUNCHER + ".\n");
+        return why + "Download it from release v" + build.version() + ", check it against the release's SHA256SUMS,"
+                + " and install it in " + into + ", where isx looks for it:"
                 // One && chain: a failed download or check, an empty one included, installs nothing
                 + "\n  cd \"$(mktemp -d)\" &&"
                 + "\n  curl -fL -O " + release + "/" + LAUNCHER_ASSET + " -O " + release + "/SHA256SUMS &&"
                 + "\n  grep ' " + LAUNCHER_ASSET + "$' SHA256SUMS | shasum -a 256 -c &&"
-                + "\n  mkdir -p \"" + localBin + "\" && install -m 755 " + LAUNCHER_ASSET + " \"" + localBin.resolve(LAUNCHER) + "\"";
+                + "\n  mkdir -p \"" + into + "\" && install -m 755 " + LAUNCHER_ASSET + " \"" + into.resolve(LAUNCHER) + "\"";
     }
 
     /** A Homebrew install's real path, {@code <prefix>/Cellar/<formula>/<version>/bin/isx}. */
@@ -603,6 +626,12 @@ public final class VmManager {
             BuildOutput.error(e.getMessage());
             return StartResult.FAILED;
         }
+        var nosync = launcherNosync(launcher);
+        boolean swapNosync = nosync == Nosync.READ;
+        if (nosync == Nosync.REFUSED) {
+            BuildOutput.warn(launcher + " is older than this isx, so the VM's swap disk is flushed to this Mac's disk like the others.",
+                    launcherInstallText(launcher) + "\nThen run 'isx vm restart'.");
+        }
         int cpus = detectCpus();
         int memoryMiB = detectMemoryMiB();
 
@@ -626,7 +655,7 @@ public final class VmManager {
                 + humanMemorySize(memoryMiB) + " memory)");
         try {
             Files.createDirectories(Environment.vmStateDir());
-            startLauncher(launcher, cpus, memoryMiB);
+            startLauncher(launcher, cpus, memoryMiB, swapNosync);
             return StartResult.LAUNCHED;
         } catch (Exception e) {
             BuildOutput.stepFail("Failed to start VM: " + e.getMessage());
@@ -1209,8 +1238,8 @@ public final class VmManager {
         return linkedBin.toString();
     }
 
-    private static void startLauncher(Path launcher, int cpus, int memoryMiB) throws IOException {
-        var cmd = launcherCommand(ensureAppBundle(Environment.vmAppBundle(), launcher), cpus, memoryMiB);
+    private static void startLauncher(Path launcher, int cpus, int memoryMiB, boolean swapNosync) throws IOException {
+        var cmd = launcherCommand(ensureAppBundle(Environment.vmAppBundle(), launcher), cpus, memoryMiB, swapNosync);
 
         // The launcher's own output goes to launcherLogFile(), never vmLogFile(): the launcher
         // opens that one itself, non-append, for the VM's console, and a second, append-mode
@@ -1224,9 +1253,10 @@ public final class VmManager {
     /**
      * The launcher's command line (launcher/Sources/IsxVmCore/VmSpec.swift reads it). The disks
      * are the guest's vda, vdb and vdc in this order; the home is shared read-only, at the
-     * hypervisor; the control socket answers isx's questions and a stop.
+     * hypervisor; the control socket answers isx's questions and a stop. The swap disk is
+     * {@code --disk-nosync} when {@code swapNosync}, for a launcher that reads it.
      */
-    static List<String> launcherCommand(String launcherBin, int cpus, int memoryMiB) {
+    static List<String> launcherCommand(String launcherBin, int cpus, int memoryMiB, boolean swapNosync) {
         return new ArrayList<>(List.of(
                 launcherBin,
                 "--cpus", String.valueOf(cpus),
@@ -1234,7 +1264,7 @@ public final class VmManager {
                 "--kernel", Environment.applianceKernel().toString(),
                 "--cmdline", kernelCmdline(),
                 "--disk", Environment.vmDiskImage().toString(),
-                "--disk-nosync", Environment.vmSwapImage().toString(),
+                swapNosync ? "--disk-nosync" : "--disk", Environment.vmSwapImage().toString(),
                 "--disk", Environment.vmDataImage().toString(),
                 "--nat", VmNetwork.ISX_VM_MAC,
                 "--console", Environment.vmLogFile().toString(),
@@ -1244,6 +1274,60 @@ public final class VmManager {
                 "--clock-port", String.valueOf(GA_VSOCK_PORT),
                 "--control", Environment.vmControlSocket().toString()
         ));
+    }
+
+    /**
+     * What every {@code isx-vm} before {@code --disk-nosync} answers it with (VmSpec.Refused), up to
+     * v0.6.2's. Those builds never change, so the words are theirs for good.
+     */
+    static final String NOSYNC_UNKNOWN = "unknown option '--disk-nosync'";
+
+    /** What a launcher answered when asked for {@code --disk-nosync} alone. */
+    enum Nosync {
+        /** It reads the option. */
+        READ,
+        /** It refused the option by name: an {@code isx-vm} older than this isx. */
+        REFUSED,
+        /** It gave no answer in time. */
+        UNANSWERED
+    }
+
+    /**
+     * Whether {@code launcher} reads {@code --disk-nosync}: asked it alone, a launcher that does
+     * refuses the missing {@code --cpus}, and one before it refuses the option by name. Either exits
+     * at once, before any machine is made. An older {@code isx-vm} is one on the PATH or in
+     * {@code ~/.local/bin} that no upgrade of isx replaced, such as a JBang install's, and it still
+     * runs the VM with every disk given as {@code --disk}.
+     * <p>
+     * A launcher that does not answer in time, or cannot be asked at all, is {@link Nosync#UNANSWERED}
+     * and gets a plain {@code --disk} with no warning (why: design/macos-and-vms.md "The launcher's
+     * machine").
+     */
+    static Nosync launcherNosync(Path launcher) {
+        return launcherNosync(launcher, Duration.ofSeconds(5));
+    }
+
+    /** {@link #launcherNosync(Path)}, waiting at most {@code wait} for the answer. */
+    static Nosync launcherNosync(Path launcher, Duration wait) {
+        try {
+            var pb = new ProcessBuilder(launcher.toString(), "--disk-nosync", "/dev/null");
+            pb.redirectErrorStream(true);
+            pb.redirectInput(ProcessBuilder.Redirect.from(new java.io.File("/dev/null")));
+            var process = pb.start();
+            try (var out = process.getInputStream()) {
+                if (!process.waitFor(wait.toMillis(), TimeUnit.MILLISECONDS)) {
+                    process.destroyForcibly();
+                    return Nosync.UNANSWERED;
+                }
+                var said = new String(out.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                return process.exitValue() == 64 && said.contains(NOSYNC_UNKNOWN) ? Nosync.REFUSED : Nosync.READ;
+            }
+        } catch (IOException e) {
+            return Nosync.UNANSWERED;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return Nosync.UNANSWERED;
+        }
     }
 
     /**
