@@ -9,7 +9,7 @@
 #                         series exists (an issue), never a bump: Alpine's cross-branch feed
 #   source.note           optional text the item's PR body carries (what a reviewer must know)
 #   source.series-parts   how many dotted parts of a version name its series (default 2)
-#   source.files.<label>  url ({version}), algo (sha256 or sha512, the hash the pin holds) and proof:
+#   source.files.<label>  url ({version}, {series}), algo (sha256 or sha512, the hash the pin holds) and proof:
 #                           artifact  the signature (url + sig-suffix, default .asc) is of the file
 #                                     itself: the engine downloads both, verifies, hashes the file
 #                           sums      the signature (sig-url) is of the publisher's sums file
@@ -20,6 +20,9 @@
 #                         (pins.pl). Every occurrence is read, and must agree, and every one is rewritten.
 # A signature is always checked, so UPSTREAM_REHASH has no effect here. The URLs are built from the
 # manifest and a version the listing gave in the shape of a dotted number, never taken from the feed.
+# Every URL but the successors page may name {series}, the series of the version it is read for, so
+# a publisher that lists each series on its own page (Alpine's v<series>/) needs no manifest change
+# when a person moves the pin to another series: the check derives the new pin from its own listing.
 
 _src() { yq -r ".items[\"$ITEM\"].source$1 // \"\"" "$MANIFEST"; }
 _labels() { yq -r ".items[\"$ITEM\"].source.files | keys | .[]" "$MANIFEST"; }
@@ -32,8 +35,22 @@ _numeric() { [[ "$1" =~ ^[0-9]+(\.[0-9]+)*$ ]]; }
 _fprs() { { item "$ITEM" verify.fingerprint; item_list "$ITEM" verify.fingerprints; } | grep . || true; }
 _key() { printf '%s/%s' "$REPO_ROOT" "$(item "$ITEM" verify.key)"; }
 _sole_label() { local l; l="$(_labels)"; [[ "$(wc -l <<<"$l")" == 1 ]] && printf '%s' "$l" || true; }
-_expand() { _numeric "$2" || die "not a release version: '$2'"; printf '%s' "${1//\{version\}/$2}"; }
-_https() { [[ "$1" =~ ^https://[A-Za-z0-9.-]+/[A-Za-z0-9._/{}~-]*$ && "${1//\{version\}/}" != *[\{\}]* ]]; }
+# _expand <url> <version>: the url with {version} and {series} filled in for that version.
+_expand() {
+    local u series
+    _numeric "$2" || die "not a release version: '$2'"
+    series="$(src_series "$2")"
+    u="${1//\{version\}/$2}"
+    printf '%s' "${u//\{series\}/$series}"
+}
+# _https <url> [<placeholders>]: an https URL whose only placeholders are among those named
+# (default {version} and {series}).
+_https() {
+    local u="$1" p
+    [[ "$u" =~ ^https://[A-Za-z0-9.-]+/[A-Za-z0-9._/{}~-]*$ ]] || return 1
+    for p in ${2:-version series}; do u="${u//\{$p\}/}"; done
+    [[ "$u" != *[\{\}]* ]]
+}
 
 # _get <url>: the download, once per run.
 _get() {
@@ -87,13 +104,16 @@ src_fields() {
 
 # ---- the listings ----------------------------------------------------------------------------------
 
-# _entries <index|successors>: "<version>\t<date>" lines of the page. The download is read into a
+# _entries <index|successors> [<version>]: "<version>\t<date>" lines of the page, the index's {series}
+# filled from the version it is read for (successors names none). The download is read into a
 # variable first: a die inside an argument's $(...) is lost, and the run would go on to fail on an
 # empty path rather than on the download.
 _entries() {
     local url regex f
     url="$(_src ".$1.url")"; regex="$(_src ".$1.regex")"
     [[ -n "$url" && -n "$regex" ]] || return 0
+    [[ -z "${2:-}" ]] || url="$(_expand "$url" "$2")" || exit 1
+    [[ "$url" != *\{series\}* ]] || die "$ITEM: the listing $url is read for no version"
     f="$(_get "$url")" || exit 1
     REGEX="$regex" perl "$ENGINE_DIR/index.pl" "$f"
 }
@@ -105,7 +125,7 @@ src_releases() {
     # reading as no new series (the loop's || true would swallow it).
     local cur series index succ v d
     cur="$(src_current)"; series="$(src_series "$cur")"
-    index="$(_entries index)" || exit 1
+    index="$(_entries index "$cur")" || exit 1
     succ="$(_entries successors)" || exit 1
     { printf '%s\n' "$index"; while IFS=$'\t' read -r v d; do [[ -n "$v" && "$(src_series "$v")" != "$series" ]] && printf '%s\t%s\n' "$v" "$d"; done <<<"$succ" || true; } \
         | cut -f1 | grep -E '^[0-9]+(\.[0-9]+)*$' | sort -uV
@@ -114,7 +134,7 @@ src_releases() {
 src_released_at() {
     local d entries
     _numeric "$1" || die "not a release version: '$1'"
-    entries="$(_entries index)" || exit 1
+    entries="$(_entries index "$1")" || exit 1
     d="$(awk -F'\t' -v v="$1" '$1 == v { print $2; exit }' <<<"$entries")"
     [[ -n "$d" ]] || die "the listing of $ITEM gives no date for $1"
     date -u -d "$d UTC" +%s
@@ -152,7 +172,7 @@ src_apply() {
     local -A sums=()
     local -a envs=()
     _numeric "$version" || die "not a release version: '$version'"
-    entries="$(_entries index)" || exit 1
+    entries="$(_entries index "$version")" || exit 1
     listed="$(cut -f1 <<<"$entries")"
     grep -qxF -- "$version" <<<"$listed" || die "the listing of $ITEM does not give $version"
     for l in $(_labels); do
@@ -172,16 +192,16 @@ src_apply() {
 
 src_validate() {
     local l i n p have fp proof used
-    for p in index.url successors.url; do
-        [[ -z "$(_src ".$p")" ]] || _https "$(_src ".$p")" || die "manifest: item $ITEM: source.$p must be an https URL"
-    done
+    [[ -z "$(_src .index.url)" ]] || _https "$(_src .index.url)" series || die "manifest: item $ITEM: source.index.url must be an https URL with {series} the only placeholder"
+    # The successors page shows other series, so it is read for none.
+    [[ -z "$(_src .successors.url)" ]] || _https "$(_src .successors.url)" none || die "manifest: item $ITEM: source.successors.url must be an https URL with no placeholder"
     [[ -n "$(_src .index.url)" && -n "$(_src .index.regex)" ]] || die "manifest: item $ITEM: source.index needs url and regex"
     [[ -z "$(_src .successors.url)" || -n "$(_src .successors.regex)" ]] || die "manifest: item $ITEM: source.successors needs a regex"
     [[ "$(_series_parts)" =~ ^[1-9]$ ]] || die "manifest: item $ITEM: source.series-parts must be a digit"
     [[ -n "$(_labels)" ]] || die "manifest: item $ITEM: source.files is empty"
     for l in $(_labels); do
         [[ "$l" =~ ^[a-z0-9_]+$ ]] || die "manifest: item $ITEM: file label '$l' is not [a-z0-9_]"
-        _https "$(_f "$l" url)" || die "manifest: item $ITEM: file $l: url must be https with {version} the only placeholder"
+        _https "$(_f "$l" url)" || die "manifest: item $ITEM: file $l: url must be https with {version} and {series} the only placeholders"
         [[ "$(_f "$l" algo sha256)" == sha256 || "$(_f "$l" algo sha256)" == sha512 ]] || die "manifest: item $ITEM: file $l: algo must be sha256 or sha512"
         proof="$(_f "$l" proof)"
         case "$proof" in
@@ -215,7 +235,7 @@ src_describe() {
     note="$(_src .note)"
     gates="$(item_list "$ITEM" gates | paste -sd, -)"
     cat <<MD
-Bumps \`$ITEM\` to $1, the newest release its publisher lists in $(_src .index.url) within the pinned series.
+Bumps \`$ITEM\` to $1, the newest release its publisher lists in $(_expand "$(_src .index.url)" "$1") within the pinned series.
 
 Each pinned hash is the hash of a file whose OpenPGP signature the engine checked against \`$(item "$ITEM" verify.key)\`, accepting a signer only if its primary key is one of the item's pinned fingerprints:
 $(for l in $(_labels); do

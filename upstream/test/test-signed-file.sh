@@ -10,6 +10,9 @@
 # a signature by a key of the file that is not pinned, one by a key not in it and a tampered sums file;
 # and that verify-trees passes the engine's regeneration of each of two items sharing one file, fails
 # a tampered sum, and passes a person's unrelated edit of the shared file without asking any publisher.
+# An item whose publisher lists each series on its own page ({series} in its URLs, as Alpine's
+# v<series>/) is planned from the pinned series' page, and a person's move to the next series is
+# derived from that series' page, while an app PR may still not leave the series.
 # Needs bash, git, jq, yq, gpg, gpgv, curl faked, perl.
 set -euo pipefail
 SRC="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -61,6 +64,13 @@ mk_img() {
 }
 for v in 1.0.0 1.0.1 1.0.2 1.0.3 1.0.4-rc1 1.1.0; do mk_pkg "$v" 0; done
 for v in 20261001 20261101; do mk_img "$v"; done
+SER=https://ser.example
+# mk_ser <version>: ser-<v>.tar.gz on its series' page, signed
+mk_ser() {
+    local v="$1" f="$WORK/art/ser-$1.tar.gz"; printf 'content of ser %s\n' "$v" > "$f"
+    serve "$SER/v${v%.*}/ser-$v.tar.gz" "$f"; serve "$SER/v${v%.*}/ser-$v.tar.gz.asc" "$(sign signer "$f" armor)"
+}
+for v in 1.0.0 1.0.1 1.1.0; do mk_ser "$v"; done
 listing() { # lines "<name>@<age>"...
     printf '<html><body><pre>\n<a href="../">../</a>\n<a href="?C=N;O=D">Name</a>\n'
     for e in "$@"; do printf '<a href="%s">%s</a>     %s    1M\n' "${e%@*}" "${e%@*}" "$(when "${e#*@}")"; done
@@ -74,6 +84,8 @@ set_pkg_listing() { # <age of 1.0.3>
     serve "$PKG/" "$WORK/pkg.html"
 }
 set_pkg_listing 3600
+listing "ser-1.0.0.tar.gz@$((60 * D))" "ser-1.0.1.tar.gz@$((30 * D))" > "$WORK/ser10.html"; serve "$SER/v1.0/" "$WORK/ser10.html"
+listing "ser-1.1.0.tar.gz@$((9 * D))" > "$WORK/ser11.html"; serve "$SER/v1.1/" "$WORK/ser11.html"
 listing "v20261001/@$((60 * D))" "v20261101/@$((3 * D))" "latest/@$((3 * D))" > "$WORK/img.html"; serve "$IMG/" "$WORK/img.html"
 
 cat > "$WORK/bin/curl" <<'FAKE'
@@ -117,6 +129,8 @@ PKG_VERSION="1.0.1"
 PKG_SHA256="$(art_sum pkg-1.0.1.tar.xz)"
 IMG_URL=$IMG/v20261001/disk-20261001.img
 IMG_SHA256=$(img_sum 20261001)
+SER_VERSION="1.0.0"
+SER_SHA256="$(art_sum ser-1.0.0.tar.gz)"
 Y
 cat > "$REPO/tools/pkg.yaml" <<Y
 name: pkg
@@ -201,6 +215,31 @@ items:
       fingerprints: [$FPR]
     files: [build.sh]
     fields: [version, sha256.any]
+  ser:
+    class: mechanical
+    within: series
+    cooling: 24h
+    judgement: build
+    source:
+      type: signed-file
+      index:
+        url: $SER/v{series}/
+        regex: 'ser-([0-9]+\.[0-9]+\.[0-9]+)\.tar\.gz'
+      files:
+        any:
+          url: $SER/v{series}/ser-{version}.tar.gz
+          proof: artifact
+      pins:
+        - file: build.sh
+          text: |-
+            SER_VERSION="{version}"
+            SER_SHA256="{sum}"
+    verify:
+      type: signed-file
+      key: upstream/keys/test.asc
+      fingerprints: [$FPR]
+    files: [build.sh]
+    fields: [version, sha256.any]
 Y
 cd "$REPO" && git init -q -b main && git add -A && git -c user.name=t -c user.email=t@t commit -qm fixture
 git init -q --bare "$WORK/remote.git" && git remote add origin "$WORK/remote.git" && git push -q origin main
@@ -234,12 +273,14 @@ bad_manifest '.items.pkg.source.files.any.proof = "trust-me"' "an unknown proof"
 bad_manifest 'del(.items.img.source.files.any.sig-url)' "a sums proof with no signature"
 bad_manifest '.items.pkg.source.files.any.url = "http://dl.example/pkg-{version}.tar.xz"' "a plain http URL"
 bad_manifest '.items.pkg.source.files.any.url = "https://dl.example/{arch}/pkg-{version}.tar.xz"' "an unknown placeholder"
+bad_manifest '.items.pkg.source.index.url = "https://dl.example/{version}/"' "an index naming the version"
+bad_manifest '.items.ser.source.successors = {"url": "https://ser.example/v{series}/", "regex": "x"}' "a successors page naming the series"
 bad_manifest 'del(.items.pkg.source.index.regex)' "an index with no regex"
 bad_manifest '.items.pkg.fields = ["version"]' "fields that drift from the source"
 echo "validate: ok"
 
 # ---- check -------------------------------------------------------------------------------------------
-for i in pkg img; do "$E" check "$i" > /dev/null || fail "check $i fails on a pin the publisher confirms"; done
+for i in pkg img ser; do "$E" check "$i" > /dev/null || fail "check $i fails on a pin the publisher confirms"; done
 T="$WORK/tamper"; rm -rf "$T"; mkdir -p "$T/tools"; cp "$REPO/build.sh" "$T/"; cp "$REPO/tools/pkg.yaml" "$T/tools/"
 sed -i "s/^PKG_SHA256=\".*\"/PKG_SHA256=\"$(printf wrong | sha256sum | cut -d' ' -f1)\"/" "$T/build.sh"
 "$E" check pkg "$T" > /dev/null 2>&1 && fail "check passed a tampered sum"
@@ -261,6 +302,9 @@ P="$(plan one)"
 [ "$(action "$P" pkg)" = wait ] && [ "$(version "$P" pkg)" = 1.0.3 ] || fail "pkg: expected to wait for 1.0.3: $(cat "$P/plan.tsv")"
 ls "$P/issues/" | grep -q '^pkg-1.1.json$' || fail "no issue for pkg's new series: $(ls "$P/issues")"
 [ "$(action "$P" img)" = pr ] && [ "$(version "$P" img)" = 20261101 ] || fail "img: expected a PR for 20261101: $(cat "$P/plan.tsv")"
+# ser's pinned series is read from its own page, which does not list 1.1.0
+[ "$(action "$P" ser)" = pr ] && [ "$(version "$P" ser)" = 1.0.1 ] || fail "ser: expected a PR for 1.0.1 from the v1.0 page: $(cat "$P/plan.tsv")"
+jq -r .body "$P/ser.json" | grep -qF "lists in $SER/v1.0/ within" || fail "ser's PR does not name the page it read"
 set_pkg_listing $((3 * D))
 P="$(plan cooled)"
 [ "$(action "$P" pkg)" = pr ] && [ "$(version "$P" pkg)" = 1.0.3 ] || fail "pkg: expected a PR for 1.0.3 once cooled: $(cat "$P/plan.tsv")"
@@ -325,5 +369,14 @@ for u in "$PKG/pkg-1.0.1.tar.xz.asc" "$PKG/pkg-1.0.1-wrapper.zip.asc" "$IMG/v202
 edit="$(commit_from "$BASE" edit sed -i 's/^GRUB_TIMEOUT=5/GRUB_TIMEOUT=7/' build.sh)"
 verify "$edit" someone yes || { cat "$WORK/verify.log" >&2; fail "an edit of a line no item pins re-proved a pin"; }
 grep -q "no watched item's pins changed" "$WORK/verify.log" || fail "the unrelated edit was not recognised as such: $(cat "$WORK/verify.log")"
+# a person moves ser to the next series: its values are derived from that series' page
+ser11() { sed -i "s/^SER_VERSION=.*/SER_VERSION=\"1.1.0\"/; s/^SER_SHA256=.*/SER_SHA256=\"$1\"/" build.sh; }
+moved="$(commit_from "$BASE" moved ser11 "$(art_sum ser-1.1.0.tar.gz)")"
+verify "$moved" someone yes || { cat "$WORK/verify.log" >&2; fail "a person's move to the next series failed"; }
+wrong="$(commit_from "$BASE" wrong ser11 "$(printf wrong | sha256sum | cut -d' ' -f1)")"
+verify "$wrong" someone yes && fail "a person's move to the next series with a tampered sum passed"
+grep -qF 'ser pins 1.1.0, but the publisher gives' "$WORK/verify.log" || fail "the tampered move was not refused for its sum: $(cat "$WORK/verify.log")"
+verify "$moved" "$APP_LOGIN" yes && fail "an app PR left its series"
+grep -q 'is not of series 1.0' "$WORK/verify.log" || fail "the app PR was not refused for its series: $(cat "$WORK/verify.log")"
 echo "verify: ok"
 echo "test-signed-file: ok"
