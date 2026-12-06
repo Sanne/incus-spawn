@@ -310,6 +310,10 @@ public class ShellStatusBar {
         private boolean csiNotPlain;
         /** Whether the CSI being read has a private prefix, and whether its intermediate is {@code !}. */
         private boolean csiPrivate, csiBang;
+        /** Whether its intermediate is {@code "}, whether it is DEC private ({@code ?}), and whether a parameter is 3. */
+        private boolean csiQuote, csiQuestion, csiHas3;
+        /** The parameter being read, to tell a 3 among several. */
+        private int csiCurrent;
         /** Whether the ESC sequence being read has an intermediate byte: then {@code c} is not RIS. */
         private boolean escIntermediate;
         /**
@@ -369,15 +373,24 @@ public class ShellStatusBar {
                             escIntermediate = false;
                         }
                         else if (b >= '0' && b <= '9') addDigit(b - '0');
-                        else if (b == ';') csiParam++;
+                        else if (b == ';') {
+                            endParameter();
+                            csiParam++;
+                        }
                         else if (b >= 0x3A && b <= 0x3F || b >= 0x20 && b <= 0x2F) {
+                            if (b == '?' && !csiNotPlain) csiQuestion = true;
                             if (b >= 0x3C && b <= 0x3F) csiPrivate = true;
-                            if (b == '!' && !csiNotPlain) csiBang = true;
-                            else csiBang = false;
+                            csiBang = b == '!' && !csiNotPlain;
+                            csiQuote = b == '"' && !csiPrivate;
                             csiNotPlain = true;
                         }
                         else if (b >= 0x40 && b <= 0x7E) {
                             state = State.GROUND;
+                            endParameter();
+                            // DECSCL, which soft-resets like DECSTR, and DECCOLM, which resets the
+                            // margins, give the terminal its full screen back too
+                            if (b == 'p' && csiQuote) childRegionBottom = 0;
+                            if ((b == 'h' || b == 'l') && csiQuestion && csiHas3) childRegionBottom = 0;
                             if (b == 'r' && !csiNotPlain) regionSet();
                             // DECSTR, a soft reset, gives the terminal its full screen back
                             if (b == 'p' && csiBang && !csiPrivate) childRegionBottom = 0;
@@ -402,7 +415,13 @@ public class ShellStatusBar {
             }
         }
 
+        private void endParameter() {
+            if (csiCurrent == 3) csiHas3 = true;
+            csiCurrent = 0;
+        }
+
         private void addDigit(int digit) {
+            csiCurrent = Math.min(csiCurrent * 10 + digit, 100_000);
             // Capped: a value past any screen's height is as good as the cap
             if (csiParam == 0) csiTop = Math.min(csiTop * 10 + digit, 100_000);
             else if (csiParam == 1) csiBottom = Math.min(csiBottom * 10 + digit, 100_000);
@@ -420,7 +439,8 @@ public class ShellStatusBar {
         private State afterEscape(int b) {
             if (b == '[') {
                 csiTop = csiBottom = csiParam = 0;
-                csiNotPlain = csiPrivate = csiBang = false;
+                csiNotPlain = csiPrivate = csiBang = csiQuote = csiQuestion = csiHas3 = false;
+                csiCurrent = 0;
             }
             // RIS, a full reset, gives the terminal its full screen back
             if (b == 'c' && !escIntermediate) childRegionBottom = 0;
