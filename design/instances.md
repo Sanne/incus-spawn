@@ -303,13 +303,13 @@ It writes `2J`, never `3J` and never the alternate screen, so scrollback stays i
 Plain shells (`isx shell`, `isx branch --shell`) keep prior output above their prompt as before.
 What an action gives up is keeping branch progress lines on screen once the agent starts; TUI branch warnings still reach the warning log, and terminals that push erased rows to scrollback keep the branch output there.
 
-**Shell status bar**: `ShellStatusBar` pins a two-line bar at the bottom of the terminal during every `isx shell` session, showing instance name, template, IP and network mode.
-Its `setup` clears the screen only for an action's session, as above; for a plain shell it scrolls up by the bar's two rows only where the cursor stands on them, so what was above the prompt stays.
+**Shell status bar**: `ShellStatusBar` pins a bar at the bottom of the terminal during every `isx shell` session, showing instance name, template, IP and network mode.
+Its `setup` clears the screen only for an action's session, as above; for a plain shell it scrolls up by the bar's rows (`ShellStatusBar.BAR_LINES`) only where the cursor stands on them, so what was above the prompt stays.
 After each frame of the program's output the bar draws its rows again, and sets its scroll region again only while the program has none of its own: a region the program set with a bottom row within its rows lies above the bar, and replacing it would make tmux's panes or apt's progress line scroll in the wrong place.
 A region reaching the bar's rows is taken back, and so is any region after a resize, until the program sets its own again in its redraw.
 A resize still clears the visible screen, in a plain shell too: after the terminal reflows, the old bar rows may be anywhere, and the program in the shell redraws on its own `SIGWINCH`.
 A host `TERM` that is blank or `dumb` gets no bar, as it gets no screen clear, since the bar's scroll region and cursor moves would reach it as raw bytes.
-A terminal of two rows or fewer, which some serial consoles and `script` ptys report as 0, gets no bar either, and the shell gets every row; growing past two draws it again.
+A terminal no taller than the bar, which some serial consoles and `script` ptys report as 0 rows, gets no bar either, and the shell gets every row; growing taller draws it again.
 It was opt-in behind the `shell-status-bar` feature until it had proven itself; it is always on now and has no setting to turn it off, so a `features:` list that still names it changes nothing.
 Its menu adds no request: `isx shell` and the TUI build it from the read their shell's config comes from, and a branch from the read made before its start.
 It shows the static address stamped at creation rather than asking `/state`, which for isx's instances is the same address; only a networked instance without the stamp is asked.
