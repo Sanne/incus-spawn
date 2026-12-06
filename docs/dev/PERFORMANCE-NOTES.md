@@ -117,7 +117,8 @@ Reading it:
 - **Throughput is the same.** The largest gap between collectors is 0.4%, well under the
   spread between rounds of one build (1.1% for serial on `saturate`).
 - **A 64 MB G1 heap is not short of room here.** Doubling `MaxRAM` to 512m moved neither
-  throughput nor tail latency, so there is no case for raising it on any platform.
+  throughput nor tail latency, so these loads give no throughput case for raising it on any
+  platform; what the Linux heap was set to since is in "The proxy's heap on Linux".
 - **Startup is flat**, to the resolution this harness has for it (it polls `/health` every
   250 ms).
 - **G1 on macOS needs Oracle GraalVM.** GraalVM CE 25.4 rejects `--gc=G1` there ("Accepted
@@ -1900,3 +1901,41 @@ The Messages body is `bench/messages-body.py`'s, 46,230 B; the Gemini body is sh
 
 A JIT-compiled JVM is not the native image the proxy ships, so these say how much less work the scanners do, not what a model call through the proxy gains.
 Against a model call that lasts seconds, a scan that took about 0.2 ms of a 45 KiB body now takes about 0.07 ms.
+
+## The proxy's heap on Linux (PR #2981)
+
+Measured 2026-12-06 in an isx instance (Incus container, AMD Ryzen 9 9950X3D2, 32 threads, 51 GB, Fedora 45, kernel 7.3.6), during a quiet window with nothing else running on the host.
+Three native builds of the proxy at `bfd84ad2c`, on Oracle GraalVM 25.5.5 with the shipped Linux flags (G1, `-O3`, `-march=haswell`, `-R:MaxRAM=256m`) and no PGO profile, differing only in their heap:
+
+- `heap64`: `-R:MaxHeapSize=64m`, the heap G1's 25% share of `MaxRAM` gave the proxy before it was set explicitly.
+- `heap256`: `-R:MaxHeapSize=256m`, the build that ships.
+- `heap256d64`: `-R:MaxHeapSize=256m,-R:MaxDirectMemorySize=64m`, the larger heap with the direct-memory limit pinned.
+
+`python3 -I bench/ab.py proxy --rounds=3 --loads=maven,npm,saturate`, the builds interleaved and the order turned each round, Hyperfoil in Podman, 26.6 minutes in all.
+Each figure is the median of three rounds; the brackets give the three rounds' best rungs.
+"Peak RSS" is `run.sh`'s RSS after the load; a watcher reading `VmHWM` from `/proc` showed it equal to the high-water mark in every run, since the proxy keeps what it took.
+
+| | `heap64` | `heap256` | `heap256d64` |
+|---|---|---|---|
+| `--load=maven`, best rung | 1,672 req/s (1,663 to 1,678) | 1,685 req/s (1,682 to 1,686) | 1,674 req/s (1,671 to 1,686) |
+| `--load=maven`, p50 at 32 concurrent | 19.0 ms | 19.0 ms | 19.3 ms |
+| `--load=maven`, peak RSS | 131.7 MB | 132.2 MB | 130.7 MB |
+| `--load=npm`, best rung | 1,489 req/s (1,454 to 1,516) | 1,501 req/s (1,486 to 1,520) | 1,486 req/s (1,473 to 1,493) |
+| `--load=npm`, p50 at 32 concurrent | 21.6 ms | 21.6 ms | 21.0 ms |
+| `--load=npm`, peak RSS | 134.7 MB | 136.0 MB | 133.1 MB |
+| `--load=saturate`, best rung | 151,676 req/s (151,028 to 152,237) | 152,500 req/s (149,481 to 152,675) | 150,481 req/s (149,841 to 152,908) |
+| `--load=saturate`, p50 at 128 concurrent | 827 µs | 807 µs | 823 µs |
+| `--load=saturate`, peak RSS | 118.3 MB | 120.2 MB | 116.4 MB |
+| Idle RSS | 90.9 to 91.6 MB | 92.8 to 93.3 MB | 90.6 to 91.7 MB |
+| Startup | 260 to 262 ms | 260 to 262 ms | 261 ms |
+
+Reading it:
+
+- **The 64 MiB heap is not short of room.** The larger heap's medians are 0.5 to 0.8% higher, inside the spread between one build's rounds (0.9% for `heap64` on `maven`, 4.2% on `npm`).
+  This repeats on x86_64 what "G1 on Apple Silicon" found with `MaxRAM=512m`.
+- **Memory does not move either.** The larger heap holds 1.5 to 2.0 MB more idle and 0.5 to 1.9 MB more at peak; with the direct limit pinned it holds about as much as `heap64`.
+  These loads never fill a 64 MiB heap, so G1 commits no more pages with a higher ceiling.
+- **The direct-memory limit changes nothing here.** `heap256d64` measures as `heap256` does, so no load in the harness reaches 64 MiB of direct buffers.
+  A burst of large TLS relays, the case docs/dev/QUARKUS-4.md D-3 describes, was not measured.
+
+The Linux proxy ships the larger heap, set explicitly by `proxy.native.max.heap`, for room in bursts these loads do not reach at the cost measured above, and sets no separate direct-memory limit (design/native-image.md "Proxy garbage collector per platform").

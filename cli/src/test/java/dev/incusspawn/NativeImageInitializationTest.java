@@ -43,7 +43,7 @@ class NativeImageInitializationTest {
     /** Pom properties through which a platform adds its own arguments to its module's one list. */
     private static final List<String> PLATFORM_PLACEHOLDERS =
             List.of("svm.target.name.args", "macos.plist.args", "macos.min.args", "native.march.args", "native.optimization",
-                    "native.pgo.args");
+                    "native.pgo.args", "proxy.native.heap.args");
 
     private static final List<Class<?>> GUARDS =
             List.of(SyscallReachabilityFeature.class, BakedHostStateFeature.class, PlatformRoleFeature.class);
@@ -132,7 +132,7 @@ class NativeImageInitializationTest {
                 Path.of("src/main/resources-filtered/application.properties"),
                 List.of("svm.target.name.args", "macos.plist.args", "macos.min.args", "native.pgo.args"),
                 Path.of("../proxy/src/main/resources-filtered/application.properties"),
-                List.of("svm.target.name.args", "macos.min.args", "native.pgo.args"));
+                List.of("svm.target.name.args", "macos.min.args", "native.pgo.args", "proxy.native.heap.args"));
         for (var module : required.entrySet()) {
             var list = rawValue(module.getKey());
             for (var placeholder : module.getValue()) {
