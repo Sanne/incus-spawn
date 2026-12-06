@@ -305,13 +305,17 @@ What an action gives up is keeping branch progress lines on screen once the agen
 
 **Shell status bar**: `ShellStatusBar` pins a bar at the bottom of the terminal during every `isx shell` session, showing instance name, template, IP and network mode.
 Its `setup` clears the screen only for an action's session, as above; for a plain shell it scrolls up by the bar's rows (`ShellStatusBar.BAR_LINES`) only where the cursor stands on them, so what was above the prompt stays.
-After each frame of the program's output the bar draws its rows again, and sets its scroll region again only while the program has none of its own: a region the program set with a bottom row within its rows lies above the bar, and replacing it would make tmux's panes or apt's progress line scroll in the wrong place.
-A region reaching the bar's rows is taken back, and so is any region after a resize, until the program sets its own again in its redraw.
+After each frame of the program's output the bar draws its rows again, and sets its scroll region again only while the program has none of its own.
+A region the program set with a bottom row within its rows lies above the bar, and replacing it would make tmux's panes or apt's progress line scroll in the wrong place.
+The repaint's cost per frame is measured in docs/dev/PERFORMANCE-NOTES.md "The shell status bar's repaint per output frame (PR #2976)".
+A region reaching the bar's rows is taken back, and so is any region after a resize or a terminal reset (`reset`'s RIS, or DECSTR), until the program sets its own again.
 A resize still clears the visible screen, in a plain shell too: after the terminal reflows, the old bar rows may be anywhere, and the program in the shell redraws on its own `SIGWINCH`.
 A host `TERM` that is blank or `dumb` gets no bar, as it gets no screen clear, since the bar's scroll region and cursor moves would reach it as raw bytes.
 A terminal no taller than the bar, which some serial consoles and `script` ptys report as 0 rows, gets no bar either, and the shell gets every row; growing taller draws it again.
+There F12 opens no menu and goes to the shell, and a shrink to that size closes an open menu and gives the keys back to the shell.
 It was opt-in behind the `shell-status-bar` feature until it had proven itself; it is always on now and has no setting to turn it off, so a `features:` list that still names it changes nothing.
 Its menu adds no request: `isx shell` and the TUI build it from the read their shell's config comes from, and a branch from the read made before its start.
+Loading the definitions it needs is paid on every shell instead (docs/dev/PERFORMANCE-NOTES.md "Definitions the shell status bar's menu loads (PR #2976)").
 It shows the static address stamped at creation rather than asking `/state`, which for isx's instances is the same address; only a networked instance without the stamp is asked.
 F12 opens a quick-action menu populated from tool actions with `shell_menu: true` and a `shortcut` -- only `url` actions, because the menu runs them while the session owns the terminal in raw mode, and a `command` action's process would share that tty with the shell (fighting it for keystrokes and writing past the bar).
 Actions run on a virtual thread, so a slow URL launcher never holds up keystrokes, and through `ToolAction.executeWithoutPrompting`, which returns an error where `execute` would ask the user something (VS Code's missing Remote-SSH extension) and by default refuses, so a new action is safe until it says it never prompts.
