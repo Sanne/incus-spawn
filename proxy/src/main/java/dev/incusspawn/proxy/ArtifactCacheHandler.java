@@ -1248,8 +1248,7 @@ class ArtifactCacheHandler {
             var checksum = verification.checksum();
             // Only a download that can be verified is worth expanding
             if (expected != null && isGzip && !gunzipBounded(tempFile, cacheFile.getParent())) {
-                ProxyLog.trace("Not caching " + ref + ": its gzip body expands past "
-                        + formatSize(gunzipLimit(Files.size(tempFile))));
+                warnOverExpanding(ref, Files.size(tempFile));
                 Files.deleteIfExists(tempFile);
                 return;
             }
@@ -1269,6 +1268,23 @@ class ArtifactCacheHandler {
             ProxyLog.trace("Failed to finalize cache for " + ref + ": " + e.getMessage());
             try { Files.deleteIfExists(tempFile); } catch (IOException ignored) {}
         }
+    }
+
+    // Artifacts already warned about for expanding past the gzip bound, by reference
+    final Set<String> warnedOverExpanding = ConcurrentHashMap.newKeySet();
+
+    /**
+     * Say once per artifact that its gzip body expands past {@link #gunzipLimit}: it is then
+     * downloaded again on every request, and nothing else would tell the user why.
+     */
+    private void warnOverExpanding(String ref, long compressed) {
+        // Bounded: a guest chooses the paths, an upstream which of them expand
+        if (warnedOverExpanding.size() > 1024) warnedOverExpanding.clear();
+        if (!warnedOverExpanding.add(ref)) return;
+        ProxyLog.warn("Not caching " + ref + ": its " + formatSize(compressed)
+                + " gzip body expands past " + formatSize(gunzipLimit(compressed))
+                + ", so it is downloaded again on every request. A real artifact rarely compresses this well,"
+                + " so the body is likely crafted or the upstream or mirror serving it misbehaving.");
     }
 
     /** The smallest bound a gzip-encoded miss may expand to, whatever its compressed size. */
