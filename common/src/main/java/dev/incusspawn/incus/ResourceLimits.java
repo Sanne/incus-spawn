@@ -128,17 +128,29 @@ public final class ResourceLimits {
         return "100GB";
     }
 
+    private static volatile long cachedTotalMemoryBytes = Long.MIN_VALUE;
+
     public static long totalMemoryBytes() {
-        try {
-            var meminfo = Files.readString(Path.of("/proc/meminfo"));
-            for (var line : meminfo.split("\n")) {
-                if (line.startsWith("MemTotal:")) {
-                    var parts = WHITESPACE.split(line.trim());
-                    return Long.parseLong(parts[1]) * 1024; // /proc/meminfo is in kB
+        var cached = cachedTotalMemoryBytes;
+        if (cached != Long.MIN_VALUE) return cached;
+        long total = readTotalMemoryBytes();
+        cachedTotalMemoryBytes = total;
+        return total;
+    }
+
+    private static long readTotalMemoryBytes() {
+        if (dev.incusspawn.Platform.isLinux()) {
+            try {
+                var meminfo = Files.readString(Path.of("/proc/meminfo"));
+                for (var line : meminfo.split("\n")) {
+                    if (line.startsWith("MemTotal:")) {
+                        var parts = WHITESPACE.split(line.trim());
+                        return Long.parseLong(parts[1]) * 1024; // /proc/meminfo is in kB
+                    }
                 }
+            } catch (IOException | NumberFormatException e) {
+                // fall through
             }
-        } catch (IOException | NumberFormatException e) {
-            // fall through to macOS path
         }
         try {
             var pb = new ProcessBuilder("sysctl", "-n", "hw.memsize");

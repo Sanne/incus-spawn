@@ -133,13 +133,21 @@ public final class BridgeSubnetCheck {
     }
 
     public static boolean warnIfConflict(IncusClient incus) {
+        return warnIfConflictDiagnostic(incus) != null;
+    }
+
+    /**
+     * As {@link #warnIfConflict(IncusClient)}, returning the diagnostic string (or null when there
+     * is no conflict) so callers like {@code BranchFlow} can reuse it without re-probing.
+     */
+    public static String warnIfConflictDiagnostic(IncusClient incus) {
         try {
             var diagnostic = detectConflictDiagnostic(incus);
-            if (diagnostic == null) return false;
+            if (diagnostic == null) return null;
             BuildOutput.warnBanner("Bridge subnet conflict detected:", diagnostic);
-            return true;
+            return diagnostic;
         } catch (Exception e) {
-            return false;
+            return null;
         }
     }
 

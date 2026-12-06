@@ -231,7 +231,10 @@ public final class GitRemoteUtils {
     }
 
     static List<ImageDef.RepoEntry> collectReposForTemplate(String name) {
-        var defs = ImageDef.loadAll();
+        return collectReposForTemplate(name, ImageDef.loadAll());
+    }
+
+    static List<ImageDef.RepoEntry> collectReposForTemplate(String name, Map<String, ImageDef> defs) {
         var template = defs.get(name);
         return template == null ? List.of() : ImageDef.chainRepos(template, defs).stream()
                 .map(ImageDef.ChainRepo::repo).toList();

@@ -349,7 +349,17 @@ public final class BranchFlow {
                             Map<String, String> accounts, Map<String, AccountOrigin> accountOrigins,
                             dev.incusspawn.config.SpawnConfig settings,
                             JqValue sourceInstance, String template, Defaults defaults,
-                            IncusClient.NicDevice proxyOnlyNic, IncusClient.PoolUsage poolUsage) {}
+                            IncusClient.NicDevice proxyOnlyNic, IncusClient.PoolUsage poolUsage,
+                            String subnetDiagnostic) {
+        public Preflight(Request request, Map<String, ImageDef> defs,
+                         Map<String, String> accounts, Map<String, AccountOrigin> accountOrigins,
+                         dev.incusspawn.config.SpawnConfig settings,
+                         JqValue sourceInstance, String template, Defaults defaults,
+                         IncusClient.NicDevice proxyOnlyNic, IncusClient.PoolUsage poolUsage) {
+            this(request, defs, accounts, accountOrigins, settings, sourceInstance, template, defaults,
+                    proxyOnlyNic, poolUsage, null);
+        }
+    }
 
     /** An account selection, its inherited source template/accounts, and who chose each pin in it. */
     private record ResolvedAccounts(Inherited inherited, Map<String, String> accounts,
@@ -453,14 +463,15 @@ public final class BranchFlow {
             throw new BranchException(e.getMessage());
         }
 
+        String subnetDiagnostic = null;
         if (req.networkMode() != NetworkMode.AIRGAP) {
             if (!proxyHealthCheck.test(incus)) {
                 throw new BranchException("the isx proxy is not running; "
                         + "run 'isx doctor' to diagnose.", true);
             }
-            BridgeSubnetCheck.warnIfConflict(incus);
+            subnetDiagnostic = BridgeSubnetCheck.warnIfConflictDiagnostic(incus);
             FirewallDetector.warnIfNotRunning();
-            checkCaMismatch(incus, req.source());
+            checkCaMismatch(incus, sourceInstance, req.source());
             credError = missingCredentials(config, accounts.inherited(), accounts.accounts(), defs,
                     loader.allToolSetups(), served);
             // Without anyone to ask, refused here as ever; else asked once nothing else refuses it
@@ -468,7 +479,12 @@ public final class BranchFlow {
         }
 
         try {
-            HostResourceSetup.requireBranchableTemplate(incus, req.source());
+            // A source read that failed must not pass the gate: ask Incus again, which throws
+            if (dev.incusspawn.config.Jjq.isMissing(sourceInstance)) {
+                HostResourceSetup.requireBranchableTemplate(incus, req.source());
+            } else {
+                HostResourceSetup.requireBranchableTemplate(req.source(), sourceInstance);
+            }
         } catch (HostResourceSetup.ForbiddenMountTargetException e) {
             throw new BranchException(e.getMessage());
         }
@@ -503,7 +519,8 @@ public final class BranchFlow {
         }
         var defaults = defaultsFor(req.source(), sourceInstance, defs);
         return new Preflight(withMcpClient(req, defaults), defs, accounts.accounts(), accounts.origins(), config,
-                sourceInstance, accounts.inherited().template(), defaults, proxyOnlyNic, poolUsage);
+                sourceInstance, accounts.inherited().template(), defaults, proxyOnlyNic, poolUsage,
+                subnetDiagnostic);
     }
 
     /**
@@ -681,13 +698,14 @@ public final class BranchFlow {
             if (whyNot == null) {
                 incus.configSet(name, Metadata.GUI_ENABLED, "true");
             } else {
+                // configureGui may have written GUI devices to the copy before failing: read it
                 GuiPassthrough.removeGui(incus, name);
                 // One warning, its cause and advice with it, which the TUI keeps in its log (#1690)
                 whyNot.warn(BuildOutput.bound(), "Continuing without GUI passthrough.");
             }
         } else {
             // Clean up inherited GUI devices/env from incus copy
-            GuiPassthrough.removeGui(incus, name);
+            GuiPassthrough.removeGui(incus, name, preflight.sourceInstance());
         }
 
         var cpuLimit = req.cpu() != null ? req.cpu() : defaults.cpu();
@@ -706,7 +724,8 @@ public final class BranchFlow {
                 cpu, memory, disk, networkMode, source, preflight.accounts(),
                 preflight.accountOrigins(), enableKvm, req.extraConfig(), req.start()));
         announceAccountSelection(preflight.accounts());
-        InstanceLifecycle.integrateWithHost(incus, name, InstanceType.INSTANCE, machineType);
+        InstanceLifecycle.integrateWithHost(incus, name, InstanceType.INSTANCE, machineType,
+                preflight.settings(), preflight.defs());
 
         // Inherited KVM passthrough was already dropped by configureBranch when not enabled.
         if (enableKvm) {
@@ -722,7 +741,10 @@ public final class BranchFlow {
 
         // Pre-fetch config while instance is stopped — the Incus daemon blocks
         // API calls after start due to seccomp_notify lock contention.
-        var prefetched = RuntimeSetup.prefetchAndStart(incus, name, machineType);
+        // Preflight probes the subnet only for a networked branch; an airgap one probes here, as before
+        var prefetched = req.networkMode() == NetworkMode.AIRGAP
+                ? RuntimeSetup.prefetchAndStart(incus, name, machineType)
+                : RuntimeSetup.prefetchAndStart(incus, name, machineType, preflight.subnetDiagnostic());
 
         JqValue started = null;
         if (machineType == MachineType.VM) {
@@ -872,7 +894,9 @@ public final class BranchFlow {
         // baked -- an --account that crosses auth modes is exactly as unhonourable here as it
         // is in 'isx account set', and must be refused the same way. Checked against the
         // source, whose env class the copy inherits.
-        var reason = AccountSelection.incompatibilityReason(config, incus, source, selection, setups);
+        var reason = dev.incusspawn.config.Jjq.isMissing(sourceInstance)
+                ? AccountSelection.incompatibilityReason(config, incus, source, selection, setups)
+                : AccountSelection.incompatibilityReason(config, source, sourceInstance, selection, setups);
         if (!reason.isEmpty()) throw new AccountSelection.InvalidSelectionException(reason);
 
         return new ResolvedAccounts(inherited, selection, origins);
@@ -954,11 +978,14 @@ public final class BranchFlow {
         ProxyService.signalAccountRefresh();
     }
 
-    private static void checkCaMismatch(IncusClient incus, String source) {
-        var status = caTrust.get()
-                .classify(incus.configGet(source, Metadata.CA_FINGERPRINT));
+    private static void checkCaMismatch(IncusClient incus, JqValue sourceInstance, String source) {
+        // A source read that failed must not read as a trusted CA: ask Incus again, which throws
+        boolean missing = dev.incusspawn.config.Jjq.isMissing(sourceInstance);
+        var config = missing ? null : sourceInstance.path("config");
+        var status = caTrust.get().classify(missing ? incus.configGet(source, Metadata.CA_FINGERPRINT)
+                : config.path(Metadata.CA_FINGERPRINT).asText(""));
         if (status != CaStatus.FOREIGN && status != CaStatus.REPAIRABLE) return;
-        var profile = incus.configGet(source, Metadata.PROFILE);
+        var profile = missing ? incus.configGet(source, Metadata.PROFILE) : config.path(Metadata.PROFILE).asText("");
 
         // REPAIRABLE is let through, FOREIGN is not — and the difference is provenance, not
         // repairability: InstancePrep pushes the current CA into the instance on first use

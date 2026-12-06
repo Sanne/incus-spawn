@@ -23,7 +23,18 @@ public final class AutoRemoteService {
      * the TUI reaches this too, so it never prints to the terminal itself.
      */
     public static void addRemotes(String instanceName, JqValue instance, Output out) {
-        var config = SpawnConfig.load();
+        addRemotes(instanceName, instance, null, null, out);
+    }
+
+    /**
+     * As {@link #addRemotes(String, JqValue, Output)}, reusing an already-loaded {@code config}
+     * and {@code defs} to avoid re-reading config.yaml and template definitions on {@code isx branch}.
+     */
+    public static void addRemotes(String instanceName, JqValue instance,
+                                  SpawnConfig loadedConfig,
+                                  java.util.Map<String, dev.incusspawn.config.ImageDef> loadedDefs,
+                                  Output out) {
+        var config = loadedConfig != null ? loadedConfig : SpawnConfig.load();
         var cache = new GitRemoteUtils.ConfigCache();
         var metadata = instance.path("config");
         var sources = HostRepoSources.parse(metadata.path(Metadata.HOST_REPOSITORIES).asText(""));
@@ -39,7 +50,9 @@ public final class AutoRemoteService {
         if (config.getHostPaths().isEmpty() && config.getRepoPaths().isEmpty()) return;
         var template = metadata.path(Metadata.PROFILE).asText("");
         if (template.isEmpty()) template = metadata.path(Metadata.PARENT).asText("");
-        var repos = GitRemoteUtils.collectReposForTemplate(template);
+        var repos = loadedDefs != null
+                ? GitRemoteUtils.collectReposForTemplate(template, loadedDefs)
+                : GitRemoteUtils.collectReposForTemplate(template);
         if (repos.isEmpty()) return;
 
         var candidateDirs = GitRemoteUtils.findAllCandidateRepoDirs(config);

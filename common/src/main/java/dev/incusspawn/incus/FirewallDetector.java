@@ -61,6 +61,7 @@ public final class FirewallDetector {
     }
 
     public static String detectDiagnostic() {
+        if (!dev.incusspawn.Platform.isLinux()) return null;
         try {
             var stopped = findStopped(HOST);
             return stopped == null ? null : stopped.diagnostic();
@@ -89,6 +90,7 @@ public final class FirewallDetector {
      * warning log. It shares the process's memory of a check that found nothing.
      */
     public static boolean warnIfNotRunning(BiConsumer<String, String> banner) {
+        if (!dev.incusspawn.Platform.isLinux()) return false;
         return BRANCH_CHECK.warnIfNotRunning(banner);
     }
 

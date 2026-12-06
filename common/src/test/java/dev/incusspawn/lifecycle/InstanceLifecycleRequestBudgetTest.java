@@ -56,8 +56,8 @@ class InstanceLifecycleRequestBudgetTest {
     /** A key a caller stamps on its branch; any key works. */
     private static final String OWNER = Metadata.PREFIX + "owner";
 
-    // The bridge subnet conflict diagnostic reads the bridge on Linux only (#1202).
-    private static final int BRIDGE_LOOKUP = Platform.isLinux() ? 1 : 0;
+    // The bridge subnet conflict diagnostic is only displayed in tmux's status-right on Linux (#1202).
+    private static final int BRIDGE_LOOKUP = Platform.isLinux() && System.getenv("TMUX") != null ? 1 : 0;
 
     private static void assertBudget(int expected, FakeIncusDaemon daemon, String flow) {
         var requests = daemon.requests();
@@ -403,8 +403,8 @@ class InstanceLifecycleRequestBudgetTest {
         var incus = daemon.client();
         GuiPassthrough.removeGui(incus, NAME);
 
-        // Read, device removal (read + full write), config write, two script pushes.
-        assertBudget(6, daemon, "removeGui with GUI state");
+        // Single read + full write (devices + config unsets combined), plus two script pushes.
+        assertBudget(4, daemon, "removeGui with GUI state");
         var after = incus.instanceMetadata(NAME);
         assertFalse(after.path("devices").has("gpu"));
         assertFalse(after.path("config").has("environment.WAYLAND_DISPLAY"));

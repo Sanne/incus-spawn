@@ -273,7 +273,23 @@ public final class AccountSelection {
                                                Map<String, String> selection, Map<String, ToolSetup> setups) {
         var wanted = bakedIdentities(config, selection, setups);
         if (wanted.isEmpty()) return "";
-        var baked = incus.configByPrefix(instance, Metadata.ACCOUNT_IDENTITY_PREFIX);
+        return incompatibilityReason(instance, incus.configByPrefix(instance, Metadata.ACCOUNT_IDENTITY_PREFIX),
+                wanted, selection, setups);
+    }
+
+    /** As above, reading baked identities from an already-fetched instance metadata object. */
+    public static String incompatibilityReason(SpawnConfig config, String instanceName, JqValue instanceMetadata,
+                                               Map<String, String> selection, Map<String, ToolSetup> setups) {
+        var wanted = bakedIdentities(config, selection, setups);
+        if (wanted.isEmpty()) return "";
+        return incompatibilityReason(instanceName,
+                IncusClient.configByPrefix(instanceMetadata, Metadata.ACCOUNT_IDENTITY_PREFIX),
+                wanted, selection, setups);
+    }
+
+    private static String incompatibilityReason(String instance, Map<String, String> baked,
+                                                Map<String, String> wanted, Map<String, String> selection,
+                                                Map<String, ToolSetup> setups) {
         for (var entry : wanted.entrySet()) {
             var namespace = entry.getKey();
             var wasBaked = baked.get(namespace);

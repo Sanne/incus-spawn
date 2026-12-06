@@ -41,7 +41,21 @@ public final class RuntimeSetup {
      * included.
      */
     public static RuntimeConfig prefetchAndStart(IncusClient incus, String name, MachineType machineType) {
-        var prefetched = prefetchRuntimeConfig(incus, name);
+        return prefetchAndStart(incus, name, machineType, null, false);
+    }
+
+    /**
+     * As {@link #prefetchAndStart(IncusClient, String, MachineType)}, reusing a subnet conflict
+     * diagnostic that {@link BranchFlow#preflight} already computed so it is not probed twice.
+     */
+    public static RuntimeConfig prefetchAndStart(IncusClient incus, String name, MachineType machineType,
+                                                 String prefetchedSubnetDiagnostic) {
+        return prefetchAndStart(incus, name, machineType, prefetchedSubnetDiagnostic, true);
+    }
+
+    private static RuntimeConfig prefetchAndStart(IncusClient incus, String name, MachineType machineType,
+                                                  String prefetchedSubnetDiagnostic, boolean hasSubnetDiag) {
+        var prefetched = prefetchRuntimeConfig(incus, name, prefetchedSubnetDiagnostic, hasSubnetDiag);
         BuildOutput.stepStart(machineType == MachineType.VM ? "Starting VM" : "Starting container");
         // The bound output, like the rest of BranchFlow's: the TUI branches on the released terminal
         // and copies its warnings into its log, since the shell after it draws over them.
@@ -56,6 +70,11 @@ public final class RuntimeSetup {
      * contention with the seccomp_notify handler that activates on start.
      */
     public static RuntimeConfig prefetchRuntimeConfig(IncusClient incus, String name) {
+        return prefetchRuntimeConfig(incus, name, null, false);
+    }
+
+    private static RuntimeConfig prefetchRuntimeConfig(IncusClient incus, String name,
+                                                       String prefetchedSubnetDiagnostic, boolean hasSubnetDiag) {
         // One read for all four keys: configGet is a full instance GET per key. Kept, for the
         // account reconcile once the instance is up.
         var instance = incus.instanceMetadataOrThrow(name);
@@ -65,7 +84,9 @@ public final class RuntimeSetup {
         var hasSshKeys = hasSshCapability(config.getOrDefault(Metadata.SSH_SETUP, ""), buildSourceJson);
         var workdir = config.getOrDefault(Metadata.WORKDIR, "");
         var shellCommand = config.getOrDefault(Metadata.SHELL_COMMAND, "");
-        var subnetDiag = BridgeSubnetCheck.detectConflictDiagnostic(incus);
+        var subnetDiag = hasSubnetDiag
+                ? prefetchedSubnetDiagnostic
+                : (System.getenv("TMUX") != null ? BridgeSubnetCheck.detectConflictDiagnostic(incus) : null);
         var terminfo = captureHostTerminfo();
         return new RuntimeConfig(buildSourceJson, hasSshKeys, workdir, shellCommand,
                 subnetDiag, terminfo, config.getOrDefault(Metadata.STATIC_IP, ""),

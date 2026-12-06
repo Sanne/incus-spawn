@@ -26,16 +26,21 @@ public final class KvmPassthrough {
         if (problem != null) return problem;
 
         BuildOutput.step("Enabling KVM passthrough.");
-        incus.devicesRemoveAll(name, DEVICES);
-        incus.deviceAdd(name, "kvm", "unix-char",
-                "source=/dev/kvm",
-                "path=/dev/kvm");
+        var update = new InstanceUpdate()
+                .replaceDevice("kvm", java.util.Map.of(
+                        "type", "unix-char",
+                        "source", "/dev/kvm",
+                        "path", "/dev/kvm"))
+                .config(Metadata.KVM_ENABLED, "true");
         if (exists.test("/dev/vhost-vsock")) {
-            incus.deviceAdd(name, "vhost-vsock", "unix-char",
-                    "source=/dev/vhost-vsock",
-                    "path=/dev/vhost-vsock");
+            update.replaceDevice("vhost-vsock", java.util.Map.of(
+                    "type", "unix-char",
+                    "source", "/dev/vhost-vsock",
+                    "path", "/dev/vhost-vsock"));
+        } else {
+            update.removeDevice("vhost-vsock");
         }
-        incus.configSet(name, Metadata.KVM_ENABLED, "true");
+        incus.updateFresh(name, update);
         return null;
     }
 

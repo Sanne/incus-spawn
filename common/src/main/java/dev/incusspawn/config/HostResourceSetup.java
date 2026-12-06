@@ -514,8 +514,18 @@ public final class HostResourceSetup {
      * error says a rebuild is what fixes it.
      */
     public static void requireBranchableTemplate(IncusClient incus, String template) {
+        requireBranchableTemplateJson(template, incus.configGet(template, Metadata.HOST_RESOURCES));
+    }
+
+    /** As {@link #requireBranchableTemplate(IncusClient, String)}, from an already-fetched instance. */
+    public static void requireBranchableTemplate(String template, JqValue instance) {
+        requireBranchableTemplateJson(template, instance == null ? ""
+                : instance.path("config").path(Metadata.HOST_RESOURCES).asText(""));
+    }
+
+    private static void requireBranchableTemplateJson(String template, String hostResourcesJson) {
         try {
-            deserialize(incus.configGet(template, Metadata.HOST_RESOURCES))
+            deserialize(hostResourcesJson)
                     .forEach(HostResourceSetup::requireAllowedMountTarget);
         } catch (ForbiddenMountTargetException e) {
             throw new ForbiddenMountTargetException("Cannot branch from '" + template + "': "

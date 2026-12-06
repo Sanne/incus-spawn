@@ -10,7 +10,6 @@ import dev.incusspawn.util.Output;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.attribute.PosixFilePermission;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -220,23 +219,32 @@ public final class GuiPassthrough {
      * Clears devices, environment keys, metadata, and profile.d/tmpfiles.d scripts.
      */
     public static void removeGui(IncusClient incus, String name) {
-        // Every branch without --gui comes through here, and most templates never had GUI:
-        // one read then, instead of a device rewrite, a config write and two file pushes.
-        if (!hasGui(incus.instanceMetadata(name))) return;
+        removeGui(incus, name, null);
+    }
 
-        incus.devicesRemoveAll(name, GUI_DEVICES);
-
-        var configUnsets = new LinkedHashMap<String, Object>();
-        configUnsets.put(Metadata.GUI_ENABLED, null);
-        for (var key : GUI_ENV_KEYS) {
-            configUnsets.put("environment." + key, null);
-        }
-        incus.configUpdate(name, configUnsets);
+    /**
+     * As {@link #removeGui(IncusClient, String)}, checking an already-fetched instance (or its
+     * unmodified copy source) first so non-GUI branches skip an extra {@code GET}.
+     */
+    public static void removeGui(IncusClient incus, String name, JqValue knownState) {
+        if (knownState != null && !hasGui(knownState)) return;
+        boolean[] hadGui = {false};
+        IncusClient.retryWhileChanged(() -> {
+            var read = incus.readInstance(name);
+            if (!hasGui(read.metadata())) return;
+            hadGui[0] = true;
+            var update = new InstanceUpdate();
+            for (var device : GUI_DEVICES) update.removeDevice(device);
+            update.unset(Metadata.GUI_ENABLED);
+            for (var key : GUI_ENV_KEYS) update.unset("environment." + key);
+            incus.update(name, read, update);
+        });
+        if (!hadGui[0]) return;
 
         // Remove profile.d and tmpfiles.d scripts that re-export Wayland env in login shells
         try {
-            pushTempFile(incus, name, "", "/etc/profile.d/wayland.sh");
-            pushTempFile(incus, name, "", "/etc/tmpfiles.d/wayland-runtime.conf");
+            pushFile(incus, name, "", "/etc/profile.d/wayland.sh");
+            pushFile(incus, name, "", "/etc/tmpfiles.d/wayland-runtime.conf");
         } catch (IOException | RuntimeException e) {
             // Best-effort: files may not exist if GUI was never fully configured
         }
@@ -268,9 +276,18 @@ public final class GuiPassthrough {
         checkGuiHealth(incus, name, System.getenv(), out);
     }
 
+    /** As above, reading {@link Metadata#GUI_ENABLED} from an already-fetched instance. */
+    public static void checkGuiHealth(JqValue instance, String name, Output out) {
+        var guiEnabled = instance == null ? "" : instance.path("config").path(Metadata.GUI_ENABLED).asText("");
+        checkGuiHealthFlag(guiEnabled, name, System.getenv(), out);
+    }
+
     /** As above, from a session with {@code env}: a warning with its advice, to {@code out}. */
     static void checkGuiHealth(IncusClient incus, String name, Map<String, String> env, Output out) {
-        var guiEnabled = incus.configGet(name, Metadata.GUI_ENABLED);
+        checkGuiHealthFlag(incus.configGet(name, Metadata.GUI_ENABLED), name, env, out);
+    }
+
+    private static void checkGuiHealthFlag(String guiEnabled, String name, Map<String, String> env, Output out) {
         if (!"true".equals(guiEnabled)) return;
         var waylandDisplay = env.get("WAYLAND_DISPLAY");
         var xdgRuntimeDir = env.get("XDG_RUNTIME_DIR");
@@ -299,32 +316,20 @@ public final class GuiPassthrough {
     /** Why the files could not be pushed, or null when they were. */
     private static String pushWaylandFiles(IncusClient incus, String container, String profile, String uid) {
         try {
-            pushTempFile(incus, container, profile, "/etc/profile.d/wayland.sh");
+            pushFile(incus, container, profile, "/etc/profile.d/wayland.sh");
 
             // systemd-logind may not create /run/user/<uid> in containers;
             // ensure it exists at boot so XDG_RUNTIME_DIR is usable.
             var tmpfiles = "d /run/user/" + uid + " 0700 " + uid + " " + uid + " -\n";
-            pushTempFile(incus, container, tmpfiles, "/etc/tmpfiles.d/wayland-runtime.conf");
+            pushFile(incus, container, tmpfiles, "/etc/tmpfiles.d/wayland-runtime.conf");
             return null;
         } catch (IOException | RuntimeException e) {
             return e.getMessage() != null ? e.getMessage() : e.toString();
         }
     }
 
-    private static void pushTempFile(IncusClient incus, String container, String content, String destPath)
+    private static void pushFile(IncusClient incus, String container, String content, String destPath)
             throws IOException {
-        var tmp = Files.createTempFile("isx-", ".tmp");
-        try {
-            Files.writeString(tmp, content);
-            var perms = Set.of(
-                    PosixFilePermission.OWNER_READ,
-                    PosixFilePermission.OWNER_WRITE,
-                    PosixFilePermission.GROUP_READ,
-                    PosixFilePermission.OTHERS_READ);
-            Files.setPosixFilePermissions(tmp, perms);
-            incus.filePush(tmp.toString(), container, destPath);
-        } finally {
-            Files.deleteIfExists(tmp);
-        }
+        incus.filePushContent(content, container, destPath, "0", "0", "0644");
     }
 }
