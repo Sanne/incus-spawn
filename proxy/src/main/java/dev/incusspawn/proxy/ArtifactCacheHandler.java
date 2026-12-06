@@ -1245,24 +1245,14 @@ class ArtifactCacheHandler {
     private void finalizeCacheFile(Path tempFile, Path cacheFile, String ref, boolean isGzip,
                                    Verification verification, byte[] expected) {
         try {
-            if (isGzip) {
-                Path decompFile = null;
-                try {
-                    decompFile = Files.createTempFile(cacheFile.getParent(), "gz-", ".tmp");
-                    try (var gzIn = new GZIPInputStream(Files.newInputStream(tempFile));
-                         var decompOut = Files.newOutputStream(decompFile)) {
-                        gzIn.transferTo(decompOut);
-                    }
-                    Files.move(decompFile, tempFile, StandardCopyOption.REPLACE_EXISTING);
-                    decompFile = null;
-                } finally {
-                    if (decompFile != null) {
-                        try { Files.deleteIfExists(decompFile); } catch (IOException ignored) {}
-                    }
-                }
-            }
-
             var checksum = verification.checksum();
+            // Only a download that can be verified is worth expanding
+            if (expected != null && isGzip && !gunzipBounded(tempFile, cacheFile.getParent())) {
+                ProxyLog.trace("Not caching " + ref + ": its gzip body expands past "
+                        + formatSize(gunzipLimit(Files.size(tempFile))));
+                Files.deleteIfExists(tempFile);
+                return;
+            }
             if (expected == null) {
                 ProxyLog.trace("No usable " + checksum.extension + " for " + ref + ", not caching");
                 Files.deleteIfExists(tempFile);
@@ -1278,6 +1268,51 @@ class ArtifactCacheHandler {
         } catch (Exception e) {
             ProxyLog.trace("Failed to finalize cache for " + ref + ": " + e.getMessage());
             try { Files.deleteIfExists(tempFile); } catch (IOException ignored) {}
+        }
+    }
+
+    /** The smallest bound a gzip-encoded miss may expand to, whatever its compressed size. */
+    static final long GUNZIP_FLOOR = 16L * 1024 * 1024;
+    /** How many times its compressed size a larger one may expand to; an artifact compresses far less. */
+    static final long GUNZIP_RATIO = 64;
+
+    /**
+     * What a gzip-encoded body of {@code compressed} bytes may expand to before it is not cached
+     * (#2964): a few kilobytes of crafted gzip expand to gigabytes, and only the checksum,
+     * read after the whole file, would reject them. A body past it is still served, only not cached.
+     */
+    static long gunzipLimit(long compressed) {
+        return Math.max(GUNZIP_FLOOR, compressed > Long.MAX_VALUE / GUNZIP_RATIO ? Long.MAX_VALUE
+                : compressed * GUNZIP_RATIO);
+    }
+
+    /**
+     * Replace {@code file} with its gzip decompression, written in {@code dir}, or delete what was
+     * written and return false once it would grow past {@link #gunzipLimit}: nothing past it reaches disk.
+     */
+    static boolean gunzipBounded(Path file, Path dir) throws IOException {
+        var limit = gunzipLimit(Files.size(file));
+        var decompFile = Files.createTempFile(dir, "gz-", ".tmp");
+        try {
+            // The file's stream its own resource, so a bad gzip header does not leave it open
+            try (var in = Files.newInputStream(file);
+                 var gzIn = new GZIPInputStream(in);
+                 var decompOut = Files.newOutputStream(decompFile)) {
+                var buffer = new byte[64 * 1024];
+                long written = 0;
+                for (int n; (n = gzIn.read(buffer)) > 0; ) {
+                    if (n > limit - written) return false;
+                    decompOut.write(buffer, 0, n);
+                    written += n;
+                }
+            }
+            Files.move(decompFile, file, StandardCopyOption.REPLACE_EXISTING);
+            decompFile = null;
+            return true;
+        } finally {
+            if (decompFile != null) {
+                try { Files.deleteIfExists(decompFile); } catch (IOException ignored) {}
+            }
         }
     }
 

@@ -756,6 +756,9 @@ Only an unreachable upstream serves an older one.
   A resume repeats that header with the rest of the first request's.
   The miss reaches the client with upstream's `Content-Encoding`, so its bytes are labelled as they are when upstream compresses anyway.
   A body in a single `gzip` or `x-gzip` coding is decompressed before it is verified and cached; a body in any other coding is relayed to the client as any response is, never written to the cache's disk.
+  Decompression stops at a bound set by the compressed size (`ArtifactCacheHandler.gunzipLimit`), and a body that would grow past it is served but not cached.
+  A few kilobytes of crafted gzip expand to gigabytes, and only the checksum, read after the whole file, would reject them, so without a bound such a miss could fill the cache's disk first.
+  The bound gives up only caching an artifact that compresses far better than artifacts do, which costs a later download, never a failure.
   A content-addressed body (an OCI blob or manifest, an npm tarball) that upstream mislabels `gzip` therefore fails the client's digest check as it would without the proxy, and is not cached, since the digest is over the bytes as sent.
   A host `~/.m2` copy is the exception: its checksum is fetched first, and a matching copy is imported instead of downloading, with `Files.copy`, never a hardlink.
   On JDK 25 `Files.copy` clones where the filesystem can (`copy_file_range`, which btrfs and XFS turn into a reflink, verified in the native image too; `clonefile` on APFS), so the copy costs no space there.
