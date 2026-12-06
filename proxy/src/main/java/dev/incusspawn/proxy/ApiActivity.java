@@ -4,14 +4,14 @@ import dev.incusspawn.config.Jjq;
 import io.hyperfoil.tools.jjq.value.JqValue;
 import io.vertx.core.buffer.Buffer;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 
@@ -123,6 +123,18 @@ final class ApiActivity {
         var started = clock.getAsLong();
         var log = events;
         if (log != null) describe(log, instance, incarnation);
+        var existing = byInstance.get(instance);
+        if (existing != null && existing.incarnation.equals(incarnation)) {
+            synchronized (existing) {
+                if (!existing.pruned) {
+                    if (view > existing.view) existing.view = view;
+                    existing.requests++;
+                    existing.inFlight++;
+                    existing.lastRequestAt = started;
+                    return new Exchange(existing, instance, incarnation, started);
+                }
+            }
+        }
         return new Exchange(charge(instance, incarnation, view, c -> {
             synchronized (c) {
                 c.requests++;
@@ -193,7 +205,11 @@ final class ApiActivity {
             byInstance.computeIfPresent(name, (k, c) -> {
                 synchronized (c) {
                     // Not a read from a listing older than the one that made them
-                    return c.inFlight == 0 && c.traffic.idle() && view >= c.view ? null : c;
+                    if (c.inFlight == 0 && c.traffic.idle() && view >= c.view) {
+                        c.pruned = true;
+                        return null;
+                    }
+                    return c;
                 }
             });
         }
@@ -224,11 +240,13 @@ final class ApiActivity {
      */
     private Counters kept(Counters existing, String incarnation, long view) {
         if (existing == null) return new Counters(clock.getAsLong(), incarnation, view);
-        if (existing.incarnation.equals(incarnation)) {
-            existing.view = Math.max(existing.view, view);
-            return existing;
+        synchronized (existing) {
+            if (existing.incarnation.equals(incarnation)) {
+                if (view > existing.view) existing.view = view;
+                return existing;
+            }
+            return view <= existing.view ? existing : new Counters(clock.getAsLong(), incarnation, view);
         }
-        return view <= existing.view ? existing : new Counters(clock.getAsLong(), incarnation, view);
     }
 
     private static Instant instant(long millis) {
@@ -238,8 +256,10 @@ final class ApiActivity {
     private static final class Counters {
         final long since;
         final String incarnation;
-        /** The latest listing view that confirmed {@link #incarnation}; only under the map's lock. */
+        /** The latest listing view that confirmed {@link #incarnation}; guarded by {@code this}. */
         long view;
+        /** Set under {@code this} when removed by {@link #snapshot}'s prune; prevents fast-path reuse. */
+        boolean pruned;
         long requests;
         long inFlight;
         long lastRequestAt;
@@ -325,15 +345,30 @@ final class ApiActivity {
      * frame, a request's at its end) and counted when it ends.
      */
     final class Flow {
+        private static final VarHandle ENDED;
+        private static final VarHandle REQUEST_BYTES;
+        private static final VarHandle RESPONSE_BYTES;
+
+        static {
+            try {
+                var lookup = MethodHandles.lookup();
+                ENDED = lookup.findVarHandle(Flow.class, "ended", boolean.class);
+                REQUEST_BYTES = lookup.findVarHandle(Flow.class, "requestBytes", long.class);
+                RESPONSE_BYTES = lookup.findVarHandle(Flow.class, "responseBytes", long.class);
+            } catch (ReflectiveOperationException e) {
+                throw new ExceptionInInitializerError(e);
+            }
+        }
+
         private final String domain;
         /** Its caller is named by proof or secret alone, not by address ({@link #proofFlow}). */
         private final boolean byProof;
         /** Set once by {@link #begin}, under this flow's lock. */
         private Traffic traffic;
         private Tally tally;
-        private final AtomicBoolean ended = new AtomicBoolean();
-        private final AtomicLong requestBytes = new AtomicLong();
-        private final AtomicLong responseBytes = new AtomicLong();
+        private volatile boolean ended;
+        private volatile long requestBytes;
+        private volatile long responseBytes;
         private volatile Ends call;
         private volatile long endedAt;
 
@@ -353,6 +388,18 @@ final class ApiActivity {
                 tally = unattributed.begin(domain, clock.getAsLong());
                 return;
             }
+            var existing = byInstance.get(instance);
+            if (existing != null && existing.incarnation.equals(incarnation)) {
+                synchronized (existing) {
+                    if (!existing.pruned) {
+                        if (view > existing.view) existing.view = view;
+                        traffic = existing.traffic;
+                        tally = existing.traffic.begin(domain, clock.getAsLong());
+                        if (byProof && !existing.byProof) existing.byProof = true;
+                        return;
+                    }
+                }
+            }
             var started = new Tally[1];
             var counters = charge(instance, incarnation, view, c -> {
                 started[0] = c.traffic.begin(domain, clock.getAsLong());
@@ -363,11 +410,11 @@ final class ApiActivity {
         }
 
         void addRequestBytes(long n) {
-            requestBytes.addAndGet(n);
+            REQUEST_BYTES.getAndAdd(this, n);
         }
 
         void addResponseBytes(long n) {
-            responseBytes.addAndGet(n);
+            RESPONSE_BYTES.getAndAdd(this, n);
         }
 
         /**
@@ -384,7 +431,7 @@ final class ApiActivity {
         }
 
         void end() {
-            if (!ended.compareAndSet(false, true)) return;
+            if (!ENDED.compareAndSet(this, false, true)) return;
             var now = clock.getAsLong();
             endedAt = now;
             // The call first: a read in between sees the domain still busy, never the call
@@ -396,7 +443,7 @@ final class ApiActivity {
             synchronized (this) {
                 // Ended before anything named its caller: no known instance's
                 begin(null, null, 0);
-                traffic.end(tally, now, requestBytes.get(), responseBytes.get());
+                traffic.end(tally, now, requestBytes, responseBytes);
             }
         }
     }
@@ -422,8 +469,18 @@ final class ApiActivity {
 
     /** One model call. Ends once, however its response finishes: completed, failed or abandoned. */
     final class Exchange implements Ends {
+        private static final VarHandle ENDED;
+
+        static {
+            try {
+                ENDED = MethodHandles.lookup().findVarHandle(Exchange.class, "ended", boolean.class);
+            } catch (ReflectiveOperationException e) {
+                throw new ExceptionInInitializerError(e);
+            }
+        }
+
         private final Counters counters;
-        private final AtomicBoolean ended = new AtomicBoolean();
+        private volatile boolean ended;
         private final String instance;
         private final String incarnation;
         private final long startedAt;
@@ -468,7 +525,7 @@ final class ApiActivity {
 
         @Override
         public void end(long now) {
-            if (!ended.compareAndSet(false, true)) return;
+            if (!ENDED.compareAndSet(this, false, true)) return;
             var read = tap;
             var usage = read == null ? null : read.finish();
             synchronized (counters) {
