@@ -791,14 +791,23 @@ public class ToolDef extends FingerprintCache {
         return result;
     }
 
-    public static String sha256hex(String input) {
+    private static final ThreadLocal<MessageDigest> SHA256 = ThreadLocal.withInitial(() -> {
         try {
-            var digest = MessageDigest.getInstance("SHA-256");
-            var hash = digest.digest(input.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(hash);
+            return MessageDigest.getInstance("SHA-256");
         } catch (NoSuchAlgorithmException e) {
-            throw new RuntimeException(e);
+            throw new IllegalStateException(e);
         }
+    });
+
+    /** Raw 32-byte SHA-256 of {@code input} using a thread-local digest. */
+    public static byte[] sha256bytes(String input) {
+        var digest = SHA256.get();
+        digest.reset();
+        return digest.digest(input.getBytes(StandardCharsets.UTF_8));
+    }
+
+    public static String sha256hex(String input) {
+        return HexFormat.of().formatHex(sha256bytes(input));
     }
 
     public static ToolDef loadFromStream(InputStream is) throws IOException {

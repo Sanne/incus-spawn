@@ -1625,11 +1625,37 @@ public class MitmProxy {
                                     io.vertx.core.MultiMap headers) {
         var registry = instanceRegistry;
         var presented = state.proofCarriers().read(domain, headers::getAll);
-        if (presented.digests().isEmpty()) return Future.succeededFuture(null);
-        var offered = ANTHROPIC_DOMAINS.contains(domain) ? presented.digests()
-                : presented.digests().entrySet().stream().filter(e -> !e.getValue().isEmpty())
-                        .collect(java.util.stream.Collectors.toUnmodifiableMap(Map.Entry::getKey, Map.Entry::getValue));
-        if (registry == null || offered.isEmpty() || offered.values().stream().anyMatch(List::isEmpty)) {
+        var digests = presented.digests();
+        if (digests.isEmpty()) return Future.succeededFuture(null);
+        Map<String, List<String>> offered;
+        boolean anyEmpty = false;
+        if (ANTHROPIC_DOMAINS.contains(domain)) {
+            offered = digests;
+            for (var list : digests.values()) {
+                if (list.isEmpty()) {
+                    anyEmpty = true;
+                    break;
+                }
+            }
+        } else {
+            boolean hasEmpty = false;
+            for (var list : digests.values()) {
+                if (list.isEmpty()) {
+                    hasEmpty = true;
+                    break;
+                }
+            }
+            if (!hasEmpty) {
+                offered = digests;
+            } else {
+                var filtered = new java.util.LinkedHashMap<String, List<String>>();
+                for (var e : digests.entrySet()) {
+                    if (!e.getValue().isEmpty()) filtered.put(e.getKey(), e.getValue());
+                }
+                offered = filtered;
+            }
+        }
+        if (registry == null || offered.isEmpty() || anyEmpty) {
             // Nothing here refreshes: an address a stale listing does not have may be one it has not caught up with
             var maybeBehind = registry != null && registry.isStale() && !byProofAlone && registry.lookup(address) == null;
             refusedProof(address, byProofAlone, presented, registry != null && !maybeBehind);

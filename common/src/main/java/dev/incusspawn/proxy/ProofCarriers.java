@@ -6,16 +6,22 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 
 /** Authentication carriers declared by trusted tools, resolved without reading any account. */
 public final class ProofCarriers {
-    private record Carrier(String domain, String namespace, String header, List<Pattern> tokens, List<Pattern> claims) {}
-    private final List<Carrier> carriers;
+    private record Carrier(String domain, String namespace, String header, boolean authorizationHeader,
+                           List<Pattern> tokens, List<Pattern> claims) {}
+    private record WildcardCarrier(String suffix, Carrier carrier) {}
+
+    private final Map<String, List<Carrier>> exactCarriers;
+    private final List<WildcardCarrier> wildcardCarriers;
     private record MissingPlaceholders(String tool, String namespace) {
         String warning(java.util.Set<String> domains) {
             var advice = namespace.isBlank()
@@ -39,6 +45,8 @@ public final class ProofCarriers {
      */
     public ProofCarriers(Collection<? extends ToolSetup> tools, Collection<ResolvedToolProxy> resolved) {
         var placeholders = InheritedProof.byNamespace(ProofToken.declaredBy(tools));
+        var tokensByNamespace = new HashMap<String, List<Pattern>>();
+        var claimsByNamespace = new HashMap<String, List<Pattern>>();
         var declared = new ArrayList<Carrier>();
         missing = new LinkedHashMap<>();
         for (var tool : tools) {
@@ -52,11 +60,14 @@ public final class ProofCarriers {
                         missing.computeIfAbsent(new MissingPlaceholders(tool.name(), namespace),
                                 key -> new java.util.LinkedHashSet<>()).addAll(auth.getDomains());
                     }
-                    var patterns = tokens(placeholders, namespace);
-                    var claims = claims(placeholders, namespace);
+                    var patterns = tokensByNamespace.computeIfAbsent(namespace, ns -> tokens(placeholders, ns));
+                    var claims = claimsByNamespace.computeIfAbsent(namespace, ns -> claims(placeholders, ns));
                     for (var domain : auth.getDomains()) {
                         if (ToolProxyResolver.isConfiguredDomain(domain)) continue;
-                        for (var header : headers) declared.add(new Carrier(domain, namespace, header, patterns, claims));
+                        for (var header : headers) {
+                            declared.add(new Carrier(domain, namespace, header,
+                                    header.equalsIgnoreCase("Authorization"), patterns, claims));
+                        }
                     }
                 }
             }
@@ -67,20 +78,36 @@ public final class ProofCarriers {
                     || auth.getDomains().stream().noneMatch(ToolProxyResolver::isConfiguredDomain)) continue;
             for (var namespace : entry.namespaces()) {
                 if (!placeholders.containsKey(namespace)) continue;
+                var patterns = tokensByNamespace.computeIfAbsent(namespace, ns -> tokens(placeholders, ns));
+                var claims = claimsByNamespace.computeIfAbsent(namespace, ns -> claims(placeholders, ns));
                 for (var header : headersOf(auth)) {
                     declared.add(new Carrier(entry.domain(), namespace, header,
-                            tokens(placeholders, namespace), claims(placeholders, namespace)));
+                            header.equalsIgnoreCase("Authorization"), patterns, claims));
                 }
             }
         }
         // The proxy's own route for Pi's google-vertex provider, which no tool's auth entry declares
         var claude = dev.incusspawn.config.SpawnConfig.ClaudeConfig.NAMESPACE;
         if (placeholders.containsKey(claude)) {
+            var patterns = tokensByNamespace.computeIfAbsent(claude, ns -> tokens(placeholders, ns));
+            var claims = claimsByNamespace.computeIfAbsent(claude, ns -> claims(placeholders, ns));
             for (var domain : ProxyConfig.GOOGLE_VERTEX_DOMAINS) {
-                declared.add(new Carrier(domain, claude, "x-goog-api-key", tokens(placeholders, claude), claims(placeholders, claude)));
+                declared.add(new Carrier(domain, claude, "x-goog-api-key", false, patterns, claims));
             }
         }
-        carriers = List.copyOf(declared);
+        var exact = new HashMap<String, List<Carrier>>();
+        var wildcards = new ArrayList<WildcardCarrier>();
+        for (var carrier : declared) {
+            var lower = carrier.domain().toLowerCase(Locale.ROOT);
+            if (lower.startsWith("*.")) {
+                wildcards.add(new WildcardCarrier(lower.substring(1), carrier));
+            } else {
+                exact.computeIfAbsent(lower, k -> new ArrayList<>()).add(carrier);
+            }
+        }
+        exact.replaceAll((k, v) -> List.copyOf(v));
+        exactCarriers = Map.copyOf(exact);
+        wildcardCarriers = List.copyOf(wildcards);
     }
 
     private static List<String> headersOf(dev.incusspawn.tool.ToolDef.AuthDef auth) {
@@ -124,29 +151,54 @@ public final class ProofCarriers {
     public record Presented(Map<String, List<String>> digests, boolean claimsProof) {}
 
     public Presented read(String domain, Function<String, List<String>> headers) {
-        var result = new LinkedHashMap<String, List<String>>();
+        if (domain == null) return new Presented(Map.of(), false);
+        var lower = domain.toLowerCase(Locale.ROOT);
+        var exact = exactCarriers.get(lower);
+        Map<String, List<String>> result = null;
         boolean claimsProof = false;
-        if (domain == null) return new Presented(result, false);
-        for (var carrier : carriers) {
-            if (!matchesDomain(carrier.domain(), domain)) continue;
-            var found = result.computeIfAbsent(carrier.namespace(), ns -> new ArrayList<>());
-            for (var value : headers.apply(carrier.header())) {
-                if (value == null || value.length() > 16384) continue;
-                if (carrier.header().equalsIgnoreCase("Authorization") && value.regionMatches(true, 0, "Basic ", 0, 6)) {
-                    try {
-                        value = new String(Base64.getDecoder().decode(value.substring(6).strip()), StandardCharsets.UTF_8);
-                    } catch (IllegalArgumentException ignored) {
-                        continue;
+        if (exact != null) {
+            result = new LinkedHashMap<>();
+            for (var carrier : exact) {
+                claimsProof = scanCarrier(carrier, headers, result, claimsProof);
+            }
+        }
+        for (var wc : wildcardCarriers) {
+            if (!lower.endsWith(wc.suffix())) continue;
+            if (result == null) result = new LinkedHashMap<>();
+            claimsProof = scanCarrier(wc.carrier(), headers, result, claimsProof);
+        }
+        return new Presented(result == null ? Map.of() : result, claimsProof);
+    }
+
+    private static boolean scanCarrier(Carrier carrier, Function<String, List<String>> headers,
+                                       Map<String, List<String>> result, boolean claimsProof) {
+        var found = result.computeIfAbsent(carrier.namespace(), ns -> new ArrayList<>());
+        for (var value : headers.apply(carrier.header())) {
+            if (value == null || value.length() > 16384) continue;
+            if (carrier.authorizationHeader() && value.regionMatches(true, 0, "Basic ", 0, 6)) {
+                try {
+                    value = new String(Base64.getDecoder().decode(value.substring(6).strip()), StandardCharsets.UTF_8);
+                } catch (IllegalArgumentException ignored) {
+                    continue;
+                }
+            }
+            var hasMarker = value.contains(ProofToken.MARKER);
+            if (!claimsProof && (hasMarker || value.contains("placeholder"))) {
+                for (var claim : carrier.claims()) {
+                    if (claim.matcher(value).find()) {
+                        claimsProof = true;
+                        break;
                     }
                 }
-                for (var claim : carrier.claims()) if (claim.matcher(value).find()) claimsProof = true;
+            }
+            if (hasMarker) {
                 for (var pattern : carrier.tokens()) {
                     var matcher = pattern.matcher(value);
                     while (matcher.find()) found.add(matcher.group(1));
                 }
             }
         }
-        return new Presented(result, claimsProof);
+        return claimsProof;
     }
 
     /** Whether {@code domain} is the auth entry domain {@code declared}, or under its {@code *.} wildcard. */
