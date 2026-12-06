@@ -621,7 +621,7 @@ There is no upload size limit: a body passes as long as the host has disk for it
   An ordered task on a request's duplicated context joins its parent context's single queue, which every MITM connection shares (measured on Vert.x 4.5, unchanged in 5.2.3's `DuplicatedContext.executeBlocking`).
   Every lookup from every instance ran one after another, so 540 packages took 195s through the proxy against 53s direct.
   So nothing that waits on the network runs in an ordered `executeBlocking`.
-  The npm path's disk checks still do, on purpose: ordering keeps a tarball's ETag read behind the packument's ETag write (`relayNpmPackument`), which an unordered read could overtake and serve a tarball on a stale ETag without a shasum check
+  The npm path's disk checks run on unordered workers serialized per package name (`runForNpmPackage`): ordering keeps a tarball's ETag read behind its own packument's ETag write (`relayNpmPackument`), while unrelated packages and other handlers never wait behind one another.
 
 **Container image manifests** (#2306): Docker Hub counts a pull per manifest `GET`, never a `HEAD` and never a blob.
 Its limit is 100 pulls per 6 hours per IPv4 address or IPv6 /64 for anonymous pulls and 200 for a personal account, and a multi-arch image counts once per platform it fetches ([Docker's documentation](https://docs.docker.com/docker-hub/usage/pulls/), read 2026-11).
