@@ -2083,8 +2083,22 @@ class IncusApi {
             // A shrink below the bar closes the menu without the parser knowing: the keys are the shell's again
             if (parser.isMenuMode() && !statusBar.isMenuActive()) parser.setMenuMode(false);
             int start = off;
+            boolean menuMode = parser.isMenuMode();
+            // A sequence an earlier read began, which the menu holds back unforwarded
+            var carried = menuMode ? parser.heldBytes() : null;
             var result = parser.feed(data, off, len - off);
             off += result.consumed();
+            if (menuMode && !result.f12Detected() && !statusBar.isMenuActive()) {
+                // Closed while this read was parsed: what the menu took, a key or Enter alike, is the shell's,
+                // and so are the key's repeats and release
+                parser.setMenuMode(false);
+                if (result.menuKey() != 0) parser.forgetMenuKey();
+                // Sent whole, from where it began, so the parser forgets any sequence it still holds
+                parser.dropHeld();
+                if (carried.length > 0) ws.sendData(carried, 0, carried.length);
+                ws.sendData(data, start, result.consumed());
+                continue;
+            }
             if (result.toForward().length > 0) {
                 ws.sendData(result.toForward(), 0, result.toForward().length);
             }
@@ -2103,12 +2117,6 @@ class IncusApi {
                     }
                 }
             } else if (parser.isMenuMode() && result.menuKey() != 0) {
-                if (!statusBar.isMenuActive()) {
-                    // Closed while this read was parsed: what the menu took is the shell's
-                    parser.setMenuMode(false);
-                    ws.sendData(data, start, result.consumed());
-                    continue;
-                }
                 statusBar.handleMenuKey(result.menuKey());
                 if (!statusBar.isMenuActive()) parser.setMenuMode(false);
             }
