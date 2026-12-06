@@ -408,7 +408,7 @@ Key design:
   An unchanged packument ETag is not enough to skip the lookup: `npm ci` fetches no packument, so a hit also needs its confirmation (the `.shasum` mtime) within `ArtifactCacheTiers`, and is confirmed in the background past `fresh` (`npmCacheState`, #1466).
   The npm registry keeps the backoff like the cached repositories' domains (`Upstream.backoffDomains`, set by `ArtifactCacheHandler.useRepositories` and read by `requestWithAsyncDns`, which starts it on a refused connect or a `429`): during it a cached tarball skips its lookup and its background confirmation.
   Never wait on the network inside an ordered `executeBlocking` (the default): every MITM connection shares one context and so one ordered queue, and a raw-socket lookup there ran every cold-install lookup one at a time (#960).
-  The npm disk checks stay ordered on purpose, behind the packument's ETag write.
+  The npm disk checks run on unordered workers, serialized per package name (`runForNpmPackage`), so a tarball's ETag read stays behind its own packument's ETag write.
   All three commit through `Verification` (`fetchCacheAndServe`): nothing reaches the cache unverified.
   A cache download that stalls (`downloadIdleSeconds`, 20s, not counting our own backpressure) or breaks mid-body is resumed with `Range` + `If-Range` inside the same client response (`CachingDownload`, #925), since npm silently drops an optional dependency whose download breaks.
   The head wait and every resume fit into `clientSilenceBudgetSeconds` (110s since the client's request or last byte, threaded as `started` from `routeRequest`), below the MITM server's 120s idle timeout, which otherwise drops the client silently.
