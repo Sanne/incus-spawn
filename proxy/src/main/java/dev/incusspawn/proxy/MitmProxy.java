@@ -3227,6 +3227,37 @@ public class MitmProxy {
             writeHealthResponse(req, hasConfigChangedSinceLoad());
             return;
         }
+        var context = Vertx.currentContext();
+        driftCheck().onComplete(ar -> {
+            var drifted = ar.succeeded() && Boolean.TRUE.equals(ar.result());
+            // A shared check completes on the context that started it: answer on this request's own
+            if (context == null || Vertx.currentContext() == context) writeHealthResponse(req, drifted);
+            else context.runOnContext(v -> writeHealthResponse(req, drifted));
+        });
+    }
+
+    // At most one drift check runs and one waits behind it. A request joins only a check that has
+    // not started yet, so its answer always reads the files after it arrived: one asked right after
+    // an edit sees it. A flood of /health then keeps two scans on the worker pool, not one each.
+    private final Object driftLock = new Object();
+    private Future<Boolean> driftRunning;
+    private Promise<Boolean> driftNext;
+    private final java.util.concurrent.atomic.AtomicBoolean driftCheckFailing = new java.util.concurrent.atomic.AtomicBoolean();
+
+    Future<Boolean> driftCheck() {
+        synchronized (driftLock) {
+            if (driftRunning != null) {
+                if (driftNext == null) driftNext = Promise.promise();
+                return driftNext.future();
+            }
+            var promise = Promise.<Boolean>promise();
+            driftRunning = promise.future();
+            startDriftCheck(promise);
+            return promise.future();
+        }
+    }
+
+    private void startDriftCheck(Promise<Boolean> promise) {
         vertx.executeBlocking(this::hasConfigChangedSinceLoad, false).onComplete(ar -> {
             if (ar.failed()) {
                 // Once per run of failures: the CLI polls /health, and drift is then reported as none
@@ -3237,11 +3268,16 @@ public class MitmProxy {
             } else {
                 driftCheckFailing.set(false);
             }
-            writeHealthResponse(req, ar.succeeded() && Boolean.TRUE.equals(ar.result()));
+            Promise<Boolean> next;
+            synchronized (driftLock) {
+                next = driftNext;
+                driftNext = null;
+                driftRunning = next == null ? null : next.future();
+                if (next != null) startDriftCheck(next);
+            }
+            promise.handle(ar);
         });
     }
-
-    private final java.util.concurrent.atomic.AtomicBoolean driftCheckFailing = new java.util.concurrent.atomic.AtomicBoolean();
 
     private void writeHealthResponse(HttpServerRequest req, boolean configDrifted) {
         var resp = req.response();
