@@ -413,32 +413,59 @@ final class ListingLoader {
         }
     }
 
+    private final java.util.concurrent.atomic.AtomicBoolean proxyAuthInFlight =
+            new java.util.concurrent.atomic.AtomicBoolean();
+    private final java.util.concurrent.atomic.AtomicBoolean applianceSkewInFlight =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
     private void refreshProxyAuthError() {
         long now = System.currentTimeMillis();
         if (now - proxyAuthCheckMs < Tui.PROXY_AUTH_CHECK_INTERVAL_MS) return;
+        if (!proxyAuthInFlight.compareAndSet(false, true)) return;
         proxyAuthCheckMs = now;
-        try {
-            tui.proxyInfo = ProxyHealthCheck.fetchProxyInfo(ProxyHealthCheck.healthAddress(tui.incus), 500);
-            var info = tui.proxyInfo;
-            // Once per reason in the warnings, as for any other configuration problem (#2848)
-            if (info != null && info.hasConfigUnreadable()) {
-                dev.incusspawn.Warnings.warn(ProxyHealthCheck.configUnreadableWarning(info));
+        var client = tui.incus;
+        Thread.ofVirtual().name("tui-proxy-health").start(() -> {
+            try {
+                var prev = tui.proxyInfo;
+                var info = ProxyHealthCheck.fetchProxyInfo(ProxyHealthCheck.healthAddress(client), 500);
+                tui.proxyInfo = info;
+                // Once per reason in the warnings, as for any other configuration problem (#2848)
+                if (info != null && info.hasConfigUnreadable()) {
+                    Warnings.warn(tui.drawing, ProxyHealthCheck.configUnreadableWarning(info));
+                }
+                if (!java.util.Objects.equals(prev, info)) tui.needsRepaint.set(true);
+            } catch (Exception e) {
+                if (tui.proxyInfo != null) {
+                    tui.proxyInfo = null;
+                    tui.needsRepaint.set(true);
+                }
+            } finally {
+                proxyAuthInFlight.set(false);
             }
-        } catch (Exception e) {
-            tui.proxyInfo = null;
-        }
+        });
     }
 
     private void refreshApplianceSkew() {
         if (!Platform.isMacOS()) { tui.applianceSkewMessage = null; return; }
         if (applianceSkewFirstLoad) { applianceSkewFirstLoad = false; return; }
-        try {
-            var skew = VmManager.applianceSkew();
-            tui.applianceSkewMessage = skew == null ? null
-                    : "Appliance " + skew.running() + ": restart VM for " + skew.installed();
-        } catch (Exception e) {
-            tui.applianceSkewMessage = null;
-        }
+        if (!applianceSkewInFlight.compareAndSet(false, true)) return;
+        Thread.ofVirtual().name("tui-appliance-skew").start(() -> {
+            try {
+                var prev = tui.applianceSkewMessage;
+                var skew = VmManager.applianceSkew();
+                var next = skew == null ? null
+                        : "Appliance " + skew.running() + ": restart VM for " + skew.installed();
+                tui.applianceSkewMessage = next;
+                if (!java.util.Objects.equals(prev, next)) tui.needsRepaint.set(true);
+            } catch (Exception e) {
+                if (tui.applianceSkewMessage != null) {
+                    tui.applianceSkewMessage = null;
+                    tui.needsRepaint.set(true);
+                }
+            } finally {
+                applianceSkewInFlight.set(false);
+            }
+        });
     }
 
     /**
