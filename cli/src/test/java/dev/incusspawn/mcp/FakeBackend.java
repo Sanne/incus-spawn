@@ -275,8 +275,14 @@ class FakeBackend implements InstanceBackend {
         if (onRead != null) onRead.run();
         if (metadataFailure != null) throw metadataFailure;
         var config = instances.get(name);
-        return config == null ? null : withStatus(name, config);
+        var read = config == null ? null : withStatus(name, config);
+        var after = afterRead;
+        if (after != null) after.accept(name);
+        return read;
     }
+
+    /** Run after each {@link #metadata} read of the name it is given, before the caller sees the answer. */
+    volatile java.util.function.Consumer<String> afterRead;
 
     private Map<String, String> withStatus(String name, Map<String, String> config) {
         var result = new LinkedHashMap<>(config);

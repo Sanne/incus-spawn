@@ -905,6 +905,9 @@ final class Tasks {
             forEachInstance(held, (instance, unused) -> {
                 if (session.hold(instance) != McpSession.Hold.HELD) forgetIfUnheld(instance);
             });
+            // Checked in parallel, an instance the session let go of meanwhile (destroyed, say) may have
+            // passed its own check first: the registry says so now, at no request.
+            forgetUnheld();
         }
         var byInstance = current.stream()
                 .filter(t -> !t.launching() && session.holds(t.instance()) && !unanswered.contains(t.instance()))
