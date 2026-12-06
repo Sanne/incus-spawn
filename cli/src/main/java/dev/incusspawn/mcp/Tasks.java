@@ -900,19 +900,11 @@ final class Tasks {
             current = List.copyOf(tasks.values());
         }
         if (slow) {
-            var distinct = current.stream().map(Task::instance).distinct().toList();
-            if (distinct.size() == 1) {
-                var instance = distinct.getFirst();
+            var held = new LinkedHashMap<String, String>();
+            current.forEach(t -> held.put(t.instance(), t.instance()));
+            forEachInstance(held, (instance, unused) -> {
                 if (session.hold(instance) != McpSession.Hold.HELD) forgetIfUnheld(instance);
-            } else if (distinct.size() > 1) {
-                try (var exec = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
-                    for (var instance : distinct) {
-                        exec.submit(() -> {
-                            if (session.hold(instance) != McpSession.Hold.HELD) forgetIfUnheld(instance);
-                        });
-                    }
-                }
-            }
+            });
         }
         var byInstance = current.stream()
                 .filter(t -> !t.launching() && session.holds(t.instance()) && !unanswered.contains(t.instance()))
@@ -933,22 +925,58 @@ final class Tasks {
         });
     }
 
-    /** Run {@code action} once per instance, concurrently on virtual threads when several instances are polled. */
-    private static <T> void forEachInstance(Map<String, T> byInstance,
-                                            java.util.function.BiConsumer<String, T> action) {
+    /**
+     * How many instances one fan-out asks at once: a session holding many would otherwise send an
+     * exec to each every two seconds, and on macOS those share the VM's guest connections with
+     * the person's own shells.
+     */
+    static final int MAX_CONCURRENT_PROBES = 8;
+
+    /**
+     * Run {@code action} once per instance, concurrently on virtual threads when several instances
+     * are polled, at most {@link #MAX_CONCURRENT_PROBES} at a time. What an action threw is thrown
+     * here once all have ended, as with one instance, the others' added as suppressed.
+     */
+    static <T> void forEachInstance(Map<String, T> byInstance,
+                                    java.util.function.BiConsumer<String, T> action) {
         if (byInstance.isEmpty()) return;
         if (byInstance.size() == 1) {
             var only = byInstance.entrySet().iterator().next();
             action.accept(only.getKey(), only.getValue());
             return;
         }
+        var slots = new java.util.concurrent.Semaphore(MAX_CONCURRENT_PROBES);
+        var runs = new java.util.ArrayList<java.util.concurrent.Future<?>>(byInstance.size());
         try (var exec = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
             for (var entry : byInstance.entrySet()) {
                 var instance = entry.getKey();
                 var value = entry.getValue();
-                exec.submit(() -> action.accept(instance, value));
+                runs.add(exec.submit(() -> {
+                    try {
+                        slots.acquire();
+                    } catch (InterruptedException e) {
+                        // The caller was interrupted (close() passes it on to the caller): skip, as a cancel would.
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                    try {
+                        action.accept(instance, value);
+                    } finally {
+                        slots.release();
+                    }
+                }));
             }
         }
+        RuntimeException failure = null;
+        for (var run : runs) {
+            if (run.state() != java.util.concurrent.Future.State.FAILED) continue;
+            var thrown = run.exceptionNow();
+            if (thrown instanceof Error error) throw error;
+            var e = thrown instanceof RuntimeException r ? r : new IllegalStateException(thrown);
+            if (failure == null) failure = e;
+            else if (e != failure) failure.addSuppressed(e);
+        }
+        if (failure != null) throw failure;
     }
 
     /** One task as {@link TaskScripts#watch} saw it; {@code session} and {@code cwd} for a finished agent. */
