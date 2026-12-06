@@ -29,6 +29,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
@@ -197,6 +199,64 @@ class SystemTrustTest {
             assertThrows(SSLHandshakeException.class, () -> get(SystemTrust.sslContext(bundle, unrelatedDeny), "localhost", publicServer));
         } finally {
             publicServer.stop(0);
+        }
+    }
+
+    @Test
+    void anUnchangedStoreKeepsTheContext() throws Exception {
+        var bundle = Files.writeString(temp.resolve("tls-ca-bundle.pem"), inspectingCa.caCertPem());
+        var store = Files.writeString(temp.resolve("cacerts"), "store");
+        var first = SystemTrust.sslContext(bundle, store, MacKeychainTrust.Trust.NONE);
+        assertSame(first, SystemTrust.sslContext(bundle, store, MacKeychainTrust.Trust.NONE));
+    }
+
+    @Test
+    void aCaRemovedFromTheBundleIsNoLongerTrusted() throws Exception {
+        var bundle = Files.writeString(temp.resolve("tls-ca-bundle.pem"),
+                otherCa.caCertPem() + "\n" + inspectingCa.caCertPem());
+        assertEquals(204, get(SystemTrust.sslContext(bundle, null, MacKeychainTrust.Trust.NONE)));
+
+        // Replaced as ca-certificates does: a new file renamed over the old one
+        var next = Files.writeString(temp.resolve("tls-ca-bundle.pem.new"), otherCa.caCertPem());
+        Files.move(next, bundle, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        assertThrows(SSLHandshakeException.class,
+                () -> get(SystemTrust.sslContext(bundle, null, MacKeychainTrust.Trust.NONE)));
+    }
+
+    @Test
+    void aBundleRewrittenInPlaceBuildsANewContext() throws Exception {
+        var bundle = Files.writeString(temp.resolve("tls-ca-bundle.pem"),
+                otherCa.caCertPem() + "\n" + inspectingCa.caCertPem());
+        var first = SystemTrust.sslContext(bundle, null, MacKeychainTrust.Trust.NONE);
+        Files.writeString(bundle, otherCa.caCertPem());
+        assertNotSame(first, SystemTrust.sslContext(bundle, null, MacKeychainTrust.Trust.NONE));
+    }
+
+    @Test
+    void aChangedJdkStoreBuildsANewContext() throws Exception {
+        var bundle = Files.writeString(temp.resolve("tls-ca-bundle.pem"), inspectingCa.caCertPem());
+        var store = Files.writeString(temp.resolve("cacerts"), "store");
+        var first = SystemTrust.sslContext(bundle, store, MacKeychainTrust.Trust.NONE);
+        // A CA removed with keytool rewrites the store: another size and mtime
+        Files.writeString(store, "store, one CA fewer");
+        Files.setLastModifiedTime(store, java.nio.file.attribute.FileTime.fromMillis(
+                Files.getLastModifiedTime(store).toMillis() + 1000));
+        assertNotSame(first, SystemTrust.sslContext(bundle, store, MacKeychainTrust.Trust.NONE));
+    }
+
+    @Test
+    void theJdkStoreIsTheOneTheTrustStorePropertyNames() {
+        var saved = System.getProperty("javax.net.ssl.trustStore");
+        try {
+            System.setProperty("javax.net.ssl.trustStore", temp.resolve("mine.p12").toString());
+            assertEquals(temp.resolve("mine.p12"), SystemTrust.jdkStore());
+        } finally {
+            if (saved == null) System.clearProperty("javax.net.ssl.trustStore");
+            else System.setProperty("javax.net.ssl.trustStore", saved);
+        }
+        if (saved == null) {
+            var store = SystemTrust.jdkStore();
+            assertTrue(store != null && store.startsWith(Path.of(System.getProperty("java.home"))), String.valueOf(store));
         }
     }
 
