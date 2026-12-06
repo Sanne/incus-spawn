@@ -40,24 +40,36 @@ final class EventLog implements AutoCloseable {
     /** Folds that fail in a row before the oldest file is dropped unfolded. */
     static final int MAX_FOLD_FAILURES = 3;
 
+    private static final java.nio.file.attribute.FileAttribute<java.util.Set<java.nio.file.attribute.PosixFilePermission>> DIR_PERMS =
+            PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"));
+    private static final java.nio.file.attribute.FileAttribute<java.util.Set<java.nio.file.attribute.PosixFilePermission>> FILE_PERMS =
+            PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"));
+    private static final int DRAIN_BATCH = 64;
+
+    private sealed interface Event permits ModelCall, Push, PullRequest, Instance {}
+
     /** What a model call from an instance did. */
     record ModelCall(Instant at, String instance, String incarnation, String domain, String model,
-                     int status, long durationMillis, long input, long output, long cacheRead, long cacheCreation) {}
+                     int status, long durationMillis, long input, long output, long cacheRead, long cacheCreation)
+            implements Event {}
 
     /** A push GitHub accepted: the branches its commands name (#2241). */
     record Push(Instant at, String instance, String incarnation, String repo, int status, long durationMillis,
-                java.util.List<String> refs, java.util.List<String> deleted) {}
+                java.util.List<String> refs, java.util.List<String> deleted)
+            implements Event {}
 
     /** A pull request GitHub answered a create for. */
     record PullRequest(Instant at, String instance, String incarnation, String repo, long number, int status,
-                       long durationMillis) {}
+                       long durationMillis)
+            implements Event {}
 
     /** An incarnation first seen, or whose purpose changed: what it is, for a report that outlives it (#2427). */
-    record Instance(Instant at, String instance, String incarnation, String template, String purpose, String session) {}
+    record Instance(Instant at, String instance, String incarnation, String template, String purpose, String session)
+            implements Event {}
 
     private final Path file;
     private final long maxFileBytes;
-    private final BlockingQueue<String> queue = new ArrayBlockingQueue<>(QUEUE);
+    private final BlockingQueue<Event> queue = new ArrayBlockingQueue<>(QUEUE);
     /** Lines offered and not yet written or dropped. */
     private final AtomicInteger pending = new AtomicInteger();
     private final AtomicLong dropped = new AtomicLong();
@@ -88,27 +100,13 @@ final class EventLog implements AutoCloseable {
 
     /** Queues a model call; never blocks, and never throws. */
     void modelCall(ModelCall c) {
-        var line = JqObject.builder(12)
-                .put("t", c.at().toString())
-                .put("kind", "model")
-                .put("instance", c.instance())
-                .put("incarnation", c.incarnation() == null ? "" : c.incarnation())
-                .put("domain", c.domain() == null ? "" : c.domain())
-                .put("model", c.model() == null ? "" : c.model())
-                .put("status", c.status())
-                .put("ms", c.durationMillis())
-                .put("input_tokens", c.input())
-                .put("output_tokens", c.output())
-                .put("cache_read_input_tokens", c.cacheRead())
-                .put("cache_creation_input_tokens", c.cacheCreation())
-                .build().toJsonString();
-        offer(line);
+        offer(c);
     }
 
-    /** Whether the line was queued; a full queue drops it and counts it. */
-    private boolean offer(String line) {
+    /** Whether the event was queued; a full queue drops it and counts it. */
+    private boolean offer(Event event) {
         pending.incrementAndGet();
-        if (closed || !queue.offer(line)) {
+        if (closed || !queue.offer(event)) {
             pending.decrementAndGet();
             dropped.incrementAndGet();
             return false;
@@ -118,50 +116,74 @@ final class EventLog implements AutoCloseable {
 
     /** Queues an instance line; never blocks, and never throws. A later line for the same incarnation replaces it. Whether it was queued. */
     boolean instance(Instance i) {
-        return offer(JqObject.builder(8)
-                .put("t", i.at().toString())
-                .put("kind", "instance")
-                .put("instance", i.instance())
-                .put("incarnation", i.incarnation() == null ? "" : i.incarnation())
-                .put("template", i.template())
-                .put("purpose", i.purpose())
-                .put("session", i.session())
-                .build().toJsonString());
+        return offer(i);
     }
 
     /** Queues a push; never blocks, and never throws. */
     void push(Push p) {
-        var refs = io.hyperfoil.tools.jjq.value.JqArray.arrayBuilder();
-        for (var r : p.refs()) refs.add(r);
-        var deleted = io.hyperfoil.tools.jjq.value.JqArray.arrayBuilder();
-        for (var r : p.deleted()) deleted.add(r);
-        offer(JqObject.builder(9)
-                .put("t", p.at().toString())
-                .put("kind", "github")
-                .put("op", "push")
-                .put("instance", p.instance())
-                .put("incarnation", p.incarnation() == null ? "" : p.incarnation())
-                .put("repo", p.repo())
-                .put("status", p.status())
-                .put("ms", p.durationMillis())
-                .put("refs", refs.build())
-                .put("deleted_refs", deleted.build())
-                .build().toJsonString());
+        offer(p);
     }
 
     /** Queues a pull request opened; never blocks, and never throws. */
     void pullRequest(PullRequest p) {
-        offer(JqObject.builder(9)
-                .put("t", p.at().toString())
-                .put("kind", "github")
-                .put("op", "pull_request")
-                .put("instance", p.instance())
-                .put("incarnation", p.incarnation() == null ? "" : p.incarnation())
-                .put("repo", p.repo())
-                .put("number", p.number())
-                .put("status", p.status())
-                .put("ms", p.durationMillis())
-                .build().toJsonString());
+        offer(p);
+    }
+
+    private static String serialize(Event event) {
+        return switch (event) {
+            case ModelCall c -> JqObject.builder(12)
+                    .put("t", c.at().toString())
+                    .put("kind", "model")
+                    .put("instance", c.instance())
+                    .put("incarnation", c.incarnation() == null ? "" : c.incarnation())
+                    .put("domain", c.domain() == null ? "" : c.domain())
+                    .put("model", c.model() == null ? "" : c.model())
+                    .put("status", c.status())
+                    .put("ms", c.durationMillis())
+                    .put("input_tokens", c.input())
+                    .put("output_tokens", c.output())
+                    .put("cache_read_input_tokens", c.cacheRead())
+                    .put("cache_creation_input_tokens", c.cacheCreation())
+                    .build().toJsonString();
+            case Instance i -> JqObject.builder(8)
+                    .put("t", i.at().toString())
+                    .put("kind", "instance")
+                    .put("instance", i.instance())
+                    .put("incarnation", i.incarnation() == null ? "" : i.incarnation())
+                    .put("template", i.template())
+                    .put("purpose", i.purpose())
+                    .put("session", i.session())
+                    .build().toJsonString();
+            case Push p -> {
+                var refs = io.hyperfoil.tools.jjq.value.JqArray.arrayBuilder();
+                for (var r : p.refs()) refs.add(r);
+                var deleted = io.hyperfoil.tools.jjq.value.JqArray.arrayBuilder();
+                for (var r : p.deleted()) deleted.add(r);
+                yield JqObject.builder(9)
+                        .put("t", p.at().toString())
+                        .put("kind", "github")
+                        .put("op", "push")
+                        .put("instance", p.instance())
+                        .put("incarnation", p.incarnation() == null ? "" : p.incarnation())
+                        .put("repo", p.repo())
+                        .put("status", p.status())
+                        .put("ms", p.durationMillis())
+                        .put("refs", refs.build())
+                        .put("deleted_refs", deleted.build())
+                        .build().toJsonString();
+            }
+            case PullRequest p -> JqObject.builder(9)
+                    .put("t", p.at().toString())
+                    .put("kind", "github")
+                    .put("op", "pull_request")
+                    .put("instance", p.instance())
+                    .put("incarnation", p.incarnation() == null ? "" : p.incarnation())
+                    .put("repo", p.repo())
+                    .put("number", p.number())
+                    .put("status", p.status())
+                    .put("ms", p.durationMillis())
+                    .build().toJsonString();
+        };
     }
 
     /** Waits until everything queued so far is written; for tests and a clean stop. */
@@ -177,34 +199,83 @@ final class EventLog implements AutoCloseable {
     }
 
     private void drain() {
+        var batch = new java.util.ArrayList<Event>(DRAIN_BATCH);
+        var chunk = new java.io.ByteArrayOutputStream(4096);
         while (!closed) {
             try {
-                var line = queue.take();
+                var first = queue.take();
+                batch.clear();
+                batch.add(first);
+                queue.drainTo(batch, DRAIN_BATCH - 1);
                 var lost = dropped.getAndSet(0);
                 if (lost > 0) {
                     // Not written: the count goes back, to be reported with the next line
-                    if (!append(JqObject.builder(3).put("t", Instant.now().toString()).put("kind", "dropped")
-                            .put("lines", lost).build().toJsonString())) {
+                    var dropLine = JqObject.builder(3).put("t", Instant.now().toString()).put("kind", "dropped")
+                            .put("lines", lost).build().toJsonString();
+                    if (!appendChunk((dropLine + "\n").getBytes(StandardCharsets.UTF_8))) {
                         dropped.addAndGet(lost);
                     }
                 }
-                if (!append(line)) dropped.incrementAndGet();
-                pending.decrementAndGet();
+                try {
+                    writeBatch(batch, chunk);
+                } finally {
+                    pending.addAndGet(-batch.size());
+                }
             } catch (InterruptedException e) {
                 return;
             }
         }
     }
 
-    /** Whether the line was written; a failure leaves the log to try again with the next line. */
-    private boolean append(String line) {
+    private void writeBatch(java.util.List<Event> batch, java.io.ByteArrayOutputStream chunk) {
+        chunk.reset();
+        int inChunk = 0;
+        long knownSize = size;
+        for (var event : batch) {
+            byte[] lineBytes;
+            try {
+                lineBytes = (serialize(event) + "\n").getBytes(StandardCharsets.UTF_8);
+            } catch (RuntimeException e) {
+                // One event that cannot be written costs its line, never the log
+                dropped.incrementAndGet();
+                continue;
+            }
+            long projected = (knownSize < 0 ? 0 : knownSize) + chunk.size() + lineBytes.length;
+            if (inChunk > 0 && projected > maxFileBytes) {
+                if (!appendChunk(chunk.toByteArray())) dropped.addAndGet(inChunk);
+                chunk.reset();
+                inChunk = 0;
+                knownSize = size;
+            }
+            chunk.write(lineBytes, 0, lineBytes.length);
+            inChunk++;
+            if (knownSize < 0 || (knownSize + chunk.size() > maxFileBytes && inChunk == 1)) {
+                if (!appendChunk(chunk.toByteArray())) dropped.addAndGet(inChunk);
+                chunk.reset();
+                inChunk = 0;
+                knownSize = size;
+            }
+        }
+        if (inChunk > 0 && !appendChunk(chunk.toByteArray())) {
+            dropped.addAndGet(inChunk);
+        }
+    }
+
+    /** Whether the chunk was written; a failure leaves the log to try again with the next line. */
+    private boolean appendChunk(byte[] payload) {
         try {
             // After a failed write the file may end in a partial line: this one starts on its own
-            var bytes = ((torn ? "\n" : "") + line + "\n").getBytes(StandardCharsets.UTF_8);
+            byte[] bytes;
+            if (torn) {
+                bytes = new byte[payload.length + 1];
+                bytes[0] = '\n';
+                System.arraycopy(payload, 0, bytes, 1, payload.length);
+            } else {
+                bytes = payload;
+            }
             if (size < 0) size = Files.exists(file) ? Files.size(file) : 0;
             // Removed while the proxy runs: made again, rather than losing every later line
-            if (!Files.isDirectory(file.getParent())) Files.createDirectories(file.getParent(),
-                    PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
+            if (!Files.isDirectory(file.getParent())) Files.createDirectories(file.getParent(), DIR_PERMS);
             if (size > 0 && size + bytes.length > maxFileBytes) {
                 try {
                     roll();
@@ -214,7 +285,7 @@ final class EventLog implements AutoCloseable {
             }
             if (!Files.exists(file)) {
                 try {
-                    Files.createFile(file, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
+                    Files.createFile(file, FILE_PERMS);
                 } catch (java.nio.file.FileAlreadyExistsException raced) {
                     // created meanwhile: appended to below
                 }

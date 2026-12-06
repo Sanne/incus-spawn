@@ -112,6 +112,22 @@ class EventLogTest {
     }
 
     @Test
+    void anEventThatCannotBeWrittenCostsItsLineAndTheLogGoesOn() throws Exception {
+        var file = dir.resolve("events.jsonl");
+        try (var log = new EventLog(file)) {
+            // Serialized on the writer thread: a null time throws there, never at the caller
+            log.modelCall(new EventLog.ModelCall(null, "w", "", "d", "m", 200, 1, 1, 1, 1, 1));
+            log.flush();
+            log.modelCall(new EventLog.ModelCall(Instant.EPOCH, "w", "", "d", "m", 200, 1, 1, 1, 1, 1));
+            log.flush();
+        }
+        var lines = Files.readAllLines(file);
+        assertEquals(2, lines.size(), "the lost line is reported, then the next one is written");
+        assertTrue(lines.get(0).contains("\"dropped\"") && lines.get(0).contains("\"lines\":1"));
+        assertTrue(lines.get(1).contains("\"model\""));
+    }
+
+    @Test
     void nothingIsLoggedUnlessALogIsGiven() {
         var activity = new ApiActivity();
         activity.begin("w", "", 0).end();
