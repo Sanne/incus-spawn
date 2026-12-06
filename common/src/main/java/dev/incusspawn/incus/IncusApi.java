@@ -1288,7 +1288,7 @@ class IncusApi {
                 Runtime.getRuntime().addShutdownHook(terminalHook);
                 setRawTerminal();
                 if (statusBar != null) {
-                    statusBar.setup(width, height);
+                    statusBar.setup(width, height, clearScreen);
                 } else if (clearScreen && canClearScreen(term)) {
                     try {
                         stdout.write(CLEAR_SCREEN);
@@ -2080,8 +2080,31 @@ class IncusApi {
     static void relayInput(byte[] data, int len, EscapeSequenceParser parser,
                                    ShellStatusBar statusBar, IncusTransport.WsConnection ws) throws IOException {
         for (int off = 0; off < len; ) {
+            // A shrink below the bar closes the menu without the parser knowing: the keys are the shell's
+            // again, from the start of a sequence the menu holds back (an SS3 keeps no O of its own)
+            if (parser.isMenuMode() && !statusBar.isMenuActive()) {
+                var held = parser.heldBytes();
+                parser.dropHeld();
+                parser.setMenuMode(false);
+                if (held.length > 0) ws.sendData(held, 0, held.length);
+            }
+            int start = off;
+            boolean menuMode = parser.isMenuMode();
+            // A sequence an earlier read began, which the menu holds back unforwarded
+            var carried = menuMode ? parser.heldBytes() : null;
             var result = parser.feed(data, off, len - off);
             off += result.consumed();
+            if (menuMode && !result.f12Detected() && !statusBar.isMenuActive()) {
+                // Closed while this read was parsed: what the menu took, a key or Enter alike, is the shell's,
+                // and so are the key's repeats and release
+                parser.setMenuMode(false);
+                if (result.menuKey() != 0) parser.forgetMenuKey();
+                // Sent whole, from where it began, so the parser forgets any sequence it still holds
+                parser.dropHeld();
+                if (carried.length > 0) ws.sendData(carried, 0, carried.length);
+                ws.sendData(data, start, result.consumed());
+                continue;
+            }
             if (result.toForward().length > 0) {
                 ws.sendData(result.toForward(), 0, result.toForward().length);
             }
@@ -2091,7 +2114,13 @@ class IncusApi {
                     parser.setMenuMode(false);
                 } else {
                     statusBar.showMenu();
-                    parser.setMenuMode(true);
+                    if (statusBar.isMenuActive()) {
+                        parser.setMenuMode(true);
+                    } else {
+                        // No room to show it: F12 is the shell's, as with no bar (mc binds it)
+                        var f12 = parser.giveF12Back();
+                        ws.sendData(f12, 0, f12.length);
+                    }
                 }
             } else if (parser.isMenuMode() && result.menuKey() != 0) {
                 statusBar.handleMenuKey(result.menuKey());

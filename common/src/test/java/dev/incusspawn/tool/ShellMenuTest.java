@@ -8,8 +8,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -38,12 +36,6 @@ class ShellMenuTest {
         System.setProperty("user.home", originalHome);
     }
 
-    private void enableStatusBar() throws IOException {
-        var config = home.resolve(".config/incus-spawn/config.yaml");
-        Files.createDirectories(config.getParent());
-        Files.writeString(config, "features:\n  - " + ShellMenu.FEATURE + "\n");
-    }
-
     private static ActionResolver resolver(FakeIncusDaemon daemon) {
         return new ActionResolver(daemon.client(), new ToolDefLoader(), List.of(), Map.of());
     }
@@ -69,33 +61,66 @@ class ShellMenuTest {
     }
 
     @Test
-    void withoutTheStatusBarAShellResolvesNoMenuAndAsksIncusNothing() {
-        var daemon = daemon();
-        var menu = resolver(daemon).shellMenu(NAME, TEMPLATE, null);
-        assertSame(ShellMenu.NONE, menu);
-        assertEquals(List.of(), daemon.requests(),
-                "a shell without the status bar must not pay for the menu");
-    }
-
-    @Test
-    void anInstanceWithoutATemplateGetsNoMenu() throws IOException {
-        enableStatusBar();
-        var daemon = daemon();
-        assertSame(ShellMenu.NONE, resolver(daemon).shellMenu(NAME, "", null));
-        assertEquals(List.of(), daemon.requests());
-    }
-
-    @Test
-    void theMenuCostsNoMoreThanItsActionContext() throws IOException {
-        enableStatusBar();
-        var contextOnly = daemon();
-        resolver(contextOnly).buildActionContext(NAME, TEMPLATE);
-
-        var daemon = daemon();
-        var menu = resolver(daemon).shellMenu(NAME, TEMPLATE, null);
+    void aMenuFromAnInstanceReadBeforeItsStartAsksIncusNothing() {
+        // isx branch and the TUI's branch build it from the instance they read before the start,
+        // so the status bar adds no request to the branch path: the address is the stamped one.
+        var daemon = new FakeIncusDaemon().container(NAME,
+                Map.of(Metadata.PARENT, TEMPLATE, Metadata.STATIC_IP, "10.166.11.9"));
+        var resolver = resolver(daemon);
+        var instance = resolver.readInstance(NAME);
+        var before = daemon.requests().size();
+        var menu = resolver.shellMenu(NAME, instance, TEMPLATE, null);
+        assertEquals(before, daemon.requests().size(), () -> "the menu made requests of its own:\n  "
+                + String.join("\n  ", daemon.requests().subList(before, daemon.requests().size())));
+        assertEquals("10.166.11.9", menu.context().ipv4());
         assertEquals(TEMPLATE, menu.context().parent());
-        assertEquals(contextOnly.requests(), daemon.requests(),
-                "the menu's actions must come from the context, not a second round of reads");
+    }
+
+    @Test
+    void anInstanceWithoutATemplateGetsNoMenu() {
+        var daemon = daemon();
+        var resolver = resolver(daemon);
+        var instance = resolver.readInstance(NAME);
+        var before = daemon.requests().size();
+        assertSame(ShellMenu.NONE, resolver.shellMenu(NAME, instance, "", null));
+        assertEquals(before, daemon.requests().size());
+    }
+
+    @Test
+    void aRunningInstanceShowsItsStampedAddressWithoutAskingForIt() {
+        // Every shell has the bar, so its menu must not add /state to the shell path.
+        var daemon = new FakeIncusDaemon().instance(NAME, "container", "Running",
+                Map.of(Metadata.PARENT, TEMPLATE, Metadata.STATIC_IP, "10.166.11.9"));
+        var resolver = resolver(daemon);
+        var instance = resolver.readInstance(NAME);
+        var before = daemon.requests().size();
+        var menu = resolver.shellMenu(NAME, instance, TEMPLATE, null);
+        assertEquals(List.of(), daemon.requests().subList(before, daemon.requests().size()));
+        assertEquals("10.166.11.9", menu.context().ipv4());
+    }
+
+    @Test
+    void aRunningAirgappedInstanceIsNotAskedForAnAddressItCannotHave() {
+        var daemon = new FakeIncusDaemon().instance(NAME, "container", "Running",
+                Map.of(Metadata.PARENT, TEMPLATE, Metadata.NETWORK_MODE, "AIRGAP"));
+        var resolver = resolver(daemon);
+        var instance = resolver.readInstance(NAME);
+        var before = daemon.requests().size();
+        var menu = resolver.shellMenu(NAME, instance, TEMPLATE, null);
+        assertEquals(List.of(), daemon.requests().subList(before, daemon.requests().size()));
+        assertEquals("", menu.context().ipv4());
+    }
+
+    @Test
+    void aRunningInstanceWithoutAStampIsAskedForItsAddress() {
+        var daemon = new FakeIncusDaemon().instance(NAME, "container", "Running",
+                Map.of(Metadata.PARENT, TEMPLATE));
+        var resolver = resolver(daemon);
+        var instance = resolver.readInstance(NAME);
+        var before = daemon.requests().size();
+        resolver.shellMenu(NAME, instance, TEMPLATE, null);
+        assertEquals(List.of("GET /1.0/instances/" + NAME + "/state"),
+                daemon.requests().subList(before, daemon.requests().size()));
     }
 
     @Test

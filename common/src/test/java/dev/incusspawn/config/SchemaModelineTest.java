@@ -46,9 +46,9 @@ class SchemaModelineTest {
     void writingAConfigPutsItFirstAndItReadsBack(@TempDir Path dir) throws Exception {
         var file = dir.resolve("config.yaml");
         var config = new SpawnConfig();
-        config.setFeatures(java.util.List.of("shell-status-bar"));
+        config.setFeatures(java.util.List.of("some-feature"));
         Jjq.writeYaml(file, config, SchemaModeline.CONFIG);
         assertEquals(SchemaModeline.CONFIG.line(), Files.readAllLines(file).getFirst());
-        assertEquals(java.util.List.of("shell-status-bar"), Jjq.spawnConfig(file).getFeatures());
+        assertEquals(java.util.List.of("some-feature"), Jjq.spawnConfig(file).getFeatures());
     }
 }

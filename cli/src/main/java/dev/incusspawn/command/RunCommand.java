@@ -115,9 +115,7 @@ public class RunCommand extends BaseCommand {
             var updatedPrep = new dev.incusspawn.incus.IncusClient.ShellPrep(
                     prep.workdir(), shellCmd, prep.autoAttachTmux(), prep.autoAttachZmx(),
                     prep.subnetDiagnostic(), prep.terminfoHandled(), prep.templateName());
-            var menu = ShellMenu.enabled()
-                    ? ShellMenu.of(allActions, prep.workdir(), context)
-                    : ShellMenu.NONE;
+            var menu = ShellMenu.of(allActions, prep.workdir(), context);
             incus.interactiveShell(name, "agentuser", updatedPrep, menu);
             ShellFarewell.say(name);
             return CommandResult.SUCCESS;

@@ -19,6 +19,12 @@ public class ShellStatusBar {
     private static final byte[] CLEAR_SCREEN = "\033[2J".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] CURSOR_HOME = "\033[1;1H".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] RESET_SCROLL_REGION = "\033[r".getBytes(StandardCharsets.US_ASCII);
+    /**
+     * {@link #BAR_LINES} indexes (IND, a line feed no tty setting turns into CR LF), then as many
+     * rows up: room at the bottom, scrolling only what must, the cursor's column kept.
+     */
+    private static final byte[] MAKE_ROOM_FOR_BAR = ("\033D".repeat(BAR_LINES) + "\033[" + BAR_LINES + "A")
+            .getBytes(StandardCharsets.US_ASCII);
     private static final byte[] ERASE_BELOW = "\033[J".getBytes(StandardCharsets.US_ASCII);
     private static final String RESET_STYLE = "\033[0m";
     private static final String STYLE_REVERSE_VIDEO = "\033[0;7m";
@@ -46,6 +52,8 @@ public class ShellStatusBar {
     private Thread timer;
     private int width;
     private int height;
+    /** Whether the scroll region and the bar are on the screen, to be taken off by a resize or cleanup. */
+    private boolean drawn;
 
     private List<ToolAction> menuActions = List.of();
     private ActionContext actionContext;
@@ -53,8 +61,9 @@ public class ShellStatusBar {
     private volatile boolean menuActive = false;
     private volatile String flashMessage;
     private volatile String menuHint;
-    // Pre-encoded steady-state repaint (SAVE_CURSOR + scroll region + bar + RESTORE_CURSOR),
-    // invalidated under lock whenever size, menu, flash, or context changes.
+    // Pre-encoded steady-state repaint of the bar's rows (the region and the cursor's save and
+    // restore are written around it), invalidated under lock whenever size, menu, flash, or
+    // context changes.
     private byte[] cachedRepaint;
     private String cachedInfoLine;
 
@@ -65,8 +74,18 @@ public class ShellStatusBar {
         this.out = new BufferedOutputStream(out, 131072);
     }
 
+    /**
+     * The rows the shell gets. All of them on a terminal with no room for the bar below two rows
+     * of the shell's own, where the bar stays off: some serial consoles and {@code script} ptys
+     * report 0 rows, which would otherwise make a negative scroll region and cursor row, and a
+     * terminal ignores a region of one row, so the shell's output would scroll the bar away.
+     */
     public int effectiveHeight(int realHeight) {
-        return Math.max(realHeight - BAR_LINES, 1);
+        return fits(realHeight) ? realHeight - BAR_LINES : realHeight;
+    }
+
+    static boolean fits(int height) {
+        return height > BAR_LINES + 1;
     }
 
     /** The menu's actions, as {@code ShellMenu.of} selected them: host-side, opted in. */
@@ -85,8 +104,8 @@ public class ShellStatusBar {
     }
 
     /**
-     * Whether F12 is the bar's. Not with an empty menu: then it is the shell's, as without the
-     * feature (mc and others bind it).
+     * Whether F12 is the bar's. Not with an empty menu: then it is the shell's, as without a
+     * bar (mc and others bind it).
      */
     public boolean interceptsF12() {
         return !menuActions.isEmpty();
@@ -96,15 +115,31 @@ public class ShellStatusBar {
         return menuActive;
     }
 
-    /** Start drawing, for a session (or a reconnect) whose output starts fresh. */
-    public void setup(int width, int height) {
+    /**
+     * Start drawing, for a session (or a reconnect) whose output starts fresh. With
+     * {@code clear}, an action's session, the visible screen is cleared first (#2569). Without it,
+     * a plain shell, what is above the cursor stays: the screen scrolls up by the bar's rows only
+     * where the cursor stands on them, and the cursor stays on its line of text.
+     */
+    public void setup(int width, int height, boolean clear) {
         synchronized (lock) {
             open = true;
             childOutput = new OutputBoundary();
             this.width = width;
             this.height = height;
             this.cachedRepaint = null;
-            paintUnsync(true);
+            if (!clear && fits(height)) {
+                // An index at the bottom row scrolls; elsewhere it only moves down. Coming back
+                // up leaves the cursor's line above the bar's rows, which the region then excludes.
+                // No region is set here: none before a session, and cleanup reset it before a reconnect.
+                emit(MAKE_ROOM_FOR_BAR);
+            } else if (clear && !fits(height)) {
+                // No room for the bar, but an action's session still starts on a clean screen
+                emit(CLEAR_SCREEN);
+                emit(CURSOR_HOME);
+                flush();
+            }
+            paintUnsync(clear);
         }
     }
 
@@ -113,6 +148,14 @@ public class ShellStatusBar {
             this.width = newWidth;
             this.height = newHeight;
             this.cachedRepaint = null;
+            // A resize resets the terminal's margins, and the child sets its own again in its
+            // SIGWINCH redraw; until then the region is the bar's.
+            childOutput.barRegion();
+            if (!fits(newHeight)) {
+                // No room to draw the menu: an open one would take keys the person cannot see
+                menuActive = false;
+                menuHint = null;
+            }
             // Mid-sequence, a clear would land after the child's next frame -- its SIGWINCH
             // redraw -- and blank it. The child redraws anyway, so the region and bar suffice.
             paintUnsync(childOutput.atBoundary());
@@ -141,33 +184,60 @@ public class ShellStatusBar {
     private boolean paintUnsync(boolean clear) {
         if (!open || !childOutput.atBoundary()) return false;
         userPaintPending = false;
+        if (!fits(height)) {
+            if (drawn) {
+                // Shrunk too far for the bar: give back the full screen. A resize clears it, as
+                // any resize does, which takes the old bar's text with it; else the cursor is kept.
+                if (clear) {
+                    emit(RESET_SCROLL_REGION);
+                    emit(CLEAR_SCREEN);
+                    emit(CURSOR_HOME);
+                } else {
+                    emit(SAVE_CURSOR);
+                    emit(RESET_SCROLL_REGION);
+                    emit(RESTORE_CURSOR);
+                }
+                flush();
+                drawn = false;
+                return true;
+            }
+            return false;
+        }
+        drawn = true;
         if (clear) {
             emit(setScrollRegion(1, height - BAR_LINES));
+            childOutput.barRegion();
             emit(CLEAR_SCREEN);
             emit(CURSOR_HOME);
             emit(SAVE_CURSOR);
             renderBarUnsync();
             emit(RESTORE_CURSOR);
         } else {
-            var repaint = cachedRepaint;
-            if (repaint == null) {
-                repaint = buildRepaintBytesUnsync();
-                cachedRepaint = repaint;
+            emit(SAVE_CURSOR);
+            // A region the child set lies within its rows, above the bar: replacing it would make
+            // the child (tmux's panes, apt's progress line) scroll in the wrong place.
+            if (!childOutput.childRegionWithin(height - BAR_LINES)) emit(setScrollRegion(1, height - BAR_LINES));
+            var bar = cachedRepaint;
+            if (bar == null) {
+                bar = buildBarBytesUnsync();
+                cachedRepaint = bar;
             }
             try {
-                out.write(repaint);
+                out.write(bar);
             } catch (IOException ignored) {}
+            emit(RESTORE_CURSOR);
         }
         flush();
         return true;
     }
 
-    private byte[] buildRepaintBytesUnsync() {
+    /**
+     * The bar's rows as one write, cached until what they show changes. The scroll region is not
+     * in it: whether the bar sets one depends on the child's, frame by frame.
+     */
+    private byte[] buildBarBytesUnsync() {
         var sb = new StringBuilder(Math.max(256, width * 2 + 96));
-        sb.append(SAVE_CURSOR);
-        sb.append(setScrollRegion(1, height - BAR_LINES));
         appendBarUnsync(sb);
-        sb.append(RESTORE_CURSOR);
         return sb.toString().getBytes(StandardCharsets.UTF_8);
     }
 
@@ -196,7 +266,7 @@ public class ShellStatusBar {
             }
             synchronized (lock) {
                 if (!open || !userPaintPending) return;
-                childOutput = new OutputBoundary(); // the bar's own sequences end the stuck one
+                childOutput.ground(); // the bar's own sequences end the stuck one
                 paintUnsync(false);
             }
         });
@@ -236,6 +306,43 @@ public class ShellStatusBar {
 
         private State state = State.GROUND;
         private int continuationBytes;
+        /** The CSI being read: its first two parameters, which one, and whether it is not plain. */
+        private int csiTop, csiBottom, csiParam;
+        private boolean csiNotPlain;
+        /** Whether the CSI being read has a private prefix, and whether its intermediate is {@code !}. */
+        private boolean csiPrivate, csiBang;
+        /** Whether its intermediate is {@code "}, whether it is DEC private ({@code ?}), and whether a parameter is 3. */
+        private boolean csiQuote, csiQuestion, csiHas3;
+        /** The parameter being read, to tell a 3 among several. */
+        private int csiCurrent;
+        /** Whether the ESC sequence being read has an intermediate byte: then {@code c} is not RIS. */
+        private boolean escIntermediate;
+        /**
+         * Whether the child's last {@code CSI top;bottom r} set a bounded region of its own, which
+         * lies within the guest's rows and so above the bar: then the bar leaves it alone. A
+         * region with no bottom is the full screen, the bar's rows included, as is a reset.
+         */
+        private int childRegionBottom;
+
+        /**
+         * Whether the child's region is its own and ends within its {@code rows}: one reaching
+         * the bar's rows (a child that has not yet seen a resize, or ignores its size) would
+         * scroll the bar, so the bar takes the region back.
+         */
+        boolean childRegionWithin(int rows) {
+            return childRegionBottom > 0 && childRegionBottom <= rows;
+        }
+
+        /** The bar replaced whatever region the child had. */
+        void barRegion() {
+            childRegionBottom = 0;
+        }
+
+        /** Back between sequences and characters, as after CAN: the bar's own output ended the stuck one. */
+        void ground() {
+            state = State.GROUND;
+            continuationBytes = 0;
+        }
 
         boolean atBoundary() {
             return state == State.GROUND && continuationBytes == 0;
@@ -252,6 +359,7 @@ public class ShellStatusBar {
                     case GROUND -> {
                         if (b == 0x1B) {
                             state = State.ESC;
+                            escIntermediate = false;
                             continuationBytes = 0;
                         } else if ((b & 0xC0) == 0x80) {
                             if (continuationBytes > 0) continuationBytes--;
@@ -261,15 +369,46 @@ public class ShellStatusBar {
                     }
                     case ESC -> state = afterEscape(b);
                     case CSI -> {
-                        if (b == 0x1B) state = State.ESC; // starts a new sequence
-                        else if (b >= 0x40 && b <= 0x7E) state = State.GROUND;
+                        if (b == 0x1B) { // starts a new sequence
+                            state = State.ESC;
+                            escIntermediate = false;
+                        }
+                        else if (b >= '0' && b <= '9') addDigit(b - '0');
+                        else if (b == ';') {
+                            endParameter();
+                            csiParam++;
+                        }
+                        else if (b >= 0x3A && b <= 0x3F || b >= 0x20 && b <= 0x2F) {
+                            if (b == '?' && !csiNotPlain) csiQuestion = true;
+                            if (b >= 0x3C && b <= 0x3F) csiPrivate = true;
+                            csiBang = b == '!' && !csiNotPlain;
+                            csiQuote = b == '"' && !csiPrivate;
+                            csiNotPlain = true;
+                        }
+                        else if (b >= 0x40 && b <= 0x7E) {
+                            state = State.GROUND;
+                            endParameter();
+                            // DECSCL, which soft-resets like DECSTR, and DECCOLM, which resets the
+                            // margins, give the terminal its full screen back too
+                            if (b == 'p' && csiQuote) childRegionBottom = 0;
+                            if ((b == 'h' || b == 'l') && csiQuestion && csiHas3) childRegionBottom = 0;
+                            if (b == 'r' && !csiNotPlain) regionSet();
+                            // DECSTR, a soft reset, gives the terminal its full screen back
+                            if (b == 'p' && csiBang && !csiPrivate) childRegionBottom = 0;
+                        }
                     }
                     case OSC -> {
                         if (b == 0x07) state = State.GROUND;
-                        else if (b == 0x1B) state = State.STRING_ESC;
+                        else if (b == 0x1B) {
+                            state = State.STRING_ESC;
+                            escIntermediate = false;
+                        }
                     }
                     case STRING -> {
-                        if (b == 0x1B) state = State.STRING_ESC;
+                        if (b == 0x1B) {
+                            state = State.STRING_ESC;
+                            escIntermediate = false;
+                        }
                     }
                     // ST ends the string; ESC and anything else aborts it and starts a sequence.
                     case STRING_ESC -> state = b == '\\' ? State.GROUND : afterEscape(b);
@@ -277,7 +416,37 @@ public class ShellStatusBar {
             }
         }
 
-        private static State afterEscape(int b) {
+        private void endParameter() {
+            if (csiCurrent == 3) csiHas3 = true;
+            csiCurrent = 0;
+        }
+
+        private void addDigit(int digit) {
+            csiCurrent = Math.min(csiCurrent * 10 + digit, 100_000);
+            // Capped: a value past any screen's height is as good as the cap
+            if (csiParam == 0) csiTop = Math.min(csiTop * 10 + digit, 100_000);
+            else if (csiParam == 1) csiBottom = Math.min(csiBottom * 10 + digit, 100_000);
+        }
+
+        /**
+         * The child's {@code CSI top;bottom r}. A terminal ignores a region whose top is not above
+         * its bottom, so that one changes nothing; a bottom left out is the screen's last row.
+         */
+        private void regionSet() {
+            if (csiBottom == 0) childRegionBottom = 0;
+            else if (Math.max(csiTop, 1) < csiBottom) childRegionBottom = csiBottom;
+        }
+
+        private State afterEscape(int b) {
+            if (b == '[') {
+                csiTop = csiBottom = csiParam = 0;
+                csiNotPlain = csiPrivate = csiBang = csiQuote = csiQuestion = csiHas3 = false;
+                csiCurrent = 0;
+            }
+            // RIS, a full reset, gives the terminal its full screen back
+            if (b == 'c' && !escIntermediate) childRegionBottom = 0;
+            if (b == 0x1B) escIntermediate = false;
+            else if (b >= 0x20 && b <= 0x2F) escIntermediate = true;
             return switch (b) {
                 case '[' -> State.CSI;
                 case ']' -> State.OSC;
@@ -307,17 +476,26 @@ public class ShellStatusBar {
             if (!childOutput.atBoundary()) emit(CANCEL_SEQUENCE);
             // Erase both bar rows, and give back the full screen with the cursor where the
             // shell left it: resetting the scroll region homes the cursor, hence the save.
-            emit(SAVE_CURSOR);
-            emit("\033[" + (height - BAR_LINES + 1) + ";1H");
-            emit(ERASE_BELOW);
-            emit(RESET_SCROLL_REGION);
-            emit(RESTORE_CURSOR);
+            if (drawn) {
+                emit(SAVE_CURSOR);
+                // A shrink mid-sequence can leave the bar drawn on a screen with no room for it:
+                // its rows are not where height says, so only the region is given back
+                if (fits(height)) {
+                    emit("\033[" + (height - BAR_LINES + 1) + ";1H");
+                    emit(ERASE_BELOW);
+                }
+                emit(RESET_SCROLL_REGION);
+                emit(RESTORE_CURSOR);
+                drawn = false;
+            }
             flush();
         }
     }
 
     public void showMenu() {
         synchronized (lock) {
+            // No room to draw it: an open menu would take keys the person cannot see
+            if (!fits(height)) return;
             menuActive = true;
             menuHint = null;
             cachedRepaint = null;

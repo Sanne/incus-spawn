@@ -303,7 +303,24 @@ It writes `2J`, never `3J` and never the alternate screen, so scrollback stays i
 Plain shells (`isx shell`, `isx branch --shell`) keep prior output above their prompt as before.
 What an action gives up is keeping branch progress lines on screen once the agent starts; TUI branch warnings still reach the warning log, and terminals that push erased rows to scrollback keep the branch output there.
 
-**Shell status bar** (feature-flagged as `shell-status-bar`): `ShellStatusBar` pins a two-line bar at the bottom of the terminal during `isx shell` sessions, showing instance name, template, IP and network mode.
+**Shell status bar**: `ShellStatusBar` pins a bar at the bottom of the terminal during every `isx shell` session, showing instance name, template, IP and network mode.
+Its `setup` clears the screen only for an action's session, as above; for a plain shell it scrolls up by the bar's rows (`ShellStatusBar.BAR_LINES`) only where the cursor stands on them, so what was above the prompt stays.
+After each frame of the program's output the bar draws its rows again, and sets its scroll region again only while the program has none of its own.
+A region the program set with a bottom row within its rows lies above the bar, and replacing it would make tmux's panes or apt's progress line scroll in the wrong place.
+The repaint's cost per frame is measured in docs/dev/PERFORMANCE-NOTES.md "The shell status bar's repaint per output frame (PR #2976)".
+What keeping it gives up: the terminal holds one region, so a line feed on the shell's last row, below the program's region, moves the cursor onto the bar's rows, where a terminal of the shell's own height would keep it in place.
+Programs that keep a region (tmux's status line, apt's progress line) draw below it by moving the cursor, so only a program that also writes line feeds below its region meets it.
+A region reaching the bar's rows is taken back, and so is any region after a resize, a terminal reset (`reset`'s RIS, or DECSTR), DECSCL or DECCOLM, until the program sets its own again.
+A resize still clears the visible screen, in a plain shell too: after the terminal reflows, the old bar rows may be anywhere, and the program in the shell redraws on its own `SIGWINCH`.
+A host `TERM` that is blank or `dumb` gets no bar, as it gets no screen clear, since the bar's scroll region and cursor moves would reach it as raw bytes.
+A terminal too short for the bar (`ShellStatusBar.fits`) gets no bar either, and the shell gets every row; growing taller draws it again.
+Some serial consoles and `script` ptys report 0 rows, and a terminal ignores a scroll region of one row, so the shell's output would scroll the bar away.
+There F12 opens no menu and goes to the shell, and a shrink to that size closes an open menu and gives the keys back to the shell.
+It was opt-in behind the `shell-status-bar` feature until it had proven itself; it is always on now and has no setting to turn it off, so a `features:` list that still names it changes nothing.
+Its menu adds no request: `isx shell` and the TUI build it from the read their shell's config comes from, and a branch from the read made before its start.
+Loading the definitions it needs is paid on every shell instead (docs/dev/PERFORMANCE-NOTES.md "Definitions the shell status bar's menu loads (PR #2976)").
+It shows the static address stamped at creation rather than asking `/state`, which for isx's instances is the same address; only a networked instance without the stamp is asked.
+It is asked only when the read shows it running, so a branch, whose menu comes from the read before its start, shows no address without the stamp.
 F12 opens a quick-action menu populated from tool actions with `shell_menu: true` and a `shortcut` -- only `url` actions, because the menu runs them while the session owns the terminal in raw mode, and a `command` action's process would share that tty with the shell (fighting it for keystrokes and writing past the bar).
 Actions run on a virtual thread, so a slow URL launcher never holds up keystrokes, and through `ToolAction.executeWithoutPrompting`, which returns an error where `execute` would ask the user something (VS Code's missing Remote-SSH extension) and by default refuses, so a new action is safe until it says it never prompts.
 A prompt would be drawn over the session and its Enter would go to the shell.

@@ -314,16 +314,9 @@ Set `ClientAliveInterval` in the sshd of the host you run isx on, and sshd then 
 Copying from an agent inside the instance needs an OSC 52-capable host terminal.
 See the [FAQ](FAQ.md#why-doesnt-copied-from-an-agent-reach-my-host-clipboard).
 
-With the `shell-status-bar` feature enabled, isx pins a two-line status bar at the bottom of the terminal.
+isx pins a status bar at the bottom of the terminal.
 It shows the instance name and template, then its IP address, its network mode unless that is full, and the names of its repositories.
 Press F12 to open a quick-action menu with shortcuts from tool actions that set `shell_menu: true`.
-Enable it with:
-
-```yaml
-# ~/.config/incus-spawn/config.yaml
-features:
-  - shell-status-bar
-```
 
 ## `isx start`
 
