@@ -1365,7 +1365,7 @@ class ArtifactCacheHandler {
      *       are verified on store.</li>
      *   <li><b>Packument</b> ({@code GET /<pkg>}): relayed fresh to upstream. The response's
      *       ETag header is stored so tarball cache hits can be served without re-verification
-     *       when the packument is unchanged.</li>
+     *       when the packument is unchanged; a name no package can have does not store one.</li>
      *   <li><b>Everything else</b> (search, audit, publish, per-version metadata):
      *       relayed transparently.</li>
      * </ul>
@@ -1400,8 +1400,11 @@ class ArtifactCacheHandler {
 
         var packumentMatcher = NPM_PACKUMENT_PATTERN.matcher(path);
         if (packumentMatcher.matches()) {
-            relayNpmPackument(clientReq, started, domain, packumentMatcher.group(1));
-            return;
+            var packageName = npmPackumentName(packumentMatcher.group(1));
+            if (packageName != null) {
+                relayNpmPackument(clientReq, started, domain, packageName);
+                return;
+            }
         }
 
         upstream.relayRequest(clientReq, domain, started);
@@ -1419,6 +1422,27 @@ class ArtifactCacheHandler {
     static String npmQueueKey(String packageName) {
         if (packageName.indexOf('%') < 0) return packageName;
         return packageName.replace("%2f", "/").replace("%2F", "/").replace("%40", "@");
+    }
+
+    /**
+     * A package's name, as the packument's ETag write and its tarballs' read both name it, so that
+     * no request can name the cache's root or another package's directory. It holds that:
+     * <ul>
+     *   <li>a name is one segment, or {@code @scope/} and one segment: one {@code /} at most, and only after a scope;</li>
+     *   <li>neither the scope nor the name is empty or starts with a dot, so no {@code .} or {@code ..} segment;</li>
+     *   <li>the name after the scope does not start with {@code @}, so an unscoped name is never one.</li>
+     * </ul>
+     */
+    private static final Pattern NPM_PACKAGE_NAME = Pattern.compile("(?:@[^/.][^/]*/)?[^/.@][^/]*");
+
+    /**
+     * The name a packument request asks for, as its tarballs name it, so they find its ETag (#2978).
+     * Null for one no package can have, such as {@code foo%2f..}, whose ETag is then not stored:
+     * decoding must not let a request name another package's directory.
+     */
+    static String npmPackumentName(String requested) {
+        var name = npmQueueKey(requested);
+        return NPM_PACKAGE_NAME.matcher(name).matches() ? name : null;
     }
 
     @SuppressWarnings("unchecked")
@@ -1455,11 +1479,22 @@ class ArtifactCacheHandler {
         });
     }
 
+    /**
+     * Where a package's packument ETag is kept, for the packument's write and its tarballs' read alike,
+     * so the two cannot name it differently (#2978). Null for a name no package can have.
+     */
+    static Path npmPackageEtagFile(String packageName) {
+        var name = npmPackumentName(packageName);
+        if (name == null) return null;
+        var cacheDir = npmCacheDir();
+        var etagFile = cacheDir.resolve(name).resolve(".etag").normalize();
+        return etagFile.startsWith(cacheDir) ? etagFile : null;
+    }
+
     static void storePackageEtag(String packageName, String etag) {
         try {
-            var cacheDir = npmCacheDir();
-            var etagFile = cacheDir.resolve(packageName).resolve(".etag").normalize();
-            if (!etagFile.startsWith(cacheDir)) return;
+            var etagFile = npmPackageEtagFile(packageName);
+            if (etagFile == null) return;
             Files.createDirectories(etagFile.getParent());
             Files.writeString(etagFile, etag);
         } catch (IOException e) {
@@ -1524,10 +1559,8 @@ class ArtifactCacheHandler {
         // and other tarballs' settling, while unrelated packages and non-npm handlers run concurrently
         // on unordered workers (#960).
         runForNpmPackage(packageName, () -> {
-            var cacheDir = npmCacheDir();
-            var etagFile = cacheDir.resolve(packageName).resolve(".etag").normalize();
-            var packageEtag = etagFile.startsWith(cacheDir)
-                    ? readFileOrNull(etagFile) : null;
+            var etagFile = npmPackageEtagFile(packageName);
+            var packageEtag = etagFile == null ? null : readFileOrNull(etagFile);
             return npmCacheState(cacheFile, packageEtag, npmTiers(), Instant.now());
         }).compose(state -> {
             if (state.hit() != null) return Future.succeededFuture(state.hit());
