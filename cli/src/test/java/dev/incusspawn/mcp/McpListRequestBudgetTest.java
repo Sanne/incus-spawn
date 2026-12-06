@@ -70,18 +70,25 @@ class McpListRequestBudgetTest {
     }
 
     @Test
-    void listingInstancesOfOneTemplateCostsTheListingAndOneTemplateRead() throws Exception {
+    void listingInstancesOfOneTemplateReadsOneListing() throws Exception {
         serve(List.of("tpl-java", "tpl-dev"), Map.of("mcp-a", "tpl-java", "mcp-b", "tpl-java", "mcp-c", "tpl-java"));
         var requests = requestsOf("list_instances");
-        assertEquals(2, requests.size(), requests::toString);
-        assertEquals(1, requests.stream().filter("GET /1.0/instances/tpl-java"::equals).count(), requests::toString);
+        assertEquals(1, requests.size(), requests::toString);
+        assertEveryInstanceDescribesItsTemplate();
     }
 
     @Test
-    void listingInstancesOfSeveralTemplatesCostsTwoListings() throws Exception {
+    void listingInstancesOfSeveralTemplatesReadsOneListing() throws Exception {
         serve(List.of("tpl-java", "tpl-dev"), Map.of("mcp-a", "tpl-java", "mcp-b", "tpl-dev", "mcp-c", "tpl-java"));
         var requests = requestsOf("list_instances");
-        assertEquals(2, requests.size(), requests::toString);
-        assertFalse(requests.stream().anyMatch(r -> r.startsWith("GET /1.0/instances/")), requests::toString);
+        assertEquals(1, requests.size(), requests::toString);
+        assertEveryInstanceDescribesItsTemplate();
+    }
+
+    /** The template was described from that listing: what an instance's agents are comes from it. */
+    private void assertEveryInstanceDescribesItsTemplate() {
+        var instances = out.byId(nextId - 1).path("result").path("structuredContent").path("instances").asList();
+        assertEquals(3, instances.size(), instances::toString);
+        instances.forEach(i -> assertFalse(i.path("supports_delegate").isNull(), i::toString));
     }
 }

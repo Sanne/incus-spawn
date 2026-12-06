@@ -318,6 +318,17 @@ class FakeBackend implements InstanceBackend {
         return result;
     }
 
+    /** Every instance, as a real backend's listing; counted with {@link #mcpInstances}. */
+    @Override
+    public Map<String, Map<String, String>> instances() {
+        listings.incrementAndGet();
+        var hook = onListing;
+        if (hook != null) hook.run();
+        var result = new LinkedHashMap<String, Map<String, String>>();
+        instances.forEach((name, config) -> result.put(name, withStatus(name, config)));
+        return result;
+    }
+
     /** The limit each {@link #probe} was given, in order. */
     final List<java.time.Duration> limits = new CopyOnWriteArrayList<>();
 

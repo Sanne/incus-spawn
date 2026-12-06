@@ -111,6 +111,14 @@ interface InstanceBackend {
     }
 
     /**
+     * {@link #templates(java.util.Set)}, each described from {@code every}, a listing
+     * {@link #instances()} already read, so it asks Incus nothing more.
+     */
+    default Map<String, TemplateInfo> templates(java.util.Set<String> names, Map<String, Map<String, String>> every) {
+        return templates(names);
+    }
+
+    /**
      * Keep {@code template} in place until closed: a rebuild of it waits to swap it (#1212). Held
      * from looking the template up until {@link #create} has copied it.
      */
@@ -219,6 +227,21 @@ interface InstanceBackend {
 
     /** Instances whose config carries an MCP session, with their config and {@link #STATUS}. */
     Map<String, Map<String, String>> mcpInstances();
+
+    /**
+     * Every instance, templates included, with its config and {@link #STATUS}, from the one listing
+     * {@link #mcpInstances} reads: for a caller that needs both, which then reads it once.
+     */
+    Map<String, Map<String, String>> instances();
+
+    /** The part of {@link #instances()} that {@link #mcpInstances()} gives. */
+    static Map<String, Map<String, String>> mcpPart(Map<String, Map<String, String>> every) {
+        var result = new java.util.LinkedHashMap<String, Map<String, String>>();
+        every.forEach((name, config) -> {
+            if (config.containsKey(dev.incusspawn.incus.Metadata.MCP_SESSION)) result.put(name, config);
+        });
+        return result;
+    }
 
     /** Run a script as agentuser in a login shell. */
     int exec(String name, String script, InputStream stdin, OutputStream stdout, OutputStream stderr);
