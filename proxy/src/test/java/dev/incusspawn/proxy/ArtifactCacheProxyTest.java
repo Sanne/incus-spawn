@@ -473,6 +473,7 @@ class ArtifactCacheProxyTest {
         proxy.artifactCache.logCacheStats();
         proxy.artifactCache.useRepositories(CachedRepository.BUILT_IN);
         proxy.artifactCache.warnedHeaderless.clear();
+        proxy.artifactCache.warnedOverExpanding.clear();
         online();
         for (var dir : new Path[] {Environment.mavenCacheDir(), Environment.gradleCacheDir(),
                 Environment.m2Repository()}) {
@@ -1536,6 +1537,48 @@ class ArtifactCacheProxyTest {
         assertEquals(200, hit.status());
         assertNull(hit.headers().get("Content-Encoding"));
         assertEquals(plain, hit.text());
+    }
+
+    @Test
+    void gunzipLimitIsTheFloorUntilTheRatioPassesIt() {
+        var floor = ArtifactCacheHandler.GUNZIP_FLOOR;
+        var ratio = ArtifactCacheHandler.GUNZIP_RATIO;
+        assertEquals(floor, ArtifactCacheHandler.gunzipLimit(0));
+        assertEquals(floor, ArtifactCacheHandler.gunzipLimit(floor / ratio));
+        // Above the floor, a body may expand to the ratio times its size, and no further
+        assertEquals(10 * floor, ArtifactCacheHandler.gunzipLimit(10 * floor / ratio));
+        assertEquals(Long.MAX_VALUE, ArtifactCacheHandler.gunzipLimit(Long.MAX_VALUE / 2));
+    }
+
+    @Test
+    void gzipEncodedDownloadExpandingPastTheBoundIsServedButNotCached() throws Exception {
+        // Zeros compress about a thousandfold: a small body that would fill the cache's disk
+        var plainBytes = new byte[(int) (2 * ArtifactCacheHandler.GUNZIP_FLOOR)];
+        var buffer = new java.io.ByteArrayOutputStream();
+        try (var gz = new java.util.zip.GZIPOutputStream(buffer)) {
+            gz.write(plainBytes);
+        }
+        var gzBytes = buffer.toByteArray();
+        assertTrue(plainBytes.length > ArtifactCacheHandler.gunzipLimit(gzBytes.length));
+        routes.put(CENTRAL + " " + JAR, new Reply(200, gzBytes, null));
+        // Its checksum matches: only the bound keeps it out
+        routes.put(CENTRAL + " " + JAR + ".sha1", new Reply(200, hex("SHA-1", plainBytes).getBytes(), null));
+        encoding = "gzip";
+
+        var resp = get(CENTRAL, JAR);
+        assertEquals(200, resp.status());
+        assertEquals("gzip", resp.headers().get("Content-Encoding"));
+        assertArrayEquals(gzBytes, resp.body());
+
+        await("temp files to be cleaned up after an oversized gzip", () -> noDownloadInFlight(cached(CENTRAL, JAR).getParent()));
+        assertStaysAbsent(cached(CENTRAL, JAR));
+        assertEquals(1, proxy.artifactCache.warnedOverExpanding.size());
+
+        // Downloaded again on every request, so the user is told, but once
+        assertArrayEquals(gzBytes, get(CENTRAL, JAR).body());
+        await("the second download to be cleaned up", () -> noDownloadInFlight(cached(CENTRAL, JAR).getParent()));
+        assertStaysAbsent(cached(CENTRAL, JAR));
+        assertEquals(1, proxy.artifactCache.warnedOverExpanding.size());
     }
 
     @Test
