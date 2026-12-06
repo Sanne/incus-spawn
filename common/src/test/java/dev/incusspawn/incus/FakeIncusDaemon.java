@@ -791,6 +791,15 @@ public final class FakeIncusDaemon implements IncusTransport {
         if (method.equals("POST") && path.contains("/files?") && "directory".equals(extraHeaders.get("X-Incus-type"))) {
             return instances.containsKey(instanceName(path)) ? sync(JqObject.EMPTY) : notFound();
         }
+        if (method.equals("POST") && path.contains("/files?") && "file".equals(extraHeaders.get("X-Incus-type"))) {
+            var name = instanceName(path);
+            if (name == null || !instances.containsKey(name)) return notFound();
+            var file = java.net.URLDecoder.decode(path.substring(path.indexOf("path=") + 5),
+                    java.nio.charset.StandardCharsets.UTF_8);
+            pushed.put(name + file, new Pushed(extraHeaders.getOrDefault("X-Incus-mode", ""),
+                    new String(body != null ? body : new byte[0], java.nio.charset.StandardCharsets.UTF_8)));
+            return sync(JqObject.EMPTY);
+        }
         if (method.equals("POST") && path.endsWith("/exec") && body != null) {
             var exec = parse(body);
             var command = new ArrayList<String>();

@@ -793,25 +793,28 @@ public class IncusClient {
 
         /** {@link #from(IncusClient, String)} from the config {@link #configByPrefix} already read. */
         public static ShellPrep fromConfig(IncusClient incus, Map<String, String> config) {
+            // subnetDiagnostic is only displayed in tmux's status-right; skip the bridge GET and
+            // ip-route subprocess fork when not running inside tmux.
+            var subnetDiag = System.getenv("TMUX") != null
+                    ? BridgeSubnetCheck.detectConflictDiagnostic(incus) : null;
             return fromPrefetched(config.get(Metadata.WORKDIR), config.get(Metadata.SHELL_COMMAND),
-                    config.get(Metadata.BUILD_SOURCE),
-                    BridgeSubnetCheck.detectConflictDiagnostic(incus), false,
+                    config.get(Metadata.BUILD_SOURCE), subnetDiag, false,
                     Metadata.templateOf(config));
         }
 
         public static ShellPrep fromPrefetched(String workdir, String shellCommand,
                                                String buildSourceJson, String subnetDiagnostic,
                                                boolean terminfoHandled, String templateName) {
+            var bs = BuildSource.fromJson(buildSourceJson);
             return new ShellPrep(
                     workdir != null && !workdir.isBlank() ? workdir : null,
                     shellCommand != null && !shellCommand.isBlank() ? shellCommand : null,
-                    shouldAutoAttach(buildSourceJson, "tmux"),
-                    shouldAutoAttach(buildSourceJson, "zmx"),
+                    shouldAutoAttach(bs, "tmux"),
+                    shouldAutoAttach(bs, "zmx"),
                     subnetDiagnostic, terminfoHandled, templateName);
         }
 
-        private static boolean shouldAutoAttach(String buildSourceJson, String toolName) {
-            var bs = BuildSource.fromJson(buildSourceJson);
+        private static boolean shouldAutoAttach(BuildSource bs, String toolName) {
             if (bs == null) return false;
             var tool = bs.getToolInstances().get(toolName);
             return tool != null && Boolean.parseBoolean(tool.getParameterValues().get("auto_attach"));

@@ -1303,6 +1303,17 @@ public final class InstanceLifecycle {
      */
     public static void integrateWithHost(IncusClient incus, String name, InstanceType instanceType,
                                          MachineType machineType) {
+        integrateWithHost(incus, name, instanceType, machineType, null, null);
+    }
+
+    /**
+     * As {@link #integrateWithHost(IncusClient, String, InstanceType, MachineType)}, reusing an
+     * already-loaded config and template map to avoid re-reading them on {@code isx branch}.
+     */
+    public static void integrateWithHost(IncusClient incus, String name, InstanceType instanceType,
+                                         MachineType machineType,
+                                         SpawnConfig loadedConfig,
+                                         Map<String, dev.incusspawn.config.ImageDef> loadedDefs) {
         var instance = incus.instanceMetadataOrThrow(name);
         var hrJson = instance.path("config").path(Metadata.HOST_RESOURCES).asText("");
         var hostResources = HostResourceSetup.deserialize(hrJson);
@@ -1312,7 +1323,7 @@ public final class InstanceLifecycle {
         }
 
         if (instanceType == InstanceType.INSTANCE) {
-            AutoRemoteService.addRemotes(name, instance, BuildOutput.bound());
+            AutoRemoteService.addRemotes(name, instance, loadedConfig, loadedDefs, BuildOutput.bound());
 
             var buildSourceJson = instance.path("config").path(Metadata.BUILD_SOURCE).asText("");
             ZmxSocketForward.configureIfShared(incus, name, machineType, buildSourceJson, BuildOutput.bound());
@@ -1339,11 +1350,22 @@ public final class InstanceLifecycle {
                 "readonly=true");
     }
 
+    private static volatile String cachedUid;
+
     /**
      * The uid isx runs as. On Linux it comes from {@code /proc/self/status}, without the
      * {@code id -u} process the start and shell paths would otherwise pay for (#1804).
+     * Cached lazily at runtime so native-image build never bakes the builder's uid.
      */
     public static String getUid() {
+        var cached = cachedUid;
+        if (cached != null) return cached;
+        var resolved = resolveUid();
+        cachedUid = resolved;
+        return resolved;
+    }
+
+    private static String resolveUid() {
         if (!Platform.isMacOS()) {
             var uid = effectiveUid(Path.of("/proc/self/status"));
             if (uid != null) return uid;
