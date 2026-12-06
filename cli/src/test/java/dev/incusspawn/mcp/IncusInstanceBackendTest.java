@@ -342,7 +342,7 @@ class IncusInstanceBackendTest {
         var locks = mock(InstanceLockManager.class);
         var held = mock(InstanceLockManager.LockHandle.class);
         when(locks.tryAcquire("dev", Metadata.OP_STARTING)).thenReturn(Optional.of(held));
-        when(incus.exists("dev")).thenReturn(true); // and no parent template recorded
+        when(incus.instanceMetadataOrThrow("dev")).thenReturn(io.hyperfoil.tools.jjq.value.JqValues.parse("{}")); // no parent template recorded
         var subject = new IncusInstanceBackend(incus, locks);
 
         var e = assertThrows(ToolError.class, () -> subject.start("dev"));
@@ -355,7 +355,7 @@ class IncusInstanceBackendTest {
         var locks = mock(InstanceLockManager.class);
         var held = mock(InstanceLockManager.LockHandle.class);
         when(locks.tryAcquire("dev", Metadata.OP_STARTING)).thenReturn(Optional.of(held));
-        when(incus.exists("dev")).thenReturn(false);
+        when(incus.instanceMetadataOrThrow("dev")).thenReturn(null);
         var subject = new IncusInstanceBackend(incus, locks);
 
         var e = assertThrows(ToolError.class, () -> subject.start("dev"));
@@ -368,7 +368,7 @@ class IncusInstanceBackendTest {
         var locks = mock(InstanceLockManager.class);
         var held = mock(InstanceLockManager.LockHandle.class);
         when(locks.tryAcquire("dev", Metadata.OP_STARTING)).thenReturn(Optional.of(held));
-        when(incus.exists("dev")).thenThrow(new IncusException("daemon down"));
+        when(incus.instanceMetadataOrThrow("dev")).thenThrow(new IncusException("daemon down"));
         var subject = new IncusInstanceBackend(incus, locks);
 
         var e = assertThrows(ToolError.class, () -> subject.start("dev"));

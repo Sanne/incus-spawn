@@ -117,12 +117,38 @@ class InstancePrepTest {
                 MachineType.CONTAINER, RecordingOutput.FAIL_ON_WARN);
 
         var requests = daemon.requests();
-        // Four reads of the instance, then resolv.conf's bridge lookup and exec; the reconcile
-        // works from the caller's read, so with nothing stale it costs nothing
-        assertEquals(List.of("GET /1.0/instances/" + NAME, "GET /1.0/instances/" + NAME,
-                        "GET /1.0/instances/" + NAME, "GET /1.0/instances/" + NAME, "GET /1.0/networks/incusbr0",
+        // One read of the instance, then resolv.conf's bridge lookup and exec; the CA check and
+        // reconcile work from that read, so with nothing stale they cost no extra GETs
+        assertEquals(List.of("GET /1.0/instances/" + NAME, "GET /1.0/networks/incusbr0",
                         "POST /1.0/instances/" + NAME + "/exec"), requests,
                 () -> String.join("\n", requests));
+    }
+
+    /**
+     * {@code isx shell} and {@code isx run} read the instance once across {@link InstancePrep#prepareWithInstance},
+     * GUI health, and {@link dev.incusspawn.incus.IncusClient.ShellPrep#fromInstance} on a running airgap instance.
+     */
+    @Test
+    void prepareWithInstanceReadsRunningInstanceOnce() throws Exception {
+        var config = IsolatedHome.seed(WITH_TOKEN);
+        var daemon = new FakeIncusDaemon().instance(NAME, "container", "Running", Map.of(
+                        Metadata.PARENT, "dev-template",
+                        Metadata.PROFILE, "dev-template",
+                        Metadata.NETWORK_MODE, "AIRGAP",
+                        Metadata.AIRGAP_MASKED, "eth0",
+                        Metadata.ACCOUNT_IDENTITY_VERIFIED, "true",
+                        Metadata.accountIdentityKey("github"), new GhSetup().bakedAccountIdentity(config, "me")))
+                .device(NAME, "eth0", Map.of("type", "none"));
+        var incus = daemon.client();
+
+        var prepared = InstancePrep.prepareWithInstance(incus, NAME, RecordingOutput.FAIL_ON_WARN);
+        assertEquals("dev-template", prepared.templateName());
+        dev.incusspawn.lifecycle.GuiPassthrough.checkGuiHealth(prepared.instance(), NAME, RecordingOutput.FAIL_ON_WARN);
+        var prep = dev.incusspawn.incus.IncusClient.ShellPrep.fromInstance(incus, prepared.instance());
+        assertEquals("dev-template", prep.templateName());
+
+        assertEquals(List.of("GET /1.0/instances/" + NAME), daemon.requests(),
+                () -> String.join("\n", daemon.requests()));
     }
 
     private static InstancePrep.Notices notices(Output out) {

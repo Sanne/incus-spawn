@@ -18,7 +18,7 @@ class InstancePrepRefusalTest {
     @Test
     void aMissingInstanceIsAnErrorWithItsAdvice() {
         var incus = mock(IncusClient.class);
-        when(incus.exists("box")).thenReturn(false);
+        when(incus.instanceMetadataOrThrow("box")).thenReturn(null);
         var recorded = RecordingOutput.during(() -> assertNull(InstancePrep.prepareInstance(incus, "box")));
         assertEquals(List.of(new RecordingOutput.Event(RecordingOutput.Kind.ERROR,
                 "no instance named 'box' found.", "Run 'isx list' to see available instances.")),

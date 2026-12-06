@@ -75,6 +75,12 @@ final class ShellLaunch {
                 .shellMenu(instanceName, prep.templateName(), prep.workdir());
     }
 
+    private ShellMenu shellMenu(String instanceName, io.hyperfoil.tools.jjq.value.JqValue instance,
+                                IncusClient.ShellPrep prep) {
+        return new ActionResolver(tui.incus, tui.toolDefLoader, tui.cdiTools, tui.imageDefs)
+                .shellMenu(instanceName, instance, prep.templateName(), prep.workdir());
+    }
+
     /**
      * Branch through {@link BranchFlow}, as {@code isx branch} does, so a TUI branch gets the same
      * account selection, proxy refresh, CA and identity repairs (#800). Only the inputs (the
@@ -157,18 +163,23 @@ final class ShellLaunch {
         // Runs after the TUI has released the terminal, so the reconcile prints its own warnings,
         // and the TUI's binding keeps a copy in the log: a failed one would otherwise scroll away
         // under the shell.
+        boolean wasStopped = "Stopped".equalsIgnoreCase(status);
         InstancePrep.readyForUse(tui.incus, name, instance, machineType, BuildOutput.bound());
-        checkGuiHealth(name);
+        // A start changed its status, and a read that failed above holds nothing to prepare from
+        if (wasStopped || status.isEmpty()) {
+            instance = tui.incus.instanceMetadata(name);
+        }
+        checkGuiHealth(instance, name);
         BuildOutput.step("Connecting to " + name);
         var titleMonitor = startAuthTitleMonitor(name);
         try {
-            var prep = IncusClient.ShellPrep.from(tui.incus, name);
+            var prep = IncusClient.ShellPrep.fromInstance(tui.incus, instance);
             if (commandOverride != null) {
                 prep = commandOnly ? prep.withCommandOnly(commandOverride) : prep.withActionCommand(commandOverride);
             } else {
                 prep = prep.withSession(session);
             }
-            tui.incus.interactiveShell(name, "agentuser", prep, shellMenu(name, prep));
+            tui.incus.interactiveShell(name, "agentuser", prep, shellMenu(name, instance, prep));
             // A session the shell made, as a new one the guest named, now has a socket to link
             ZmxSocketForward.relinkAfterShell(name);
         } finally {
@@ -176,8 +187,8 @@ final class ShellLaunch {
         }
     }
 
-    private void checkGuiHealth(String name) {
+    private void checkGuiHealth(io.hyperfoil.tools.jjq.value.JqValue instance, String name) {
         // The released terminal: the TUI's binding keeps the warning in its log
-        GuiPassthrough.checkGuiHealth(tui.incus, name, BuildOutput.bound());
+        GuiPassthrough.checkGuiHealth(instance, name, BuildOutput.bound());
     }
 }
