@@ -28,11 +28,19 @@ enum Sidecar {
     final String extension;
     private final String algorithm;
     private final Pattern hexPattern;
+    private final ThreadLocal<MessageDigest> digest;
 
     Sidecar(String extension, String algorithm, int hexLength) {
         this.extension = extension;
         this.algorithm = algorithm;
         this.hexPattern = algorithm == null ? null : Pattern.compile("[a-f0-9]{" + hexLength + "}"); // regex at run time: once per enum constant
+        this.digest = algorithm == null ? null : ThreadLocal.withInitial(() -> {
+            try {
+                return MessageDigest.getInstance(algorithm);
+            } catch (NoSuchAlgorithmException e) {
+                throw new IllegalStateException(e);
+            }
+        });
     }
 
     /** The sidecar type a request path names, or null for anything else (an artifact). */
@@ -74,14 +82,12 @@ enum Sidecar {
 
     /** Hash a file with this sidecar's algorithm, as lowercase hex. */
     String hashOf(Path file) throws IOException {
-        MessageDigest md;
-        try {
-            md = MessageDigest.getInstance(algorithm);
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
+        var md = digest.get();
+        md.reset();
+        long fileSize = Files.size(file);
+        int bufSize = fileSize <= 0 ? 1024 : (int) Math.min(BUFFER_SIZE, Math.max(1024L, fileSize));
         try (var in = Files.newInputStream(file)) {
-            var buffer = new byte[BUFFER_SIZE];
+            var buffer = new byte[bufSize];
             int n;
             while ((n = in.read(buffer)) != -1) {
                 md.update(buffer, 0, n);

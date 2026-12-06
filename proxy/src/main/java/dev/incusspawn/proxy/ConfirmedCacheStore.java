@@ -106,7 +106,8 @@ final class ConfirmedCacheStore {
     static Copy current(Path objectDir) {
         try {
             var current = objectDir.resolve(CURRENT);
-            if (!Files.isRegularFile(current) || Files.size(current) > 128) return null;
+            var attrs = VerifiedArtifactStore.attributesOrNull(current);
+            if (attrs == null || !attrs.isRegularFile() || attrs.size() > 128) return null;
             var name = Files.readString(current, StandardCharsets.US_ASCII).strip();
             if (!COPY_NAME.matcher(name).matches()) return null;
             return read(objectDir.resolve(name));
@@ -117,7 +118,10 @@ final class ConfirmedCacheStore {
 
     private static Copy read(Path body) throws IOException {
         var head = body.resolveSibling(body.getFileName() + HEAD);
-        if (!Files.isRegularFile(body) || !Files.isRegularFile(head) || Files.size(head) > MAX_HEAD_BYTES) return null;
+        var bodyAttrs = VerifiedArtifactStore.attributesOrNull(body);
+        if (bodyAttrs == null || !bodyAttrs.isRegularFile()) return null;
+        var headAttrs = VerifiedArtifactStore.attributesOrNull(head);
+        if (headAttrs == null || !headAttrs.isRegularFile() || headAttrs.size() > MAX_HEAD_BYTES) return null;
         var lines = Files.readAllLines(head, StandardCharsets.UTF_8);
         if (lines.size() < 2) return null;
         long length;
@@ -126,7 +130,7 @@ final class ConfirmedCacheStore {
         } catch (NumberFormatException e) {
             return null;
         }
-        if (Files.size(body) != length) return null;
+        if (bodyAttrs.size() != length) return null;
         var headers = new ArrayList<Map.Entry<String, String>>();
         for (var line : lines.subList(2, lines.size())) {
             var colon = line.indexOf(':');
@@ -175,7 +179,8 @@ final class ConfirmedCacheStore {
         for (var header : headers) head.append(header.getKey()).append(": ").append(header.getValue()).append('\n');
         writeAtomically(objectDir, body.getFileName() + HEAD, head.toString());
         // The same tag twice is the same bytes: the copy there may be serving, so it stays
-        if (Files.isRegularFile(body) && Files.size(body) == length) {
+        var existingAttrs = VerifiedArtifactStore.attributesOrNull(body);
+        if (existingAttrs != null && existingAttrs.isRegularFile() && existingAttrs.size() == length) {
             Files.deleteIfExists(temp);
         } else {
             Files.move(temp, body, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
@@ -330,10 +335,6 @@ final class ConfirmedCacheStore {
     }
 
     static String hash(String text) {
-        try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
+        return dev.incusspawn.tool.ToolDef.sha256hex(text);
     }
 }
