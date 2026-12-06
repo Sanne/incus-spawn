@@ -303,7 +303,9 @@ It writes `2J`, never `3J` and never the alternate screen, so scrollback stays i
 Plain shells (`isx shell`, `isx branch --shell`) keep prior output above their prompt as before.
 What an action gives up is keeping branch progress lines on screen once the agent starts; TUI branch warnings still reach the warning log, and terminals that push erased rows to scrollback keep the branch output there.
 
-**Shell status bar** (feature-flagged as `shell-status-bar`): `ShellStatusBar` pins a two-line bar at the bottom of the terminal during `isx shell` sessions, showing instance name, template, IP and network mode.
+**Shell status bar**: `ShellStatusBar` pins a two-line bar at the bottom of the terminal during every `isx shell` session, showing instance name, template, IP and network mode.
+It was opt-in behind the `shell-status-bar` feature until it had proven itself; it is always on now and has no setting to turn it off, so a `features:` list that still names it changes nothing.
+Its menu adds no read of the instance: `isx shell` and the TUI build it from the read their shell's config comes from, and a branch from the read made before its start, which shows the stamped static address.
 F12 opens a quick-action menu populated from tool actions with `shell_menu: true` and a `shortcut` -- only `url` actions, because the menu runs them while the session owns the terminal in raw mode, and a `command` action's process would share that tty with the shell (fighting it for keystrokes and writing past the bar).
 Actions run on a virtual thread, so a slow URL launcher never holds up keystrokes, and through `ToolAction.executeWithoutPrompting`, which returns an error where `execute` would ask the user something (VS Code's missing Remote-SSH extension) and by default refuses, so a new action is safe until it says it never prompts.
 A prompt would be drawn over the session and its Enter would go to the shell.
