@@ -61,8 +61,9 @@ public class ShellStatusBar {
     private volatile boolean menuActive = false;
     private volatile String flashMessage;
     private volatile String menuHint;
-    // Pre-encoded steady-state repaint (SAVE_CURSOR + scroll region + bar + RESTORE_CURSOR),
-    // invalidated under lock whenever size, menu, flash, or context changes.
+    // Pre-encoded steady-state repaint of the bar's rows (the region and the cursor's save and
+    // restore are written around it), invalidated under lock whenever size, menu, flash, or
+    // context changes.
     private byte[] cachedRepaint;
     private String cachedInfoLine;
 
@@ -146,6 +147,9 @@ public class ShellStatusBar {
             this.width = newWidth;
             this.height = newHeight;
             this.cachedRepaint = null;
+            // A resize resets the terminal's margins, and the child sets its own again in its
+            // SIGWINCH redraw; until then the region is the bar's.
+            childOutput.barRegion();
             // Mid-sequence, a clear would land after the child's next frame -- its SIGWINCH
             // redraw -- and blank it. The child redraws anyway, so the region and bar suffice.
             paintUnsync(childOutput.atBoundary());
@@ -189,31 +193,38 @@ public class ShellStatusBar {
         drawn = true;
         if (clear) {
             emit(setScrollRegion(1, height - BAR_LINES));
+            childOutput.barRegion();
             emit(CLEAR_SCREEN);
             emit(CURSOR_HOME);
             emit(SAVE_CURSOR);
             renderBarUnsync();
             emit(RESTORE_CURSOR);
         } else {
-            var repaint = cachedRepaint;
-            if (repaint == null) {
-                repaint = buildRepaintBytesUnsync();
-                cachedRepaint = repaint;
+            emit(SAVE_CURSOR);
+            // A region the child set lies within its rows, above the bar: replacing it would make
+            // the child (tmux's panes, apt's progress line) scroll in the wrong place.
+            if (!childOutput.childRegionWithin(height - BAR_LINES)) emit(setScrollRegion(1, height - BAR_LINES));
+            var bar = cachedRepaint;
+            if (bar == null) {
+                bar = buildBarBytesUnsync();
+                cachedRepaint = bar;
             }
             try {
-                out.write(repaint);
+                out.write(bar);
             } catch (IOException ignored) {}
+            emit(RESTORE_CURSOR);
         }
         flush();
         return true;
     }
 
-    private byte[] buildRepaintBytesUnsync() {
+    /**
+     * The bar's rows as one write, cached until what they show changes. The scroll region is not
+     * in it: whether the bar sets one depends on the child's, frame by frame.
+     */
+    private byte[] buildBarBytesUnsync() {
         var sb = new StringBuilder(Math.max(256, width * 2 + 96));
-        sb.append(SAVE_CURSOR);
-        sb.append(setScrollRegion(1, height - BAR_LINES));
         appendBarUnsync(sb);
-        sb.append(RESTORE_CURSOR);
         return sb.toString().getBytes(StandardCharsets.UTF_8);
     }
 
@@ -242,7 +253,7 @@ public class ShellStatusBar {
             }
             synchronized (lock) {
                 if (!open || !userPaintPending) return;
-                childOutput = new OutputBoundary(); // the bar's own sequences end the stuck one
+                childOutput.ground(); // the bar's own sequences end the stuck one
                 paintUnsync(false);
             }
         });
@@ -282,6 +293,35 @@ public class ShellStatusBar {
 
         private State state = State.GROUND;
         private int continuationBytes;
+        /** The CSI being read: its first two parameters, which one, and whether it is not plain. */
+        private int csiTop, csiBottom, csiParam;
+        private boolean csiNotPlain;
+        /**
+         * Whether the child's last {@code CSI top;bottom r} set a bounded region of its own, which
+         * lies within the guest's rows and so above the bar: then the bar leaves it alone. A
+         * region with no bottom is the full screen, the bar's rows included, as is a reset.
+         */
+        private int childRegionBottom;
+
+        /**
+         * Whether the child's region is its own and ends within its {@code rows}: one reaching
+         * the bar's rows (a child that has not yet seen a resize, or ignores its size) would
+         * scroll the bar, so the bar takes the region back.
+         */
+        boolean childRegionWithin(int rows) {
+            return childRegionBottom > 0 && childRegionBottom <= rows;
+        }
+
+        /** The bar replaced whatever region the child had. */
+        void barRegion() {
+            childRegionBottom = 0;
+        }
+
+        /** Back between sequences and characters, as after CAN: the bar's own output ended the stuck one. */
+        void ground() {
+            state = State.GROUND;
+            continuationBytes = 0;
+        }
 
         boolean atBoundary() {
             return state == State.GROUND && continuationBytes == 0;
@@ -308,7 +348,13 @@ public class ShellStatusBar {
                     case ESC -> state = afterEscape(b);
                     case CSI -> {
                         if (b == 0x1B) state = State.ESC; // starts a new sequence
-                        else if (b >= 0x40 && b <= 0x7E) state = State.GROUND;
+                        else if (b >= '0' && b <= '9') addDigit(b - '0');
+                        else if (b == ';') csiParam++;
+                        else if (b >= 0x3A && b <= 0x3F || b >= 0x20 && b <= 0x2F) csiNotPlain = true;
+                        else if (b >= 0x40 && b <= 0x7E) {
+                            state = State.GROUND;
+                            if (b == 'r' && !csiNotPlain) childRegionBottom = csiBottom;
+                        }
                     }
                     case OSC -> {
                         if (b == 0x07) state = State.GROUND;
@@ -323,7 +369,17 @@ public class ShellStatusBar {
             }
         }
 
-        private static State afterEscape(int b) {
+        private void addDigit(int digit) {
+            // Capped: a value past any screen's height is as good as the cap
+            if (csiParam == 0) csiTop = Math.min(csiTop * 10 + digit, 100_000);
+            else if (csiParam == 1) csiBottom = Math.min(csiBottom * 10 + digit, 100_000);
+        }
+
+        private State afterEscape(int b) {
+            if (b == '[') {
+                csiTop = csiBottom = csiParam = 0;
+                csiNotPlain = false;
+            }
             return switch (b) {
                 case '[' -> State.CSI;
                 case ']' -> State.OSC;
