@@ -143,4 +143,109 @@ class StatusBarInputRelayTest {
         assertFalse(bar.isMenuActive());
         assertArrayEquals(input, shell.received.toByteArray());
     }
+
+    /** A bar whose menu closes, as a shrink below the bar closes it, between the relay's check and the parse. */
+    private static final class ClosingMidRead extends ShellStatusBar {
+        boolean armed;
+        private boolean checked;
+
+        ClosingMidRead(java.util.concurrent.atomic.AtomicInteger runs) {
+            super("dev-1", new ByteArrayOutputStream());
+            setMenuActions(List.of(counted(runs)), null);
+            setup(80, 24, true);
+        }
+
+        @Override public boolean isMenuActive() {
+            if (armed && checked) {
+                armed = false;
+                resize(80, 2);
+            } else if (armed) {
+                checked = true;
+            }
+            return super.isMenuActive();
+        }
+    }
+
+    private static byte[] bytes(String s) {
+        return s.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+    }
+
+    @Test
+    void aKeyTheClosingMenuTookIsTheShellsWithItsRelease() throws Exception {
+        // Kitty reports the press and the release of v; both are the program's once the menu is gone.
+        var runs = new java.util.concurrent.atomic.AtomicInteger();
+        var bar = new ClosingMidRead(runs);
+        var parser = IncusApi.inputParserFor(bar);
+        var shell = new Shell();
+        IncusApi.relayInput(F12, F12.length, parser, bar, shell);
+        assertTrue(bar.isMenuActive());
+        bar.armed = true;
+        var press = bytes("\033[118u");
+        IncusApi.relayInput(press, press.length, parser, bar, shell);
+        var release = bytes("\033[118;1:3u");
+        IncusApi.relayInput(release, release.length, parser, bar, shell);
+        assertArrayEquals(bytes("\033[118u\033[118;1:3u"), shell.received.toByteArray());
+        assertEquals(0, runs.get());
+    }
+
+    @Test
+    void enterTypedAsTheMenuClosesIsTheShells() throws Exception {
+        // Enter is no menu key, so the menu drops it; once the menu is gone it is the shell's.
+        var bar = new ClosingMidRead(new java.util.concurrent.atomic.AtomicInteger());
+        var parser = IncusApi.inputParserFor(bar);
+        var shell = new Shell();
+        IncusApi.relayInput(F12, F12.length, parser, bar, shell);
+        bar.armed = true;
+        var enter = new byte[]{'\r'};
+        IncusApi.relayInput(enter, 1, parser, bar, shell);
+        assertArrayEquals(enter, shell.received.toByteArray());
+        assertFalse(parser.isMenuMode());
+    }
+
+    @Test
+    void aSequenceSplitAcrossReadsAsTheMenuClosesReachesTheShellOnce() throws Exception {
+        // The first half arrives while the menu is open, the menu closes on the second half.
+        var bar = new ClosingMidRead(new java.util.concurrent.atomic.AtomicInteger());
+        var parser = IncusApi.inputParserFor(bar);
+        var shell = new Shell();
+        IncusApi.relayInput(F12, F12.length, parser, bar, shell);
+        var first = bytes("\033[1");
+        IncusApi.relayInput(first, first.length, parser, bar, shell);
+        bar.armed = true;
+        var second = bytes("3~");
+        IncusApi.relayInput(second, second.length, parser, bar, shell);
+        assertArrayEquals(bytes("\033[13~"), shell.received.toByteArray());
+    }
+
+    @Test
+    void aSequenceTheClosingMenuLeftUnfinishedIsNotSentTwice() throws Exception {
+        // The menu closes on a read that ends inside a sequence; the next read finishes it.
+        var bar = new ClosingMidRead(new java.util.concurrent.atomic.AtomicInteger());
+        var parser = IncusApi.inputParserFor(bar);
+        var shell = new Shell();
+        IncusApi.relayInput(F12, F12.length, parser, bar, shell);
+        bar.armed = true;
+        var first = bytes("\033[1");
+        IncusApi.relayInput(first, first.length, parser, bar, shell);
+        var second = bytes("3~");
+        IncusApi.relayInput(second, second.length, parser, bar, shell);
+        assertArrayEquals(bytes("\033[13~"), shell.received.toByteArray());
+    }
+
+    @Test
+    void aShiftedKeyTheClosingMenuTookIsTheShellsWithItsRelease() throws Exception {
+        // Shift+v: the menu is given V, but the press and the release are for v.
+        var runs = new java.util.concurrent.atomic.AtomicInteger();
+        var bar = new ClosingMidRead(runs);
+        var parser = IncusApi.inputParserFor(bar);
+        var shell = new Shell();
+        IncusApi.relayInput(F12, F12.length, parser, bar, shell);
+        bar.armed = true;
+        var press = bytes("\033[118:86;2u");
+        IncusApi.relayInput(press, press.length, parser, bar, shell);
+        var release = bytes("\033[118:86;2:3u");
+        IncusApi.relayInput(release, release.length, parser, bar, shell);
+        assertArrayEquals(bytes("\033[118:86;2u\033[118:86;2:3u"), shell.received.toByteArray());
+        assertEquals(0, runs.get());
+    }
 }
