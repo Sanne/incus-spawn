@@ -174,11 +174,16 @@ class NpmCacheProxyTest {
 
     static void reply(HttpServerRequest req) {
         var body = routes.get(req.path());
+        var etag = etags.get(req.path());
+        if (etag != null) req.response().putHeader("ETag", etag);
+        if (req.method() == HttpMethod.PUT) {
+            // A publish, accepted with an ETag of its own: only a packument read may replace the stored one
+            req.response().setStatusCode(200).end("{\"success\":true}");
+            return;
+        }
         if (body == null) {
             req.response().setStatusCode(404).end("not found");
         } else {
-            var etag = etags.get(req.path());
-            if (etag != null) req.response().putHeader("ETag", etag);
             req.response().putHeader("Content-Type", "application/json").end(Buffer.buffer(body));
         }
     }
@@ -257,8 +262,16 @@ class NpmCacheProxyTest {
     record Response(int status, String text) {}
 
     static Future<Response> getAsync(String path) {
+        return sendAsync(HttpMethod.GET, path);
+    }
+
+    static Response send(HttpMethod method, String path) throws Exception {
+        return sendAsync(method, path).toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+    }
+
+    static Future<Response> sendAsync(HttpMethod method, String path) {
         var options = new RequestOptions()
-                .setMethod(HttpMethod.GET)
+                .setMethod(method)
                 .setServer(SocketAddress.inetSocketAddress(mitmPort, "127.0.0.1"))
                 .setHost(REGISTRY)
                 .setPort(443)
@@ -549,6 +562,19 @@ class NpmCacheProxyTest {
 
         assertEquals(new Response(200, "tarball of @scoped/pkg"), get(path, 10));
         assertEquals(1, hits.get(lookup).get(), "the hit is served on the packument's ETag, without a lookup");
+    }
+
+    @Test
+    void onlyAPackumentReadKeepsItsEtag() throws Exception {
+        // Neither a publish nor a packument upstream does not have describes the copy a tarball was verified under
+        var path = cacheUnderEtag("kept", Duration.ofMinutes(5));
+        etags.put("/kept", "\"other-etag\"");
+        assertEquals(404, get("/kept", 10).status());
+        assertEquals(200, send(HttpMethod.PUT, "/kept").status());
+
+        // Its disk work queues behind the ETag writes those answers would have made
+        assertEquals(new Response(200, "tarball of kept"), get(path, 10));
+        assertEquals(1, hits.get("/kept/1.0.0").get(), "served on the ETag it was verified under");
     }
 
     @Test

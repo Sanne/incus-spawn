@@ -636,6 +636,7 @@ There is no upload size limit: a body passes as long as the host has disk for it
   A scoped name's `%2f` counts as its `/` in that order, since npm spells the name encoded for the packument and plain for a tarball.
   The packument's ETag is stored under that decoded name too, so a scoped package's tarballs find it (`npmPackumentName`, #2978).
   A decoded name no package can have, such as `foo%2f..`, does not store an ETag, so decoding cannot point a write at the cache's root or another package's directory.
+  Only a `GET` answered 200 or 304 stores it, so a publish or a 404 cannot replace the ETag a tarball was verified under.
 
 **Container image manifests** (#2306): Docker Hub counts a pull per manifest `GET`, never a `HEAD` and never a blob.
 Its limit is 100 pulls per 6 hours per IPv4 address or IPv6 /64 for anonymous pulls and 200 for a personal account, and a multi-arch image counts once per platform it fetches ([Docker's documentation](https://docs.docker.com/docker-hub/usage/pulls/), read 2026-11).
