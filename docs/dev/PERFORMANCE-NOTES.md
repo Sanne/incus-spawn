@@ -1916,3 +1916,17 @@ A shell is one process and pays the first column pair once: about 3.5 ms, of whi
 With only the built-in definitions, `loadAll` takes 0.4-0.5 ms.
 It is paid on every `isx shell` and TUI shell, since the bar is always on; it adds no Incus request.
 Not done: deferring it to the first F12, since the bar decides up front whether F12 is its own or the program's from whether the menu has any action.
+
+## The shell status bar's repaint per output frame (PR #2976)
+
+Measured 2026-12-06 on the same Linux x86_64 box, JVM, with no terminal and no Incus: a harness wrote 256 MiB of log lines through `ShellStatusBar.writeOutput` into a stream that only counts bytes, against the same frames written and flushed without the bar.
+It counts what isx itself adds to a large `cat` in a shell, not what the terminal takes to draw it.
+
+| Frame | Without the bar | With the bar | Bytes the bar adds |
+| --- | --- | --- | --- |
+| 4 KiB | 1-2 ms | 222-246 ms | 11% |
+| 32 KiB | 2-3 ms | 159-165 ms | 1.4% |
+
+The bar's own time is under 1 ms per MiB, mostly scanning the output for where an escape sequence ends, so isx passes on well over 1 GB/s.
+The bytes it adds are its region and two rows after every frame, which the terminal parses as well; smaller frames pay more of them.
+Not measured: a real `cat` in `isx shell` against a real Incus and terminal, where the terminal's drawing is the likely limit.
