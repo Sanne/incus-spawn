@@ -403,7 +403,7 @@ Those were measured against vfkit on the Mac runner before the launcher shipped,
 Every macOS release ships it as `isx-vm-macos-aarch64`, and the Homebrew formula installs it beside `isx`.
 It replaced vfkit after its prototype was measured against vfkit on one Mac (docs/dev/PERFORMANCE-NOTES.md, the launcher's sections).
 
-isx is its only caller, so it takes arguments of its own, each with one value (`VmManager.launcherCommand`, read by `VmSpec`): `--disk` for each disk in the guest's order, `--nat <mac>`, `--console`, `--share <tag>=<dir>`, `--vsock <port>=<path>`, `--clock-port` and `--control`.
+isx is its only caller, so it takes arguments of its own, each with one value (`VmManager.launcherCommand`, read by `VmSpec`): `--disk` (or `--disk-nosync` for swap) for each disk in the guest's order, `--nat <mac>`, `--console`, `--share <tag>=<dir>`, `--vsock <port>=<path>`, `--clock-port` and `--control`.
 An option it does not know is refused by name with exit code 64, so a device isx asked for is never missing from the machine without a word.
 The arguments and what a wake needs are in the module `IsxVmCore`, which imports no framework and is tested on Linux as well (`VmSpecTests`, `WakeTests`).
 The machine itself is `launcher/Sources/isx-vm`, which only a Mac compiles.
@@ -460,7 +460,7 @@ Each setting is chosen for isx, and where it is vfkit's own that is a decision t
 
 | Setting | `isx-vm` | vfkit, as isx runs it | Why, and what it gives up |
 |---|---|---|---|
-| Disks | host page cache, a guest flush is an `fsync()` | the same | Kept as vfkit had them, so the comparison measures the launcher and not a disk policy. A policy per disk (the swap disk needs no durability) is left to the profiling that follows the comparison. |
+| Disks | host page cache; durable disks (`--disk`) flush via `fsync()`, swap (`--disk-nosync`) uses `synchronizationMode: .none` | all disks `fsync()` | Swap is ephemeral across reboots and needs no host durability; root and data disks keep `fsync()`. |
 | Initial ramdisk | none | required, so isx wrote an empty one | The appliance kernel is built without support for one (`CONFIG_BLK_DEV_INITRD=n`) and the framework does not ask for one. Nothing is given up. |
 | Network | the host's NAT, with isx's fixed MAC address | the same | isx finds the VM's address in the host's DHCP leases by that MAC address (`VmNetwork`). |
 | Console | written to a file that is not appended to | the same | isx reads a boot's console from the start of the file. |

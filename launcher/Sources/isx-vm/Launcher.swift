@@ -119,15 +119,13 @@ final class Launcher: NSObject, VZVirtualMachineDelegate, @unchecked Sendable {
         boot.commandLine = spec.commandLine
         configuration.bootLoader = boot
 
-        // Every disk as vfkit attaches it: the host's page cache in front of the image, and a
-        // guest flush carried out as fsync(). The measurement compares relays, so the disks
-        // must not differ. A policy for each disk (the swap disk needs no durability) needs
-        // arguments that say which disk is which, and is the shipping launcher's to choose.
+        // Host page cache in front of each disk; durable disks flush via fsync(), while swap
+        // (`--disk-nosync`) skips host fsync() since its contents are ephemeral across reboots.
         var disks: [VZStorageDeviceConfiguration] = []
-        for path in spec.disks {
+        for disk in spec.disks {
             let image = try VZDiskImageStorageDeviceAttachment(
-                url: URL(fileURLWithPath: path), readOnly: false,
-                cachingMode: .cached, synchronizationMode: .fsync)
+                url: URL(fileURLWithPath: disk.path), readOnly: false,
+                cachingMode: .cached, synchronizationMode: disk.sync ? .fsync : .none)
             disks.append(VZVirtioBlockDeviceConfiguration(attachment: image))
         }
         configuration.storageDevices = disks

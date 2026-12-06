@@ -7,6 +7,16 @@
 // No Foundation, and nothing of Virtualization.framework: this is tested on Linux too.
 
 public struct VmSpec: Equatable, Sendable {
+    /// A disk image attached to the machine; `sync` false skips host `fsync()` (for swap).
+    public struct Disk: Equatable, Sendable {
+        public var path: String
+        public var sync: Bool
+        public init(path: String, sync: Bool = true) {
+            self.path = path
+            self.sync = sync
+        }
+    }
+
     public struct Share: Equatable, Sendable {
         public var directory: String
         public var tag: String
@@ -31,7 +41,7 @@ public struct VmSpec: Equatable, Sendable {
     public var kernel = ""
     public var commandLine = ""
     /// Disk images, in the order the guest sees them: /dev/vda first.
-    public var disks: [String] = []
+    public var disks: [Disk] = []
     /// The MAC address of the network device behind the host's NAT, when the machine has one.
     public var mac: String?
     /// The file the guest's console is written to.
@@ -65,7 +75,7 @@ public struct VmSpec: Equatable, Sendable {
     }
 
     /// The options that may be given more than once, each time for one more of the thing.
-    private static let repeatable: Set<String> = ["--disk", "--share", "--vsock"]
+    private static let repeatable: Set<String> = ["--disk", "--disk-nosync", "--share", "--vsock"]
     /// Every option read, each with one value.
     private static let options: Set<String> = repeatable.union([
         "--cpus", "--memory", "--kernel", "--cmdline", "--nat", "--console", "--clock-port", "--control",
@@ -96,7 +106,10 @@ public struct VmSpec: Equatable, Sendable {
                 commandLine = value
             case "--disk":
                 guard !value.isEmpty else { throw bad() }
-                disks.append(value)
+                disks.append(Disk(path: value, sync: true))
+            case "--disk-nosync":
+                guard !value.isEmpty else { throw bad() }
+                disks.append(Disk(path: value, sync: false))
             case "--nat":
                 // A MAC address, checked by the framework when the machine is made.
                 guard !value.isEmpty else { throw bad() }
