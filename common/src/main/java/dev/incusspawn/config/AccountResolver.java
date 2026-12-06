@@ -7,6 +7,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * Resolves which named credential account a config namespace uses.
@@ -102,21 +104,7 @@ public final class AccountResolver {
         var ns = namespaceNode(configTree, namespace);
         var accounts = accounts(ns, shape);
         if (selected != null && !selected.isBlank()) {
-            var account = accounts.get(selected);
-            if (account == null) {
-                throw new UnknownAccountException(namespace, selected, accounts.isEmpty()
-                        ? "No '" + namespace + "' accounts are configured, but this instance is"
-                                + " pinned to account '" + selected + "'."
-                        : "Account '" + selected + "' is not configured under '" + namespace
-                                + "'. Configured: " + String.join(", ", accounts.keySet()));
-            }
-            var problem = accountProblem(shape, account, ns);
-            if (!problem.isEmpty()) {
-                throw new UnknownAccountException(namespace, selected,
-                        "Account '" + selected + "' under '" + namespace + "' is configured but"
-                                + " incomplete: " + problem + ". Repair it with 'isx account add " + namespace
-                                + "' or in ~/.config/incus-spawn/config.yaml.");
-            }
+            pinned(namespace, selected, accounts, account -> accountProblem(shape, account, ns));
             return selected;
         }
         var configured = defaultName(configTree, namespace);
@@ -126,6 +114,50 @@ public final class AccountResolver {
             if (accountProblem(shape, entry.getValue(), ns).isEmpty()) return entry.getKey();
         }
         return "";
+    }
+
+    /**
+     * The account {@code selected} names among {@code accounts}, under the fail-closed rule of
+     * {@link #effectiveAccount}: a name that is not configured, or whose {@code problem} is not
+     * empty, raises. The one home of that rule and its messages, for this class's tree and for a
+     * caller that already holds its accounts typed ({@code SpawnConfig.ClaudeConfig}).
+     */
+    public static <A> A pinned(String namespace, String selected, Map<String, A> accounts,
+                               Function<A, String> problem) {
+        if (!accounts.containsKey(selected)) {
+            throw new UnknownAccountException(namespace, selected, accounts.isEmpty()
+                    ? "No '" + namespace + "' accounts are configured, but this instance is"
+                            + " pinned to account '" + selected + "'."
+                    : "Account '" + selected + "' is not configured under '" + namespace
+                            + "'. Configured: " + String.join(", ", accounts.keySet()));
+        }
+        var account = accounts.get(selected);
+        var reason = problem.apply(account);
+        if (reason != null && !reason.isEmpty()) {
+            throw new UnknownAccountException(namespace, selected,
+                    "Account '" + selected + "' under '" + namespace + "' is configured but"
+                            + " incomplete: " + reason + ". Repair it with 'isx account add " + namespace
+                            + "' or in ~/.config/incus-spawn/config.yaml.");
+        }
+        return account;
+    }
+
+    /**
+     * A namespace's accounts in file order: those of its {@code accounts:} block but
+     * {@link #INHERIT}, or, when the block is empty, the account {@code default} a flat credential
+     * presents as. {@code flat} is asked only then, and may give null for none.
+     */
+    public static <A> Map<String, A> listing(Map<String, A> block, Supplier<A> flat) {
+        var result = new LinkedHashMap<String, A>();
+        if (block != null && !block.isEmpty()) {
+            block.forEach((name, account) -> {
+                if (!INHERIT.equals(name)) result.put(name, account);
+            });
+        } else {
+            var account = flat.get();
+            if (account != null) result.put(FLAT_ACCOUNT_NAME, account);
+        }
+        return result;
     }
 
     /**
@@ -275,6 +307,12 @@ public final class AccountResolver {
      * two owners now: tool-proxy credential resolution and every account lookup above.
      */
     public static String navigate(JqValue tree, String path) {
+        if (path.indexOf('.') < 0) {
+            if (!(tree instanceof JqObject object)) return "";
+            int idx = object.indexOfKey(path);
+            if (idx < 0) return "";
+            return scalarText(object.valueAt(idx));
+        }
         return navigate(tree, path.split("\\."));
     }
 
@@ -287,9 +325,15 @@ public final class AccountResolver {
         for (int i = 0; i < segments.length; i++) {
             // Jackson parity: node.get() returns null for a missing key (reads as ""),
             // while an explicit null is a NullNode (a value node reading as "null").
-            if (!(node instanceof JqObject object) || !object.keys().contains(segments[i])) return "";
-            node = object.getField(segments[i]);
+            if (!(node instanceof JqObject object)) return "";
+            int idx = object.indexOfKey(segments[i]);
+            if (idx < 0) return "";
+            node = object.valueAt(idx);
         }
+        return scalarText(node);
+    }
+
+    private static String scalarText(JqValue node) {
         if (node == null) return "";
         if (node.isNull()) return "null";
         return !node.isContainer() ? node.asText() : "";
@@ -301,6 +345,9 @@ public final class AccountResolver {
      * A hand-written name may hold dots, which a dotted path would read as nesting (#2700).
      */
     public static String[] accountSegments(String namespace, String accountName, String key) {
+        if (key.indexOf('.') < 0) {
+            return new String[]{namespace, ACCOUNTS_KEY, accountName, key};
+        }
         var keySegments = key.split("\\.");
         var segments = new String[3 + keySegments.length];
         segments[0] = namespace;
@@ -331,16 +378,10 @@ public final class AccountResolver {
      * has no fields of its own -- {@link #value} reads them from the flat level.
      */
     private static Map<String, Account> accounts(JqValue namespace, AccountShape shape) {
-        var result = new LinkedHashMap<String, Account>();
         var block = accountsNode(namespace);
-        if (block != null) {
-            block.asMap().forEach((name, node) -> {
-                if (!INHERIT.equals(name)) result.put(name, new Account(node, false));
-            });
-        } else if (shape.hasFlatCredential(namespace)) {
-            result.put(FLAT_ACCOUNT_NAME, new Account(FLAT_ACCOUNT, true));
-        }
-        return result;
+        var nodes = new LinkedHashMap<String, Account>();
+        if (block != null) block.asMap().forEach((name, node) -> nodes.put(name, new Account(node, false)));
+        return listing(nodes, () -> shape.hasFlatCredential(namespace) ? new Account(FLAT_ACCOUNT, true) : null);
     }
 
     /**
@@ -355,12 +396,12 @@ public final class AccountResolver {
         return problem == null ? "" : problem;
     }
 
-    /** Identity marker for the account a flat credential presents as. */
-    private static final JqValue FLAT_ACCOUNT = JqObject.builder(0).build();
+    /** The node of the account a flat credential presents as: it has none of its own, and only {@link Account#flat()} marks it. */
+    private static final JqValue FLAT_ACCOUNT = JqObject.EMPTY;
 
     private static JqValue namespaceNode(JqValue configTree, String namespace) {
         var ns = configTree == null ? null : configTree.getField(namespace);
-        return ns != null && ns.isObject() ? ns : JqObject.builder(0).build();
+        return ns != null && ns.isObject() ? ns : JqObject.EMPTY;
     }
 
     private static JqValue accountsNode(JqValue namespace) {

@@ -359,7 +359,7 @@ public class SpawnConfig extends UnreadableFile {
                 var flat = bind(namespace, ClaudeConfig.class);
                 var legacy = flat == null ? null : flat.legacyAccount();
                 return legacy == null
-                        ? JqObject.builder(0).build()
+                        ? JqObject.EMPTY
                         : Jjq.mapper().toJqValue(legacy);
             }
 
@@ -375,10 +375,7 @@ public class SpawnConfig extends UnreadableFile {
 
             @Override
             public String problem(JqValue account, JqValue namespace) {
-                var typed = bind(account, ClaudeAccount.class);
-                if (typed == null || typed.effectiveType() == null) return "it holds no credential";
-                if (typed.isComplete()) return "";
-                return "a " + typed.effectiveType().wireName() + " account is missing the fields its type requires";
+                return problemOf(bind(account, ClaudeAccount.class));
             }
         };
 
@@ -391,17 +388,6 @@ public class SpawnConfig extends UnreadableFile {
             }
         }
 
-        /** This namespace alone, placed where {@link AccountResolver} expects to find it. */
-        private JqValue asConfigTree() {
-            return JqObject.ofEntries(NAMESPACE, Jjq.mapper().toJqValue(this));
-        }
-
-        /** The typed account a resolved name refers to -- the flat credential for {@code default} on a pre-accounts file. */
-        private ClaudeAccount typedAccount(String name) {
-            if (accounts.isEmpty()) return LEGACY_ACCOUNT_NAME.equals(name) ? legacyAccount() : null;
-            return accounts.get(name);
-        }
-
         /**
          * Every configured account including incomplete ones, in file order. A pre-accounts
          * config.yaml contributes the single account its flat credential presents as, so the rest
@@ -409,7 +395,9 @@ public class SpawnConfig extends UnreadableFile {
          * visible and removable; credential resolution should use {@link #effectiveAccounts()}.
          */
         public Map<String, ClaudeAccount> allAccounts() {
-            return accountsNamed(AccountResolver.accountNames(asConfigTree(), NAMESPACE, ACCOUNT_SHAPE));
+            var result = listed();
+            result.values().removeIf(java.util.Objects::isNull);
+            return result;
         }
 
         /**
@@ -420,16 +408,25 @@ public class SpawnConfig extends UnreadableFile {
          * silently turning it into "no credentials".
          */
         public Map<String, ClaudeAccount> effectiveAccounts() {
-            return accountsNamed(AccountResolver.usableAccountNames(asConfigTree(), NAMESPACE, ACCOUNT_SHAPE));
+            var result = listed();
+            result.values().removeIf(account -> !problem(account).isEmpty());
+            return result;
         }
 
-        private Map<String, ClaudeAccount> accountsNamed(java.util.List<String> names) {
-            var result = new java.util.LinkedHashMap<String, ClaudeAccount>();
-            for (var name : names) {
-                var account = typedAccount(name);
-                if (account != null) result.put(name, account);
-            }
-            return result;
+        /** The accounts as {@link AccountResolver#listing} lists them, read from the typed fields. */
+        private Map<String, ClaudeAccount> listed() {
+            return AccountResolver.listing(accounts, this::legacyAccount);
+        }
+
+        /** {@link #ACCOUNT_SHAPE}'s verdict on a listed account; the flat credential is never asked. */
+        private String problem(ClaudeAccount account) {
+            return accounts.isEmpty() ? "" : problemOf(account);
+        }
+
+        private static String problemOf(ClaudeAccount typed) {
+            if (typed == null || typed.effectiveType() == null) return "it holds no credential";
+            if (typed.isComplete()) return "";
+            return "a " + typed.effectiveType().wireName() + " account is missing the fields its type requires";
         }
 
         private ClaudeAccount legacyAccount() {
@@ -460,8 +457,8 @@ public class SpawnConfig extends UnreadableFile {
          */
         public ClaudeAccount accountNamed(String name) {
             if (name == null || name.isBlank()) return account();
-            var resolved = AccountResolver.effectiveAccount(asConfigTree(), NAMESPACE, ACCOUNT_SHAPE, name);
-            return AccountResolver.INHERIT.equals(resolved) ? null : typedAccount(resolved);
+            if (AccountResolver.INHERIT.equals(name)) return null;
+            return AccountResolver.pinned(NAMESPACE, name, listed(), this::problem);
         }
 
         /**

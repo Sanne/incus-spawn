@@ -226,8 +226,10 @@ public final class ToolProxyResolver {
         if (segments.length == 0) return null;
         var node = tree;
         for (var segment : segments) {
-            if (!(node instanceof io.hyperfoil.tools.jjq.value.JqObject object) || !object.keys().contains(segment)) return null;
-            node = object.getField(segment);
+            if (!(node instanceof io.hyperfoil.tools.jjq.value.JqObject object)) return null;
+            int idx = object.indexOfKey(segment);
+            if (idx < 0) return null;
+            node = object.valueAt(idx);
         }
         return node instanceof io.hyperfoil.tools.jjq.value.JqObject object && object.size() > 0 ? node : null;
     }
@@ -453,6 +455,9 @@ public final class ToolProxyResolver {
      * As above, against a config tree the caller already serialized and the default
      * selection's entries the caller already resolved from it, so neither is done twice.
      *
+     * @param defaults exactly {@code resolve(configTree, toolSetups, Map.of())}: each namespace's
+     *                 default account is skipped below because these entries already hold it, so
+     *                 any other selection would leave that account's domains out of the set
      * @param nested whether this machine is an isx instance ({@link InheritedProof#nested}): then
      *               the domains whose credential an instance can inherit are added
      */
@@ -463,7 +468,7 @@ public final class ToolProxyResolver {
         for (var resolved : defaults) {
             seen.putIfAbsent(resolved.toolName() + "\t" + resolved.domain(), resolved);
         }
-        var selections = new ArrayList<Map<String, String>>();
+        var seenNamespaces = new java.util.LinkedHashSet<String>();
         for (var tool : toolSetups.values()) {
             var proxyDef = tool.proxy();
             if (proxyDef == null) continue;
@@ -472,18 +477,20 @@ public final class ToolProxyResolver {
             // when only that other namespace's named account carries the token.
             for (var configDef : proxyDef.getConfiguration().values()) {
                 var namespace = proxyDef.namespaceOf(configDef);
-                if (namespace.isBlank()) continue;
-                // Usable accounts only: pinning an incomplete one raises, and one half-configured
-                // account must not stop the proxy starting or reloading for all the others.
-                var shape = AccountResolver.shapeOf(toolSetups, namespace);
-                for (var account : AccountResolver.usableAccountNames(configTree, namespace, shape)) {
-                    selections.add(Map.of(namespace, account));
-                }
+                if (!namespace.isBlank()) seenNamespaces.add(namespace);
             }
         }
-        for (var selection : selections) {
-            for (var resolved : resolve(configTree, toolSetups, selection)) {
-                seen.putIfAbsent(resolved.toolName() + "\t" + resolved.domain(), resolved);
+        for (var namespace : seenNamespaces) {
+            // Usable accounts only: pinning an incomplete one raises, and one half-configured
+            // account must not stop the proxy starting or reloading for all the others.
+            var shape = AccountResolver.shapeOf(toolSetups, namespace);
+            var defaultAccount = AccountResolver.effectiveAccount(configTree, namespace, shape, null);
+            for (var account : AccountResolver.usableAccountNames(configTree, namespace, shape)) {
+                // defaults already resolved every namespace at its effective default account.
+                if (account.equals(defaultAccount)) continue;
+                for (var resolved : resolve(configTree, toolSetups, Map.of(namespace, account))) {
+                    seen.putIfAbsent(resolved.toolName() + "\t" + resolved.domain(), resolved);
+                }
             }
         }
         if (nested) {
@@ -615,6 +622,7 @@ public final class ToolProxyResolver {
                                                      java.util.Collection<String> toolNames,
                                                      Map<String, String> accountsByNamespace) {
         var result = new LinkedHashMap<String, MissingSecret>();
+        List<ResolvedToolProxy> resolvedAll = null;
         for (var toolName : toolNames) {
             var tool = toolSetups.get(toolName);
             var proxyDef = tool == null ? null : tool.proxy();
@@ -630,7 +638,8 @@ public final class ToolProxyResolver {
                 if (auth.getForEach() != null) {
                     // A list serves once the proxy serves one of its items, its host kept; else the list is missing
                     var listKey = auth.getForEach();
-                    var anyItem = resolve(configTree, toolSetups, accountsByNamespace).stream()
+                    if (resolvedAll == null) resolvedAll = resolve(configTree, toolSetups, accountsByNamespace);
+                    var anyItem = resolvedAll.stream()
                             .anyMatch(r -> r.toolName().equals(toolName) && r.auth() == auth);
                     keys.removeIf(key -> isListRef(proxyDef, listKey, key));
                     if (!anyItem) keys.add(listKey);
@@ -1025,10 +1034,7 @@ public final class ToolProxyResolver {
     static String sha256(String input) {
         try {
             var digest = MessageDigest.getInstance("SHA-256");
-            var hash = digest.digest(input.getBytes(StandardCharsets.UTF_8));
-            var hex = new StringBuilder(hash.length * 2);
-            for (var b : hash) hex.append(String.format("%02x", b & 0xff));
-            return hex.toString();
+            return java.util.HexFormat.of().formatHex(digest.digest(input.getBytes(StandardCharsets.UTF_8)));
         } catch (NoSuchAlgorithmException e) {
             throw new RuntimeException(e);
         }
