@@ -74,4 +74,22 @@ class OwnSessionTest {
             process.destroyForcibly();
         }
     }
+
+    /** A shell that starts another command when it gets the SIGTERM: the SIGKILL pass reaches that one too. */
+    @Test
+    void whatItStartsDuringTheGraceIsStoppedToo(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        var pidFile = dir.resolve("pid");
+        var process = new ProcessBuilder("sh", "-c",
+                "trap 'sleep 60 & echo $! > \"" + pidFile + "\"; wait' TERM; echo ready; sleep 60 & wait").start();
+        try {
+            assertEquals("ready", new java.io.BufferedReader(new java.io.InputStreamReader(process.getInputStream())).readLine());
+            OwnSession.stop(List.of(process));
+            assertFalse(process.isAlive(), "the shell survived");
+            long pid = Long.parseLong(java.nio.file.Files.readString(pidFile).strip());
+            assertFalse(ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false), "what the trap started survived");
+        } finally {
+            process.descendants().forEach(ProcessHandle::destroyForcibly);
+            process.destroyForcibly();
+        }
+    }
 }

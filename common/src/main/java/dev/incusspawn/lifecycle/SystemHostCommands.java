@@ -1,5 +1,7 @@
 package dev.incusspawn.lifecycle;
 
+import dev.incusspawn.util.OwnSession;
+
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -65,9 +67,11 @@ class SystemHostCommands implements HostCommands {
         }
     }
 
-    /** Kills a command past its time, its descendants included; a seam, so a test can hold the moment open. */
+    /**
+     * Stops a command past its time, its descendants included, through {@link OwnSession#stop}, the
+     * tree-kill isx shares; a seam, so a test can hold the moment open.
+     */
     void kill(Process process) {
-        process.descendants().forEach(ProcessHandle::destroyForcibly);
-        process.destroyForcibly();
+        if (OwnSession.stop(List.of(process))) Thread.currentThread().interrupt();
     }
 }
