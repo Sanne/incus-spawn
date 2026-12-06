@@ -294,6 +294,8 @@ The body must be strict JSON, one complete object, typed by one `Content-Type` o
 The bytes of every string must be well-formed UTF-8, and a name the check reads holds no control character, so a lenient decoder or one that honours another charset cannot end a string or a name where the check did not.
 The check reads the body as it arrives, with bounded memory, and passes each chunk on unchanged to a `BodySpool`, as a Claude Vertex call's body is held (`MitmProxy.holdVertexRequest`).
 So a refusal sends nothing upstream, and a 401 sends the body again with a fresh token.
+This check and `VertexBodyRewriter` read a chunk's buffer in place and step over a run of plain string bytes at once, still stopping wherever a byte needs a check.
+docs/dev/PERFORMANCE-NOTES.md "The proxy's hot path: `/health`, cached artifacts and the body scanners" measured what that saves.
 What this gives up: a new Pi feature that sends another field gets a 403 until isx allows it, and a large upload is held in memory, then on disk, before it is sent.
 Rejected: checking that a named resource is in the account's project, since the account buys model calls, not that project's caches, corpora and datastores; and a list of refused fields, which misses fields Google adds and spellings nobody listed.
 Alternatives rejected: ADC in the guest (a credentials file Google's auth library exchanges for a real token, which would then sit in the instance); a refresh-token stub that the proxy answers on `oauth2.googleapis.com` (same: the guest would hold a working access token); intercepting every `*-aiplatform.googleapis.com` region (the express form needs only the global host).
