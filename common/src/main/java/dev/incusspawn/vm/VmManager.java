@@ -1234,7 +1234,7 @@ public final class VmManager {
                 "--kernel", Environment.applianceKernel().toString(),
                 "--cmdline", kernelCmdline(),
                 "--disk", Environment.vmDiskImage().toString(),
-                "--disk", Environment.vmSwapImage().toString(),
+                "--disk-nosync", Environment.vmSwapImage().toString(),
                 "--disk", Environment.vmDataImage().toString(),
                 "--nat", VmNetwork.ISX_VM_MAC,
                 "--console", Environment.vmLogFile().toString(),

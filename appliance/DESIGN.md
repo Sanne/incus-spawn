@@ -266,7 +266,7 @@ Uses Apple Virtualization.framework through `isx-vm`, isx's own launcher (`launc
 isx-vm --cpus 2 --memory 2048 \
   --kernel vmlinuz \
   --cmdline "root=/dev/vda rw rootflags=commit=300 console=hvc0 quiet ..." \
-  --disk disk.img --disk swap.img --disk data.img \
+  --disk disk.img --disk-nosync swap.img --disk data.img \
   --nat 4a:53:58:00:00:01 \
   --console vm.log \
   --share hostfs=$HOME \

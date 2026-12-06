@@ -9,7 +9,7 @@ final class VmSpecTests: XCTestCase {
         "--kernel", "/Users/u/.local/share/incus-spawn/vmlinuz",
         "--cmdline", "root=/dev/vda rootfstype=btrfs rw rootflags=commit=300 console=hvc0 isx.time=1",
         "--disk", "/Users/u/.local/state/incus-spawn/disk.img",
-        "--disk", "/Users/u/.local/state/incus-spawn/swap.img",
+        "--disk-nosync", "/Users/u/.local/state/incus-spawn/swap.img",
         "--disk", "/Users/u/.local/state/incus-spawn/data.img",
         "--nat", "52:54:00:69:73:78",
         "--console", "/Users/u/.local/state/incus-spawn/vm.log",
@@ -27,7 +27,11 @@ final class VmSpecTests: XCTestCase {
         XCTAssertEqual(spec.memoryMiB, 8192)
         XCTAssertEqual(spec.kernel, "/Users/u/.local/share/incus-spawn/vmlinuz")
         XCTAssertEqual(spec.commandLine, "root=/dev/vda rootfstype=btrfs rw rootflags=commit=300 console=hvc0 isx.time=1")
-        XCTAssertEqual(spec.disks, ["disk", "swap", "data"].map { "/Users/u/.local/state/incus-spawn/\($0).img" })
+        XCTAssertEqual(spec.disks, [
+            VmSpec.Disk(path: "/Users/u/.local/state/incus-spawn/disk.img", sync: true),
+            VmSpec.Disk(path: "/Users/u/.local/state/incus-spawn/swap.img", sync: false),
+            VmSpec.Disk(path: "/Users/u/.local/state/incus-spawn/data.img", sync: true),
+        ])
         XCTAssertEqual(spec.mac, "52:54:00:69:73:78")
         XCTAssertEqual(spec.consoleLog, "/Users/u/.local/state/incus-spawn/vm.log")
         XCTAssertEqual(spec.shares, [VmSpec.Share(directory: "/Users/u", tag: "hostfs")])
@@ -60,7 +64,7 @@ final class VmSpecTests: XCTestCase {
         let spec = try VmSpec(arguments: ["--cpus", "1", "--memory", "512", "--kernel", "k",
                                           "--disk", "/tmp/a=b,c.img", "--share", "hostfs=/Users/a=b,c",
                                           "--vsock", "1025=/tmp/x=y.sock"])
-        XCTAssertEqual(spec.disks, ["/tmp/a=b,c.img"])
+        XCTAssertEqual(spec.disks, [VmSpec.Disk(path: "/tmp/a=b,c.img", sync: true)])
         XCTAssertEqual(spec.shares, [VmSpec.Share(directory: "/Users/a=b,c", tag: "hostfs")])
         XCTAssertEqual(spec.sockets, [VmSpec.Socket(port: 1025, path: "/tmp/x=y.sock")])
     }
@@ -88,6 +92,7 @@ final class VmSpecTests: XCTestCase {
         XCTAssertEqual(refusal(["--device", "virtio-blk,path=/a"]), "unknown option '--device'")
         XCTAssertEqual(refusal(["--timesync", "vsockPort=1024"]), "unknown option '--timesync'")
         XCTAssertEqual(refusal(["--disk", ""]), "--disk: '' is not a value it takes")
+        XCTAssertEqual(refusal(["--disk-nosync", ""]), "--disk-nosync: '' is not a value it takes")
         XCTAssertEqual(refusal(["--share", "/Users/u"]), "--share: '/Users/u' is not a value it takes")
         XCTAssertEqual(refusal(["--share", "=/Users/u"]), "--share: '=/Users/u' is not a value it takes")
         XCTAssertEqual(refusal(["--share", "hostfs="]), "--share: 'hostfs=' is not a value it takes")

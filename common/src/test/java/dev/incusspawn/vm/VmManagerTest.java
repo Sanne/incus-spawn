@@ -85,7 +85,7 @@ class VmManagerTest {
         var cmd = VmManager.launcherCommand("isx-vm", 2, 2048);
         var state = Environment.vmStateDir();
 
-        assertEquals(List.of("--disk", state.resolve("disk.img").toString(), "--disk", state.resolve("swap.img").toString(),
+        assertEquals(List.of("--disk", state.resolve("disk.img").toString(), "--disk-nosync", state.resolve("swap.img").toString(),
                 "--disk", state.resolve("data.img").toString()), cmd.subList(cmd.indexOf("--disk"), cmd.indexOf("--disk") + 6));
         assertEquals("hostfs=" + System.getProperty("user.home"), cmd.get(cmd.indexOf("--share") + 1));
         assertEquals("8443=" + state.resolve("vm.incus.sock"), cmd.get(cmd.indexOf("--vsock") + 1));
