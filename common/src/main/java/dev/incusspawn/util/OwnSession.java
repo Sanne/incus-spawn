@@ -137,6 +137,11 @@ public final class OwnSession {
         }
         tree.forEach(ProcessHandle::destroy);
         boolean interrupted = awaitExit(tree, TERM_MILLIS);
+        // What a member started during the SIGTERM grace, a shell's next command, is listed now, while it is still in the tree
+        for (var member : List.copyOf(tree)) {
+            if (!member.isAlive()) continue;
+            member.descendants().filter(h -> !tree.contains(h)).forEach(tree::add);
+        }
         // Even after an interrupt: a helper that ignores SIGTERM must not survive.
         tree.stream().filter(ProcessHandle::isAlive).forEach(ProcessHandle::destroyForcibly);
         return awaitExit(tree, REAP_MILLIS) | interrupted;
