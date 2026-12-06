@@ -117,7 +117,8 @@ Reading it:
 - **Throughput is the same.** The largest gap between collectors is 0.4%, well under the
   spread between rounds of one build (1.1% for serial on `saturate`).
 - **A 64 MB G1 heap is not short of room here.** Doubling `MaxRAM` to 512m moved neither
-  throughput nor tail latency, so there is no case for raising it on any platform.
+  throughput nor tail latency, so these loads give no throughput case for raising it on any
+  platform; what the Linux heap was set to since is in "The proxy's heap on Linux".
 - **Startup is flat**, to the resolution this harness has for it (it polls `/health` every
   250 ms).
 - **G1 on macOS needs Oracle GraalVM.** GraalVM CE 25.4 rejects `--gc=G1` there ("Accepted
@@ -1907,7 +1908,7 @@ Measured 2026-12-06 in an isx instance (Incus container, AMD Ryzen 9 9950X3D2, 3
 Three native builds of the proxy at `bfd84ad2c`, on Oracle GraalVM 25.5.5 with the shipped Linux flags (G1, `-O3`, `-march=haswell`, `-R:MaxRAM=256m`) and no PGO profile, differing only in their heap:
 
 - `heap64`: `-R:MaxHeapSize=64m`, the heap G1's 25% share of `MaxRAM` gave the proxy before it was set explicitly.
-- `heap256`: `-R:MaxHeapSize=256m`, what the PR first proposed.
+- `heap256`: `-R:MaxHeapSize=256m`, the build that ships.
 - `heap256d64`: `-R:MaxHeapSize=256m,-R:MaxDirectMemorySize=64m`, the larger heap with the direct-memory limit pinned.
 
 `python3 -I bench/ab.py proxy --rounds=3 --loads=maven,npm,saturate`, the builds interleaved and the order turned each round, Hyperfoil in Podman, 26.6 minutes in all.
@@ -1937,4 +1938,4 @@ Reading it:
 - **The direct-memory limit changes nothing here.** `heap256d64` measures as `heap256` does, so no load in the harness reaches 64 MiB of direct buffers.
   A burst of large TLS relays, the case docs/dev/QUARKUS-4.md D-3 describes, was not measured.
 
-By Sanne's decision on PR #2981, the Linux proxy raises its explicit G1 heap ceiling (`proxy.native.max.heap`) to 256 MiB for burst headroom at negligible steady-state RSS cost, and sets no separate direct-memory limit (design/native-image.md "Proxy garbage collector per platform").
+The Linux proxy ships the larger heap, set explicitly by `proxy.native.max.heap`, for room in bursts these loads do not reach at the cost measured above, and sets no separate direct-memory limit (design/native-image.md "Proxy garbage collector per platform").
