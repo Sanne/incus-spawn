@@ -46,6 +46,8 @@ final class McpServer {
     private final Map<String, Runnable> experimental;
     private final Map<String, ToolContext> inFlight = new ConcurrentHashMap<>();
     private final ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor();
+    private volatile JqObject cachedToolsList;
+    private volatile JqObject cachedPromptsList;
 
     McpServer(McpTransport transport, List<McpTool> tools, String version, String instructions,
               Consumer<JqValue> onInitialize) {
@@ -116,8 +118,9 @@ final class McpServer {
             send(JsonRpc.error(null, JsonRpc.INVALID_REQUEST, "Invalid request: expected a JSON object"));
             return;
         }
-        var hasId = root.keys().contains("id");
-        var id = hasId ? root.getField("id") : JsonRpc.nullNode();
+        int idIdx = root.indexOfKey("id");
+        var hasId = idIdx >= 0;
+        var id = hasId ? root.valueAt(idIdx) : JsonRpc.nullNode();
         var method = JsonRpc.text(root, "method", null);
         if (method == null) return; // a response to a request we never send
         var params = root.getField("params");
@@ -131,7 +134,7 @@ final class McpServer {
                 var wanted = params instanceof JqObject caps ? caps.getField("capabilities") : JsonRpc.nullNode();
                 var experimentalWanted = wanted instanceof JqObject capsObj ? capsObj.getField("experimental") : JsonRpc.nullNode();
                 experimental.forEach((name, start) -> {
-                    if (experimentalWanted instanceof JqObject expObj && expObj.keys().contains(name)) start.run();
+                    if (experimentalWanted instanceof JqObject expObj && expObj.indexOfKey(name) >= 0) start.run();
                 });
             }
             case "ping" -> send(JsonRpc.response(id, JsonRpc.emptyObject()));
@@ -145,8 +148,8 @@ final class McpServer {
 
     private void handleNotification(String method, JqValue params) {
         if (method.equals("notifications/cancelled")) {
-            var requestId = params instanceof JqObject obj && obj.keys().contains("requestId")
-                    ? obj.getField("requestId").toJsonString() : null;
+            int reqIdx = params instanceof JqObject obj ? obj.indexOfKey("requestId") : -1;
+            var requestId = reqIdx >= 0 ? ((JqObject) params).valueAt(reqIdx).toJsonString() : null;
             if (requestId == null) return;
             var ctx = inFlight.get(requestId);
             if (ctx != null) {
@@ -179,15 +182,23 @@ final class McpServer {
     }
 
     private JqObject listTools() {
+        var cached = cachedToolsList;
+        if (cached != null) return cached;
         var list = io.hyperfoil.tools.jjq.value.JqArray.arrayBuilder();
         tools.values().forEach(t -> list.add(t.descriptor()));
-        return JqObject.builder(1).put("tools", list.build()).build();
+        var built = JqObject.builder(1).put("tools", list.build()).build();
+        cachedToolsList = built;
+        return built;
     }
 
     private JqObject listPrompts() {
+        var cached = cachedPromptsList;
+        if (cached != null) return cached;
         var list = io.hyperfoil.tools.jjq.value.JqArray.arrayBuilder();
         prompts.values().forEach(p -> list.add(p.descriptor()));
-        return JqObject.builder(1).put("prompts", list.build()).build();
+        var built = JqObject.builder(1).put("prompts", list.build()).build();
+        cachedPromptsList = built;
+        return built;
     }
 
     private void getPrompt(JqValue id, JqValue params) {

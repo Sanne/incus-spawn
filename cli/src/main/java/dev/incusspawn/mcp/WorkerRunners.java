@@ -10,20 +10,20 @@ import java.nio.charset.StandardCharsets;
  */
 final class WorkerRunners {
 
+    /** Loaded on first use, so non-MCP commands pay nothing at startup or in the native image heap. */
+    private static final java.util.Map<DelegateAgent, String> LOADED = new java.util.concurrent.ConcurrentHashMap<>();
+
     private WorkerRunners() {}
 
     static String of(DelegateAgent agent) {
-        return switch (agent) {
-            case CODEX -> load("codex-runner.cjs");
-            case PI -> load("pi-runner.cjs");
-            case OPENCODE -> load("opencode-runner.cjs");
-            case ANTIGRAVITY -> load("antigravity-runner.cjs");
+        var script = switch (agent) {
+            case CODEX -> "codex-runner.cjs";
+            case PI -> "pi-runner.cjs";
+            case OPENCODE -> "opencode-runner.cjs";
+            case ANTIGRAVITY -> "antigravity-runner.cjs";
             default -> throw new IllegalArgumentException(agent.id + " has no runner");
         };
-    }
-
-    private static String load(String name) {
-        return resource("runner-io.cjs") + resource(name);
+        return LOADED.computeIfAbsent(agent, a -> resource("runner-io.cjs") + resource(script));
     }
 
     private static String resource(String name) {
