@@ -306,6 +306,23 @@ class TaskChangedNotificationTest {
     }
 
     @Test
+    void anInstanceDestroyedJustAfterItsOwnSlowRoundCheckIsLostThatRound() throws Exception {
+        // The slow round checks instances in parallel: a destroy may land after the instance's own
+        // check said held, while another's is still running. Its tasks are reported in that round.
+        initialize(true);
+        delegate();
+        var second = delegate();
+        backend.afterRead = name -> {
+            if (!name.equals(second.instance())) return;
+            backend.afterRead = null;
+            session.destroy(second.instance());
+        };
+        rounds(true, 1);
+        assertEquals(List.of("running", "running", "lost"), states());
+        assertEquals(second.id(), changes().getLast().path("task_id").asText());
+    }
+
+    @Test
     void aRunningTaskWhoseInstanceIsDestroyedIsLost() throws Exception {
         initialize(true);
         var task = delegate();
