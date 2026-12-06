@@ -311,21 +311,21 @@ final class Launcher: NSObject, VZVirtualMachineDelegate, @unchecked Sendable {
         guard serving else { fail("\(path): no thread to accept on", status: 1) }
     }
 
-    private nonisolated func answer(_ verb: String) -> String {
+    private nonisolated func answer(_ verb: String) -> Control.Reply {
         DispatchQueue.main.sync {
             MainActor.assumeIsolated {
                 switch verb {
                 case "state":
                     // With the pid, so an isx that lost the pid file finds the VM again.
-                    return "\(stopping ? "stopping" : "running") \(getpid())\n"
+                    return Control.Reply("\(stopping ? "stopping" : "running") \(getpid())\n")
                 case "counts":
-                    return served.map { "\($0.port) \($0.relay.counts)\n" }.joined()
+                    return Control.Reply(served.map { "\($0.port) \($0.relay.counts)\n" }.joined())
                 case "stop":
-                    // After this answer: the stop may end the process at once.
-                    onMain { self.stop() }
-                    return "stopping\n"
+                    // Started only after Control.serve has written the reply and closed the client,
+                    // so exit(0) cannot race with sending "stopping\n".
+                    return Control.Reply("stopping\n") { self.onMain { self.stop() } }
                 default:
-                    return "unknown verb\n"
+                    return Control.Reply("unknown verb\n")
                 }
             }
         }

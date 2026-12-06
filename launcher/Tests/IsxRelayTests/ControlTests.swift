@@ -123,4 +123,87 @@ final class ControlTests: XCTestCase {
         XCTAssertEqual(reply(client), "")
         XCTAssertEqual(asked.all, [])
     }
+
+    // The `after` action runs only once the reply has been sent and the client closed, so a
+    // stop cannot end the process before its "stopping\n" reply leaves the socket.
+    func testAfterRunsOnlyAfterTheReplyArrives() throws {
+        var template = Array("/tmp/isx-control-after-XXXXXX".utf8CString)
+        guard mkdtemp(&template) != nil else { throw RelayError.system(call: "mkdtemp", path: "/tmp", errno: errno) }
+        let afterPath = template.withUnsafeBufferPointer { String(cString: $0.baseAddress!) } + "/control.sock"
+        let afterListener = try Relay.listen(at: afterPath)
+        defer {
+            close(afterListener)
+            unlink(afterPath)
+        }
+        let ran = DispatchSemaphore(value: 0)
+        // The action waits for the test to have read the whole reply, its end included: run any
+        // earlier, it would wait in vain, since the client is closed only after it returns.
+        let replyRead = DispatchSemaphore(value: 0)
+        let afterTheReply = Asked()
+        Thread.detachNewThread {
+            Control.serve(listener: afterListener) { line in
+                Control.Reply("stopping \(line)\n") {
+                    if replyRead.wait(timeout: .now() + 2) == .success { afterTheReply.add("after") }
+                    ran.signal()
+                }
+            }
+        }
+        let client = socket(AF_UNIX, stream, 0)
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: Array(afterPath.utf8)) }
+        let done = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(client, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard client >= 0, done == 0 else { throw RelayError.system(call: "connect", path: afterPath, errno: errno) }
+        send("stop\n", on: client)
+        XCTAssertEqual(reply(client), "stopping stop\n")
+        replyRead.signal()
+        XCTAssertEqual(ran.wait(timeout: .now() + 5), .success)
+        XCTAssertEqual(afterTheReply.all, ["after"], "the action ran before the reply was sent and the client closed")
+    }
+
+    // A client that never reads a large reply is cut after the write deadline so the next
+    // client is still served.
+    func testAStalledReaderDoesNotHoldTheNextClient() throws {
+        var template = Array("/tmp/isx-control-stall-XXXXXX".utf8CString)
+        guard mkdtemp(&template) != nil else { throw RelayError.system(call: "mkdtemp", path: "/tmp", errno: errno) }
+        let stallPath = template.withUnsafeBufferPointer { String(cString: $0.baseAddress!) } + "/control.sock"
+        let stallListener = try Relay.listen(at: stallPath)
+        defer {
+            close(stallListener)
+            unlink(stallPath)
+        }
+        let huge = String(decoding: [UInt8](repeating: UInt8(ascii: "a"), count: 1024 * 1024), as: UTF8.self) + "\n"
+        Thread.detachNewThread {
+            Control.serve(listener: stallListener) { line in
+                line == "huge" ? huge : "ok\n"
+            }
+        }
+        func connectStall() throws -> Int32 {
+            let fd = socket(AF_UNIX, stream, 0)
+            var address = sockaddr_un()
+            address.sun_family = sa_family_t(AF_UNIX)
+            withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: Array(stallPath.utf8)) }
+            let rc = withUnsafePointer(to: &address) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+                }
+            }
+            guard fd >= 0, rc == 0 else { throw RelayError.system(call: "connect", path: stallPath, errno: errno) }
+            var limit = timeval(tv_sec: 5, tv_usec: 0)
+            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
+            return fd
+        }
+        let stalled = try connectStall()
+        defer { close(stalled) }
+        send("huge\n", on: stalled)
+        let started = Date()
+        let next = try connectStall()
+        send("state\n", on: next)
+        XCTAssertEqual(reply(next), "ok\n")
+        XCTAssertLessThan(Date().timeIntervalSince(started), 4.0)
+    }
 }
