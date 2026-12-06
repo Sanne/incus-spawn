@@ -34,6 +34,7 @@ class WorkflowAptInstallTest {
     private static final Pattern RAW_APT = Pattern.compile(
             "\\bapt(?:-get)?\\s[^\\n]*\\b(?:update|install|upgrade|dist-upgrade|full-upgrade|build-dep)\\b");
     private static final Pattern WORKFLOW_FILE = Pattern.compile(".*\\.ya?ml");
+    private static final Pattern SOURCE_PARTS = Pattern.compile("Dir::Etc::sourceparts=(\\S+)");
 
     @TempDir
     Path dir;
@@ -75,6 +76,10 @@ class WorkflowAptInstallTest {
 
     private record Run(int exit, String out, List<String> apt, List<String> mirrors) {}
 
+    /** Source files the stand-in sources.list.d holds; none means the directory does not exist. */
+    private final Map<String, String> sources = new java.util.LinkedHashMap<>();
+    private String keepSources = "";
+
     /**
      * Runs the script against a stand-in apt-get that logs each call and, while a mirror named
      * {@code slow} is still listed (or there is no list), never finishes the phase named by {@code stallOn}.
@@ -94,6 +99,14 @@ class WorkflowAptInstallTest {
         Files.writeString(apt, """
                 #!/bin/bash
                 printf '%s\\n' "$*" >> "$STATE/apt.log"
+                # an update reads every source it is given, and one that answers 403 fails it whatever the mirror
+                parts=$APT_SOURCES_DIR
+                for a in "$@"; do case "$a" in Dir::Etc::sourceparts=*) parts=${a#*=} ;; esac; done
+                case " $* " in *" update "*) [ ! -e "$parts/microsoft-prod.list" ] || { echo "E: 403  Forbidden"; exit 100; } ;; esac
+                # and a kept source missing from what it reads leaves its packages without a candidate
+                case " $* " in *" update "*) for n in ubuntu.sources $APT_KEEP_SOURCES; do
+                    case "$n" in *.list|*.sources) ;; *) continue ;; esac
+                    [ ! -e "$APT_SOURCES_DIR/$n" ] || [ -e "$parts/$n" ] || { echo "E: no $n"; exit 100; }; done ;; esac
                 case " $* " in *" $STALL_ON "*) { [ ! -f "$APT_MIRRORS" ] || grep -q slow "$APT_MIRRORS"; } && exec sleep 60 ;; esac
                 exit 0
                 """);
@@ -107,13 +120,16 @@ class WorkflowAptInstallTest {
         Files.setPosixFilePermissions(getent, PosixFilePermissions.fromString("rwxr-xr-x"));
         var mirrors = dir.resolve("apt-mirrors.txt");
         if (mirrorList != null) Files.writeString(mirrors, mirrorList);
+        var sourcesDir = dir.resolve("sources.list.d");
+        if (!sources.isEmpty()) Files.createDirectories(sourcesDir);
+        for (var e : sources.entrySet()) Files.writeString(sourcesDir.resolve(e.getKey()), e.getValue());
         var cmd = new ArrayList<>(List.of("bash", SCRIPT.toString()));
         cmd.addAll(List.of(packages));
         var pb = new ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(dir.resolve("out").toFile());
         pb.environment().put("PATH", bin + ":" + System.getenv("PATH"));
         pb.environment().putAll(Map.of("STATE", dir.toString(), "STALL_ON", stallOn,
                 "APT_MIRRORS", mirrors.toString(), "APT_PHASE_TIMEOUT", "1", "APT_ATTEMPTS", "3",
-                "APT_FALLBACK_MIRROR", fallback));
+                "APT_FALLBACK_MIRROR", fallback, "APT_SOURCES_DIR", sourcesDir.toString(), "APT_KEEP_SOURCES", keepSources));
         var p = pb.start();
         assertTrue(p.waitFor(30, TimeUnit.SECONDS), "the script must not wait for a stalled apt");
         var log = dir.resolve("apt.log");
@@ -273,5 +289,48 @@ class WorkflowAptInstallTest {
         assertEquals(0, run.exit(), run.out());
         assertEquals(List.of("http://unresolvable.a/ubuntu/\tpriority:1", "http://unresolvable.b/ubuntu/\tpriority:2"), run.mirrors());
         assertTrue(run.out().contains("no mirror's host resolves"), run.out());
+    }
+
+    @Test
+    void theRunnerImagesOwnSourcesAreNotRead() throws Exception {
+        // #2699: the image's packages.microsoft.com source answered 403, so every attempt's update
+        // exited 100 and dropped a mirror that was never the problem, until the job failed
+        sources.put("ubuntu.sources", "URIs: mirror+file:/etc/apt/apt-mirrors.txt\n");
+        sources.put("microsoft-prod.list", "deb https://packages.microsoft.com/ubuntu/24.04/prod noble main\n");
+        sources.put("zabbly-incus-stable.list", "deb https://pkgs.zabbly.com/incus/stable noble main\n");
+        keepSources = "zabbly-incus-stable.list";
+        var run = run("none", RUNNER_MIRRORS, "zsh");
+        assertEquals(0, run.exit(), run.out());
+        assertEquals(RUNNER_MIRRORS.strip().lines().toList(), run.mirrors(), "no mirror is dropped");
+        assertEquals(1, run.apt().stream().filter(c -> c.endsWith(" update")).count(), run.apt().toString());
+        assertTrue(run.out().contains("leaving out: microsoft-prod.list"), run.out());
+        var parts = SOURCE_PARTS.matcher(run.apt().getFirst());
+        assertTrue(parts.find(), run.apt().toString());
+        assertTrue(run.apt().stream().allMatch(c -> c.contains(parts.group(0))), "every call reads the same sources: " + run.apt());
+        assertFalse(Files.exists(Path.of(parts.group(1))), "the copy is removed");
+        assertEquals(java.util.Set.of("ubuntu.sources", "microsoft-prod.list", "zabbly-incus-stable.list"),
+                fileNames(dir.resolve("sources.list.d")), "the image's own files are left as they are");
+        assertEquals(1, run.apt().stream().filter(c -> c.endsWith("install -y --no-download zsh")).count(), run.apt().toString());
+    }
+
+    private static java.util.Set<String> fileNames(Path d) throws IOException {
+        try (var s = Files.list(d)) {
+            return s.map(f -> f.getFileName().toString()).collect(java.util.stream.Collectors.toSet());
+        }
+    }
+
+    @Test
+    void aKeptSourceThatIsNotThereIsNamed() throws Exception {
+        // a typo or a renamed source would leave a repository out, and the job fail later as no candidate
+        sources.put("ubuntu.sources", "URIs: mirror+file:/etc/apt/apt-mirrors.txt\n");
+        sources.put("zabbly", "deb https://pkgs.zabbly.com/incus/stable noble main\n");
+        keepSources = "zabbly-incus.list zabbly";
+        var run = run("none", RUNNER_MIRRORS, "zsh");
+        assertEquals(0, run.exit(), run.out());
+        var sourcesDir = dir.resolve("sources.list.d");
+        assertTrue(run.out().contains("::warning::apt-install: " + sourcesDir + " has no zabbly-incus.list to read"), run.out());
+        assertTrue(run.out().contains("::warning::apt-install: apt does not read " + sourcesDir.resolve("zabbly")
+                + ": a source's name ends in .list or .sources"), run.out());
+        assertFalse(run.out().contains("has no ubuntu.sources"), run.out());
     }
 }

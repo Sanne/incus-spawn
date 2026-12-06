@@ -78,7 +78,12 @@ The bound stays three attempts, at most 12 minutes, which a 20-minute job such a
 That last attempt gives up the remaining `ubuntu.com` mirror, which had failed in every attempt that day.
 A ports list, an arm64 runner's, gets no fallback, since that mirror carries amd64's archive only.
 The archive's signatures are checked whichever mirror serves it.
-`WorkflowAptInstallTest` fails on a workflow that runs apt directly, and drives the script against a stand-in `apt-get` that stalls on a named mirror and a stand-in resolver.
+The runner image also lists sources of its own, such as `packages.microsoft.com`, and the day that one answered 403 every attempt's update failed (#2699).
+Each attempt then dropped a mirror that was never the problem, and the job failed.
+So of `sources.list.d`, apt reads only Ubuntu's `ubuntu.sources` and the sources a caller names, from a copy, and the image's own files stay as they are.
+`/etc/apt/sources.list` is still read in full.
+That gives up the image's sources for these installs, which no workflow is supposed to install a package from.
+`WorkflowAptInstallTest` fails on a workflow that runs apt directly, and drives the script against a stand-in `apt-get` that stalls on a named mirror or fails on the image's own source, and a stand-in resolver.
 host-distro's Ubuntu guest resolves through the runner too, so in the same outage its own apt failed every index and `isx init` found no `incus` package (#2148).
 So `distro-vm.sh boot` runs `scripts/distro-vm-apt-fallback.sh` in an apt guest, which points each `ubuntu.com` archive host that does not resolve at the same kernel.org mirror.
 That stays in the harness: `isx init`'s own apt on a user's host is unchanged.

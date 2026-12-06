@@ -29,8 +29,10 @@ fi
 
 install -d -m 755 /etc/apt/keyrings
 gpg --batch --dearmor < "$ROOT/upstream/keys/zabbly.asc" > /etc/apt/keyrings/zabbly.gpg
+# apt-install.sh reads only the sources it is told to keep, so this name is handed to it below.
+SOURCE=zabbly-incus-stable.list
 echo "deb [signed-by=/etc/apt/keyrings/zabbly.gpg] https://pkgs.zabbly.com/incus/stable $codename main" \
-    > /etc/apt/sources.list.d/zabbly-incus-stable.list
+    > "/etc/apt/sources.list.d/$SOURCE"
 echo "install-incus: incus $ZABBLY_INCUS_VERSION"
 
 # Zabbly keeps only its newest two builds, and a pin it dropped reads to apt-install.sh as a mirror
@@ -42,7 +44,7 @@ echo "install-incus: incus $ZABBLY_INCUS_VERSION"
 # PINNED is upstream/manifest.yaml's zabbly-incus source.package and source.with (WorkflowIncusPinTest).
 PINNED=(incus incus-base incus-client)
 if timeout 120 apt-get -qq -o APT::Update::Error-Mode=any \
-        -o Dir::Etc::sourcelist=sources.list.d/zabbly-incus-stable.list \
+        -o "Dir::Etc::sourcelist=sources.list.d/$SOURCE" \
         -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 update; then
     for p in "${PINNED[@]}"; do
         listed=$(apt-cache madison "$p" | awk -F' *[|] *' '$3 ~ /pkgs\.zabbly\.com/ { print $2 }')
@@ -59,4 +61,5 @@ else
     echo "::warning::install-incus: Zabbly's index could not be read alone, so the pin is not checked before apt-install.sh"
 fi
 
-exec "$ROOT/.github/scripts/apt-install.sh" "${PINNED[@]/%/=$ZABBLY_INCUS_VERSION}" "$@"
+APT_KEEP_SOURCES="$SOURCE ${APT_KEEP_SOURCES:-}" \
+    exec "$ROOT/.github/scripts/apt-install.sh" "${PINNED[@]/%/=$ZABBLY_INCUS_VERSION}" "$@"

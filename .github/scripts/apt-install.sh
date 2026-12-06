@@ -20,6 +20,11 @@
 # Each failed attempt drops one mirror, so with three ubuntu.com mirrors ahead of it the fallback
 # was never tried first when all three timed out (#2388). So the last attempt keeps only the
 # fallback when it is listed, whatever the list's length, and the bound stays three attempts.
+# The runner image also lists sources of its own, such as packages.microsoft.com, and one answering
+# 403 failed every attempt's update, each dropping a mirror that was never the problem (#2699).
+# None of the packages a workflow installs come from them, so apt reads only Ubuntu's ubuntu.sources
+# and the sources a caller names in APT_KEEP_SOURCES (install-incus.sh names Zabbly's), from a copy;
+# the image's own files are left as they are.
 set -euo pipefail
 
 if [ $# -eq 0 ]; then
@@ -33,6 +38,9 @@ MIRRORS=${APT_MIRRORS:-/etc/apt/apt-mirrors.txt}
 # Empty for none.
 FALLBACK_MIRROR=${APT_FALLBACK_MIRROR-https://mirrors.edge.kernel.org/ubuntu/}
 RESOLVE_TIMEOUT=${APT_RESOLVE_TIMEOUT:-15}
+SOURCES_DIR=${APT_SOURCES_DIR:-/etc/apt/sources.list.d}
+# File names in SOURCES_DIR, beside ubuntu.sources, that apt reads; space separated.
+KEEP_SOURCES="ubuntu.sources ${APT_KEEP_SOURCES:-}"
 # For a mirror that fails rather than stalls: apt's own retry, then the next mirror.
 NET_OPTS=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30)
 export DEBIAN_FRONTEND=noninteractive
@@ -125,6 +133,40 @@ keep_only_fallback() {
     keep_lines "$line"
 }
 
+# Copies the kept sources into a directory of their own and points every apt-get call at it.
+# Expanded as ${SOURCE_OPTS[@]+...}: bash 3.2 (macOS, where the test runs it) calls an empty array unbound.
+# The update keeps the lists of the sources left out (List-Cleanup=0), so the image's apt state stays as it was.
+SOURCE_OPTS=()
+only_kept_sources() {
+    [ -d "$SOURCES_DIR" ] || return 0
+    local kept f name left=()
+    kept=$(mktemp -d)
+    # shellcheck disable=SC2064 # expanded now: kept is local
+    trap "rm -rf '$kept'" EXIT
+    for f in "$SOURCES_DIR"/*.list "$SOURCES_DIR"/*.sources; do
+        [ -f "$f" ] || continue
+        name=${f##*/}
+        if [[ " $KEEP_SOURCES " == *" $name "* ]]; then
+            cp "$f" "$kept/"
+        else
+            left+=("$name")
+        fi
+    done
+    # a typo, a renamed source or one apt does not read would otherwise leave a repository out unsaid,
+    # and fail later as no candidate
+    for name in $KEEP_SOURCES; do
+        if [ -f "$kept/$name" ]; then
+            continue
+        elif [ -f "$SOURCES_DIR/$name" ]; then
+            echo "::warning::apt-install: apt does not read $SOURCES_DIR/$name: a source's name ends in .list or .sources"
+        else
+            echo "::warning::apt-install: $SOURCES_DIR has no $name to read"
+        fi
+    done
+    [ ${#left[@]} -eq 0 ] || echo "apt-install: of sources.list.d, apt reads only ubuntu.sources and APT_KEEP_SOURCES, leaving out: ${left[*]}"
+    SOURCE_OPTS=(-o "Dir::Etc::sourceparts=$kept" -o APT::Get::List-Cleanup=0)
+}
+
 # Runs one network phase under the time bound; reports and fails when it stalls or fails.
 phase() {
     local what=$1 rc=0
@@ -139,11 +181,13 @@ phase() {
 }
 
 prepare_mirrors
+only_kept_sources
 for attempt in $(seq 1 "$ATTEMPTS"); do
-    if phase "apt-get update (attempt $attempt)" apt-get -q "${NET_OPTS[@]}" update \
+    if phase "apt-get update (attempt $attempt)" apt-get -q "${NET_OPTS[@]}" ${SOURCE_OPTS[@]+"${SOURCE_OPTS[@]}"} update \
         && phase "downloading $* (attempt $attempt)" \
-            apt-get -q "${NET_OPTS[@]}" install -y --download-only "$@"; then
-        exec apt-get -qq install -y --no-download "$@"
+            apt-get -q "${NET_OPTS[@]}" ${SOURCE_OPTS[@]+"${SOURCE_OPTS[@]}"} install -y --download-only "$@"; then
+        apt-get -qq ${SOURCE_OPTS[@]+"${SOURCE_OPTS[@]}"} install -y --no-download "$@"
+        exit
     fi
     if [ "$attempt" -eq $((ATTEMPTS - 1)) ]; then
         keep_only_fallback || drop_first_mirror
