@@ -77,8 +77,12 @@ public class ShellCommand extends BaseCommand {
         // Names this join, so a refusal in the guest can be told from the conversation ending.
         var nonce = joined != null ? TaskJoin.nonce() : null;
         var command = joined != null ? joined.guestCommand(nonce) : null;
-        var config = IncusClient.configByPrefix(prepared.instance(), "");
-        var prep = IncusClient.ShellPrep.fromConfig(incus, config);
+        var resolver = new ActionResolver(incus, RuntimeServices.toolDefLoader(),
+                RuntimeServices.toolSetups(), ImageDef.loadAll(w -> {}));
+        // The shell's config and the status bar's menu from the one read the preparation made
+        var shell = resolver.prepareShell(name, prepared.instance());
+        var config = shell.config();
+        var prep = shell.prep();
         if (command != null) {
             prep = prep.withCommandOnly(command);
         } else {
@@ -91,10 +95,7 @@ public class ShellCommand extends BaseCommand {
         }
 
         BuildOutput.step("Connecting to " + name);
-        var menu = new ActionResolver(incus, RuntimeServices.toolDefLoader(),
-                RuntimeServices.toolSetups(), ImageDef.loadAll(w -> {}))
-                .shellMenu(name, prepared.instance(), prep.templateName(), prep.workdir());
-        incus.interactiveShell(name, "agentuser", prep, menu);
+        incus.interactiveShell(name, "agentuser", prep, shell.menu());
         // A session the shell made, as a new one the guest named, now has a socket to link
         ZmxSocketForward.relinkAfterShell(name);
         // Not after a task's conversation, whose end the guest reports itself
