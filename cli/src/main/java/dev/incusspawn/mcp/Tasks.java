@@ -206,11 +206,19 @@ final class Tasks {
         return new Owned(task, session.requireRunning(task.instance()));
     }
 
-    /** {@link #require}, for a caller that copes with a stopped instance itself (waiting reads it as unknown). */
-    Task requireHeld(String id) {
-        var task = lookup(id);
-        session.requireOwned(task.instance());
-        return task;
+    /**
+     * {@link #require} for several tasks, for a caller that copes with a stopped instance itself
+     * (waiting reads it as unknown): ownership is checked once per distinct instance.
+     */
+    List<Task> requireHeld(List<String> ids) {
+        var resolved = new java.util.ArrayList<Task>(ids.size());
+        var checked = new java.util.HashSet<String>();
+        for (var id : ids) {
+            var task = lookup(id);
+            if (checked.add(task.instance())) session.requireOwned(task.instance());
+            resolved.add(task);
+        }
+        return resolved;
     }
 
     private Task lookup(String id) {
@@ -568,8 +576,8 @@ final class Tasks {
         var byInstance = watched.stream().collect(Collectors.groupingBy(Task::instance,
                 LinkedHashMap::new, Collectors.mapping(Task::id, Collectors.toList())));
         while (true) {
-            var states = new HashMap<String, String>();
-            byInstance.forEach((instance, ids) -> {
+            var states = new ConcurrentHashMap<String, String>();
+            forEachInstance(byInstance, (instance, ids) -> {
                 try {
                     states.putAll(probe(instance, ids));
                 } catch (RuntimeException e) {
@@ -579,6 +587,7 @@ final class Tasks {
                     if (gone) forgetInstance(instance);
                 }
             });
+            if (Thread.interrupted()) throw new InterruptedException();
             var ordered = new LinkedHashMap<String, String>();
             watched.forEach(t -> ordered.put(t.id(), states.getOrDefault(t.id(), "done")));
             if (ordered.containsValue("done") || System.nanoTime() >= deadline || ctx.cancelled()) return ordered;
@@ -805,7 +814,9 @@ final class Tasks {
             believedRunning = tasks.values().stream()
                     .filter(t -> t.running() && !t.launching() && which.test(t.instance())).toList();
         }
-        believedRunning.stream().collect(Collectors.groupingBy(Task::instance)).forEach((instance, list) -> {
+        var byInstance = believedRunning.stream()
+                .collect(Collectors.groupingBy(Task::instance, LinkedHashMap::new, Collectors.toList()));
+        forEachInstance(byInstance, (instance, list) -> {
             // Adopted by another session (or gone): its tasks are no longer this session's.
             if (session.hold(instance) != McpSession.Hold.HELD) {
                 forgetIfUnheld(instance);
@@ -889,27 +900,55 @@ final class Tasks {
             current = List.copyOf(tasks.values());
         }
         if (slow) {
-            current.stream().map(Task::instance).distinct().forEach(instance -> {
+            var distinct = current.stream().map(Task::instance).distinct().toList();
+            if (distinct.size() == 1) {
+                var instance = distinct.getFirst();
                 if (session.hold(instance) != McpSession.Hold.HELD) forgetIfUnheld(instance);
-            });
+            } else if (distinct.size() > 1) {
+                try (var exec = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+                    for (var instance : distinct) {
+                        exec.submit(() -> {
+                            if (session.hold(instance) != McpSession.Hold.HELD) forgetIfUnheld(instance);
+                        });
+                    }
+                }
+            }
         }
-        current.stream()
+        var byInstance = current.stream()
                 .filter(t -> !t.launching() && session.holds(t.instance()) && !unanswered.contains(t.instance()))
                 .filter(t -> {
                     var state = watcher.lastState(t.id());
                     return state == null || state.equals(TaskWatcher.RUNNING)
                             || (slow && AGENT.equals(t.kind()) && TaskWatcher.ATTACHABLE.contains(state));
                 })
-                .collect(Collectors.groupingBy(Task::instance, LinkedHashMap::new, Collectors.toList()))
-                .forEach((instance, watched) -> {
-                    try {
-                        watch(instance, watched);
-                    } catch (RuntimeException e) {
-                        // As for any probe: gone takes its tasks with it, unreachable changes nothing.
-                        if (isGone(instance)) forgetInstance(instance);
-                        else unanswered.add(instance);
-                    }
-                });
+                .collect(Collectors.groupingBy(Task::instance, LinkedHashMap::new, Collectors.toList()));
+        forEachInstance(byInstance, (instance, watched) -> {
+            try {
+                watch(instance, watched);
+            } catch (RuntimeException e) {
+                // As for any probe: gone takes its tasks with it, unreachable changes nothing.
+                if (isGone(instance)) forgetInstance(instance);
+                else unanswered.add(instance);
+            }
+        });
+    }
+
+    /** Run {@code action} once per instance, concurrently on virtual threads when several instances are polled. */
+    private static <T> void forEachInstance(Map<String, T> byInstance,
+                                            java.util.function.BiConsumer<String, T> action) {
+        if (byInstance.isEmpty()) return;
+        if (byInstance.size() == 1) {
+            var only = byInstance.entrySet().iterator().next();
+            action.accept(only.getKey(), only.getValue());
+            return;
+        }
+        try (var exec = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            for (var entry : byInstance.entrySet()) {
+                var instance = entry.getKey();
+                var value = entry.getValue();
+                exec.submit(() -> action.accept(instance, value));
+            }
+        }
     }
 
     /** One task as {@link TaskScripts#watch} saw it; {@code session} and {@code cwd} for a finished agent. */
