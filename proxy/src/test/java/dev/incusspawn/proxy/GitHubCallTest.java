@@ -257,6 +257,21 @@ class GitHubCallTest {
     }
 
     @Test
+    void aGraphQlAnswerThatStartsBeforeTheRequestEndsStillLogsThePullRequest() throws Exception {
+        var lines = run(log -> {
+            var gql = new GitHubCall(log, "w", "", GitHubCall.Kind.PULL_GRAPHQL, "/graphql", 0);
+            gql.request(Buffer.buffer("{\"query\":\"mutation PullRequestCreate($input: CreatePullRequestInput!) "));
+            gql.response(Buffer.buffer("{\"data\":{\"createPullRequest\":{\"pullRequest\":"));
+            gql.request(Buffer.buffer("{ createPullRequest(input: $input) { pullRequest { url } } }\",\"variables\":{}}"));
+            gql.response(Buffer.buffer("{\"url\":\"https://github.com/o/r/pull/5\"}}}}"));
+            gql.respond(200);
+            gql.end(10);
+        });
+        assertEquals(1, lines.size(), "decided at the end, once the request has all been read");
+        assertEquals(5, Jjq.parseForeign(lines.get(0).getBytes(), "line").path("number").asLong(0));
+    }
+
+    @Test
     void anActivityWithNoLogBeginsNothing() {
         assertNull(new ApiActivity().beginGitHub("w", "", "github.com", "POST", "/o/r.git/git-receive-pack", false));
     }

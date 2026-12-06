@@ -58,9 +58,9 @@ final class GitHubCall implements ApiActivity.Ends {
     private final String path;
     private final long startedAt;
     private final AtomicBoolean ended = new AtomicBoolean();
-    private final byte[] request;
+    private byte[] request;
     private int requestLength;
-    private final byte[] response;
+    private byte[] response;
     private int responseLength;
     private final ReceivePackReport report;
     private volatile int status;
@@ -72,15 +72,20 @@ final class GitHubCall implements ApiActivity.Ends {
         this.kind = kind;
         this.path = path;
         this.startedAt = startedAt;
-        this.request = kind == Kind.PULL_REST ? new byte[0] : new byte[MAX_REQUEST];
-        this.response = kind == Kind.PUSH ? new byte[0] : new byte[MAX_RESPONSE];
         this.report = kind == Kind.PUSH ? new ReceivePackReport() : null;
     }
 
     /** One chunk of the request being relayed; the first {@link #MAX_REQUEST} bytes are kept. */
     synchronized void request(Buffer chunk) {
-        var take = Math.min(chunk.length(), request.length - requestLength);
+        if (kind == Kind.PULL_REST) return;
+        var take = Math.min(chunk.length(), MAX_REQUEST - requestLength);
         if (take <= 0) return;
+        int needed = requestLength + take;
+        if (request == null) {
+            request = new byte[Math.min(MAX_REQUEST, Math.max(512, needed))];
+        } else if (needed > request.length) {
+            request = java.util.Arrays.copyOf(request, Math.min(MAX_REQUEST, Math.max(needed, request.length * 2)));
+        }
         chunk.getBytes(0, take, request, requestLength);
         requestLength += take;
     }
@@ -94,8 +99,15 @@ final class GitHubCall implements ApiActivity.Ends {
             report.feed(chunk);
             return;
         }
-        var take = Math.min(chunk.length(), response.length - responseLength);
+        if (kind == Kind.PUSH) return;
+        var take = Math.min(chunk.length(), MAX_RESPONSE - responseLength);
         if (take <= 0) return;
+        int needed = responseLength + take;
+        if (response == null) {
+            response = new byte[Math.min(MAX_RESPONSE, Math.max(1024, needed))];
+        } else if (needed > response.length) {
+            response = java.util.Arrays.copyOf(response, Math.min(MAX_RESPONSE, Math.max(needed, response.length * 2)));
+        }
         chunk.getBytes(0, take, response, responseLength);
         responseLength += take;
     }
@@ -111,6 +123,7 @@ final class GitHubCall implements ApiActivity.Ends {
         try {
             var duration = Math.max(0, now - startedAt);
             if (kind == Kind.PUSH) {
+                if (request == null) return;
                 var m = PUSH.matcher(path);
                 if (!m.matches()) return;
                 var commands = pushCommands(request, requestLength);
@@ -122,7 +135,8 @@ final class GitHubCall implements ApiActivity.Ends {
                         bound(m.group(1)) + "/" + bound(m.group(2)), status, duration, refs, deleted));
                 return;
             }
-            if (kind == Kind.PULL_GRAPHQL && indexOf(request, requestLength, CREATE) < 0) return;
+            if (kind == Kind.PULL_GRAPHQL && (request == null || indexOf(request, requestLength, CREATE) < 0)) return;
+            if (response == null || responseLength == 0) return;
             var found = PULL_URL.matcher(new String(response, 0, responseLength, StandardCharsets.UTF_8));
             if (!found.find()) return;
             log.pullRequest(new EventLog.PullRequest(java.time.Instant.ofEpochMilli(now), instance, incarnation,
