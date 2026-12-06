@@ -50,6 +50,8 @@ public class EscapeSequenceParser {
     private boolean menuOwnsF12;
     /** The bytes of the last F12 press taken out of the input, for {@link #giveF12Back}. */
     private byte[] lastF12 = new byte[0];
+    /** The slot in {@link #menuPress} of the last key the menu took, for {@link #forgetMenuKey}. */
+    private int lastMenuPress = -1;
     private int pendingLen = 0;
     // Kitty's modifier bits of the last event kittyEvent read, less Caps Lock and Num Lock.
     private int eventModifiers;
@@ -67,6 +69,31 @@ public class EscapeSequenceParser {
 
     public boolean isMenuMode() {
         return menuMode;
+    }
+
+    /**
+     * The last key the menu took, now the shell's: its repeats and release are the shell's too.
+     * A Shift+key press is held under the key, not the shifted character the menu was given.
+     */
+    public void forgetMenuKey() {
+        if (lastMenuPress >= 0) menuPress[lastMenuPress] = false;
+        lastMenuPress = -1;
+    }
+
+    /**
+     * The bytes of a sequence the parser holds unfinished, as typed: while the menu has the
+     * keyboard they are not forwarded, so a menu that closes meanwhile hands them to the shell.
+     */
+    public byte[] heldBytes() {
+        var held = new byte[pendingLen + (state == State.SS3 ? 1 : 0)];
+        System.arraycopy(pending, 0, held, 0, pendingLen);
+        if (state == State.SS3) held[pendingLen] = 'O';
+        return held;
+    }
+
+    /** Drop the unfinished sequence, whose bytes the caller forwarded itself. */
+    public void dropHeld() {
+        reset();
     }
 
     /**
@@ -212,6 +239,7 @@ public class EscapeSequenceParser {
                             // Shift+key: the shortcut is the shifted character, the release comes for the key.
                             reset();
                             menuPress[key] = true;
+                            lastMenuPress = key;
                             return Result.menu((byte) shifted, i + 1 - off);
                         }
                         if (menuPress[key] && (keyEvent == 3 || Math.abs(keyEvent) == 2)) {
@@ -245,6 +273,7 @@ public class EscapeSequenceParser {
 
     private Result menuKey(byte key, int consumed) {
         menuPress[key] = true;
+        lastMenuPress = key;
         return Result.menu(key, consumed);
     }
 
