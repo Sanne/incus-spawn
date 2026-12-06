@@ -1621,7 +1621,7 @@ The second run, the one in the table, destroyed such a probe before the idle rea
 Memory a guest has touched stays resident on the host under both launchers until the VM stops.
 The two `isx-vm` rounds of the second run that destroyed vfkit's leftover probe just before their reading are its two highest, 1229 and 1239 MiB against 1131 to 1168 MiB for the other three.
 So the bench now also starts the VM again after it destroys a leftover probe, before the reading; that was not part of either run.
-The framework's balloon offers no free page reporting, and a lower balloon target hands back only a small part of such memory ("What a balloon target gives back on a Mac").
+The framework's balloon offers no free page reporting, and a lower balloon target at first hands back only a small part of such memory; over cache the guest had freed, it hands back more once macOS runs short of memory ("What a balloon target gives back on a Mac").
 
 The second run's `stop_ms` read 4964 ms for `isx-vm` against 4407 ms for vfkit, flagged as a regression, while the first run read 4978 against 4986 ms; it was not looked into.
 
