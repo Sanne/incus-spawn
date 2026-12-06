@@ -34,12 +34,28 @@ final class ColorFit implements PostRenderProcessor {
         if (depth == ColorDepth.TRUECOLOR) return;
         if (fitted.size() > CACHE_LIMIT) fitted.clear();
         var area = buffer.area();
+        Style lastStyle = null;
+        Style lastMapped = null;
         for (int y = area.y(); y < area.bottom(); y++) {
             for (int x = area.x(); x < area.right(); x++) {
                 var cell = buffer.get(x, y);
                 var style = cell.style();
-                if (!hasRgb(style)) continue;
-                buffer.set(x, y, cell.style(fitted.computeIfAbsent(style, this::fit)));
+                if (style.equals(lastStyle)) {
+                    if (lastMapped != null) buffer.set(x, y, cell.style(lastMapped));
+                    continue;
+                }
+                lastStyle = style;
+                if (!hasRgb(style)) {
+                    lastMapped = null;
+                    continue;
+                }
+                var mapped = fitted.get(style);
+                if (mapped == null) {
+                    mapped = fit(style);
+                    fitted.put(style, mapped);
+                }
+                lastMapped = mapped;
+                buffer.set(x, y, cell.style(mapped));
             }
         }
     }

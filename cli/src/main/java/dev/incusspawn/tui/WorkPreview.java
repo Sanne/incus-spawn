@@ -163,8 +163,13 @@ final class WorkPreview {
     }
 
     private static String unspaced(String text) {
-        var kept = new StringBuilder();
-        text.codePoints().filter(c -> !Character.isWhitespace(c)).forEach(kept::appendCodePoint);
+        int len = text.length();
+        var kept = new StringBuilder(len);
+        for (int i = 0; i < len; ) {
+            int cp = text.codePointAt(i);
+            if (!Character.isWhitespace(cp)) kept.appendCodePoint(cp);
+            i += Character.charCount(cp);
+        }
         return kept.toString();
     }
 

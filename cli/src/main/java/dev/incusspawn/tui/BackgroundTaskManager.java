@@ -92,6 +92,7 @@ public class BackgroundTaskManager {
      * Get all active tasks (running first, then completed by time), in stable order.
      */
     public List<BackgroundTask> getActiveTasks() {
+        if (tasks.isEmpty()) return List.of();
         var list = new ArrayList<>(tasks.values());
         list.sort((a, b) -> {
             boolean aRunning = a.status() == BackgroundTask.TaskStatus.RUNNING;
