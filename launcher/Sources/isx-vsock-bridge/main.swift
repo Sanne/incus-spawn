@@ -45,23 +45,31 @@ if arguments.first == "--most" {
 let shared = room
 guard arguments.count >= 2, let cid = UInt32(arguments.first!) else { fail(usage, status: 64) }
 
+// struct sockaddr_vm (linux/vm_sockets.h), which the Glibc module does not export:
+// family u16, reserved u16, port u32, cid u32, then flags and padding up to 16 bytes.
+private struct SockaddrVM {
+    var family: UInt16
+    var reserved: UInt16 = 0
+    var port: UInt32
+    var cid: UInt32
+    var padding: UInt32 = 0
+}
+
 @Sendable func dialVsock(cid: UInt32, port: UInt32) -> Int32 {
     let fd = socket(AF_VSOCK, Int32(SOCK_STREAM.rawValue), 0)
     guard fd >= 0 else { return -1 }
-    // struct sockaddr_vm (linux/vm_sockets.h), which the Glibc module does not export:
-    // family u16, reserved u16, port u32, cid u32, then flags and padding up to 16 bytes.
-    var address = [UInt8](repeating: 0, count: 16)
-    withUnsafeBytes(of: UInt16(AF_VSOCK)) { address.replaceSubrange(0..<2, with: $0) }
-    withUnsafeBytes(of: port) { address.replaceSubrange(4..<8, with: $0) }
-    withUnsafeBytes(of: cid) { address.replaceSubrange(8..<12, with: $0) }
-    let connected = address.withUnsafeBytes {
-        connect(fd, $0.baseAddress!.assumingMemoryBound(to: sockaddr.self), 16)
-    }
-    guard connected == 0 else {
+    var address = SockaddrVM(family: UInt16(AF_VSOCK), port: port, cid: cid)
+    while true {
+        let connected = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(fd, $0, socklen_t(MemoryLayout<SockaddrVM>.size))
+            }
+        }
+        if connected == 0 { return fd }
+        if errno == EINTR { continue }
         close(fd)
         return -1
     }
-    return fd
 }
 
 struct Bridged {
