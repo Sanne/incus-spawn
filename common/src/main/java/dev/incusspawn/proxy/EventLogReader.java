@@ -225,7 +225,9 @@ public final class EventLogReader {
         private Reading reading;
         private List<Stamp> older;
         private Object currentKey;
+        private Stamp currentStamp;
         private long offset;
+        private Log lastLog;
 
         public Incremental(Path file) {
             this.file = file;
@@ -236,20 +238,36 @@ public final class EventLogReader {
             if (reading != null) {
                 var before = older(file);
                 var current = stamp(file);
-                if (before != null && before.equals(older) && current != null && currentKey.equals(current.key())
-                        && current.size() >= offset && append() && before.equals(older(file))) {
-                    return reading.done();
+                if (before != null && before.equals(older) && current != null && currentKey.equals(current.key())) {
+                    // Nothing changed since the last read: reuse the cached snapshot without opening the file.
+                    if (lastLog != null && current.equals(currentStamp) && current.size() == offset) {
+                        return lastLog;
+                    }
+                    if (current.size() >= offset) {
+                        long added = append();
+                        if (added >= 0 && before.equals(older(file))) {
+                            var after = stamp(file);
+                            currentStamp = after != null && currentKey.equals(after.key()) ? after : null;
+                            if (added > 0 || lastLog == null) {
+                                lastLog = reading.done();
+                            }
+                            return lastLog;
+                        }
+                    }
                 }
             }
             return whole();
         }
 
-        /** Reads the current file's new ended lines into {@link #reading}; false when it is not the file read before. */
-        private boolean append() {
+        /**
+         * Reads the current file's new ended lines into {@link #reading}; returns bytes consumed
+         * (>= 0), or -1 when it is not the file read before or could not be read.
+         */
+        private long append() {
             try (var channel = Files.newByteChannel(file)) {
                 // The path may have been renamed and replaced since its stamp was taken
                 var opened = stamp(file);
-                if (opened == null || !currentKey.equals(opened.key())) return false;
+                if (opened == null || !currentKey.equals(opened.key())) return -1;
                 // A file key can be reused: a file deleted and made again may get its inode back, so the
                 // last line read must still end where the next read starts
                 var tail = reading.lastEnded;
@@ -258,19 +276,21 @@ public final class EventLogReader {
                 while (found.hasRemaining() && channel.read(found) > 0) {
                     // read on
                 }
-                if (found.hasRemaining() || !java.util.Arrays.equals(found.array(), tail)) return false;
+                if (found.hasRemaining() || !java.util.Arrays.equals(found.array(), tail)) return -1;
                 channel.position(offset);
                 long ended = reading.endedLines(java.nio.channels.Channels.newInputStream(channel));
-                if (ended < 0) return false;
+                if (ended < 0) return -1;
                 offset += ended;
-                return true;
+                return ended;
             } catch (IOException | RuntimeException e) {
-                return false;
+                return -1;
             }
         }
 
         private Log whole() {
             reading = null;
+            currentStamp = null;
+            lastLog = null;
             var before = older(file);
             var current = stamp(file);
             var fresh = new Reading();
@@ -278,15 +298,18 @@ public final class EventLogReader {
             readFiles(file, fresh, consumed);
             var after = older(file);
             var currentAfter = stamp(file);
+            var result = fresh.done();
             // Kept for the next read only when no file moved under this one
             if (before != null && before.equals(after) && current != null && current.key() != null
                     && currentAfter != null && current.key().equals(currentAfter.key()) && consumed[0] >= 0) {
                 reading = fresh;
                 older = before;
                 currentKey = current.key();
+                currentStamp = currentAfter;
                 offset = consumed[0];
+                lastLog = result;
             }
-            return fresh.done();
+            return result;
         }
 
         /** A file as a read saw it: its identity, size and modification time; absent when all are null. */

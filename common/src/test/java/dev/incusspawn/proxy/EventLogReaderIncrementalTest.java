@@ -126,4 +126,19 @@ class EventLogReaderIncrementalTest {
         assertEquals(120, whole.of("box", INC).inputTokens());
         assertEquals(0, whole.unreadableLines());
     }
+
+    @Test
+    void anUnchangedLogReusesTheSameSnapshotWithoutRebuilding() throws Exception {
+        append(model("2026-11-20T10:01:00Z", 100));
+        var reader = new EventLogReader.Incremental(file());
+        var first = reader.read();
+        var second = reader.read();
+        org.junit.jupiter.api.Assertions.assertSame(first, second, "an unchanged log returns the cached snapshot directly");
+
+        append(model("2026-11-20T10:02:00Z", 50));
+        var third = reader.read();
+        assertNotSame(first, third);
+        assertEquals(150, third.of("box", INC).inputTokens());
+        org.junit.jupiter.api.Assertions.assertSame(third, reader.read(), "subsequent unchanged read reuses the updated snapshot");
+    }
 }
