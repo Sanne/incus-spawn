@@ -256,9 +256,7 @@ class ArtifactCacheHandler {
 
                 cachedFileSize(cacheFile).onSuccess(size -> {
                     if (size >= 0) {
-                        ProxyLog.trace("Registry cache hit: " + imageRef +
-                                " " + digest.substring(0, 19) +
-                                "... (" + formatSize(size) + ")");
+                        recordRegistryHit(size);
                         serveCachedFile(clientReq.response(), cacheFile, digest);
                     } else {
                         fetchCacheAndServe(clientReq, started, domain, cacheFile, imageRef,
@@ -1474,8 +1472,7 @@ class ArtifactCacheHandler {
                 ProxyLog.warn("No npm digest for " + ref + "; relaying it uncached");
                 upstream.relayRequest(clientReq, domain, started);
             } else if (result.cacheHit()) {
-                ProxyLog.trace("npm cache hit: " + ref +
-                        " (" + formatSize(result.size()) + ")");
+                recordNpmHit(result.size());
                 serveCachedFile(clientReq.response(), cacheFile, null);
                 if (result.confirmAgain()) {
                     confirmNpmInBackground(domain, cacheFile, ref, packageName, version);
@@ -2188,6 +2185,20 @@ class ArtifactCacheHandler {
      */
     private void recordHit(ArtifactCacheStats.Hit hit, long size) {
         cacheStats.record(hit, size);
+        scheduleCacheStats();
+    }
+
+    private void recordNpmHit(long size) {
+        cacheStats.recordNpm(size);
+        scheduleCacheStats();
+    }
+
+    private void recordRegistryHit(long size) {
+        cacheStats.recordRegistry(size);
+        scheduleCacheStats();
+    }
+
+    private void scheduleCacheStats() {
         if (cacheStatsPending.compareAndSet(false, true)) {
             vertx.setTimer(cacheStatsIntervalMs, id -> logCacheStats());
         }
@@ -2198,6 +2209,10 @@ class ArtifactCacheHandler {
         cacheStatsPending.set(false);
         var summary = cacheStats.drain();
         if (summary != null) ProxyLog.trace(summary);
+        var npmSummary = cacheStats.drainNpm();
+        if (npmSummary != null) ProxyLog.trace(npmSummary);
+        var registrySummary = cacheStats.drainRegistry();
+        if (registrySummary != null) ProxyLog.trace(registrySummary);
     }
 
     // Artifacts with a background confirmation queued or in flight, so overlapping hits queue one; the
@@ -3022,9 +3037,20 @@ class ArtifactCacheHandler {
 
     static String formatSize(long bytes) {
         if (bytes < 1024) return bytes + " B";
-        if (bytes < 1024 * 1024) return String.format("%.1f KB", bytes / 1024.0);
-        if (bytes < 1024L * 1024 * 1024) return String.format("%.1f MB", bytes / (1024.0 * 1024));
-        return String.format("%.1f GB", bytes / (1024.0 * 1024 * 1024));
+        if (bytes < 1024 * 1024) return formatTenths(bytes, 1024L, " KB");
+        if (bytes < 1024L * 1024 * 1024) return formatTenths(bytes, 1024L * 1024, " MB");
+        return formatTenths(bytes, 1024L * 1024 * 1024, " GB");
+    }
+
+    private static String formatTenths(long bytes, long unit, String suffix) {
+        long whole = bytes / unit;
+        long rem = bytes % unit;
+        long tenths = (rem * 10 + unit / 2) / unit;
+        if (tenths == 10) {
+            whole++;
+            tenths = 0;
+        }
+        return whole + "." + tenths + suffix;
     }
 
 }

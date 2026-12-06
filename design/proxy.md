@@ -716,7 +716,7 @@ Only an unreachable upstream serves an older one.
   For comparison, without isx a withdrawn release stays in each developer's `~/.m2` for good, since Maven never checks a release it already has, so any finite tier is stricter.
   A confirmation time in the future (a clock stepped back) is not trusted.
   Hits are not logged one by one: at thousands per build, a line each on the event loop cost more than a hit served on trust.
-  `ArtifactCacheStats` counts them by kind, and the first hit after a quiet spell schedules one summary line 5 s later, so an idle proxy neither logs nor wakes up for it.
+  `ArtifactCacheStats` counts Maven/Gradle hits by kind alongside npm and registry blob hits, and the first hit after a quiet spell schedules summary lines 5 s later, so an idle proxy neither logs nor wakes up for it.
   Evictions, errors and newly cached artifacts are still logged individually.
 - *Confirm a hit* (past the tiers).
   The repository's `Revalidation` says how (`CachedRepository`, one per repository, matched by the longest path prefix on its domain); a path under no repository is never cached (`VerifiedArtifactStoreTest` fails if a built-in Maven/Gradle domain lacks one, `MavenRepositoriesTest` holds what a declared one must say).

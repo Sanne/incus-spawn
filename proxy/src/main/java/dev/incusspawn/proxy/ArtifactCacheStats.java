@@ -28,15 +28,29 @@ final class ArtifactCacheStats {
     // One uncontended monitor per hit is noise next to the file I/O that serves it.
     private final long[] counts = new long[Hit.values().length];
     private long bytes;
+    private long npmHits;
+    private long npmBytes;
+    private long registryHits;
+    private long registryBytes;
 
     synchronized void record(Hit hit, long size) {
         counts[hit.ordinal()]++;
         if (size > 0) bytes += size;
     }
 
+    synchronized void recordNpm(long size) {
+        npmHits++;
+        if (size > 0) npmBytes += size;
+    }
+
+    synchronized void recordRegistry(long size) {
+        registryHits++;
+        if (size > 0) registryBytes += size;
+    }
+
     /** Hits counted since the last summary. */
     synchronized long pending() {
-        long total = 0;
+        long total = npmHits + registryHits;
         for (var c : counts) total += c;
         return total;
     }
@@ -63,6 +77,32 @@ final class ArtifactCacheStats {
             sep = ", ";
         }
         return line.append(")").toString();
+    }
+
+    String drainNpm() {
+        long hits;
+        long served;
+        synchronized (this) {
+            hits = npmHits;
+            served = npmBytes;
+            npmHits = 0;
+            npmBytes = 0;
+        }
+        return hits == 0 ? null : "npm cache: " + hits + (hits == 1 ? " hit, " : " hits, ")
+                + ArtifactCacheHandler.formatSize(served);
+    }
+
+    String drainRegistry() {
+        long hits;
+        long served;
+        synchronized (this) {
+            hits = registryHits;
+            served = registryBytes;
+            registryHits = 0;
+            registryBytes = 0;
+        }
+        return hits == 0 ? null : "Registry cache: " + hits + (hits == 1 ? " hit, " : " hits, ")
+                + ArtifactCacheHandler.formatSize(served);
     }
 
     private static String label(Hit hit) {
