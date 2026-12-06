@@ -311,7 +311,8 @@ The repaint's cost per frame is measured in docs/dev/PERFORMANCE-NOTES.md "The s
 A region reaching the bar's rows is taken back, and so is any region after a resize, a terminal reset (`reset`'s RIS, or DECSTR), DECSCL or DECCOLM, until the program sets its own again.
 A resize still clears the visible screen, in a plain shell too: after the terminal reflows, the old bar rows may be anywhere, and the program in the shell redraws on its own `SIGWINCH`.
 A host `TERM` that is blank or `dumb` gets no bar, as it gets no screen clear, since the bar's scroll region and cursor moves would reach it as raw bytes.
-A terminal no taller than the bar, which some serial consoles and `script` ptys report as 0 rows, gets no bar either, and the shell gets every row; growing taller draws it again.
+A terminal too short for the bar (`ShellStatusBar.fits`) gets no bar either, and the shell gets every row; growing taller draws it again.
+Some serial consoles and `script` ptys report 0 rows, and a terminal ignores a scroll region of one row, so the shell's output would scroll the bar away.
 There F12 opens no menu and goes to the shell, and a shrink to that size closes an open menu and gives the keys back to the shell.
 It was opt-in behind the `shell-status-bar` feature until it had proven itself; it is always on now and has no setting to turn it off, so a `features:` list that still names it changes nothing.
 Its menu adds no request: `isx shell` and the TUI build it from the read their shell's config comes from, and a branch from the read made before its start.
