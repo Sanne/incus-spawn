@@ -248,4 +248,22 @@ class StatusBarInputRelayTest {
         assertArrayEquals(bytes("\033[118:86;2u\033[118:86;2:3u"), shell.received.toByteArray());
         assertEquals(0, runs.get());
     }
+
+    @Test
+    void aSequenceBegunBeforeAShrinkClosedTheMenuReachesTheShellWhole() throws Exception {
+        // The shrink lands between reads: an arrow key's SS3 (ESC O A) and a CSI (ESC [13~) split
+        // across them reach the shell as typed.
+        for (var parts : List.of(new String[] {"\033O", "A"}, new String[] {"\033[1", "3~"})) {
+            var bar = bar(List.of(action()));
+            var parser = IncusApi.inputParserFor(bar);
+            var shell = new Shell();
+            IncusApi.relayInput(F12, F12.length, parser, bar, shell);
+            var first = bytes(parts[0]);
+            IncusApi.relayInput(first, first.length, parser, bar, shell);
+            bar.resize(80, 2);
+            var second = bytes(parts[1]);
+            IncusApi.relayInput(second, second.length, parser, bar, shell);
+            assertArrayEquals(bytes(parts[0] + parts[1]), shell.received.toByteArray(), parts[0].substring(1));
+        }
+    }
 }
