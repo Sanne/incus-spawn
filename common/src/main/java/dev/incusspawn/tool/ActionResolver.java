@@ -363,7 +363,7 @@ public class ActionResolver {
 
     private ShellMenu shellMenu(String instanceName, Supplier<JqValue> instance, String templateName,
                                 String workdir) {
-        if (templateName == null || templateName.isBlank() || !ShellMenu.enabled()) {
+        if (templateName == null || templateName.isBlank()) {
             return ShellMenu.NONE;
         }
         var context = buildActionContext(instanceName, instance.get(), templateName);

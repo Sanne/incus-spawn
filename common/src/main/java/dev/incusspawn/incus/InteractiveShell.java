@@ -91,8 +91,8 @@ final class InteractiveShell {
 
             var env = Map.of("HOME", homeDir);
 
-            var statusBar = ShellMenu.enabled() ? new ShellStatusBar(container, TerminalStreams.out()) : null;
-            if (statusBar != null) statusBar.setMenuActions(menu.actions(), menu.context());
+            var statusBar = new ShellStatusBar(container, TerminalStreams.out());
+            statusBar.setMenuActions(menu.actions(), menu.context());
 
             var clearScreen = clearsScreen(prep);
             reconnecting(() -> {

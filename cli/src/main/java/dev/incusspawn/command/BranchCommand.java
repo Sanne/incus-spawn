@@ -160,7 +160,9 @@ public class BranchCommand extends BaseCommand {
                 shellPrep = shellPrep.withActionCommand(defaultCmd);
             }
         }
-        var menu = resolver.shellMenu(name, created.prefetched().templateName(), created.prefetched().workdir());
+        // From the instance read before its start: its static address, and no request of its own
+        var prefetched = created.prefetched();
+        var menu = resolver.shellMenu(name, prefetched.instance(), prefetched.templateName(), prefetched.workdir());
         incus.interactiveShell(name, "agentuser", shellPrep, menu);
         // After the shell, which an action clears the screen for, so the person sees it
         diskHint(created, true);

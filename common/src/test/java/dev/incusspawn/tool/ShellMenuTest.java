@@ -8,8 +8,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -38,12 +36,6 @@ class ShellMenuTest {
         System.setProperty("user.home", originalHome);
     }
 
-    private void enableStatusBar() throws IOException {
-        var config = home.resolve(".config/incus-spawn/config.yaml");
-        Files.createDirectories(config.getParent());
-        Files.writeString(config, "features:\n  - " + ShellMenu.FEATURE + "\n");
-    }
-
     private static ActionResolver resolver(FakeIncusDaemon daemon) {
         return new ActionResolver(daemon.client(), new ToolDefLoader(), List.of(), Map.of());
     }
@@ -69,25 +61,30 @@ class ShellMenuTest {
     }
 
     @Test
-    void withoutTheStatusBarAShellResolvesNoMenuAndAsksIncusNothing() {
-        var daemon = daemon();
-        var menu = resolver(daemon).shellMenu(NAME, TEMPLATE, null);
-        assertSame(ShellMenu.NONE, menu);
-        assertEquals(List.of(), daemon.requests(),
-                "a shell without the status bar must not pay for the menu");
+    void aMenuFromAnInstanceReadBeforeItsStartAsksIncusNothing() {
+        // isx branch and the TUI's branch build it from the instance they read before the start,
+        // so the status bar adds no request to the branch path: the address is the stamped one.
+        var daemon = new FakeIncusDaemon().container(NAME,
+                Map.of(Metadata.PARENT, TEMPLATE, Metadata.STATIC_IP, "10.166.11.9"));
+        var resolver = resolver(daemon);
+        var instance = resolver.readInstance(NAME);
+        var before = daemon.requests().size();
+        var menu = resolver.shellMenu(NAME, instance, TEMPLATE, null);
+        assertEquals(before, daemon.requests().size(), () -> "the menu made requests of its own:\n  "
+                + String.join("\n  ", daemon.requests().subList(before, daemon.requests().size())));
+        assertEquals("10.166.11.9", menu.context().ipv4());
+        assertEquals(TEMPLATE, menu.context().parent());
     }
 
     @Test
-    void anInstanceWithoutATemplateGetsNoMenu() throws IOException {
-        enableStatusBar();
+    void anInstanceWithoutATemplateGetsNoMenu() {
         var daemon = daemon();
         assertSame(ShellMenu.NONE, resolver(daemon).shellMenu(NAME, "", null));
         assertEquals(List.of(), daemon.requests());
     }
 
     @Test
-    void theMenuCostsNoMoreThanItsActionContext() throws IOException {
-        enableStatusBar();
+    void theMenuCostsNoMoreThanItsActionContext() {
         var contextOnly = daemon();
         resolver(contextOnly).buildActionContext(NAME, TEMPLATE);
 

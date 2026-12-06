@@ -9,7 +9,6 @@ import dev.incusspawn.incus.ShellSession;
 import dev.incusspawn.lifecycle.ZmxSocketForward;
 import dev.incusspawn.mcp.TaskJoin;
 import dev.incusspawn.tool.ActionResolver;
-import dev.incusspawn.tool.ShellMenu;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Output;
 import org.aesh.command.CommandDefinition;
@@ -92,12 +91,9 @@ public class ShellCommand extends BaseCommand {
         }
 
         BuildOutput.step("Connecting to " + name);
-        var menu = ShellMenu.NONE;
-        if (ShellMenu.enabled()) {
-            menu = new ActionResolver(incus, RuntimeServices.toolDefLoader(),
-                    RuntimeServices.toolSetups(), ImageDef.loadAll(w -> {}))
-                    .shellMenu(name, prepared.instance(), prep.templateName(), prep.workdir());
-        }
+        var menu = new ActionResolver(incus, RuntimeServices.toolDefLoader(),
+                RuntimeServices.toolSetups(), ImageDef.loadAll(w -> {}))
+                .shellMenu(name, prepared.instance(), prep.templateName(), prep.workdir());
         incus.interactiveShell(name, "agentuser", prep, menu);
         // A session the shell made, as a new one the guest named, now has a socket to link
         ZmxSocketForward.relinkAfterShell(name);

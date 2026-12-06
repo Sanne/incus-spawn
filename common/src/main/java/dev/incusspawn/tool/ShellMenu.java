@@ -1,7 +1,6 @@
 package dev.incusspawn.tool;
 
 import dev.incusspawn.Warnings;
-import dev.incusspawn.config.SpawnConfig;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -9,20 +8,15 @@ import java.util.List;
 
 /**
  * What the shell status bar's F12 menu offers in one {@code isx shell} session, and the context
- * its actions run against. Callers resolve it only when the {@value #FEATURE} feature is on and
- * pass {@link #NONE} otherwise, so a shell without the bar costs no extra Incus round trips.
+ * its actions run against. Callers build it from an instance they already read, so the menu adds
+ * no read of its own; {@link #NONE} is a shell with no template to take actions from.
  */
 public record ShellMenu(List<ToolAction> actions, ActionContext context) {
 
-    public static final String FEATURE = "shell-status-bar";
     public static final ShellMenu NONE = new ShellMenu(List.of(), null);
 
     /** Where a shell opens when the template names no {@code workdir}. */
     public static final String DEFAULT_WORKDIR = "/home/agentuser";
-
-    public static boolean enabled() {
-        return SpawnConfig.load().isFeatureEnabled(FEATURE);
-    }
 
     /**
      * The menu-eligible actions among {@code actions}: {@code url} actions with
