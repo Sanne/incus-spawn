@@ -60,8 +60,12 @@ class PlatformRoleBuildGuardTest {
         assertEquals(1, text.lines().filter(line::equals).count(),
                 "Platform.java must have exactly once the OS_NAME line macos-role-build.sh replaces: " + line);
         assertTrue(line.contains("OS_NAME") && line.contains("/proc/sys/kernel/ostype") && line.contains("SystemVersion.plist"), line);
-        // isMacOS and isLinux read only OS_NAME, so pinning it pins the role and nothing else
-        assertTrue(text.contains("return OS_NAME.contains(\"mac\");") && text.contains("return OS_NAME.contains(\"linux\");"),
+        // isMacOS and isLinux derive only from OS_NAME (stored as primitive booleans so GraalVM
+        // constant-folds them at image-build time), so pinning OS_NAME pins the role and nothing else
+        assertTrue(text.contains("IS_MAC_OS = OS_NAME.contains(\"mac\");")
+                        && text.contains("IS_LINUX = OS_NAME.contains(\"linux\");")
+                        && text.contains("return IS_MAC_OS;")
+                        && text.contains("return IS_LINUX;"),
                 "Platform's role must come from OS_NAME alone");
     }
 

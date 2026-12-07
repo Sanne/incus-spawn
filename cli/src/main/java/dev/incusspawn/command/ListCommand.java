@@ -45,8 +45,9 @@ public class ListCommand extends BaseCommand {
     /** On macOS, starts a stopped VM so Incus can answer (#1393); on Linux, nothing to do. */
     java.util.function.BooleanSupplier incusHost = ListCommand::startStoppedVm;
 
-    /** When {@code isx vm reset} last wiped the data disk, or null. */
-    java.util.function.Supplier<java.time.LocalDate> dataDiskResetOn = VmManager::dataDiskResetOn;
+    /** When {@code isx vm reset} last wiped the data disk, or null (macOS only). */
+    java.util.function.Supplier<java.time.LocalDate> dataDiskResetOn =
+            Platform.isMacOS() ? VmManager::dataDiskResetOn : () -> null;
 
     @Override
     protected CommandResult doExecute() throws Exception {
@@ -54,7 +55,8 @@ public class ListCommand extends BaseCommand {
         if (!incusHostReady()) return CommandResult.FAILURE;
         try {
             // Anything listed means the disk has been used since a reset: the reset no longer explains an empty list.
-            if (printListing(RuntimeServices.incus(), BuildOutput.results(), java.time.ZoneId.systemDefault())) {
+            if (printListing(RuntimeServices.incus(), BuildOutput.results(), java.time.ZoneId.systemDefault())
+                    && Platform.isMacOS()) {
                 VmManager.forgetDataDiskReset();
             }
         } catch (IncusException e) {
