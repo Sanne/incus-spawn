@@ -382,7 +382,6 @@ Normal lifecycle Incus request budgets are unchanged; tool declarations must be 
 
 Every build receives a registered address, fresh verifiers and proof delivery, including builds using configured defaults without explicit account pins.
 Tool environment setup precedes install hooks, Git identity lookup, clones and primes, including tools added by later layers.
-A build restart retains its credential proofs while redelivering them.
 Successful builds revoke verifiers, reset the managed Claude and Codex credential caches, remove temporary proof files, stop, and release their address.
 Failed builds are revoked before being retained for inspection; a later start through isx gives them fresh proofs.
 These build paths deliberately pay for source registration and cleanup rather than exempting builds from enforcement.
