@@ -155,13 +155,15 @@ final class DiskReserve {
     boolean hasRoom() {
         boolean room;
         Runnable say;
+        long startedWith;
         synchronized (this) {
             room = free() > keepFree;
             say = room ? null : refused(Floor.SPOOL, Floor.SPOOL.label, 1);
+            // Also when there is none: a sample may show space given back since
+            startedWith = claimResampleLocked();
         }
         if (say != null) say.run();
-        // Also when there is none: a sample may show space given back since
-        maybeResample();
+        if (startedWith >= 0) dispatchResample(startedWith);
         return room;
     }
 
@@ -186,13 +188,15 @@ final class DiskReserve {
     private boolean admit(Floor floor, String store, long n) {
         boolean admitted;
         Runnable say;
+        long startedWith;
         synchronized (this) {
             admitted = free() - n >= keepFree + floor.above;
             if (admitted) pending += n;
             say = admitted ? null : refused(floor, store, n);
+            startedWith = claimResampleLocked();
         }
         if (say != null) say.run();
-        maybeResample();
+        if (startedWith >= 0) dispatchResample(startedWith);
         return admitted;
     }
 
@@ -241,17 +245,18 @@ final class DiskReserve {
                         "They store again once the host has more disk space free");
     }
 
-    private void maybeResample() {
-        long startedWith;
-        synchronized (this) {
-            if (sampling || (written - writtenAtLastResample < RESAMPLE_BYTES
-                    && clock.getAsLong() - sampledAt < RESAMPLE_MILLIS)) {
-                return;
-            }
-            sampling = true;
-            writtenAtLastResample = written;
-            startedWith = written;
+    /** Checks under {@code this}'s monitor whether a new sample is due; returns {@code written} when claimed, else -1. */
+    private long claimResampleLocked() {
+        if (sampling || (written - writtenAtLastResample < RESAMPLE_BYTES
+                && clock.getAsLong() - sampledAt < RESAMPLE_MILLIS)) {
+            return -1;
         }
+        sampling = true;
+        writtenAtLastResample = written;
+        return written;
+    }
+
+    private void dispatchResample(long startedWith) {
         try {
             blocking.run(() -> sample(startedWith));
         } catch (RuntimeException e) {
@@ -328,17 +333,26 @@ final class DiskReserve {
     }
 
     /**
-     * Space reserved piecemeal for one file whose final size need not be known up front. Each
-     * write that reaches the disk moves its share from pending to written, as the spool's do, so
-     * a sample taken meanwhile does not count those bytes twice; what is still pending is given
-     * back once the file is kept or dropped. Space a dropped file gave back counts from the next
-     * sample on.
+     * How much a streaming write lets land before it moves it from pending to written, so it does
+     * not take the reserve's monitor for every socket chunk. A sample taken meanwhile sees those
+     * bytes on disk while they are still pending and counts them twice, at most this much per
+     * write under way: it refuses early, never late. Far below {@link #RESAMPLE_BYTES}.
+     */
+    static final long WRITE_BATCH_BYTES = 256 * 1024;
+
+    /**
+     * Space reserved piecemeal for one file whose final size need not be known up front. What
+     * reaches the disk moves from pending to written once per {@link #WRITE_BATCH_BYTES}, so a
+     * sample taken meanwhile may count up to that much twice and refuse early, never late; the
+     * rest, written or still pending, is settled once the file is kept or dropped. Space a dropped
+     * file gave back counts from the next sample on.
      */
     final class Claim {
         // What the warnings call the cache it writes for
         private final String store;
-        // Reserved and not yet written, and the whole claimed so far
+        // Reserved and not yet written, buffered written bytes not yet reported, and total claimed
         private long pending;
+        private long unflushed;
         private long claimed;
 
         Claim(String store) {
@@ -361,20 +375,30 @@ final class DiskReserve {
         /** {@code n} of its bytes reached the disk. */
         synchronized void wrote(long n) {
             var share = Math.min(n, pending);
-            written(share);
             pending -= share;
+            unflushed += share;
+            if (unflushed >= WRITE_BATCH_BYTES) {
+                written(unflushed);
+                unflushed = 0;
+            }
         }
 
         /** The file stays on disk: what is still pending counts as written. */
         synchronized void kept() {
-            written(pending);
+            var total = unflushed + pending;
+            unflushed = 0;
             pending = 0;
+            if (total > 0) written(total);
         }
 
         /** The file is gone, or never was. */
         synchronized void dropped() {
-            abandoned(pending);
+            var flushed = unflushed;
+            var left = pending;
+            unflushed = 0;
             pending = 0;
+            if (flushed > 0) written(flushed);
+            if (left > 0) abandoned(left);
         }
     }
 

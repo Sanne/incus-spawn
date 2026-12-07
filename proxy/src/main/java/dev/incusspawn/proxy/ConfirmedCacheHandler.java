@@ -445,8 +445,9 @@ final class ConfirmedCacheHandler {
         final AsyncFile file;
         // What openFill reserved for this fill, given back once by release
         final long reserved;
-        // Of it, what has reached the disk and was handed to the reserve as written
+        // Of it, what has reached the disk, and of that what is not yet handed to the reserve as written
         long onDisk;
+        long unflushedOnDisk;
         long written;
         boolean failed;
         boolean over;
@@ -474,21 +475,33 @@ final class ConfirmedCacheHandler {
             if (released) return;
             released = true;
             inFlight.addAndGet(-reserved);
+            var flushed = unflushedOnDisk;
+            unflushedOnDisk = 0;
             var rest = reserved - onDisk;
-            if (kept) reserve.written(rest);
-            else reserve.abandoned(rest);
+            if (kept) {
+                if (flushed + rest > 0) reserve.written(flushed + rest);
+            } else {
+                if (flushed > 0) reserve.written(flushed);
+                if (rest > 0) reserve.abandoned(rest);
+            }
         }
 
         void write(Buffer chunk) {
             if (over || failed) return;
-            written += chunk.length();
-            // Handed over as it lands, as the spool's writes are: a sample taken meanwhile sees
-            // these bytes on disk, and would count them twice while they stayed pending
+            var len = chunk.length();
+            written += len;
+            // Handed over in batches of WRITE_BATCH_BYTES as it lands, not under the shared
+            // reserve's monitor per socket chunk: a sample taken meanwhile sees the batch on disk
+            // while it is still pending, and counts it twice, so it refuses early, never late
             file.write(chunk).onSuccess(v -> {
                 if (released) return;
-                var share = Math.min(chunk.length(), reserved - onDisk);
-                reserve.written(share);
+                var share = Math.min(len, reserved - onDisk);
                 onDisk += share;
+                unflushedOnDisk += share;
+                if (unflushedOnDisk >= DiskReserve.WRITE_BATCH_BYTES) {
+                    reserve.written(unflushedOnDisk);
+                    unflushedOnDisk = 0;
+                }
             });
         }
 

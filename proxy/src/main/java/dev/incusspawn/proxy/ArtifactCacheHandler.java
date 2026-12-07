@@ -860,6 +860,8 @@ class ArtifactCacheHandler {
         private Path tempFile;
         // The temp file's disk space, from the cache's reserve; settled by finalizeCacheFile or discardTempFile
         private DiskReserve.Claim claim;
+        // Event-loop mirror of claim.claimed(), avoiding a synchronized read on every socket chunk
+        private long claimedBytes;
         private boolean discarded;
         // The disk had no room for the rest: what is left goes to the client alone, and nothing is cached
         private boolean uncached;
@@ -937,8 +939,9 @@ class ArtifactCacheHandler {
             diskReserve().compose(disk -> {
                 claim = disk.new Claim("the artifact cache");
                 // A known length is reserved whole before anything is written; any other as it arrives
-                if (length >= 0 && !claim.grow(length)) {
-                    return Future.failedFuture(new NoDiskRoom());
+                if (length >= 0) {
+                    if (!claim.grow(length)) return Future.failedFuture(new NoDiskRoom());
+                    claimedBytes = length;
                 }
                 return vertx.executeBlocking(() -> {
                     Files.createDirectories(cacheFile.getParent());
@@ -1008,10 +1011,14 @@ class ArtifactCacheHandler {
                 received += chunk.length();
                 resumes = 0;
                 clientActive = upstreamActive = System.nanoTime();
-                if (!uncached && received > claim.claimed()
-                        && !claim.grow(Math.max(received - claim.claimed(), CLAIM_STEP))) {
-                    stopCaching();
-                    if (failed) return;
+                if (!uncached && received > claimedBytes) {
+                    var more = Math.max(received - claimedBytes, CLAIM_STEP);
+                    if (!claim.grow(more)) {
+                        stopCaching();
+                        if (failed) return;
+                    } else {
+                        claimedBytes += more;
+                    }
                 }
                 if (!clientGone) clientResp.write(chunk);
                 if (!uncached) {
