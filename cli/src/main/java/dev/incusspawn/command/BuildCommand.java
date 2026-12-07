@@ -2552,6 +2552,18 @@ public class BuildCommand extends BaseCommand {
 
     private void prepareContainerForPackageInstall(Container container) {
         container.sh(
+                // Mask /dev/.incus-mounts for nested container runtimes (podman, Docker).
+                // Incus mounts a tmpfs there owned by the host root (nobody:nobody inside
+                // the user namespace), with 0711.  Container-root cannot open it, and crun
+                // fails when setting up /dev for a nested container.  A oneshot service
+                // re-masks it on every boot, since Incus recreates the mount at each start.
+                "printf '[Unit]\\nDescription=Mask Incus mount tracking for nested containers\\n" +
+                "ConditionPathIsDirectory=/dev/.incus-mounts\\n\\n" +
+                "[Service]\\nType=oneshot\\n" +
+                "ExecStart=mount -t tmpfs -o mode=0755,size=1k tmpfs /dev/.incus-mounts\\n" +
+                "RemainAfterExit=yes\\n\\n[Install]\\nWantedBy=multi-user.target\\n' " +
+                "> /etc/systemd/system/mask-incus-mounts.service; " +
+                "systemctl enable --now mask-incus-mounts.service 2>/dev/null; " +
                 "mkdir -p /etc/tmpfiles.d; " +
                 "for f in $(grep -rl '/dev/net/tun\\|/dev/fuse' /usr/lib/tmpfiles.d/ 2>/dev/null); do " +
                 "  test -f /etc/tmpfiles.d/$(basename \"$f\") || " +
