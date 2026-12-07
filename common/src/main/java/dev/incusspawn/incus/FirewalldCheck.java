@@ -1,8 +1,10 @@
 package dev.incusspawn.incus;
 
 import dev.incusspawn.util.HostPath;
+import dev.incusspawn.util.Subprocess;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.List;
 import java.util.Set;
 
@@ -73,34 +75,47 @@ public final class FirewalldCheck {
             if (!HostPath.isOnPath(command.getFirst())) continue;
             // A process that may not elevate asks as the user only (#2074)
             if (dev.incusspawn.util.Privilege.forbidden() && dev.incusspawn.util.Privilege.elevates(command)) continue;
-            try {
-                var pb = new ProcessBuilder(command);
-                pb.redirectError(ProcessBuilder.Redirect.DISCARD);
-                pb.redirectInput(ProcessBuilder.Redirect.from(new java.io.File("/dev/null")));
-                var process = pb.start();
-                var output = new String(process.getInputStream().readAllBytes());
-                if (process.waitFor() == 0) return output;
-            } catch (IOException e) {
-                // the next attempt, or none
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return null;
+            switch (Subprocess.command(command).timeout(QUERY_LIMIT).noInput().capture(RULES_LIMIT, 0).run()) {
+                // Only stdout's size counts: a warning on stderr, kept in no bytes, does not make the rules unknown
+                case Subprocess.Outcome.Exited e when e.code() == 0 && e.out().stdoutBytes() <= RULES_LIMIT -> {
+                    return e.out().stdout();
+                }
+                case Subprocess.Outcome.Interrupted i -> {
+                    return null;
+                }
+                default -> {
+                    // the next attempt, or none
+                }
             }
         }
         return null;
     }
+
+    /** How long one query may take: firewall-cmd asks the daemon over D-Bus, which answers in about a second. */
+    static final Duration QUERY_LIMIT = Duration.ofSeconds(30);
+    /** The most of the direct rules kept; a ruleset past it is read as unknown rather than cut short. */
+    private static final int RULES_LIMIT = 1024 * 1024;
+    /** The most of systemctl's answer kept: one word. */
+    private static final int STATE_LIMIT = 4096;
 
     /** The states systemctl is-active counts as active: a reload keeps the rules loaded. */
     private static final Set<String> RUNNING = Set.of("active", "reloading", "refreshing");
 
     static State probeState(List<String> command) throws IOException, InterruptedException {
         if (!HostPath.isOnPath(command.getFirst())) return State.INACTIVE;
-        var pb = new ProcessBuilder(command);
-        pb.redirectError(ProcessBuilder.Redirect.DISCARD);
-        var process = pb.start();
-        var output = new String(process.getInputStream().readAllBytes()).strip();
+        var exited = switch (Subprocess.command(command).timeout(QUERY_LIMIT).noInput().capture(STATE_LIMIT, 0).run()) {
+            case Subprocess.Outcome.Exited e -> e;
+            case Subprocess.Outcome.FailedToStart f -> throw f.cause();
+            case Subprocess.Outcome.Interrupted i -> {
+                Thread.interrupted(); // the exception carries it now
+                throw new InterruptedException(command.getFirst() + " was interrupted");
+            }
+            case Subprocess.Outcome.TimedOut t -> throw new IOException(command.getFirst() + " did not answer in " + t.after().toSeconds() + " seconds");
+            case Subprocess.Outcome.Cancelled c -> throw new IOException(command.getFirst() + " was cancelled");
+        };
+        var output = exited.out().stdout().strip();
         // it prints the state either way, and exits non-zero for every state but active
-        if (process.waitFor() == 0 && RUNNING.contains(output)) return State.ACTIVE;
+        if (exited.code() == 0 && RUNNING.contains(output)) return State.ACTIVE;
         return "failed".equals(output) ? State.FAILED : State.INACTIVE;
     }
 

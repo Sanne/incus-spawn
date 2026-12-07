@@ -2,10 +2,12 @@ package dev.incusspawn.incus;
 
 import dev.incusspawn.util.CpuInfo;
 import dev.incusspawn.util.MemorySize;
+import dev.incusspawn.util.Subprocess;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.regex.Pattern;
 
 /**
@@ -152,16 +154,13 @@ public final class ResourceLimits {
                 // fall through
             }
         }
-        try {
-            var pb = new ProcessBuilder("sysctl", "-n", "hw.memsize");
-            pb.redirectErrorStream(true);
-            var process = pb.start();
-            var output = new String(process.getInputStream().readAllBytes()).strip();
-            if (process.waitFor() == 0 && !output.isBlank()) {
-                return Long.parseLong(output);
+        if (Subprocess.probe(List.of("sysctl", "-n", "hw.memsize")).run() instanceof Subprocess.Outcome.Exited e
+                && e.code() == 0 && !e.out().stdout().isBlank()) {
+            try {
+                return Long.parseLong(e.out().stdout().strip());
+            } catch (NumberFormatException notANumber) {
+                // fall through
             }
-        } catch (Exception e) {
-            // fall through
         }
         return -1;
     }

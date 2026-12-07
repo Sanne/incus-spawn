@@ -1,8 +1,12 @@
 package dev.incusspawn.vm;
 
+import dev.incusspawn.util.Subprocess;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
 import java.util.regex.Pattern;
 
 /**
@@ -12,6 +16,9 @@ import java.util.regex.Pattern;
  */
 public final class VmNetwork {
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
+    private static final Duration IFCONFIG_LIMIT = Duration.ofSeconds(5);
+    /** Room for every interface of a host with many: the address sought may be listed first. */
+    private static final int IFCONFIG_OUTPUT = 4 * 1024 * 1024;
 
     private VmNetwork() {}
 
@@ -98,20 +105,18 @@ public final class VmNetwork {
         var vmIp = discoverVmIp();
         if (vmIp == null) return null;
         var vmPrefix = vmIp.substring(0, vmIp.lastIndexOf('.') + 1);
-        try {
-            var pb = new ProcessBuilder("ifconfig");
-            pb.redirectErrorStream(true);
-            var proc = pb.start();
-            var output = new String(proc.getInputStream().readAllBytes());
-            proc.waitFor();
-            for (var line : output.split("\n")) {
-                line = line.strip();
-                if (line.startsWith("inet ") && line.contains(vmPrefix)) {
-                    var parts = WHITESPACE.split(line);
-                    if (parts.length >= 2) return parts[1];
-                }
+        // What it printed is read whatever it exited with, as before
+        var output = switch (Subprocess.command(List.of("ifconfig")).timeout(IFCONFIG_LIMIT).noInput().merged(IFCONFIG_OUTPUT).run()) {
+            case Subprocess.Outcome.Exited e -> e.out().stdout();
+            default -> "";
+        };
+        for (var line : output.split("\n")) {
+            line = line.strip();
+            if (line.startsWith("inet ") && line.contains(vmPrefix)) {
+                var parts = WHITESPACE.split(line);
+                if (parts.length >= 2) return parts[1];
             }
-        } catch (Exception ignored) {}
+        }
         return null;
     }
 }

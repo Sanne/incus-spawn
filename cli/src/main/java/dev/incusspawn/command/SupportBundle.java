@@ -13,10 +13,12 @@ import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.proxy.ProxyHealthCheck;
 import dev.incusspawn.proxy.ProxyService;
 
+import dev.incusspawn.util.Subprocess;
+
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayDeque;
@@ -44,6 +46,14 @@ final class SupportBundle {
     static final String ISSUE_URL = "https://github.com/Sanne/incus-spawn/issues";
 
     private static final int LOG_TAIL_LINES = 1000;
+    /** The most of a log's tail kept, for lines far longer than usual. */
+    private static final int LOG_TAIL_BYTES = 4 * 1024 * 1024;
+    /** How long tail may take: it reads the end of one local file. */
+    private static final Duration TAIL_TIME = Duration.ofSeconds(30);
+    /** How long tar may take to pack the bundle: a few megabytes of local files. */
+    private static final Duration ARCHIVE_TIME = Duration.ofMinutes(2);
+    /** The most of tar's messages kept for the error. */
+    private static final int TAR_MESSAGES = 16 * 1024;
 
     record Result(Path archive, List<String> redactedPaths, int scrubCount, int fileCount) {}
 
@@ -296,15 +306,10 @@ final class SupportBundle {
 
     /** Null when {@code tail} is unavailable or fails, so the caller can fall back. */
     private static String runTail(Path src) {
-        try {
-            var pb = new ProcessBuilder("tail", "-n", String.valueOf(LOG_TAIL_LINES), src.toString());
-            pb.redirectError(ProcessBuilder.Redirect.DISCARD);
-            var process = pb.start();
-            var output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            return process.waitFor() == 0 ? output : null;
-        } catch (Exception e) {
-            return null;
-        }
+        // Past the limit the end of the log is kept, which is the part a bundle is for
+        var outcome = Subprocess.command(List.of("tail", "-n", String.valueOf(LOG_TAIL_LINES), src.toString()))
+                .timeout(TAIL_TIME).noInput().capture(LOG_TAIL_BYTES, 0).run();
+        return outcome instanceof Subprocess.Outcome.Exited e && e.code() == 0 ? e.out().stdout() : null;
     }
 
     private static String readTail(Path src) throws IOException {
@@ -321,13 +326,11 @@ final class SupportBundle {
 
     // ---- Archive ----
 
-    private static void archiveDirectory(Path dir, Path archive) throws Exception {
-        var pb = new ProcessBuilder("tar", "czf", archive.toString(), "-C", dir.toString(), ".");
-        pb.redirectErrorStream(true);
-        var process = pb.start();
-        var output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        if (process.waitFor() != 0) {
-            throw new IOException("tar failed: " + output.strip());
+    private static void archiveDirectory(Path dir, Path archive) throws IOException {
+        var exited = Subprocess.command(List.of("tar", "czf", archive.toString(), "-C", dir.toString(), "."))
+                .timeout(ARCHIVE_TIME).noInput().merged(TAR_MESSAGES).run().orThrow(why -> new IllegalStateException("tar " + why));
+        if (exited.code() != 0) {
+            throw new IOException("tar failed: " + exited.out().stdout().strip());
         }
     }
 }
