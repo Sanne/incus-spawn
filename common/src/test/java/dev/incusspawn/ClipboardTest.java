@@ -43,6 +43,8 @@ class ClipboardTest {
     void noClipboardOverSsh() {
         assertNull(command(Map.of("SSH_TTY", "/dev/pts/1", "WAYLAND_DISPLAY", "wayland-0", "DISPLAY", ":0"), ALL));
         assertNull(command(Map.of("SSH_CONNECTION", "10.0.0.1 50000 10.0.0.2 22", "DISPLAY", ":0"), ALL));
+        // ssh <name> reaches sshd -i on the exec's pipes, which has no address to report
+        assertNull(command(Map.of("SSH_CONNECTION", "UNKNOWN 65535 UNKNOWN 65535", "DISPLAY", ":0"), ALL));
     }
 
     @Test
