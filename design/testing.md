@@ -54,13 +54,21 @@ A local action keeps the pair in one place with no third-party dependency in the
 Diagnostic uploads keep a single attempt, since nothing downloads them.
 `WorkflowArtifactUploadRetryTest` checks both the action and that no deliverable upload bypasses it.
 
-**GraalVM's setup is retried once.**
+**GraalVM's setup is cached and retried once.**
 Oracle's GraalVM download has answered `Unexpected HTTP response: 500` for longer than `setup-graalvm`'s own three tries, about 30 seconds, failing a job before any build step ran (#2873).
 So every workflow sets GraalVM up through the local composite action `.github/actions/setup-graalvm-retry`, the same shape as the artifact upload's.
 Its first attempt continues on error, and a second one runs only when it failed, after the pause the action sets, with the same pinned action and the same inputs.
 The retry downloads and checks exactly what the first attempt would have, so no check is loosened, and two failures still fail the job.
-A cache of the distribution was the alternative: it would serve a restored copy that no attempt of the action had checked, and the runner's own cache is gone with the runner.
-`WorkflowGraalVmSetupRetryTest` checks both the action and that no workflow calls `setup-graalvm` directly.
+Oracle's API has also answered an HTML page instead of JSON for over an hour, past the retry, failing every job that sets GraalVM up (#3013).
+So the action first restores the directory `setup-graalvm` installs into from an `actions/cache` entry keyed on its inputs and the runner's OS and architecture.
+`setup-graalvm` looks in that directory before it asks Oracle anything, so a hit sends no request to Oracle.
+On a miss, the install is saved as soon as the setup succeeded, so a job that fails later still fills the cache.
+What this gives up is the per-run check: a hit serves a copy that was checked against Oracle's checksum when it was saved, not on this run.
+It also gives up the newest build: Oracle answers a version such as `25.6` with its latest build of that line, so the key holds the month and a cached build lags a release's by a month at most.
+GitHub keeps a pull request's saves in that pull request's scope, so only runs on `main` feed other branches.
+A release passes `cache: 'false'` and builds with a GraalVM it downloaded and checked itself, as it keeps no Maven cache either.
+A self-hosted runner keeps its tool cache between jobs and skips the cache steps.
+`WorkflowGraalVmSetupRetryTest` checks the action, its cache key, that a release does not use the cache, and that no workflow calls `setup-graalvm` directly.
 
 **A runner installs packages within a time bound.**
 A hosted Ubuntu runner reads its archive from a mirror list, Azure's mirror first.

@@ -1,11 +1,16 @@
-# graalvm/setup-graalvm, tried once more when the first attempt fails (#2873).
-# Oracle's download sometimes answers "Unexpected HTTP response: 500" for a while; the action's own
-# three tries span about 30 seconds, so the job failed before any build step ran. The retry runs the
-# same action with the same inputs, so it downloads and checks exactly what the first attempt would
-# have, and does not continue on error, so two failures still fail the job.
+# graalvm/setup-graalvm, from a cache when one holds this GraalVM (#3013), and tried once more when
+# the first attempt fails (#2873).
+# Oracle's download sometimes fails for a while: "Unexpected HTTP response: 500" (#2873), or an HTML
+# page where its API answers JSON (#3013), for longer than the retry waits out.
+# The action looks in the runner's tool cache before it asks Oracle anything, so the cache restores
+# the directory it installed into, and a hit makes no request to Oracle at all.
+# Only an install the action made, its download checked against Oracle's checksum, is saved, and only
+# on a miss; a pull request's save stays in its own scope, so only main's runs feed other branches.
+# The retry runs the same action with the same inputs, so it downloads and checks exactly what the
+# first attempt would have, and does not continue on error, so two failures still fail the job.
 # Every workflow sets up GraalVM through here (WorkflowGraalVmSetupRetryTest).
-name: Set up GraalVM, retried once
-description: graalvm/setup-graalvm with one retry on failure
+name: Set up GraalVM, cached and retried once
+description: graalvm/setup-graalvm from a cache of its install, with one retry on failure
 inputs:
   version:
     description: GraalVM version, as graalvm/setup-graalvm takes it
@@ -16,9 +21,28 @@ inputs:
   distribution:
     description: GraalVM distribution, as graalvm/setup-graalvm takes it
     required: true
+  cache:
+    description: "'false' to download from Oracle, checked, on every run, as a release build does"
+    required: false
+    default: 'true'
 runs:
   using: composite
   steps:
+    # Oracle answers a version such as '25.6' with its newest build of that line, which a release
+    # downloads fresh; the month in the key lets a cached build lag that by a month at most.
+    - id: month
+      if: inputs.cache == 'true' && runner.environment == 'github-hosted'
+      shell: bash
+      run: echo "month=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+
+    # A self-hosted runner keeps its tool cache between jobs, so only GitHub's runners need this one.
+    - id: cache
+      if: inputs.cache == 'true' && runner.environment == 'github-hosted'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.tool_cache }}/graalvm*
+        key: graalvm-${{ inputs.distribution }}-${{ inputs.version }}-java${{ inputs.java-version }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.month.outputs.month }}
+
     - id: setup
       continue-on-error: true
       uses: graalvm/setup-graalvm@aa9f8f0403ea5923f3136e7d965d41f98c28ac37 # v1.6.11
@@ -32,9 +56,17 @@ runs:
       shell: bash
       run: sleep 60
 
-    - if: steps.setup.outcome == 'failure'
+    - id: retry
+      if: steps.setup.outcome == 'failure'
       uses: graalvm/setup-graalvm@aa9f8f0403ea5923f3136e7d965d41f98c28ac37 # v1.6.11
       with:
         version: ${{ inputs.version }}
         java-version: ${{ inputs.java-version }}
         distribution: ${{ inputs.distribution }}
+
+    # Saved at once, not at the job's end, so a job that fails later still fills the cache.
+    - if: steps.cache.outcome == 'success' && steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.tool_cache }}/graalvm*
+        key: ${{ steps.cache.outputs.cache-primary-key }}
