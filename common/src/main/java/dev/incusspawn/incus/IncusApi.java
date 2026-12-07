@@ -133,16 +133,27 @@ class IncusApi {
      * Uses a short timeout for the probe so a wedged vsock fails fast instead of hanging.
      */
     static IncusApi tryConnect() {
-        var socketCandidates = new ArrayList<String>(UnixSocketTransport.SOCKET_CANDIDATES.size() + 1);
-        var vsockSocket = Environment.vmVsockSocket();
+        // Remembered here, never by the explicit-list probe: a test's fake daemon must not become
+        // the version a later daemonVersion() reports
+        var api = probeDaemon();
+        if (api != null) IncusClient.rememberConnected(api);
+        return api;
+    }
+
+    private static IncusApi probeDaemon() {
         if (dev.incusspawn.Platform.isMacOS()) {
+            var socketCandidates = new ArrayList<String>(UnixSocketTransport.SOCKET_CANDIDATES.size() + 1);
+            var vsockSocket = Environment.vmVsockSocket();
             if (Files.exists(vsockSocket)) socketCandidates.add(vsockSocket.toString());
             socketCandidates.addAll(UnixSocketTransport.SOCKET_CANDIDATES);
-        } else {
-            socketCandidates.addAll(UnixSocketTransport.SOCKET_CANDIDATES);
-            if (Files.exists(vsockSocket)) socketCandidates.add(vsockSocket.toString());
+            return tryConnect(socketCandidates);
         }
-        return tryConnect(socketCandidates);
+        // On Linux, probe the standard daemon sockets first so short-lived commands never read
+        // user.home (getpwuid) or stat the macOS VM socket path unless all local sockets miss.
+        var connected = tryConnect(UnixSocketTransport.SOCKET_CANDIDATES);
+        if (connected != null) return connected;
+        var vsockSocket = Environment.vmVsockSocket();
+        return Files.exists(vsockSocket) ? tryConnect(List.of(vsockSocket.toString())) : null;
     }
 
     // Package-private for testing: probe an explicit candidate list.
