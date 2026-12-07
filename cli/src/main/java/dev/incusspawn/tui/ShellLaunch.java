@@ -53,6 +53,7 @@ final class ShellLaunch {
                 try {
                     var info = ProxyHealthCheck.fetchProxyInfo(healthAddr, 500);
                     boolean isError = info != null && info.hasAuthError();
+                    if (Thread.currentThread().isInterrupted()) break;
                     if (isError && !wasError) {
                         BuildOutput.windowTitle("⚠ " + info.authRemediationHint() + " — " + baseTitle);
                     } else if (!isError && wasError) {
@@ -180,7 +181,11 @@ final class ShellLaunch {
             // A session the shell made, as a new one the guest named, now has a socket to link
             ZmxSocketForward.relinkAfterShell(name);
         } finally {
-            if (titleMonitor != null) titleMonitor.interrupt();
+            if (titleMonitor != null) {
+                titleMonitor.interrupt();
+                // So no write of the shell's title lands after the TUI's
+                try { titleMonitor.join(1000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            }
         }
     }
 
