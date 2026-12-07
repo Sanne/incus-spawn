@@ -161,12 +161,12 @@ BusyBox init handles PID 1 responsibilities (zombie reaping, signal forwarding) 
 4. Apply sysctl settings (IP forwarding for Incus bridge NAT)
 5. Enable the swap disk (`/dev/vdb`, `mkswap` on first boot, and again when `swapon` refuses a torn header), discarding its old pages once (`swapon --discard=once`), when the disk is attached: both isx backends attach it, CI's `vm.sh` test boot does not
 6. Mount the data disk (`/dev/vdc`, `mkfs.btrfs` on first boot) on `/var/lib/incus` with the root disk's options, then grow it to the device size, when the disk is attached (as for swap); then keep its reserve (`/var/lib/incus/.isx-reserve`, 1 GiB, `fallocate`d and never written): deleted when under 2 GiB is free, so `incusd` can start on a full disk, and made again once 6 GiB is free (#2555, design/storage.md "A full disk is refused before it happens")
-7. Bring up loopback and DHCP on the first network interface (`udhcpc`)
+7. Bring up loopback, and start DHCP on the first network interface (`udhcpc`) in the background, so it overlaps the clock setup and the start of `dbus-daemon`, `lxcfs` and `incusd`
 8. Seed clock from kernel cmdline (`isx.time`) and start `qemu-ga` for the host's `guest-set-time`
-9. Start `chronyd` for NTP clock sync (see [Clock Synchronization](#clock-synchronization))
-10. Start `dbus-daemon` (required by Incus)
-11. Start `lxcfs` (required by Incus for /proc virtualization)
-12. Start `incusd`
+9. Start `dbus-daemon` (required by Incus)
+10. Start `lxcfs` (required by Incus for /proc virtualization), and wait for its `/run/lxcfs.pid`, since `incusd` checks for lxcfs only when it starts
+11. Start `incusd`
+12. Wait for DHCP to finish, then start `chronyd` for NTP clock sync (see [Clock Synchronization](#clock-synchronization)); `incus-spawn-vm-init` needs the default route for the remote proxy's DNAT
 13. Run `incus-spawn-vm-init` (bridge, storage pool, iptables), which starts the control agent before it waits for `incusd`, so the agent answers even when Incus cannot start on a full data disk (#2555); its `forwarder-restart` answers `error: forwarder not started yet` until the Incus forwarder has started once, so a restart in that window cannot leave two forwarders on one port: `isx-start-vsock-forwarder` writes `/run/isx-forwarder-started` just before its `exec`. A boot whose wait for Incus gives up gets no forwarder at all, since vm-init never set up the bridge, the pool or the redirect to the proxy; a VM restart brings Incus back
 14. Run smoke test if `isx.smoke_test` is on kernel cmdline
 15. Schedule diagnostics dump (30s delay, background)
@@ -430,6 +430,8 @@ With the custom kernel (no initrd, no modules), musl libc, and BusyBox init on b
 0.82s   incusd forked
 2.35s   ISX READY (incusd ready, bridge configured, storage pool online)
 ```
+
+These times were measured when DHCP still held the boot. It now runs beside the start of `dbus-daemon`, `lxcfs` and `incusd`, so `network up` can print after `incusd started`.
 
 First boot is ~3.9s (creates bridge and storage pool). Subsequent boots are ~2.4s (skips creation).
 
