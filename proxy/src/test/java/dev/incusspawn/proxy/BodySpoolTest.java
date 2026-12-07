@@ -874,6 +874,28 @@ class BodySpoolTest {
         assertEquals(80 * MIB, claim.claimed());
     }
 
+    /** Sub-batch writes flush when the batch threshold is crossed or the claim settles. */
+    @Test
+    void claimBatchesSmallWritesAndFlushesOnSettle() throws Exception {
+        var base = 3 * GIB + DiskReserve.SPOOL_SHARE;
+        var disk = new Disk(base + 10 * MIB, 20 * GIB);
+        var reserve = new DiskReserve("the artifact cache", disk, task -> { }, () -> 0L);
+        var claim = reserve.new Claim("the artifact cache");
+        assertTrue(claim.grow(1 * MIB));
+        // Small chunks below WRITE_BATCH_BYTES stay buffered inside the claim until threshold or settle
+        claim.wrote(64 * 1024);
+        claim.wrote(64 * 1024);
+        assertEquals(1 * MIB, reserve.pending());
+        // Crossing WRITE_BATCH_BYTES (256 KiB) flushes the batch to the shared reserve
+        claim.wrote(128 * 1024);
+        assertEquals(1 * MIB - 256 * 1024, reserve.pending());
+        // Remaining unflushed chunk flushes as written and unused pending is abandoned on dropped()
+        claim.wrote(32 * 1024);
+        claim.dropped();
+        assertEquals(0, reserve.pending());
+        assertEquals(base + 10 * MIB - (256 * 1024 + 32 * 1024), reserve.free());
+    }
+
     /** The stores on one filesystem get one reserve, whichever directory each writes to (#2982). */
     @Test
     void storesOnOneFilesystemShareOneReserve(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {

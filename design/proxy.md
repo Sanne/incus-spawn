@@ -597,6 +597,8 @@ A spool is only ever used on its own event loop: a replay asked for elsewhere (t
 So the heap held for bodies is the budget plus what Netty holds for any connection, a few TLS records each, whatever the size or the number of bodies.
 `DiskReserve` keeps the host's disk from filling: the spool leaves free min(15% of the filesystem, 4 GiB), journald's `SystemKeepFree` default, the rule the same host's logger keeps (3 GiB on 20 GiB, 4 GiB on 2 TiB; 5% would keep about 100 GiB on 2 TiB).
 Free space is sampled off the event loop every 8 MiB written or every second, and a write is admitted only if the sample, less every write pending and every write completed since the sample began, leaves the reserve free.
+A cache's streaming write hands what landed from pending to written once per `DiskReserve.WRITE_BATCH_BYTES` and when it ends, rather than taking the shared reserve's lock for every socket chunk.
+A sample taken meanwhile counts a batch twice, on disk and still pending, so the error refuses a write early and never admits one past the reserve.
 The confirmed cache and the artifact cache keep the same reserve, and every store on one filesystem shares one `DiskReserve` (`DiskReserve.of`, keyed by the filesystem), so each counts the others' pending writes (#2982).
 Two reserves of one disk would each see the whole headroom, and a large download in one cache and a large fill in the other could together write past it, as one fill alone could before pending fills were counted.
 The confirmed cache asks for the filesystem of its directory, and the artifact cache for that of `~/.cache/incus-spawn`, so a cache root under it symlinked onto another disk is not guarded.
@@ -1678,7 +1680,7 @@ What it gives up: every download still costs one round trip, and nothing is serv
 **What may be stored.**
 A `200` with a strong, quoted `ETag`, a `Content-Length` within `max-size`, no `Content-Encoding` and no `Content-Range`, no `Cache-Control: no-store`, and no `Vary` beyond `Accept-Encoding`.
 A copy is committed only when every byte arrived.
-Each fill's length is reserved before its file exists, on two counts kept across every fill under way: together they stay within `max-size`, and the host keeps the free-space reserve the caches keep (the shared per-filesystem `DiskReserve` at the caches' floor, "A body the proxy must hold" above, `admitCache` before, `written` as each write lands, and the rest `written` or `abandoned` at the end).
+Each fill's length is reserved before its file exists, on two counts kept across every fill under way: together they stay within `max-size`, and the host keeps the free-space reserve the caches keep (the shared per-filesystem `DiskReserve` at the caches' floor, "A body the proxy must hold" above, `admitCache` before, `written` in batches as writes land, and the rest `written` or `abandoned` at the end).
 A check of free space alone saw only one fill, since those under way had written nothing yet, so a guest asking one byte of many large blobs could have started a fill for each and written past both limits.
 A commit evicts down to `max-size` less what the other fills under way will add.
 A fill's file write is paced like the client: while its queue is full, upstream's response is held back (`ResponseHold`), on the relayed download as on a background fill, so a slow disk never queues an object in the heap.
