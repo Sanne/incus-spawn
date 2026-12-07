@@ -703,20 +703,21 @@ It waits for what people need after template-level remotes, since remote names a
 ## Build Flow
 
 **`buildFromScratch` (root image, no parent):**
-1. Import and launch base image (pre-baked with agentuser, systemd-networkd, service masks)
-2. Install trust anchors: MITM proxy CA and, when `host-ca: { propagate: true }`, host CA certs — each as `isx-<sha256>.crt`
-3. Configure security (idmap, nesting, syscall interception, no capability dropping) — *skipped for VMs*
-4. Prepare container for package install (tmpfiles overrides, temporary DHCP network config, man dirs) — *skipped for VMs*
-5. Configure DNS (disable systemd-resolved, point at Incus bridge gateway)
-6. Upgrade system packages
-7. Install image-defined packages via dnf
-8. Install image-defined tools (resolved from YAML/Java)
-9. Clone declared repos (with reference optimization — see below)
-10. Configure terminal title (`PROMPT_COMMAND` in `.bashrc` sets `isx:<hostname>`)
-11. Pre-trust cloned repo directories in `.claude.json` and `.codex/config.toml` (when the corresponding tool is installed)
-12. Write the agent instructions (`/etc/isx/agent-instructions.md`, linked into each agent's location) — see below
-13. Clean caches (dnf, /tmp)
-14. Tag metadata (version, SHA, definition fingerprint, CA fingerprint, build source), stop
+1. Import and create the build instance from the base image (pre-baked with agentuser, systemd-networkd, service masks)
+2. Configure security (`raw.idmap`, `security.idmap.size`, nesting, syscall interception on Linux, no capability dropping) and attach `/dev/net/tun` before the first start — *skipped for VMs*
+3. Attach boot-time devices (DNF cache, host resources) and start once, avoiding a second boot and a second rootfs idmap shift, with `raw.idmap` already in effect for host resources
+4. Prepare container for package install (tmpfiles overrides, temporary DHCP network config, man dirs) and wait for systemd — *skipped for VMs*
+5. Install trust anchors: MITM proxy CA and, when `host-ca: { propagate: true }`, host CA certs — each as `isx-<sha256>.crt` (overlapping with container DHCP)
+6. Wait for container IPv4, configure DNS (disable systemd-resolved, point at Incus bridge gateway), and verify network
+7. Upgrade system packages
+8. Install image-defined packages via dnf
+9. Install image-defined tools (resolved from YAML/Java)
+10. Clone declared repos (with reference optimization — see below)
+11. Configure terminal title (`PROMPT_COMMAND` in `.bashrc` sets `isx:<hostname>`)
+12. Pre-trust cloned repo directories in `.claude.json` and `.codex/config.toml` (when the corresponding tool is installed)
+13. Write the agent instructions (`/etc/isx/agent-instructions.md`, linked into each agent's location) — see below
+14. Clean caches (dnf, /tmp)
+15. Tag metadata (version, SHA, definition fingerprint, CA fingerprint, build source), stop
 
 Claude Code and Codex trust is restored for repositories from the whole template chain after all tool setup finishes, in both build paths.
 Reconfiguring either tool in a child layer rewrites its config, so trusting only that layer's repositories would lose the parent's pre-approvals.
@@ -748,7 +749,6 @@ Additional differences:
   Per random read at queue depth 1, virtio-blk measured 12 µs less than virtio-scsi on both pools, significant on `dir` and within noise on btrfs (#810, docs/dev/PERFORMANCE-NOTES.md "VM root disk: bus and host cache mode").
   isx sets no `io.cache`, so Incus runs the disk on `writeback` on btrfs and ZFS and on `none` on `dir`; NVMe and other cache modes were measured and set aside (design/macos-and-vms.md "An NVMe or host-cached root disk").
 - **Security config**: container-specific security settings (raw.idmap, nesting, setxattr interception) are skipped — VMs have their own kernel and don't need them
-- **No restart**: VMs don't need the container restart that applies security config changes
 - **Guest SELinux pinned to `disabled`** (#842): the VM base image ships no SELinux policy and a filesystem nothing ever labelled, but ordinary packages pull the policy in (`perl` -> `selinux-policy-targeted`), and its `%post` writes `SELINUX=enforcing`.
   The build still succeeds, because the policy only loads on the *next* boot, where it denies the incus-agent's vsock `listen` and the instance is unreachable.
   Relabelling does not help: the agent runs from tmpfs as `init_t`, which the targeted policy never allows to listen on a vsock socket.

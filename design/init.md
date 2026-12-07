@@ -62,7 +62,7 @@ A run without a terminal, or in a machine format, keeps the walk it always had: 
    The account questions split GitHub's account off by the same agent, so a kept Copilot `tpl-agent` asks for its GitHub account as Copilot's, whichever agent was chosen, and never says it is set up already (`InitCommand.templateGaps`).
    A local sign-in's step warns of keys isx does not read in its namespace, as the full menu does, once per run; a key found only in the environment is not taken for the agent's own sign-in.
    Sanne had first chosen the warning over saying it once; this run takes the review's recommendation of one place in order (#2528, PR #2609).
-   Its step labels name no container or image ("Starting from tpl-minimal", "Restarting the build", "Stopping the build"), as every build's now do.
+   Its step labels name no container or image ("Starting from tpl-minimal", "Stopping the build"), as every build's now do.
    A `tpl-agent` already there is said to be kept only when it installs another agent than the one chosen.
    A template with no coding agent in its chain says nothing of agents' Git identity: `tpl-minimal`, built first for `tpl-agent`, told a person who had just chosen their own GitHub account that its agents had no identity (`AgentGitIdentity.applyAndReport`).
    It lists the `gh` tool after the agent only when a usable GitHub account is saved by then, so the first agent uses the account the person gave and a person who skipped it gets no missing-credential warning (#2535).
