@@ -1620,14 +1620,16 @@ class BuildCommandTest {
             assertEquals(Map.of("x86_64", "tracked-sha", "aarch64", "tracked-sha"), base.sha256());
             cmd.stampBuildVersion("tpl-minimal", root, Map.of());
 
-            var stamp = ArgumentCaptor.forClass(String.class);
-            verify(incus).configSet(eq("tpl-minimal"), eq(Metadata.DEFINITION_SHA), stamp.capture());
+            @SuppressWarnings("unchecked")
+            var updates = (ArgumentCaptor<Map<String, Object>>) (Object) ArgumentCaptor.forClass(Map.class);
+            verify(incus).configUpdate(eq("tpl-minimal"), updates.capture());
+            var stamp = (String) updates.getValue().get(Metadata.DEFINITION_SHA);
             var reloaded = trackedRoot();
-            assertFalse(TemplateStaleness.definitionChanged(stamp.getValue(), reloaded, Map.of()),
+            assertFalse(TemplateStaleness.definitionChanged(stamp, reloaded, Map.of()),
                     "the definition did not change, only a newer base image was published");
             assertFalse(outdated(stamped("tpl-minimal", Map.of(
                             Metadata.BUILD_VERSION, dev.incusspawn.BuildInfo.instance().version(),
-                            Metadata.DEFINITION_SHA, stamp.getValue())),
+                            Metadata.DEFINITION_SHA, stamp)),
                     reloaded), "--out-of-sync must not rebuild it again");
         });
     }
@@ -2639,10 +2641,11 @@ class BuildCommandTest {
         cmd.tagTemplateMetadata("tpl-c", "tpl-c", child, "tpl-p", List.of(),
                 Map.of("tpl-p", parent, "tpl-c", child), Map.of(), null);
 
-        var json = org.mockito.ArgumentCaptor.forClass(String.class);
-        verify(cmd.incus).configSet(eq("tpl-c"), eq(Metadata.BUILD_SOURCE), json.capture());
+        @SuppressWarnings("unchecked")
+        var updates = (org.mockito.ArgumentCaptor<Map<String, Object>>) (Object) org.mockito.ArgumentCaptor.forClass(Map.class);
+        verify(cmd.incus).configUpdate(eq("tpl-c"), updates.capture());
         assertEquals(Map.of("model", "pinned"),
-                BuildSource.fromJson(json.getValue()).getToolInstances().get("sshd").getParameterValues());
+                BuildSource.fromJson((String) updates.getValue().get(Metadata.BUILD_SOURCE)).getToolInstances().get("sshd").getParameterValues());
     }
 
     /**
@@ -2670,10 +2673,11 @@ class BuildCommandTest {
         cmd.tagTemplateMetadata("tpl-c", "tpl-c", child, "tpl-p", List.of(),
                 Map.of("tpl-p", parent, "tpl-c", child), Map.of(), null);
 
-        var json = org.mockito.ArgumentCaptor.forClass(String.class);
-        verify(cmd.incus).configSet(eq("tpl-c"), eq(Metadata.BUILD_SOURCE), json.capture());
+        @SuppressWarnings("unchecked")
+        var updates = (org.mockito.ArgumentCaptor<Map<String, Object>>) (Object) org.mockito.ArgumentCaptor.forClass(Map.class);
+        verify(cmd.incus).configUpdate(eq("tpl-c"), updates.capture());
         assertEquals(Map.of("model", "pinned"),
-                BuildSource.fromJson(json.getValue()).getToolInstances().get("sshd").getParameterValues());
+                BuildSource.fromJson((String) updates.getValue().get(Metadata.BUILD_SOURCE)).getToolInstances().get("sshd").getParameterValues());
     }
 
     // ---- A cached image whose /sbin/init cannot exec (#986), in the order a real build meets it ----
