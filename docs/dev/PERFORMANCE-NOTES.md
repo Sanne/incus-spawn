@@ -2023,3 +2023,15 @@ Measured 2026-12-07 on a live `tpl-java` container with `java-25-openjdk-src` in
 
 The JDK's two source trees hold 87,906 of the files walked, 98.3%, and the pruned scan found the same trust stores.
 Not measured: the shipped list, which drops `node_modules`, `man`, `doc` and `include` from it and keeps the two JDK source trees.
+
+## The CLI without Quarkus' container, and its documentation packed (PR #3000)
+
+Measured 2026-12-07 by the change's author on a Linux box (x86_64), native builds with Oracle GraalVM 25.0.5, before the change and after it.
+`isx --help`, 50 runs with a warm page cache: median 4.28 ms before (min 3.66, p90 4.71), 2.64 ms after (min 2.39, p90 3.30).
+The CLI binary went from 43,846,776 to 40,832,120 bytes, and the proxy's from 108,989,776 to 100,732,240.
+The CLI's part comes from the CDI container it no longer carries, Aesh's Windows DLL, and the documentation `isx ask` reads.
+That documentation was 50 Markdown resources of 1.89 MB together, and is one gzipped resource of 636 KB (`scripts/pack-help-docs.sh`), about 1.25 MB less in the image.
+The proxy's part comes from folding `Platform`'s checks, which drops the macOS-only classes from a Linux build.
+
+In the merged proxy profile before the change, the `saturate` load's plaintext `/health` requests outnumbered those of the TLS, model and cache loads 20 to 50 times.
+So a collection runs `bench/proxy-saturate.collect.hf.yaml`, a short burst, in place of the full ladder.

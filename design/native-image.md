@@ -437,6 +437,9 @@ The CLI's `macos-native` profile carried such a copy until #489, and it had drif
 The sibling guard `SyscallReachabilityFeature` targets something else — keeping lazy system-property resolvers off the startup path of short-lived commands — and currently cannot fail, because it resolves its targets on an abstract GraalVM class whose concrete overrides are what the analysis reaches.
 It now prints `INCONCLUSIVE` per target instead of `ok`, so the report stops reading as evidence; `.claude/rules/native-image.md` records what fixing it involves.
 
+`Platform` stays initialized at build time and caches `IS_MAC_OS` and `IS_LINUX` as `static final boolean` primitives derived from `OS_NAME`.
+So GraalVM points-to analysis constant-folds every `Platform.isMacOS()` and `Platform.isLinux()` guard and prunes dead OS-specific classes, such as `VmManager` and `java.net.http` on Linux `isx-proxy`.
+
 ## Java deserialization is not compiled in
 
 Neither binary reads Java serialized objects, so the JDK's object reader stays out of both images (#458).

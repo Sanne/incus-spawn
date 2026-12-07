@@ -20,6 +20,10 @@ public final class Platform {
 
     // One line: scripts/macos-role-build.sh replaces it whole
     private static final String OS_NAME = osName(System.getProperty("os.name"), Path.of("/proc/sys/kernel/ostype"), Path.of("/System/Library/CoreServices/SystemVersion.plist"));
+    // Primitive booleans, not String.contains() at call sites: GraalVM points-to analysis
+    // constant-folds static final booleans and prunes dead platform branches and classes.
+    private static final boolean IS_MAC_OS = OS_NAME.contains("mac");
+    private static final boolean IS_LINUX = OS_NAME.contains("linux");
 
     /**
      * The OS isx runs on, lower case: {@code os.name}, unless it claims macOS. A JVM takes
@@ -46,11 +50,11 @@ public final class Platform {
     }
 
     public static boolean isMacOS() {
-        return OS_NAME.contains("mac");
+        return IS_MAC_OS;
     }
 
     public static boolean isLinux() {
-        return OS_NAME.contains("linux");
+        return IS_LINUX;
     }
 
     /**
