@@ -4,9 +4,11 @@ import dev.incusspawn.config.AccountResolver;
 import dev.incusspawn.config.GitIdentity;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.Subprocess;
 
-import java.nio.charset.StandardCharsets;
-import java.util.concurrent.TimeUnit;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
 import java.util.function.Supplier;
 
 /**
@@ -106,27 +108,20 @@ final class AgentGitIdentityStep {
         return new GitIdentity(name, email);
     }
 
+    /** How long reading one Git setting may take: it reads two small files. */
+    private static final Duration GIT_CONFIG_LIMIT = Duration.ofSeconds(5);
+    /** The most of a setting's value kept: a name or an address. */
+    private static final int GIT_CONFIG_OUTPUT = 4096;
+
     private static String hostGitConfig(String key) {
-        try {
-            // From /, never the directory init runs in: a repository's own user.name there is not
-            // this host's identity
-            var process = new ProcessBuilder("git", "config", "--get", key)
-                    .directory(new java.io.File("/"))
-                    .redirectError(ProcessBuilder.Redirect.DISCARD)
-                    .redirectInput(ProcessBuilder.Redirect.from(new java.io.File("/dev/null")))
-                    .start();
-            // The wait first, so a hung git cannot block the read; one line fits the pipe
-            if (!process.waitFor(5, TimeUnit.SECONDS)) {
-                process.destroyForcibly();
-                return null;
-            }
-            var out = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).strip();
-            return process.exitValue() == 0 && !out.isEmpty() ? out : null;
-        } catch (java.io.IOException e) {
-            return null;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return null;
-        }
+        // From /, never the directory init runs in: a repository's own user.name there is not
+        // this host's identity. Only stdout's size counts: a warning on stderr does not void the value
+        var outcome = Subprocess.command(List.of("git", "config", "--get", key))
+                .timeout(GIT_CONFIG_LIMIT).noInput().capture(GIT_CONFIG_OUTPUT, 0)
+                .directory(Path.of("/"))
+                .run();
+        if (!(outcome instanceof Subprocess.Outcome.Exited exited) || exited.code() != 0 || exited.out().stdoutBytes() > GIT_CONFIG_OUTPUT) return null;
+        var out = exited.out().stdout().strip();
+        return out.isEmpty() ? null : out;
     }
 }

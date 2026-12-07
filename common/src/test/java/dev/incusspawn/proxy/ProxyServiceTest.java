@@ -64,6 +64,15 @@ class ProxyServiceTest {
     }
 
     @Test
+    void checkJvmWrapperLetsTheInstallProceedWhenJavaCannotBeRun() throws IOException {
+        // A directory passes the executable check, but exec refuses it: the check cannot tell, so it does not refuse
+        var javaBin = Files.createDirectory(tempDir.resolve("java"));
+        var wrapper = tempDir.resolve("isx");
+        Files.writeString(wrapper, "#!/bin/bash\nexec \"" + javaBin + "\" -jar /some/app.jar \"$@\"\n");
+        assertNull(ProxyService.checkJvmWrapper(wrapper.toString()));
+    }
+
+    @Test
     void checkJvmWrapperReturnsNullForNonJavaWrapper() throws IOException {
         var wrapper = tempDir.resolve("isx");
         Files.writeString(wrapper, "#!/bin/bash\nexec /usr/bin/python3 app.py \"$@\"\n");

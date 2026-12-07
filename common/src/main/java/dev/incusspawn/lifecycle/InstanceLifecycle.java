@@ -26,11 +26,13 @@ import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.HostLock;
 import dev.incusspawn.util.Output;
 import dev.incusspawn.util.OutputFormat;
+import dev.incusspawn.util.Subprocess;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -1367,23 +1369,24 @@ public final class InstanceLifecycle {
         return resolved;
     }
 
+    /** How long {@code id -u} may take: it prints one number. */
+    private static final Duration UID_LIMIT = Duration.ofSeconds(5);
+    /** The most of {@code id -u}'s answer kept: one number. */
+    private static final int UID_OUTPUT = 4096;
+
     private static String resolveUid() {
         if (!Platform.isMacOS()) {
             var uid = effectiveUid(Path.of("/proc/self/status"));
             if (uid != null) return uid;
         }
-        try {
-            var pb = new ProcessBuilder("id", "-u");
-            var p = pb.start();
-            var output = new String(p.getInputStream().readAllBytes()).strip();
-            int exitCode = p.waitFor();
-            if (exitCode != 0 || output.isEmpty() || !output.chars().allMatch(Character::isDigit)) {
-                return "1000";
-            }
-            return output;
-        } catch (Exception e) {
+        // stdout alone: a line on stderr must not turn the uid into the fallback
+        if (!(Subprocess.command(List.of("id", "-u")).timeout(UID_LIMIT).noInput().capture(UID_OUTPUT, 0).run()
+                instanceof Subprocess.Outcome.Exited exited)) return "1000";
+        var output = exited.out().stdout().strip();
+        if (exited.code() != 0 || output.isEmpty() || !output.chars().allMatch(Character::isDigit)) {
             return "1000";
         }
+        return output;
     }
 
     /**
