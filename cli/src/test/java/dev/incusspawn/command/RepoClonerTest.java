@@ -491,19 +491,27 @@ class RepoClonerTest {
 
     @Test
     void awaitMountRunsUnderShAndTimesOutOnlyOnAPathThatIsNotAMountPoint() throws Exception {
-        // The script runs in a Linux guest. macOS has no `mountpoint` (awaitMount then skips the
-        // wait, by design) and no `timeout`, so only a host with both can exercise the wait.
+        // The script runs in a Linux guest. macOS has no `timeout`, so only a host with it can
+        // exercise the wait.
         org.junit.jupiter.api.Assumptions.assumeTrue(
-                runSh("command -v mountpoint >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1") == 0,
-                "needs mountpoint and timeout on the host, as a Linux guest has");
-        assertEquals(0, runSh(RepoCloner.awaitMount("/", 5)));
-        assertEquals(0, runSh(RepoCloner.awaitMount("/", 5) + " && true"));
-        var dir = java.nio.file.Files.createTempDirectory("not-a-mount");
+                runSh("command -v timeout >/dev/null 2>&1") == 0,
+                "needs timeout on the host, as a Linux guest has");
+        // A stub `mountpoint` that answers yes for /mounted alone, so the test checks the script and
+        // not the host's mount table: the host's own `mountpoint -q /` once failed for 5 s on a
+        // hosted runner (#3008).
+        var bin = java.nio.file.Files.createTempDirectory("stub-mountpoint");
+        var stub = bin.resolve("mountpoint");
+        var path = "PATH='" + bin + "':\"$PATH\"; ";
         try {
-            assertEquals(124, runSh(RepoCloner.awaitMount(dir.toString(), 1)));
-            assertNotEquals(0, runSh(RepoCloner.awaitMount(dir.toString(), 1) + " && true"));
+            java.nio.file.Files.writeString(stub, "#!/bin/sh\n[ \"$1\" = -q ] && [ \"$2\" = /mounted ]\n");
+            assertTrue(stub.toFile().setExecutable(true), "could not make the stub mountpoint executable");
+            assertEquals(0, runSh(path + RepoCloner.awaitMount("/mounted", 5)));
+            assertEquals(0, runSh(path + RepoCloner.awaitMount("/mounted", 5) + " && true"));
+            assertEquals(124, runSh(path + RepoCloner.awaitMount("/not-mounted", 1)));
+            assertNotEquals(0, runSh(path + RepoCloner.awaitMount("/not-mounted", 1) + " && true"));
         } finally {
-            java.nio.file.Files.delete(dir);
+            java.nio.file.Files.deleteIfExists(stub);
+            java.nio.file.Files.delete(bin);
         }
     }
 
