@@ -863,7 +863,7 @@ class HostSetup {
     InitPlan.Assessment planHostSysctls(Path sysctlPath) {
         if (SYSCTL_CONTENT.equals(readIfReadable(sysctlPath))) return InitPlan.Assessment.done();
         return InitPlan.Assessment.of(List.of(
-                InitPlan.Change.rootFile("Raise the inotify limits and allow perf in containers", SYSCTL_CONF, "0644", SYSCTL_CONTENT),
+                InitPlan.Change.rootFile("Raise the inotify limits, allow perf and allow user namespaces in containers", SYSCTL_CONF, "0644", SYSCTL_CONTENT),
                 tolerated(InitPlan.Change.sudo("Apply the sysctls", "sudo sysctl -p " + SYSCTL_CONF))));
     }
 
@@ -894,7 +894,7 @@ class HostSetup {
         }
     }
 
-    private static final String LIMITS_UNCHANGED = "The file-watch and perf limits stay as they were.";
+    private static final String LIMITS_UNCHANGED = "The file-watch, perf and userns limits stay as they were.";
 
     static final String SYSCTL_CONTENT = """
                 # All containers share one host UID range, so they draw on the same
@@ -910,6 +910,13 @@ class HostSetup {
                 # see. -1 removes all restrictions -- the container is the security
                 # boundary, not this sysctl.
                 kernel.perf_event_paranoid=-1
+
+                # Allow unprivileged user namespace creation inside containers. With
+                # security.nesting=true Incus adds "userns" to each container's
+                # AppArmor profile, but AppArmor stacking makes the inner namespace
+                # unconfined, and the sysctl blocks unconfined processes regardless.
+                # Podman, Testcontainers and any nested container runtime need this.
+                kernel.apparmor_restrict_unprivileged_userns=0
                 """;
 
     private static final String KSM_RUN = "/sys/kernel/mm/ksm/run";
