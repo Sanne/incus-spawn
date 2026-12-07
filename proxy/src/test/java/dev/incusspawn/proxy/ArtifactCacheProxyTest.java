@@ -1618,6 +1618,23 @@ class ArtifactCacheProxyTest {
         assertEquals(plain, hit.text());
     }
 
+    /** The checksum taken while expanding is of the expanded bytes: the compressed ones' does not pass. */
+    @Test
+    void gzipEncodedDownloadWhoseExpandedBytesMissTheChecksumIsNotCached() throws Exception {
+        var plain = "plain jar payload whose checksum names the compressed bytes";
+        var gzBytes = RelayRequestBodyTest.gzip(plain);
+        routes.put(CENTRAL + " " + JAR, new Reply(200, gzBytes, null));
+        routes.put(CENTRAL + " " + JAR + ".sha1", new Reply(200, hex("SHA-1", gzBytes).getBytes(), null));
+        encoding = "gzip";
+
+        var miss = get(CENTRAL, JAR);
+        assertEquals(200, miss.status());
+        assertArrayEquals(gzBytes, miss.body());
+
+        await("temp files to be cleaned up after a rejected gzip", () -> noDownloadInFlight(cached(CENTRAL, JAR).getParent()));
+        assertStaysAbsent(cached(CENTRAL, JAR));
+    }
+
     @Test
     void gunzipLimitIsTheFloorUntilTheRatioPassesIt() {
         var floor = ArtifactCacheHandler.GUNZIP_FLOOR;

@@ -773,6 +773,7 @@ Only an unreachable upstream serves an older one.
   A resume repeats that header with the rest of the first request's.
   The miss reaches the client with upstream's `Content-Encoding`, so its bytes are labelled as they are when upstream compresses anyway.
   A body in a single `gzip` or `x-gzip` coding is decompressed before it is verified and cached; a body in any other coding is relayed to the client as any response is, never written to the cache's disk.
+  Its checksum is computed as it is decompressed, so the decompressed file is not read back from disk a second time.
   Decompression stops at a bound set by the compressed size (`ArtifactCacheHandler.gunzipLimit`), and a body that would grow past it is served but not cached.
   A few kilobytes of crafted gzip expand to gigabytes, and only the checksum, read after the whole file, would reject them, so without a bound such a miss could fill the cache's disk first.
   The bound gives up only caching an artifact that compresses far better than artifacts do: such an artifact is downloaded again on every request, never failed.

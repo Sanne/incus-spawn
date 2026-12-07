@@ -148,7 +148,7 @@ class ArtifactCacheHandler {
                 c -> PrivatePartitions.of(key, c)));
         var artifact = cacheFileUnder(partition, domain, path);
         return artifact == null ? null
-                : new PrivateTarget(repository, new ArtifactTarget(artifact, Sidecar.SHA1, null, credential));
+                : new PrivateTarget(repository, new ArtifactTarget(artifact, Sidecar.SHA1, credential));
     }
 
     /** A private repository's request the cache takes, and where its copy lives. */
@@ -1334,8 +1334,17 @@ class ArtifactCacheHandler {
                 Files.deleteIfExists(tempFile);
                 return;
             }
-            // Only a download that can be verified is worth expanding
-            var expanded = isGzip ? gunzipBounded(tempFile, cacheFile.getParent(), claim) : Gunzip.EXPANDED;
+            // Only a download that can be verified is worth expanding; hash inline during gunzip
+            // so gzipped misses do not read the entire decompressed file back from disk
+            String precomputedHash = null;
+            var expanded = Gunzip.EXPANDED;
+            if (isGzip) {
+                var md = checksum.isChecksum() ? checksum.resetDigest() : null;
+                expanded = gunzipBounded(tempFile, cacheFile.getParent(), claim, md);
+                if (expanded == Gunzip.EXPANDED && md != null) {
+                    precomputedHash = java.util.HexFormat.of().formatHex(md.digest());
+                }
+            }
             if (expanded != Gunzip.EXPANDED) {
                 if (expanded == Gunzip.OVER_BOUND) {
                     warnOverExpanding(ref, Files.size(tempFile));
@@ -1347,7 +1356,7 @@ class ArtifactCacheHandler {
                 Files.deleteIfExists(tempFile);
                 return;
             }
-            switch (VerifiedArtifactStore.verifyAndCommit(tempFile, cacheFile, checksum, expected,
+            switch (VerifiedArtifactStore.verifyAndCommit(tempFile, cacheFile, checksum, expected, precomputedHash,
                     verification.storeSidecar(), verification.alongside(), verification.lookedUp())) {
                 case COMMITTED -> {
                     kept = true;
@@ -1433,6 +1442,11 @@ class ArtifactCacheHandler {
      * {@code claim} grows on as it writes: nothing past either reaches disk.
      */
     static Gunzip gunzipBounded(Path file, Path dir, DiskReserve.Claim claim) throws IOException {
+        return gunzipBounded(file, dir, claim, null);
+    }
+
+    static Gunzip gunzipBounded(Path file, Path dir, DiskReserve.Claim claim,
+                                java.security.MessageDigest digest) throws IOException {
         var limit = gunzipLimit(Files.size(file));
         var decompFile = Files.createTempFile(dir, "gz-", ".tmp");
         try {
@@ -1451,6 +1465,7 @@ class ArtifactCacheHandler {
                         room += more;
                     }
                     decompOut.write(buffer, 0, n);
+                    if (digest != null) digest.update(buffer, 0, n);
                     claim.wrote(n);
                     written += n;
                 }
@@ -2120,6 +2135,8 @@ class ArtifactCacheHandler {
                     (clientResp, upResp) -> clientResp.putHeader("Docker-Content-Digest", digest));
         }
 
+        private static final String[] SMART_CHECKSUM_HEADERS = {"X-Checksum-SHA1", "X-Checksum-MD5"};
+
         /**
          * A Maven/Gradle artifact, committed with the checksum it was verified against. That
          * checksum comes with or after the download, so the download's start is its lookup.
@@ -2128,7 +2145,7 @@ class ArtifactCacheHandler {
             return new Verification(checksum, expected, true, VerifiedArtifactStore.NOTHING_ALONGSIDE, Instant.now(),
                     (clientResp, upResp) -> {
                         // Pass on the checksums upstream sent with these bytes (Maven smart checksums)
-                        for (var header : new String[] {"X-Checksum-SHA1", "X-Checksum-MD5"}) {
+                        for (var header : SMART_CHECKSUM_HEADERS) {
                             var value = upResp.getHeader(header);
                             if (value != null) clientResp.putHeader(header, value);
                         }
@@ -2153,16 +2170,21 @@ class ArtifactCacheHandler {
 
     /**
      * Where a request's artifact is cached, the checksum describing it, any copy in the host's
-     * ~/.m2, and where its repository's mirror holds it (#2304), or null.
+     * ~/.m2 (resolved lazily on cache miss), and where its repository's mirror holds it (#2304), or null.
      */
-    record ArtifactTarget(Path artifact, Sidecar checksum, Path hostCopy, Credential credential,
-                          CachedRepository.MirrorSource mirror) {
-        ArtifactTarget(Path artifact, Sidecar checksum, Path hostCopy) {
-            this(artifact, checksum, hostCopy, null, null);
+    record ArtifactTarget(Path artifact, Sidecar checksum, String m2PathPrefix, String m2RequestPath,
+                          Credential credential, CachedRepository.MirrorSource mirror) {
+        ArtifactTarget(Path artifact, Sidecar checksum) {
+            this(artifact, checksum, null, null, null, null);
         }
 
-        ArtifactTarget(Path artifact, Sidecar checksum, Path hostCopy, Credential credential) {
-            this(artifact, checksum, hostCopy, credential, null);
+        ArtifactTarget(Path artifact, Sidecar checksum, Credential credential) {
+            this(artifact, checksum, null, null, credential, null);
+        }
+
+        /** Host ~/.m2 path for this artifact, resolved only on a cache miss. */
+        Path resolveHostCopy() {
+            return m2PathPrefix == null ? null : resolveM2Path(m2PathPrefix, m2RequestPath);
         }
     }
 
@@ -2298,7 +2320,7 @@ class ArtifactCacheHandler {
         if (!isMavenCacheable(path)) return null;
         var artifact = mavenCacheFile(repository.domain(), path);
         return artifact == null ? null
-                : new ArtifactTarget(artifact, Sidecar.SHA1, resolveM2Path(repository.pathPrefix(), path), null,
+                : new ArtifactTarget(artifact, Sidecar.SHA1, repository.pathPrefix(), path, null,
                         repository.mirrorOf(path));
     }
 
@@ -2306,7 +2328,7 @@ class ArtifactCacheHandler {
     private static ArtifactTarget gradleTarget(String path) {
         var matcher = GRADLE_DIST_PATTERN.matcher(path);
         return matcher.matches()
-                ? new ArtifactTarget(gradleCacheDir().resolve(matcher.group(1)), Sidecar.SHA256, null)
+                ? new ArtifactTarget(gradleCacheDir().resolve(matcher.group(1)), Sidecar.SHA256)
                 : null;
     }
 
@@ -2338,7 +2360,7 @@ class ArtifactCacheHandler {
         return resumed.future();
     }
 
-    private record LocalCopies(VerifiedArtifactStore.CachedCopy cached, boolean hostCopy) {}
+    private record LocalCopies(VerifiedArtifactStore.CachedCopy cached, Path hostCopy) {}
 
     /**
      * Serve an artifact from the verified cache, confirmed with upstream as recently
@@ -2350,8 +2372,12 @@ class ArtifactCacheHandler {
 
         afterCommit(target.artifact(), started).compose(committed -> vertx.executeBlocking(() -> {
             var cached = VerifiedArtifactStore.cachedCopy(target.artifact(), target.checksum(), null);
-            return new LocalCopies(cached,
-                    cached == null && target.hostCopy() != null && Files.isRegularFile(target.hostCopy()));
+            Path hostCopy = null;
+            if (cached == null) {
+                var candidate = target.resolveHostCopy();
+                if (candidate != null && Files.isRegularFile(candidate)) hostCopy = candidate;
+            }
+            return new LocalCopies(cached, hostCopy);
         }, false)).onSuccess(local -> {
             var cached = local.cached();
             if (cached != null) {
@@ -2361,9 +2387,10 @@ class ArtifactCacheHandler {
                 } else {
                     serveTrusted(clientReq, started, domain, revalidation, target, ref, cached, tier);
                 }
-            } else if (local.hostCopy() && !inBackoff(domain)) {
+            } else if (local.hostCopy() != null && !inBackoff(domain)) {
+                var hostCopy = local.hostCopy();
                 // The checksum is needed before deciding whether to download at all
-                hostImports.join(target.artifact(), () -> importHostCopy(domain, clientReq.path(), revalidation, target, ref))
+                hostImports.join(target.artifact(), () -> importHostCopy(domain, clientReq.path(), revalidation, target, hostCopy, ref))
                         .onSuccess(imported -> importOrDownload(clientReq, started, domain, revalidation, target, ref, imported))
                         // Fails only once upstream answered with a checksum, so never from the mirror
                         .onFailure(err -> download(clientReq, started, domain, revalidation, target, ref));
@@ -2648,7 +2675,7 @@ class ArtifactCacheHandler {
 
     /** Probe upstream, then import the host copy if it matches the answer. */
     private Future<HostImport> importHostCopy(String domain, String path, Revalidation revalidation, ArtifactTarget target,
-                                              String ref) {
+                                              Path hostCopy, String ref) {
         var checksum = target.checksum();
         var lookedUp = Instant.now();
         return probe(domain, path, revalidation, target).compose(answer -> {
@@ -2657,7 +2684,7 @@ class ArtifactCacheHandler {
             }
             // Superseded too goes to upstream: the copy confirmed meanwhile may not be what this answer describes
             return vertx.executeBlocking(() -> {
-                if (VerifiedArtifactStore.importCopy(target.hostCopy(), target.artifact(), checksum, answer.body(), lookedUp)
+                if (VerifiedArtifactStore.importCopy(hostCopy, target.artifact(), checksum, answer.body(), lookedUp)
                         == VerifiedArtifactStore.Commit.COMMITTED) {
                     return new HostImport(answer, Files.size(target.artifact()));
                 }
