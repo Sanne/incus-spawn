@@ -8,7 +8,7 @@
 
 # The forwarder's distinctive cmdline fragment — matches the Incus forwarder alone,
 # and nothing else (the test-only silent endpoint uses a different target, and the
-# agent's own socat uses EXEC:). Does not start with '-' so BusyBox pkill never treats
+# agent's own socat uses EXEC:). Does not start with '-' so BusyBox pgrep never treats
 # it as an option.
 FORWARDER_MATCH='isx-vsock-forwarder .*--target /var/lib/incus/unix.socket'
 FORWARDER_STATUS=/run/isx-forwarder.sock
@@ -85,27 +85,41 @@ case "$verb" in
         if pgrep -x sshd >/dev/null 2>&1; then echo running; else echo stopped; fi
         ;;
     forwarder-restart)
-        # Recover a leaked/wedged forwarder without rebooting the VM: drop every forwarder
-        # socat (parent + children, freeing the host connections they held) and relaunch it.
+        # Recover a leaked/wedged forwarder without rebooting the VM: stop the forwarder
+        # (closing every connection it holds, which frees the host's side of each) and relaunch it.
         # The agent's own listener is untouched (different cmdline).
         #
         # Detach the relaunch with setsid so the new forwarder neither inherits this
         # connection's socket fds (which would leave a dangling dup) nor shares our process
-        # group (so socat tearing this connection down can't signal it). Stderr goes to
-        # /dev/console (the virtio-serial that feeds vm.log) so socat startup failures are
+        # group (so the agent's socat tearing this connection down can't signal it). Stderr goes to
+        # /dev/console (the virtio-serial that feeds vm.log) so forwarder startup failures are
         # visible — the boot-time launch inherits the console naturally, but earlier versions
         # of this restart redirected to /dev/null, hiding any bind/socket errors.
         #
-        # Once the pkill has run, a caller hanging up must not stop us before the relaunch:
-        # socat then terminates this agent, and the guest is left with no forwarder at all.
+        # Once the old forwarder is signalled, a caller hanging up must not stop us before the relaunch:
+        # the agent's socat then terminates this agent, and the guest is left with no forwarder.
         # Catch the signals rather than ignore them: an ignored signal stays ignored across
-        # exec, so the new forwarder would outlive the next restart's pkill.
+        # exec, so the new forwarder would outlive the next restart's kill.
         # The agent starts before vm-init's wait for Incus (#2555), and vm-init starts the forwarder
         # only after it: a restart before then would leave two forwarders on one port.
         if [ ! -e /run/isx-forwarder-started ]; then echo "error: forwarder not started yet"; exit 0; fi
         trap : HUP TERM PIPE
-        pkill -f "$FORWARDER_MATCH" 2>/dev/null || true
-        sleep 1
+        # Wait for the old forwarder to exit before relaunching, killing it if SIGTERM was not
+        # enough: while it lives the new one cannot bind the vsock port, and the status check
+        # below would be answered by the dying old one. The relaunch still comes no sooner than
+        # a second after the signal, as with the fixed pause this replaced, so the API is down
+        # long enough for test-tunnel.sh's hung-up-caller check to see it. Bounded to stay inside
+        # the host's 5 s reply timeout (VmAgentClient) together with that check.
+        old=$(pgrep -f "$FORWARDER_MATCH" 2>/dev/null || true)
+        alive() { for p in $old; do kill -0 "$p" 2>/dev/null && return 0; done; return 1; }
+        [ -n "$old" ] && kill $old 2>/dev/null
+        i=0
+        while [ $i -lt 15 ] && { [ $i -lt 10 ] || alive; }; do sleep 0.1; i=$((i + 1)); done
+        if alive; then
+            kill -9 $old 2>/dev/null
+            i=0
+            while [ $i -lt 5 ] && alive; do sleep 0.1; i=$((i + 1)); done
+        fi
         setsid /usr/local/sbin/isx-start-vsock-forwarder "$INCUS_VSOCK_PORT" </dev/null >/dev/console 2>&1 &
         # Verify the forwarder survived startup and answers status queries before confirming.
         i=0

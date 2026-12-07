@@ -119,6 +119,8 @@ typedef struct Forwarder {
     int status_fd;
     const char *status_path;
     const char *listen_unix_path;
+    struct stat status_id;      /* the status socket file this process bound */
+    struct stat listen_unix_id; /* the --listen-unix socket file this process bound */
     struct sockaddr_un target_addr;
     socklen_t target_addr_len;
     int64_t idle_timeout_ms;
@@ -431,6 +433,15 @@ static bool accept_all(Forwarder *fw, int64_t now_ms) {
             rc = connect(target_fd, (const struct sockaddr *)&fw->target_addr, fw->target_addr_len);
         } while (rc < 0 && errno == EINTR);
 
+        /*
+         * On Linux a non-blocking AF_UNIX connect never returns EINPROGRESS: it completes at once
+         * or fails, and fails with EAGAIN when the target's accept queue is full. The connecting
+         * path below is kept for a kernel that does return it. EAGAIN drops this client where
+         * socat's blocking connect waited. incusd's queue is the kernel's somaxconn, far above
+         * the guest connections the launcher's relay lets in at once (GuestRoom), so a full queue
+         * means incusd has stopped accepting. Waiting would hold the client on a wedged API,
+         * while dropping it fails the request at once.
+         */
         bool connecting = false;
         if (rc < 0) {
             if (errno == EINPROGRESS) {
@@ -498,6 +509,18 @@ static void reap_idle(Forwarder *fw, int64_t now_ms) {
     }
     while (fw->lru_head && (now_ms - fw->lru_head->last_activity_ms) >= fw->idle_timeout_ms) {
         close_conn(fw, fw->lru_head);
+    }
+}
+
+/*
+ * Remove a socket file only while it is still the one this process bound. A restarted forwarder
+ * binds the same path before the old one has finished exiting; the old one's cleanup must not
+ * delete the new one's socket, or `socat-count` would read 0 for a healthy forwarder.
+ */
+static void unlink_if_own(const char *path, const struct stat *bound) {
+    struct stat now;
+    if (path && lstat(path, &now) == 0 && now.st_dev == bound->st_dev && now.st_ino == bound->st_ino) {
+        (void)unlink(path);
     }
 }
 
@@ -771,6 +794,11 @@ int main(int argc, char **argv) {
         fw.listen_fd = listen_vsock(vsock_port, (int)backlog);
     } else {
         fw.listen_fd = listen_unix(listen_unix_path, (int)backlog, 0600);
+        if (fw.listen_fd >= 0 && lstat(listen_unix_path, &fw.listen_unix_id) != 0) {
+            perror("isx-vsock-forwarder: lstat(listen socket)");
+            close(fw.listen_fd);
+            fw.listen_fd = -1;
+        }
     }
     if (fw.listen_fd < 0) {
         close(fw.epfd);
@@ -779,6 +807,11 @@ int main(int argc, char **argv) {
 
     if (status_path) {
         fw.status_fd = listen_unix(status_path, 16, 0600);
+        if (fw.status_fd >= 0 && lstat(status_path, &fw.status_id) != 0) {
+            perror("isx-vsock-forwarder: lstat(status socket)");
+            close(fw.status_fd);
+            fw.status_fd = -1;
+        }
         if (fw.status_fd < 0) {
             close(fw.listen_fd);
             close(fw.epfd);
@@ -791,7 +824,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "isx-vsock-forwarder: out of memory\n");
         if (fw.status_fd >= 0) {
             close(fw.status_fd);
-            (void)unlink(status_path);
+            unlink_if_own(status_path, &fw.status_id);
         }
         close(fw.listen_fd);
         close(fw.epfd);
@@ -902,12 +935,12 @@ cleanup:
     free(scratch);
     if (fw.status_fd >= 0) {
         close(fw.status_fd);
-        (void)unlink(fw.status_path);
+        unlink_if_own(fw.status_path, &fw.status_id);
     }
     if (fw.listen_fd >= 0) {
         close(fw.listen_fd);
         if (fw.listen_unix_path) {
-            (void)unlink(fw.listen_unix_path);
+            unlink_if_own(fw.listen_unix_path, &fw.listen_unix_id);
         }
     }
     if (fw.epfd >= 0) {
