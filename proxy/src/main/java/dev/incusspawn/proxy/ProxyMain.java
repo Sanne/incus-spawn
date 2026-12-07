@@ -68,6 +68,17 @@ public class ProxyMain implements QuarkusApplication {
             }
         }
 
+        ProxyLog.enableAsyncFileWrites();
+        try {
+            return serve(args, port, healthPort, gatewayIpOption, debug);
+        } finally {
+            // The writer is a daemon thread: a line still queued when the proxy exits, such as
+            // why it refused to start, would never reach the log that `isx proxy start` shows
+            ProxyLog.flushAsyncFileWrites();
+        }
+    }
+
+    private int serve(String[] args, int port, int healthPort, String gatewayIpOption, boolean debug) {
         ProxyLog.teeConsoleTo(Environment.proxyLogFile());
         // The daemon's messages are its log lines: what shared code reports, the proxy logs,
         // progress as info, notes (a request's debug line) on stderr alone and warnings as
@@ -214,11 +225,14 @@ public class ProxyMain implements QuarkusApplication {
                 // Past stop()'s own budget, which says what it could not close
                 try { Thread.sleep(ProxyService.STOP_FORCE_EXIT_SECONDS * 1000L); } catch (InterruptedException e) { return; }
                 ProxyLog.warn("Proxy shutdown exceeded " + ProxyService.STOP_FORCE_EXIT_SECONDS + " seconds, forcing exit.");
+                // halt runs no hook and stops the log's writer with whatever it still holds
+                ProxyLog.flushAsyncFileWrites();
                 Runtime.getRuntime().halt(0);
             }, "force-exit");
             forceExit.setDaemon(true);
             forceExit.start();
             proxy.stop();
+            ProxyLog.flushAsyncFileWrites();
         }));
 
         // The domains are read when the callback runs: a reload while start() waits on a port
