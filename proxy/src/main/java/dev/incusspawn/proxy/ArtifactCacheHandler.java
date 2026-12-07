@@ -2788,7 +2788,7 @@ class ArtifactCacheHandler {
     final Map<String, Long> mirrorBackoffs = new ConcurrentHashMap<>();
 
     // Downloads whose client has been answered while the copy is still being committed (#2491)
-    private final Map<Path, Promise<Void>> committing = new ConcurrentHashMap<>();
+    final Map<Path, Promise<Void>> committing = new ConcurrentHashMap<>();
 
     private boolean mirrorResting(String authority) {
         var until = mirrorBackoffs.get(authority);
