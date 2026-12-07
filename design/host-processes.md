@@ -9,8 +9,9 @@ Starting a host process correctly takes several decisions, and when one is misse
 `Subprocess` (`common/util`) makes those decisions part of the code that starts the process, so the compiler holds them rather than a reviewer.
 
 **The choices that matter are stages.**
-`Subprocess.command(cmd)` returns the first of three stages: when the process is stopped (`timeout`, `untilCancelled` or `unbounded(why)`), what it reads (`noInput` or `input(bytes)`), and where its output goes (`capture`, `merged` or `discard`, each bounded).
+`Subprocess.command(cmd)` returns the first of three stages: when the process is stopped (`timeout`, `untilCancelled` or `unbounded(why)`), what it reads (`noInput` or `input(bytes)`), and where its output goes (`capture`, `merged`, `discard` or `toFile`, each bounded in memory).
 `run()` exists only on the stage after all three, so leaving one out does not compile.
+`toFile` writes stdout to a file the caller made, keeping its permissions, and keeps a bounded tail of stderr, so a backup written for its owner alone is never held in memory.
 The directory, the environment, `ownSession()` and `cancelOn` stay optional, since their defaults are safe.
 `unbounded` takes a reason, so a wait with no limit shows in review and can be searched for.
 `probe(cmd)` is the preset for a short host check: a short limit (`Subprocess.PROBE_LIMIT`), no input, merged output.

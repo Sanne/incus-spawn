@@ -72,6 +72,20 @@ class SubprocessTest {
     }
 
     @Test
+    void toFileWritesStdoutThereKeepingItsPermissionsAndKeepsStderr(@TempDir Path dir) throws Exception {
+        var file = Files.createFile(dir.resolve("out"),
+                java.nio.file.attribute.PosixFilePermissions.asFileAttribute(
+                        java.nio.file.attribute.PosixFilePermissions.fromString("rw-------")));
+        Files.writeString(file, "what it held before, longer than what replaces it");
+        var exited = Subprocess.command(sh("echo out; echo err >&2"))
+                .timeout(Duration.ofSeconds(30)).noInput().toFile(file, 1024).run().orThrow(IllegalStateException::new);
+        assertEquals("out\n", Files.readString(file));
+        assertEquals("rw-------", java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(file)));
+        assertEquals("", exited.out().stdout());
+        assertEquals("err\n", exited.out().stderr());
+    }
+
+    @Test
     void aTimeoutStopsTheWholeTreeAndKeepsWhatItSaid(@TempDir Path dir) throws Exception {
         var pidFile = dir.resolve("pid");
         var outcome = Subprocess.command(sh("echo starting; sleep 60 & echo $! > " + pidFile + "; wait"))

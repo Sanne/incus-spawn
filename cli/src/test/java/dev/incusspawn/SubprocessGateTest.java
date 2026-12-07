@@ -39,7 +39,6 @@ class SubprocessGateTest {
     static final Map<String, String> EXEMPT = Map.ofEntries(
             Map.entry("cli/src/main/java/dev/incusspawn/ai/AiHelpClient.java", NOT_MOVED),
             Map.entry("cli/src/main/java/dev/incusspawn/command/AgentGitIdentityStep.java", NOT_MOVED),
-            Map.entry("cli/src/main/java/dev/incusspawn/command/ConfigBackup.java", NOT_MOVED),
             Map.entry("cli/src/main/java/dev/incusspawn/command/CredentialSetup.java", TERMINAL),
             Map.entry("cli/src/main/java/dev/incusspawn/command/DoctorCommand.java", TERMINAL),
             Map.entry("cli/src/main/java/dev/incusspawn/command/GroupContinuation.java", TERMINAL),
