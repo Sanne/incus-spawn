@@ -24,11 +24,13 @@ public final class Environment {
      * Returns "" when unset, so callers need only an {@code isBlank()} check.
      */
     public static String strippedEnv(String name) {
+        dev.incusspawn.graal.RuntimeOnly.requireRuntime("Environment.strippedEnv(" + name + ")");
         var value = System.getenv(name);
         return value == null ? "" : value.strip();
     }
 
     public static Path home() {
+        dev.incusspawn.graal.RuntimeOnly.requireRuntime("Environment.home()");
         return Path.of(System.getProperty("user.home"));
     }
 
@@ -348,6 +350,7 @@ public final class Environment {
     }
 
     public static Path applianceDir() {
+        dev.incusspawn.graal.RuntimeOnly.requireRuntime("Environment.applianceDir()");
         var envDir = System.getenv("ISX_APPLIANCE_DIR");
         if (envDir != null && !envDir.isBlank()) {
             return Path.of(envDir);

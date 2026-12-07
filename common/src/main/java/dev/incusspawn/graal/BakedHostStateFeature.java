@@ -4,6 +4,8 @@ import dev.incusspawn.config.SecretRedactor;
 import org.graalvm.nativeimage.hosted.Feature;
 
 import java.io.File;
+import java.net.URI;
+import java.net.URL;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -66,22 +68,53 @@ public class BakedHostStateFeature implements Feature {
     /** A credential shorter than this is not one, and matching it would hit unrelated strings. */
     private static final int MIN_SECRET_LENGTH = 8;
 
-    private final String nonce = UUID.randomUUID().toString();
+    /**
+     * Runtime-only host-state types that must never exist as live objects in the image heap.
+     * Matched by class name so checking them never loads or pulls optional platform classes in.
+     */
+    static final Set<String> FORBIDDEN_HEAP_TYPES = Set.of(
+            "dev.incusspawn.incus.IncusClient",
+            "dev.incusspawn.incus.IncusApi",
+            "dev.incusspawn.incus.UnixSocketTransport",
+            "dev.incusspawn.config.SpawnConfig",
+            "dev.incusspawn.tool.DownloadCache",
+            "dev.incusspawn.proxy.CertificateAuthority",
+            "dev.incusspawn.util.HostLock",
+            "dev.incusspawn.vm.VmManager",
+            "dev.incusspawn.vm.VmAgentClient");
 
-    /** Stands in for {@code user.home} for the rest of the build. */
-    private final String homeCanary = "/isx-home-canary-" + nonce;
-
-    /** Stands in for {@code user.name} for the rest of the build. */
-    private final String userCanary = "isx-user-canary-" + nonce;
+    private final String homeCanary;
+    private final String userCanary;
 
     /** Builder directory → where it came from, for the report. */
-    private final Map<String, String> hostDirectories = new LinkedHashMap<>();
+    private final Map<String, String> hostDirectories;
 
     /** Credential value → the variable that holds it. Never printed. */
-    private final Map<String, String> secretValues = new LinkedHashMap<>();
+    private final Map<String, String> secretValues;
 
     /** Concurrent (the replacer runs on analysis threads), deduplicating, and ordered for a stable report. */
     private final Set<String> leaks = new ConcurrentSkipListSet<>();
+
+    public BakedHostStateFeature() {
+        var nonce = UUID.randomUUID().toString();
+        this.homeCanary = "/isx-home-canary-" + nonce;
+        this.userCanary = "isx-user-canary-" + nonce;
+        this.hostDirectories = new LinkedHashMap<>();
+        this.secretValues = new LinkedHashMap<>();
+    }
+
+    /** For unit tests: inspect objects against caller-supplied canaries, directories and secrets. */
+    BakedHostStateFeature(String homeCanary, String userCanary,
+                          Map<String, String> hostDirectories, Map<String, String> secretValues) {
+        this.homeCanary = homeCanary;
+        this.userCanary = userCanary;
+        this.hostDirectories = new LinkedHashMap<>(hostDirectories);
+        this.secretValues = new LinkedHashMap<>(secretValues);
+    }
+
+    Set<String> leaks() {
+        return Set.copyOf(leaks);
+    }
 
     @Override
     public String getDescription() {
@@ -120,11 +153,19 @@ public class BakedHostStateFeature implements Feature {
         access.registerObjectReplacer(this::check);
     }
 
-    private Object check(Object obj) {
+    Object check(Object obj) {
+        if (obj == null) return null;
+        var className = obj.getClass().getName();
+        if (FORBIDDEN_HEAP_TYPES.contains(className)) {
+            leaks.add("Live runtime-only instance of " + className + " in the image heap");
+            return obj;
+        }
         String value = switch (obj) {
             case String s -> s;
             case Path p -> p.toString();
             case File f -> f.getPath();
+            case URI u -> u.toString();
+            case URL u -> u.toExternalForm();
             default -> null;
         };
         if (value == null) return obj;
@@ -138,7 +179,10 @@ public class BakedHostStateFeature implements Feature {
             return obj;
         }
         for (var dir : hostDirectories.entrySet()) {
-            if (value.equals(dir.getKey()) || value.startsWith(dir.getKey() + File.separator)) {
+            // Require trailing separator when matching substrings so e.g. guest literal "HOME=/root"
+            // does not false-positive when the builder runs as root ($HOME=/root), while still
+            // catching embedded paths like "file:///root/.cache/...".
+            if (value.equals(dir.getKey()) || value.contains(dir.getKey() + File.separator)) {
                 leaks.add(kind + " \"" + value + "\" (build " + dir.getValue() + "=" + dir.getKey() + ")");
                 return obj;
             }

@@ -170,7 +170,7 @@ public final class BtrfsUsage {
     static volatile java.util.function.Function<String, java.util.Optional<String>> fsidSource = BtrfsUsage::readFsid;
     /** What a macOS delete asks the appliance's agent to set the threshold through, swappable by a test, which has no VM. */
     static volatile java.util.function.Function<String, java.util.Optional<String>> agentSkipDropSource =
-            VmAgentClient::btrfsSkipDropAccounting;
+            Platform.isMacOS() ? VmAgentClient::btrfsSkipDropAccounting : pool -> java.util.Optional.empty();
 
     private static QgroupStatus readStatus(String poolName) {
         if (poolName == null || !isSafePoolName(poolName)) return QgroupStatus.UNAVAILABLE;

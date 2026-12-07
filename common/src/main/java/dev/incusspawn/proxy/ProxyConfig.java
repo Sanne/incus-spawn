@@ -203,7 +203,8 @@ public final class ProxyConfig {
      * ({@link VmNetwork#discoverHostBridgeIp()}), and null when no VM link is up (#2117).
      */
     public static String bridgeDnsHostAddress(SpawnConfig config, String gatewayIp) {
-        return bridgeDnsHostAddress(config, gatewayIp, Platform.isMacOS(), VmNetwork::discoverHostBridgeIp);
+        return bridgeDnsHostAddress(config, gatewayIp, Platform.isMacOS(),
+                Platform.isMacOS() ? VmNetwork::discoverHostBridgeIp : () -> null);
     }
 
     /** {@link #bridgeDnsHostAddress(SpawnConfig, String)} on {@code macOS} or not, asking {@code vmLink} only there. */

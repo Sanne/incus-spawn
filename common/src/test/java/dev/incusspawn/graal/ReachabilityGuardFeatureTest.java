@@ -1,0 +1,60 @@
+package dev.incusspawn.graal;
+
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+
+class ReachabilityGuardFeatureTest {
+
+    private abstract static class AbstractBase {
+        protected abstract String probe();
+    }
+
+    private static class ConcreteSub extends AbstractBase {
+        @Override
+        protected String probe() {
+            return "ok";
+        }
+
+        @SuppressWarnings("unused")
+        protected String probe(int arg) {
+            return "ok:" + arg;
+        }
+    }
+
+    @Test
+    void findConcreteDeclaredMethodSkipsAbstractBaseAndFindsOverride() {
+        assertNull(ReachabilityGuardFeature.findConcreteDeclaredMethod(AbstractBase.class, "probe"));
+        var found = ReachabilityGuardFeature.findConcreteDeclaredMethod(ConcreteSub.class, "probe");
+        assertNotNull(found);
+        assertEquals(ConcreteSub.class, found.getDeclaringClass());
+        assertEquals(2, ReachabilityGuardFeature.findConcreteDeclaredMethods(ConcreteSub.class, "probe").size());
+    }
+
+    @Test
+    void everyGuardedApplicationClassAndMethodResolves() throws Exception {
+        var loader = getClass().getClassLoader();
+        var classes = new ArrayList<String>();
+        classes.addAll(ReachabilityGuardFeature.LINUX_FORBIDDEN_CLASSES);
+        classes.addAll(ReachabilityGuardFeature.MACOS_FORBIDDEN_CLASSES);
+        classes.addAll(ReachabilityGuardFeature.PROXY_FORBIDDEN_CLASSES);
+        classes.addAll(ReachabilityGuardFeature.PROXY_LINUX_FORBIDDEN_CLASSES);
+
+        for (var className : classes) {
+            assertNotNull(Class.forName(className, false, loader), "missing guarded class: " + className);
+        }
+        var methods = new ArrayList<ReachabilityGuardFeature.MethodTarget>();
+        methods.addAll(ReachabilityGuardFeature.LINUX_FORBIDDEN_METHODS);
+        methods.addAll(ReachabilityGuardFeature.PROXY_FORBIDDEN_METHODS);
+        for (var target : methods) {
+            var clazz = Class.forName(target.className(), false, loader);
+            assertFalse(ReachabilityGuardFeature.findConcreteDeclaredMethods(clazz, target.methodName()).isEmpty(),
+                    "missing guarded method: " + target.className() + "." + target.methodName() + "(..)");
+        }
+    }
+}

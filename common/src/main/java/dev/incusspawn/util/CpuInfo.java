@@ -34,6 +34,7 @@ public final class CpuInfo {
      * build-time initializer called this, and carry the builder's count into the binary.
      */
     public static int logicalCores() {
+        dev.incusspawn.graal.RuntimeOnly.requireRuntime("CpuInfo.logicalCores()");
         if (Platform.isLinux()) {
             try {
                 var cpuinfo = Files.readString(Path.of("/proc/cpuinfo"));
@@ -57,6 +58,7 @@ public final class CpuInfo {
      * hybrid CPUs this excludes the slower efficiency cores.
      */
     public static int performanceCores() {
+        dev.incusspawn.graal.RuntimeOnly.requireRuntime("CpuInfo.performanceCores()");
         try {
             if (Platform.isMacOS()) return macPerformanceCores();
             if (Platform.isLinux()) return linuxBigCores();
@@ -118,6 +120,7 @@ public final class CpuInfo {
 
     /** The scan of this host's sysfs, made once per process: the topology does not change while it runs. */
     private static Scan hostScan() {
+        dev.incusspawn.graal.RuntimeOnly.requireRuntime("CpuInfo.hostScan()");
         var scan = hostScan;
         if (scan == null) hostScan = scan = scan(Path.of(SYSFS));
         return scan;

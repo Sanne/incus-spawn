@@ -460,6 +460,11 @@ jobs:
       - name: Check that a native image can log on a virtual thread
         run: scripts/native-log-check/native-log-check.sh cli/target/incus-spawn-*-native-image-source-jar/lib
 
+      - name: Check native CLI in foreign environment
+        run: |
+          command -v strace >/dev/null 2>&1 || sudo .github/scripts/apt-install.sh strace
+          REQUIRE_STRACE=1 scripts/check-native-binary.sh cli/target/incus-spawn-*-runner
+
       - name: Upload CLI native binary
         uses: ./.github/actions/upload-artifact-retry
         with:

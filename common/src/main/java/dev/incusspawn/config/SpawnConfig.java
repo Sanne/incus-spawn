@@ -1020,6 +1020,7 @@ public class SpawnConfig extends UnreadableFile {
      * stderr on a terminal, to the TUI's warnings while it draws and to the proxy's log.
      */
     public static SpawnConfig load() {
+        dev.incusspawn.graal.RuntimeOnly.requireRuntime("SpawnConfig.load()");
         try {
             return loadStrict();
         } catch (IOException e) {
