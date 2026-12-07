@@ -705,9 +705,9 @@ It waits for what people need after template-level remotes, since remote names a
 **`buildFromScratch` (root image, no parent):**
 1. Import and create the build instance from the base image (pre-baked with agentuser, systemd-networkd, service masks)
 2. Configure security (`raw.idmap`, `security.idmap.size`, nesting, syscall interception on Linux, no capability dropping) and attach `/dev/net/tun` before the first start — *skipped for VMs*
-3. Attach boot-time devices (DNF cache, host resources) and start once, avoiding a second boot and a second rootfs idmap shift, with `raw.idmap` already in effect for host resources
-4. Prepare container for package install (tmpfiles overrides, temporary DHCP network config, man dirs) and wait for systemd — *skipped for VMs*
-5. Install trust anchors: MITM proxy CA and, when `host-ca: { propagate: true }`, host CA certs — each as `isx-<sha256>.crt` (overlapping with container DHCP)
+3. Attach boot-time devices (DNF cache, host resources) and start once; for a container this avoids a second boot and a second rootfs idmap shift, and `raw.idmap` is already in effect for host resources (docs/dev/PERFORMANCE-NOTES.md "A container build from scratch boots once")
+4. Prepare container for package install (tmpfiles overrides, temporary DHCP network config, man dirs), wait for systemd, then clear the units that failed during boot — *skipped for VMs*
+5. Install trust anchors: MITM proxy CA and, when `host-ca: { propagate: true }`, host CA certs — each as `isx-<sha256>.crt`; a container installs them while it is still getting its DHCP address, before step 6 waits for it
 6. Wait for container IPv4, configure DNS (disable systemd-resolved, point at Incus bridge gateway), and verify network
 7. Upgrade system packages
 8. Install image-defined packages via dnf
