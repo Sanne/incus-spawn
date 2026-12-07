@@ -7,6 +7,7 @@ import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.DeviceNames;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.Metadata;
+import dev.incusspawn.util.Subprocess;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -17,6 +18,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashSet;
@@ -281,22 +283,23 @@ public final class GitRemoteUtils {
         command.add("-C");
         command.add(repoDir.toString());
         command.addAll(List.of(gitArgs));
-        Process process = null;
-        try {
-            var pb = new ProcessBuilder(command);
-            pb.redirectErrorStream(true);
-            process = pb.start();
-            var output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).strip();
-            int exitCode = process.waitFor();
-            return new ExecResult(exitCode == 0, output);
-        } catch (IOException e) {
-            return new ExecResult(false, "", "could not run git: " + e.getMessage(), null);
-        } catch (InterruptedException e) {
-            if (process != null) process.destroyForcibly();
-            Thread.currentThread().interrupt();
-            return new ExecResult(false, "", "interrupted", null);
-        }
+        return switch (Subprocess.command(command).timeout(LOCAL_GIT_LIMIT).noInput().merged(LOCAL_GIT_OUTPUT).run()) {
+            case Subprocess.Outcome.Exited e -> new ExecResult(e.code() == 0, e.out().stdout().strip());
+            case Subprocess.Outcome.FailedToStart f -> new ExecResult(false, "", "could not run git: " + f.cause().getMessage(), null);
+            case Subprocess.Outcome.TimedOut t -> new ExecResult(false, t.partial().stdout().strip(),
+                    "git did not finish in " + t.after().toSeconds() + " seconds", null);
+            case Subprocess.Outcome.Interrupted i -> new ExecResult(false, "", "interrupted", null);
+            case Subprocess.Outcome.Cancelled c -> new ExecResult(false, "", "cancelled", null);
+        };
     }
+
+    /**
+     * How long a local Git command in a host checkout may take: it reads or writes the
+     * repository's config or refs, never the network, in milliseconds.
+     */
+    static final Duration LOCAL_GIT_LIMIT = Duration.ofSeconds(30);
+    /** The most of a local Git command's output kept, its end. */
+    private static final int LOCAL_GIT_OUTPUT = 64 * 1024;
 
     /** A host Git command in {@code repoDir} that talks to a remote, under {@code limits}: see {@link GitProcess}. */
     static ExecResult hostGitTransfer(Path repoDir, GitTransferConfig limits,

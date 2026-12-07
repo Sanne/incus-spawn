@@ -7,7 +7,7 @@ import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.DeviceNames;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.util.BuildOutput;
-import dev.incusspawn.util.OwnSession;
+import dev.incusspawn.util.Subprocess;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -535,24 +535,29 @@ public class YamlToolSetup implements ToolSetup {
 
     /** Runs a host command for tool setup and returns what it printed. */
     static String runProcess(String label, String... command) throws IOException {
-        Process process = null;
-        try {
-            // Captured, not inherited: this runs under a live step line, which the child's own
-            // terminal output would be drawn over. In a session of its own: a build's first Ctrl+C
-            // may be a copy, and only isx may take it (#1425).
-            process = OwnSession.start(new ProcessBuilder(command).redirectErrorStream(true));
-            var output = new String(process.getInputStream().readAllBytes()).strip();
-            int exitCode = process.waitFor();
-            if (exitCode != 0) {
-                throw new IOException(label + " failed (exit code " + exitCode + ")"
-                        + (output.isEmpty() ? "" : ": " + output));
+        // Captured, not inherited: this runs under a live step line, which the child's own
+        // terminal output would be drawn over. In a session of its own: a build's first Ctrl+C
+        // may be a copy, and only isx may take it (#1425); an interrupt stops its whole tree.
+        var outcome = Subprocess.command(List.of(command))
+                .unbounded("extracts or changes a local file tree, which ends by itself; a limit would refuse a large tool")
+                .noInput()
+                .merged(OUTPUT_LIMIT)
+                .ownSession()
+                .run();
+        return switch (outcome) {
+            case Subprocess.Outcome.Exited e when e.code() == 0 -> e.out().stdout().strip();
+            case Subprocess.Outcome.Exited e -> {
+                var output = e.out().stdout().strip();
+                throw new IOException(label + " failed (exit code " + e.code() + ")" + (output.isEmpty() ? "" : ": " + output));
             }
-            return output;
-        } catch (InterruptedException e) {
-            // Out of the terminal's process group, nothing else would stop it.
-            OwnSession.stop(List.of(process));
-            Thread.currentThread().interrupt();
-            throw new IOException(label + " interrupted", e);
-        }
+            case Subprocess.Outcome.FailedToStart f -> throw new IOException(label + " could not start: " + f.cause().getMessage(), f.cause());
+            case Subprocess.Outcome.Interrupted i -> throw new IOException(label + " interrupted");
+            // Neither can happen without a limit or a cancel source
+            case Subprocess.Outcome.TimedOut t -> throw new IOException(label + " timed out");
+            case Subprocess.Outcome.Cancelled c -> throw new IOException(label + " cancelled");
+        };
     }
+
+    /** The most of a setup command's output kept, its end: it is shown only when the command fails. */
+    private static final int OUTPUT_LIMIT = 64 * 1024;
 }
