@@ -96,10 +96,16 @@ for path in /sys/class/net/en* /sys/class/net/eth*; do
     break
 done
 
+# Run DHCP in the background so it overlaps with clock setup, dbus, lxcfs and incusd startup.
+# Reaped before chronyd and incus-spawn-vm-init, which needs the default route for remote proxy DNAT.
+DHCP_PID=""
 if [ -n "$IFACE" ]; then
     ip link set "$IFACE" up
-    udhcpc -i "$IFACE" -s /usr/share/udhcpc/default.script -q -n -t 5 2>/dev/null || true
-    echo "incus-spawn: network up on $IFACE ($(ts)s)"
+    (
+        udhcpc -i "$IFACE" -s /usr/share/udhcpc/default.script -q -n -t 5 2>/dev/null || true
+        echo "incus-spawn: network up on $IFACE ($(ts)s)"
+    ) &
+    DHCP_PID=$!
 fi
 
 #-- Clock (the emulated RTC, if any, is not trusted to be right) --#
@@ -119,13 +125,6 @@ if [ -n "$VSOCK_PORT" ] && [ -x /usr/bin/qemu-ga ]; then
     GA_PID=$!
 fi
 
-#-- NTP clock sync (corrects drift after host sleep/resume) --#
-if [ -x /usr/sbin/chronyd ]; then
-    mkdir -p /var/lib/chrony /var/log/chrony
-    chronyd -f /etc/chrony/chrony.conf
-    echo "incus-spawn: chronyd started ($(date -Iseconds))"
-fi
-
 #-- D-Bus (required by Incus) --#
 mkdir -p /run/dbus
 dbus-daemon --system --nofork &
@@ -138,6 +137,18 @@ while [ ! -f /run/lxcfs.pid ]; do sleep 0.01; done
 #-- Incus daemon --#
 incusd &
 echo "incus-spawn: incusd started ($(ts)s)"
+
+# Wait for DHCP before chronyd and incus-spawn-vm-init (remote proxy DNAT needs the default route).
+if [ -n "$DHCP_PID" ]; then
+    wait "$DHCP_PID" || true
+fi
+
+#-- NTP clock sync (corrects drift after host sleep/resume) --#
+if [ -x /usr/sbin/chronyd ]; then
+    mkdir -p /var/lib/chrony /var/log/chrony
+    chronyd -f /etc/chrony/chrony.conf
+    echo "incus-spawn: chronyd started ($(date -Iseconds))"
+fi
 
 #-- First-boot initialization (bridge, storage pool, iptables) --#
 /usr/local/sbin/incus-spawn-vm-init
