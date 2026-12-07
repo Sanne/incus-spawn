@@ -225,9 +225,14 @@ public class Container {
      * trailing newline.
      */
     public void writeFile(String path, String content) {
-        sh(heredoc("mkdir -p \"$(dirname " + shellQuote(path) + ")\" && cat > " + shellQuote(path),
-                content.strip()))
-                .assertSuccess("Failed to write file in container: " + path);
+        sh(writeFileScript(path, content)).assertSuccess("Failed to write file in container: " + path);
+    }
+
+    /** The shell {@link #writeFile} runs, for a caller that writes several files in one exec. */
+    public static String writeFileScript(String path, String content) {
+        // Not an && list: set -e in a caller's script would let a failed mkdir pass unnoticed
+        return heredoc("mkdir -p \"$(dirname " + shellQuote(path) + ")\" || exit 1; cat > " + shellQuote(path),
+                content.strip());
     }
 
     /**
