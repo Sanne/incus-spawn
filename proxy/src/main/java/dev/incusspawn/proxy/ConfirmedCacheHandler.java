@@ -66,6 +66,22 @@ final class ConfirmedCacheHandler {
     /** Response headers that hash the bytes sent: true of a whole copy, never of a range of it. */
     private static final Set<String> WHOLE_BODY_CHECKSUMS = Set.of("content-md5", "x-ms-content-crc64");
 
+    /** Hop-by-hop and request-framing headers stripped when copying headers for a background fill. */
+    private static final List<CharSequence> FILL_STRIPPED_HEADERS = List.of(
+            io.vertx.core.http.HttpHeaders.CONNECTION,
+            io.vertx.core.http.HttpHeaders.KEEP_ALIVE,
+            io.vertx.core.http.HttpHeaders.createOptimized("Proxy-Connection"),
+            io.vertx.core.http.HttpHeaders.TRANSFER_ENCODING,
+            io.vertx.core.http.HttpHeaders.createOptimized("TE"),
+            io.vertx.core.http.HttpHeaders.createOptimized("Trailer"),
+            io.vertx.core.http.HttpHeaders.UPGRADE,
+            io.vertx.core.http.HttpHeaders.PROXY_AUTHORIZATION,
+            io.vertx.core.http.HttpHeaders.CONTENT_LENGTH,
+            io.vertx.core.http.HttpHeaders.EXPECT);
+
+    /** How old a copy's time must be before a 304 hit updates it for eviction, so ranged reads do not each write it. */
+    private static final long TOUCH_INTERVAL_MILLIS = 60_000;
+
     /**
      * The background fills under way at once, at most: each holds a download of a whole object,
      * and a guest that asks one byte of many objects would otherwise start one for each.
@@ -104,6 +120,12 @@ final class ConfirmedCacheHandler {
     private final java.util.concurrent.atomic.AtomicLong inFlight = new java.util.concurrent.atomic.AtomicLong();
     // The free disk the host keeps, shared by every fill, made at the first one
     private volatile DiskReserve reserve;
+    // At most one eviction pass runs, and the commits that arrive meanwhile share one follow-up
+    // at the tightest limit they asked, so a burst of commits never fills the worker pool
+    private final Object evictLock = new Object();
+    private boolean evicting;
+    private io.vertx.core.Promise<Void> pendingEvict;
+    private long pendingEvictLimit = Long.MAX_VALUE;
 
     ConfirmedCacheHandler(Vertx vertx, Upstream upstream) {
         this.vertx = vertx;
@@ -178,10 +200,12 @@ final class ConfirmedCacheHandler {
                 resp.end();
                 // A copy removed since it was read (superseded, evicted) is asked for again
                 serveCopy(req, copy, range, () -> fetch(req, started, host, object, false));
-                vertx.executeBlocking(() -> {
-                    ConfirmedCacheStore.touch(copy);
-                    return null;
-                }, false);
+                if (System.currentTimeMillis() - copy.lastModifiedMillis() >= TOUCH_INTERVAL_MILLIS) {
+                    vertx.executeBlocking(() -> {
+                        ConfirmedCacheStore.touch(copy);
+                        return null;
+                    }, false);
+                }
             } else if (status == 304) {
                 // Not modified, but for another tag than the copy's: the client asked no question
                 // of its own, so it gets the object, asked for again without a condition
@@ -376,11 +400,10 @@ final class ConfirmedCacheHandler {
         var out = upReq.headers();
         for (var header : headers) out.add(header.getKey(), header.getValue());
         // What the client's own request named hop-by-hop went with it
-        for (var hop : List.of("Connection", "Keep-Alive", "Proxy-Connection", "Transfer-Encoding", "TE",
-                "Trailer", "Upgrade", "Proxy-Authorization", "Content-Length", "Expect")) {
+        for (var hop : FILL_STRIPPED_HEADERS) {
             out.remove(hop);
         }
-        out.set("Host", host);
+        out.set(io.vertx.core.http.HttpHeaders.HOST, host);
     }
 
     private static List<Map.Entry<String, String>> storedHeaders(HttpClientResponse resp) {
@@ -528,14 +551,8 @@ final class ConfirmedCacheHandler {
                     // Stored: what eviction then does, or fails to do, is its own
                     var others = inFlight.get() - reserved;
                     release(true);
-                    return vertx.executeBlocking(() -> {
-                        // Room too for what the other fills under way will add
-                        ConfirmedCacheStore.evict(Math.max(0, maxSize - others));
-                        return (Void) null;
-                    }, false).recover(err -> {
-                        ProxyLog.warn("Could not evict confirmed-cache copies: " + err.getMessage());
-                        return Future.succeededFuture();
-                    });
+                    // Room too for what the other fills under way will add
+                    return scheduleEvict(Math.max(0, maxSize - others));
                 });
             });
         }
@@ -546,6 +563,41 @@ final class ConfirmedCacheHandler {
             release(false);
             file.close().onComplete(v -> deleteQuietly(temp));
         }
+    }
+
+    /** Evicts down to {@code limit}; the future ends with the pass that covers this commit. */
+    private Future<Void> scheduleEvict(long limit) {
+        synchronized (evictLock) {
+            if (evicting) {
+                pendingEvictLimit = Math.min(pendingEvictLimit, limit);
+                if (pendingEvict == null) pendingEvict = io.vertx.core.Promise.promise();
+                return pendingEvict.future();
+            }
+            evicting = true;
+        }
+        return runEvict(limit);
+    }
+
+    /** One pass; once it ends, the follow-up the commits meanwhile asked for starts, if any. */
+    private Future<Void> runEvict(long limit) {
+        return vertx.executeBlocking(() -> {
+            ConfirmedCacheStore.evict(limit);
+            return (Void) null;
+        }, false).recover(err -> {
+            ProxyLog.warn("Could not evict confirmed-cache copies: " + err.getMessage());
+            return Future.succeededFuture();
+        }).andThen(done -> {
+            io.vertx.core.Promise<Void> next;
+            long nextLimit;
+            synchronized (evictLock) {
+                next = pendingEvict;
+                nextLimit = pendingEvictLimit;
+                pendingEvict = null;
+                pendingEvictLimit = Long.MAX_VALUE;
+                if (next == null) evicting = false;
+            }
+            if (next != null) runEvict(nextLimit).onComplete(next);
+        });
     }
 
     private void deleteQuietly(Path temp) {
@@ -581,14 +633,41 @@ final class ConfirmedCacheHandler {
         resp.sendFile(copy.body().toString(), offset, length).onFailure(err -> {
             ProxyLog.trace("Failed to serve a confirmed-cache copy: " + err.getMessage());
             if (resp.ended() || resp.closed()) return;
-            if (!resp.headWritten() && !Files.exists(copy.body())) {
-                resp.headers().clear();
-                resp.setStatusCode(200);
-                gone.run();
-            } else {
+            if (resp.headWritten()) {
                 upstream.sendError(resp, 500, "Cache read error");
+                return;
             }
+            if (isMissingFile(err)) {
+                retryMissingCopy(resp, gone);
+                return;
+            }
+            vertx.executeBlocking(() -> Files.exists(copy.body()), false).onComplete(ar -> {
+                if (resp.ended() || resp.closed()) return;
+                if (ar.succeeded() && !ar.result() && !resp.headWritten()) {
+                    retryMissingCopy(resp, gone);
+                } else {
+                    upstream.sendError(resp, 500, "Cache read error");
+                }
+            });
         });
+    }
+
+    private static void retryMissingCopy(io.vertx.core.http.HttpServerResponse resp, Runnable gone) {
+        resp.headers().clear();
+        resp.setStatusCode(200);
+        gone.run();
+    }
+
+    /**
+     * Whether {@code err} says the copy is gone. Only {@code NoSuchFileException} does: a
+     * {@code FileNotFoundException} is also what an unreadable file throws, so it goes through
+     * the {@code Files.exists} check, and an unreadable copy is a 500, not a silent fetch again.
+     */
+    private static boolean isMissingFile(Throwable err) {
+        for (var cur = err; cur != null; cur = cur.getCause()) {
+            if (cur instanceof java.nio.file.NoSuchFileException) return true;
+        }
+        return false;
     }
 
     /**

@@ -1683,6 +1683,10 @@ A copy is committed only when every byte arrived.
 Each fill's length is reserved before its file exists, on two counts kept across every fill under way: together they stay within `max-size`, and the host keeps the free-space reserve the caches keep (the shared per-filesystem `DiskReserve` at the caches' floor, "A body the proxy must hold" above, `admitCache` before, `written` in batches as writes land, and the rest `written` or `abandoned` at the end).
 A check of free space alone saw only one fill, since those under way had written nothing yet, so a guest asking one byte of many large blobs could have started a fill for each and written past both limits.
 A commit evicts down to `max-size` less what the other fills under way will add.
+At most one eviction pass runs at a time, and the commits that arrive during it share one follow-up pass at the tightest limit they asked, so a burst of commits never fills the worker pool.
+A commit's fill keeps its place among the background fills until the pass that covers it ends, and no longer.
+A `304` hit updates the copy's modification time, which eviction orders by, only when that time is older than `ConfirmedCacheHandler.TOUCH_INTERVAL_MILLIS`.
+So a parallel restore does not write the copy's metadata once per range, and a copy in use looks at most that much older to eviction than it is.
 A fill's file write is paced like the client: while its queue is full, upstream's response is held back (`ResponseHold`), on the relayed download as on a background fill, so a slow disk never queues an object in the heap.
 A weak `ETag`, or none, is never cached: a `304` against it would not promise the bytes.
 A request that asks a question of its own (`If-None-Match`, `If-Match`, `If-Range` and the like, Azure's `x-ms-if-tags` or a per-range checksum) is relayed untouched, as is a request for several ranges.
