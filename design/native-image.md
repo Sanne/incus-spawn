@@ -13,7 +13,7 @@ How the code is split into modules, how the binaries are built, and what the nat
 Three Maven modules under a parent POM:
 
 - **`common`** (`incus-spawn-common`): shared code — Incus client, proxy config, image/tool definitions, configuration loading.
-  Not a Quarkus app; uses the Jandex Maven plugin to produce a bean index so Quarkus discovers its CDI beans from dependent modules.
+  Not a Quarkus app; uses the Jandex Maven plugin to produce a class index so Quarkus sees its `@RegisterForReflection` annotations from dependent modules.
   Its test classes are published as a test-jar, which `cli` depends on in test scope, so a command's wiring is tested against the same `FakeIncusDaemon` as `common`'s flows (see design/testing.md "Request budgets").
   The test-jar is built even under `-Dmaven.test.skip=true`, since `cli` could not resolve it otherwise.
 - **`cli`** (`incus-spawn`): the main CLI/TUI binary (`isx`).

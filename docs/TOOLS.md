@@ -1031,7 +1031,7 @@ A tool can declare runtime actions that appear in the TUI: press F9 on a running
 From the CLI, `isx run <instance> --action <tool:action-id>` invokes one.
 Running `isx run <instance>` with no `--action` flag executes the template's default action.
 
-Actions can be declared in YAML tool definitions or programmatically by Java/CDI tools.
+Actions can be declared in YAML tool definitions or programmatically by Java tools.
 The built-in `claude`, `pi`, `opencode`, `gemini-cli`, `antigravity`, `bob` and `codex` tools each contribute a shell action that launches the agent when a template's `tools` list includes them.
 
 #### Action entry fields

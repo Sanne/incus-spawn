@@ -372,7 +372,7 @@ Dependencies are installed before the tools that require them.
 
 **Java tools** (fallback) — for tools needing programmatic logic beyond what YAML supports:
 - Implement `ToolSetup` interface (`name()` + `install(Container, Map<String, String>)` + `envEntries(Map<String, String>)`)
-- Discovered via CDI (`@Dependent`)
+- Listed in `ToolDefLoader.CDI_TOOLS`, a plain list: no CDI container runs, so nothing is discovered
 - Currently used by: `claude` (binary install + settings), `codex` (npm install + settings), `copilot` (npm install + settings), `gh` (dnf install), `pi` (npm install + settings), `bob` (npm install)
 - npm-distributed CLIs whose real binary is an *optional* per-platform package (`codex`, `copilot`) install through `NpmGlobalInstall`.
   npm treats a failed optional dependency as skippable and still exits 0 -- at any log level below `http` it does not even mention it -- so a transient download failure leaves only the JS launcher and the template is stamped as built anyway (#808).
@@ -465,7 +465,7 @@ Only providers isx manages are accepted (the parameter's pattern), since for any
 **Resolution order** (later overrides earlier): built-in YAML (`resources/tools/`) → user-defined YAML (`~/.config/incus-spawn/tools/`) → search paths → project-local (`.incus-spawn/tools/`).
 A YAML tool with the same name replaces any earlier definition.
 Two tool files declaring the same `name:` within one directory are a same-directory conflict, reported by `ToolDefLoader.conflicts()` and treated exactly like image conflicts (see the images section above).
-Java CDI implementations (`@Dependent` beans) are used as fallback when no YAML tool matches.
+The Java tools in `ToolDefLoader.CDI_TOOLS` are used as fallback when no YAML tool matches.
 
 **Feature flags**: Tools can declare a `feature()` that gates them behind an opt-in `features` list in `~/.config/incus-spawn/config.yaml`.
 A gated tool is excluded from build resolution, proxy registration and action resolution until the feature is enabled.
