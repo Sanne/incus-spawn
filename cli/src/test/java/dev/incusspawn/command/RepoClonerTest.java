@@ -148,7 +148,7 @@ class RepoClonerTest {
         var incus = mock(IncusClient.class);
         var container = new Container(incus, "test");
 
-        // Clone, refspec restore, and prime all run as captured exec as agentuser.
+        // Clone (refspec widened in the same shell) and prime all run as captured exec as agentuser.
         when(incus.execInContainer(eq("test"), anyString(), anyString())).thenReturn(OK);
 
         var repo = new ImageDef.RepoEntry();
@@ -164,9 +164,7 @@ class RepoClonerTest {
         cmd.cloneRepos(container, imageDef, java.util.Map.of(), MachineType.CONTAINER);
 
         verify(incus).execInContainer("test", "agentuser",
-                "git clone -- 'https://github.com/quarkusio/quarkus.git' '/home/agentuser/quarkus'");
-        verify(incus).execInContainer("test", "agentuser",
-                "git -C '/home/agentuser/quarkus' remote set-branches origin '*'");
+                "git clone -- 'https://github.com/quarkusio/quarkus.git' '/home/agentuser/quarkus' && git -C '/home/agentuser/quarkus' remote set-branches origin '*'");
         var inOrder = inOrder(incus);
         inOrder.verify(incus).execInContainer("test", "agentuser",
                 "cd '/home/agentuser/quarkus' && mvn -B dependency:go-offline");
@@ -257,9 +255,29 @@ class RepoClonerTest {
         cmd.cloneRepos(container, imageDef, java.util.Map.of(), MachineType.CONTAINER);
 
         verify(incus).execInContainer("test", "agentuser",
-                "git clone --branch 'feature/my branch' -- 'https://github.com/owner/repo.git' '/home/agentuser/repo'");
+                "git clone --branch 'feature/my branch' -- 'https://github.com/owner/repo.git' '/home/agentuser/repo' && git -C '/home/agentuser/repo' remote set-branches origin '*'");
+    }
+
+    @Test
+    void aShallowNetworkCloneKeepsItsNarrowRefspec() {
+        var incus = mock(IncusClient.class);
+        var container = new Container(incus, "test");
+        when(incus.execInContainer(eq("test"), anyString(), anyString())).thenReturn(OK);
+
+        var repo = new ImageDef.RepoEntry();
+        repo.setUrl("https://github.com/owner/repo.git");
+        repo.setPath("~/repo");
+        repo.setDepth(1);
+
+        var imageDef = new ImageDef();
+        imageDef.setName("tpl-test");
+        imageDef.setRepos(List.of(repo));
+
+        cloner(incus).cloneRepos(container, imageDef, java.util.Map.of(), MachineType.CONTAINER);
+
         verify(incus).execInContainer("test", "agentuser",
-                "git -C '/home/agentuser/repo' remote set-branches origin '*'");
+                "git clone --single-branch --depth 1 -- 'https://github.com/owner/repo.git' '/home/agentuser/repo'");
+        verify(incus, never()).execInContainer(eq("test"), eq("agentuser"), contains("set-branches"));
     }
 
     @Test
@@ -281,8 +299,8 @@ class RepoClonerTest {
         var cmd = cloner(incus);
         cmd.cloneRepos(container, imageDef, java.util.Map.of(), MachineType.CONTAINER);
 
-        // Clone call + refspec restore + the index settle, but no prime
-        verify(incus, times(3)).execInContainer(eq("test"), anyString(), anyString());
+        // Clone call (refspec widened in the same shell) + the index settle, but no prime
+        verify(incus, times(2)).execInContainer(eq("test"), anyString(), anyString());
     }
 
     @Test
@@ -320,8 +338,7 @@ class RepoClonerTest {
         when(incus.execInContainer(eq("test"), anyString(), anyString()))
                 .thenReturn(FAIL)  // local clone fails
                 .thenReturn(OK)    // cleanup rm -rf
-                .thenReturn(OK)    // normal clone
-                .thenReturn(OK);   // refspec restore
+                .thenReturn(OK);   // normal clone, refspec widened in the same shell
 
         var repo = new ImageDef.RepoEntry();
         repo.setUrl("https://github.com/owner/repo.git");
@@ -339,7 +356,7 @@ class RepoClonerTest {
 
         // Should fall back to normal clone
         verify(incus).execInContainer("test", "agentuser",
-                "git clone -- 'https://github.com/owner/repo.git' '/home/agentuser/repo'");
+                "git clone -- 'https://github.com/owner/repo.git' '/home/agentuser/repo' && git -C '/home/agentuser/repo' remote set-branches origin '*'");
         // Reference device still cleaned up
         verify(incus).deviceRemove("test", "ref-repo");
     }
@@ -377,8 +394,7 @@ class RepoClonerTest {
         when(incus.execInContainer(eq("test"), anyString(), anyString()))
                 .thenReturn(FAIL)  // copy/checkout/verification fails
                 .thenReturn(OK)    // cleanup rm -rf
-                .thenReturn(OK)    // normal remote clone
-                .thenReturn(OK);   // set-branches
+                .thenReturn(OK);   // normal remote clone, refspec widened in the same shell
 
         var repo = new ImageDef.RepoEntry();
         repo.setUrl("https://github.com/owner/repo.git");
@@ -398,7 +414,7 @@ class RepoClonerTest {
         // Should fall back to normal clone after checkout failure
         verify(incus).execInContainer("test", "agentuser",
                 "git clone --branch 'nonexistent'"
-                        + " -- 'https://github.com/owner/repo.git' '/home/agentuser/repo'");
+                        + " -- 'https://github.com/owner/repo.git' '/home/agentuser/repo' && git -C '/home/agentuser/repo' remote set-branches origin '*'");
         verify(incus).deviceRemove("test", "ref-repo");
     }
 
@@ -423,13 +439,9 @@ class RepoClonerTest {
         cmd.cloneRepos(container, imageDef, java.util.Map.of(), MachineType.CONTAINER);
 
         verify(incus).execInContainer("test", "agentuser",
-                "git clone -- 'https://github.com/owner/alpha.git' '/home/agentuser/alpha'");
+                "git clone -- 'https://github.com/owner/alpha.git' '/home/agentuser/alpha' && git -C '/home/agentuser/alpha' remote set-branches origin '*'");
         verify(incus).execInContainer("test", "agentuser",
-                "git clone -- 'https://github.com/owner/beta.git' '/home/agentuser/beta'");
-        verify(incus).execInContainer("test", "agentuser",
-                "git -C '/home/agentuser/alpha' remote set-branches origin '*'");
-        verify(incus).execInContainer("test", "agentuser",
-                "git -C '/home/agentuser/beta' remote set-branches origin '*'");
+                "git clone -- 'https://github.com/owner/beta.git' '/home/agentuser/beta' && git -C '/home/agentuser/beta' remote set-branches origin '*'");
     }
 
     @Test
@@ -481,7 +493,7 @@ class RepoClonerTest {
         // The clone still ran, but priming was skipped rather than doing work the
         // aborting build will throw away.
         verify(incus).execInContainer("test", "agentuser",
-                "git clone -- 'https://github.com/owner/beta.git' '/home/agentuser/beta'");
+                "git clone -- 'https://github.com/owner/beta.git' '/home/agentuser/beta' && git -C '/home/agentuser/beta' remote set-branches origin '*'");
         verify(incus, never()).execInContainer("test", "agentuser",
                 "cd '/home/agentuser/beta' && build-beta");
         assertEquals(BuildProgress.StepState.DONE, states.get(0).state());
@@ -590,7 +602,7 @@ class RepoClonerTest {
 
         verify(incus, never()).execInContainer(eq("test"), eq("agentuser"), contains("shared"));
         verify(incus, times(1)).execInContainer("test", "agentuser",
-                "git clone -- 'https://github.com/owner/own.git' '/home/agentuser/own'");
+                "git clone -- 'https://github.com/owner/own.git' '/home/agentuser/own' && git -C '/home/agentuser/own' remote set-branches origin '*'");
     }
 
     @Test
@@ -620,7 +632,7 @@ class RepoClonerTest {
         verify(incus, never()).execInContainer(eq("test"), eq("agentuser"), contains("parent-prime"));
         verify(incus, never()).execInContainer(eq("test"), eq("agentuser"), contains("git clone -- 'https://github.com/owner/shared"));
         verify(incus).execInContainer("test", "agentuser",
-                "git clone -- 'https://github.com/owner/own.git' '/home/agentuser/own'");
+                "git clone -- 'https://github.com/owner/own.git' '/home/agentuser/own' && git -C '/home/agentuser/own' remote set-branches origin '*'");
         assertTrue(shown.contains("in the inherited clone"), shown);
     }
 
@@ -630,7 +642,6 @@ class RepoClonerTest {
         var container = new Container(incus, "test");
         when(incus.execInContainer(eq("test"), anyString(), anyString()))
                 .thenReturn(OK)  // clone
-                .thenReturn(OK)  // refspec restore
                 .thenReturn(new IncusClient.ExecResult(1, "npm ERR! could not resolve dependency\nnpm ERR! peer dep missing", ""));
 
         var repo = new ImageDef.RepoEntry();
@@ -992,7 +1003,6 @@ class RepoClonerTest {
         var container = new Container(incus, "test");
         when(incus.execInContainer(eq("test"), anyString(), anyString()))
                 .thenReturn(OK)  // clone
-                .thenReturn(OK)  // refspec restore
                 .thenReturn(new IncusClient.ExecResult(1,
                         "\033]0;pwned\007\033[2J\033[31mred\r\n\033]52;c;cHduZWQ=\007\u009b2Jtail\tend", ""));
 
@@ -1023,7 +1033,6 @@ class RepoClonerTest {
         var container = new Container(incus, "test");
         when(incus.execInContainer(eq("test"), anyString(), anyString()))
                 .thenReturn(OK)  // clone
-                .thenReturn(OK)  // refspec restore
                 .thenReturn(new IncusClient.ExecResult(1, "prime failed", ""));
 
         var imageDef = new ImageDef();
@@ -1060,7 +1069,7 @@ class RepoClonerTest {
         when(incus.execInContainer(eq("test"), anyString(), anyString()))
                 .thenReturn(new IncusClient.ExecResult(128, "",
                         "fatal: repository '/mnt/ref/repo' does not exist\n")) // local clone fails
-                .thenReturn(OK); // cleanup, network clone, refspec restore
+                .thenReturn(OK); // cleanup, network clone
 
         var repo = new ImageDef.RepoEntry();
         repo.setUrl("https://github.com/owner/repo.git");
@@ -1072,7 +1081,7 @@ class RepoClonerTest {
                 new java.util.concurrent.atomic.AtomicBoolean());
 
         verify(incus).execInContainer("test", "agentuser",
-                "git clone -- 'https://github.com/owner/repo.git' '/home/agentuser/repo'");
+                "git clone -- 'https://github.com/owner/repo.git' '/home/agentuser/repo' && git -C '/home/agentuser/repo' remote set-branches origin '*'");
         assertEquals(BuildProgress.StepState.DONE, states.get(0).state());
         assertEquals("could not use the host reference: fatal: repository '/mnt/ref/repo' does not exist",
                 states.get(0).note());
@@ -1164,7 +1173,7 @@ class RepoClonerTest {
         verify(cmd, never()).planReference(any(), any());
         verify(incus, never()).deviceAdd(any(), any(), any(), any(String[].class));
         verify(incus).execInContainer("test", "agentuser",
-                "git clone -- 'https://github.com/owner/repo.git' '/home/agentuser/repo'");
+                "git clone -- 'https://github.com/owner/repo.git' '/home/agentuser/repo' && git -C '/home/agentuser/repo' remote set-branches origin '*'");
     }
 
     @Test
@@ -1492,7 +1501,6 @@ class RepoClonerTest {
         var container = new Container(incus, "test");
         when(incus.execInContainer(eq("test"), anyString(), anyString()))
                 .thenReturn(OK)  // clone
-                .thenReturn(OK)  // refspec restore
                 .thenReturn(new IncusClient.ExecResult(1, "building\nboom", ""));
         var imageDef = new ImageDef();
         imageDef.setName("tpl-app");
@@ -1521,7 +1529,6 @@ class RepoClonerTest {
         for (int i = 0; i <= 100; i++) bar.append("\rReceiving objects: ").append(i).append('%');
         when(incus.execInContainer(eq("test"), anyString(), anyString()))
                 .thenReturn(OK)  // clone
-                .thenReturn(OK)  // refspec restore
                 .thenReturn(new IncusClient.ExecResult(1, bar + "\nboom", ""));
         var command = new StringBuilder("true");
         for (int i = 1; i <= 15; i++) command.append("\necho ").append(i);
