@@ -38,7 +38,10 @@ public class SshProxyCommand extends BaseCommand {
 
     @Override
     protected CommandResult doExecute() throws Exception {
-        return run(dev.incusspawn.RuntimeServices.incus(), dev.incusspawn.RuntimeServices.lockManager(), System.getenv());
+        var env = System.getenv();
+        var needsStart = starts(start, env);
+        return run(dev.incusspawn.RuntimeServices.incus(),
+                needsStart ? dev.incusspawn.RuntimeServices.lockManager() : null, env);
     }
 
     /** {@link #doExecute} with its Incus, its locks and the environment it was started with. */

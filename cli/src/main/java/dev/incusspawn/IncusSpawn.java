@@ -51,14 +51,6 @@ public class IncusSpawn {
         // A report's header band follows the terminal's theme, asked only when one is drawn
         dev.incusspawn.util.Report.themeProbe(dev.incusspawn.tui.TerminalThemeDetector::probeDark);
         try {
-            // A session that predates the user's incus-admin membership runs the command under sg (#2167)
-            if (!Platform.isMacOS()) {
-                var continued = GroupContinuation.runIfNeeded(args);
-                if (continued >= 0) return continued;
-            }
-            if (args.length == 0) {
-                return launchTui() ? 0 : 1;
-            }
             if (looksLikeHelpQuestion(args)) {
                 var question = new ArrayList<>(List.of(args));
                 question.remove("--help");
@@ -72,19 +64,27 @@ public class IncusSpawn {
             var topCommand = Platform.isMacOS()
                     ? IncusSpawnCommand.class
                     : IncusSpawnLinuxCommand.class;
-            if (args[0].equals(Completers.REQUEST)) {
-                // A shell's TAB: the words after "--" (#1744).
-                var words = java.util.Arrays.asList(args).subList(1, args.length);
-                if (!words.isEmpty() && words.getFirst().equals("--")) words = words.subList(1, words.size());
-                Completers.answer(topCommand, words, BuildOutput.results());
-                return 0;
-            }
             if (isTopLevelHelp(args)) {
                 var help = LazyHelp.render(topCommand, args);
                 if (help != null) {
                     BuildOutput.results().println(withLogo(filterHiddenCommands(help), System::getenv));
                     return 0;
                 }
+            }
+            // A session that predates the user's incus-admin membership runs the command under sg (#2167)
+            if (!Platform.isMacOS()) {
+                var continued = GroupContinuation.runIfNeeded(args);
+                if (continued >= 0) return continued;
+            }
+            if (args.length == 0) {
+                return launchTui() ? 0 : 1;
+            }
+            if (args[0].equals(Completers.REQUEST)) {
+                // A shell's TAB: the words after "--" (#1744).
+                var words = java.util.Arrays.asList(args).subList(1, args.length);
+                if (!words.isEmpty() && words.getFirst().equals("--")) words = words.subList(1, words.size());
+                Completers.answer(topCommand, words, BuildOutput.results());
+                return 0;
             }
             var result = AeshRuntimeRunner.builder()
                     .command(topCommand)

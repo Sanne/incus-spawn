@@ -188,18 +188,37 @@ public class IncusClient {
      */
     private static volatile JqValue cachedDaemonMetadata;
 
+    /**
+     * The last connection {@link IncusApi#tryConnect} made: its {@code /1.0} bytes stay unparsed
+     * until {@link #daemonMetadata()} asks, so a version query does not connect a second time and
+     * a command that never asks does not parse them.
+     */
+    private static volatile IncusApi lastConnected;
+
+    static void rememberConnected(IncusApi api) {
+        lastConnected = api;
+    }
+
     private static JqValue daemonMetadata() {
         var cached = cachedDaemonMetadata;
         if (cached != null) return cached;
-        var http = IncusApi.tryConnect();
-        if (http == null) return null;
+        // The remembered connection is read once: when it fails, connect again, as before it was kept
+        var remembered = lastConnected;
+        lastConnected = null;
+        cached = remembered == null ? null : metadataOf(remembered);
+        if (cached == null) {
+            var fresh = IncusApi.tryConnect();
+            lastConnected = null;
+            cached = fresh == null ? null : metadataOf(fresh);
+        }
+        if (cached != null) cachedDaemonMetadata = cached;
+        return cached;
+    }
+
+    private static JqValue metadataOf(IncusApi api) {
         try {
-            var resp = http.serverInfo();
-            if (resp.isSuccess()) {
-                cached = resp.body().path("metadata");
-                cachedDaemonMetadata = cached;
-                return cached;
-            }
+            var resp = api.serverInfo();
+            if (resp.isSuccess()) return resp.body().path("metadata");
         } catch (Exception ignored) {}
         return null;
     }
