@@ -466,6 +466,24 @@ Six alternating rounds of `ssh fvm 'cat >/dev/null' < big`, no disk in the path,
 The cause is in the guest, not isx's relay: with a plain `incus exec` as the `ProxyCommand`, an upload took 2552 and 3438 ms through `nc localhost 22`, 3810 and 3888 ms through `sshd -i`, and 2995 and 2581 ms through `sh -c 'cat | sshd -i'`.
 On a VM, sshd reading straight from incus-agent's stdin pipe is slower than with a copying process in front of it; why was not investigated.
 
+#### On a Mac, containers in the appliance
+
+Measured 2026-12-07 on a Mac mini (Mac18,5, 12 cores, 16 GB, macOS 27.2.1) with Homebrew isx 0.6.1 and appliance 0.6.0 (2 vCPUs, 6.4 GB), in a Fedora 45 container (OpenSSH 10.6p1) from `tpl-minimal` with `sshd` added.
+Native builds of `main`'s `d85707e5` and this PR's head at the time, `d5aa1ed4` (since rebased), served only as the `ProxyCommand`, against the same running appliance and proxy.
+Each of ten rounds ran three variants in rotated order: `main` (`nc`), the branch (`sshd -i`), and the branch with a guest wrapper that runs `cat | sshd -i`.
+Each variant sent 256 MiB up to `cat >/dev/null` and down from `head -c 268435456 /dev/zero`, so no disk was in the path.
+"ctxt" is the change in `/proc/stat`'s `ctxt` read in the container, which counts the whole appliance's context switches.
+
+| 256 MiB, median (range) | upload ms | download ms | upload ctxt | download ctxt |
+|---|---|---|---|---|
+| `nc` (`main`) | 770 (737-810) | 593 (485-717) | 180,765 | 52,464 |
+| `sshd -i` (branch) | 650 (642-659) | 535 (461-661) | 187,900 | 49,590 |
+| `cat \| sshd -i` | 650 (641-664) | 491 (449-573) | 212,317 | 50,757 |
+
+On the Mac the branch is faster both ways: an upload took about a sixth less time and a download about a tenth less.
+The upload slowdown seen on the nested Linux VM does not appear here, and putting `cat` in front of `sshd -i` changes nothing for uploads.
+Context switches are within a few percent between `nc` and `sshd -i`, so wakeups do not explain a difference on this host.
+
 ### First release with profiles, v0.5.0-dev.1 (2026-10-25)
 
 Run 40229855170 on `Sanne/incus-spawn`, commit `c09f6dd9`, the first release built by the merged workflow.
