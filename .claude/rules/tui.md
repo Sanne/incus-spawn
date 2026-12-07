@@ -99,8 +99,9 @@ Ages still re-render (no Incus involved).
 A request is served by a **light refresh**, not `reloadData()`.
 `tickLiveRefresh()` (called from the `TickEvent` handler, debounced by `REFRESH_DEBOUNCE_MS`) starts `startLiveRefresh()`, which runs `collectEntries()` + `clearStalePendingOps()` + the pool-usage read on a virtual thread and parks a `LiveSnapshot`.
 The next tick applies it on the UI thread via `applyLiveInstances()` -> `mergeInstances()` / `applyDiskModel(false)` / `publishRows()`, with `preservingSelection()` keeping both panels on the same names.
-The light path never re-reads YAML, never probes btrfs (`applyDiskModel(false)` re-applies the last full reload's in-memory backfill, `backfilledReferenced`, instead of probing), and never checks proxy/appliance health -- those stay on `reloadData()` (`r`, TUI re-entry, background-task completion) and their own cadences.
-A full reload clears `liveRefreshRequested` (it satisfies every earlier request; start follow-ups stay scheduled) and bumps `dataGeneration`; a snapshot from an older generation is dropped so it can't overwrite newer data.
+The light path never re-reads YAML, never probes btrfs (`applyDiskModel(false)` re-applies the last full reload's in-memory backfill, `backfilledReferenced`, instead of probing), and never checks proxy/appliance health -- those stay on `reloadData()` (`r` and TUI re-entry) and their own cadences.
+Background-task completions (`needsRefresh`) use the same off-thread light path even when `tui-live-refresh` is off, so `render()` never runs `reloadData()` on the UI thread.
+A full reload clears `liveRefreshRequested` and `needsRefresh` (it satisfies every earlier request; start follow-ups stay scheduled) and bumps `dataGeneration`; a snapshot from an older generation is dropped so it can't overwrite newer data.
 Light-refresh failures never open the error modal: they show one status line (`liveRefreshErrorShown`) until a refresh succeeds.
 
 Vanished targets are handled at two points.

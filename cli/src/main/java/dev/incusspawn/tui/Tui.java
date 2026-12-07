@@ -173,27 +173,31 @@ public class Tui {
             new InstanceActions(() -> this.imageDefs, () -> this.toolDefLoader, () -> this.cdiTools);
 
     // Background operation state
-    private final AtomicBoolean needsRefresh = new AtomicBoolean(false);
+    final AtomicBoolean needsRefresh = new AtomicBoolean(false);
     /** An account change finished in the background; an open detail dialog re-reads its accounts. */
-    private final AtomicBoolean detailAccountsStale = new AtomicBoolean(false);
+    final AtomicBoolean detailAccountsStale = new AtomicBoolean(false);
     /** Redraw on the next tick without reloading data -- for state that changed off the UI thread. */
     final AtomicBoolean needsRepaint = new AtomicBoolean(false);
     private final AtomicReference<String> pendingStatusMessage = new AtomicReference<>();
-    private long lastRefreshTime = 0;
     private static final long REFRESH_DEBOUNCE_MS = 1000;
 
     // Live refresh: changes made outside this TUI (another terminal, a script, `incus` itself)
     // arrive through the Incus event feed and trigger a *light* refresh -- just the instance
-    // listing (plus the pool gauge), fetched off the UI thread and swapped in on it. The heavy
-    // parts of reloadData() (definitions on disk, btrfs accounting probes, proxy health) keep
-    // their own cadences and never run per event. See design/terminal.md "Keeping a long-lived TUI current".
+    // listing (plus the pool gauge), fetched off the UI thread and swapped in on it. The TUI's
+    // own background tasks use the same off-thread light refresh so render() never stalls on
+    // Incus I/O, YAML reloads, or btrfs probes. The heavy parts of reloadData() (definitions on
+    // disk, btrfs accounting probes, proxy health) keep their own cadences on `r` and TUI re-entry.
+    // See design/terminal.md "Keeping a long-lived TUI current".
     private InstanceEventWatcher eventWatcher;
-    // `tui-live-refresh: false` in config.yaml: no subscription and no polling -- only the
-    // manual `r` and the reloads the TUI already did (re-entry, its own background tasks).
-    private boolean liveRefreshEnabled;
+    // `tui-live-refresh: false` in config.yaml: no subscription and no polling -- only `r`,
+    // TUI re-entry, and async listing refreshes for the TUI's own background tasks.
+    boolean liveRefreshEnabled;
     final AtomicBoolean liveRefreshRequested = new AtomicBoolean(false);
     private final AtomicBoolean liveRefreshInFlight = new AtomicBoolean(false);
     private final AtomicReference<LiveSnapshot> pendingLiveSnapshot = new AtomicReference<>();
+    /** Runs a light listing fetch off the UI thread; tests swap this to drive refreshes synchronously. */
+    java.util.function.Consumer<Runnable> liveRefreshRunner =
+            task -> Thread.ofVirtual().name("tui-live-refresh").start(task);
     // Due times (epoch ms) of follow-up refreshes scheduled after a start: the instance's IPv4
     // shows up a few seconds after the start event, and nothing announces it.
     private final java.util.concurrent.ConcurrentSkipListSet<Long> followUpRefreshes =
@@ -1126,7 +1130,7 @@ public class Tui {
             // The event log read off the UI thread may find more for the Work tab's search
             refilterIfStale();
             repaint |= tickLiveRefresh(tableState);
-            return repaint || needsRefresh.get() || pendingStatusMessage.get() != null
+            return repaint || pendingStatusMessage.get() != null
                     || (warningLog.hasUnannounced() && canAnnounceWarnings())
                     || backgroundTasks.hasRunningTasks()
                     || (helpChat != null && helpChat.isLoading());
@@ -2290,19 +2294,7 @@ public class Tui {
         motion.beginFrame();
         // Apply background task state BEFORE layout/rendering so this frame uses fresh data
         backgroundTasks.cleanupCompleted(TASK_DISPLAY_DURATION);
-        if (detailAccountsStale.getAndSet(false) && mode == Mode.INSTANCE_DETAIL) {
-            var selected = selectedEntry(instanceTableState);
-            detailAccountUses = selected == null ? List.of() : accountUsesFor(selected);
-            detailMcpScope = selected == null ? null : mcpScopeFor(selected);
-        }
-        if (needsRefresh.get()) {
-            long now = System.currentTimeMillis();
-            if (now - lastRefreshTime > REFRESH_DEBOUNCE_MS) {
-                needsRefresh.set(false);
-                refreshData(tableState);
-                lastRefreshTime = now;
-            }
-        }
+        refreshDetailAccountsIfStale();
         String pending = pendingStatusMessage.getAndSet(null);
         if (pending != null) {
             if (holdingStatus) deferredStatus = pending;
@@ -3233,10 +3225,10 @@ public class Tui {
     }
 
     /**
-     * Signal that data should be refreshed after a background task completes.
-     * The refresh will happen in the render loop (debounced).
+     * Signal that the listing should refresh off the UI thread after a background task completes.
+     * Handled by {@link #tickLiveRefresh} (debounced) so {@code render()} never blocks on Incus.
      */
-    private void refreshDataAfterBackground() {
+    void refreshDataAfterBackground() {
         needsRefresh.set(true);
     }
 
@@ -3245,8 +3237,7 @@ public class Tui {
      * pending-operation marker) without stalling the UI thread on YAML or health probes.
      */
     private void refreshListingAfterBackground() {
-        if (liveRefreshEnabled) liveRefreshRequested.set(true);
-        else needsRefresh.set(true);
+        needsRefresh.set(true);
     }
 
     /**
@@ -3678,6 +3669,15 @@ public class Tui {
             return;
         }
         closeDialogIfTargetVanished();
+        refreshDetailAccountsIfStale();
+    }
+
+    private void refreshDetailAccountsIfStale() {
+        if (detailAccountsStale.getAndSet(false) && mode == Mode.INSTANCE_DETAIL) {
+            var selected = selectedEntry(instanceTableState);
+            detailAccountUses = selected == null ? List.of() : accountUsesFor(selected);
+            detailMcpScope = selected == null ? null : mcpScopeFor(selected);
+        }
     }
 
     /**
@@ -3755,14 +3755,17 @@ public class Tui {
                 liveRefreshRequested.set(true);
             }
         }
-        if (liveRefreshEnabled && !eventWatcher.isConnected() && now - lastDataLoadMs >= FALLBACK_POLL_MS) {
+        if (liveRefreshEnabled && eventWatcher != null && !eventWatcher.isConnected()
+                && now - lastDataLoadMs >= FALLBACK_POLL_MS) {
             liveRefreshRequested.set(true);
         }
-        // Debounced like the background-task refresh, so a burst of events (isx clean, a
-        // build's create/rename/delete) collapses into one listing.
-        if (liveRefreshEnabled && liveRefreshRequested.get() && !liveRefreshInFlight.get()
-                && now - lastLiveRefreshMs >= REFRESH_DEBOUNCE_MS) {
+        // Debounced so a burst of events or background-task completions collapses into one listing.
+        // Background-task completions (`needsRefresh`) run off-thread even when `tui-live-refresh`
+        // is disabled, so `render()` never blocks the UI thread on Incus I/O.
+        boolean wanted = (liveRefreshEnabled && liveRefreshRequested.get()) || needsRefresh.get();
+        if (wanted && !liveRefreshInFlight.get() && now - lastLiveRefreshMs >= REFRESH_DEBOUNCE_MS) {
             liveRefreshRequested.set(false);
+            needsRefresh.set(false);
             lastLiveRefreshMs = now;
             startLiveRefresh();
         }
@@ -3780,7 +3783,7 @@ public class Tui {
         liveRefreshInFlight.set(true);
         long generation = dataGeneration;
         var pool = loader.usagePoolName;
-        Thread.ofVirtual().name("tui-live-refresh").start(() -> {
+        liveRefreshRunner.accept(() -> {
             LiveSnapshot snapshot;
             try {
                 var instances = loader.clearStalePendingOps(loader.collectEntries());
@@ -3814,6 +3817,7 @@ public class Tui {
         liveRefreshErrorShown = false;
         preservingSelection(tableState, () -> loader.applyLiveInstances(snapshot.instances(), snapshot.poolUsage()));
         closeDialogIfTargetVanished();
+        refreshDetailAccountsIfStale();
     }
 
     /**
@@ -3849,7 +3853,8 @@ public class Tui {
      */
     private boolean listIsCurrent() {
         return eventWatcher != null && eventWatcher.isConnected()
-                && !liveRefreshRequested.get() && !liveRefreshInFlight.get()
+                && !liveRefreshRequested.get() && !needsRefresh.get()
+                && !liveRefreshInFlight.get()
                 && pendingLiveSnapshot.get() == null;
     }
 

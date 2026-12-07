@@ -146,6 +146,7 @@ final class ListingLoader {
         // raised while it runs (events arriving mid-reload) set the flag again and still get served.
         // Start follow-ups stay scheduled: they exist for an IPv4 that appears after this read.
         tui.liveRefreshRequested.set(false);
+        tui.needsRefresh.set(false);
         tui.dataGeneration++;
         tui.lastDataLoadMs = System.currentTimeMillis();
         // The instance listing (GET /1.0/instances?recursion=2) is the heaviest single call.
