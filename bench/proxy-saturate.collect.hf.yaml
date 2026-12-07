@@ -1,0 +1,36 @@
+# What a PGO collection runs instead of proxy-saturate.hf.yaml (bench/run.sh --collect): a brief
+# /health burst, so plaintext /health counts do not outweigh the TLS, model and cache loads in the
+# merged proxy profile (docs/dev/PERFORMANCE-NOTES.md, "The CLI without Quarkus' container, and
+# its documentation packed").
+name: proxy-saturate
+http:
+  host: !param TARGET
+  sharedConnections: 64
+phases:
+- warmup:
+    always:
+      users: 16
+      duration: 1s
+      isWarmup: true
+      scenario:
+      - health:
+        - httpRequest:
+            GET: /health
+- c016:
+    always:
+      users: 16
+      duration: 1s
+      startAfter: warmup
+      scenario:
+      - health:
+        - httpRequest:
+            GET: /health
+- c064:
+    always:
+      users: 64
+      duration: 1s
+      startAfter: c016
+      scenario:
+      - health:
+        - httpRequest:
+            GET: /health

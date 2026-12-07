@@ -250,9 +250,9 @@ if $COLLECTING; then
 # The workload a PGO profile is collected from, weighted the way the CLI is used: what users
 # wait on most often runs most often, since the counts of all runs add up and the mix is the
 # weighting. Heavy: the branch, shell and stop/start cycle, the ssh-proxy and git-remote-isx
-# relays, isx list. Moderate: the TUI. Once: --help and templates list, so their code is in the
-# profile without weight. Left out: doctor, builds, init, accounts, completion (rare, and a
-# build's own work is native git, not isx). See docs/dev/PGO.md.
+# relays, isx list. Moderate: the TUI, isx exec. Once: --help, templates list, isx overview and a
+# shell completion, so their code is in the profile without weight. Left out: doctor, builds,
+# init, accounts (rare, and a build's own work is native git, not isx). See docs/dev/PGO.md.
 import collections, glob, gzip, os, re, shutil, subprocess, sys
 
 sys.dont_write_bytecode = True
@@ -264,8 +264,12 @@ isx = env["ISX"]
 source, instance = env["FROM"], env["INSTANCE"]
 work, profiles = env["COLLECT_WORK"], env["COLLECT_DIR"]
 
-LIFECYCLES = 6      # branch to a prompt, shell twice, stopped-start shell, destroy
+LIFECYCLES = 6      # branch to a prompt, shell twice, isx stop, stopped-start shell, destroy
 LISTS = 6           # each of table, plain and json
+EXECS = 3           # `isx exec <instance> -- true` in the running instance
+STOP_STARTS = 1     # `isx stop` and `isx start` of the instance the relays use
+OVERVIEWS = 1       # `isx overview`
+COMPLETIONS = 1     # a shell's TAB after `isx shell `
 SSH_SHORT = 30      # `ssh <instance> true`: connection setup through the ProxyCommand
 SCP_RUNS = 3        # 256 MiB each way: the relay's sustained throughput
 GIT_ROUNDS = 4      # clone, commit, push, fetch through git-remote-isx
@@ -309,14 +313,23 @@ for i in range(LIFECYCLES):
     for _ in range(2):
         on_pty("shell", isxbench.run_to_prompt, [isx, "shell", name], 120)
     run("prepare", [isx, "run", name, "--action", PREPARE], 1, f"action '{PREPARE}' not found")
-    # isx has no stop command (the TUI's F7 is one), so stop it underneath and shell into the
-    # stopped instance: the start path every first shell of the day takes.
-    subprocess.run(["incus", "stop", name], check=True)
+    # Stop via `isx stop` and shell into the stopped instance: exercises both StopCommand and the
+    # stopped-start shell path every first shell of the day takes.
+    run("stop", [isx, "stop", name])
     on_pty("shell", isxbench.run_to_prompt, [isx, "shell", name], 180)
     run("destroy", [isx, "destroy", name, "--skip-confirmation"])
 
-print(f"  {instance}: the instance the relays, list and TUI use")
+print(f"  {instance}: the instance the relays, list, exec, overview and TUI use")
 run("branch", [isx, "branch", instance, "--from", source])
+for _ in range(STOP_STARTS):
+    run("stop", [isx, "stop", instance])
+    run("start", [isx, "start", instance])
+for _ in range(EXECS):
+    run("exec", [isx, "exec", instance, "--", "true"])
+for _ in range(OVERVIEWS):
+    run("overview", [isx, "overview"])
+for _ in range(COMPLETIONS):
+    run("complete", [isx, "--aesh-complete", "--", "shell", ""])
 for _ in range(LISTS):
     run("list", [isx, "list"])
     run("list", [isx, "list", "--format=plain"])

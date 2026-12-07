@@ -246,7 +246,10 @@ That relay figure predates #1643, which removed most of the relay's CPU work (de
 Why it shrinks the proxy: PGO compiles the code the profile marks hot at full speed and everything else for size.
 About 20% of the proxy's methods and 15% of the CLI's have a profile.
 That is also the cost: a path no workload reaches runs as cold code.
-The workloads are `bench/pgo-collect.sh`'s, listed in `bench/README.md`: the proxy under the `maven`, `saturate`, `npm`, `anthropic`, `vertex` and `websocket` loads and serving the CLI flows, and the CLI's branch, shell, list, `ssh-proxy`, `git-remote-isx` and TUI flows.
+The workloads are `bench/pgo-collect.sh`'s, listed in `bench/README.md`: the proxy under the `maven`, `saturate`, `npm`, `anthropic`, `vertex` and `websocket` loads and serving the CLI flows.
+For the CLI they are the branch, shell, stop and start, exec, overview, completion, list, `ssh-proxy`, `git-remote-isx` and TUI flows.
+A load that would outweigh the others in the merged profile runs a shorter definition of its own (`saturate` and `npm`) or shorter phases (`websocket`'s `collect-phases`).
+Why is in docs/dev/PERFORMANCE-NOTES.md "Profile-guided optimization (issue #1637)" for `npm` and `websocket`, and "The CLI without Quarkus' container, and its documentation packed" for `saturate`.
 Host routes and the MCP bridge have no load, so they run as cold code; `bench/pgo-coverage.py` says which methods of a class a profile counts.
 An unrepresentative profile is worse than none, so `--help` is run once, never as a workload.
 
