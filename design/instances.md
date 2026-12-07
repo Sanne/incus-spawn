@@ -229,6 +229,10 @@ QEMU rejects unknown device properties, so this needs QEMU 5.1 or later.
 
 **Capabilities**: `lxc.cap.drop =` (don't drop any — the container is the security boundary).
 
+**Masked `/dev/.incus-mounts`**: Incus mounts a tmpfs at `/dev/.incus-mounts` for device-mount tracking, owned by the host's root (which maps to `nobody` inside the user namespace) with mode 0711.
+Container-root cannot open it, and crun fails when setting up `/dev` for a nested container.
+A systemd oneshot service (`mask-incus-mounts.service`) bind-mounts a clean tmpfs over it on every boot, with `ConditionPathIsDirectory` so it is silently skipped outside an Incus container.
+
 **Host sysctl relaxation** (`/etc/sysctl.d/99-incus-spawn.conf`, applied by `isx init`):
 - `kernel.perf_event_paranoid = -1` — unrestricted perf profiling (kernel-inclusive sampling, hardware counters where available)
 
