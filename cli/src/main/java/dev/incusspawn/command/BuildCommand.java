@@ -1727,9 +1727,7 @@ public class BuildCommand extends BaseCommand {
             copyFromParent(parentSource, buildName, copyPlan);
         }
         if (machineType == MachineType.CONTAINER) {
-            incus.configUpdate(buildName, containerSecurityConfig(false));
-            incus.deviceAdd(buildName, "tun", "unix-char",
-                    "source=/dev/net/tun", "path=/dev/net/tun", "mode=0666");
+            prepareContainerBeforeBoot(buildName, false);
         } else {
             // A parent built by an older isx carries a stale memory size, no page reporting and
             // Secure Boot
@@ -1747,6 +1745,9 @@ public class BuildCommand extends BaseCommand {
         }
 
         incus.waitForSystemd(buildName);
+        if (machineType == MachineType.CONTAINER) {
+            clearFailedUnits(container);
+        }
         BuildOutput.stepDone();
         announceBuildAccounts(imageDef, defs);
         warnDnfCacheUnavailable(dnfCacheWarning);
@@ -1927,9 +1928,7 @@ public class BuildCommand extends BaseCommand {
         var reimportable = prebaked && !isRemoteImage(image);
         var launched = launchBuildInstance(image, buildName, machineType, canonicalName, reimportable, () -> {
             if (machineType == MachineType.CONTAINER) {
-                incus.configUpdate(buildName, containerSecurityConfig(true));
-                incus.deviceAdd(buildName, "tun", "unix-char",
-                        "source=/dev/net/tun", "path=/dev/net/tun", "mode=0666");
+                prepareContainerBeforeBoot(buildName, true);
             } else {
                 incus.deviceConfigSet(buildName, "root", "size", ResourceLimits.defaultDiskLimit());
                 InstanceLifecycle.prepareVmBuild(incus, buildName, vmBuildMemory(imageDef, defs));
@@ -1946,6 +1945,7 @@ public class BuildCommand extends BaseCommand {
         if (machineType == MachineType.CONTAINER) {
             prepareContainerForPackageInstall(container);
             incus.waitForSystemd(buildName);
+            clearFailedUnits(container);
         }
         BuildOutput.stepDone();
         announceBuildAccounts(imageDef, defs);
@@ -2543,6 +2543,13 @@ public class BuildCommand extends BaseCommand {
         return config;
     }
 
+    /** The pre-boot container settings and {@code /dev/net/tun}, shared by both build paths so they cannot drift. */
+    private void prepareContainerBeforeBoot(String buildName, boolean includeRawIdmap) {
+        incus.configUpdate(buildName, containerSecurityConfig(includeRawIdmap));
+        incus.deviceAdd(buildName, "tun", "unix-char",
+                "source=/dev/net/tun", "path=/dev/net/tun", "mode=0666");
+    }
+
     private void prepareContainerForPackageInstall(Container container) {
         container.sh(
                 "mkdir -p /etc/tmpfiles.d; " +
@@ -2550,6 +2557,10 @@ public class BuildCommand extends BaseCommand {
                 "  test -f /etc/tmpfiles.d/$(basename \"$f\") || " +
                 "  printf '# container override\\n' > /etc/tmpfiles.d/$(basename \"$f\"); " +
                 "done; " +
+                // The overrides take effect on the next boot; apply them now, since the build no
+                // longer reboots. Units that failed before they existed are cleared by
+                // clearFailedUnits once systemd has settled.
+                "systemd-tmpfiles --create 2>/dev/null; " +
                 "mkdir -p /usr/share/man/man{1,2,3,4,5,6,7,8,9}; " +
                 // Write a temporary DHCP network config for systemd-networkd to use during the build.
                 // Branches replace this with a static config at creation time. Containers only:
@@ -2561,6 +2572,18 @@ public class BuildCommand extends BaseCommand {
                 "systemctl restart systemd-networkd 2>/dev/null; " +
                 "true")
                 .assertSuccess("Failed to prepare the build for installing packages");
+    }
+
+    /**
+     * Clear the failed mark of the units that failed during the build's boot, such as those that
+     * wanted the devices the tmpfiles overrides now leave alone. It runs after
+     * {@code waitForSystemd}, so it also clears a unit that failed while boot was still under way.
+     * That wait only warns when it times out, and this runs anyway, so a unit that fails after it
+     * keeps its mark. The reset does not start a unit again. The mark lives only while systemd
+     * runs: no later build step reads it, and the template's stop discards it.
+     */
+    private static void clearFailedUnits(Container container) {
+        container.sh("systemctl reset-failed 2>/dev/null; true");
     }
 
     private List<ResolvedTool> resolveTools(ImageDef imageDef) {

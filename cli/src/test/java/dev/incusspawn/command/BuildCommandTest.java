@@ -3403,6 +3403,25 @@ class BuildCommandTest {
             assertEquals("/dev/net/tun", tun.path("path").asText());
             assertEquals("0666", tun.path("mode").asText());
             assertNotNull(daemon.instance("tpl-minimal-test"), "built template should exist under canonical name");
+
+            // Failed units are cleared only once systemd has settled, or a unit failing after
+            // the reset would leave the template degraded.
+            var execs = daemon.execs().stream().map(e -> String.join(" ", e.command()))
+                    .map(c -> c.contains("is-system-running") ? "waitForSystemd"
+                            : c.contains("systemctl reset-failed") ? "reset-failed" : "other")
+                    .toList();
+            int lastSystemdWait = -1;
+            int reset = -1;
+            for (int i = 0; i < execs.size(); i++) {
+                if (execs.get(i).equals("waitForSystemd")) lastSystemdWait = i;
+                if (execs.get(i).equals("reset-failed")) {
+                    assertEquals(-1, reset, () -> "failed units should be cleared once: " + execs);
+                    reset = i;
+                }
+            }
+            assertTrue(lastSystemdWait >= 0, () -> "the build should wait for systemd: " + execs);
+            assertTrue(reset > lastSystemdWait,
+                    () -> "systemctl reset-failed should run after waitForSystemd: " + execs);
         });
     }
 }
