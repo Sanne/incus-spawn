@@ -1,7 +1,6 @@
 package dev.incusspawn.mcp;
 
 import dev.incusspawn.config.McpConfig;
-import dev.incusspawn.util.TailBuffer;
 import dev.incusspawn.util.Subprocess;
 
 import java.time.Duration;
