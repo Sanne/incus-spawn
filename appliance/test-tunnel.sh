@@ -13,7 +13,7 @@ set -uo pipefail
 #
 #   <silent-socket>    the host side of the test-only silent endpoint (isx.test_silent_vsock):
 #                      the production forwarder in front of a guest socket that never answers.
-#   TUNNEL_BACKSTOP=1  also verify the forwarder's socat -T inactivity backstop against the
+#   TUNNEL_BACKSTOP=1  also verify the forwarder's inactivity backstop against the
 #                      silent endpoint: a silent connection must outlive the long-poll floor and
 #                      then be reaped. Needs <silent-socket>. Adds about three minutes: the
 #                      backstop is 180s.
@@ -24,7 +24,7 @@ INCUS_SOCK="${1:?usage: test-tunnel.sh <incus-socket> <agent-socket>}"
 AGENT_SOCK="${2:?usage: test-tunnel.sh <incus-socket> <agent-socket>}"
 SILENT_SOCK="${3:-}"
 
-# Mirrors isx-start-vsock-forwarder's -T. The reap is checked against both edges: not before
+# Mirrors isx-start-vsock-forwarder's --idle-timeout. The reap is checked against both edges: not before
 # the floor (the /wait long-poll and the client watchdog rely on it), and not long after it.
 BACKSTOP_SECONDS=180
 
@@ -32,8 +32,9 @@ PASS=0
 FAIL=0
 pass() { echo "  PASS: $1"; PASS=$((PASS + 1)); }
 fail() { echo "  FAIL: $1"; FAIL=$((FAIL + 1)); }
-# The forwarder's children ($1, as socat-count gave it) must be back at the baseline; $2 names
-# the check. No count at all fails too.
+# The forwarder's count ($1, as socat-count gave it: one plus its open connections) must be
+# back at the baseline; $2 names the check. The check labels say "children", from socat's
+# fork per connection; measure-tunnel.sh and the Mac gate match them, so they stay. No count at all fails too.
 children_exited() {
     if [[ "$1" =~ ^[0-9]+$ ]] && [ "$1" = "$baseline" ]; then pass "$2"; else fail "$2"; fi
 }
@@ -131,8 +132,8 @@ if ! wait_for_agent; then
 fi
 pass "control agent answered ping"
 
-# Every forwarder child exits when its connection closes, so once the probes above are done
-# the count is the listener alone. The concurrency and backstop checks measure against this.
+# The forwarder ends each connection when either side closes, so once the probes above are
+# done the count is the forwarder alone. The concurrency and backstop checks measure against this.
 baseline=$(socat_count)
 expect '[[ "$baseline" =~ ^[0-9]+$ ]] && [ "$baseline" -ge 1 ]' \
     "socat-count reports the forwarder (got '$baseline')"
@@ -211,9 +212,9 @@ expect '[ "$(agent "btrfs-orphan-delete cow containers never-built")" = "error: 
 
 echo
 echo "-- Forwarder connection accounting --"
-# Concurrent requests fork one forwarder child each. Every one must be accepted (one isx exec
-# opens about five at once, and socat's default backlog of 5 refused them), and every child
-# must exit once its request is done, which is the baseline isx doctor's leak count assumes.
+# Concurrent requests open one forwarder connection each. Every one must be accepted (one isx
+# exec opens about five at once, and socat's default backlog of 5 refused them), and every
+# connection must end once its request is done, which is the baseline isx doctor's leak count assumes.
 burst() {
     local n=$1 dir pids=() i ok=0
     dir=$(mktemp -d)
@@ -290,13 +291,13 @@ children_exited "$settled" "their forwarder children exited with them (count $se
 
 if [ "${TUNNEL_BACKSTOP:-0}" = "1" ]; then
     echo
-    echo "-- Inactivity backstop (socat -T $BACKSTOP_SECONDS) --"
+    echo "-- Inactivity backstop (--idle-timeout $BACKSTOP_SECONDS) --"
     # The connection the backstop exists for: one that never sends a byte and whose close is
     # lost crossing a tunnel, as vfkit lost it. incusd now closes such a connection itself after 3s (above), so the
     # backstop is timed against the test-only silent endpoint instead: the production forwarder
     # invocation in front of a guest socket that accepts and never answers, with no timeout of
-    # its own. The forwarder child's exit closes the connection here, so the hold timing it is
-    # the reap. Its children are not counted by socat-count, which matches incusd's socket only.
+    # its own. The forwarder closing that connection closes it here, so the hold timing it is
+    # the reap. Its connections are not counted by socat-count, which asks the Incus forwarder only.
     if [ -z "$SILENT_SOCK" ]; then
         fail "silent endpoint socket given (TUNNEL_BACKSTOP=1 needs the third argument)"
     elif ! [ -S "$SILENT_SOCK" ]; then
@@ -341,7 +342,7 @@ fi
 
 echo
 echo "-- No-reboot forwarder recovery --"
-# The repair isx doctor offers: drop every forwarder socat and relaunch it, then the Incus
+# The repair isx doctor offers: stop the forwarder and relaunch it, then the Incus
 # API must answer again over the new forwarder, and the agent listener must survive it.
 rec=$(agent forwarder-restart)
 if [ "$rec" = restarted ]; then
@@ -358,10 +359,10 @@ fi
 
 # A caller that hangs up mid-restart (a client timeout, a cancelled isx doctor) must not leave
 # the guest without a forwarder. Hang up once the API is down (two failed probes in a row, so
-# one stray failure does not count), i.e. after the agent's pkill and before its relaunch a
-# second later. The guest's socat then terminates the agent about 0.5s (its -t) after the
-# hang-up, so the check only tells a fixed agent from an unfixed one if the hang-up comes
-# within about half a second of the pkill (measured under KVM: an unfixed agent fails with
+# one stray failure does not count), i.e. after the agent signals the forwarder and before its
+# relaunch at least a second later. The agent's socat in the guest then terminates the agent
+# about 0.5s (its -t) after the hang-up, so the check only tells a fixed agent from an unfixed
+# one if the hang-up comes within about half a second of the signal (measured under KVM: an unfixed agent fails with
 # the hang-up 0.45s after the API went down, and passes at 0.55s). A slower hang-up is
 # reported, since the check then passes either way. The client is started here rather than
 # as `agent ... &`, so that $! is the client itself and the kill hangs up.

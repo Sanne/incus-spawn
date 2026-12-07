@@ -18,12 +18,12 @@ The CLI connects via a **vsock tunnel** — a direct host↔VM communication cha
 UnixSocketTransport (plain HTTP/1.1)
   → ~/.local/state/incus-spawn/vm.incus.sock  (Unix socket on host)
     → isx-vm's relay to the virtio-vsock device (port 8443)
-      → socat VSOCK-LISTEN:8443 inside VM
+      → isx-vsock-forwarder listening on vsock 8443 inside VM
         → /run/incus/unix.socket (Incus daemon)
 ```
 
 `isx-vm` exposes the VM's vsock port 8443 as a Unix domain socket on the host.
-Inside the VM, socat bridges the vsock listener to the Incus daemon's local Unix socket.
+Inside the VM, isx's forwarder (`appliance/forwarder/`) bridges the vsock listener to the Incus daemon's local Unix socket.
 The result is that the macOS path reuses the same `UnixSocketTransport` as Linux — plain HTTP, no TLS, no certificates.
 
 **Why vsock instead of HTTPS:** The original macOS transport used HTTPS over TCP to the VM's DHCP-assigned IP (192.168.64.0/24 subnet).
@@ -58,7 +58,7 @@ That single fault surfaced in two directions and shaped several design choices:
   When close frames are dropped, `readPayload()` blocks forever.
   The fix (`IncusApi.execWebSocket`) unifies capture/stream/bidirectional exec and takes the operation `/wait` endpoint — the daemon's operation state, over a normal HTTP request — as the authoritative completion + exit-code signal, then drains and force-closes the data sockets.
   Completion no longer depends on close-frame delivery.
-  Every exec fd is keepalive-pinged (each is a separate socat child that an inactivity reaper would otherwise collect on a quiet command).
+  Every exec fd is keepalive-pinged (each is a separate forwarder connection that the inactivity backstop would otherwise collect on a quiet command).
   That includes stdin, which carries no output back, so an `isx ssh-proxy` session nobody types into for 180 s would otherwise lose its input (#1647).
   Its pongs are drained, and however the exec ends, its stdin socket closes with it (`StdinSocket`), even one still being opened.
   The close frame that ends stdin carries status 1000, normal closure (`UnixWsConnection.sendClose`).
@@ -99,9 +99,9 @@ That single fault surfaced in two directions and shaped several design choices:
   So byte-stream reads count what arrives, pongs included, in `millisSinceLastReceived()`, while still never writing.
 
 - **The forwarder leaks, so it needs a backstop and a recovery path.**
-  The same close-propagation gap means the in-VM `socat` forwarder never reaps connections whose close didn't cross the boundary.
+  The same close-propagation gap means the in-VM forwarder never ends connections whose close didn't cross the boundary.
   They piled up as vfkit-held host fds and degraded every new connection (observed: hundreds of leaked streams, `list` latency from sub-second to ~30s).
-  Mitigations: a `socat -T` **inactivity timeout** reaps orphaned children (sized above the 120s `/wait` long-poll, with keepalives so live connections are never reaped); a **keep-alive connection cache** (`ConnectionPool`/`KeepAliveConnection`, via `requestPooled`) reuses a warm connection for short request-path calls (`get`/`post`/`/wait`) instead of reconnecting each time, cutting the churn that feeds the leak (exec WebSocket fds are per-operation and not poolable); and a per-process connection gauge + high-water mark in `UnixSocketTransport` makes accumulation visible.
+  Mitigations: the forwarder's **inactivity timeout** closes orphaned connections (set in `isx-start-vsock-forwarder`, sized above the 120s `/wait` long-poll, with keepalives so live connections are never reaped); a **keep-alive connection cache** (`ConnectionPool`/`KeepAliveConnection`, via `requestPooled`) reuses a warm connection for short request-path calls (`get`/`post`/`/wait`) instead of reconnecting each time, cutting the churn that feeds the leak (exec WebSocket fds are per-operation and not poolable); and a per-process connection gauge + high-water mark in `UnixSocketTransport` makes accumulation visible.
 
 - **A cut-off exchange is an error, never a smaller success.**
   A tunnel that drops connections mid-exchange turns any parser that reads EOF as "end of line" or "end of headers" into a source of silent data loss.
@@ -129,7 +129,7 @@ That single fault surfaced in two directions and shaped several design choices:
   Before lxc/incus@2cb2549, incusd wraps its local Unix listener in a `StarttlsListener` whose `Accept()` peeks 8 bytes to detect a STARTTLS upgrade, synchronously and with no deadline.
   So a connection that has sent nothing blocks every connection behind it until it speaks or closes (found by the vsock-bridged CI boot: a new request completed exactly when a silent one finally sent its first bytes).
   On Linux a client's close reaches incusd at once and unblocks the peek.
-  Through vfkit it often never arrived, and then the forwarder kept the silent connection open until `socat -T` reaped it -- up to 180s with no API at all, which read exactly like the field "wedged tunnel" that `forwarder-restart` cleared instantly by killing the child.
+  Through vfkit it often never arrived, and then the forwarder kept the silent connection open until the forwarder's inactivity backstop (then `socat -T`) reaped it -- up to 180s with no API at all, which read exactly like the field "wedged tunnel" that `forwarder-restart` cleared instantly by killing the forwarder's child.
   isx therefore never opens a tunnel connection without writing a request straight away.
   The one place that used to (the vsock branch of `diagnoseConnectionFailure`, a connect-and-close reachability check that ran precisely when the tunnel was struggling) now sends a real `GET /1.0` under the probe timeout.
   The server-side fix belongs upstream.
@@ -142,14 +142,25 @@ That single fault surfaced in two directions and shaped several design choices:
   incusd also closes idle keep-alive connections after 30s (`IdleTimeout`), a close vfkit did not always deliver either.
   So `ConnectionPool`'s TTL (5s) must stay well under it.
 
-- **The forwarder's accept queue must absorb one exec, and it runs as a single `epoll` process.**
-  Historically `socat` defaulted to a listen backlog of 5 and forked a child process per connection.
+- **The forwarder's accept queue must absorb one exec.**
+  A vsock listener with a full accept queue refuses the connection rather than letting it wait, and socat's default backlog was 5.
   One exec opens four fd WebSockets plus `/wait` at once, so any overlap with other traffic was refused; CI measured 3 of 16 and 12 of 32 concurrent connects refused.
-  The guest Incus forwarder (`isx-vsock-forwarder`, built from `appliance/forwarder/isx-vsock-forwarder.c`) multiplexes every connection in one `epoll` loop with a shared 64 KiB scratch buffer, `--backlog 256`, and an LRU-based 180 s idle backstop (the agent listener keeps `socat` with `backlog=128`).
+  Both guest listeners set a larger backlog: the Incus forwarder in `isx-start-vsock-forwarder`, the agent's `socat` in `incus-spawn-vm-init`.
+
+- **The Incus forwarder is one process, not a fork per connection.**
+  socat forked a child for every connection, so a busy `isx overview` started about 150 processes in the guest.
+  `isx-vsock-forwarder` (`appliance/forwarder/`) serves every connection from one `epoll` loop, holds no buffer for an idle connection, and closes a connection idle past its backstop.
+  It keeps socat's behaviour on the tunnel: the first EOF ends both sides once the bytes already read are written, and a refused write drops only that direction, so an answer the target sent first still arrives.
+  It does not keep socat's half-second wait for the other direction after an EOF, so a client that half-closes loses its answer, as it already did at the launcher's relay.
+  `build.sh` compiles it in the Incus build chroot and runs `appliance/forwarder/test-forwarder.c` against the binary before it enters the image.
+  What it gives up: isx maintains a C daemon of its own on the only path to Incus on a Mac, and a bug in it drops every connection at once where a socat child dropped one.
+  Whether it makes `isx overview` or `isx exec` faster on a Mac is not measured yet (#3002).
+  On Linux, a `GET /1.0` still took 1.7 ms with 3,992 leaked socat children in the guest ("vfkit can stop serving one socket (P2)" below), so the forks alone may cost little.
+  The agent's listener stays on socat, since it answers one short verb per connection.
 
 - **Diagnosis and layer-aware recovery.**
   The tunnel has two independent failure points: the host-side relay of the launcher (link 2) and the guest-side vsock forwarder (link 3).
-  `isx doctor` and the automatic recovery in `VmManager.ensureRunning()` both compare the connections the launcher's relay holds on the Incus socket (its control socket's `counts`, `VmControl`) against the in-VM forwarder connection count (agent `socat-count` verb, which queries `/run/isx-forwarder.sock` and keeps the `1 + active` convention) to localize the wedge via `leakLayer()`: if the guest count is low while the host count is high, the launcher is holding closed connections (LAUNCHER); if both are high, the forwarder is lingering connections (FORWARDER); if the guest count is zero, the forwarder is not running (always FORWARDER — restarting it is the correct fix regardless of host count).
+  `isx doctor` and the automatic recovery in `VmManager.ensureRunning()` both compare the connections the launcher's relay holds on the Incus socket (its control socket's `counts`, `VmControl`) against the in-VM forwarder's count (agent `socat-count` verb: one for the forwarder plus one per open connection, read from its status socket, as socat's process count was) to localize the wedge via `leakLayer()`: if the guest count is low while the host count is high, the launcher is holding closed connections (LAUNCHER); if both are high, the forwarder is holding connections whose close was lost (FORWARDER); if the guest count is zero, the forwarder is not running (always FORWARDER — restarting it is the correct fix regardless of host count).
   Until #2031 the host count was `lsof`'s count of vfkit's descriptors on the socket, a guess at what its relay held.
   `isx doctor` spends an agent round trip only where it changes the finding: it asks for the guest count only when the host count reports a leak or cannot be measured, and pings the agent before offering `forwarder-restart` only when that count did not come back, since a count that did already proves the agent lane (#1214).
   The forwarder finding is made before the "Incus not reachable" (or "slow") one: when it offers `forwarder-restart`, the Incus finding offers no VM restart and does not point at the VM, so a user answering the prompts in order does not reboot for a fault the no-reboot restart clears (#1277).
@@ -170,7 +181,7 @@ It does not list the bugs fixed under #774: those were isx's own parsers, which 
 ### Who owns which part of the tunnel
 
 ```
-isx  -- unix socket -->  vfkit  -->  Virtualization.framework  -- virtio-vsock -->  guest kernel  -->  socat forwarder  -->  Incus
+isx  -- unix socket -->  vfkit  -->  Virtualization.framework  -- virtio-vsock -->  guest kernel  -->  forwarder  -->  Incus
 ```
 
 | layer | project | where to engage |
@@ -180,7 +191,7 @@ isx  -- unix socket -->  vfkit  -->  Virtualization.framework  -- virtio-vsock -
 | the proxy loop inside that bridge | inetaf/tcpproxy, which vfkit pins at `c4b9df0` (Apache-2.0) | GitHub |
 | Go bindings to Apple's framework | Code-Hex/vz v3.7.1, which vfkit pins (MIT) | GitHub |
 | the hypervisor's vsock device | Apple Virtualization.framework (`VZVirtioSocketDevice`), closed source | Feedback Assistant only |
-| guest vsock and forwarder | the appliance kernel and `socat -T 180` (`isx-start-vsock-forwarder`) | here |
+| guest vsock and forwarder | the appliance kernel and `isx-vsock-forwarder` (`isx-start-vsock-forwarder`), socat before it | here |
 
 So "Apple's vsock is brittle" is not established.
 Three of the four layers between isx and the guest are open source, and the one fault that has been pinned down is in them.
@@ -210,7 +221,7 @@ Two behaviours combine:
 
 So when isx closes a tunnel connection, the unix-to-vsock copy ends and nothing is sent to the guest.
 The vsock-to-unix copy keeps blocking on its read, and vfkit holds both fds.
-The guest's socat does not learn of it until incusd closes its side (30s `IdleTimeout` on a keep-alive connection) or `socat -T` reaps it (180s).
+The guest's forwarder does not learn of it until incusd closes its side (30s `IdleTimeout` on a keep-alive connection) or its inactivity backstop reaps it.
 Connections opened faster than those timeouts reap them pile up as vfkit-held host fds, which is the leak the section above describes.
 
 isx never half-closes on purpose: `UnixSocketTransport` must not call `shutdownOutput()`, because Incus cancels the request on a half-close.
@@ -308,7 +319,7 @@ That measurement did not ask whether the 20 would still have worked, and since #
   `TUNNEL_KNOWN_LEAK` and the `KNOWN` outcome of `appliance/test-tunnel.sh` let vfkit's leak pass on a Mac until the launcher became the Mac's relay; stage 3 removed them, so both forwarder checks are strict on a Mac as in CI.
 - **No compensation is retired because a fix shipped.**
   `/wait`-based completion, the request and handshake watchdogs and strict parsing are correct on any transport and stay.
-  `socat -T 180`, the leak-layer diagnosis, the pool's TTL and `forwarder-restart` exist only because of P1 and P2.
+  The forwarder's inactivity backstop, the leak-layer diagnosis, the pool's TTL and `forwarder-restart` exist only because of P1 and P2.
   Each is retired by itself, with Mac evidence, once the launcher is the only relay a supported isx runs.
 
 vfkit itself is maintained but slow: in the year to November 2026 it had 19 commits by people, all from its two maintainers, and outside pull requests waited months.
@@ -345,7 +356,7 @@ So the code that decides when a connection ends is the same in both places.
   The first run of `isx-vm` on a Mac met one that did not: the appliance's tunnel checks made their agent calls through `nc`, and Apple's `nc` shuts its write side down at the end of its input.
   Every agent call under `isx-vm` came back empty, while under vfkit the same calls had always passed, since vfkit's relay did not carry that half-close to the guest.
   The checks now call the agent with `appliance/agent-call.pl`, which keeps its write side open on every host, and `appliance/test-agent-call.sh` holds it to that in CI on Linux and macOS.
-  The relay was left as it is: one that passed the half-close on would still lose the answer of `forwarder-restart`, since the guest's `socat` waits only half a second after an EOF, and one that held the EOF back would be vfkit's relay again.
+  The relay was left as it is: one that passed the half-close on would still lose the answer of `forwarder-restart`, since the agent's `socat` in the guest waits only half a second after an EOF, and one that held the EOF back would be vfkit's relay again.
   In return the relay does not depend on the framework carrying `SHUT_WR`, which nobody has measured.
 - **The accept loop does not end on an error.**
   It retries `EINTR` and `ECONNABORTED` at once.

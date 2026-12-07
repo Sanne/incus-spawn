@@ -224,7 +224,7 @@ class DoctorCommandTest {
         var f = DoctorCommand.forwarderLeakFinding(300, () -> OptionalInt.of(5), AGENT_NOT_ASKED);
         assertOffersVmRestart(f);
         assertEquals("vsock forwarder connections: 300", f.label());
-        assertTrue(f.detail().contains("(in-guest socat: 5)"), f.detail());
+        assertTrue(f.detail().contains("(in-guest forwarder: 5)"), f.detail());
         assertTrue(f.detail().endsWith("— " + VmManager.LeakLayer.LAUNCHER.description), f.detail());
     }
 
@@ -234,7 +234,7 @@ class DoctorCommandTest {
     void forwarderLeakWithAGuestCountOffersTheNoRebootRestartWithoutAPing() {
         var f = DoctorCommand.forwarderLeakFinding(300, () -> OptionalInt.of(280), AGENT_NOT_ASKED);
         assertOffersForwarderRestart(f);
-        assertTrue(f.detail().contains("(in-guest socat: 280)"), f.detail());
+        assertTrue(f.detail().contains("(in-guest forwarder: 280)"), f.detail());
         assertTrue(f.detail().endsWith("— " + VmManager.LeakLayer.FORWARDER.description), f.detail());
     }
 
@@ -269,7 +269,7 @@ class DoctorCommandTest {
         var f = DoctorCommand.forwarderLeakFinding(-1, () -> OptionalInt.of(3), AGENT_NOT_ASKED);
         assertEquals(DoctorCommand.Status.OK, f.status());
         assertNull(f.remediation());
-        assertEquals("(not measurable) (in-guest socat: 3)", f.detail(), "the guest count is the only signal left");
+        assertEquals("(not measurable) (in-guest forwarder: 3)", f.detail(), "the guest count is the only signal left");
         assertEquals("(not measurable)",
                 DoctorCommand.forwarderLeakFinding(-1, OptionalInt::empty, AGENT_NOT_ASKED).detail());
     }
@@ -280,7 +280,7 @@ class DoctorCommandTest {
     void leakWithoutAGuestCountOffersTheFixTheAgentAllows() {
         var answering = DoctorCommand.forwarderLeakFinding(300, OptionalInt::empty, AGENT_ANSWERS);
         assertOffersForwarderRestart(answering);
-        assertFalse(answering.detail().contains("in-guest socat"), answering.detail());
+        assertFalse(answering.detail().contains("in-guest forwarder"), answering.detail());
         assertOffersVmRestart(DoctorCommand.forwarderLeakFinding(300, OptionalInt::empty, AGENT_SILENT));
     }
 

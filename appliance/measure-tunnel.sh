@@ -8,7 +8,7 @@ set -uo pipefail
 # test-tunnel.sh says whether the tunnel works. This says how often it fails and what it
 # costs: repeated runs of test-tunnel.sh, bursts of concurrent requests, the latency of a
 # request while hundreds of connections are held open, and how long the guest's forwarder
-# children outlive their connections. It never stops the guest.
+# holds connections the host closed. It never stops the guest.
 #
 # Usage:  ./measure-tunnel.sh <incus-socket> <agent-socket> [<silent-socket>]
 #

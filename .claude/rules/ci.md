@@ -233,7 +233,7 @@ The Mac Mini that runs `unit-tests-macos` and `launcher-macos` for trusted PRs (
 Until one exists, the manual pre-release run of `appliance/test-boot.sh` and `appliance/test-with-isx.sh` on a Mac is the gate. #791 is the Mac verification plan and the brief for that runner.
 
 **What the vsock-bridged boot covers.**
-The topology is `Unix socket → [tunnel] → AF_VSOCK → in-guest socat forwarder → incusd`, and only `[tunnel]` differs between a Mac and CI.
+The topology is `Unix socket → [tunnel] → AF_VSOCK → in-guest forwarder → incusd`, and only `[tunnel]` differs between a Mac and CI.
 `integration-tests` puts the launcher's own relay there: `isx-vsock-bridge 3 <socket>=<port> ...` (`launcher/Sources/isx-vsock-bridge`) listens on the paths isx looks for (`vm.incus.sock`, `vm.agent.sock`) and dials the guest over `AF_VSOCK` where the macOS launcher asks Virtualization.framework for a connection (#2031).
 So the code that decides when a connection ends is the code a Mac runs, and a relay that held a closed connection open, as vfkit's did, would fail the two forwarder checks here.
 The remote proxy boot and the `macos-role` job bridge with the same binary (`VSOCK_BRIDGE`, which both scripts take; without it they use `socat`, for a run by hand), so the `incus` client's and isx's own requests cross the relay too.

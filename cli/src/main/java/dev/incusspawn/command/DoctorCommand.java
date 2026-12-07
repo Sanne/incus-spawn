@@ -1572,7 +1572,7 @@ public class DoctorCommand extends BaseCommand {
     }
 
     /**
-     * Turns the launcher's relay count and the guest's socat count into the forwarder finding, and
+     * Turns the launcher's relay count and the guest's forwarder count into the forwarder finding, and
      * picks its fix: the no-reboot forwarder restart when the leak is in the forwarder (or cannot be
      * located) and the agent answers, a VM restart otherwise. Each agent round trip is spent only
      * when it can change the finding: {@code guest} is asked only when the host count reports a
@@ -1585,7 +1585,7 @@ public class DoctorCommand extends BaseCommand {
             // No host count: the guest's is the only leak signal left, so it is shown.
             var guestCount = guest.get();
             return guestCount.isEmpty() ? base
-                    : Finding.ok(base.label(), base.detail() + " (in-guest socat: " + guestCount.getAsInt() + ")");
+                    : Finding.ok(base.label(), base.detail() + " (in-guest forwarder: " + guestCount.getAsInt() + ")");
         }
         if (base.status() == Status.OK) return base;
 
@@ -1595,7 +1595,7 @@ public class DoctorCommand extends BaseCommand {
             return agentAnswers.getAsBoolean() ? offerForwarderRestart(base, base.detail()) : base;
         }
         var layer = VmManager.leakLayer(host, guestCount.getAsInt());
-        var detail = base.detail() + " (in-guest socat: " + guestCount.getAsInt() + ") — " + layer.description;
+        var detail = base.detail() + " (in-guest forwarder: " + guestCount.getAsInt() + ") — " + layer.description;
         return layer == VmManager.LeakLayer.FORWARDER
                 ? offerForwarderRestart(base, detail)
                 : new Finding(base.status(), base.label(), detail, base.remediation());
