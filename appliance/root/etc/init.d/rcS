@@ -44,8 +44,13 @@ if [ -b /dev/vdb ]; then
     # Fall back to plain swapon: rcS runs under set -e, and a swapon without
     # the option must not stop the boot; say so, or the lost discard leaves no trace.
     if ! swapon --discard=once /dev/vdb; then
-        echo "incus-spawn: swapon --discard=once failed; swap is on without discard"
-        swapon /dev/vdb
+        echo "incus-spawn: swapon --discard=once failed; trying without discard"
+        if ! swapon /dev/vdb; then
+            # A header a host crash tore: macOS's isx-vm never flushes the swap disk, and
+            # nothing on it is worth keeping, so write a fresh one rather than stop the boot.
+            echo "incus-spawn: swapon failed; writing a new swap header"
+            mkswap /dev/vdb >/dev/null && swapon /dev/vdb || echo "incus-spawn: swap is off for this boot"
+        fi
     fi
 fi
 
