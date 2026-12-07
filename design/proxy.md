@@ -1532,6 +1532,12 @@ Its cost on the request path is one queue offer of the call's record, since the 
 A GitHub call costs more: each chunk of a push's body or a tapped answer is copied on the event loop, up to `GitHubCall`'s limits, into buffers that grow only as far as the call's bytes, and the end runs a regex over the head of the answer.
 This too is not measured on a real Incus.
 
+The proxy's lifecycle log and its `proxy.log` are not the event log, but they are written the same way.
+`ProxyMain` routes `ProxyLog`'s lifecycle log and console tee file writes through a bounded background queue (`ProxyLog.enableAsyncFileWrites`), so logging from the event loop never blocks on disk I/O while short-lived CLI commands stay synchronous.
+The queue is flushed on every exit the proxy makes itself, the forced one included, so the reason a proxy stopped reaches the proxy.log that `isx proxy start` shows.
+Console output leaves part of the queue free for lifecycle lines (`ProxyLog.AsyncWriter.keptForLines`), so a burst of `--debug` output does not push out a warning.
+A line or a console write the full queue refuses is lost, and a notice in the file it was meant for says how many were.
+
 ## The socket transport: epoll on Linux
 On Linux the proxy runs Vert.x on Netty's native epoll transport, not Java NIO (#475).
 On the cached Maven path it serves 3 to 15% more requests per second, at a cost of 2.5% in binary size (docs/dev/PERFORMANCE-NOTES.md "Native socket transport (issue #475)").
