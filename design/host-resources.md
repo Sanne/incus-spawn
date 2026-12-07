@@ -338,6 +338,8 @@ So it applies to all definitions, trusted or not:
   The build then finds a cache hit, or waits for a file still being fetched under its URL's lock, or fetches again a file that failed and reports why, continuing what was fetched when the server can resume it.
   This gives up some bandwidth: a person who stops before the build has fetched files it never uses, and a project-local template's files are fetched before the build checks its base image may replace the alias.
   On macOS the appliance's kernel and disk image are not in the plan: they are downloaded without a checksum, so a copy fetched ahead could not be reused.
+  `isx build` itself fetches each layer's tools' pinned downloads ahead while that layer's instance boots and installs its packages (`BuildCommand.downloadsAhead`), and stops fetching when the layer is built.
+  It plans on the build's thread, since the build's `ToolDefLoader` is not safe to share, and leaves the base image out, which the build fetches first thing.
 - **DNS rebinding cannot split check from connect.**
   A rebinding domain answers with a public address for the check and `127.0.0.1` for the connection.
   But both resolve through the JDK's in-process address cache, which keeps a successful lookup for 30 seconds whatever TTL the DNS answer carries, so the connection a few milliseconds after the check sees the same address.
