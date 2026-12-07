@@ -212,6 +212,20 @@ install -m 755 "$INCUS_BUILD_DIR/out/incusd" "$ROOTFS_DIR/usr/sbin/incusd"
     cat "$INCUS_BUILD_DIR/out/isx-incus"
 } > "$ROOTFS_DIR/etc/isx-incus"
 sed 's/^/    /' "$ROOTFS_DIR/etc/isx-incus"
+
+# Build and unit-test the guest vsock forwarder in the same Alpine build chroot (which already has
+# gcc, musl-dev and linux-headers), so the toolchain stays out of the appliance image.
+echo "==> Building and testing guest vsock forwarder..."
+cp -r "$SCRIPT_DIR/forwarder" "$INCUS_BUILD_DIR/forwarder"
+chroot "$INCUS_BUILD_DIR" /bin/sh -c '
+    export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+    set -eu
+    gcc -O2 -std=c11 -Wall -Wextra -Werror -s -o /out/isx-vsock-forwarder /forwarder/isx-vsock-forwarder.c
+    gcc -O2 -std=c11 -Wall -Wextra -Werror -pthread -o /tmp/test-forwarder /forwarder/test-forwarder.c
+    /tmp/test-forwarder /out/isx-vsock-forwarder
+    rm -f /tmp/test-forwarder
+'
+install -m 755 "$INCUS_BUILD_DIR/out/isx-vsock-forwarder" "$ROOTFS_DIR/usr/local/sbin/isx-vsock-forwarder"
 unmount_chroot "$INCUS_BUILD_DIR"
 
 # shadow-subids creates empty subuid/subgid; write entries after install.

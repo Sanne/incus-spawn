@@ -142,20 +142,21 @@ That single fault surfaced in two directions and shaped several design choices:
   incusd also closes idle keep-alive connections after 30s (`IdleTimeout`), a close vfkit did not always deliver either.
   So `ConnectionPool`'s TTL (5s) must stay well under it.
 
-- **The forwarder's accept queue must absorb one exec.** socat's default listen backlog is 5, and a vsock listener with a full accept queue refuses the connection rather than letting it wait.
+- **The forwarder's accept queue must absorb one exec, and it runs as a single `epoll` process.**
+  Historically `socat` defaulted to a listen backlog of 5 and forked a child process per connection.
   One exec opens four fd WebSockets plus `/wait` at once, so any overlap with other traffic was refused; CI measured 3 of 16 and 12 of 32 concurrent connects refused.
-  Both guest listeners (forwarder and agent) set `backlog=128`.
+  The guest Incus forwarder (`isx-vsock-forwarder`, built from `appliance/forwarder/isx-vsock-forwarder.c`) multiplexes every connection in one `epoll` loop with a shared 64 KiB scratch buffer, `--backlog 256`, and an LRU-based 180 s idle backstop (the agent listener keeps `socat` with `backlog=128`).
 
 - **Diagnosis and layer-aware recovery.**
-  The tunnel has two independent failure points: the host-side relay of the launcher (link 2) and the guest-side socat forwarder (link 3).
-  `isx doctor` and the automatic recovery in `VmManager.ensureRunning()` both compare the connections the launcher's relay holds on the Incus socket (its control socket's `counts`, `VmControl`) against the in-VM socat child count (agent `socat-count` verb) to localize the wedge via `leakLayer()`: if the guest count is low while the host count is high, the launcher is holding closed connections (LAUNCHER); if both are high, the forwarder is lingering children (FORWARDER); if the guest count is zero, the forwarder is not running (always FORWARDER — restarting it is the correct fix regardless of host count).
+  The tunnel has two independent failure points: the host-side relay of the launcher (link 2) and the guest-side vsock forwarder (link 3).
+  `isx doctor` and the automatic recovery in `VmManager.ensureRunning()` both compare the connections the launcher's relay holds on the Incus socket (its control socket's `counts`, `VmControl`) against the in-VM forwarder connection count (agent `socat-count` verb, which queries `/run/isx-forwarder.sock` and keeps the `1 + active` convention) to localize the wedge via `leakLayer()`: if the guest count is low while the host count is high, the launcher is holding closed connections (LAUNCHER); if both are high, the forwarder is lingering connections (FORWARDER); if the guest count is zero, the forwarder is not running (always FORWARDER — restarting it is the correct fix regardless of host count).
   Until #2031 the host count was `lsof`'s count of vfkit's descriptors on the socket, a guess at what its relay held.
   `isx doctor` spends an agent round trip only where it changes the finding: it asks for the guest count only when the host count reports a leak or cannot be measured, and pings the agent before offering `forwarder-restart` only when that count did not come back, since a count that did already proves the agent lane (#1214).
   The forwarder finding is made before the "Incus not reachable" (or "slow") one: when it offers `forwarder-restart`, the Incus finding offers no VM restart and does not point at the VM, so a user answering the prompts in order does not reboot for a fault the no-reboot restart clears (#1277).
   The recovery decision tree in `recoverReachability()`: 10s grace probe → `detectLeakLayer()` → for a LAUNCHER wedge, fail fast with "run `isx vm restart`" (a forwarder restart cannot fix a host-side problem); for FORWARDER or unknown layer, restart the forwarder via the agent → 15s post-restart probe → 30s backstop.
   `probeTunnelHealth()` provides the same detection as a public API for proactive TUI/build-time checks, returning `HEALTHY`/`LAUNCHER_WEDGED`/`FORWARDER_ISSUE`/`UNKNOWN`.
   Recovery is provided by a small **allowlisted in-VM control agent** (`isx-agent`) on its own vsock port — verbs `ping`, `version`, `socat-count`, `sshd-status`, `forwarder-restart`, `btrfs-usage`, `btrfs-status`, `btrfs-rescan`, `btrfs-skip-drop-accounting` and `btrfs-settle` (#2061), no arbitrary exec — reached over an independent channel so it works even when the Incus tunnel is wedged.
-  `forwarder-restart` drops and relaunches the forwarder **without rebooting the VM or stopping containers**, and now verifies the new process started (polls `pgrep` 4×0.5s) before confirming; stderr goes to `/dev/console` (the virtio-serial feeding `vm.log`) so startup errors are visible.
+  `forwarder-restart` drops and relaunches the forwarder **without rebooting the VM or stopping containers**, and verifies the new forwarder answers status queries (4×0.5s) before confirming; stderr goes to `/dev/console` (the virtio-serial feeding `vm.log`) so startup errors are visible.
   See appliance/DESIGN.md for the in-VM side.
 
 ## Where the vsock leak comes from
