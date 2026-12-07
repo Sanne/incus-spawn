@@ -421,6 +421,16 @@ public final class BuildOutput {
         bound.windowTitle(title);
     }
 
+    /** Save the window's title and set {@code title} ({@link Output#pushWindowTitle}): only on a terminal. */
+    public static void pushWindowTitle(String title) {
+        bound.pushWindowTitle(title);
+    }
+
+    /** Restore the title the last push saved ({@link Output#popWindowTitle}): only on a terminal. */
+    public static void popWindowTitle() {
+        bound.popWindowTitle();
+    }
+
     /** Tests set this to exercise the animated rendering without a console; null means detect. */
     static volatile Boolean forceAnsi;
 

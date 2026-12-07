@@ -32,7 +32,7 @@ public final class RecordingOutput implements Output {
     public enum Kind {
         WARN, ERROR, WARN_ASIDE, STEP_WARN, WARN_BANNER, STEP_FAIL, NOTE, FAILURE_DETAIL,
         HEADER, BUILD_HEADER, BRANCH_HEADER, SECTION, GROUP, GROUP_END,
-        STEP, STEP_NOTE, OK, SUCCESS, LIST, RESULT, FRAME, GAP, PROMPT, WINDOW_TITLE,
+        STEP, STEP_NOTE, OK, SUCCESS, LIST, RESULT, FRAME, GAP, PROMPT, WINDOW_TITLE, PUSH_WINDOW_TITLE, POP_WINDOW_TITLE,
         STEP_START, STEP_PROGRESS, STEP_DONE, STEP_BREAK, RELEASE_TERMINAL, ABANDON_STEP
     }
 
@@ -170,6 +170,8 @@ public final class RecordingOutput implements Output {
     @Override public void gap() { record(Kind.GAP, ""); }
     @Override public void prompt(String question) { record(Kind.PROMPT, question); }
     @Override public void windowTitle(String title) { record(Kind.WINDOW_TITLE, title); }
+    @Override public void pushWindowTitle(String title) { record(Kind.PUSH_WINDOW_TITLE, title); }
+    @Override public void popWindowTitle() { record(Kind.POP_WINDOW_TITLE, null); }
     @Override public void stepStart(String msg) { record(Kind.STEP_START, msg); }
     /** The detail as it reads when it is given: a test sets the value before the call. */
     @Override public void stepProgress(java.util.function.Supplier<String> detail) { record(Kind.STEP_PROGRESS, detail.get()); }
@@ -218,7 +220,7 @@ public final class RecordingOutput implements Output {
 
     private static boolean isLine(Event event) {
         return event.msg() != null && switch (event.kind()) {
-            case STEP_PROGRESS, STEP_DONE, GROUP_END, WINDOW_TITLE -> false;
+            case STEP_PROGRESS, STEP_DONE, GROUP_END, WINDOW_TITLE, PUSH_WINDOW_TITLE -> false;
             default -> true;
         };
     }

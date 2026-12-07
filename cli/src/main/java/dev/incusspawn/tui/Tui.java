@@ -692,7 +692,25 @@ public class Tui {
             printUnreadWarnings();
             throw e;
         }
-        runTuiLoop();
+        // The window shows it is isx's while the TUI holds it, and gets its own title back after
+        var title = titleTerminal();
+        title.pushWindowTitle(WINDOW_TITLE);
+        try {
+            runTuiLoop();
+        } finally {
+            title.popWindowTitle();
+        }
+    }
+
+    /** The window's title while the TUI holds the terminal, a shell's {@code isx:<name>} aside. */
+    static final String WINDOW_TITLE = "isx";
+
+    /**
+     * Where the TUI sets the window's title: the terminal itself, since the output bound while it
+     * draws writes nothing there. Overridable so a test records it.
+     */
+    Output titleTerminal() {
+        return BuildOutput.terminal();
     }
 
     /** Overridable so a test can fail here, after the hand-over and before the loop. */
@@ -950,6 +968,8 @@ public class Tui {
                 // step animating over the TUI we are about to redraw, nor System.out/err guarded.
                 BuildOutput.abandonStep();
             }
+            // An action's pop (a shell's) left no title on a terminal without a title stack: set the TUI's again
+            titleTerminal().windowTitle(WINDOW_TITLE);
         }
     }
 

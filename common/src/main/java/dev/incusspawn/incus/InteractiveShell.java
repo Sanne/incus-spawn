@@ -50,7 +50,7 @@ final class InteractiveShell {
      */
     void session(String container, String user, ShellPrep prep, ShellMenu menu, boolean inTmux, String term) {
         var title = "isx:" + container;
-        BuildOutput.windowTitle(title);
+        BuildOutput.pushWindowTitle(title);
 
         String savedWindowName = null;
         String savedStatusRight = null;
@@ -109,7 +109,7 @@ final class InteractiveShell {
                     hostExecQuiet("tmux", "set-option", "status-right", savedStatusRight);
                 }
             }
-            BuildOutput.windowTitle("");
+            BuildOutput.popWindowTitle();
         }
     }
 
