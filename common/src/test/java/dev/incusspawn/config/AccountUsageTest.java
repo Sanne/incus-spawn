@@ -238,10 +238,27 @@ class AccountUsageTest {
         tools.put("gh", new GhSetup());
         tools.put("copilot", new dev.incusspawn.tool.CopilotSetup());
         var byDomain = AccountSelection.namespacesByDomain(tools);
-        assertEquals(java.util.Set.of("claude"), AccountSelection.namespacesForDomain(byDomain, "api.anthropic.com"));
-        assertEquals(java.util.Set.of("github"), AccountSelection.namespacesForDomain(byDomain, "api.github.com"),
+        assertEquals(java.util.Set.of("claude"), byDomain.forDomain("api.anthropic.com"));
+        assertEquals(java.util.Set.of("github"), byDomain.forDomain("api.github.com"),
                 "GitHub declares *.github.com");
-        assertEquals(java.util.Set.of("github"), AccountSelection.namespacesForDomain(byDomain, "github.com"));
-        assertTrue(AccountSelection.namespacesForDomain(byDomain, "example.com").isEmpty());
+        assertEquals(java.util.Set.of("github"), byDomain.forDomain("github.com"));
+        assertTrue(byDomain.forDomain("example.com").isEmpty());
+    }
+
+    /** A domain under several entries spends each one's namespaces, in one order on every run. */
+    @Test
+    void aDomainSpendsItsExactEntryThenEachPatternInOrder() {
+        var declared = new java.util.LinkedHashMap<String, java.util.Set<String>>();
+        declared.put("api.example.com", new java.util.LinkedHashSet<>(List.of("beta", "alpha")));
+        declared.put("*.example.com", new java.util.LinkedHashSet<>(List.of("gamma", "alpha")));
+        declared.put("*.api.example.com", new java.util.LinkedHashSet<>(List.of("delta")));
+        declared.put("*.other.com", new java.util.LinkedHashSet<>(List.of("epsilon")));
+        var byDomain = new AccountSelection.DomainNamespaces(declared);
+
+        assertEquals(List.of("beta", "alpha", "gamma"), List.copyOf(byDomain.forDomain("api.example.com")));
+        assertEquals(List.of("gamma", "alpha", "delta"), List.copyOf(byDomain.forDomain("v1.api.example.com")));
+        assertEquals(List.of("gamma", "alpha"), List.copyOf(byDomain.forDomain("www.example.com")));
+        assertTrue(byDomain.forDomain("example.com").isEmpty(), "*.example.com does not cover example.com itself");
+        assertTrue(byDomain.forDomain(null).isEmpty());
     }
 }

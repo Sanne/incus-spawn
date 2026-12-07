@@ -45,7 +45,8 @@ final class ResponseHold {
     private final HttpClientResponse response;
     // The HTTP/1.x connection's socket; null for HTTP/2 or 3, whose stream is paused instead
     private final Channel channel;
-    private final ArrayDeque<Buffer> held = new ArrayDeque<>();
+    // Allocated lazily on first buffered chunk: unbuffered responses allocate no deque
+    private ArrayDeque<Buffer> held;
     private Handler<Buffer> handler;
     private Handler<Void> endHandler;
     private Handler<Throwable> exceptionHandler;
@@ -195,7 +196,7 @@ final class ResponseHold {
      */
     void letGo() {
         finished = true;
-        held.clear();
+        if (held != null) held.clear();
         handler = null;
         endHandler = null;
         exceptionHandler = null;
@@ -217,7 +218,8 @@ final class ResponseHold {
 
     private void arrived(Buffer chunk) {
         if (finished) return;
-        if (holds > 0 || delivering || !held.isEmpty()) {
+        if (holds > 0 || delivering || (held != null && !held.isEmpty())) {
+            if (held == null) held = new ArrayDeque<>(4);
             held.add(chunk);
             // Vert.x turns reading back on once its own queue empties, if it ever turned it off
             if (holds > 0) stopReading();
@@ -230,11 +232,11 @@ final class ResponseHold {
         if (delivering) return;
         delivering = true;
         try {
-            while (holds == 0 && !finished && !held.isEmpty()) {
+            while (holds == 0 && !finished && held != null && !held.isEmpty()) {
                 var chunk = held.poll();
                 if (handler != null) handler.handle(chunk);
             }
-            if (holds > 0 || finished || !held.isEmpty()) return;
+            if (holds > 0 || finished || (held != null && !held.isEmpty())) return;
             if (ended) {
                 finished = true;
                 if (endHandler != null) endHandler.handle(null);

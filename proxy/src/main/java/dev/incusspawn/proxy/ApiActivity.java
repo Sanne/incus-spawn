@@ -434,6 +434,11 @@ final class ApiActivity {
         }
 
         void end() {
+            end(0, 0);
+        }
+
+        /** Ends this flow, adding final byte counts directly without per-field atomic RMWs. */
+        void end(long extraRequestBytes, long extraResponseBytes) {
             if (!ENDED.compareAndSet(this, false, true)) return;
             var now = clock.getAsLong();
             endedAt = now;
@@ -446,7 +451,7 @@ final class ApiActivity {
             synchronized (this) {
                 // Ended before anything named its caller: no known instance's
                 begin(null, null, 0);
-                traffic.end(tally, now, requestBytes, responseBytes);
+                traffic.end(tally, now, requestBytes + extraRequestBytes, responseBytes + extraResponseBytes);
             }
         }
     }
@@ -731,18 +736,25 @@ final class ApiActivity {
                 return;
             }
             if (model == null) {
-                for (var named : new JqValue[] {node.getField("model"), node.path("message").getField("model")}) {
-                    if (named != null && named.isString()) {
-                        model = bounded(named.asText());
-                        break;
+                var topModel = node.getField("model");
+                if (topModel != null && topModel.isString()) {
+                    model = bounded(topModel.asText());
+                } else {
+                    var msgModel = node.path("message").getField("model");
+                    if (msgModel != null && msgModel.isString()) {
+                        model = bounded(msgModel.asText());
                     }
                 }
             }
-            for (var candidate : new JqValue[] {node.getField("usage"), node.path("message").getField("usage")}) {
-                if (candidate.isObject()) {
-                    usage.merge(candidate);
-                    seen = true;
-                }
+            var topUsage = node.getField("usage");
+            if (topUsage != null && topUsage.isObject()) {
+                usage.merge(topUsage);
+                seen = true;
+            }
+            var msgUsage = node.path("message").getField("usage");
+            if (msgUsage != null && msgUsage.isObject()) {
+                usage.merge(msgUsage);
+                seen = true;
             }
         }
     }

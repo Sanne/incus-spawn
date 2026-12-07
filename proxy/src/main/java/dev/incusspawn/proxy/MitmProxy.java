@@ -198,6 +198,10 @@ public class MitmProxy {
      *                               same way share one entry, and holding a selection's refusal
      *                               as well as its credentials, so a dangling pin is not
      *                               resolved again on every request it sends
+     * @param signInBySelection      per selection, the sign-in accounts it resolves to
+     *                               ({@code AccountSelection.signInAccountsForSelection}), so a
+     *                               proven request does not walk the config tree; read only
+     *                               while {@code signInAccounts}
      * @param mismatchesByInstance   per instance, the credentials it cannot be served because
      *                               its build does not match the account it would get (a Claude
      *                               auth mode) -- see {@code AccountSelection.servingMismatches}.
@@ -224,8 +228,9 @@ public class MitmProxy {
             ProxyCredentials credentials,
             ToolProxyRouting routing,
             Map<String, dev.incusspawn.tool.ToolSetup> setupsByNamespace,
-            Map<String, java.util.Set<String>> namespacesByDomain,
+            dev.incusspawn.config.AccountSelection.DomainNamespaces namespacesByDomain,
             Map<Map<String, String>, AccountBundle> credentialsBySelection,
+            Map<Map<String, String>, Map<String, String>> signInBySelection,
             Map<InstanceRegistry.InstanceAccounts, Map<String, String>> mismatchesByInstance,
             Map<String, HostRouteRelay.Served> hostRoutes,
             Map<String, List<ProofToken.Placeholder>> placeholders,
@@ -245,7 +250,7 @@ public class MitmProxy {
                             hostRoutes.keySet(), alsoIntercepted),
                     dev.incusspawn.config.AccountSelection.byNamespace(toolSetups),
                     dev.incusspawn.config.AccountSelection.namespacesByDomain(toolSetups, proxiesAcrossAccounts),
-                    new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), hostRoutes,
+                    new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), hostRoutes,
                     InheritedProof.byNamespace(ProofToken.declaredBy(toolSetups.values())),
                     new ProofCarriers(toolSetups.values(), proxiesAcrossAccounts), nested,
                     dev.incusspawn.config.AccountSelection.anySignInAccount(configTree,
@@ -462,10 +467,18 @@ public class MitmProxy {
             // A sign-in account holds no credential to put in place of the proof (#2443, #1332);
             // only while one is configured, so every other proven request pays one field read.
             // Read from the state that verified the proofs, so a reload cannot skip it
-            dev.incusspawn.config.AccountSelection.refuseSignInAccount(state.configTree(), state.setupsByNamespace(),
-                    instance.instanceName(), instance.accountsByNamespace(),
-                    dev.incusspawn.config.AccountSelection.namespacesForDomain(state.namespacesByDomain(), domain),
-                    proven);
+            var pins = instance.accountsByNamespace();
+            var signIns = state.signInBySelection().get(pins);
+            if (signIns == null) {
+                signIns = dev.incusspawn.config.AccountSelection.signInAccountsForSelection(
+                        state.configTree(), state.setupsByNamespace(), pins);
+                state.signInBySelection().putIfAbsent(pins, signIns);
+            }
+            if (!signIns.isEmpty()) {
+                dev.incusspawn.config.AccountSelection.refuseSignInAccount(state.setupsByNamespace(),
+                        instance.instanceName(), signIns,
+                        state.namespacesByDomain().forDomain(domain), proven);
+            }
         }
         if (instance == null || instance.usesDefaults()) {
             return new RequestContext(domain, caller, state.credentials(), state.routing(), true, flow,
@@ -501,7 +514,7 @@ public class MitmProxy {
                                                 Set<String> proven) {
         var inherited = creds.inheritedNamespaces();
         if (inherited.isEmpty()) return null;
-        var namespaces = dev.incusspawn.config.AccountSelection.namespacesForDomain(state.namespacesByDomain(), domain)
+        var namespaces = state.namespacesByDomain().forDomain(domain)
                 .stream().filter(inherited::contains).filter(proven::contains).toList();
         if (namespaces.isEmpty()) return null;
         var secret = parentSecret();
@@ -609,8 +622,7 @@ public class MitmProxy {
             state.mismatchesByInstance().put(instance, mismatches);
         }
         if (mismatches.isEmpty()) return;
-        for (var namespace : dev.incusspawn.config.AccountSelection.namespacesForDomain(
-                state.namespacesByDomain(), domain)) {
+        for (var namespace : state.namespacesByDomain().forDomain(domain)) {
             var message = mismatches.get(namespace);
             if (message != null) {
                 throw new dev.incusspawn.config.AccountSelection.UnservableAccountException(namespace, message);
@@ -1800,11 +1812,7 @@ public class MitmProxy {
      */
     private ApiActivity.Flow countTraffic(HttpServerRequest clientReq, ApiActivity.Flow flow) {
         var resp = clientReq.response();
-        io.vertx.core.Handler<Void> ended = v -> {
-            flow.addRequestBytes(clientReq.bytesRead());
-            flow.addResponseBytes(resp.bytesWritten());
-            flow.end();
-        };
+        io.vertx.core.Handler<Void> ended = v -> flow.end(clientReq.bytesRead(), resp.bytesWritten());
         resp.bodyEndHandler(ended);
         clientReq.connection().closeHandler(ended);
         return flow;

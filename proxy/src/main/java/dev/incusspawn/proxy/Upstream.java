@@ -970,16 +970,25 @@ class Upstream {
     void copyRequestHeaders(HttpServerRequest clientReq, HttpClientRequest upReq,
                                     String domain) {
         var headers = upReq.headers();
-        headers.setAll(clientReq.headers());
+        var clientHeaders = clientReq.headers();
+        headers.setAll(clientHeaders);
         // What Connection names is hop-by-hop for this message alone
-        for (var value : clientReq.headers().getAll(HttpHeaders.CONNECTION)) {
-            if ("keep-alive".equalsIgnoreCase(value) || "close".equalsIgnoreCase(value)) continue;
-            for (var token : value.split(",")) {
-                var name = token.strip();
-                if (!name.isEmpty()
-                        && !"Content-Length".equalsIgnoreCase(name)
-                        && !"Expect".equalsIgnoreCase(name)) {
-                    headers.remove(name);
+        if (clientHeaders.contains(HttpHeaders.CONNECTION)) {
+            for (var value : clientHeaders.getAll(HttpHeaders.CONNECTION)) {
+                if ("keep-alive".equalsIgnoreCase(value) || "close".equalsIgnoreCase(value)) continue;
+                int start = 0;
+                int len = value.length();
+                while (start <= len) {
+                    int comma = value.indexOf(',', start);
+                    int end = comma < 0 ? len : comma;
+                    var name = value.substring(start, end).strip();
+                    if (!name.isEmpty()
+                            && !"Content-Length".equalsIgnoreCase(name)
+                            && !"Expect".equalsIgnoreCase(name)) {
+                        headers.remove(name);
+                    }
+                    if (comma < 0) break;
+                    start = comma + 1;
                 }
             }
         }
@@ -1014,7 +1023,7 @@ class Upstream {
      */
     void copyBufferedRequestHeaders(HttpServerRequest clientReq, HttpClientRequest upReq, String domain) {
         copyRequestHeaders(clientReq, upReq, domain);
-        upReq.headers().remove("Expect");
+        upReq.headers().remove(HttpHeaders.EXPECT);
     }
 
     /**
@@ -1054,9 +1063,10 @@ class Upstream {
     void copyResponseHead(HttpClientResponse upResp, HttpServerResponse clientResp) {
         clientResp.setStatusCode(upResp.statusCode());
         clientResp.setStatusMessage(upResp.statusMessage());
-        clientResp.headers().setAll(upResp.headers());
-        clientResp.headers().remove("Connection");
-        clientResp.headers().remove("Transfer-Encoding");
+        var out = clientResp.headers();
+        out.setAll(upResp.headers());
+        out.remove(HttpHeaders.CONNECTION);
+        out.remove(HttpHeaders.TRANSFER_ENCODING);
     }
 
     /**
@@ -1082,10 +1092,19 @@ class Upstream {
     }
 
     static boolean hasBody(HttpServerRequest clientReq) {
-        var cl = clientReq.getHeader("Content-Length");
-        var te = clientReq.getHeader("Transfer-Encoding");
-        return (cl != null && !"0".equals(cl))
-                || (te != null && te.toLowerCase().contains("chunked"));
+        var cl = clientReq.getHeader(HttpHeaders.CONTENT_LENGTH);
+        if (cl != null && !"0".equals(cl)) return true;
+        var te = clientReq.getHeader(HttpHeaders.TRANSFER_ENCODING);
+        return te != null && containsIgnoreCase(te, "chunked");
+    }
+
+    private static boolean containsIgnoreCase(String haystack, String needle) {
+        int nLen = needle.length();
+        int max = haystack.length() - nLen;
+        for (int i = 0; i <= max; i++) {
+            if (haystack.regionMatches(true, i, needle, 0, nLen)) return true;
+        }
+        return false;
     }
 
     /** Relays upstream's response, head and body, as {@link #relayBody} does the body. */
