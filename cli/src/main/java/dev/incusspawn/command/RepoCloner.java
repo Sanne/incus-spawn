@@ -885,22 +885,10 @@ class RepoCloner {
                             : ref != null ? ref.skipReason() : "Host source was not prepared", null));
                     return CloneResult.FAILED;
                 }
-                var clone = container.shAsUser("agentuser", buildCloneCommand(repo, null));
+                var clone = container.shAsUser("agentuser", networkCloneCommand(repo));
                 if (!clone.success()) {
                     states.set(idx, StepProgress.failed(gitError(clone), combinedOutput(clone)));
                     return CloneResult.FAILED;
-                }
-
-                // Enforce the broad future-fetch contract for a full clone, including tag pins.
-                // A shallow repo keeps its narrow refspec, so a later fetch won't pull other histories.
-                if (repo.getDepth() == null) {
-                    var repoPath = shellQuote(expandHome(repo.getPath()));
-                    var restore = container.shAsUser("agentuser",
-                            "git -C " + repoPath + " remote set-branches origin '*'");
-                    if (!restore.success()) {
-                        states.set(idx, StepProgress.failed(gitError(restore), combinedOutput(restore)));
-                        return CloneResult.FAILED;
-                    }
                 }
             }
 
@@ -1203,6 +1191,17 @@ class RepoCloner {
         var p = shellQuote(path);
         return "{ [ ! -e " + p + " ] || { [ -d " + p + " ] && [ -z \"$(ls -A " + p + ")\" ]; } || { echo " + shellQuote("fatal: destination path '" + path
                 + "' already exists") + " >&2; exit " + DESTINATION_EXISTS_EXIT + "; }; }";
+    }
+
+    /**
+     * A clone from the remote itself, in one login shell. A full clone then widens its refspec
+     * to every branch, tag pins included, so a later fetch sees them; a shallow one keeps its
+     * narrow refspec, so a later fetch won't pull other histories.
+     */
+    static String networkCloneCommand(ImageDef.RepoEntry repo) {
+        var clone = buildCloneCommand(repo, null);
+        if (repo.getDepth() != null) return clone;
+        return clone + " && git -C " + shellQuote(expandHome(repo.getPath())) + " remote set-branches origin '*'";
     }
 
     private static String buildCloneCommand(ImageDef.RepoEntry repo, String referencePath) {
