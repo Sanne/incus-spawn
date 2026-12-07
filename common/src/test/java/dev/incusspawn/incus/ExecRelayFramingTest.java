@@ -2,6 +2,8 @@ package dev.incusspawn.incus;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -126,8 +128,27 @@ class ExecRelayFramingTest {
         }
     }
 
-    @Test
-    void frameHeadersCostNoReadOfTheirOwn() throws IOException {
+    /** The two ways an exec download reads its frames: whole, or streamed to the destination. */
+    enum FrameRead {
+        WHOLE {
+            @Override
+            boolean next(UnixSocketTransport.SocketInput in) throws IOException {
+                return UnixSocketTransport.wsReadFrame(in, p -> {}) != null;
+            }
+        },
+        STREAMED {
+            @Override
+            boolean next(UnixSocketTransport.SocketInput in) throws IOException {
+                return UnixSocketTransport.wsStreamFrame(in, p -> {}, OutputStream.nullOutputStream());
+            }
+        };
+
+        abstract boolean next(UnixSocketTransport.SocketInput in) throws IOException;
+    }
+
+    @ParameterizedTest
+    @EnumSource(FrameRead.class)
+    void frameHeadersCostNoReadOfTheirOwn(FrameRead read) throws IOException {
         var wire = new ByteArrayOutputStream();
         for (int i = 0; i < 1000; i++) {
             wire.write(0x82);
@@ -137,7 +158,7 @@ class ExecRelayFramingTest {
         var raw = new CountingInput(wire.toByteArray());
         var in = new UnixSocketTransport.SocketInput(raw);
         int frames = 0;
-        while (UnixSocketTransport.wsReadFrame(in, p -> {}) != null) frames++;
+        while (read.next(in)) frames++;
 
         assertEquals(1000, frames);
         assertTrue(raw.reads <= 5, "102 KB of frames should take a few socket reads, took " + raw.reads);
@@ -182,8 +203,9 @@ class ExecRelayFramingTest {
                 "a socket of small messages reads into its first buffer, never a 64 KiB one");
     }
 
-    @Test
-    void aStreamOfLargerFramesGrowsTheReadAhead() throws IOException {
+    @ParameterizedTest
+    @EnumSource(FrameRead.class)
+    void aStreamOfLargerFramesGrowsTheReadAhead(FrameRead read) throws IOException {
         var wire = new ByteArrayOutputStream();
         int frameBytes = 8 * 1024; // above the first buffer, below a full read-ahead
         for (int i = 0; i < 500; i++) {
@@ -195,7 +217,7 @@ class ExecRelayFramingTest {
         }
         var raw = new CountingInput(wire.toByteArray());
         var in = new UnixSocketTransport.SocketInput(raw);
-        while (UnixSocketTransport.wsReadFrame(in, p -> {}) != null) {}
+        while (read.next(in)) {}
 
         // Stuck at the first 4 KiB it would take two or three reads a frame.
         int full = wire.size() / UnixSocketTransport.READ_BUFFER;
@@ -253,5 +275,81 @@ class ExecRelayFramingTest {
         assertEquals(0, in.available());
         release.countDown();
         reader.join();
+    }
+
+    @Test
+    void streamedFramesDeliverExactBytesAndHandleControlFrames() throws IOException {
+        var wire = new ByteArrayOutputStream();
+        var expected = new ByteArrayOutputStream();
+        var rng = new java.util.Random(2026);
+        int[] sizes = {0, 1, 125, 126, 4096, 32_768, 70_000};
+        for (int size : sizes) {
+            byte[] payload = new byte[size];
+            rng.nextBytes(payload);
+            expected.writeBytes(payload);
+            writeServerFrame(wire, 0x2, payload);
+            // Interleave a PING and a PONG between data frames.
+            writeServerFrame(wire, 0x9, "hi".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            writeServerFrame(wire, 0xA, new byte[0]);
+        }
+        // A text frame and a continuation are data too; a reserved opcode's payload is skipped.
+        byte[] text = "text".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        byte[] continuation = "more".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        writeServerFrame(wire, 0x3, new byte[300]);
+        writeServerFrame(wire, 0x1, text);
+        writeServerFrame(wire, 0x0, continuation);
+        expected.writeBytes(text);
+        expected.writeBytes(continuation);
+        // Close frame ends the stream cleanly.
+        writeServerFrame(wire, 0x8, new byte[]{0x03, (byte) 0xE8});
+
+        var in = new UnixSocketTransport.SocketInput(new ByteArrayInputStream(wire.toByteArray()));
+        var out = new ByteArrayOutputStream();
+        int[] pings = {0};
+        int[] pongs = {0};
+        var control = new UnixSocketTransport.ControlFrames() {
+            @Override public void ping(byte[] payload) { pings[0]++; }
+            @Override public void pong() { pongs[0]++; }
+        };
+
+        int dataFrames = 0;
+        while (UnixSocketTransport.wsStreamFrame(in, control, out)) {
+            dataFrames++;
+        }
+
+        assertEquals(sizes.length + 2, dataFrames);
+        assertEquals(sizes.length, pings[0]);
+        assertEquals(sizes.length, pongs[0]);
+        assertArrayEquals(expected.toByteArray(), out.toByteArray());
+    }
+
+    @Test
+    void streamedFrameThrowsEofWhenCutOffMidPayload() throws IOException {
+        var wire = new ByteArrayOutputStream();
+        wire.write(0x82);
+        wire.write(126);
+        wire.write(0x04); // 1024 bytes declared
+        wire.write(0x00);
+        wire.writeBytes(new byte[500]); // only 500 bytes present
+
+        var in = new UnixSocketTransport.SocketInput(new ByteArrayInputStream(wire.toByteArray()));
+        assertThrows(java.io.EOFException.class,
+                () -> UnixSocketTransport.wsStreamFrame(in, p -> {}, OutputStream.nullOutputStream()));
+    }
+
+    private static void writeServerFrame(ByteArrayOutputStream wire, int opcode, byte[] payload) {
+        wire.write(0x80 | opcode);
+        int len = payload.length;
+        if (len < 126) {
+            wire.write(len);
+        } else if (len < 65536) {
+            wire.write(126);
+            wire.write(len >> 8);
+            wire.write(len & 0xFF);
+        } else {
+            wire.write(127);
+            for (int i = 7; i >= 0; i--) wire.write((int) (((long) len >> (8 * i)) & 0xFF));
+        }
+        wire.writeBytes(payload);
     }
 }

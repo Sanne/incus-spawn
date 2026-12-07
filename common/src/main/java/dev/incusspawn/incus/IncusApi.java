@@ -1308,12 +1308,17 @@ class IncusApi {
                 }
                 try {
                     // Main: WebSocket → the terminal's stdout (exits when watcher closes the connection).
-                    byte[] payload;
-                    while ((payload = ws.readPayload()) != null) {
-                        if (statusBar != null) {
+                    if (statusBar != null) {
+                        // Whole frames: the bar repaints after each write, and a frame streamed
+                        // in pieces would repaint it once per piece.
+                        byte[] payload;
+                        while ((payload = ws.readPayload()) != null) {
                             statusBar.writeOutput(payload, 0, payload.length);
-                        } else {
-                            stdout.write(payload);
+                        }
+                    } else {
+                        // Flushed every frame: unread bytes may be only a PING or part of a
+                        // header, and the next read would then hold this frame's output back.
+                        while (ws.readPayloadTo(stdout)) {
                             stdout.flush();
                         }
                     }
@@ -1680,8 +1685,9 @@ class IncusApi {
 
     /** Read and discard all frames until the socket closes. */
     private static void drainQuietly(IncusTransport.WsConnection ws) {
+        var discard = OutputStream.nullOutputStream();
         try {
-            while (ws.readPayload() != null) {}
+            while (ws.readPayloadTo(discard)) {}
         } catch (IOException ignored) {}
     }
 
@@ -1760,16 +1766,16 @@ class IncusApi {
 
     /**
      * Read all data from an already-open WebSocket into dst until the connection closes,
-     * recording the arrival time of each payload so the adaptive drain knows when output has
-     * stopped flowing.
+     * recording when each payload has been written to {@code dst} so the adaptive drain knows
+     * when output has stopped flowing.
      */
     private void wsWriteTo(IncusTransport.WsConnection ws, OutputStream dst,
                            java.util.concurrent.atomic.AtomicLong lastData) {
         try {
-            byte[] payload;
-            while ((payload = ws.readPayload()) != null) {
+            // Flushed every frame: unread bytes may be only a PING or part of a header, and the
+            // next read would then hold this frame's output back, or lose it to a drain's close.
+            while (ws.readPayloadTo(dst)) {
                 lastData.set(drainClock.nanoTime());
-                dst.write(payload);
                 dst.flush();
             }
         } catch (IOException ignored) {}
