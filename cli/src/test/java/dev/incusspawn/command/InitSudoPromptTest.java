@@ -1,12 +1,13 @@
 package dev.incusspawn.command;
 
 import dev.incusspawn.util.RecordingOutput;
+import dev.incusspawn.util.Subprocess;
 import dev.incusspawn.util.SudoPrompt;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -23,14 +24,8 @@ class InitSudoPromptTest {
     private SudoPrompt.Runner previous;
     private final List<String> ran = new ArrayList<>();
 
-    @BeforeEach
-    void outsideTheFirstRunsBlock() {
-        InitCommand.hostOutputToLog = false;
-    }
-
     @AfterEach
     void restore() {
-        InitCommand.hostOutputToLog = false;
         if (previous != null) SudoPrompt.replaceRunner(previous);
     }
 
@@ -58,16 +53,6 @@ class InitSudoPromptTest {
         var out = RecordingOutput.during(() -> assertEquals(0, init.runHostQuiet("sudo", "true")));
         assertEquals(List.of("sudo -n true", "sudo true"), ran);
         assertEquals(1, out.events(RecordingOutput.Kind.RELEASE_TERMINAL).size());
-    }
-
-    /** In the first run's block, a sudo whose credentials are cached runs once and no line freezes. */
-    @Test
-    void theFirstRunsBlockLeavesTheLineLiveToo() {
-        sudoAsks(false);
-        InitCommand.hostOutputToLog = true;
-        var out = RecordingOutput.during(() -> assertEquals(0, InitCommand.runHost("sudo", "true")));
-        assertTrue(out.events(RecordingOutput.Kind.RELEASE_TERMINAL).isEmpty(), out.events().toString());
-        assertEquals(List.of("sudo -n true"), ran);
     }
 
     /**
@@ -104,5 +89,71 @@ class InitSudoPromptTest {
         assertTrue(ran.getFirst().startsWith("sudo -n incus storage create"), ran.toString());
         assertEquals(1, attempt[0].exitCode());
         assertEquals("Error: loop device missing\n", attempt[0].stderr());
+    }
+
+    /**
+     * Which input and limit a command's stages choose, recorded rather than started: each call
+     * names itself.
+     */
+    private static final class RecordingStages implements Subprocess.LimitStage, Subprocess.InputStage {
+        final List<String> chosen = new ArrayList<>();
+
+        @Override
+        public Subprocess.InputStage timeout(Duration limit) {
+            chosen.add("timeout " + limit);
+            return this;
+        }
+
+        @Override
+        public Subprocess.InputStage untilCancelled(Subprocess.CancelSource source) {
+            chosen.add("untilCancelled");
+            return this;
+        }
+
+        @Override
+        public Subprocess.InputStage unbounded(String why) {
+            chosen.add("unbounded");
+            return this;
+        }
+
+        @Override
+        public Subprocess.OutputStage noInput() {
+            chosen.add("noInput");
+            return null;
+        }
+
+        @Override
+        public Subprocess.OutputStage input(byte[] bytes) {
+            chosen.add("input");
+            return null;
+        }
+    }
+
+    /** Runs {@code run} with a runner that records each command's stages, and returns what they chose. */
+    private List<String> stagesOf(Runnable run) {
+        var stages = new RecordingStages();
+        previous = SudoPrompt.replaceRunner((command, chosen, cLocale, merged) -> {
+            chosen.choose(stages);
+            return new SudoPrompt.Ran(0, "");
+        });
+        run.run();
+        return stages.chosen;
+    }
+
+    /**
+     * A quiet command's output is captured, so a question of its own would wait unseen: it reads
+     * no input, and stops at the limit that leaves room for sudo's own prompts on the tty.
+     */
+    @Test
+    void aQuietCommandReadsNoInputWithinItsLimit() {
+        var chosen = stagesOf(() -> new InitCommand().runHostQuiet("firewall-cmd", "--reload"));
+        assertEquals(List.of("timeout " + SudoPrompt.ANSWERED, "noInput"), chosen);
+    }
+
+    /** A package install runs as long as it takes, and never reads the terminal behind its spinner. */
+    @Test
+    void runHostReadsNoInputAndHasNoLimit() {
+        var chosen = stagesOf(() -> InitCommand.runHost("dnf", "install", "-y", "incus"));
+        assertEquals(List.of("unbounded", "noInput"), chosen);
     }
 }

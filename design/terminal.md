@@ -70,6 +70,10 @@ A frozen line stays as it was and the step's mark comes on a new line, so a `sud
 It runs the command under `sudo -n` first, in the C locale, and freezes the line and runs it again only when sudo says a password is required.
 Asking the command itself, not `sudo -n true`, leaves no case where the two disagree, such as a sudoers rule for one command or a credential that expires in between.
 `SudoPrompt.read` keeps stderr apart, for a file isx reads and writes back, so a sudo warning never becomes part of it.
+A read larger than `SudoPrompt.READ_OUTPUT` fails rather than come back cut, since its content is written back.
+Each caller chooses the command's time limit and input, as `Subprocess` asks (design/host-processes.md "Host processes go through Subprocess").
+A short command under sudo gets `SudoPrompt.ANSWERED`, longer than all the tries sudo gives by default (`passwd_tries` times `passwd_timeout`), since the limit covers the whole run that asks.
+So with sudo's defaults, a person who mistypes a password and steps away is not cut off mid-prompt; a sudoers that raises either one can be.
 `InitCommand.runHost` and the CoW pool's create (`CowPoolBacking.runCapturingStderr`) capture their output too, in every run, so `Starting Incus` and `Creating a copy-on-write storage pool` show one line when sudo does not ask.
 Their output goes to the client log, and a failed command's last lines are shown under its step.
 This gives up the package manager's progress on the screen outside the first run, as the first run already did.

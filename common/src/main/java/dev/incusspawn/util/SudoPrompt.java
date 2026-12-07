@@ -1,11 +1,9 @@
 package dev.incusspawn.util;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.function.Consumer;
 
 /**
  * Runs a host command whose output isx captures, freezing a live step's line only when its sudo
@@ -43,41 +41,73 @@ public final class SudoPrompt {
     /** Starts one command and waits for it, its stderr merged into stdout or kept apart, and captured. */
     @FunctionalInterface
     public interface Runner {
-        Ran run(List<String> command, Consumer<ProcessBuilder> setup, boolean cLocale, boolean merged)
+        Ran run(List<String> command, Stages stages, boolean cLocale, boolean merged)
                 throws IOException, InterruptedException;
     }
+
+    /**
+     * The caller's choice of when the command is stopped and what it reads, {@link Subprocess}'s first
+     * two stages; {@link SudoPrompt} chooses where its output goes.
+     */
+    @FunctionalInterface
+    public interface Stages {
+        Subprocess.OutputStage choose(Subprocess.LimitStage command);
+    }
+
+    /**
+     * A time limit for a short command that sudo may first ask a password for. By default sudo
+     * asks up to three times ({@code passwd_tries}) and waits five minutes for each answer
+     * ({@code passwd_timeout}), and the limit covers the whole run that asks, so it is past
+     * those fifteen minutes: a person who mistypes and steps away is not cut off mid-prompt.
+     * A sudoers that raises either default can still be.
+     */
+    public static final Duration ANSWERED = Duration.ofMinutes(20);
+
+    /** {@link #ANSWERED}, with no input: what a short command under sudo takes. */
+    public static final Stages SHORT = command -> command.timeout(ANSWERED).noInput();
+
+    /** How much of a run's merged output is kept: its tail, which says why it failed. */
+    static final int RUN_OUTPUT = 64 * 1024;
+
+    /** The most a read takes in: a read is written back, so more than this is refused, never cut. */
+    static final int READ_OUTPUT = 4 * 1024 * 1024;
+
+    /** How much of a read's stderr is kept. */
+    static final int READ_ERRORS = 64 * 1024;
 
     private static volatile Runner runner = SudoPrompt::start;
 
     /**
-     * Runs {@code command}, set up by {@code setup} (its input, for one), with its output merged
-     * and captured. A sudo runs first under {@code sudo -n}, and again with the terminal released
-     * only when that one could not ask for the password.
+     * Runs {@code command}, stopped and fed as {@code stages} chooses, with its output merged
+     * and captured, its last {@link #RUN_OUTPUT} bytes kept. A sudo runs first under
+     * {@code sudo -n}, and again with the terminal released only when that one could not ask
+     * for the password.
      */
-    public static Ran run(Consumer<ProcessBuilder> setup, String... command) throws IOException, InterruptedException {
-        return run(setup, true, command);
+    public static Ran run(Stages stages, String... command) throws IOException, InterruptedException {
+        return run(stages, true, command);
     }
 
     /**
      * {@link #run}, with stderr kept apart in {@link Ran#errors}, for a command whose stdout is
      * content isx reads, such as a file it writes back: a sudo warning must not become part of it.
+     * Stdout over {@link #READ_OUTPUT} bytes is an {@link IOException}, never a part of it.
      */
-    public static Ran read(Consumer<ProcessBuilder> setup, String... command) throws IOException, InterruptedException {
-        return run(setup, false, command);
+    public static Ran read(Stages stages, String... command) throws IOException, InterruptedException {
+        return run(stages, false, command);
     }
 
-    private static Ran run(Consumer<ProcessBuilder> setup, boolean merged, String... command)
+    private static Ran run(Stages stages, boolean merged, String... command)
             throws IOException, InterruptedException {
         Privilege.check(command);
         var asGiven = List.of(command);
-        if (asGiven.isEmpty() || !asGiven.getFirst().equals("sudo")) return runner.run(asGiven, setup, false, merged);
+        if (asGiven.isEmpty() || !asGiven.getFirst().equals("sudo")) return runner.run(asGiven, stages, false, merged);
         var unasked = new ArrayList<>(asGiven);
         unasked.add(1, "-n");
-        var first = runner.run(unasked, setup, true, merged);
+        var first = runner.run(unasked, stages, true, merged);
         // Succeeded, or ran and failed: running it again would only fail again
         if (first.exit() == 0 || !needsPassword(first.output() + "\n" + first.errors())) return first;
         BuildOutput.releaseTerminal();
-        return runner.run(asGiven, setup, false, merged);
+        return runner.run(asGiven, stages, false, merged);
     }
 
     /**
@@ -97,28 +127,44 @@ public final class SudoPrompt {
         return previous;
     }
 
-    private static Ran start(List<String> command, Consumer<ProcessBuilder> setup, boolean cLocale, boolean merged)
+    /**
+     * Runs it through {@link Subprocess}, so it stops at the caller's limit with every process it
+     * started. A command that did not run to its end is an {@link IOException}, and an interrupt an
+     * {@link InterruptedException}, as before it went through {@link Subprocess}.
+     */
+    private static Ran start(List<String> command, Stages stages, boolean cLocale, boolean merged)
             throws IOException, InterruptedException {
-        var pb = new ProcessBuilder(command);
-        setup.accept(pb);
-        if (cLocale) pb.environment().put("LC_ALL", "C");
-        if (merged) {
-            pb.redirectErrorStream(true);
-            var process = pb.start();
-            var output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            return new Ran(process.waitFor(), output);
+        var output = stages.choose(Subprocess.command(command));
+        var ready = merged ? output.merged(RUN_OUTPUT) : output.capture(READ_OUTPUT, READ_ERRORS);
+        if (cLocale) ready.env("LC_ALL", "C");
+        var name = String.join(" ", command);
+        return switch (ready.run()) {
+            case Subprocess.Outcome.Exited exited -> {
+                var out = exited.out();
+                if (!merged && out.stdoutBytes() > READ_OUTPUT) {
+                    throw new IOException(name + " printed " + out.stdoutBytes() + " bytes, more than the "
+                            + READ_OUTPUT + " a read takes in");
+                }
+                yield new Ran(exited.code(), out.stdout(), out.stderr());
+            }
+            case Subprocess.Outcome.Interrupted interrupted -> {
+                Thread.interrupted(); // the exception says it now, and whoever catches it sets the flag again
+                throw new InterruptedException(name + " was interrupted");
+            }
+            case Subprocess.Outcome.TimedOut timedOut ->
+                    throw new IOException(name + " did not finish within " + wordedLimit(timedOut.after()));
+            case Subprocess.Outcome.Cancelled cancelled -> throw new IOException(name + " was cancelled");
+            case Subprocess.Outcome.FailedToStart failed -> throw failed.cause();
+        };
+    }
+
+    /** A limit as a person reads it: whole minutes in minutes, else seconds, else milliseconds. */
+    static String wordedLimit(Duration limit) {
+        if (limit.toSeconds() >= 60 && limit.toSecondsPart() == 0 && limit.toMillisPart() == 0) {
+            var minutes = limit.toMinutes();
+            return minutes + (minutes == 1 ? " minute" : " minutes");
         }
-        // Kept apart in a file, so a full stderr pipe cannot stall the read of stdout
-        var errorsFile = Files.createTempFile("isx-sudo-", ".err");
-        try {
-            pb.redirectErrorStream(false);
-            pb.redirectError(errorsFile.toFile());
-            var process = pb.start();
-            var output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            var exit = process.waitFor();
-            return new Ran(exit, output, new String(Files.readAllBytes(errorsFile), StandardCharsets.UTF_8));
-        } finally {
-            Files.deleteIfExists(errorsFile);
-        }
+        if (limit.toSeconds() > 0) return limit.toSeconds() + " seconds";
+        return limit.toMillis() + " milliseconds";
     }
 }

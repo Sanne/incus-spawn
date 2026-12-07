@@ -96,7 +96,9 @@ final class CowPoolBacking {
     static Attempt runCapturingStderr(String... command) {
         dev.incusspawn.util.Privilege.check(command);
         try {
-            var ran = SudoPrompt.read(pb -> pb.redirectInput(ProcessBuilder.Redirect.from(new java.io.File("/dev/null"))), command);
+            var ran = SudoPrompt.read(stage -> stage
+                    .unbounded("formatting the pool ends by itself on a slow disk too, and stopping it midway leaves a half-made pool")
+                    .noInput(), command);
             ClientLog.debug("$ " + String.join(" ", command) + " (exit " + ran.exit() + ")");
             (ran.output() + "\n" + ran.errors()).lines().map(String::strip).filter(l -> !l.isEmpty()).forEach(ClientLog::debug);
             return new Attempt(ran.exit(), ran.errors());

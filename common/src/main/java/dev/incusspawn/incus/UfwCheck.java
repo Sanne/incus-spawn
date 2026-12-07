@@ -269,7 +269,7 @@ public final class UfwCheck {
             dev.incusspawn.util.Privilege.check("sudo", "cat", BEFORE_RULES.toString());
             // sudo may prompt on the tty: only then is a live step's line frozen (#2595)
             // Its stderr is kept apart: the rules are written back, so a sudo warning must not join them
-            var read = dev.incusspawn.util.SudoPrompt.read(pb -> {}, "sudo", "cat", BEFORE_RULES.toString());
+            var read = dev.incusspawn.util.SudoPrompt.read(dev.incusspawn.util.SudoPrompt.SHORT, "sudo", "cat", BEFORE_RULES.toString());
             return read.exit() == 0 ? read.output() : "";
         } catch (IOException e) {
             return "";
