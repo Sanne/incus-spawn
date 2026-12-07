@@ -86,7 +86,7 @@ class GuestHostnameOnStartTest {
         var incus = spy(daemon.client());
         var script = ArgumentCaptor.forClass(String[].class);
         doReturn("").when(incus).pollUntilReadyOutput(eq(NAME), anyInt(), anyMap(), script.capture());
-        var prefetched = new RuntimeSetup.RuntimeConfig(null, false, null, null, null, null, "", null,
+        var prefetched = new RuntimeSetup.RuntimeConfig(null, false, null, null, null, null, "", "", null,
                 daemon.instance(NAME));
 
         RuntimeSetup.setupRuntime(incus, NAME, NetworkMode.AIRGAP, prefetched, null, false, List.of(),

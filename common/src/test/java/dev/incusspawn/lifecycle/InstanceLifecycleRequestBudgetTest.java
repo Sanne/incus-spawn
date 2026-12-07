@@ -181,8 +181,8 @@ class InstanceLifecycleRequestBudgetTest {
     @Test
     void aBranchsCaCheckReusesTheReadThatRecordsItsBoot() {
         // After the branch's start: the read that finds its boot and the stamp (#1024), then the
-        // CA check with nothing of its own, then resolv.conf's exec (which this daemon does not
-        // serve, so the flow ends there). The nameserver is the gateway that read carries.
+        // CA check with nothing of its own. resolv.conf already ran inside setupRuntime's single
+        // batched exec using the gateway prefetched before the start, so no second exec follows.
         var daemon = new FakeIncusDaemon().container("dev-0", Map.of(Metadata.PROFILE, "tpl-dev"));
         var incus = spy(daemon.client());
         doReturn("").when(incus).pollUntilReadyOutput(eq(NAME), anyInt(), anyMap(), any(String[].class));
@@ -193,29 +193,29 @@ class InstanceLifecycleRequestBudgetTest {
         BranchFlow.proxyHealthCheck = i -> true;
         try {
             var preflight = BranchFlow.preflight(incus, request, Map.of());
-            assertThrows(IncusException.class, () -> BranchFlow.create(incus, preflight));
+            BranchFlow.create(incus, preflight);
         } finally {
             BranchFlow.proxyHealthCheck = original;
         }
 
         var requests = daemon.requests();
         var afterStart = requests.subList(requests.indexOf("PUT /1.0/instances/" + NAME + "/state") + 2, requests.size());
-        assertEquals(List.of("GET /1.0/instances/" + NAME, "PATCH /1.0/instances/" + NAME,
-                "POST /1.0/instances/" + NAME + "/exec"), afterStart,
-                () -> "the CA check must not read the instance again:\n" + String.join("\n", requests));
+        assertEquals(List.of("GET /1.0/instances/" + NAME, "PATCH /1.0/instances/" + NAME), afterStart,
+                () -> "the CA check must not read the instance again and resolv.conf runs inside setupRuntime:\n"
+                        + String.join("\n", requests));
     }
 
     @Test
     void aVmBranchAfterItsAgentAnswers() {
         // #1238 saw about 2.3 s from the agent answering to the branch being ready. Everything after
         // the readiness wait: the .network file pushed for the MAC Incus gave the NIC at the start,
-        // the secret's guest script, and the resolv.conf check. Each exec is its POST, a WebSocket
-        // per fd and the wait for its exit code. The CA and resolv.conf checks read nothing of
-        // their own: the instance as read for the push says both, so 15 where it was 17.
+        // and the single batched setupRuntime exec (which carries the secret, network check and
+        // resolv.conf fix). Each exec is its POST, a WebSocket per fd and the wait for its exit code.
+        // The CA check reads nothing of its own, so 9 where it was 15 (and 17 before).
         var daemon = new FakeIncusDaemon()
                 .instance("dev-0", "virtual-machine", "Stopped", Map.of(Metadata.PROFILE, "tpl-dev",
                         "volatile.eth0.hwaddr", "00:16:3e:12:34:56"))
-                .execOutput("cat /etc/resolv.conf", "nameserver 10.166.11.1\n");
+                .servesExecs();
         var incus = spy(daemon.client());
         doNothing().when(incus).waitForReady(NAME, MachineType.VM);
         var request = new BranchFlow.Request("dev-0", NAME, false, false, NetworkMode.FULL,
@@ -234,10 +234,9 @@ class InstanceLifecycleRequestBudgetTest {
         assertEquals(List.of(
                         "GET /1.0/instances/" + NAME, "GET /1.0/networks/incusbr0",
                         "POST /1.0/instances/" + NAME + "/files?path=%2Fetc%2Fsystemd%2Fnetwork%2F10-eth0.network",
-                        "POST /1.0/instances/" + NAME + "/exec", "GET /1.0/operations/exec-1/wait?timeout=120",
-                        "POST /1.0/instances/" + NAME + "/exec", "GET /1.0/operations/exec-2/wait?timeout=120"),
+                        "POST /1.0/instances/" + NAME + "/exec", "GET /1.0/operations/exec-1/wait?timeout=120"),
                 afterStart.stream().filter(r -> !r.startsWith("WS ")).toList(), () -> String.join("\n", afterStart));
-        assertEquals(15, afterStart.size(), () -> "after the VM's agent answers, made " + afterStart.size()
+        assertEquals(9, afterStart.size(), () -> "after the VM's agent answers, made " + afterStart.size()
                 + ":\n  " + String.join("\n  ", afterStart)
                 + "\nMore is a latency regression; fewer is an improvement -- lower the budget.");
     }

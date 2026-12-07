@@ -90,6 +90,7 @@ public final class RuntimeSetup {
         var terminfo = captureHostTerminfo();
         return new RuntimeConfig(buildSourceJson, hasSshKeys, workdir, shellCommand,
                 subnetDiag, terminfo, config.getOrDefault(Metadata.STATIC_IP, ""),
+                config.getOrDefault(Metadata.STATIC_GATEWAY, ""),
                 Metadata.templateOf(config), instance);
     }
 
@@ -108,13 +109,14 @@ public final class RuntimeSetup {
     }
 
     /**
-     * @param staticIp the address {@code configureBranch} assigned, or "" for none
-     * @param instance the instance as read before the start, or null
+     * @param staticIp      the address {@code configureBranch} assigned, or "" for none
+     * @param staticGateway the bridge gateway {@code configureBranch} recorded, or "" for none
+     * @param instance      the instance as read before the start, or null
      */
     public record RuntimeConfig(String buildSourceJson, boolean hasSshKeys,
                                 String workdir, String shellCommand,
                                 String subnetDiagnostic, String terminfo, String staticIp,
-                                String templateName, JqValue instance) {
+                                String staticGateway, String templateName, JqValue instance) {
 
         public IncusClient.ShellPrep toShellPrep() {
             return IncusClient.ShellPrep.fromPrefetched(
@@ -200,7 +202,11 @@ public final class RuntimeSetup {
         // (see configureBranch). A container applies it first thing rather than waiting ~200 ms
         // for networkd, which is ordered after udev, to come up and apply it (#801); a VM's
         // address is DHCP's until then, and there already. Airgap branches have no NIC.
-        if (networkMode != NetworkMode.AIRGAP) sb.append(InstanceNetwork.APPLY_STATIC_ADDRESS).append('\n');
+        if (networkMode != NetworkMode.AIRGAP) {
+            sb.append(InstanceNetwork.APPLY_STATIC_ADDRESS).append('\n');
+            var resolvFix = resolvConfFix(prefetched != null ? prefetched.staticGateway() : null);
+            if (resolvFix != null) sb.append(resolvFix).append('\n');
+        }
         if (prefetched != null && prefetched.terminfo() != null) {
             sb.append(Container.heredoc("tic -x - 2>/dev/null", prefetched.terminfo())).append('\n');
         }
@@ -237,6 +243,22 @@ public final class RuntimeSetup {
             }
         }
         return sb.toString();
+    }
+
+    /**
+     * Idempotent check-and-write of {@code /etc/resolv.conf} for {@code staticGateway}, run inside
+     * the post-start setup script so a branch does not pay a second guest exec just to verify DNS.
+     * Returns null unless {@code staticGateway} parses as a numeric IP address.
+     */
+    static String resolvConfFix(String staticGateway) {
+        if (staticGateway == null || staticGateway.isBlank()) return null;
+        try {
+            var gw = java.net.InetAddress.ofLiteral(staticGateway.strip()).getHostAddress();
+            return "grep -qsxF 'nameserver " + gw + "' /etc/resolv.conf"
+                    + " || { rm -f /etc/resolv.conf; printf 'nameserver %s\\n' '" + gw + "' > /etc/resolv.conf; }";
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 
     /**

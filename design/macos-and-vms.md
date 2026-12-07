@@ -766,8 +766,8 @@ Without `PCI_MSI` all virtio devices share one legacy interrupt line, and under 
 A nested Incus refused VMs twice: `modprobe vhost_vsock` failed, since the image had no index of built-in drivers, and QEMU could not create an irqchip without `KVM_IOAPIC`; `KVM_SMM` came in with it, for Secure Boot guests.
 With those, a nested Incus ran a container, a VM with Secure Boot off and a Fedora VM with it on.
 `bench/vm-boot.sh --isx` times `isx branch` itself: under nested KVM, about 2 s pass between the agent going active and `isx branch` returning, on the stock image and the new one alike.
-`InstanceLifecycleRequestBudgetTest` counts that part of a VM branch: 15 requests, two of them execs (the secret's guest script and the `resolv.conf` check), with the `.network` push, one instance read and one bridge read.
-Counted first, it was 17: the CA and `resolv.conf` checks each read again what the push had just read.
+`InstanceLifecycleRequestBudgetTest` counts that part of a VM branch: 9 requests, one of them an exec (the single batched `setupRuntime` script carrying the secret, network check and `resolv.conf` fix), with the `.network` push, one instance read and one bridge read.
+Counted first, it was 17 (then 15 once the CA and `resolv.conf` checks reused the push's read, then 9 once `resolv.conf` rode inside `setupRuntime`).
 
 A trimmed OVMF was measured with the same harness before anything is built for it (#1255, step 8).
 EDK2 `edk2-stable202608`, the release Fedora's `edk2-20260812` packages, was built for `OvmfPkgX64` twice: with its defaults, and with `NETWORK_ENABLE`, `SECURE_BOOT_ENABLE`, `TPM2_ENABLE`, `TPM1_ENABLE`, `BUILD_SHELL` and `SMM_REQUIRE` all `FALSE`.
