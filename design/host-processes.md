@@ -9,10 +9,14 @@ Starting a host process correctly takes several decisions, and when one is misse
 `Subprocess` (`common/util`) makes those decisions part of the code that starts the process, so the compiler holds them rather than a reviewer.
 
 **The choices that matter are stages.**
-`Subprocess.command(cmd)` returns the first of three stages: when the process is stopped (`timeout`, `untilCancelled` or `unbounded(why)`), what it reads (`noInput` or `input(bytes)`), and where its output goes (`capture`, `merged`, `discard` or `toFile`, each bounded in memory).
+`Subprocess.command(cmd)` returns the first of three stages: when the process is stopped (`timeout`, `untilCancelled` or `unbounded(why)`), what it reads (`noInput`, `input(bytes)` or `input(file)`), and where its output goes (`capture`, `merged`, `discard` or `toFile`, each bounded in memory).
 `run()` exists only on the stage after all three, so leaving one out does not compile.
 `toFile` writes stdout to a file the caller made, keeping its permissions, and keeps a bounded tail of stderr, so a backup written for its owner alone is never held in memory.
-The directory, the environment, `ownSession()` and `cancelOn` stay optional, since their defaults are safe.
+`merged` and `toFile` also take a stream of the caller's, which receives the output as it comes, so a caller can show progress while the process runs.
+That stream must bound what it keeps, since `Subprocess` writes to it whatever the process prints and does not limit it.
+The directory, the environment, `ownSession()`, `cancelOn` and `watch` stay optional, since their defaults are safe.
+`environment(whole)` replaces isx's own environment, for a caller that must not pass on what isx inherited.
+`watch(every, watch)` looks at the running process at a fixed interval, on the waiting thread, and stops its tree when the watch says so: `GitProcess` reports Git's progress and stops a stalled transfer this way.
 `unbounded` takes a reason, so a wait with no limit shows in review and can be searched for.
 `probe(cmd)` is the preset for a short host check: a short limit (`Subprocess.PROBE_LIMIT`), no input, merged output.
 
@@ -28,6 +32,8 @@ A child that a process which exited by itself left running in the background is 
 `OwnSession.stop` is the tree-kill isx shares (`SetupTokenCapture` still has its own): SIGTERM to the process and every descendant it lists, a short wait, then SIGKILL for what is left, then a bounded wait, through interrupts.
 Before the SIGKILL it lists the descendants of what is still alive again, so a command a shell started during the SIGTERM wait is stopped too.
 `SystemHostCommands` and `Subprocess` call it, where each once had its own.
+What a process writes once isx has begun stopping it is not kept, in `Output` or a caller's stream: it is what the stop made it print, such as macOS sh's `Terminated: 15` for a killed job (#2114), not what it said.
+The cut is made when the output is read, not when it was written, so what the process wrote just before the stop and isx had not read yet is missing too.
 After the process exits by itself, its output is still read for a short bound (`Subprocess.DRAIN`), so a daemon it left holding a pipe open does not hold the caller.
 Past that bound it closes its ends of the pipes, so a long-lived `isx mcp` does not keep two descriptors for each such call.
 

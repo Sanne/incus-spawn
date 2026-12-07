@@ -1,6 +1,7 @@
 package dev.incusspawn.git;
 
 import dev.incusspawn.config.GitTransferConfig;
+import dev.incusspawn.util.Subprocess;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -11,9 +12,11 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
@@ -61,19 +64,18 @@ final class PreparationGit {
         command.addAll(args);
         var stdout = output == null ? Files.createTempFile("isx-git-", ".out") : output;
         try {
-            var builder = new ProcessBuilder(command);
+            var env = new HashMap<>(System.getenv());
             // In particular, do not inherit an alternate, a worktree, replace refs or injected -c options.
             // Keep the normal host config/credential helpers for authenticating the real remote.
-            builder.environment().keySet().removeIf(k -> k.startsWith("GIT_") && !TRANSPORT_ENV.contains(k));
+            env.keySet().removeIf(k -> k.startsWith("GIT_") && !TRANSPORT_ENV.contains(k));
             // GitProcess makes it non-interactive (prompts, SSH) and kills the whole tree on a stop.
-            builder.environment().put("GIT_OPTIONAL_LOCKS", "0");
-            if (limits == LOCAL) builder.environment().put("GIT_NO_LAZY_FETCH", "1");
-            builder.environment().put("LC_ALL", "C");
-            builder.environment().putAll(environment);
-            builder.redirectInput(input == null ? Path.of("/dev/null").toFile() : input.toFile());
-            builder.redirectOutput(stdout.toFile());
+            env.put("GIT_OPTIONAL_LOCKS", "0");
+            if (limits == LOCAL) env.put("GIT_NO_LAZY_FETCH", "1");
+            env.put("LC_ALL", "C");
+            env.putAll(environment);
             // Local steps use no SSH, so they skip reading core.sshCommand.
-            var result = GitProcess.run(builder, limits == LOCAL ? null : repo, SshScope.BUILD, limits, progress);
+            var result = GitProcess.run(new GitProcess.Command(command, env, input, stdout),
+                    limits == LOCAL ? null : repo, SshScope.BUILD, limits, progress);
             // The message never holds the command/URL: it may contain a credential. Git's own words go in
             // GitCommandException.details(), scrubbed, apart from isx's.
             return switch (result.status()) {
@@ -141,7 +143,7 @@ final class PreparationGit {
         // Git's own order: GIT_SSH_COMMAND, then core.sshCommand, then GIT_SSH, then plain ssh.
         var command = environment.get("GIT_SSH_COMMAND");
         if (command != null) return insertBatchMode(environment, command, "your GIT_SSH_COMMAND", "your GIT_SSH_COMMAND");
-        var configured = repo == null ? java.util.Optional.of("") : configuredSshCommand(environment, repo);
+        var configured = repo == null ? Optional.of("") : configuredSshCommand(environment, repo);
         if (configured.isEmpty()) return new SshSetup(ASKPASS_FOR + "ssh", scope.keySetting);
         if (!configured.get().isBlank()) {
             return insertBatchMode(environment, configured.get(), scope.source, scope.keySetting);
@@ -178,31 +180,23 @@ final class PreparationGit {
      * {@code core.sshCommand} as Git sees it with {@code environment} in {@code repo}: the value, {@code ""}
      * when unset, or empty when the read failed.
      */
-    private static java.util.Optional<String> configuredSshCommand(java.util.Map<String, String> environment, Path repo) {
-        var probe = new ProcessBuilder("git", "-C", repo.toString(), "config", "--get", "core.sshCommand")
-                .redirectInput(Path.of("/dev/null").toFile()).redirectError(ProcessBuilder.Redirect.DISCARD);
-        probe.environment().clear();
-        probe.environment().putAll(environment);
-        Process process = null;
-        try {
-            // A build's first Ctrl+C may be a copy: it must not turn this read into "unknown".
-            process = dev.incusspawn.util.OwnSession.start(probe);
-            // Wait before reading: one config value fits the pipe.
-            if (!process.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)) return java.util.Optional.empty();
-            return switch (process.exitValue()) {
-                case 0 -> java.util.Optional.of(new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).strip());
-                case 1 -> java.util.Optional.of("");
-                default -> java.util.Optional.empty();
-            };
-        } catch (IOException e) {
-            return java.util.Optional.empty();
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return java.util.Optional.empty();
-        } finally {
-            if (process != null && process.isAlive()) process.destroyForcibly();
-        }
+    private static Optional<String> configuredSshCommand(java.util.Map<String, String> environment, Path repo) {
+        // A build's first Ctrl+C may be a copy: it must not turn this read into "unknown".
+        var read = Subprocess.command(List.of("git", "-C", repo.toString(), "config", "--get", "core.sshCommand"))
+                .timeout(SSH_COMMAND_READ).noInput().capture(SSH_COMMAND_OUTPUT, SSH_COMMAND_OUTPUT)
+                .environment(environment).ownSession().run();
+        if (!(read instanceof Subprocess.Outcome.Exited exited) || exited.out().truncated()) return Optional.empty();
+        return switch (exited.code()) {
+            case 0 -> Optional.of(exited.out().stdout().strip());
+            case 1 -> Optional.of("");
+            default -> Optional.empty();
+        };
     }
+
+    /** Reading one config value from local files. */
+    private static final Duration SSH_COMMAND_READ = Duration.ofSeconds(10);
+    /** Far more than any SSH command: one cut short is not read. */
+    private static final int SSH_COMMAND_OUTPUT = 64 * 1024;
 
     static String hash(Path file) throws IOException {
         var digest = digest();

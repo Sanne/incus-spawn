@@ -310,7 +310,7 @@ public final class GitRemoteUtils {
         var command = new ArrayList<>(List.of("git", "-C", repoDir.toString()));
         command.addAll(List.of(gitArgs));
         try {
-            var result = GitProcess.run(new ProcessBuilder(command).redirectErrorStream(true), repoDir, PreparationGit.SshScope.CHECKOUT, limits, progress);
+            var result = GitProcess.run(GitProcess.Command.merged(command), repoDir, PreparationGit.SshScope.CHECKOUT, limits, progress);
             return new ExecResult(result.success(), result.diagnostics(), result.stopReason(), result.success() ? null
                     : GitCommandException.promptNote(result.diagnostics(), result.ssh()));
         } catch (IOException e) {

@@ -21,7 +21,7 @@ class GitProcessTest {
 
     private static GitProcess.Result sh(String script, GitTransferConfig limits, List<GitProcess.Progress> seen)
             throws Exception {
-        return GitProcess.run(new ProcessBuilder("sh", "-c", script), null, PreparationGit.SshScope.CHECKOUT, limits, seen::add);
+        return GitProcess.run(GitProcess.Command.merged(List.of("sh", "-c", script)), null, PreparationGit.SshScope.CHECKOUT, limits, seen::add);
     }
 
     @Test
@@ -41,7 +41,7 @@ class GitProcessTest {
     void aSilentIdleHelperIsStoppedAsAStallAndKilled() throws Exception {
         var helper = new AtomicReference<Long>();
         long start = System.nanoTime();
-        var result = GitProcess.run(new ProcessBuilder("sh", "-c", "echo started >&2; sleep 600 & wait"), null, PreparationGit.SshScope.CHECKOUT, STALL_1S, p -> {
+        var result = GitProcess.run(GitProcess.Command.merged(List.of("sh", "-c", "echo started >&2; sleep 600 & wait")), null, PreparationGit.SshScope.CHECKOUT, STALL_1S, p -> {
             if (helper.get() == null) GitProcessTest.children().forEach(c -> helper.compareAndSet(null, c));
         });
         assertEquals(GitProcess.Status.STALLED, result.status());
@@ -84,8 +84,8 @@ class GitProcessTest {
     void aHelperThatWakesBrieflyButNeverProgressesIsStillAStall() throws Exception {
         // Like git-remote-http polling curl against a server that never answers: a clock tick every
         // couple of seconds (about 0.5% of a CPU), no output, no I/O and no new processes.
-        var result = GitProcess.run(new ProcessBuilder("perl", "-e",
-                        "while (1) { select(undef, undef, undef, 0.5); my $x = 0; $x++ for 1..200000; }"),
+        var result = GitProcess.run(GitProcess.Command.merged(List.of("perl", "-e",
+                        "while (1) { select(undef, undef, undef, 0.5); my $x = 0; $x++ for 1..200000; }")),
                 null, PreparationGit.SshScope.CHECKOUT, new GitTransferConfig(Duration.ofSeconds(3), Duration.ofMinutes(1)), p -> {});
         assertEquals(GitProcess.Status.STALLED, result.status());
     }
@@ -137,7 +137,7 @@ class GitProcessTest {
         var caller = Thread.ofPlatform().start(() -> {
             try {
                 // The helper keeps the output pipe open, so a plain read would never return.
-                outcome.set(GitProcess.run(new ProcessBuilder("sh", "-c", "sleep 600 & wait"), null, PreparationGit.SshScope.CHECKOUT,
+                outcome.set(GitProcess.run(GitProcess.Command.merged(List.of("sh", "-c", "sleep 600 & wait")), null, PreparationGit.SshScope.CHECKOUT,
                         GitTransferConfig.DEFAULT, p -> {
                             children().forEach(c -> helper.compareAndSet(null, c));
                             if (helper.get() != null) started.countDown();
@@ -164,7 +164,7 @@ class GitProcessTest {
         var started = new java.util.concurrent.CountDownLatch(1);
         var caller = Thread.ofPlatform().start(() -> {
             try {
-                GitProcess.run(new ProcessBuilder("sh", "-c", "trap '' TERM; sleep 600 & wait"), null, PreparationGit.SshScope.CHECKOUT,
+                GitProcess.run(GitProcess.Command.merged(List.of("sh", "-c", "trap '' TERM; sleep 600 & wait")), null, PreparationGit.SshScope.CHECKOUT,
                         GitTransferConfig.DEFAULT, p -> {
                             children().forEach(c -> helper.compareAndSet(null, c));
                             if (helper.get() != null) started.countDown();
@@ -200,8 +200,8 @@ class GitProcessTest {
 
     @Test
     void runsWithoutAnyWayToPrompt() throws Exception {
-        var result = GitProcess.run(new ProcessBuilder("sh", "-c",
-                        "read line; echo \"read=$? prompt=$GIT_TERMINAL_PROMPT ssh=$GIT_SSH_COMMAND\" >&2"),
+        var result = GitProcess.run(GitProcess.Command.merged(List.of("sh", "-c",
+                        "read line; echo \"read=$? prompt=$GIT_TERMINAL_PROMPT ssh=$GIT_SSH_COMMAND\" >&2")),
                 null, PreparationGit.SshScope.CHECKOUT, STALL_1S, p -> {});
         assertEquals(GitProcess.Status.OK, result.status());
         assertEquals("read=1 prompt=0 ssh=ssh -o BatchMode=yes", result.diagnostics());
@@ -225,7 +225,7 @@ class GitProcessTest {
     void aRepositorysOwnSshCommandKeepsItsOptionsButCannotPrompt(@TempDir Path repo) throws Exception {
         GitTestUtils.git(repo, "init", "-q");
         GitTestUtils.git(repo, "config", "core.sshCommand", "ssh -i work_key");
-        var result = GitProcess.run(new ProcessBuilder("sh", "-c", "echo \"ssh=${GIT_SSH_COMMAND-unset}\" >&2"),
+        var result = GitProcess.run(GitProcess.Command.merged(List.of("sh", "-c", "echo \"ssh=${GIT_SSH_COMMAND-unset}\" >&2")),
                 repo, PreparationGit.SshScope.CHECKOUT, STALL_1S, p -> {});
         assertEquals("ssh=ssh -o BatchMode=yes -i work_key", result.diagnostics());
     }
@@ -260,7 +260,7 @@ class GitProcessTest {
     @Test
     void buildGitIsOutOfTheTerminalsProcessGroup() throws Exception {
         SessionProbe.assumeSession();
-        var result = GitProcess.run(new ProcessBuilder(SessionProbe.SH).redirectErrorStream(true), null, PreparationGit.SshScope.BUILD, STALL_1S, p -> {});
+        var result = GitProcess.run(GitProcess.Command.merged(SessionProbe.SH), null, PreparationGit.SshScope.BUILD, STALL_1S, p -> {});
         assertEquals(GitProcess.Status.OK, result.status(), result.diagnostics());
         assertTrue(SessionProbe.leadsItsGroup(result.diagnostics()),
                 "Git shares the process group of isx, so Ctrl+C reaches it: " + result.diagnostics());
@@ -269,7 +269,7 @@ class GitProcessTest {
     /** update-all is no build: no second Ctrl+C guards it, and the first one stops its Git at once. */
     @Test
     void updateAllGitStaysInTheTerminalsProcessGroup(@TempDir Path repo) throws Exception {
-        var result = GitProcess.run(new ProcessBuilder("sh", "-c", "ps -o pgid= -p $$").redirectErrorStream(true),
+        var result = GitProcess.run(GitProcess.Command.merged(List.of("sh", "-c", "ps -o pgid= -p $$")),
                 repo, PreparationGit.SshScope.CHECKOUT, STALL_1S, p -> {});
         assertEquals(GitProcess.Status.OK, result.status(), result.diagnostics());
         assertEquals(SessionProbe.look(ProcessHandle.current().pid()).processGroup(), result.diagnostics().strip());
