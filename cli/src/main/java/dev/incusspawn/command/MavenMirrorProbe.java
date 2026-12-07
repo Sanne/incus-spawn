@@ -29,7 +29,6 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.regex.Pattern;
 
 /**
  * Whether a {@code maven-mirrors:} entry works (#2681), asked as the proxy asks a mirror on a
@@ -53,7 +52,6 @@ final class MavenMirrorProbe {
     private static final int MAX_REDIRECTS = 10;
     private static final int MAX_SIDECAR_BYTES = 64 * 1024;
     private static final int MAX_ARTIFACT_BYTES = 1024 * 1024;
-    private static final Pattern SHA1 = Pattern.compile("[0-9a-f]{40}");
 
     /**
      * One small, old, fixed artifact of each built-in repository that can take a mirror, by its URL.
@@ -329,7 +327,7 @@ final class MavenMirrorProbe {
 
     /** The checksum a {@code .sha1} holds, read as the proxy reads one ({@link dev.incusspawn.util.ChecksumText}). */
     static String sha1Of(byte[] body) {
-        return dev.incusspawn.util.ChecksumText.hex(body, SHA1);
+        return dev.incusspawn.util.ChecksumText.hex(body, 40);
     }
 
     private static String sha1(byte[] bytes) {

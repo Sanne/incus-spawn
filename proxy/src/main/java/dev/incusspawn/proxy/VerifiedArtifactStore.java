@@ -116,8 +116,20 @@ final class VerifiedArtifactStore {
     static Commit verifyAndCommit(Path download, Path artifact, Sidecar checksum, byte[] expected,
                                   boolean storeSidecar, SequencedMap<String, byte[]> alongside,
                                   Instant lookedUp) throws IOException {
+        return verifyAndCommit(download, artifact, checksum, expected, null, storeSidecar, alongside, lookedUp);
+    }
+
+    /**
+     * {@link #verifyAndCommit(Path, Path, Sidecar, byte[], boolean, SequencedMap, Instant)} with
+     * {@code precomputedHash} (lowercase hex already hashed while writing {@code download}, e.g.
+     * during gzip expansion), avoiding a second full-file read from disk.
+     */
+    static Commit verifyAndCommit(Path download, Path artifact, Sidecar checksum, byte[] expected,
+                                  String precomputedHash, boolean storeSidecar,
+                                  SequencedMap<String, byte[]> alongside, Instant lookedUp) throws IOException {
         var hex = checksum.hex(expected);
-        if (hex == null || !hex.equals(checksum.hashOf(download))) {
+        var actual = hex == null ? null : (precomputedHash != null ? precomputedHash : checksum.hashOf(download));
+        if (hex == null || !hex.equals(actual)) {
             Files.deleteIfExists(download);
             return Commit.REJECTED;
         }

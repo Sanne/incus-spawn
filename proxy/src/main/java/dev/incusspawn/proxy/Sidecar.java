@@ -8,7 +8,6 @@ import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
-import java.util.regex.Pattern;
 
 /**
  * A file a Maven-layout repository publishes next to an artifact to describe it:
@@ -22,18 +21,19 @@ enum Sidecar {
     ASC(".asc", null, 0);
 
     private static final int BUFFER_SIZE = 64 * 1024;
+    private static final ThreadLocal<byte[]> IO_BUFFER = ThreadLocal.withInitial(() -> new byte[BUFFER_SIZE]);
     /** Every type, without {@code values()} copying the array per call. */
     static final List<Sidecar> ALL = List.of(values());
 
     final String extension;
     private final String algorithm;
-    private final Pattern hexPattern;
+    private final int hexLength;
     private final ThreadLocal<MessageDigest> digest;
 
     Sidecar(String extension, String algorithm, int hexLength) {
         this.extension = extension;
         this.algorithm = algorithm;
-        this.hexPattern = algorithm == null ? null : Pattern.compile("[a-f0-9]{" + hexLength + "}"); // regex at run time: once per enum constant
+        this.hexLength = hexLength;
         this.digest = algorithm == null ? null : ThreadLocal.withInitial(() -> {
             try {
                 return MessageDigest.getInstance(algorithm);
@@ -67,7 +67,7 @@ enum Sidecar {
 
     /** The checksum a sidecar body states, as lowercase hex, or null: {@link dev.incusspawn.util.ChecksumText#hex}. */
     String hex(byte[] body) {
-        return isChecksum() ? dev.incusspawn.util.ChecksumText.hex(body, hexPattern) : null;
+        return isChecksum() ? dev.incusspawn.util.ChecksumText.hex(body, hexLength) : null;
     }
 
     /**
@@ -80,14 +80,18 @@ enum Sidecar {
         return hexA != null && hexA.equals(hex(b));
     }
 
-    /** Hash a file with this sidecar's algorithm, as lowercase hex. */
-    String hashOf(Path file) throws IOException {
+    /** Reset thread-local digest for inline hashing during streaming transforms. */
+    MessageDigest resetDigest() {
         var md = digest.get();
         md.reset();
-        long fileSize = Files.size(file);
-        int bufSize = fileSize <= 0 ? 1024 : (int) Math.min(BUFFER_SIZE, Math.max(1024L, fileSize));
+        return md;
+    }
+
+    /** Hash a file with this sidecar's algorithm, as lowercase hex. */
+    String hashOf(Path file) throws IOException {
+        var md = resetDigest();
+        var buffer = IO_BUFFER.get();
         try (var in = Files.newInputStream(file)) {
-            var buffer = new byte[bufSize];
             int n;
             while ((n = in.read(buffer)) != -1) {
                 md.update(buffer, 0, n);
