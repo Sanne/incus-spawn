@@ -695,9 +695,7 @@ public final class BranchFlow {
         }
         if (gui(req, defaults)) {
             var whyNot = GuiPassthrough.configureGui(incus, name, environment.get(), hostPathExists);
-            if (whyNot == null) {
-                incus.configSet(name, Metadata.GUI_ENABLED, "true");
-            } else {
+            if (whyNot != null) {
                 // configureGui may have written GUI devices to the copy before failing: read it
                 GuiPassthrough.removeGui(incus, name);
                 // One warning, its cause and advice with it, which the TUI keeps in its log (#1690)

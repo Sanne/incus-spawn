@@ -183,6 +183,7 @@ public final class GuiPassthrough {
         // source carried over for a socket the host now lacks would point clients at nothing.
         var env = guiEnv(waylandDisplay, uid, audio);
         GUI_ENV_KEYS.forEach(key -> update.config("environment." + key, env.get(key)));
+        update.config(Metadata.GUI_ENABLED, "true");
         GUI_DEVICES.stream().filter(device -> !mounted.contains(device)).forEach(update::removeDevice);
         return update;
     }
