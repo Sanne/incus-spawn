@@ -560,9 +560,12 @@ class ArtifactCacheProxyTest {
         await("this test's background confirmations to finish", () -> {
             release.run();
             var cache = proxy.artifactCache;
-            // Joined lookups too: one left in flight would answer the next test's request from this one's routes
+            // Joined lookups too: one left in flight would answer the next test's request from this one's routes.
+            // And commits: one moves its download into place before writing the sidecar, so with no temp file
+            // left the next test's reset deletes the directory under it and counts its failure as that test's
             return cache.backgroundConfirmations.isEmpty() && cache.confirmations.isEmpty()
-                    && cache.sidecarSettles.isEmpty() && cache.hostImports.isEmpty() && cache.npmLookups.isEmpty();
+                    && cache.sidecarSettles.isEmpty() && cache.hostImports.isEmpty() && cache.npmLookups.isEmpty()
+                    && cache.committing.isEmpty();
         });
     }
 
@@ -570,7 +573,9 @@ class ArtifactCacheProxyTest {
      * A download is committed after its response ends, so the previous test can leave one
      * running; deleting under it fails the walk (DirectoryNotEmpty) or lets it write into
      * the next test. Each in-flight store holds a {@code .tmp} beside its target until it
-     * commits, so wait for none to be left, and retry if one still races the walk.
+     * moves the download into place, so wait for none to be left, and retry if one still races
+     * the walk. A commit still writing its sidecar after that move holds no temp file yet; the
+     * previous test's {@link #awaitBackgroundConfirmations} drain waits for those.
      */
     static boolean deleteOnceIdle(Path dir) {
         try {
