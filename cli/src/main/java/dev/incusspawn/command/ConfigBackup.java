@@ -3,6 +3,7 @@ package dev.incusspawn.command;
 import dev.incusspawn.Environment;
 import dev.incusspawn.FileTrees;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.Subprocess;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -112,9 +113,8 @@ final class ConfigBackup {
             for (var member : members) names.append(parent.relativize(member)).append('\0');
             Files.writeString(list, names, StandardCharsets.UTF_8);
             // To stdout, so the file created above for its owner alone is the one written
-            run(new ProcessBuilder("tar", "-czf", "-", "-C", parent.toString(), "--null", "-T", list.toString())
-                    .redirectOutput(file.toFile()), true);
-            run(new ProcessBuilder("tar", "-tzf", file.toString()).redirectOutput(ProcessBuilder.Redirect.DISCARD), false);
+            run(tar(List.of("-czf", "-", "-C", parent.toString(), "--null", "-T", list.toString())).toFile(file, TAR_MESSAGES), true);
+            run(tar(List.of("-tzf", file.toString())).toFile(DEV_NULL, TAR_MESSAGES), false);
             if (Files.size(file) == 0) throw new IOException("tar wrote an empty archive");
         } catch (IOException e) {
             // Only the file this call created: one that was already there is not ours to remove
@@ -128,6 +128,19 @@ final class ConfigBackup {
         BuildOutput.stepDone();
     }
 
+    private static final Path DEV_NULL = Path.of("/dev/null");
+    /** The most of tar's messages kept for the error. */
+    private static final int TAR_MESSAGES = 64 * 1024;
+
+    /** tar with {@code args}, reading nothing, at the output stage. */
+    private static Subprocess.OutputStage tar(List<String> args) {
+        var command = new ArrayList<String>(List.of("tar"));
+        command.addAll(args);
+        return Subprocess.command(command)
+                .unbounded("reads only the local config directory, so it ends by itself; a limit would refuse a large one")
+                .noInput();
+    }
+
     /** GNU tar's report of a file written while it was read, such as a certificate the proxy added. */
     private static final String CHANGED = "file changed as we read it";
 
@@ -136,19 +149,20 @@ final class ConfigBackup {
      * passes when every line it printed is {@link #CHANGED}: the archive is whole, and the read
      * back that follows proves it.
      */
-    private static void run(ProcessBuilder command, boolean changesAllowed) throws IOException {
-        var process = command.redirectInput(ProcessBuilder.Redirect.from(Path.of("/dev/null").toFile())).start();
-        var errors = new String(process.getErrorStream().readAllBytes(), StandardCharsets.UTF_8).strip();
-        int exit;
-        try {
-            exit = process.waitFor();
-        } catch (InterruptedException e) {
-            process.destroyForcibly();
-            Thread.currentThread().interrupt();
-            throw new IOException("interrupted", e);
-        }
+    private static void run(Subprocess.Ready command, boolean changesAllowed) throws IOException {
+        var exited = switch (command.run()) {
+            case Subprocess.Outcome.Exited e -> e;
+            case Subprocess.Outcome.FailedToStart f -> throw f.cause();
+            case Subprocess.Outcome.Interrupted i -> throw new IOException("interrupted");
+            case Subprocess.Outcome.TimedOut t -> throw new IOException("tar timed out"); // unbounded: never
+            case Subprocess.Outcome.Cancelled c -> throw new IOException("cancelled"); // no cancel source: never
+        };
+        var errors = exited.out().stderr().strip();
+        int exit = exited.code();
         if (exit == 0) return;
-        var onlyChanges = exit == 1 && !errors.isEmpty() && errors.lines().allMatch(line -> line.contains(CHANGED));
+        // Past the limit the first line kept may be the end of a cut one, which says nothing
+        var whole = errors.lines().skip(exited.out().truncated() ? 1 : 0).toList();
+        var onlyChanges = exit == 1 && !whole.isEmpty() && whole.stream().allMatch(line -> line.contains(CHANGED));
         if (changesAllowed && onlyChanges) return;
         throw new IOException(errors.isEmpty() ? "tar exited with " + exit : errors);
     }

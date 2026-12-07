@@ -85,6 +85,12 @@ public final class Subprocess {
 
         /** Keeps nothing. */
         Ready discard();
+
+        /**
+         * Writes stdout to {@code file}, replacing what it held but keeping its permissions, and keeps
+         * the last {@code stderrLimit} bytes of stderr as {@link Output#stderr}.
+         */
+        Ready toFile(Path file, int stderrLimit);
     }
 
     /** Every choice is made; what is left is optional, with safe defaults. */
@@ -103,7 +109,7 @@ public final class Subprocess {
         Outcome run();
     }
 
-    /** What a process left in its output; empty for {@link OutputStage#discard}. */
+    /** What a process left in its output; empty for {@link OutputStage#discard}, and stdout empty for {@link OutputStage#toFile}. */
     public record Output(String stdout, String stderr, long stdoutBytes, long stderrBytes, boolean truncated) {
         static final Output NONE = new Output("", "", 0, 0, false);
     }
@@ -157,7 +163,7 @@ public final class Subprocess {
         return command(cmd).timeout(PROBE_LIMIT).noInput().merged(PROBE_OUTPUT);
     }
 
-    private enum Sink { CAPTURE, MERGED, DISCARD }
+    private enum Sink { CAPTURE, MERGED, DISCARD, FILE }
 
     private static final class Builder implements LimitStage, InputStage, OutputStage, Ready {
         private final List<String> cmd;
@@ -167,6 +173,7 @@ public final class Subprocess {
         private Sink sink;
         private int stdoutLimit;
         private int stderrLimit;
+        private Path file;
         private Path directory;
         private final Map<String, String> env = new LinkedHashMap<>();
         private boolean ownSession;
@@ -234,6 +241,14 @@ public final class Subprocess {
         }
 
         @Override
+        public Ready toFile(Path file, int stderrLimit) {
+            this.sink = Sink.FILE;
+            this.file = Objects.requireNonNull(file);
+            this.stderrLimit = stderrLimit;
+            return this;
+        }
+
+        @Override
         public Ready directory(Path dir) {
             this.directory = dir;
             return this;
@@ -269,6 +284,9 @@ public final class Subprocess {
                 builder.redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD);
             } else if (sink == Sink.MERGED) {
                 builder.redirectErrorStream(true);
+            } else if (sink == Sink.FILE) {
+                // A relative file is in the process's directory, as for the process itself
+                builder.redirectOutput((directory == null ? file : directory.resolve(file)).toFile());
             }
             Process process;
             try {
@@ -287,8 +305,8 @@ public final class Subprocess {
 
         /** Waits for {@code process} to end or be stopped, and collects what it wrote. */
         private Outcome await(Process process) {
-            var out = sink == Sink.DISCARD ? null : new TailBuffer(stdoutLimit);
-            var err = sink == Sink.CAPTURE ? new TailBuffer(stderrLimit) : null;
+            var out = sink == Sink.CAPTURE || sink == Sink.MERGED ? new TailBuffer(stdoutLimit) : null;
+            var err = sink == Sink.CAPTURE || sink == Sink.FILE ? new TailBuffer(stderrLimit) : null;
             var readers = new Thread[] {
                     out == null ? null : drain(process.getInputStream(), out),
                     err == null ? null : drain(process.getErrorStream(), err),
@@ -320,8 +338,9 @@ public final class Subprocess {
             // A daemon it left holds a pipe: give back this end's descriptors rather than keep them for its life
             if (Arrays.stream(readers).anyMatch(t -> t != null && t.isAlive())) closeStreams(process);
             if (interrupted) Thread.currentThread().interrupt();
-            var output = out == null ? Output.NONE : new Output(out.text(), err == null ? "" : err.text(),
-                    out.total(), err == null ? 0 : err.total(), out.truncated() || (err != null && err.truncated()));
+            var output = out == null && err == null ? Output.NONE : new Output(out == null ? "" : out.text(),
+                    err == null ? "" : err.text(), out == null ? 0 : out.total(), err == null ? 0 : err.total(),
+                    (out != null && out.truncated()) || (err != null && err.truncated()));
             return switch (outcome) {
                 case Outcome.Exited e -> new Outcome.Exited(e.code(), output);
                 case Outcome.TimedOut t -> new Outcome.TimedOut(t.after(), output);
