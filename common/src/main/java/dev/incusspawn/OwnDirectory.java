@@ -7,6 +7,8 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.PosixFileAttributes;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Arrays;
@@ -111,19 +113,44 @@ public final class OwnDirectory {
     }
 
     /**
+     * Verifies that {@code file} is a regular file of {@code uid}'s, readable by its owner only,
+     * and of at most {@code maxBytes}, returning its {@link BasicFileAttributes} without following
+     * links or opening the file. Callers that cache parsed contents by {@code (fileKey, mtime, size)}
+     * run this before accepting a cache hit so permission widenings or symlink swaps still fail closed.
+     */
+    public static BasicFileAttributes verifyOwnerOnly(Path file, Integer uid, int maxBytes, String who) throws IOException {
+        var attrs = isPosix(file)
+                ? Files.readAttributes(file, PosixFileAttributes.class, LinkOption.NOFOLLOW_LINKS)
+                : Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        if (attrs.isSymbolicLink()) throw new NotOwn("is a link, not a regular file");
+        if (!attrs.isRegularFile()) throw new NotOwn("is not a regular file");
+        if (uid != null && uidOf(file) != uid) {
+            throw new NotOwn("belongs to uid " + uidOf(file) + ", not to uid " + uid + ", whom " + who + " runs as (chown it)");
+        }
+        if (attrs instanceof PosixFileAttributes posix) {
+            var permissions = posix.permissions();
+            boolean ownerRead = false;
+            for (var p : permissions) {
+                if (p == PosixFilePermission.OWNER_READ) ownerRead = true;
+                else if (!OWNER_ONLY_FILE.contains(p)) {
+                    throw new NotOwn("must be readable by its owner only (chmod 600 it)");
+                }
+            }
+            if (!ownerRead) {
+                throw new NotOwn("must be readable by its owner only (chmod 600 it)");
+            }
+        }
+        if (attrs.size() > maxBytes) throw new NotOwn("is too large: more than " + maxBytes + " bytes");
+        return attrs;
+    }
+
+    /**
      * The content of {@code file}, a file of {@code uid}'s ({@link #requireOwnFile}) that nobody
      * but its owner can read or write, and of at most {@code maxBytes}: read without following a
      * link. The one check every host secret isx keeps in a file goes through, so none drifts.
      */
     public static byte[] readOwnerOnly(Path file, Integer uid, int maxBytes, String who) throws IOException {
-        requireOwnFile(file, uid, who);
-        if (isPosix(file)) {
-            var permissions = Files.getPosixFilePermissions(file, LinkOption.NOFOLLOW_LINKS);
-            if (!permissions.contains(PosixFilePermission.OWNER_READ)
-                    || permissions.stream().anyMatch(p -> !OWNER_ONLY_FILE.contains(p))) {
-                throw new NotOwn("must be readable by its owner only (chmod 600 it)");
-            }
-        }
+        verifyOwnerOnly(file, uid, maxBytes, who);
         try (var channel = Files.newByteChannel(file, Set.of(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS))) {
             if (channel.size() > maxBytes) throw new NotOwn("is too large: more than " + maxBytes + " bytes");
             var bytes = ByteBuffer.allocate((int) channel.size());

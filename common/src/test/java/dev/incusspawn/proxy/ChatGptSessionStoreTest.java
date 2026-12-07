@@ -213,4 +213,30 @@ class ChatGptSessionStoreTest {
         org.junit.jupiter.api.Assertions.assertThrows(java.io.UncheckedIOException.class,
                 () -> linkedStore.create("sso", tokens("c")));
     }
+
+    @Test
+    void readCachesUnchangedFileWhileRevalidatingPermissionsAndUpdates() throws Exception {
+        var store = new ChatGptSessionStore(() -> root);
+        var created = store.create("cached", tokens("v1"));
+
+        var first = store.read("cached");
+        var second = store.read("cached");
+        assertEquals(created, first);
+        assertEquals(created, second);
+        assertEquals(1, store.parseCount.get(), "unchanged session.json should parse only once");
+
+        // External atomic replacement (e.g. another process refreshing) changes fileKey and invalidates cache.
+        var external = new ChatGptSessionStore(() -> root);
+        assertEquals(SessionStore.Commit.COMMITTED, external.commit(created, tokens("v2")));
+        var updated = store.read("cached");
+        assertEquals("access-v2", updated.tokens().accessToken());
+        assertEquals(2, store.parseCount.get(), "replaced session.json must re-parse");
+
+        // Widening permissions on the cached file must still fail closed even though fileKey/mtime/size match.
+        var sessionFile = store.file("cached");
+        Files.setPosixFilePermissions(sessionFile,
+                java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--"));
+        org.junit.jupiter.api.Assertions.assertThrows(java.io.UncheckedIOException.class,
+                () -> store.read("cached"));
+    }
 }

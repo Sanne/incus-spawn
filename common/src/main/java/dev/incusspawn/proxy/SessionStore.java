@@ -18,11 +18,14 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 
@@ -83,7 +86,18 @@ public abstract class SessionStore<T> {
     private static final int MAX_SESSION_BYTES = 1024 * 1024;
     private static final Map<Path, ReentrantLock> LOCKS = new ConcurrentHashMap<>();
 
+    private record FileStamp(Object fileKey, FileTime modified, long size) {
+        static FileStamp of(BasicFileAttributes attrs) {
+            return new FileStamp(attrs.fileKey(), attrs.lastModifiedTime(), attrs.size());
+        }
+    }
+
+    private record CachedSession<T>(FileStamp stamp, Session<T> session) {}
+
     private final Supplier<Path> root;
+    private final Map<Path, CachedSession<T>> readCache = new ConcurrentHashMap<>();
+    /** Number of full file reads + JSON parses performed by this store (for cache hit tests). */
+    final AtomicInteger parseCount = new AtomicInteger();
 
     protected SessionStore(Supplier<Path> root) {
         this.root = root;
@@ -95,31 +109,95 @@ public abstract class SessionStore<T> {
     /** The tokens read back from {@code node}, the file's {@code tokens} object. */
     protected abstract T decode(JqValue node);
 
-    /** {@code account}'s session, or null when it has none. */
+    /**
+     * {@code account}'s session, or null when it has none.
+     *
+     * <p>Every call still verifies directory and owner-only file permissions without following
+     * links; when the verified file's {@code (fileKey, mtime, size)} matches the cached read, the
+     * decoded immutable {@link Session} is returned without reopening or re-parsing {@code session.json}.
+     */
     public Session<T> read(String account) {
+        return readInternal(account, true);
+    }
+
+    private Session<T> readUncached(String account) {
+        return readInternal(account, false);
+    }
+
+    private Session<T> readInternal(String account, boolean useCache) {
         var file = file(account);
         var dir = file.getParent();
         var rootDir = root.get();
         String text;
+        FileStamp stampBefore = null;
         try {
-            if (Files.isSymbolicLink(rootDir)) throw new IOException(OwnDirectory.isALink(rootDir, "isx"));
-            if (!Files.exists(rootDir, LinkOption.NOFOLLOW_LINKS)) return null;
-            if (Files.isSymbolicLink(dir)) throw new IOException(OwnDirectory.isALink(dir, "isx"));
-            if (!Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) return null;
-            if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return null;
+            if (Files.isSymbolicLink(rootDir)) {
+                readCache.remove(file);
+                throw new IOException(OwnDirectory.isALink(rootDir, "isx"));
+            }
+            if (!Files.exists(rootDir, LinkOption.NOFOLLOW_LINKS)) {
+                readCache.remove(file);
+                return null;
+            }
+            if (Files.isSymbolicLink(dir)) {
+                readCache.remove(file);
+                throw new IOException(OwnDirectory.isALink(dir, "isx"));
+            }
+            if (!Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) {
+                readCache.remove(file);
+                return null;
+            }
+            if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+                readCache.remove(file);
+                return null;
+            }
             var uid = HostRouteSecret.ownUid(rootDir);
+            if (useCache) {
+                var attrs = verifyFile(rootDir, dir, file, uid);
+                if (attrs.fileKey() != null) {
+                    stampBefore = FileStamp.of(attrs);
+                    var hit = readCache.get(file);
+                    if (hit != null && hit.stamp().equals(stampBefore)) {
+                        return hit.session();
+                    }
+                }
+            }
             text = readVerified(rootDir, dir, file, uid);
         } catch (NoSuchFileException e) {
+            readCache.remove(file);
             return null;
         } catch (IOException e) {
+            readCache.remove(file);
             throw new UncheckedIOException(e);
         }
-        var root = JqValues.parseStrict(text);
-        var sessionId = root.pathText("session_id", "");
-        var refreshing = root.pathText("refreshing", "");
+        parseCount.incrementAndGet();
+        var rootNode = JqValues.parseStrict(text);
+        var sessionId = rootNode.pathText("session_id", "");
+        var refreshing = rootNode.pathText("refreshing", "");
         if (!SessionNames.isValid(sessionId)) throw new IllegalStateException("Malformed session file: " + file);
-        return new Session<>(account, sessionId, root.path("generation").asLong(0), decode(root.path("tokens")),
-                refreshing.isEmpty() ? null : Instant.parse(refreshing));
+        var session = new Session<>(account, sessionId, rootNode.path("generation").asLong(0),
+                decode(rootNode.path("tokens")), refreshing.isEmpty() ? null : Instant.parse(refreshing));
+        if (stampBefore != null) {
+            try {
+                var after = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                if (stampBefore.equals(FileStamp.of(after))) {
+                    readCache.put(file, new CachedSession<>(stampBefore, session));
+                }
+            } catch (IOException ignored) {
+                // Skip caching if the file changed or disappeared right after reading.
+            }
+        }
+        return session;
+    }
+
+    private static BasicFileAttributes verifyFile(Path rootDir, Path accountDir, Path file, Integer uid) throws IOException {
+        try {
+            OwnDirectory.require(rootDir, uid, uid, "isx");
+            OwnDirectory.require(accountDir, uid, null, "isx");
+            return OwnDirectory.verifyOwnerOnly(file, uid, MAX_SESSION_BYTES, "isx");
+        } catch (OwnDirectory.NotOwn e) {
+            throw new IOException(file + " " + e.getMessage(), e);
+        }
     }
 
     /**
@@ -143,7 +221,7 @@ public abstract class SessionStore<T> {
      */
     public Session<T> create(String account, T tokens) {
         return locked(account, () -> {
-            var previous = read(account);
+            var previous = readUncached(account);
             var session = new Session<>(account, UUID.randomUUID().toString(),
                     previous == null ? 0 : previous.generation() + 1, tokens, null);
             write(session);
@@ -154,8 +232,10 @@ public abstract class SessionStore<T> {
     /** Removes {@code account}'s session. A refresh still in flight then finds it {@link Commit#GONE}. */
     public void remove(String account) {
         locked(account, () -> {
+            var file = file(account);
+            readCache.remove(file);
             try {
-                Files.deleteIfExists(file(account));
+                Files.deleteIfExists(file);
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
             }
@@ -175,16 +255,18 @@ public abstract class SessionStore<T> {
         file(from);
         file(to);
         if (from.equals(to)) {
-            return locked(from, () -> read(from) != null);
+            return locked(from, () -> readUncached(from) != null);
         }
         var first = from.compareTo(to) < 0 ? from : to;
         var second = from.compareTo(to) < 0 ? to : from;
         return locked(first, () -> locked(second, () -> {
-            var session = read(from);
+            var session = readUncached(from);
             if (session == null) return false;
             write(new Session<>(to, session.sessionId(), session.generation(), session.tokens(), session.refreshing()));
+            var fromFile = file(from);
+            readCache.remove(fromFile);
             try {
-                Files.deleteIfExists(file(from));
+                Files.deleteIfExists(fromFile);
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
             }
@@ -198,7 +280,7 @@ public abstract class SessionStore<T> {
      */
     public boolean beginRefresh(Session<T> session) {
         return locked(session.account(), () -> {
-            var current = read(session.account());
+            var current = readUncached(session.account());
             if (!sameSession(current, session)) return false;
             write(current.withRefreshing(Instant.now()));
             return true;
@@ -208,7 +290,7 @@ public abstract class SessionStore<T> {
     /** Clears the record of an unfinished refresh of {@code session} that the provider refused or, for Google, never answered. */
     public void abandonRefresh(Session<T> session) {
         locked(session.account(), () -> {
-            var current = read(session.account());
+            var current = readUncached(session.account());
             if (sameSession(current, session) && current.refreshing() != null) {
                 write(current.withRefreshing(null));
             }
@@ -222,7 +304,7 @@ public abstract class SessionStore<T> {
      */
     public Commit commit(Session<T> session, T refreshed) {
         return locked(session.account(), () -> {
-            var current = read(session.account());
+            var current = readUncached(session.account());
             if (current == null) return Commit.GONE;
             if (!sameSession(current, session)) return Commit.SUPERSEDED;
             write(current.next(refreshed));
@@ -246,7 +328,9 @@ public abstract class SessionStore<T> {
                 .put("generation", JqNumber.of(session.generation()))
                 .put("tokens", encode(session.tokens()));
         if (session.refreshing() != null) json.put("refreshing", JqString.of(session.refreshing().toString()));
-        writeAtomically(file(session.account()), json.build().toJsonString());
+        var target = file(session.account());
+        readCache.remove(target);
+        writeAtomically(target, json.build().toJsonString());
     }
 
     /**

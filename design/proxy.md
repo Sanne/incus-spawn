@@ -1141,6 +1141,7 @@ isx makes the session directories 0700, any missing config directory on the way 
 isx and the proxy refuse a session file, saying why, when it is a link, anything but a regular file, not the user's or readable by anyone else.
 They refuse it as well when its directory or the namespace's is a link, not the user's or writable by others (group write on the namespace's only through the user's private group).
 These are the checks a host route's secret gets (`OwnDirectory.readOwnerOnly`, one copy for every host secret isx keeps in a file).
+`SessionStore.read` still verifies directory ownership and owner-only file permissions on every call (`OwnDirectory.verifyOwnerOnly`), and reuses the decoded `Session` while the file's `(fileKey, mtime, size)` is unchanged so proxied ChatGPT and Google requests do not reopen and re-parse `session.json` on every turn.
 `config.yaml` only names the account and its type.
 OpenAI rotates the refresh token on every use and refuses a reused one, so exactly one party may refresh: the proxy, relaying the guest Codex's own refresh request.
 
