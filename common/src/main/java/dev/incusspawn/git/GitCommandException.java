@@ -1,16 +1,16 @@
 package dev.incusspawn.git;
 
 import dev.incusspawn.config.SecretRedactor;
+import dev.incusspawn.util.Subprocess;
 
-import java.io.File;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 
@@ -123,29 +123,18 @@ public class GitCommandException extends IOException {
     }
 
     private static final String GITHUB = "github.com";
-    private static final long GH_TIMEOUT_SECONDS = 10;
+    private static final Duration GH_LIMIT = Duration.ofSeconds(10);
 
     /** {@code gh auth status} for {@code host}, which may check the token over the network: bounded. */
     static GhLogin ghLogin(String host) {
-        Process process = null;
-        try {
-            var builder = new ProcessBuilder("gh", "auth", "status", "--hostname", host)
-                    .redirectInput(ProcessBuilder.Redirect.from(new File("/dev/null")))
-                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                    .redirectError(ProcessBuilder.Redirect.DISCARD);
-            builder.environment().put("GH_PROMPT_DISABLED", "1");
-            process = builder.start();
-            if (!process.waitFor(GH_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-                process.destroyForcibly();
-                return GhLogin.UNKNOWN;
-            }
-            return process.exitValue() == 0 ? GhLogin.LOGGED_IN : GhLogin.LOGGED_OUT;
-        } catch (IOException e) {
-            return GhLogin.UNKNOWN; // not installed
-        } catch (InterruptedException e) {
-            process.destroyForcibly();
-            Thread.currentThread().interrupt();
-            return GhLogin.UNKNOWN;
-        }
+        return switch (Subprocess.command(List.of("gh", "auth", "status", "--hostname", host))
+                .timeout(GH_LIMIT).noInput().discard().env("GH_PROMPT_DISABLED", "1").run()) {
+            case Subprocess.Outcome.Exited exited -> exited.code() == 0 ? GhLogin.LOGGED_IN : GhLogin.LOGGED_OUT;
+            // Not installed, or no answer in time
+            case Subprocess.Outcome.FailedToStart f -> GhLogin.UNKNOWN;
+            case Subprocess.Outcome.TimedOut t -> GhLogin.UNKNOWN;
+            case Subprocess.Outcome.Cancelled c -> GhLogin.UNKNOWN;
+            case Subprocess.Outcome.Interrupted i -> GhLogin.UNKNOWN;
+        };
     }
 }

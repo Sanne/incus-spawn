@@ -168,9 +168,10 @@ class GitCommandExceptionTest {
         var fakeSsh = java.nio.file.Files.writeString(tmp.resolve("fake-ssh"),
                 "#!/bin/sh\nprintf 'Host key verification failed.\\r\\n' >&2\nexit 255\n");
         java.nio.file.Files.setPosixFilePermissions(fakeSsh, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
-        var builder = new ProcessBuilder("git", "ls-remote", "ssh://example.invalid/r.git").redirectErrorStream(true);
-        builder.environment().put("GIT_SSH_COMMAND", fakeSsh.toString());
-        var result = GitProcess.run(builder, null, PreparationGit.SshScope.BUILD, GitTransferConfig.DEFAULT, p -> {});
+        var environment = new HashMap<>(System.getenv());
+        environment.put("GIT_SSH_COMMAND", fakeSsh.toString());
+        var result = GitProcess.run(new GitProcess.Command(List.of("git", "ls-remote", "ssh://example.invalid/r.git"),
+                environment, null, null), null, PreparationGit.SshScope.BUILD, GitTransferConfig.DEFAULT, p -> {});
         assertEquals(GitProcess.Status.FAILED, result.status());
         assertTrue(result.diagnostics().lines().anyMatch(l -> l.equals("Host key verification failed.")), result.diagnostics());
         var note = GitCommandException.promptNote(result.diagnostics(), result.ssh());
@@ -184,8 +185,8 @@ class GitCommandExceptionTest {
         try (var socket = new java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())) {
             closed = socket.getLocalPort();
         }
-        var result = GitProcess.run(new ProcessBuilder("git", "ls-remote", "ssh://127.0.0.1:" + closed + "/r.git")
-                .redirectErrorStream(true), null, PreparationGit.SshScope.BUILD, GitTransferConfig.DEFAULT, p -> {});
+        var result = GitProcess.run(GitProcess.Command.merged(List.of("git", "ls-remote", "ssh://127.0.0.1:" + closed + "/r.git")),
+                null, PreparationGit.SshScope.BUILD, GitTransferConfig.DEFAULT, p -> {});
         assertEquals(GitProcess.Status.FAILED, result.status());
         assertTrue(result.diagnostics().lines().anyMatch(l -> l.startsWith("ssh: connect to host 127.0.0.1 port " + closed)),
                 result.diagnostics());
@@ -217,8 +218,8 @@ class GitCommandExceptionTest {
             var url = "http://127.0.0.1:" + server.getAddress().getPort() + "/r.git";
             // A configured askpass program must not run: Git runs one even under GIT_TERMINAL_PROMPT=0, and only
             // the empty GIT_ASKPASS a build sets ends the chain (GIT_ASKPASS, core.askPass, SSH_ASKPASS) first.
-            var result = GitProcess.run(new ProcessBuilder("git", "-c", "credential.helper=", "-c", "core.askPass=/no/such/dialog",
-                    "ls-remote", url).redirectErrorStream(true), null, PreparationGit.SshScope.BUILD, GitTransferConfig.DEFAULT, p -> {});
+            var result = GitProcess.run(GitProcess.Command.merged(List.of("git", "-c", "credential.helper=", "-c", "core.askPass=/no/such/dialog",
+                    "ls-remote", url)), null, PreparationGit.SshScope.BUILD, GitTransferConfig.DEFAULT, p -> {});
             assertEquals(GitProcess.Status.FAILED, result.status());
             assertTrue(result.diagnostics().contains("terminal prompts disabled"), result.diagnostics());
             assertFalse(result.diagnostics().contains("askpass"), result.diagnostics());

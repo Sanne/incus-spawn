@@ -4,11 +4,11 @@ import dev.incusspawn.config.GitTransferConfig;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.util.OwnSession;
+import dev.incusspawn.util.Subprocess;
 
-import java.io.File;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -54,6 +54,8 @@ final class GitProcess {
 
     static final int TAIL_LINES = 20;
     static final int MAX_LINE = 200;
+    /** The most of one line kept before it is cleaned and cut: room for escapes and multi-byte characters. */
+    private static final int LINE_BYTES = 16 * MAX_LINE;
     private static final long POLL_MILLIS = 250;
     private static final long CPU_SAMPLE_NANOS = TimeUnit.SECONDS.toNanos(1);
     /**
@@ -63,101 +65,128 @@ final class GitProcess {
      * stall. Quiet work such as resolving deltas runs near 100%.
      */
     static final double BUSY_CPU_SHARE = 0.05;
-    private static final long READER_MILLIS = 2_000;
     private static final Pattern CSI = Pattern.compile("\u001B\\[[0-9;?]*[ -/]*[@-~]"); // raw ANSI: matches escapes, writes none
 
     /**
-     * Runs {@code builder} on {@code repo} (null when none), with SSH as
-     * {@link PreparationGit#nonInteractiveSsh} sets it for {@code scope}, reading its stderr (or its merged output) as progress. Its stdin becomes
-     * {@code /dev/null} and a separate stdout is discarded, unless redirected. {@code progress} is called a few times a second while Git runs,
-     * on the calling thread. Interruption stops Git, returns {@link Status#INTERRUPTED} and keeps the
-     * interrupt flag set.
+     * What Git runs: {@code args} with {@code environment} as its whole environment, reading
+     * {@code input} (end of file when null). Its stderr is progress; {@code stdout} receives a separate
+     * stdout, and when it is null stdout is read with stderr, as progress too.
+     */
+    record Command(List<String> args, Map<String, String> environment, Path input, Path stdout) {
+        /** {@code args} with isx's own environment, stdout read with stderr. */
+        static Command merged(List<String> args) {
+            return new Command(args, System.getenv(), null, null);
+        }
+    }
+
+    /**
+     * Runs {@code command} on {@code repo} (null when none), with SSH as {@link PreparationGit#nonInteractiveSsh}
+     * sets it for {@code scope}. {@code progress} is called a few times a second while Git runs, on the
+     * calling thread. Interruption stops Git, returns {@link Status#INTERRUPTED} and keeps the interrupt
+     * flag set. Throws only when Git could not start.
      * <p>
      * Git leads a session of its own ({@link OwnSession}), so the terminal's Ctrl+C reaches isx alone,
      * and isx decides: a build waits for a second one (#1415, #1425). Only {@code update-all}'s, which
      * no second Ctrl+C guards, stays in the terminal's process group, where the first one stops it.
      */
-    static Result run(ProcessBuilder builder, Path repo, PreparationGit.SshScope scope, GitTransferConfig limits,
+    static Result run(Command command, Path repo, PreparationGit.SshScope scope, GitTransferConfig limits,
                       Consumer<Progress> progress) throws IOException {
-        var ssh = nonInteractive(builder, repo, scope);
+        var environment = new HashMap<>(command.environment());
+        environment.put("GIT_TERMINAL_PROMPT", "0");
+        environment.put("GCM_INTERACTIVE", "never");
+        var ssh = PreparationGit.nonInteractiveSsh(environment, repo, scope);
         var tail = new Tail();
-        long start = System.nanoTime();
-        var process = scope == PreparationGit.SshScope.BUILD ? OwnSession.start(builder) : builder.start();
-        var stream = builder.redirectErrorStream() ? process.getInputStream() : process.getErrorStream();
-        var reader = Thread.ofPlatform().daemon().name("git-output").start(() -> tail.read(stream));
-        Status stopped = null;
-        String reason = null;
-        String said = null;
-        try {
-            long lastActivity = start, lastCpuSample = start, lastChars = 0;
-            // The tree's CPU time and I/O at the previous sample; null when the platform cannot tell.
-            var previous = limits.stall() == null ? null : activity(process, start);
-            while (!process.waitFor(POLL_MILLIS, TimeUnit.MILLISECONDS)) {
-                long now = System.nanoTime();
-                if (tail.chars() != lastChars) {
-                    lastChars = tail.chars();
-                    lastActivity = now;
-                }
-                // Sampling scans the process table: only when a stall could be declared and output is quiet.
-                if (limits.stall() != null && now - lastActivity >= CPU_SAMPLE_NANOS
-                        && now - lastCpuSample >= CPU_SAMPLE_NANOS) {
-                    lastCpuSample = now;
-                    var sample = activity(process, now);
-                    // Against the previous sample, a second ago (or from before output that just stopped,
-                    // which only starts the stall clock a second later): a burst of work late in a long
-                    // quiet spell is not diluted by the spell.
-                    if (sample != null && previous != null && sample.busierThan(previous)) lastActivity = now;
-                    previous = sample;
-                }
-                // Compared as Durations: a bound of centuries must not overflow nanoseconds.
-                if (limits.timeout() != null && Duration.ofNanos(now - start).compareTo(limits.timeout()) >= 0) {
-                    stopped = Status.TIMED_OUT;
-                    reason = "timed out after " + describe(limits.timeout());
-                    break;
-                }
-                // Without CPU times, silence alone proves nothing: only the total limit applies.
-                if (limits.stall() != null && previous != null
-                        && Duration.ofNanos(now - lastActivity).compareTo(limits.stall()) >= 0) {
-                    stopped = Status.STALLED;
-                    reason = "stalled: no output, I/O or CPU work for " + describe(limits.stall());
-                    break;
-                }
-                progress.accept(new Progress(Duration.ofNanos(now - start), tail.latest()));
+        var watch = new StallWatch(tail, limits.stall(), progress);
+        var stages = Subprocess.command(command.args());
+        var input = limited(stages, limits.timeout());
+        var output = command.input() == null ? input.noInput() : input.input(command.input());
+        var ready = (command.stdout() == null ? output.merged(tail) : output.toFile(command.stdout(), tail))
+                .environment(environment).watch(Duration.ofMillis(POLL_MILLIS), watch);
+        if (scope == PreparationGit.SshScope.BUILD) ready.ownSession();
+        return switch (ready.run()) {
+            case Subprocess.Outcome.Exited exited -> {
+                tail.finish();
+                yield new Result(exited.code() == 0 ? Status.OK : Status.FAILED, tail.text(), null, ssh);
             }
-        } catch (InterruptedException e) {
-            stopped = Status.INTERRUPTED;
-            reason = "interrupted";
-        } finally {
-            // What Git said when it was stopped, taken before the kill: what the kill makes its tree
-            // print is not that (on macOS, sh reports its killed job, #2114). A line it left unended,
-            // such as a prompt it stalled on, is still part of it.
-            if (stopped != null) said = tail.textSoFar();
-            // Waits below must not be cut short by the interrupt being handled; it is restored after.
-            boolean interrupted = Thread.interrupted() || stopped == Status.INTERRUPTED;
-            if (process.isAlive()) interrupted |= OwnSession.stop(List.of(process));
-            interrupted |= joinUninterruptibly(reader, READER_MILLIS);
-            // An orphaned helper could still hold the pipe open: never let it hold the caller.
-            if (reader.isAlive()) closeQuietly(stream);
-            if (interrupted) Thread.currentThread().interrupt();
-        }
-        if (stopped != null) return new Result(stopped, said, reason, ssh);
-        return new Result(process.exitValue() == 0 ? Status.OK : Status.FAILED, tail.text(), null, ssh);
+            // What Git said up to the stop: Subprocess keeps nothing written after it began (#2114), and a
+            // line it left unended, such as a prompt it stalled on, is still part of it.
+            case Subprocess.Outcome.TimedOut timedOut ->
+                    new Result(Status.TIMED_OUT, tail.textSoFar(), "timed out after " + describe(timedOut.after()), ssh);
+            case Subprocess.Outcome.Cancelled cancelled when watch.stalled -> new Result(Status.STALLED, tail.textSoFar(),
+                    "stalled: no output, I/O or CPU work for " + describe(limits.stall()), ssh);
+            // Not the stall watch: a cancel someone else asked for, which is no stall
+            case Subprocess.Outcome.Cancelled cancelled -> new Result(Status.INTERRUPTED, tail.textSoFar(), "cancelled", ssh);
+            case Subprocess.Outcome.Interrupted interrupted -> new Result(Status.INTERRUPTED, tail.textSoFar(), "interrupted", ssh);
+            case Subprocess.Outcome.FailedToStart failed -> throw failed.cause();
+        };
     }
 
-    /** Says what isx did to SSH. */
-    private static PreparationGit.SshSetup nonInteractive(ProcessBuilder builder, Path repo, PreparationGit.SshScope scope) {
-        var env = builder.environment();
-        env.put("GIT_TERMINAL_PROMPT", "0");
-        env.put("GCM_INTERACTIVE", "never");
-        var ssh = PreparationGit.nonInteractiveSsh(env, repo, scope);
-        if (builder.redirectInput() == ProcessBuilder.Redirect.PIPE) {
-            builder.redirectInput(ProcessBuilder.Redirect.from(new File("/dev/null")));
+    /** {@code timeout} as the transfer's limit; null, or too long to wait for, is none. */
+    private static Subprocess.InputStage limited(Subprocess.LimitStage stages, Duration timeout) {
+        if (timeout != null) {
+            try {
+                timeout.toNanos();
+                return stages.timeout(timeout);
+            } catch (ArithmeticException beyondCenturies) {
+                // No limit in practice: fall through
+            }
         }
-        // Nothing reads a separate stdout pipe: once full, it would block Git.
-        if (!builder.redirectErrorStream() && builder.redirectOutput() == ProcessBuilder.Redirect.PIPE) {
-            builder.redirectOutput(ProcessBuilder.Redirect.DISCARD);
+        return stages.unbounded("git-transfer's timeout is off; its stall watch stops a transfer that does nothing,"
+                + " unless that is off too");
+    }
+
+    /**
+     * Stops Git once it, and every helper it started, has done nothing for {@code stall}: no output, no
+     * I/O and next to no CPU (null: never). Reports progress on each look.
+     */
+    private static final class StallWatch implements Subprocess.Watch {
+        private final Tail tail;
+        private final Duration stall;
+        private final Consumer<Progress> progress;
+        private final long start = System.nanoTime();
+        private long lastActivity = start, lastCpuSample = start, lastChars;
+        private boolean sampled;
+        /** Whether this watch stopped Git, as a stall; read after the run, on the same thread. */
+        private boolean stalled;
+        /** The tree's CPU time and I/O at the previous sample; null when the platform cannot tell. */
+        private Activity previous;
+
+        StallWatch(Tail tail, Duration stall, Consumer<Progress> progress) {
+            this.tail = tail;
+            this.stall = stall;
+            this.progress = progress;
         }
-        return ssh;
+
+        @Override
+        public boolean keepGoing(ProcessHandle process) {
+            long now = System.nanoTime();
+            if (stall != null && !sampled) {
+                sampled = true;
+                previous = activity(process, now);
+            }
+            if (tail.chars() != lastChars) {
+                lastChars = tail.chars();
+                lastActivity = now;
+            }
+            // Sampling scans the process table: only when a stall could be declared and output is quiet.
+            if (stall != null && now - lastActivity >= CPU_SAMPLE_NANOS && now - lastCpuSample >= CPU_SAMPLE_NANOS) {
+                lastCpuSample = now;
+                var sample = activity(process, now);
+                // Against the previous sample, a second ago (or from before output that just stopped,
+                // which only starts the stall clock a second later): a burst of work late in a long
+                // quiet spell is not diluted by the spell.
+                if (sample != null && previous != null && sample.busierThan(previous)) lastActivity = now;
+                previous = sample;
+            }
+            // Without CPU times, silence alone proves nothing: only the total limit applies.
+            // Compared as Durations: a bound of centuries must not overflow nanoseconds.
+            if (stall != null && previous != null && Duration.ofNanos(now - lastActivity).compareTo(stall) >= 0) {
+                stalled = true;
+                return false;
+            }
+            progress.accept(new Progress(Duration.ofNanos(now - start), tail.latest()));
+            return true;
+        }
     }
 
     /** One process's CPU time and I/O (reads and writes, sockets included; Linux only, else 0). */
@@ -186,8 +215,8 @@ final class GitProcess {
     }
 
     /** Null when the platform reports no CPU times. */
-    private static Activity activity(Process process, long atNanos) {
-        var tree = new ArrayList<ProcessHandle>(List.of(process.toHandle()));
+    private static Activity activity(ProcessHandle process, long atNanos) {
+        var tree = new ArrayList<ProcessHandle>(List.of(process));
         tree.addAll(process.descendants().toList());
         if (process.info().totalCpuDuration().isEmpty()) {
             // On macOS the JDK reports CPU time only for its own process: ask ps for the tree's instead.
@@ -208,28 +237,26 @@ final class GitProcess {
     /** The CPU time {@code ps} reports for each process of {@code tree}; null when it cannot say. */
     static Map<Long, Long> psCpuNanos(List<ProcessHandle> tree) {
         var pids = String.join(",", tree.stream().map(h -> Long.toString(h.pid())).toList());
+        var ran = Subprocess.command(List.of("ps", "-o", "pid=,time=", "-p", pids))
+                .timeout(PS_LIMIT).noInput().capture(PS_OUTPUT, PS_OUTPUT).run();
+        // A helper that exited meanwhile makes ps fail; the others' times are still a sample.
+        if (!(ran instanceof Subprocess.Outcome.Exited exited) || exited.out().truncated()) return null;
         try {
-            var ps = new ProcessBuilder("ps", "-o", "pid=,time=", "-p", pids)
-                    .redirectError(ProcessBuilder.Redirect.DISCARD).start();
-            // Wait before reading: a line per process fits the pipe, and a stuck ps must not hold the poll.
-            if (!ps.waitFor(5, TimeUnit.SECONDS)) {
-                ps.destroyForcibly();
-                return null;
-            }
-            // A helper that exited meanwhile makes ps fail; the others' times are still a sample.
             var byPid = new HashMap<Long, Long>();
-            for (var line : new String(ps.getInputStream().readAllBytes(), StandardCharsets.UTF_8).lines().toList()) {
+            for (var line : exited.out().stdout().lines().toList()) {
                 var fields = WHITESPACE.split(line.strip());
                 if (fields.length == 2) byPid.put(Long.parseLong(fields[0]), parsePsTime(fields[1]));
             }
             return byPid.isEmpty() ? null : byPid;
-        } catch (IOException | NumberFormatException e) {
-            return null;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+        } catch (NumberFormatException e) {
             return null;
         }
     }
+
+    /** A stuck {@code ps} must not hold the watch. */
+    private static final Duration PS_LIMIT = Duration.ofSeconds(5);
+    /** A line per process of Git's tree. */
+    private static final int PS_OUTPUT = 64 * 1024;
 
     /** {@code ps}'s {@code time}: {@code [[dd-]hh:]mm:ss[.cc]} (macOS shows minutes and centiseconds). */
     static long parsePsTime(String time) {
@@ -257,24 +284,6 @@ final class GitProcess {
         return bytes;
     }
 
-    /** Joins {@code thread} for up to {@code millis}, through interrupts, and says whether one came. */
-    private static boolean joinUninterruptibly(Thread thread, long millis) {
-        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(millis);
-        boolean interrupted = false;
-        while (thread.isAlive() && System.nanoTime() < deadline) {
-            try {
-                thread.join(Math.max(1, TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())));
-            } catch (InterruptedException e) {
-                interrupted = true;
-            }
-        }
-        return interrupted;
-    }
-
-    private static void closeQuietly(InputStream stream) {
-        try { stream.close(); } catch (IOException ignored) {}
-    }
-
     static String describe(Duration duration) {
         long s = duration.toSeconds();
         if (s > 0 && s % 3600 == 0) return s / 3600 + "h";
@@ -287,39 +296,40 @@ final class GitProcess {
      * {@link OutputFormat#oneLine} controls (a remote's sideband text reaches the terminal). Keeps the latest segment and
      * the last {@link #TAIL_LINES} completed lines, each cut at {@link #MAX_LINE} characters.
      */
-    static final class Tail {
+    static final class Tail extends OutputStream {
         private final ArrayDeque<String> lines = new ArrayDeque<>();
-        private final StringBuilder current = new StringBuilder();
+        /** The line being written, as bytes: {@code \r} and {@code \n} never occur inside a UTF-8 character. */
+        private final ByteArrayOutputStream current = new ByteArrayOutputStream();
         // A \r just ended the current line: a progress update, unless a \n follows (ssh ends its lines so).
         private boolean carriageReturn;
         private volatile String latest;
         private volatile long chars;
 
-        void read(InputStream stream) {
-            try (var in = new InputStreamReader(stream, StandardCharsets.UTF_8)) {
-                var buffer = new char[4096];
-                for (int n; (n = in.read(buffer)) != -1;) {
-                    // Under the lock, so textSoFar() sees a whole state, the unended line included.
-                    synchronized (this) {
-                        for (int i = 0; i < n; i++) accept(buffer[i]);
-                    }
-                    chars += n;
-                }
-            } catch (IOException closed) {
-                // Closed by run() or by Git's death; what was read is kept.
-            }
-            // A last line without its \n still counts; a last progress update is already the latest.
+        @Override
+        public void write(int b) {
+            write(new byte[] {(byte) b}, 0, 1);
+        }
+
+        // Under the lock, so textSoFar() sees a whole state, the unended line included.
+        @Override
+        public synchronized void write(byte[] bytes, int offset, int length) {
+            for (int i = offset; i < offset + length; i++) accept(bytes[i]);
+            chars += length;
+        }
+
+        /** Git's output ended: a last line without its {@code \n} still counts; a last progress update is already the latest. */
+        synchronized void finish() {
             if (!carriageReturn) end(true);
         }
 
-        private void accept(char c) {
+        private void accept(byte c) {
             if (carriageReturn) {
                 carriageReturn = false;
                 if (c == '\n') {
                     end(true);
                     return;
                 }
-                current.setLength(0); // it was a progress update, already shown
+                current.reset(); // it was a progress update, already shown
             }
             if (c == '\r') {
                 carriageReturn = true;
@@ -327,21 +337,21 @@ final class GitProcess {
             } else if (c == '\n') {
                 show();
                 end(true);
-            } else if (current.length() <= 4 * MAX_LINE) {
-                current.append(c);
+            } else if (current.size() <= LINE_BYTES) {
+                current.write(c);
             }
         }
 
         /** {@code current} as the latest line, at once: a progress update is shown before what follows it is known. */
         private void show() {
-            var line = clean(current);
+            var line = clean(current.toString(StandardCharsets.UTF_8));
             if (!line.isEmpty()) latest = line;
         }
 
         /** {@code current} becomes a completed line when {@code complete}. */
         private synchronized void end(boolean complete) {
-            var line = clean(current);
-            current.setLength(0);
+            var line = clean(current.toString(StandardCharsets.UTF_8));
+            current.reset();
             if (line.isEmpty() || !complete) return;
             latest = line;
             lines.addLast(line);
@@ -366,7 +376,7 @@ final class GitProcess {
 
         /** {@link #text()} as it would read if Git's output ended here: a line it has not ended counts. */
         synchronized String textSoFar() {
-            var partial = carriageReturn ? "" : clean(current);
+            var partial = carriageReturn ? "" : clean(current.toString(StandardCharsets.UTF_8));
             if (partial.isEmpty()) return text();
             var out = new ArrayList<>(lines);
             out.add(partial);
