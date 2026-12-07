@@ -495,15 +495,16 @@ public final class InstanceLifecycle {
      *
      * @param instance the instance as read, for its status and the pending mark
      */
-    public static void ensureReady(IncusClient incus, String name, JqValue instance,
-                                   MachineType machineType, Output out) {
+    public static JqValue ensureReady(IncusClient incus, String name, JqValue instance,
+                                      MachineType machineType, Output out) {
         var stopped = "Stopped".equalsIgnoreCase(instance.path("status").asText(""));
         // A running instance too: one branched before #1137 and restarted outside isx runs unrestricted
         if (!stopped) enforceNetworkMode(incus, name, instance, out);
+        JqValue started = null;
         if (stopped) {
             // A header, as every multi-step operation has: the start's own steps go under it
             out.header("Starting " + name, null);
-            startForUse(incus, name, instance, machineType, out);
+            started = startForUse(incus, name, instance, machineType, out);
         } else if (machineType == MachineType.VM) {
             // QEMU may reboot a VM in place, which changes nothing the host can see: only the
             // guest can tell, so the agent probe asks it on the way, for no request of its own
@@ -523,6 +524,7 @@ public final class InstanceLifecycle {
             InstanceNetwork.pushDeferredNetworkConfig(incus, name, instance, InstanceNetwork.bridgePrefixLen(incus),
                     out);
         }
+        return started;
     }
 
     /**
@@ -551,8 +553,8 @@ public final class InstanceLifecycle {
     }
 
     /** {@link #startForUse(IncusClient, String, MachineType, Output)}, with the stopped instance already read. */
-    static JqValue startForUse(IncusClient incus, String name, JqValue instance, MachineType machineType,
-                                Output out) {
+    public static JqValue startForUse(IncusClient incus, String name, JqValue instance, MachineType machineType,
+                                      Output out) {
         try (var lock = secretLock(incus, name, machineType, "starting " + name, out)) {
             // The read predates the wait: the holder may have started it, and a second start
             // would replace the secret it just delivered, then fail on a running instance
