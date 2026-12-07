@@ -219,7 +219,9 @@ bench/pgo-collect.sh --proxy=/tmp/isx-proxy-instr --cli=/tmp/isx-instr --out=/tm
 It builds `tpl-isx-bench` if it is missing, then runs `run.sh --collect` once per load (`maven`,
 `saturate`, `npm`, `anthropic`, `vertex`, `websocket`) and `cli.sh --collect` with the instrumented proxy serving
 it. Every process writes one profile, gzipped: `proxy/proxy-<load>.iprof.gz`,
-`proxy/proxy-cli-flows.iprof.gz`, and `cli/cli-<flow>-<time>-<pid>.iprof.gz` (about a hundred).
+`proxy/proxy-cli-flows.iprof.gz`, and `cli/cli-<flow>-<time>-<pid>.iprof.gz` (about a hundred). A load that would outweigh the others
+collects from a shorter definition beside its own (`proxy-saturate.collect.hf.yaml`,
+`proxy-npm.collect.hf.yaml`).
 An optimized build takes them all, and their counts add up, so the mix of runs is the
 weighting. About six minutes on an 8-core host.
 
@@ -250,7 +252,8 @@ last one. `cli.sh --collect` puts a wrapper first on `PATH` that adds
 `-XX:ProfilesDumpFile` for each process, so the `isx` git's `git-remote-isx` and ssh's
 `ProxyCommand` start are profiled too, each under its flow. Its flows and their counts are at
 the top of its collection code: branch to a prompt, shells, a shell into a stopped instance,
-destroy (six cycles); `isx list` in each format; thirty `ssh <instance> true` and three 256 MiB
+destroy (six cycles); `isx stop` and `isx start`, three `isx exec`, `isx overview` and one
+shell completion; `isx list` in each format; thirty `ssh <instance> true` and three 256 MiB
 `scp` each way through `isx ssh-proxy`; four rounds of clone, commit, push and fetch through
 `git-remote-isx`; four scripted TUI sessions; `--help` and `templates list` once. Nothing an
 instrumented binary does is timed or saved as a result: its numbers mean nothing.
