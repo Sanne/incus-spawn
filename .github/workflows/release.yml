@@ -78,6 +78,8 @@ jobs:
           version: '25.6'
           java-version: '25'
           distribution: 'graalvm'
+          # A release builds with a GraalVM downloaded and checked in this run, never a cached one
+          cache: 'false'
 
       - name: Set version
         run: |
@@ -182,6 +184,8 @@ jobs:
           version: ${{ matrix.graalvm-version }}
           java-version: '25'
           distribution: 'graalvm'
+          # A release builds with a GraalVM downloaded and checked in this run, never a cached one
+          cache: 'false'
 
       - name: Set version from tag
         run: |

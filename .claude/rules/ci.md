@@ -172,8 +172,9 @@ A new action is added as a member, its file to the item's `files`, and its commi
 Diagnostic uploads (`if: always()` or `failure()`) call `actions/upload-artifact` directly.
 `WorkflowArtifactUploadRetryTest` fails when a deliverable upload bypasses the action, or the action stops retrying.
 
-**A workflow sets up GraalVM through `.github/actions/setup-graalvm-retry`, never `graalvm/setup-graalvm` directly**, which tries once more, after a pause, when Oracle's download fails (#2873, design/testing.md "Testing").
-`WorkflowGraalVmSetupRetryTest` fails when a workflow bypasses the action, or the action stops retrying or passing its inputs through unchanged.
+**A workflow sets up GraalVM through `.github/actions/setup-graalvm-retry`, never `graalvm/setup-graalvm` directly**, which restores the install from a cache and tries once more, after a pause, when Oracle's download fails (#2873, #3013, design/testing.md "Testing").
+In `release.yml` it is given `cache: 'false'`, so a release never builds with a cached GraalVM.
+`WorkflowGraalVmSetupRetryTest` fails when a workflow bypasses the action, the action stops retrying or passing its inputs through unchanged, its cache key misses an input, or a release uses the cache.
 
 **A runner installs Ubuntu packages with `sudo .github/scripts/apt-install.sh <package>...`, never `apt-get` directly** (#1993, design/testing.md "Testing").
 It bounds the update and the download, moves past a stalled mirror, and runs dpkg only on what it downloaded, so a crawling Azure mirror fails or recovers in minutes instead of eating the job.

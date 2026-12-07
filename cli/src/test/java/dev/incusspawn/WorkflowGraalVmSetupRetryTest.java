@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.TreeSet;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -69,18 +70,21 @@ class WorkflowGraalVmSetupRetryTest {
     void theActionRetriesAFailedSetupOnceWithTheSameInputs() throws IOException {
         var action = JqYaml.parse(Files.readString(ACTION));
         var steps = action.path("runs").path("steps").asList();
-        assertEquals(3, steps.size(), "the action is a setup, a pause and a retry");
-        var setup = steps.get(0);
-        var retry = steps.get(2);
-        assertTrue(isSetup(setup) && isSetup(retry), "both steps must be graalvm/setup-graalvm");
+        var setups = steps.stream().filter(WorkflowGraalVmSetupRetryTest::isSetup).toList();
+        assertEquals(2, setups.size(), "the action is a setup and a retry");
+        var setup = setups.get(0);
+        var retry = setups.get(1);
         assertEquals(setup.pathText("uses", ""), retry.pathText("uses", ""), "both attempts use the same version");
         assertTrue(setup.pathBoolean("continue-on-error", false),
                 "without continue-on-error the first failure ends the job before the retry");
         assertEquals("steps." + setup.pathText("id", "") + ".outcome=='failure'",
                 retry.pathText("if", "").replace(" ", ""), "the retry runs only when the first attempt failed");
-        assertEquals(retry.pathText("if", ""), steps.get(1).pathText("if", ""), "the pause runs only before a retry");
+        var pause = steps.get(steps.indexOf(retry) - 1);
+        assertTrue(pause.pathText("run", "").startsWith("sleep "), "a pause comes before the retry");
+        assertEquals(retry.pathText("if", ""), pause.pathText("if", ""), "the pause runs only before a retry");
         assertFalse(retry.pathBoolean("continue-on-error", false), "two failed attempts must fail the job");
-        var inputs = action.path("inputs").asMap().keySet();
+        var inputs = new TreeSet<>(action.path("inputs").asMap().keySet());
+        inputs.remove("cache");
         assertEquals(inputs, setup.path("with").asMap().keySet(), "the setup takes exactly the action's inputs");
         assertEquals(inputs, retry.path("with").asMap().keySet(), "the retry takes exactly the action's inputs");
         for (var input : inputs) {
@@ -89,5 +93,61 @@ class WorkflowGraalVmSetupRetryTest {
             assertEquals("${{ inputs." + input + " }}", retry.path("with").pathText(input, ""),
                     "the retry must pass the caller's " + input + " through");
         }
+    }
+
+    /**
+     * Oracle's API answered an HTML page for an hour, past the retry (#3013), so the install is
+     * restored from a cache before the setup, which then asks Oracle nothing. The key holds every
+     * input and the runner's OS and architecture, or a hit would serve another GraalVM; a miss saves
+     * what the setup installed under the same key.
+     */
+    @Test
+    void theActionRestoresTheInstallFromACacheKeyedOnEveryInput() throws IOException {
+        var action = JqYaml.parse(Files.readString(ACTION));
+        var steps = action.path("runs").path("steps").asList();
+        var restore = steps.stream().filter(s -> s.pathText("uses", "").startsWith("actions/cache/restore@")).findFirst().orElseThrow();
+        assertTrue(steps.indexOf(restore) < steps.indexOf(steps.stream().filter(WorkflowGraalVmSetupRetryTest::isSetup).findFirst().orElseThrow()),
+                "the cache is restored before the setup looks in the tool cache");
+        assertTrue(restore.pathText("if", "").replace(" ", "").contains("inputs.cache=='true'"),
+                "cache: 'false' must skip the restore, or a release builds with a cached GraalVM");
+        var key = restore.path("with").pathText("key", "");
+        for (var input : action.path("inputs").asMap().keySet()) {
+            if (!input.equals("cache")) {
+                assertTrue(key.contains("${{ inputs." + input + " }}"), "the cache key must hold " + input + ": " + key);
+            }
+        }
+        assertTrue(key.contains("${{ runner.os }}") && key.contains("${{ runner.arch }}"),
+                "the cache key must hold the runner's OS and architecture: " + key);
+        assertTrue(key.contains("${{ steps.month.outputs.month }}"),
+                "the cache key must change every month, or CI keeps an older build of the line than a release downloads: " + key);
+        var save = steps.getLast();
+        assertTrue(save.pathText("uses", "").startsWith("actions/cache/save@"), "the install is saved after the setup");
+        assertEquals(restore.pathText("uses", "").replace("/restore@", "/save@"), save.pathText("uses", ""),
+                "restore and save come from the same actions/cache release");
+        assertEquals(restore.path("with").pathText("path", ""), save.path("with").pathText("path", ""),
+                "the save must hold what the restore puts back");
+        assertEquals("${{ steps." + restore.pathText("id", "") + ".outputs.cache-primary-key }}",
+                save.path("with").pathText("key", ""), "the save uses the restore's key");
+        var saveIf = save.pathText("if", "").replace(" ", "");
+        assertTrue(saveIf.contains("steps." + restore.pathText("id", "") + ".outcome=='success'"),
+                "only a run that restored, so neither cache: 'false' nor a self-hosted runner, saves");
+        assertTrue(saveIf.contains("cache-hit!='true'"), "only a miss is saved");
+    }
+
+    /** A release builds with a GraalVM it downloaded and checked against Oracle's checksum itself, never a cached one. */
+    @Test
+    void aReleaseDownloadsGraalVmItself() throws IOException {
+        var jobs = JqYaml.parse(Files.readString(WORKFLOWS.resolve("release.yml"))).path("jobs");
+        int setups = 0;
+        for (var job : jobs.asMap().entrySet()) {
+            for (var step : job.getValue().path("steps").asList()) {
+                if (step.pathText("uses", "").equals(RETRYING)) {
+                    setups++;
+                    assertEquals("false", step.path("with").pathText("cache", ""),
+                            "release.yml " + job.getKey() + " must set GraalVM up with cache: 'false'");
+                }
+            }
+        }
+        assertTrue(setups > 0, "release.yml sets up no GraalVM");
     }
 }
