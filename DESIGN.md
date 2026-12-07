@@ -116,6 +116,7 @@ Measurements, with the conditions they were taken under, are in [docs/dev/PERFOR
   - A schema for editors
   - Tool System
   - Tools declare the memory they need
+  - A directory is pushed as one tar stream
   - YAML tools vs a full plugin system (Packer, Ansible, etc.)
   - Hardcoded built-in tool list vs classpath scanning
   - Host Repo Refresh

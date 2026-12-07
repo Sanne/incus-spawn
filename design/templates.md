@@ -571,6 +571,42 @@ It gives up the case where two tools burst at once, which is why the warning say
 A project-local definition, a source built with one, or an untrusted lineage gets the warning but never the raise: a cloned repository's template must not claim most of the host's RAM by itself.
 Not covered: the memory free on the host while several instances run, which the container's real shortage is, and which costs a round trip on macOS; and on macOS the container limit is computed from the Mac's RAM, not the appliance VM's.
 
+## A directory is pushed as one tar stream
+
+A build pushes whole directories into a container: an extracted tool archive such as a JDK (`YamlToolSetup.extractOnHostAndPush`), each skill (`SkillInstaller`) and each `copy`-mode host resource (`HostResourceSetup`).
+Each used to be a request per directory and an unpooled POST per file, so a JDK took hundreds of sequential round trips (#3020).
+Now `IncusApi` sends the tree as one tar archive to the stdin of one exec, which runs GNU tar in the guest (`IncusApi.TAR_EXTRACT`).
+`TarStream` writes the archive in Java as the exec reads it, in the pax format, so it needs no temporary file, no host `tar` and none of GNU and BSD tar's differences.
+The guest's tar makes every file root's, keeps the archive's modes, and leaves a directory already at the target as it was, a symlink to a directory included.
+A tree of hundreds of files is pushed three to eighteen times faster as a stream (docs/dev/PERFORMANCE-NOTES.md "A directory push as one tar stream").
+
+The push still goes a file at a time in four cases.
+A tree with fewer entries than `IncusApi.TAR_MIN_ENTRIES` costs less that way than an exec's post, socket handshakes and wait.
+A stopped container cannot run an exec but still takes file requests.
+A guest without GNU tar exits with the script's own code before reading the archive (`IncusApi.NO_GNU_TAR`).
+For the rest of that isx run, the guest's next trees go a file at a time without asking again, until isx runs any other command there, which may have installed tar.
+isx's base image does not install `tar`, so a build gets the stream only once a layer or a tool, such as `graalvm`, has installed it.
+A file whose size changed after the tree was listed, such as a log a host program is writing, cannot go in at the length its header declared, so the whole tree is pushed again a file at a time (`TarStream.SizeChanged`).
+A build then copies the file as it is at that moment, whatever the tree's size.
+
+A push fails when tar exits with an error, which it reports with tar's own message.
+It fails when a host file cannot be read, even if tar then read a complete archive, since the exec's stdin forwarder does not report a read error.
+And it fails when tar ended before the archive was read to its end.
+
+Symlinks keep the meaning each caller gave them.
+A tool archive's and a skill's are pushed as symlinks, as the in-guest extraction and a VM's mount-and-copy keep them (`TarStream.Links.KEEP`).
+The host never reads the file such a link names, so a crafted archive's link to a file of the host's user does not bring that file into the instance.
+A host resource's file links are followed, as a person copying their dotfiles expects, and its directory links become empty directories, both as the per-file push made them (`FOLLOW_FILES`).
+Pushed a file at a time, a link replaces a path the guest already holds only when Incus refused it because that path exists; any other refusal fails the push and removes nothing.
+A project-local template's links are confined to its project beforehand (design/host-resources.md "Project-local templates are confined to their project").
+
+Chosen: one tar stream, written in Java, into GNU tar in the guest.
+Alternatives: the host's `tar` through a child process, which differs between GNU and BSD and costs a process per push.
+A temporary archive pushed as one file and extracted in the guest, which writes the tree twice on the host and once more in the guest.
+A disk device and a copy in the guest, as VMs use, which costs a device attach and a mount wait for each push.
+Why: a stream of the tree costs one exec whatever its size and writes nothing on the host.
+It gives up the per-file push's independence from the guest's tools, which the fallback keeps for a guest without GNU tar.
+
 ## YAML tools vs a full plugin system (Packer, Ansible, etc.)
 We evaluated Packer (null builder + shell provisioner) and Ansible but rejected both.
 Packer's null builder is just indirection over what Java already does, and Ansible adds a Python dependency and playbook complexity for what amounts to "install some packages and run some scripts."

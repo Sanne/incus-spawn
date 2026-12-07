@@ -775,8 +775,24 @@ class IncusApi {
      * matching the behaviour of 'incus file push -r file container/dest'.
      * YamlToolSetup calls this for each direct child of an extracted archive,
      * which may be a flat binary (e.g. the starship binary) rather than a directory.
+     * A symlink, {@code sourcePath} itself or one below it, is pushed as a symlink, never
+     * followed on the host ({@link TarStream.Links#KEEP}).
      */
     void filePushRecursive(String instanceName, String destPath, Path sourcePath) {
+        if (Files.isSymbolicLink(sourcePath)) {
+            // An archive's top-level link, kept as a link like the links below it.
+            assertFileOp(mkdirInInstance(instanceName, destPath),
+                    "mkdir " + instanceName + ":" + destPath);
+            String target;
+            try {
+                target = Files.readSymbolicLink(sourcePath).toString();
+            } catch (IOException e) {
+                throw new IncusException("Failed to read the symlink " + sourcePath, e);
+            }
+            var linkPath = destPath + "/" + sourcePath.getFileName();
+            assertFileOp(symlinkInInstance(instanceName, linkPath, target), "link " + instanceName + ":" + linkPath);
+            return;
+        }
         if (Files.isRegularFile(sourcePath)) {
             // Single file: place it at destPath/filename, creating the parent dir first.
             assertFileOp(mkdirInInstance(instanceName, destPath),
@@ -786,38 +802,169 @@ class IncusApi {
             return;
         }
         // Directory: push as destPath/dirName/... to match 'incus file push -r' behavior.
+        var targetDir = destPath + "/" + sourcePath.getFileName();
+        var entries = listTree(instanceName, targetDir, sourcePath, TarStream.Links.KEEP);
+        if (pushedAsTar(instanceName, targetDir, sourcePath, entries, TarStream.Links.KEEP)) return;
         assertFileOp(mkdirInInstance(instanceName, destPath),
                 "mkdir " + instanceName + ":" + destPath);
-        filePushDirectory(instanceName, destPath + "/" + sourcePath.getFileName(), sourcePath);
+        pushEach(instanceName, targetDir, entries);
     }
 
     /**
      * Push the host directory {@code sourcePath} into an instance as {@code targetDir} itself,
      * whatever its own name, merging into a directory already there. The parent of
-     * {@code targetDir} must exist.
+     * {@code targetDir} must exist. A symlink below it is followed as a per-file push follows it
+     * ({@link TarStream.Links#FOLLOW_FILES}).
      */
     void filePushDirectory(String instanceName, String targetDir, Path sourcePath) {
+        var entries = listTree(instanceName, targetDir, sourcePath, TarStream.Links.FOLLOW_FILES);
+        if (pushedAsTar(instanceName, targetDir, sourcePath, entries, TarStream.Links.FOLLOW_FILES)) return;
+        pushEach(instanceName, targetDir, entries);
+    }
+
+    private static List<TarStream.Entry> listTree(String instanceName, String targetDir, Path sourcePath,
+                                                  TarStream.Links links) {
         try {
-            assertFileOp(mkdirInInstance(instanceName, targetDir),
-                    "mkdir " + instanceName + ":" + targetDir);
-            try (var stream = Files.walk(sourcePath)) {
-                stream.forEach(p -> {
-                    var relative = sourcePath.relativize(p).toString();
-                    if (relative.isEmpty()) return;
-                    var containerPath = targetDir + "/" + relative;
-                    if (Files.isDirectory(p)) {
-                        assertFileOp(mkdirInInstance(instanceName, containerPath),
-                                "mkdir " + instanceName + ":" + containerPath);
-                    } else {
-                        assertFileOp(filePush(instanceName, containerPath, p),
-                                "push " + p + " to " + instanceName + ":" + containerPath);
-                    }
-                });
-            }
+            return TarStream.list(sourcePath, links);
         } catch (IOException e) {
             throw new IncusException(
                     "Failed to push " + sourcePath + " to " + instanceName + ":" + targetDir, e);
         }
+    }
+
+    /**
+     * A tree with fewer entries than this is pushed a request per entry: an exec costs its post,
+     * four socket handshakes, its wait and a shell and {@code tar} started in the guest, which a few
+     * file requests cost less than (docs/dev/PERFORMANCE-NOTES.md "A directory push as one tar stream").
+     */
+    static final int TAR_MIN_ENTRIES = 16;
+
+    /**
+     * The exit of {@link #TAR_EXTRACT} when the guest has no GNU tar, so the push goes a file at a
+     * time. Not 127: Incus reports that exit as a failed operation, "Command not found", with no code.
+     */
+    static final int NO_GNU_TAR = 99;
+
+    /**
+     * Extracts the archive on stdin into {@code $1}, which it creates first: owned by root, with the
+     * archive's modes, and leaving a directory already there as it was, a symlink to one included
+     * (without {@code --keep-directory-symlink} tar replaces such a link with an empty directory).
+     * Only GNU tar takes these options.
+     */
+    static final String TAR_EXTRACT =
+            "case \"$(tar --version 2>/dev/null)\" in *'GNU tar'*) ;; *) exit " + NO_GNU_TAR + " ;; esac\n"
+            + "mkdir -p -- \"$1\" && exec tar -x --no-same-owner --same-permissions --no-overwrite-dir --keep-directory-symlink -C \"$1\" -f -";
+
+    /** The most of tar's stderr kept for the error of a failed push. */
+    private static final int TAR_STDERR_LIMIT = 4096;
+
+    /**
+     * Instances whose guest showed no GNU tar since this client last ran a command there. A build
+     * pushes several trees in a row, and only the first pays for the probe; any other exec forgets
+     * it, since that command may have installed tar (a tool's packages go in before its archive).
+     */
+    private final java.util.Set<String> withoutGnuTar = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /**
+     * Push {@code entries} as one tar archive into one exec of {@link #TAR_EXTRACT} (#3020). False
+     * when the tree is small, the instance is not running (a stopped container still takes file
+     * requests), the guest has no GNU tar or a file changed size while it was sent; the caller then
+     * pushes each entry. A push that fails part way throws, whatever tar's exit says.
+     */
+    private boolean pushedAsTar(String instanceName, String targetDir, Path sourcePath,
+                                List<TarStream.Entry> entries, TarStream.Links links) {
+        if (entries.size() < TAR_MIN_ENTRIES || withoutGnuTar.contains(instanceName)) return false;
+        var what = "push " + sourcePath + " to " + instanceName + ":" + targetDir;
+        var stderr = new java.io.ByteArrayOutputStream() {
+            @Override
+            public synchronized void write(byte[] b, int off, int len) {
+                super.write(b, off, Math.max(0, Math.min(len, TAR_STDERR_LIMIT - count)));
+            }
+
+            @Override
+            public synchronized void write(int b) {
+                if (count < TAR_STDERR_LIMIT) super.write(b);
+            }
+        };
+        var sent = new TarStream[1];
+        int exit;
+        try {
+            // The archive is made inside the retry: a retried post has not read any of it.
+            exit = retryOnNotRunning(() -> {
+                stderr.reset();
+                var exec = postExec(instanceName, List.of("sh", "-c", TAR_EXTRACT, "sh", targetDir),
+                        0, 0, "/", null, false, 0, 0);
+                sent[0] = new TarStream(entries, links);
+                try {
+                    return execWebSocket(exec, null, stderr, sent[0]);
+                } finally {
+                    sent[0].close();
+                }
+            });
+        } catch (IncusException e) {
+            if (isTransientExecError(e)) return false;
+            throw e;
+        }
+        var archive = sent[0];
+        // A file that changed size cannot go in a tar header's declared length, but a request of its
+        // own copies it as it is then, as the push of a small tree would: the outcome does not depend
+        // on the tree's size. The push rewrites every entry the archive may already have extracted.
+        if (archive.failure() instanceof TarStream.SizeChanged) return false;
+        if (archive.failure() != null) {
+            throw new IncusException("Failed to " + what + ": " + archive.failure().getMessage(), archive.failure());
+        }
+        if (exit == NO_GNU_TAR) {
+            withoutGnuTar.add(instanceName);
+            return false;
+        }
+        if (exit != 0) {
+            throw new IncusException("Failed to " + what + ": tar exited " + exit + ": "
+                    + stderr.toString(StandardCharsets.UTF_8).strip());
+        }
+        if (!archive.complete()) {
+            throw new IncusException("Failed to " + what + ": tar ended before the whole archive was sent");
+        }
+        return true;
+    }
+
+    /** Push {@code entries} into {@code targetDir} a request each, the directory itself first. */
+    private void pushEach(String instanceName, String targetDir, List<TarStream.Entry> entries) {
+        assertFileOp(mkdirInInstance(instanceName, targetDir),
+                "mkdir " + instanceName + ":" + targetDir);
+        for (var e : entries) {
+            var containerPath = targetDir + "/" + e.name();
+            switch (e.type()) {
+                case DIRECTORY -> assertFileOp(mkdirInInstance(instanceName, containerPath),
+                        "mkdir " + instanceName + ":" + containerPath);
+                case FILE -> assertFileOp(filePush(instanceName, containerPath, e.file(), "0", "0",
+                                String.format("0%o", e.mode())),
+                        "push " + e.file() + " to " + instanceName + ":" + containerPath);
+                case SYMLINK -> assertFileOp(symlinkInInstance(instanceName, containerPath, e.linkTarget()),
+                        "link " + instanceName + ":" + containerPath);
+            }
+        }
+    }
+
+    /**
+     * Create a symlink inside an instance at {@code destPath}, pointing at {@code target}, replacing
+     * what is there as tar does. Incus refuses a symlink onto any existing path ("file exists"), the
+     * same link included, so a create refused with "file exists" removes the path (a link itself, never
+     * what it names; a file; an empty directory) and is tried once more.
+     */
+    ApiResponse symlinkInInstance(String instanceName, String destPath, String target) {
+        var extraHeaders = Map.of(
+                "X-Incus-uid", "0",
+                "X-Incus-gid", "0",
+                "X-Incus-type", "symlink");
+        var body = target.getBytes(StandardCharsets.UTF_8);
+        var resp = requestRawPooled("POST", filesPath(instanceName, destPath),
+                "application/octet-stream", extraHeaders, body);
+        // Only a path already there is removed: another error must not cost the guest its file.
+        if (resp.isSuccess() || !resp.body().pathText("error", "").contains("file exists")) return resp;
+        var removed = requestRawPooled("DELETE", filesPath(instanceName, destPath), null, Map.of(), new byte[0]);
+        if (!removed.isSuccess()) return resp;
+        return requestRawPooled("POST", filesPath(instanceName, destPath),
+                "application/octet-stream", extraHeaders, body);
     }
 
     private static void assertFileOp(ApiResponse resp, String description) {
@@ -1454,6 +1601,7 @@ class IncusApi {
                             boolean interactive, int width, int height) {
         // A new exec: a post or socket that fails must not leave the last one's reason behind
         LAST_EXEC_FAILURE.remove();
+        withoutGnuTar.remove(instance);
         long postedAt = System.nanoTime();
         long permitWaitAtPost = UnixSocketTransport.permitWaitNanos();
         var postResp = post("/1.0/instances/" + instance + "/exec",

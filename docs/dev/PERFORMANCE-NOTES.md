@@ -2093,3 +2093,32 @@ Nothing failed on either side: every `isx exec` and `isx overview` exited 0, eve
 A new connection costs about 35 µs less (0.247 against 0.282 ms), outside the rounds' spread; on a connection already open the two are the same.
 That shows as about 6 ms (8%) on `isx overview`, whose ranges do not overlap, and about 25 ms (3%) on a burst of 50 `isx exec`, whose ranges overlap slightly.
 An `isx exec` is dominated by work in the instance, not by the tunnel.
+
+## A directory push as one tar stream (issue #3020)
+
+Measured 2026-12-07 in an isx instance (32 logical CPUs, Fedora 45, Linux 7.3), against the nested Incus 6.23 that `scripts/local-incus.sh` sets up, into a running `images:fedora/43` container with GNU tar 1.35.
+Both sides ran in one JVM from the PR's build: the tar stream through `IncusApi.filePushRecursive`, and the per-file push through `IncusApi.pushEach`, which makes the requests the push made before it.
+Each tree was pushed twice, into an empty directory each time.
+After each push both trees in the guest were listed with mode, size, owner and link target, and the two listings were the same.
+
+| Tree | Entries | Size | Tar stream, ms | Per file, ms |
+| --- | --- | --- | --- | --- |
+| Maven 3.10.2 | 99 | 11 MB | 47, 30 | 256, 114 |
+| OpenJDK 25 without its sources (208 symlinks) | 468 | 301 MB | 237, 191 | 805, 876 |
+| OpenJDK 25's `generated_sources` | 1326 | 28 MB | 94, 78 | 1491, 1381 |
+
+**A tree of hundreds of files goes three to eighteen times faster.**
+The per-file push grows with the number of entries, the tar stream mostly with the bytes.
+
+Small trees of one-line files, the mean of nine pushes after one discarded:
+
+| Entries | Tar stream, ms | Per file, ms |
+| --- | --- | --- |
+| 8 | 13.7 | 10.6 |
+| 16 | 16.5 to 17.8 | 17.2 to 20.2 |
+
+**Below about 16 entries the per-file push is as fast or faster**: this crossover is what `IncusApi.TAR_MIN_ENTRIES` was chosen from.
+
+With GNU tar removed from the guest, the Maven tree went a file at a time after the extraction script's own exit, in 139 ms against about 114 to 256 ms per file alone.
+
+On the same Incus, with GNU tar removed, the OpenJDK tree went a file at a time in 1126 ms, and again over the first copy in 995 ms, every one of its 208 symlinks replaced.
