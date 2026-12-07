@@ -459,6 +459,8 @@ public final class ProxyConfig {
             BuildOutput.stepDone();
             return true;
         } catch (Exception e) {
+            // An interrupt is the caller's to act on, so it is set again before the step is given up
+            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
             BuildOutput.abandonStep();
             BuildOutput.warn("Could not remove isx's redirect rule from firewalld's saved rules: " + e.getMessage(), STAYS_UNTIL_REMOVED);
             return false;
