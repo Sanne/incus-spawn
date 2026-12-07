@@ -155,6 +155,7 @@ That single fault surfaced in two directions and shaped several design choices:
   `build.sh` compiles it in the Incus build chroot and runs `appliance/forwarder/test-forwarder.c` against the binary before it enters the image.
   What it gives up: isx maintains a C daemon of its own on the only path to Incus on a Mac, and a bug in it drops every connection at once where a socat child dropped one.
   On a Mac it opens a connection about 35 µs faster than socat, so `isx overview` takes about 6 ms (8%) less and a burst of 50 `isx exec` about 25 ms (3%) less; on a connection already open the two are the same (docs/dev/PERFORMANCE-NOTES.md, "The guest's Incus forwarder", #3002).
+  isx takes on that code for this gain (decided 2026-12-07): small savings on every Mac command compound with the rest of the efficiency work.
   On Linux, a `GET /1.0` still took 1.7 ms with 3,992 leaked socat children in the guest ("vfkit can stop serving one socket (P2)" below), so the forks alone may cost little.
   The agent's listener stays on socat, since it answers one short verb per connection.
 
