@@ -2554,7 +2554,7 @@ public class BuildCommand extends BaseCommand {
      * branches. A failure to re-derive fails the build rather than produce a template whose
      * stamp lies.
      *
-     * @return the stamps {@link #stampAccountIdentities} writes once the build is done
+     * @return the stamps {@link #putBuildVersion} adds to the template's metadata once the build is done
      */
     private Map<String, String> settleIdentities(Container container, ImageDef imageDef, Map<String, ImageDef> defs,
                                                  Map<String, String> inherited) {
@@ -2609,12 +2609,29 @@ public class BuildCommand extends BaseCommand {
 
     void stampBuildVersion(String container, dev.incusspawn.config.ImageDef imageDef,
                                     Map<String, String> identityStamps) {
+        var updates = new LinkedHashMap<String, Object>();
+        putBuildVersion(updates, imageDef, identityStamps);
+        incus.configUpdate(container, updates);
+    }
+
+    /**
+     * Add the build's version and definition fingerprint to {@code updates}, with what this
+     * template baked from each namespace's account ({@link #settleIdentities}). The pins themselves were stamped before the build started
+     * ({@link BuildAccounts#start}).
+     *
+     * <p>They travel to every branch through the CoW copy. The stamps are what
+     * {@link dev.incusspawn.config.AccountSelection#incompatibilityReason} compares against to
+     * refuse a swap that the baked environment could not honour, and what the reconcile at
+     * branch time re-derives from.
+     */
+    private void putBuildVersion(Map<String, Object> updates, dev.incusspawn.config.ImageDef imageDef,
+                                 Map<String, String> identityStamps) {
         var info = BuildInfo.instance();
-        incus.configSet(container, Metadata.BUILD_VERSION, info.version());
-        incus.configSet(container, Metadata.BUILD_SHA, info.gitSha());
-        incus.configSet(container, Metadata.DEFINITION_SHA,
+        updates.put(Metadata.BUILD_VERSION, info.version());
+        updates.put(Metadata.BUILD_SHA, info.gitSha());
+        updates.put(Metadata.DEFINITION_SHA,
                 imageDef.contentFingerprint(computeToolFingerprints(imageDef, toolDefLoader)));
-        stampAccountIdentities(container, identityStamps);
+        updates.putAll(identityStamps);
     }
 
     /**
@@ -2968,20 +2985,6 @@ public class BuildCommand extends BaseCommand {
         }
     }
 
-    /**
-     * Record what this template baked from each namespace's account
-     * ({@link #settleIdentities}). The pins themselves were stamped before the build started
-     * ({@link BuildAccounts#start}).
-     *
-     * <p>They travel to every branch through the CoW copy. The stamps are what
-     * {@link dev.incusspawn.config.AccountSelection#incompatibilityReason} compares against to
-     * refuse a swap that the baked environment could not honour, and what the reconcile at
-     * branch time re-derives from.
-     */
-    private void stampAccountIdentities(String container, Map<String, String> identityStamps) {
-        if (!identityStamps.isEmpty()) incus.configSetAll(container, identityStamps);
-    }
-
     BuildSource collectBuildSource(ImageDef imageDef, Map<String, ImageDef> defs) {
         var definitions = new LinkedHashMap<String, ImageDef>();
         var tools = new LinkedHashMap<String, dev.incusspawn.tool.ToolDef>();
@@ -3039,43 +3042,43 @@ public class BuildCommand extends BaseCommand {
                                     List<ImageDef.HostResource> hostResources,
                                     Map<String, ImageDef> defs,
                                     Map<String, String> identityStamps, String trackedImageTag) {
-        incus.configSet(buildName, Metadata.TYPE, Metadata.TYPE_BASE);
-        incus.configSet(buildName, Metadata.PROFILE, canonicalName);
-        incus.configSet(buildName, Metadata.INSTANCE_MODE, effectiveType(imageDef));
-        if (parentCanonicalName != null) {
-            incus.configSet(buildName, Metadata.PARENT, parentCanonicalName);
-        }
-        incus.configSet(buildName, Metadata.CREATED, Metadata.now());
-        stampBuildVersion(buildName, imageDef, identityStamps);
-        var memoryNeed = memoryNeed(imageDef, defs);
-        if (memoryNeed != null) {
-            incus.configSet(buildName, Metadata.MEMORY_NEED, memoryNeed.stamp());
-        } else if (parentCanonicalName != null) {
-            // A copy of the parent carries the parent's: a definition that dropped its need drops it here too
-            incus.configUnset(buildName, Metadata.MEMORY_NEED);
-        }
-        if (!hostResources.isEmpty()) {
-            incus.configSet(buildName, Metadata.HOST_RESOURCES,
-                    HostResourceSetup.serialize(hostResources));
-        }
-        var buildSource = collectBuildSource(imageDef, defs);
-        buildSource.setTrackedImageTag(trackedImageTag);
-        incus.configSet(buildName, Metadata.BUILD_SOURCE, buildSource.toJson());
-
-        var effectiveWorkdir = resolveEffectiveWorkdir(imageDef, defs);
-        if (effectiveWorkdir != null) {
-            incus.configSet(buildName, Metadata.WORKDIR, effectiveWorkdir);
-        }
-        if (imageDef.getShellCommand() != null && !imageDef.getShellCommand().isBlank()) {
-            incus.configSet(buildName, Metadata.SHELL_COMMAND, imageDef.getShellCommand());
-        }
         var effectiveDefaultAction = resolveEffectiveDefaultAction(imageDef, defs);
         if (effectiveDefaultAction != null) {
             validateDefaultAction(effectiveDefaultAction, imageDef, defs);
-            incus.configSet(buildName, Metadata.DEFAULT_ACTION, effectiveDefaultAction);
-        } else {
-            incus.configUnset(buildName, Metadata.DEFAULT_ACTION);
         }
+        // Single PATCH instead of 14+ sequential configSet/configUnset calls (each rewrites backup.yaml in Incus)
+        var updates = new LinkedHashMap<String, Object>();
+        updates.put(Metadata.TYPE, Metadata.TYPE_BASE);
+        updates.put(Metadata.PROFILE, canonicalName);
+        updates.put(Metadata.INSTANCE_MODE, effectiveType(imageDef));
+        if (parentCanonicalName != null) {
+            updates.put(Metadata.PARENT, parentCanonicalName);
+        }
+        updates.put(Metadata.CREATED, Metadata.now());
+        putBuildVersion(updates, imageDef, identityStamps);
+        var memoryNeed = memoryNeed(imageDef, defs);
+        if (memoryNeed != null) {
+            updates.put(Metadata.MEMORY_NEED, memoryNeed.stamp());
+        } else if (parentCanonicalName != null) {
+            // A copy of the parent carries the parent's: a definition that dropped its need drops it here too
+            updates.put(Metadata.MEMORY_NEED, null);
+        }
+        if (!hostResources.isEmpty()) {
+            updates.put(Metadata.HOST_RESOURCES, HostResourceSetup.serialize(hostResources));
+        }
+        var buildSource = collectBuildSource(imageDef, defs);
+        buildSource.setTrackedImageTag(trackedImageTag);
+        updates.put(Metadata.BUILD_SOURCE, buildSource.toJson());
+
+        var effectiveWorkdir = resolveEffectiveWorkdir(imageDef, defs);
+        if (effectiveWorkdir != null) {
+            updates.put(Metadata.WORKDIR, effectiveWorkdir);
+        }
+        if (imageDef.getShellCommand() != null && !imageDef.getShellCommand().isBlank()) {
+            updates.put(Metadata.SHELL_COMMAND, imageDef.getShellCommand());
+        }
+        updates.put(Metadata.DEFAULT_ACTION, effectiveDefaultAction);
+        incus.configUpdate(buildName, updates);
     }
 
     /**
