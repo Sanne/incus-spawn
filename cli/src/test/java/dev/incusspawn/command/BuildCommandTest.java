@@ -3343,4 +3343,66 @@ class BuildCommandTest {
         assertEquals(List.of(new dev.incusspawn.util.RecordingOutput.Event(dev.incusspawn.util.RecordingOutput.Kind.ERROR,
                 "Some templates failed to build: tpl-a, tpl-b")), recorded.events());
     }
+
+    /**
+     * A container build from scratch sets its security config and {@code /dev/net/tun} before the
+     * first start so Incus idmaps the rootfs once and never stops and restarts mid-build.
+     */
+    @Test
+    void aContainerBuildFromScratchStartsOnceWithSecurityAndTunAlreadySet(@TempDir Path tmp) {
+        InitCommandTest.withHome(tmp, () -> {
+            var daemon = new FakeIncusDaemon()
+                    .pool("default", "btrfs")
+                    .network("incusbr0", Map.of("ipv4.address", "10.1.2.1/24"))
+                    .imageAlias("fedora-test-base", "fp-test-base")
+                    .servesExecs()
+                    .execOutput("echo ready", "ready\n");
+            var configAtStart = new AtomicReference<io.hyperfoil.tools.jjq.value.JqValue>();
+            var cmd = new BuildCommand() {
+                @Override dev.incusspawn.baseimage.BaseImageReleases baseImageReleases(String imageUrl) { return null; }
+
+                @Override dev.incusspawn.lifecycle.BuildAccounts.Started startBuild(String buildName, ImageDef def, Map<String, ImageDef> defs) {
+                    configAtStart.set(daemon.instance(buildName));
+                    return super.startBuild(buildName, def, defs);
+                }
+            };
+            cmd.incus = daemon.client();
+            cmd.yes = true;
+            cmd.toolDefLoader = new dev.incusspawn.tool.ToolDefLoader();
+
+            var def = trusted("tpl-minimal-test");
+            def.setImage("fedora-test-base");
+            def.setImageUrl("https://example.invalid/fedora-test-base.tar.xz");
+            def.setImageTag("v1");
+            // Seed the local alias properties so downloadAndAliasImage reuses it offline
+            daemon.client().setImageProperties("fp-test-base", Map.of(
+                    BuildCommand.IMAGE_TAG_PROPERTY, "v1",
+                    BuildCommand.IMAGE_SOURCE_PROPERTY, "https://example.invalid/fedora-test-base.tar.xz",
+                    BuildCommand.IMAGE_PROJECT_PROPERTY, ""));
+
+            var recorded = RecordingOutput.during(() -> cmd.buildSingleImage(def, Map.of("tpl-minimal-test", def)));
+
+            assertEquals(List.of("tpl-minimal-test-rebuilding start", "tpl-minimal-test-rebuilding stop"),
+                    daemon.stateActions(), "container build from scratch should start once and stop once at the end");
+            assertTrue(recorded.events().stream().noneMatch(e -> e.msg() != null && e.msg().contains("Restarting")),
+                    () -> "no restart step should be emitted: " + recorded);
+
+            var atStart = configAtStart.get();
+            assertNotNull(atStart, "startBuild should have been called");
+            var config = atStart.path("config");
+            assertEquals(dev.incusspawn.config.HostResourceSetup.RAW_IDMAP, config.path("raw.idmap").asText());
+            assertEquals("165536", config.path("security.idmap.size").asText());
+            assertEquals("true", config.path("security.nesting").asText());
+            assertEquals("lxc.cap.drop =", config.path("raw.lxc").asText());
+            if (Platform.isLinux()) {
+                assertEquals("true", config.path("security.syscalls.intercept.setxattr").asText());
+            }
+            var tun = atStart.path("devices").path("tun");
+            assertEquals("unix-char", tun.path("type").asText());
+            assertEquals("/dev/net/tun", tun.path("source").asText());
+            assertEquals("/dev/net/tun", tun.path("path").asText());
+            assertEquals("0666", tun.path("mode").asText());
+            assertNotNull(daemon.instance("tpl-minimal-test"), "built template should exist under canonical name");
+        });
+    }
 }

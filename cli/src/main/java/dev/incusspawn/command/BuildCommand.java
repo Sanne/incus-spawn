@@ -1727,12 +1727,7 @@ public class BuildCommand extends BaseCommand {
             copyFromParent(parentSource, buildName, copyPlan);
         }
         if (machineType == MachineType.CONTAINER) {
-            incus.configSet(buildName, "security.idmap.size", "165536");
-            incus.configSet(buildName, "security.nesting", "true");
-            if (Platform.isLinux()) {
-                incus.configSet(buildName, "security.syscalls.intercept.setxattr", "true");
-            }
-            incus.configSet(buildName, "raw.lxc", "lxc.cap.drop =");
+            incus.configUpdate(buildName, containerSecurityConfig(false));
             incus.deviceAdd(buildName, "tun", "unix-char",
                     "source=/dev/net/tun", "path=/dev/net/tun", "mode=0666");
         } else {
@@ -1923,13 +1918,19 @@ public class BuildCommand extends BaseCommand {
 
         requireImageTrustedFor(image, rootDef);
 
-        // Create instance — for VMs, expand the disk before first boot so
-        // cloud-init's growpart module handles partition + filesystem resize.
+        // Create instance and apply all pre-start configuration before the first boot:
+        // for containers, security/idmap config and /dev/net/tun so Incus idmaps the rootfs
+        // once and boots once (matching buildFromParent, with raw.idmap active for boot-time
+        // host resources); for VMs, expand the disk before first boot so growpart resizes it.
         var hostResources = HostResourceSetup.collectEffective(imageDef, defs);
         // Only an image isx imported from a URL comes back on the next build if it is deleted
         var reimportable = prebaked && !isRemoteImage(image);
         var launched = launchBuildInstance(image, buildName, machineType, canonicalName, reimportable, () -> {
-            if (machineType == MachineType.VM) {
+            if (machineType == MachineType.CONTAINER) {
+                incus.configUpdate(buildName, containerSecurityConfig(true));
+                incus.deviceAdd(buildName, "tun", "unix-char",
+                        "source=/dev/net/tun", "path=/dev/net/tun", "mode=0666");
+            } else {
                 incus.deviceConfigSet(buildName, "root", "size", ResourceLimits.defaultDiskLimit());
                 InstanceLifecycle.prepareVmBuild(incus, buildName, vmBuildMemory(imageDef, defs));
             }
@@ -1939,12 +1940,16 @@ public class BuildCommand extends BaseCommand {
         var started = launched.started();
         var dnfCacheWarning = launched.dnfCacheWarning();
         awaitBuildReady(buildName, machineType, started);
-        BuildOutput.stepDone();
-        announceBuildAccounts(imageDef, defs);
-        warnDnfCacheUnavailable(dnfCacheWarning);
 
         var container = new Container(incus, buildName, BuildOutput.bound(), commandLog());
         var flushes = new GuestFlushes(incus, container, machineType);
+        if (machineType == MachineType.CONTAINER) {
+            prepareContainerForPackageInstall(container);
+            incus.waitForSystemd(buildName);
+        }
+        BuildOutput.stepDone();
+        announceBuildAccounts(imageDef, defs);
+        warnDnfCacheUnavailable(dnfCacheWarning);
 
         BuildOutput.stepStart("Installing trust anchors");
         try (var lock = CertificateAuthority.lockTrust(buildName)) {
@@ -1952,26 +1957,7 @@ public class BuildCommand extends BaseCommand {
         }
         BuildOutput.stepDone();
 
-        // Container-only security tweaks: UID mapping, nesting, capability
-        // retention, and setxattr interception. VMs run a full kernel and
-        // don't need any of these. Restart activates the new config.
         if (machineType == MachineType.CONTAINER) {
-            incus.configSet(buildName, "raw.idmap", HostResourceSetup.RAW_IDMAP);
-            incus.configSet(buildName, "security.idmap.size", "165536");
-            incus.configSet(buildName, "security.nesting", "true");
-            if (Platform.isLinux()) {
-                incus.configSet(buildName, "security.syscalls.intercept.setxattr", "true");
-            }
-            incus.configSet(buildName, "raw.lxc", "lxc.cap.drop =");
-            prepareContainerForPackageInstall(container);
-
-            BuildOutput.stepStart("Restarting the build");
-            incus.stop(buildName);
-            incus.deviceAdd(buildName, "tun", "unix-char",
-                    "source=/dev/net/tun", "path=/dev/net/tun", "mode=0666");
-            InstanceLifecycle.startForUse(incus, buildName, machineType, BuildOutput.bound());
-            incus.waitForSystemd(buildName);
-            BuildOutput.stepDone();
             waitForIpv4(container);
         }
 
@@ -2535,6 +2521,26 @@ public class BuildCommand extends BaseCommand {
         }
         BuildOutput.step(broken + "; removed it, fetching it again.");
         return true;
+    }
+
+    /**
+     * Container-only security settings applied before a build starts: UID mapping (when building
+     * from scratch, before a parent copy carries it), nesting, capability retention, and setxattr
+     * interception on Linux. Sent in one PATCH before the first boot so Incus applies the idmap
+     * once and never restarts the build container.
+     */
+    static Map<String, Object> containerSecurityConfig(boolean includeRawIdmap) {
+        var config = new LinkedHashMap<String, Object>();
+        if (includeRawIdmap) {
+            config.put("raw.idmap", HostResourceSetup.RAW_IDMAP);
+        }
+        config.put("security.idmap.size", "165536");
+        config.put("security.nesting", "true");
+        if (Platform.isLinux()) {
+            config.put("security.syscalls.intercept.setxattr", "true");
+        }
+        config.put("raw.lxc", "lxc.cap.drop =");
+        return config;
     }
 
     private void prepareContainerForPackageInstall(Container container) {
