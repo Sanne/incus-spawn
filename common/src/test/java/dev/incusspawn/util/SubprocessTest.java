@@ -109,6 +109,8 @@ class SubprocessTest {
                         .untilCancelled(action -> { synchronized (cancel) { cancel.add(action); } })
                         .noInput().discard().run()));
         long pid = childPid(pidFile);
+        // The pid file can come before run() has registered its cancel: a cancel then would reach nothing
+        Eventually.await("run() registered its cancel", () -> { synchronized (cancel) { return !cancel.isEmpty(); } });
         synchronized (cancel) {
             cancel.forEach(Runnable::run);
         }
@@ -192,9 +194,11 @@ class SubprocessTest {
     @Test
     void aCancelSourceThatThrowsStillStopsTheProcess() {
         var started = new AtomicReference<List<ProcessHandle>>();
+        var before = ProcessHandle.current().children().map(ProcessHandle::pid).toList();
         var error = assertThrows(IllegalStateException.class, () -> Subprocess.command(List.of("sleep", "2796"))
                 .untilCancelled(action -> {
-                    started.set(ProcessHandle.current().children().toList());
+                    // Its own sleep alone: another test's leftover child is not this one's
+                    started.set(ProcessHandle.current().children().filter(c -> !before.contains(c.pid())).toList());
                     throw new IllegalStateException("the source failed");
                 })
                 .noInput().discard().run());
