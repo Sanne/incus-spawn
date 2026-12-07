@@ -45,7 +45,7 @@ public final class VmManager {
 
     /** Where forwarder streams are leaking, inferred from host vs in-guest connection counts. */
     public enum LeakLayer {
-        FORWARDER("forwarder is lingering children (link 3) — the in-VM forwarder-restart clears it"),
+        FORWARDER("the in-VM forwarder holds connections whose close was lost (link 3) — the in-VM forwarder-restart clears it"),
         LAUNCHER("the VM's launcher holds connections the guest has closed (link 2) — a VM restart is required");
         public final String description;
         LeakLayer(String description) { this.description = description; }
@@ -58,7 +58,7 @@ public final class VmManager {
 
     /**
      * Determine which tunnel layer is responsible for a leak using the launcher's relay count
-     * and the in-guest forwarder socat count. Returns empty if either count is unavailable.
+     * and the in-guest forwarder count. Returns empty if either count is unavailable.
      */
     public static Optional<LeakLayer> detectLeakLayer() {
         // A launcher whose Incus socket an older isx removed: no count to compare, and a restart
@@ -927,7 +927,7 @@ public final class VmManager {
         return LEGACY_HYPERVISOR.equals(runningLauncher(readPid()));
     }
 
-    // Above this many held vsock connections, the appliance's socat forwarder is
+    // Above this many held vsock connections, the appliance's forwarder is
     // likely leaking streams (it does not reap connections whose close never
     // propagates across the vsock boundary), which degrades new-connection latency.
     public static final int VSOCK_CONN_WARN_THRESHOLD = 64;
@@ -935,7 +935,7 @@ public final class VmManager {
     /**
      * The connections the launcher's relay holds on the Incus socket, as the relay itself counts
      * them on its control socket (macOS only). Each is one host connection and one in-guest
-     * forwarder child; a steadily climbing count is the signature of the forwarder leak. Returns
+     * forwarder connection; a steadily climbing count is the signature of the forwarder leak. Returns
      * -1 if the count can't be read (non-macOS, no launcher answering, or a VM an older isx
      * started under vfkit, which reports none).
      */
@@ -968,8 +968,8 @@ public final class VmManager {
     // Recovery budget for a VM that is up but whose Incus tunnel is not answering. The primary
     // recovery is the agent-driven forwarder restart (~1 s); the grace and backstop are short
     // bounded probes around it. This is deliberately NOT sized to outwait the forwarder's own
-    // `socat -T 180` self-heal: if the agent cannot restart the forwarder and it does not clear
-    // within the budget, we give up so the caller can surface an actionable error rather than
+    // inactivity backstop (`isx-start-vsock-forwarder`): if the agent cannot restart the
+    // forwarder and it does not clear within the budget, we give up so the caller can surface an actionable error rather than
     // blocking the command for minutes.
     private static final int REACHABILITY_GRACE_SECONDS = 10;
     private static final int FORWARDER_RECOVERY_WAIT_SECONDS = 15;
@@ -980,7 +980,7 @@ public final class VmManager {
      *
      * Almost always this means the vsock forwarder is wedged with leaked connections: a tunnel
      * that does not propagate connection close (vfkit's did not) leaves stranded streams that pin host-side fds
-     * and degrade new-connection latency until the forwarder's own {@code socat -T 180} inactivity
+     * and degrade new-connection latency until the forwarder's own inactivity
      * backstop reaps them. Rather than block a command for that long, we give a brief transient a
      * chance to clear, then proactively restart the forwarder via the control agent — an
      * independent vsock port that answers even when the Incus tunnel is wedged, so recovery is

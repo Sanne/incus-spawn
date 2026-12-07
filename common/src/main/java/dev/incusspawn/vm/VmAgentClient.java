@@ -68,7 +68,10 @@ public final class VmAgentClient {
         }
     }
 
-    /** In-guest count of forwarder socat processes, or empty if unavailable/unparseable. */
+    /**
+     * In-guest forwarder count, one plus its open connections (socat's process count on an
+     * appliance from before isx-vsock-forwarder), or empty if unavailable/unparseable.
+     */
     public static OptionalInt socatCount() {
         var resp = send("socat-count");
         if (resp.isEmpty()) return OptionalInt.empty();

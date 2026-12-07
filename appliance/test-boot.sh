@@ -82,7 +82,7 @@ boot_launcher() {
     echo "  backend: $HYPERVISOR (Apple Virtualization.framework)"
     # Forward the in-guest Incus socket to a host Unix socket over vsock, the
     # same way isx does (VmManager). isx.vsock_incus tells vm-init to start the
-    # socat forwarder on that vsock port. We do NOT set isx.smoke_test here: the
+    # forwarder on that vsock port. We do NOT set isx.smoke_test here: the
     # smoke test redirects its output to a serial console that does not exist
     # under the launcher (which uses hvc0), so it blocks boot before ISX READY. The
     # vsock probe below verifies the daemon directly instead, which is the path

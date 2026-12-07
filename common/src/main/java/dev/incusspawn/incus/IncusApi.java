@@ -269,7 +269,7 @@ class IncusApi {
      * connection that sends nothing stalls every <em>new</em> API connection until it speaks or
      * closes. Through vfkit, which ran the VM before isx-vm (#2031), a close was not reliably
      * propagated, so a connect-and-close probe can leave the forwarder holding exactly such a
-     * connection, wedging the whole API until the forwarder's {@code socat -T} reaps it (#774).
+     * connection, wedging the whole API until the forwarder's inactivity backstop reaps it (#774).
      */
     static String diagnoseVsock(Path vsockSocket) {
         return diagnoseVsock(vsockSocket, VmDisk::read);
@@ -319,7 +319,7 @@ class IncusApi {
     }
 
     // An event subscription is quiet for as long as nothing changes, so it needs its own traffic
-    // to survive inactivity reapers (the macOS forwarder's socat -T) and to notice a half-open
+    // to survive inactivity reapers (the macOS guest forwarder's inactivity backstop) and to notice a half-open
     // connection -- a vsock stream can lose its EOF across sleep/resume, leaving the read blocked
     // forever. Incus heartbeats its event listeners with a ping about every 10s (measured on
     // Incus 6.x; answered by UnixWsConnection, or Incus drops the listener), and our own pings
