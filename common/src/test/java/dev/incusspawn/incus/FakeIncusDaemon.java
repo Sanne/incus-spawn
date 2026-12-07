@@ -407,6 +407,14 @@ public final class FakeIncusDaemon implements IncusTransport {
         instances.put(instanceName, instance.with("expanded_devices", expanded.merge(object(instance.path("devices")))));
     }
 
+    /** A file, directory or symlink push to a path containing {@code needle} fails with {@code error}. */
+    public synchronized FakeIncusDaemon refuseFilePushTo(String needle, int status, String error) {
+        refusedFilePushes.put(needle, error(status, error));
+        return this;
+    }
+
+    private final Map<String, RawResponse> refusedFilePushes = new LinkedHashMap<>();
+
     /**
      * Refuse any instance PUT or PATCH whose body contains {@code needle}, as Incus refuses a
      * setting it cannot apply: a 400 and no change.
@@ -788,8 +796,35 @@ public final class FakeIncusDaemon implements IncusTransport {
     public synchronized RawResponse request(String method, String path, String contentType,
                                Map<String, String> extraHeaders, byte[] body) throws IOException {
         requests.add(method + " " + path);
+        if (method.equals("POST") && path.contains("/files?")) {
+            var decoded = java.net.URLDecoder.decode(path, java.nio.charset.StandardCharsets.UTF_8);
+            for (var refusal : refusedFilePushes.entrySet()) {
+                if (decoded.contains(refusal.getKey())) return refusal.getValue();
+            }
+        }
         if (method.equals("POST") && path.contains("/files?") && "directory".equals(extraHeaders.get("X-Incus-type"))) {
             return instances.containsKey(instanceName(path)) ? sync(JqObject.EMPTY) : notFound();
+        }
+        if (method.equals("DELETE") && path.contains("/files?")) {
+            var name = instanceName(path);
+            if (name == null || !instances.containsKey(name)) return notFound();
+            var file = java.net.URLDecoder.decode(path.substring(path.indexOf("path=") + 5),
+                    java.nio.charset.StandardCharsets.UTF_8);
+            return pushed.remove(name + file) != null ? sync(JqObject.EMPTY) : notFound();
+        }
+        if (method.equals("POST") && path.contains("/files?") && "symlink".equals(extraHeaders.get("X-Incus-type"))) {
+            var name = instanceName(path);
+            if (name == null || !instances.containsKey(name)) return notFound();
+            var file = java.net.URLDecoder.decode(path.substring(path.indexOf("path=") + 5),
+                    java.nio.charset.StandardCharsets.UTF_8);
+            // Incus refuses a symlink onto any existing path, as sftp's symlink does
+            if (pushed.containsKey(name + file)) {
+                return error(500, "sftp: \"symlink " + file + ": file exists\" (SSH_FX_FAILURE)");
+            }
+            // A symlink is kept as a push of its target, with the mode "symlink"
+            pushed.put(name + file, new Pushed("symlink",
+                    new String(body != null ? body : new byte[0], java.nio.charset.StandardCharsets.UTF_8)));
+            return sync(JqObject.EMPTY);
         }
         if (method.equals("POST") && path.contains("/files?") && "file".equals(extraHeaders.get("X-Incus-type"))) {
             var name = instanceName(path);
@@ -865,8 +900,17 @@ public final class FakeIncusDaemon implements IncusTransport {
         return new ExecSocket(execStdout.getOrDefault(secret, new byte[0]), execStdinSecrets.contains(secret));
     }
 
-    private synchronized void stdinFrame(int length) {
+    private synchronized void stdinFrame(byte[] data, int offset, int length) {
         execStdinFrames.add(length);
+        execStdin.write(data, offset, length);
+    }
+
+    /** What {@link #execStdin()} returns. */
+    private final java.io.ByteArrayOutputStream execStdin = new java.io.ByteArrayOutputStream();
+
+    /** Every byte sent to a served exec's stdin, all execs together, in order. */
+    public synchronized byte[] execStdin() {
+        return execStdin.toByteArray();
     }
 
     /** The size of every frame sent to a served exec's stdin, in order. */
@@ -920,7 +964,7 @@ public final class FakeIncusDaemon implements IncusTransport {
         @Override public byte[] readMessage() { return readPayload(); }
         @Override public long millisSinceLastReceived() { return 0; }
         @Override public synchronized boolean hasUnread() { return pending != null; }
-        @Override public void sendData(byte[] data, int offset, int length) { if (stdin) stdinFrame(length); }
+        @Override public void sendData(byte[] data, int offset, int length) { if (stdin) stdinFrame(data, offset, length); }
         @Override public void sendPing() {}
         @Override public void sendClose() {}
         @Override public void close() {}

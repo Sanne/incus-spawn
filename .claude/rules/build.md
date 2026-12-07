@@ -290,4 +290,6 @@ Base images pass `BuildProgress.TransferProgress`, which the `runLiveStep` step'
 The Incus import that follows is a separate spinner showing elapsed time.
 YAML tool downloads may be exposed as a file via `destination_file`, extracted, or both.
 Containers receive files directly and host-extracted archive contents recursively; VMs use temporary read-only mounts and copy locally to avoid slow incus-agent file transfers over vsock.
+A container gets a host directory as one tar stream into its GNU tar, or a file at a time without it (design/templates.md "A directory is pushed as one tar stream").
+A tool archive's symlinks go in as symlinks: never push one in a way that reads the file it names on the host, which a crafted archive could point at a host file.
 This avoids needing curl inside containers, while `extract_in_container` remains available when extraction must happen there.
