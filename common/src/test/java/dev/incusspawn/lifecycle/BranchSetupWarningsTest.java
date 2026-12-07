@@ -129,7 +129,7 @@ class BranchSetupWarningsTest {
                 .pollUntilReadyOutput(eq("dev-1"), anyInt(), anyMap(), any(String[].class));
         // A sibling's address, which the guest put on one of its interfaces: never asked for
         doReturn("10.166.11.250").when(incus).getContainerIpv4("dev-1");
-        var prefetched = new RuntimeSetup.RuntimeConfig(null, true, null, null, null, null, "10.166.11.9", null, null);
+        var prefetched = new RuntimeSetup.RuntimeConfig(null, true, null, null, null, null, "10.166.11.9", "", null, null);
 
         RuntimeSetup.setupRuntime(incus, "dev-1", NetworkMode.FULL, prefetched, null, false, List.of(),
                 RecordingOutput.QUIET);

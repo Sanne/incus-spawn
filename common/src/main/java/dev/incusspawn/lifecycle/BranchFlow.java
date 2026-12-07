@@ -770,7 +770,10 @@ public final class BranchFlow {
 
         if (networkMode != NetworkMode.AIRGAP) {
             CertificateAuthority.fixContainerCaIfNeeded(incus, name, booted, BuildOutput::warn);
-            ProxyConfig.fixResolvConfIfNeeded(incus, name, booted);
+            // setupRuntime's script already wrote the nameserver when the branch recorded its gateway
+            if (RuntimeSetup.resolvConfFix(prefetched.staticGateway()) == null) {
+                ProxyConfig.fixResolvConfIfNeeded(incus, name, booted);
+            }
             // The template baked its own account's identity; a branch pinned to a different one
             // must not commit under it. Re-derived here rather than only on the next
             // InstancePrep, so an instance used via incus exec, SSH or an IDE is right too.

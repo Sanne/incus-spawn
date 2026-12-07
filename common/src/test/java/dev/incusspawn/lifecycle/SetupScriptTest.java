@@ -33,7 +33,7 @@ class SetupScriptTest {
     private static final String KEY = "ssh-ed25519 AAAAC3Nza managed@isx";
 
     private static RuntimeSetup.RuntimeConfig prefetched(String terminfo) {
-        return new RuntimeSetup.RuntimeConfig(null, true, null, null, null, terminfo, "10.0.0.2", null, null);
+        return new RuntimeSetup.RuntimeConfig(null, true, null, null, null, terminfo, "10.0.0.2", "", null, null);
     }
 
     private static int syntaxCheck(String script) throws Exception {
@@ -54,6 +54,29 @@ class SetupScriptTest {
         // A terminfo line equal to the default delimiter must not end the heredoc early.
         assertTrue(script.contains("<< 'INCUS_EOF_'"));
         assertFalse(script.contains("/tmp/.isx-terminfo.src"), "nothing is pushed any more");
+    }
+
+    /**
+     * A networked branch's nameserver is the bridge's gateway, written by the setup script itself
+     * rather than by an exec of its own after it. An airgap branch has no NIC and no gateway to ask.
+     */
+    @Test
+    void writesTheGatewaysNameserverForANetworkedBranchOnly(@TempDir Path dir) throws Exception {
+        var prefetched = new RuntimeSetup.RuntimeConfig(null, false, null, null, null, null, "10.166.11.7",
+                "10.166.11.1", null, null);
+        var resolv = dir.resolve("resolv.conf");
+        Files.writeString(resolv, "nameserver 192.168.1.1\n");
+        var fix = RuntimeSetup.resolvConfFix("10.166.11.1");
+
+        assertTrue(RuntimeSetup.buildSetupScript(prefetched, null, NetworkMode.FULL, List.of()).contains(fix + "\n"));
+        var write = new ProcessBuilder("sh", "-c", fix.replace("/etc/resolv.conf", resolv.toString())).start();
+        assertEquals(0, write.waitFor());
+        assertEquals("nameserver 10.166.11.1\n", Files.readString(resolv));
+
+        assertFalse(RuntimeSetup.buildSetupScript(prefetched, null, NetworkMode.AIRGAP, List.of()).contains("resolv.conf"),
+                "an airgap branch has no DNS server to name");
+        assertFalse(RuntimeSetup.buildSetupScript(prefetched(null), null, NetworkMode.FULL, List.of()).contains("resolv.conf"),
+                "without a recorded gateway the branch checks resolv.conf after the script, reading the bridge");
     }
 
     @Test
