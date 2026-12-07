@@ -145,9 +145,12 @@ public class InstancePrep {
         }
 
         boolean wasStopped = "Stopped".equalsIgnoreCase(instance.path("status").asText(""));
-        readyForUse(incus, name, instance, machineType, out);
-        if (wasStopped) {
-            // An airgap instance started in readyForUse now has a Running status for downstream callers
+        var started = readyForUse(incus, name, instance, machineType, out);
+        if (started != null) {
+            instance = started;
+        } else if (wasStopped) {
+            // A VM's start reads nothing once it answers (recordSecretBoot never stamps a VM), nor
+            // does a container's whose read failed: read it again for its Running status
             instance = incus.instanceMetadata(name);
         }
         return new Prepared(templateName, instance);
@@ -165,15 +168,17 @@ public class InstancePrep {
      *
      * @param instance the instance as read after the repairs before it
      * @param out      the start's and the reconcile's progress and warnings
+     * @return the instance read after starting a stopped container, or null if none was read
      */
-    public static void readyForUse(IncusClient incus, String name, JqValue instance, MachineType machineType,
-                                   Output out) {
-        InstanceLifecycle.ensureReady(incus, name, instance, machineType, out);
+    public static JqValue readyForUse(IncusClient incus, String name, JqValue instance, MachineType machineType,
+                                      Output out) {
+        var started = InstanceLifecycle.ensureReady(incus, name, instance, machineType, out);
         // From the same read: what ensureReady writes is none of what the reconcile looks at
         InstanceLifecycle.reconcileAccountIdentities(incus, name, instance, out);
         ZmxSocketForward.ensureSymlink(name, out);
         // The host halves of its tools (#1720): nothing to run once done, read from this instance
         HostIntegration.startedAll(incus, name, instance, out);
+        return started;
     }
 
     /**
@@ -207,7 +212,7 @@ public class InstancePrep {
         if (stopped) {
             mutated = fixStaticIpMismatch(incus, name, instance, machineType, out);
         }
-        var postCa = fixCaMismatch(incus, name, instance, stopped, machineType, out);
+        var postCa = fixCaMismatch(incus, name, instance, stopped, mutated, machineType, out);
         if (postCa != null) {
             instance = postCa;
             stopped = false;
@@ -230,6 +235,8 @@ public class InstancePrep {
         } catch (Exception e) {
             out.output().warn("Could not move " + name + " to the bridge's current subnet: " + e.getMessage(),
                     "It may not reach the network until it is moved. The next 'isx shell " + name + "' tries again.");
+            // The move may have rewritten the NIC before it failed: the caller's read is stale
+            return true;
         }
         return false;
     }
@@ -243,14 +250,18 @@ public class InstancePrep {
         }
     }
 
+    /** @param moved whether {@link #fixStaticIpMismatch} rewrote, or may have rewritten, the instance since {@code instance} was read */
     private static JqValue fixCaMismatch(IncusClient incus, String container, JqValue instance,
-                                         boolean stopped, MachineType machineType, Notices out) {
+                                         boolean stopped, boolean moved, MachineType machineType, Notices out) {
         // Ensure the container is running so we can push the cert
         JqValue started = null;
         if (stopped) {
             // A header, as ensureReady's start has: the start's own steps go under it
             out.output().header("Starting " + container, null);
-            started = InstanceLifecycle.startForUse(incus, container, machineType, out.output());
+            // A moved instance is started from a fresh read: the old one names the old address,
+            // which the readiness wait would pin SSH to
+            started = moved ? InstanceLifecycle.startForUse(incus, container, machineType, out.output())
+                    : InstanceLifecycle.startForUse(incus, container, instance, machineType, out.output());
             if (started == null) {
                 started = incus.instanceMetadata(container);
             }

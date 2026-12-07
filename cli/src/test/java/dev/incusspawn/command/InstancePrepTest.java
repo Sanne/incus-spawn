@@ -81,6 +81,40 @@ class InstancePrepTest {
         assertEquals(List.of(NAME + " start"), daemon.stateActions());
     }
 
+    /**
+     * A stopped instance moved to the bridge's current subnet is started from a fresh read, never
+     * from the one taken before the move: the start's readiness wait pins SSH and its host key
+     * to the address that read names. One that did not move reuses the caller's read.
+     */
+    @Test
+    void aMovedInstanceIsStartedFromAReadAfterTheMove() {
+        assertEquals("re-read", startUsedBy(true));
+        assertEquals("reused", startUsedBy(false));
+    }
+
+    private static String startUsedBy(boolean moves) {
+        var daemon = new FakeIncusDaemon().container(NAME, Map.of(Metadata.STATIC_IP, "10.1.0.5"));
+        try (var network = org.mockito.Mockito.mockStatic(dev.incusspawn.lifecycle.InstanceNetwork.class,
+                     org.mockito.Mockito.CALLS_REAL_METHODS);
+             var lifecycle = org.mockito.Mockito.mockStatic(dev.incusspawn.lifecycle.InstanceLifecycle.class,
+                     org.mockito.Mockito.CALLS_REAL_METHODS)) {
+            network.when(() -> dev.incusspawn.lifecycle.InstanceNetwork.fixStaticIpIfNeeded(
+                    org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(NAME),
+                    org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(moves);
+            lifecycle.when(() -> dev.incusspawn.lifecycle.InstanceLifecycle.startForUse(
+                    org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(NAME),
+                    org.mockito.ArgumentMatchers.any(MachineType.class), org.mockito.ArgumentMatchers.any()))
+                    .thenThrow(new IllegalStateException("re-read"));
+            lifecycle.when(() -> dev.incusspawn.lifecycle.InstanceLifecycle.startForUse(
+                    org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(NAME),
+                    org.mockito.ArgumentMatchers.any(io.hyperfoil.tools.jjq.value.JqValue.class),
+                    org.mockito.ArgumentMatchers.any(MachineType.class), org.mockito.ArgumentMatchers.any()))
+                    .thenThrow(new IllegalStateException("reused"));
+            return assertThrows(IllegalStateException.class, () -> InstancePrep.repairBeforeUse(daemon.client(),
+                    NAME, MachineType.CONTAINER, notices(RecordingOutput.QUIET))).getMessage();
+        }
+    }
+
     /** The TUI owns the terminal while it repairs: a refused re-arm goes to its sink, not stderr. */
     @Test
     void aRefusedReArmIsReportedToTheStartSink() {
