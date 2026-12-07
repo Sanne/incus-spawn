@@ -283,10 +283,13 @@ public final class GitRemoteUtils {
         command.add("-C");
         command.add(repoDir.toString());
         command.addAll(List.of(gitArgs));
-        return switch (Subprocess.command(command).timeout(LOCAL_GIT_LIMIT).noInput().merged(LOCAL_GIT_OUTPUT).run()) {
-            case Subprocess.Outcome.Exited e -> new ExecResult(e.code() == 0, e.out().stdout().strip());
+        // Apart: a warning on stderr must not become part of a value a caller parses, such as
+        // rev-parse's "true" or a config setting; a failure shows both
+        return switch (Subprocess.command(command).timeout(LOCAL_GIT_LIMIT).noInput().capture(LOCAL_GIT_OUTPUT, LOCAL_GIT_OUTPUT).run()) {
+            case Subprocess.Outcome.Exited e when e.code() == 0 -> new ExecResult(true, e.out().stdout().strip());
+            case Subprocess.Outcome.Exited e -> new ExecResult(false, (e.out().stdout().strip() + "\n" + e.out().stderr().strip()).strip());
             case Subprocess.Outcome.FailedToStart f -> new ExecResult(false, "", "could not run git: " + f.cause().getMessage(), null);
-            case Subprocess.Outcome.TimedOut t -> new ExecResult(false, t.partial().stdout().strip(),
+            case Subprocess.Outcome.TimedOut t -> new ExecResult(false, (t.partial().stdout().strip() + "\n" + t.partial().stderr().strip()).strip(),
                     "git did not finish in " + t.after().toSeconds() + " seconds", null);
             case Subprocess.Outcome.Interrupted i -> new ExecResult(false, "", "interrupted", null);
             case Subprocess.Outcome.Cancelled c -> new ExecResult(false, "", "cancelled", null);
