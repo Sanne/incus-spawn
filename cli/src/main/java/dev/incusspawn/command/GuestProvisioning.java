@@ -317,8 +317,6 @@ public class GuestProvisioning {
 
     static void writeEnvFile(Container container, ImageDef imageDef, Map<String, ImageDef> defs,
                                List<ResolvedTool> allTools, String canonicalName) {
-        // Before anything a login shell runs reads TRUST_ENV: verify commands, primes.
-        assertSystemStoreExists(container);
         var resolver = new EnvResolver();
 
         resolver.add(EnvEntry.set("ISX_CONTAINER", "${HOSTNAME}").expandingAtLogin(), "built-in");
@@ -341,8 +339,15 @@ public class GuestProvisioning {
         // tool's own value for the same variable keeps precedence over isx's default.
         TRUST_ENV.forEach((name, value) -> resolver.add(EnvEntry.setIfUnset(name, value), "built-in trust"));
 
-        var script = resolver.resolve();
-        container.writeFile(dev.incusspawn.config.EnvResolver.GUEST_PATH, script);
+        // Before anything a login shell runs reads TRUST_ENV (verify commands, primes), and in
+        // the same exec: a missing store stops the script before isx-env.sh is written.
+        var path = EnvResolver.GUEST_PATH;
+        var written = container.sh(SYSTEM_STORE_CHECK + Container.writeFileScript(path, resolver.resolve()));
+        if (written.exitCode() == MISSING_STORE_EXIT) {
+            throw new IncusException("The base image has no system CA store at "
+                    + written.stdout().strip() + " (what ca-certificates' update-ca-trust extracts)");
+        }
+        written.assertSuccess("Failed to write file in container: " + path);
     }
 
     /**
@@ -470,20 +475,19 @@ public class GuestProvisioning {
         return Collections.unmodifiableMap(env);
     }
 
+    /** How {@link #SYSTEM_STORE_CHECK} exits when a store is missing, the store's path on its stdout. */
+    static final int MISSING_STORE_EXIT = 66;
+
     /**
-     * Fails the build when the base image lacks the bundle {@link #TRUST_ENV} points at, which
-     * would make every TLS call that reads those variables fail, or the Java store
-     * {@code isx-trust} links JDKs to, which would leave every JDK it finds on its vendor roots
-     * (#713). {@code update-ca-trust} writes both on every Fedora. A missing
-     * {@link #SYSTEM_CERT_DIR} is only skipped by OpenSSL, so it is not checked.
+     * Stops the script that follows it, printing the first store the base image lacks: the
+     * bundle {@link #TRUST_ENV} points at, which would make every TLS call that reads those
+     * variables fail, or the Java store {@code isx-trust} links JDKs to, which would leave every
+     * JDK it finds on its vendor roots (#713). {@code update-ca-trust} writes both on every
+     * Fedora. A missing {@link #SYSTEM_CERT_DIR} is only skipped by OpenSSL, so it is not checked.
      */
-    static void assertSystemStoreExists(Container container) {
-        for (var store : List.of(SYSTEM_PEM_BUNDLE, SYSTEM_JAVA_STORE)) {
-            container.exec("test", "-s", store)
-                    .assertSuccess("The base image has no system CA store at " + store
-                            + " (what ca-certificates' update-ca-trust extracts)");
-        }
-    }
+    static final String SYSTEM_STORE_CHECK = "for s in " + Container.shellQuote(SYSTEM_PEM_BUNDLE) + " "
+            + Container.shellQuote(SYSTEM_JAVA_STORE) + "; do test -s \"$s\" || { printf '%s\\n' \"$s\"; exit "
+            + MISSING_STORE_EXIT + "; }; done; ";
 
     private static final String TRUST_ENVIRONMENT_D_CONTENT = buildTrustEnvironmentD();
     private static final String TRUST_SYSTEM_CONF_D_CONTENT = "[Manager]\nDefaultEnvironment="

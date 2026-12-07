@@ -1,6 +1,7 @@
 package dev.incusspawn.command;
 
 import dev.incusspawn.config.EnvEntry;
+import dev.incusspawn.config.EnvResolver;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;
@@ -162,19 +163,34 @@ class TrustBindingsTest {
 
     @ParameterizedTest
     @ValueSource(strings = {PEM, JAVA_STORE})
-    void buildFailsBeforeWritingTheVariablesWhenTheBaseImageLacksAStore(String store) {
+    void buildFailsBeforeWritingTheVariablesWhenTheBaseImageLacksAStore(String store, @TempDir Path root)
+            throws Exception {
+        // The guest's scripts run in a real shell, with /etc under root: only the other store exists.
+        for (var present : List.of(PEM, JAVA_STORE)) {
+            if (present.equals(store)) continue;
+            var file = root.resolve(present.substring(1));
+            Files.createDirectories(file.getParent());
+            Files.writeString(file, "x");
+        }
         var incus = mock(IncusClient.class);
-        when(incus.shellExec(anyString(), any(String[].class))).thenAnswer(inv ->
-                List.of(inv.getArguments()).contains(store) ? new IncusClient.ExecResult(1, "", "") : OK);
+        when(incus.shellExec(anyString(), any(String[].class))).thenAnswer(inv -> {
+            var command = List.of(inv.getArguments()).subList(1, inv.getArguments().length).stream()
+                    .map(String.class::cast).map(a -> a.replace("'/etc/", "'" + root + "/etc/")).toList();
+            var errFile = Files.createTempFile(root, "stderr", "");
+            var process = new ProcessBuilder(command).redirectError(errFile.toFile()).start();
+            var out = new String(process.getInputStream().readAllBytes());
+            var exit = process.waitFor();
+            return new IncusClient.ExecResult(exit, out, Files.readString(errFile));
+        });
         var container = new Container(incus, "test");
         var imageDef = new ImageDef();
         imageDef.setName("tpl-x");
 
         var e = assertThrows(RuntimeException.class, () ->
                 GuestProvisioning.writeEnvFile(container, imageDef, Map.of("tpl-x", imageDef), List.of(), "tpl-x"));
-        assertTrue(e.getMessage().contains(store), e.getMessage());
-        var all = String.join("\n", writtenScripts(incus));
-        assertFalse(all.contains("isx-env.sh"), all);
+        assertTrue(e.getMessage().contains("no system CA store at " + root + store), e.getMessage());
+        assertFalse(Files.exists(root.resolve(EnvResolver.GUEST_PATH.substring(1))));
+        verify(incus, times(1)).shellExec(anyString(), any(String[].class));
     }
 
     @Test
