@@ -8,13 +8,14 @@ import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.HostPath;
 import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.util.Privilege;
+import dev.incusspawn.util.Subprocess;
 import org.aesh.command.CommandDefinition;
 import org.aesh.command.CommandResult;
 import org.aesh.command.option.Argument;
 import org.aesh.command.option.Option;
 
 import java.io.File;
-import java.io.IOException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -173,21 +174,22 @@ public class McpCommand extends BaseCommand {
          */
         Ran run(List<String> command, File directory) {
             Privilege.check(command);
-            try {
-                var process = new ProcessBuilder(command)
-                        .directory(directory)
-                        .redirectInput(ProcessBuilder.Redirect.from(new File("/dev/null")))
-                        .redirectErrorStream(true)
-                        .start();
-                var output = new String(process.getInputStream().readAllBytes());
-                return new Ran(process.waitFor(), output);
-            } catch (IOException e) {
-                return new Ran(-1, e.getMessage() == null ? "" : e.getMessage());
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return new Ran(-1, "interrupted");
-            }
+            var ready = Subprocess.command(command).timeout(CLIENT_LIMIT).noInput().merged(CLIENT_OUTPUT_LIMIT);
+            if (directory != null) ready.directory(directory.toPath());
+            return switch (ready.run()) {
+                case Subprocess.Outcome.Exited e -> new Ran(e.code(), e.out().stdout());
+                case Subprocess.Outcome.TimedOut t -> new Ran(-1, (t.partial().stdout().strip() + "\ngave no answer in "
+                        + t.after().toSeconds() + " seconds").strip());
+                case Subprocess.Outcome.Cancelled c -> new Ran(-1, "cancelled");
+                case Subprocess.Outcome.Interrupted i -> new Ran(-1, "interrupted");
+                case Subprocess.Outcome.FailedToStart f -> new Ran(-1, f.cause().getMessage() == null ? "" : f.cause().getMessage());
+            };
         }
+
+        /** How long a client's CLI may take to add or remove an entry: it writes one settings file, in a second or two. */
+        static final Duration CLIENT_LIMIT = Duration.ofMinutes(2);
+        /** The most of a client's answer kept, its end: only its last words are shown. */
+        private static final int CLIENT_OUTPUT_LIMIT = 64 * 1024;
     }
 
     /**

@@ -11,11 +11,13 @@ import dev.incusspawn.Platform;
 import dev.incusspawn.util.HostLock;
 import dev.incusspawn.util.HostPath;
 import dev.incusspawn.util.Output;
+import dev.incusspawn.util.Subprocess;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BooleanSupplier;
@@ -194,18 +196,19 @@ public final class ProxyService {
             command.add("-p");
             command.add(property);
         }
-        try {
-            var pb = new ProcessBuilder(command);
-            pb.redirectError(ProcessBuilder.Redirect.DISCARD);
-            var process = pb.start();
-            var output = new String(process.getInputStream().readAllBytes()).strip();
-            return process.waitFor() == 0 ? output : null;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return null;
-        } catch (Exception e) {
-            return null;
-        }
+        var exited = serviceQuery(Subprocess.command(command).timeout(SERVICE_LIMIT).noInput()
+                .capture(SERVICE_OUTPUT_LIMIT, 0));
+        return exited != null && exited.code() == 0 ? exited.out().stdout().strip() : null;
+    }
+
+    /** How long a service manager may take to answer or act: systemd and launchd answer in well under a second. */
+    static final Duration SERVICE_LIMIT = Duration.ofSeconds(30);
+    /** The most of a service manager's answer kept, its end; {@code launchctl print} is a few KiB. */
+    private static final int SERVICE_OUTPUT_LIMIT = 1024 * 1024;
+
+    /** How {@code command} exited, or null when it did not run to an exit: it could not start, timed out or was interrupted. */
+    private static Subprocess.Outcome.Exited serviceQuery(Subprocess.Ready command) {
+        return command.run() instanceof Subprocess.Outcome.Exited exited ? exited : null;
     }
 
     /**
@@ -297,19 +300,9 @@ public final class ProxyService {
 
     /** What {@code systemctl --user is-active} prints for the unit, or null when it cannot be read. */
     private static String systemdActiveState() {
-        try {
-            var pb = new ProcessBuilder("systemctl", "--user", "is-active", SERVICE_NAME);
-            pb.redirectErrorStream(true);
-            var process = pb.start();
-            var output = new String(process.getInputStream().readAllBytes()).strip();
-            process.waitFor();
-            return output;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return null;
-        } catch (Exception e) {
-            return null;
-        }
+        var exited = serviceQuery(Subprocess.command(List.of("systemctl", "--user", "is-active", SERVICE_NAME))
+                .timeout(SERVICE_LIMIT).noInput().merged(SERVICE_OUTPUT_LIMIT));
+        return exited == null ? null : exited.out().stdout().strip();
     }
 
     private static final int REQUIRED_JAVA_MAJOR = 25;
@@ -940,17 +933,17 @@ public final class ProxyService {
     }
 
     private static long findProxyPid() {
-        try {
-            var pb = new ProcessBuilder("fuser", ProxyConfig.DEFAULT_HEALTH_PORT + "/tcp");
-            pb.redirectErrorStream(false);
-            var process = pb.start();
-            // fuser sends port label to stderr, PIDs to stdout
-            var stdout = new String(process.getInputStream().readAllBytes()).strip();
-            process.getErrorStream().readAllBytes();
-            if (process.waitFor() == 0 && !stdout.isBlank()) {
+        // fuser sends port label to stderr, PIDs to stdout
+        var exited = serviceQuery(Subprocess.command(List.of("fuser", ProxyConfig.DEFAULT_HEALTH_PORT + "/tcp"))
+                .timeout(SERVICE_LIMIT).noInput().capture(SERVICE_OUTPUT_LIMIT, 0));
+        var stdout = exited == null ? "" : exited.out().stdout().strip();
+        if (exited != null && exited.code() == 0 && !stdout.isBlank()) {
+            try {
                 return Long.parseLong(WHITESPACE.split(stdout)[0]);
+            } catch (NumberFormatException ignored) {
+                // Not a pid: none found
             }
-        } catch (Exception ignored) {}
+        }
         return -1;
     }
 
@@ -980,13 +973,14 @@ public final class ProxyService {
                         + REQUIRED_JAVA_MAJOR + "+.";
             }
 
-            var pb = new ProcessBuilder(javaBin, "-version");
-            pb.redirectErrorStream(true);
-            var process = pb.start();
-            var output = new String(process.getInputStream().readAllBytes()).strip();
-            if (process.waitFor() != 0) {
+            var exited = serviceQuery(Subprocess.command(List.of(javaBin, "-version"))
+                    .timeout(SERVICE_LIMIT).noInput().merged(SERVICE_OUTPUT_LIMIT));
+            // Could not start, timed out or interrupted: it cannot tell, so let it proceed and fail naturally
+            if (exited == null) return null;
+            if (exited.code() != 0) {
                 return "Could not determine Java version for " + javaBin;
             }
+            var output = exited.out().stdout().strip();
             var vmatch = output.lines()
                     .map(JAVA_VERSION::matcher)
                     .filter(java.util.regex.Matcher::find)
@@ -1069,21 +1063,12 @@ public final class ProxyService {
 
     /** The service's last journal lines, none when the journal is empty or cannot be read. */
     private static List<String> journal() {
-        try {
-            var pb = new ProcessBuilder(
-                    "journalctl", "--user", "-u", SERVICE_NAME, "--no-pager", "-n", "10");
-            pb.redirectErrorStream(true);
-            var process = pb.start();
-            var output = new String(process.getInputStream().readAllBytes()).strip();
-            process.waitFor();
-            // journalctl's own words for an empty journal say nothing of why
-            return output.isBlank() || output.equals("-- No entries --") ? List.of() : output.lines().toList();
-        } catch (IOException e) {
-            return List.of();
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return List.of();
-        }
+        var exited = serviceQuery(Subprocess.command(
+                        List.of("journalctl", "--user", "-u", SERVICE_NAME, "--no-pager", "-n", "10"))
+                .timeout(SERVICE_LIMIT).noInput().merged(SERVICE_OUTPUT_LIMIT));
+        var output = exited == null ? "" : exited.out().stdout().strip();
+        // journalctl's own words for an empty journal say nothing of why
+        return output.isBlank() || output.equals("-- No entries --") ? List.of() : output.lines().toList();
     }
 
     /** The installed {@code isx} to point services and clients at, or null if none is found. */
@@ -1243,15 +1228,15 @@ public final class ProxyService {
 
     /** Raw {@code launchctl print} output for the proxy job, or null if not running or not found. */
     private static String proxyJobPrintOutput() {
+        String uid;
         try {
-            var pb = new ProcessBuilder("launchctl", "print", "gui/" + getUid() + "/" + PROXY_LABEL);
-            pb.redirectErrorStream(true);
-            var process = pb.start();
-            var output = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-            return process.waitFor() == 0 ? output : null;
-        } catch (Exception e) {
+            uid = getUid();
+        } catch (RuntimeException e) {
             return null;
         }
+        var exited = serviceQuery(Subprocess.command(List.of("launchctl", "print", "gui/" + uid + "/" + PROXY_LABEL))
+                .timeout(SERVICE_LIMIT).noInput().merged(SERVICE_OUTPUT_LIMIT));
+        return exited != null && exited.code() == 0 ? exited.out().stdout() : null;
     }
 
     /**
@@ -1680,22 +1665,20 @@ public final class ProxyService {
                 "gui/" + getUid(), PROXY_LABEL, proxyPlistFile());
     }
 
+    /** How long a {@code launchctl} call may take: a {@code bootout} waits for the job to exit, which launchd lets take its exit timeout. */
+    static final Duration LAUNCHCTL_LIMIT = SERVICE_LIMIT.plusSeconds(LAUNCHD_EXIT_TIMEOUT_SECONDS);
+
     private static LaunchdJob.Result launchctl(String... args) {
         var command = new ArrayList<String>();
         command.add("launchctl");
         command.addAll(List.of(args));
-        try {
-            var pb = new ProcessBuilder(command);
-            pb.redirectErrorStream(true);
-            var process = pb.start();
-            var output = new String(process.getInputStream().readAllBytes());
-            return new LaunchdJob.Result(process.waitFor(), output);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return new LaunchdJob.Result(-1, "interrupted");
-        } catch (IOException e) {
-            return new LaunchdJob.Result(-1, e.getMessage());
-        }
+        return switch (Subprocess.command(command).timeout(LAUNCHCTL_LIMIT).noInput().merged(SERVICE_OUTPUT_LIMIT).run()) {
+            case Subprocess.Outcome.Exited e -> new LaunchdJob.Result(e.code(), e.out().stdout());
+            case Subprocess.Outcome.TimedOut t -> new LaunchdJob.Result(-1, "timed out after " + t.after().toSeconds() + " seconds");
+            case Subprocess.Outcome.Cancelled c -> new LaunchdJob.Result(-1, "cancelled");
+            case Subprocess.Outcome.Interrupted i -> new LaunchdJob.Result(-1, "interrupted");
+            case Subprocess.Outcome.FailedToStart f -> new LaunchdJob.Result(-1, f.cause().getMessage());
+        };
     }
 
     private static void pauseBetweenPolls() {
@@ -1708,15 +1691,12 @@ public final class ProxyService {
 
     private static String getUid() {
         try {
-            var pb = new ProcessBuilder("id", "-u");
-            pb.redirectErrorStream(true);
-            var process = pb.start();
-            var uid = new String(process.getInputStream().readAllBytes()).strip();
+            var uid = Subprocess.probe(List.of("id", "-u")).run().orThrow(IllegalStateException::new).out().stdout().strip();
             if (uid.isEmpty() || !uid.chars().allMatch(Character::isDigit)) {
-                throw new RuntimeException("unexpected id -u output: " + uid);
+                throw new IllegalStateException("unexpected id -u output: " + uid);
             }
             return uid;
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             throw new RuntimeException("Cannot determine current UID — launchd service install/uninstall requires a valid UID", e);
         }
     }

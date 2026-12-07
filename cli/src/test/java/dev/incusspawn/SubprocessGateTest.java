@@ -37,14 +37,11 @@ class SubprocessGateTest {
 
     /** Who may still start a process without {@code Subprocess}, each with why. */
     static final Map<String, String> EXEMPT = Map.ofEntries(
-            Map.entry("cli/src/main/java/dev/incusspawn/ai/AiHelpClient.java", NOT_MOVED),
-            Map.entry("cli/src/main/java/dev/incusspawn/command/AgentGitIdentityStep.java", NOT_MOVED),
             Map.entry("cli/src/main/java/dev/incusspawn/command/CredentialSetup.java", TERMINAL),
             Map.entry("cli/src/main/java/dev/incusspawn/command/DoctorCommand.java", TERMINAL),
             Map.entry("cli/src/main/java/dev/incusspawn/command/GroupContinuation.java", TERMINAL),
             Map.entry("cli/src/main/java/dev/incusspawn/command/InitCommand.java", TERMINAL),
             Map.entry("cli/src/main/java/dev/incusspawn/command/LogFollower.java", TERMINAL),
-            Map.entry("cli/src/main/java/dev/incusspawn/command/McpCommand.java", NOT_MOVED),
             Map.entry("cli/src/main/java/dev/incusspawn/command/ProxyStartCommand.java", TERMINAL),
             Map.entry("cli/src/main/java/dev/incusspawn/command/SetupTokenCapture.java", TERMINAL),
             Map.entry("cli/src/main/java/dev/incusspawn/command/TemplatesCommand.java", TERMINAL),
@@ -58,13 +55,10 @@ class SubprocessGateTest {
             Map.entry("common/src/main/java/dev/incusspawn/incus/BtrfsUsage.java", NOT_MOVED),
             Map.entry("common/src/main/java/dev/incusspawn/incus/IncusApi.java", TERMINAL),
             Map.entry("common/src/main/java/dev/incusspawn/incus/InteractiveShell.java", NOT_MOVED),
-            Map.entry("common/src/main/java/dev/incusspawn/lifecycle/InstanceLifecycle.java", NOT_MOVED),
             Map.entry("common/src/main/java/dev/incusspawn/lifecycle/RuntimeSetup.java", NOT_MOVED),
             Map.entry("common/src/main/java/dev/incusspawn/lifecycle/SystemHostCommands.java", NOT_MOVED),
-            Map.entry("common/src/main/java/dev/incusspawn/proxy/ProxyService.java", NOT_MOVED),
             Map.entry("common/src/main/java/dev/incusspawn/ssh/SshKeyManager.java", NOT_MOVED),
             Map.entry("common/src/main/java/dev/incusspawn/tool/YamlToolAction.java", TERMINAL),
-            Map.entry("common/src/main/java/dev/incusspawn/tool/YamlToolSetup.java", NOT_MOVED),
             Map.entry("common/src/main/java/dev/incusspawn/util/MacKeychainTrust.java", NOT_MOVED),
             Map.entry("common/src/main/java/dev/incusspawn/util/SudoPrompt.java", NOT_MOVED),
             Map.entry("common/src/main/java/dev/incusspawn/util/TerminalProgress.java", TERMINAL),

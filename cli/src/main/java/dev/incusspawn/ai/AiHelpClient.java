@@ -13,6 +13,7 @@ import dev.incusspawn.proxy.GoogleAccounts;
 import dev.incusspawn.proxy.ProxyConfig;
 import dev.incusspawn.util.ByteLines;
 import dev.incusspawn.util.OutputFormat;
+import dev.incusspawn.util.Subprocess;
 import dev.incusspawn.util.SystemTrust;
 
 import java.io.IOException;
@@ -26,7 +27,6 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 public class AiHelpClient {
@@ -750,28 +750,29 @@ public class AiHelpClient {
                 Jjq.longOr(reported.getField("output_tokens"), usage.outputTokens()));
     }
 
+    /** How long gcloud may take to print a token: a refresh asks Google, in a second or two. */
+    private static final Duration GCLOUD_LIMIT = Duration.ofSeconds(15);
+    /** The most of gcloud's output kept: a token, or an error of a few lines. */
+    private static final int GCLOUD_OUTPUT = 64 * 1024;
+
     private static String getGcloudAccessToken() throws IOException {
-        try {
-            var pb = new ProcessBuilder("gcloud", "auth", "print-access-token");
-            var process = pb.start();
-            if (!process.waitFor(15, TimeUnit.SECONDS)) {
-                process.destroyForcibly();
-                throw new IOException("gcloud auth print-access-token timed out");
-            }
-            var stdout = new String(process.getInputStream().readAllBytes()).strip();
-            var exitCode = process.exitValue();
-            if (exitCode != 0) {
-                var stderr = new String(process.getErrorStream().readAllBytes()).strip();
-                throw new IOException("gcloud auth print-access-token failed: " + stderr);
-            }
-            if (stdout.isBlank()) {
-                throw new IOException("gcloud returned an empty token. Run 'gcloud auth login'.");
-            }
-            return stdout;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IOException("Interrupted while getting GCP token", e);
+        var outcome = Subprocess.command(List.of("gcloud", "auth", "print-access-token"))
+                .timeout(GCLOUD_LIMIT).noInput().capture(GCLOUD_OUTPUT, GCLOUD_OUTPUT).run();
+        var exited = switch (outcome) {
+            case Subprocess.Outcome.Exited e -> e;
+            case Subprocess.Outcome.TimedOut t -> throw new IOException("gcloud auth print-access-token timed out");
+            case Subprocess.Outcome.Interrupted i -> throw new IOException("Interrupted while getting GCP token");
+            case Subprocess.Outcome.Cancelled c -> throw new IOException("gcloud auth print-access-token was cancelled");
+            case Subprocess.Outcome.FailedToStart f -> throw f.cause();
+        };
+        if (exited.code() != 0) {
+            throw new IOException("gcloud auth print-access-token failed: " + exited.out().stderr().strip());
         }
+        var stdout = exited.out().stdout().strip();
+        if (stdout.isBlank()) {
+            throw new IOException("gcloud returned an empty token. Run 'gcloud auth login'.");
+        }
+        return stdout;
     }
 
     /**
