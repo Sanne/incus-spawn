@@ -17,7 +17,7 @@ Three Maven modules under a parent POM:
   Its test classes are published as a test-jar, which `cli` depends on in test scope, so a command's wiring is tested against the same `FakeIncusDaemon` as `common`'s flows (see design/testing.md "Request budgets").
   The test-jar is built even under `-Dmaven.test.skip=true`, since `cli` could not resolve it otherwise.
 - **`cli`** (`incus-spawn`): the main CLI/TUI binary (`isx`).
-  Depends on common.
+  Depends on common, with no `quarkus-arc` CDI runtime: `IncusSpawn.main` runs directly, so no CDI container starts and the image does not carry one.
   Native image: serial GC, `-Os` (size-optimized); release builds are `-O3` with a PGO profile, see "Profile-guided optimization" below.
 - **`proxy`** (`incus-spawn-proxy`): the standalone MITM proxy binary (`isx-proxy`).
   Depends on common.

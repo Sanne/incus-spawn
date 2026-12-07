@@ -3,7 +3,6 @@ package dev.incusspawn.command;
 import dev.incusspawn.RuntimeServices;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.Metadata;
-import io.quarkus.test.junit.QuarkusTest;
 import org.aesh.AeshRuntimeRunner;
 import org.junit.jupiter.api.*;
 
@@ -13,7 +12,6 @@ import static org.junit.jupiter.api.Assertions.*;
  * Integration tests that build actual templates using a real Incus daemon.
  * Run with: mvn verify -DskipITs=false
  */
-@QuarkusTest
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class TemplateBuildIT {
 
