@@ -12,7 +12,8 @@
 # Installed by `isx build` beside the CA.
 #
 #   isx-trust [DIR...]            bind every runtime found under each DIR (default: the directories
-#                                 `isx build` binds: /usr/lib/jvm /opt /usr/local and the home ones)
+#                                 `isx build` binds: /usr/lib/jvm /opt /usr/local and the home ones);
+#                                 below DIR, the directory names `bind` skips are not walked
 #   isx-trust --settle DIR...     the same, repeated while a runtime that just landed may still be
 #                                 unpacking (run by the isx-trust-*.path units)
 #
@@ -41,9 +42,14 @@ bundle_real=$(readlink -f "$bundle" 2>/dev/null)
 bind() {
     for dir in "$@"; do
         [ -d "$dir" ] || continue
-        find -H "$dir" \( -name cacerts -path '*/lib/security/cacerts' \
+        # The names pruned here are the ones design/proxy.md says a pass skips, and why.
+        # -mindepth 1 keeps the directory given from being pruned, so `isx-trust <dir>` always walks it.
+        find -H "$dir" -mindepth 1 \
+                \( -name full_sources -o -name generated_sources -o -name jmods -o -name legal \
+                -o -name .git -o -name __pycache__ \) -prune \
+                -o \( -name cacerts -path '*/lib/security/cacerts' \
                 -o -name cacert.pem \( -path '*/site-packages/certifi/cacert.pem' \
-                -o -path '*/site-packages/*/certifi/cacert.pem' \) \) 2>/dev/null | while IFS= read -r f; do
+                -o -path '*/site-packages/*/certifi/cacert.pem' \) \) -print 2>/dev/null | while IFS= read -r f; do
             case "$f" in
                 */cacerts) target=$store; target_real=$store_real ;;
                 *) target=$bundle; target_real=$bundle_real ;;

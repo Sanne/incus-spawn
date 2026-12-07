@@ -13,6 +13,7 @@ import org.mockito.ArgumentCaptor;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -451,5 +452,50 @@ class TrustBindingsTest {
     void helperIgnoresAMissingDirectory(@TempDir Path tmp) throws Exception {
         var store = Files.writeString(tmp.resolve("system-cacerts"), "system");
         assertEquals("", run(helper(tmp), store, tmp.resolve("nowhere")));
+    }
+
+    @Test
+    void helperPrunesSourceTreesWhileStillBindingRuntimes(@TempDir Path tmp) throws Exception {
+        var store = Files.writeString(tmp.resolve("system-cacerts"), "system");
+        var realCacerts = Files.writeString(Files.createDirectories(
+                tmp.resolve("jvm/jdk-25/lib/security")).resolve("cacerts"), "vendor");
+        var sourceCacerts = Files.writeString(Files.createDirectories(
+                tmp.resolve("jvm/jdk-25/full_sources/lib/security")).resolve("cacerts"), "source");
+        var skipped = new ArrayList<Path>();
+        for (var name : List.of("generated_sources", "jmods", "legal", ".git", "__pycache__")) {
+            skipped.add(Files.writeString(Files.createDirectories(
+                    tmp.resolve("jvm/jdk-25/" + name + "/lib/security")).resolve("cacerts"), name));
+        }
+
+        run(helper(tmp), store, tmp.resolve("jvm"));
+
+        assertTrue(Files.isSymbolicLink(realCacerts), "real JDK cacerts should be linked");
+        assertFalse(Files.isSymbolicLink(sourceCacerts), "full_sources subtree should be pruned");
+        for (var f : skipped) {
+            assertFalse(Files.isSymbolicLink(f), f + " should be pruned");
+        }
+    }
+
+    @Test
+    void helperStillBindsARuntimeUnderNodeModules(@TempDir Path tmp) throws Exception {
+        var store = Files.writeString(tmp.resolve("system-cacerts"), "system");
+        var bundled = Files.writeString(Files.createDirectories(
+                tmp.resolve("local/lib/node_modules/pkg/jre/lib/security")).resolve("cacerts"), "vendor");
+
+        run(helper(tmp), store, tmp.resolve("local"));
+
+        assertTrue(Files.isSymbolicLink(bundled), "a JRE an npm package bundles should be linked");
+    }
+
+    @Test
+    void helperWalksTheDirectoryItIsGivenEvenWhenItsNameIsSkipped(@TempDir Path tmp) throws Exception {
+        var store = Files.writeString(tmp.resolve("system-cacerts"), "system");
+        var given = tmp.resolve("checkout/.git");
+        var bundled = Files.writeString(Files.createDirectories(
+                given.resolve("jre/lib/security")).resolve("cacerts"), "vendor");
+
+        run(helper(tmp), store, given);
+
+        assertTrue(Files.isSymbolicLink(bundled), "the directory named on the command line should be walked");
     }
 }

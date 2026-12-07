@@ -5,26 +5,19 @@
 
 set -eu
 
-GATEWAY_IP=""
-MITM_PORT=""
-SHARED_DIR=""
-PROXY_MODE=""
-AGENT_VSOCK_PORT=""
-VSOCK_INCUS_PORT=""
-TEST_SILENT_PORT=""
+parse_cmdline() {
+    local key="$1"
+    for param in $(cat /proc/cmdline); do
+        case "$param" in
+            ${key}=*) echo "${param#*=}"; return ;;
+        esac
+    done
+}
 
-# Parse all isx.* parameters from /proc/cmdline in one pass.
-for param in $(cat /proc/cmdline); do
-    case "$param" in
-        isx.gateway=*)           GATEWAY_IP="${param#*=}" ;;
-        isx.mitm_port=*)         MITM_PORT="${param#*=}" ;;
-        isx.shared=*)            SHARED_DIR="${param#*=}" ;;
-        isx.proxy=*)             PROXY_MODE="${param#*=}" ;;
-        isx.agent_vsock=*)       AGENT_VSOCK_PORT="${param#*=}" ;;
-        isx.vsock_incus=*)       VSOCK_INCUS_PORT="${param#*=}" ;;
-        isx.test_silent_vsock=*) TEST_SILENT_PORT="${param#*=}" ;;
-    esac
-done
+GATEWAY_IP=$(parse_cmdline "isx.gateway")
+MITM_PORT=$(parse_cmdline "isx.mitm_port")
+SHARED_DIR=$(parse_cmdline "isx.shared")
+PROXY_MODE=$(parse_cmdline "isx.proxy")
 
 : "${GATEWAY_IP:=10.166.11.1}"
 : "${MITM_PORT:=18443}"
@@ -50,6 +43,7 @@ done
 # fixed-verb isx-agent — not an arbitrary guest-exec channel.
 # Started before the wait for Incus (#2555): on a full data disk incusd cannot start, and the host
 # then needs the agent to learn why (disk-free) and to shut the VM down cleanly (shutdown).
+AGENT_VSOCK_PORT=$(parse_cmdline "isx.agent_vsock")
 if [ -n "$AGENT_VSOCK_PORT" ]; then
     # -T 30: agent verbs are sub-second, so any connection idle for 30s is stuck; reap it.
     # Bounds a hypothetical future blocking verb (the agent itself never lingers today).
@@ -72,14 +66,11 @@ if [ -z "$BRIDGE_IP" ]; then
     incus network create incusbr0 ipv4.address="${GATEWAY_IP}/24" ipv4.nat=true ipv6.address=none
     incus network set incusbr0 raw.dnsmasq "server=8.8.8.8
 server=8.8.4.4"
-    ACTUAL_GW="$GATEWAY_IP"
 elif [ "$BRIDGE_IP" != "${GATEWAY_IP}/24" ]; then
     echo "incus-spawn-vm-init: updating bridge from ${BRIDGE_IP} to ${GATEWAY_IP}/24"
     incus network set incusbr0 ipv4.address="${GATEWAY_IP}/24"
-    ACTUAL_GW="$GATEWAY_IP"
 else
     echo "incus-spawn-vm-init: bridge already configured at ${BRIDGE_IP}"
-    ACTUAL_GW="${BRIDGE_IP%%/*}"
 fi
 
 # Ensure btrfs CoW storage pool exists.
@@ -88,24 +79,11 @@ if ! incus storage show cow > /dev/null 2>&1; then
     incus storage create cow btrfs source=/var/lib/incus/storage-pools/cow
 fi
 
-# Ensure default profile has root disk and NIC (one CLI query instead of two).
-DEFAULT_PROFILE=$(incus profile show default 2>/dev/null || true)
-# A device counts when it is present, whatever its keys, as `incus profile device get` did: adding
-# one that exists fails and stops the boot. The indent is read, not assumed, so a YAML encoder's
-# change of indent cannot make a present device look missing.
-has_profile_device() {
-    printf '%s\n' "$DEFAULT_PROFILE" | awk -v dev="$1" '
-        /^devices:/ { in_dev=1; next }
-        in_dev && /^[^ ]/ { exit }
-        in_dev && indent == "" { match($0, /^ +/); indent = substr($0, 1, RLENGTH) }
-        in_dev && $0 == indent dev ":" { ok=1; exit }
-        END { exit ok ? 0 : 1 }
-    '
-}
-if ! has_profile_device root; then
+# Ensure default profile has root disk and NIC
+if ! incus profile device get default root pool > /dev/null 2>&1; then
     incus profile device add default root disk path=/ pool=cow
 fi
-if ! has_profile_device eth0; then
+if ! incus profile device get default eth0 network > /dev/null 2>&1; then
     incus profile device add default eth0 nic network=incusbr0
 fi
 
@@ -113,6 +91,7 @@ fi
 # In "local" mode (Linux), proxy runs inside the VM — use REDIRECT.
 # In "remote" mode (macOS), proxy runs on the host — use DNAT to the
 # VM's default gateway (which is the macOS host IP).
+ACTUAL_GW=$(incus network get incusbr0 ipv4.address 2>/dev/null | cut -d/ -f1)
 if [ -n "$ACTUAL_GW" ]; then
     if [ "$PROXY_MODE" = "remote" ]; then
         # Get the external gateway (DHCP-assigned), not the Incus bridge gateway.
@@ -136,6 +115,7 @@ fi
 
 # Start vsock forwarder so the macOS host can reach the Incus API via a Unix
 # socket instead of TCP to the VM subnet (bypasses VPN socket filters).
+VSOCK_INCUS_PORT=$(parse_cmdline "isx.vsock_incus")
 if [ -n "$VSOCK_INCUS_PORT" ]; then
     # It writes /run/isx-forwarder-started, which lets isx-agent's forwarder-restart run (#2555)
     /usr/local/sbin/isx-start-vsock-forwarder "$VSOCK_INCUS_PORT" &
@@ -146,6 +126,7 @@ fi
 # accepts and never answers, so test-tunnel.sh can time the -T backstop on its own. incusd no
 # longer serves for that: it closes a silent connection itself after 3s. The endpoint has no
 # timeout of its own. Only a test boot sets isx.test_silent_vsock; isx never does.
+TEST_SILENT_PORT=$(parse_cmdline "isx.test_silent_vsock")
 if [ -n "$TEST_SILENT_PORT" ]; then
     socat -u UNIX-LISTEN:/run/isx-test-silent.sock,fork,backlog=128 OPEN:/dev/null &
     /usr/local/sbin/isx-start-vsock-forwarder "$TEST_SILENT_PORT" /run/isx-test-silent.sock &

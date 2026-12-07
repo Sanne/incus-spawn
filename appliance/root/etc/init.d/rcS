@@ -101,16 +101,10 @@ for path in /sys/class/net/en* /sys/class/net/eth*; do
     break
 done
 
-# Run DHCP in the background so it overlaps with clock setup, dbus, lxcfs and incusd startup.
-# Reaped before chronyd and incus-spawn-vm-init, which needs the default route for remote proxy DNAT.
-DHCP_PID=""
 if [ -n "$IFACE" ]; then
     ip link set "$IFACE" up
-    (
-        udhcpc -i "$IFACE" -s /usr/share/udhcpc/default.script -q -n -t 5 2>/dev/null || true
-        echo "incus-spawn: network up on $IFACE ($(ts)s)"
-    ) &
-    DHCP_PID=$!
+    udhcpc -i "$IFACE" -s /usr/share/udhcpc/default.script -q -n -t 5 2>/dev/null || true
+    echo "incus-spawn: network up on $IFACE ($(ts)s)"
 fi
 
 #-- Clock (the emulated RTC, if any, is not trusted to be right) --#
@@ -130,6 +124,13 @@ if [ -n "$VSOCK_PORT" ] && [ -x /usr/bin/qemu-ga ]; then
     GA_PID=$!
 fi
 
+#-- NTP clock sync (corrects drift after host sleep/resume) --#
+if [ -x /usr/sbin/chronyd ]; then
+    mkdir -p /var/lib/chrony /var/log/chrony
+    chronyd -f /etc/chrony/chrony.conf
+    echo "incus-spawn: chronyd started ($(date -Iseconds))"
+fi
+
 #-- D-Bus (required by Incus) --#
 mkdir -p /run/dbus
 dbus-daemon --system --nofork &
@@ -142,18 +143,6 @@ while [ ! -f /run/lxcfs.pid ]; do sleep 0.01; done
 #-- Incus daemon --#
 incusd &
 echo "incus-spawn: incusd started ($(ts)s)"
-
-# Wait for DHCP before chronyd and incus-spawn-vm-init (remote proxy DNAT needs the default route).
-if [ -n "$DHCP_PID" ]; then
-    wait "$DHCP_PID" || true
-fi
-
-#-- NTP clock sync (corrects drift after host sleep/resume) --#
-if [ -x /usr/sbin/chronyd ]; then
-    mkdir -p /var/lib/chrony /var/log/chrony
-    chronyd -f /etc/chrony/chrony.conf
-    echo "incus-spawn: chronyd started ($(date -Iseconds))"
-fi
 
 #-- First-boot initialization (bridge, storage pool, iptables) --#
 /usr/local/sbin/incus-spawn-vm-init
@@ -176,21 +165,10 @@ fi
 # waste -- getty -L sets CLOCAL, so it does not block -- but do not read this
 # loop as proof that a node here is attached to anything. Code that needs the
 # *real* console reads console= from /proc/cmdline; see incus-spawn-diag.
-# / persists, so the lines an earlier boot appended are still there: add a device's line only
-# when it has none, and drop the repeats that boots before this check appended, keeping each
-# device's first line. init read the file at startup, so it is told again only when it changed.
-awk -F'::' '$1 ~ /^(ttyS0|hvc0|ttyAMA0)$/ && seen[$1]++ { next } { print }' /etc/inittab > /etc/inittab.new
 for dev in ttyS0 hvc0 ttyAMA0; do
-    if [ -c "/dev/$dev" ] && ! grep -q "^${dev}::" /etc/inittab.new; then
-        echo "$dev::respawn:/sbin/getty -L 115200 $dev linux" >> /etc/inittab.new
-    fi
+    [ -c "/dev/$dev" ] && echo "$dev::respawn:/sbin/getty -L 115200 $dev linux" >> /etc/inittab
 done
-if cmp -s /etc/inittab.new /etc/inittab; then
-    rm -f /etc/inittab.new
-else
-    mv /etc/inittab.new /etc/inittab
-    kill -HUP 1
-fi
+kill -HUP 1
 
 # The agent has had the whole boot to bind; a bind failure is immediate, so one that is gone has failed.
 if [ -n "${GA_PID:-}" ]; then
