@@ -72,6 +72,17 @@ class DirectoryPushTest {
     }
 
     @Test
+    void aHostResourceThatIsASymlinkPushesTheDirectoryItNames() throws Exception {
+        var dotfiles = Files.createDirectories(tmp.resolve("src/dotfiles"));
+        Files.writeString(dotfiles.resolve("vimrc"), "set nu");
+        var link = Files.createSymbolicLink(tmp.resolve("dotfiles-link"), dotfiles);
+
+        daemon.client().filePushDirectory(link.toString(), NAME, "/home/agentuser/.dotfiles");
+
+        assertEquals("set nu", daemon.pushedContent(NAME, "/home/agentuser/.dotfiles/vimrc"));
+    }
+
+    @Test
     void aSmallTreeIsPushedAFileAtATime() throws Exception {
         var dir = Files.createDirectories(tmp.resolve("skill"));
         Files.writeString(dir.resolve("SKILL.md"), "# skill");
