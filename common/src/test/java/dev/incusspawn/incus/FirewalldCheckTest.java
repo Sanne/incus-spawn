@@ -140,6 +140,12 @@ class FirewalldCheckTest {
     }
 
     @Test
+    void directRulesAreReadWhenTheQueryAlsoWarnsOnStderr() {
+        assertEquals("rule\n", FirewalldCheck.readDirectRules(java.util.List.of(
+                java.util.List.of("sh", "-c", "echo 'Warning: something' >&2; echo rule"))));
+    }
+
+    @Test
     void directRulesNoQueryCanReadAreUnknown() {
         assertNull(FirewalldCheck.readDirectRules(java.util.List.of(
                 java.util.List.of("false"), java.util.List.of("no-such-command-isx-test"))));

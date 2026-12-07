@@ -93,21 +93,19 @@ public final class CpuInfo {
      * not parse.
      */
     private static int[] sysctlInts(String... keys) {
+        var command = new ArrayList<String>(List.of("sysctl", "-n"));
+        command.addAll(List.of(keys));
+        if (!(Subprocess.command(command).timeout(Subprocess.PROBE_LIMIT).noInput().capture(Subprocess.PROBE_OUTPUT, 0).run()
+                instanceof Subprocess.Outcome.Exited e) || e.code() != 0) {
+            return new int[0];
+        }
+        var lines = LINE_BREAK.split(e.out().stdout().strip());
+        if (lines.length != keys.length) return new int[0];
         try {
-            var command = new ArrayList<String>(List.of("sysctl", "-n"));
-            command.addAll(List.of(keys));
-            var pb = new ProcessBuilder(command);
-            pb.redirectError(ProcessBuilder.Redirect.DISCARD);
-            var process = pb.start();
-            var lines = LINE_BREAK.split(new String(process.getInputStream().readAllBytes()).strip());
-            if (process.waitFor() != 0 || lines.length != keys.length) return new int[0];
             var values = new int[keys.length];
             for (int i = 0; i < keys.length; i++) values[i] = Integer.parseInt(lines[i]);
             return values;
-        } catch (IOException | NumberFormatException e) {
-            return new int[0];
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+        } catch (NumberFormatException notANumber) {
             return new int[0];
         }
     }
