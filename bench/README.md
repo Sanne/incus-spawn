@@ -678,9 +678,10 @@ times clones of that repository in a copy of the built template on the same pool
 default flushes and with `core.fsync=none`. With `--atime` it times an offline Maven build of
 a Quarkus application in fresh branches on the same pool, with the branch's root mounted
 `relatime` and `noatime`, and records the bytes the pool's device took and how many files the
-build's first reads gave a new read time (#2860). A container boots `relatime` and a VM
-`noatime`, so the files a container's boot reads are counted in neither mode, and a container
-mounted `noatime` from boot would also save their writes. `--modes=none` skips the build rows.
+build's first reads gave a new read time (#2860). A container's root is now remounted `noatime`
+early in boot, as a VM's fstab mounts it, so only what systemd reads before that still gets a
+read time. The recorded rows ran while a container booted `relatime`, so they understate a
+container's saving. `--modes=none` skips the build rows.
 
 ```shell
 bench/slow-disk-build.sh tpl-java                                     # sata and poor, block pool, containers

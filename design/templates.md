@@ -918,6 +918,23 @@ That row's runs spread widely, and the same disk with the pool on a loop file sa
 That row alone passed the bar of several seconds per build, and the same disk on a loop file did not repeat it, so `core.fsync=none` is not set for the build's clones.
 A template that clones several large repositories adds up their savings, and is the case to measure before revisiting this.
 
+## A container's root is mounted `noatime`
+
+A branch is a snapshot of its template, so with the root `relatime` the first read of each file after a branch writes a new read time into the branch (#2860).
+A VM's image mounts its root `noatime` in `/etc/fstab`, and every container template now does the same at boot, so both kinds of instance read alike.
+Incus mounts a container's root itself, idmapped and `relatime`, whatever options the host's pool has, so the host's `noatime` does not reach it.
+On emulated slow disks the remount saved a branch's first build 5 to 10 MiB of pool writes, and no build time that the bench could measure (docs/dev/PERFORMANCE-NOTES.md "A branch's first reads under `relatime` and `noatime`, on emulated slow disks").
+
+The build writes and enables `isx-root-noatime.service` in every container template (`GuestProvisioning.mountRootNoatime`), in both build paths, so a template built on a parent from before it gets it too.
+It runs `mount -o remount,bind,noatime /` before `local-fs.target`, ahead of the services that read the root.
+The bind remount changes only this mount's flags; a plain remount fails on the idmapped root.
+A unit in the guest covers every boot, a host reboot that Incus restarts included, and adds no request to isx's start path, where an exec of isx's own would.
+isx writes it rather than the base image, so a template on another distribution's image gets it, and no images release has to land first.
+
+What it gives up: a file's read time no longer moves when the file is read; what that changes for a person, and how a template opts out, are in docs/FEDORA.md "The root is mounted `noatime`".
+For that opt-out, `systemctl mask` does not replace the unit file a parent template wrote, so the build masks it itself, and leaves a unit an earlier layer masked alone.
+An instance built before this change keeps `relatime` until its template is rebuilt.
+
 ## A template with no definition here is never rebuilt
 
 A built template keeps living after its definition leaves scope: renaming its `name:`, deleting its file, or leaving the project that holds it (#2057).

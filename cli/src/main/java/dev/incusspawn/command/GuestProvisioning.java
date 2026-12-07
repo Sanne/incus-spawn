@@ -118,6 +118,56 @@ public class GuestProvisioning {
         BuildOutput.stepDone();
     }
 
+    static final String ROOT_NOATIME_UNIT = "isx-root-noatime.service";
+
+    /**
+     * Remounts a container's root {@code noatime} at every boot, as a VM's fstab mounts its own
+     * (#2860). Incus mounts a container's root {@code relatime} whatever the host's pool says, and
+     * a plain remount fails on its idmapped root; a bind remount changes only this mount's flags.
+     */
+    static final String ROOT_NOATIME_UNIT_CONTENT = """
+            [Unit]
+            Description=Mount the root noatime, as a VM's is (isx)
+            DefaultDependencies=no
+            ConditionVirtualization=container
+            Before=local-fs.target shutdown.target
+            Conflicts=shutdown.target
+
+            [Service]
+            Type=oneshot
+            RemainAfterExit=yes
+            ExecStart=mount -o remount,bind,noatime /
+
+            [Install]
+            WantedBy=local-fs.target
+            """;
+
+    /**
+     * Installs and enables {@link #ROOT_NOATIME_UNIT} in a container. Every build writes it, so a
+     * template built from a parent that predates it gets it too; a VM gets none, since its root
+     * is already {@code noatime}. A template that lists the unit in {@code mask_services} keeps
+     * it masked: the build leaves a masked unit alone. When the parent already holds the unit,
+     * {@link #maskServices}'s {@code systemctl mask} cannot replace its file, so the template's
+     * own mask is applied here, in place of the file.
+     */
+    static void mountRootNoatime(Container container, MachineType machineType, ImageDef imageDef) {
+        if (machineType != MachineType.CONTAINER) return;
+        var path = TRUST_UNIT_DIR + "/" + ROOT_NOATIME_UNIT;
+        var quoted = Container.shellQuote(path);
+        // systemctl takes a bare name as a .service, so mask_services may name the unit either way
+        var masked = imageDef.getMaskServices().stream()
+                .anyMatch(s -> s.equals(ROOT_NOATIME_UNIT) || (s + ".service").equals(ROOT_NOATIME_UNIT));
+        var script = masked
+                ? String.join("\n", "set -e",
+                        "systemctl disable " + ROOT_NOATIME_UNIT + " 2>/dev/null || true",
+                        "ln -sfn /dev/null " + quoted)
+                : String.join("\n", "set -e",
+                        "[ \"$(readlink " + quoted + ")\" = /dev/null ] && exit 0",
+                        Container.writeFileScript(path, ROOT_NOATIME_UNIT_CONTENT),
+                        "systemctl enable " + ROOT_NOATIME_UNIT);
+        container.sh(script).assertSuccess("Failed to install " + ROOT_NOATIME_UNIT);
+    }
+
     /**
      * Collect all packages from the image definition and its tools,
      * subtract those already installed by ancestor images, and install

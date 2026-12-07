@@ -83,6 +83,7 @@ import static dev.incusspawn.command.GuestProvisioning.enablePackageRepos;
 import static dev.incusspawn.command.GuestProvisioning.expandHome;
 import static dev.incusspawn.command.GuestProvisioning.installAllPackages;
 import static dev.incusspawn.command.GuestProvisioning.maskServices;
+import static dev.incusspawn.command.GuestProvisioning.mountRootNoatime;
 import static dev.incusspawn.command.GuestProvisioning.refreshInheritedTools;
 import static dev.incusspawn.command.GuestProvisioning.removePackages;
 import static dev.incusspawn.command.GuestProvisioning.runToolSetup;
@@ -1806,6 +1807,7 @@ public class BuildCommand extends BaseCommand {
         // After the repos' prime commands, which may download a runtime (a Gradle toolchain into
         // ~/.gradle/jdks); the parent's path units do not settle in time before the stop.
         trust.bindTrustStores();
+        mountRootNoatime(container, machineType, imageDef);
         updateClaudeJsonTrust(container, imageDef, defs);
         updateCodexTrust(container, imageDef, defs);
         updateAntigravityTrust(container, imageDef, defs);
@@ -2084,6 +2086,7 @@ public class BuildCommand extends BaseCommand {
         GuestProvisioning.setLoginRemotes(container, imageDef, defs, allTools);
         writeAgentContext(container, imageDef, defs, allTools, canonicalName);
         trust.bindTrustStores();
+        mountRootNoatime(container, machineType, imageDef);
         if (machineType == MachineType.VM) {
             assertGuestSelinuxNotEnforcing(container);
         }
