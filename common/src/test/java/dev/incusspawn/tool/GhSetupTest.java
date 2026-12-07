@@ -89,6 +89,32 @@ class GhSetupTest {
                 eq("sh"), eq("-c"), contains("gh api user"));
     }
 
+    /** Every default goes in one exec as agentuser, and Git reads each value back whole. */
+    @Test
+    void theDefaultsAreWrittenInOneExecThatGitReadsBack(@TempDir Path home) throws Exception {
+        var incus = stubIncus();
+        noExistingConfig(incus);
+        existingIdentity(incus);
+
+        new GhSetup().install(new Container(incus, CONTAINER), java.util.Map.of());
+
+        var scripts = ArgumentCaptor.forClass(String.class);
+        verify(incus, atLeastOnce()).execInContainer(eq(CONTAINER), eq("agentuser"), scripts.capture());
+        var defaults = scripts.getAllValues().stream().filter(script -> script.contains("push.default")).toList();
+        assertEquals(1, defaults.size(), defaults::toString);
+        assertTrue(defaults.getFirst().contains("alias.fix"), defaults.getFirst());
+        var run = new ProcessBuilder("sh", "-c", defaults.getFirst()).redirectErrorStream(true);
+        run.environment().put("HOME", home.toString());
+        run.environment().put("GIT_CONFIG_NOSYSTEM", "1");
+        var process = run.start();
+        var output = new String(process.getInputStream().readAllBytes());
+        assertEquals(0, process.waitFor(), output);
+        var read = new ProcessBuilder("git", "config", "--global", "--get", "alias.uncommit");
+        read.environment().put("HOME", home.toString());
+        var get = read.start();
+        assertEquals("reset --soft HEAD^", new String(get.getInputStream().readAllBytes()).strip());
+    }
+
     @Test
     void noTokenFallbackStillWritesDefaults() {
         var incus = stubIncus();
