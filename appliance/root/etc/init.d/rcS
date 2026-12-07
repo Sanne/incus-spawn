@@ -160,10 +160,21 @@ fi
 # waste -- getty -L sets CLOCAL, so it does not block -- but do not read this
 # loop as proof that a node here is attached to anything. Code that needs the
 # *real* console reads console= from /proc/cmdline; see incus-spawn-diag.
+# / persists, so the lines an earlier boot appended are still there: add a device's line only
+# when it has none, and drop the repeats that boots before this check appended, keeping each
+# device's first line. init read the file at startup, so it is told again only when it changed.
+awk -F'::' '$1 ~ /^(ttyS0|hvc0|ttyAMA0)$/ && seen[$1]++ { next } { print }' /etc/inittab > /etc/inittab.new
 for dev in ttyS0 hvc0 ttyAMA0; do
-    [ -c "/dev/$dev" ] && echo "$dev::respawn:/sbin/getty -L 115200 $dev linux" >> /etc/inittab
+    if [ -c "/dev/$dev" ] && ! grep -q "^${dev}::" /etc/inittab.new; then
+        echo "$dev::respawn:/sbin/getty -L 115200 $dev linux" >> /etc/inittab.new
+    fi
 done
-kill -HUP 1
+if cmp -s /etc/inittab.new /etc/inittab; then
+    rm -f /etc/inittab.new
+else
+    mv /etc/inittab.new /etc/inittab
+    kill -HUP 1
+fi
 
 # The agent has had the whole boot to bind; a bind failure is immediate, so one that is gone has failed.
 if [ -n "${GA_PID:-}" ]; then
