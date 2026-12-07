@@ -1969,3 +1969,16 @@ It counts what isx itself adds to a large `cat` in a shell, not what the termina
 The bar's own time is under 1 ms per MiB, mostly scanning the output for where an escape sequence ends, so isx passes on well over 1 GB/s.
 The bytes it adds are its region and two rows after every frame, which the terminal parses as well; smaller frames pay more of them.
 Not measured: a real `cat` in `isx shell` against a real Incus and terminal, where the terminal's drawing is the likely limit.
+
+## isx-trust scans (PR #3003)
+
+Measured 2026-12-07 on a live `tpl-java` container with `java-25-openjdk-src` installed: one `find -H` scan of `/opt`, `/usr/local` and `/usr/lib/jvm`, as `isx-trust` runs it.
+`isx-trust --settle` repeats that scan once before its settle pauses and once after each of them.
+
+| Scan | Files walked | Time per scan |
+| --- | --- | --- |
+| Without pruning | about 89,400 | 160 ms |
+| Pruning the first head's list: `full_sources`, `generated_sources`, `.git`, `node_modules`, `jmods`, `legal`, `man`, `doc`, `include`, `__pycache__` | about 1,500 | 2.3 ms |
+
+The JDK's two source trees hold 87,906 of the files walked, 98.3%, and the pruned scan found the same trust stores.
+Not measured: the shipped list, which drops `node_modules`, `man`, `doc` and `include` from it and keeps the two JDK source trees.
