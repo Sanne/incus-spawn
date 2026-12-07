@@ -81,7 +81,8 @@ class WorkflowGraalVmSetupRetryTest {
                 retry.pathText("if", "").replace(" ", ""), "the retry runs only when the first attempt failed");
         var pause = steps.get(steps.indexOf(retry) - 1);
         assertTrue(pause.pathText("run", "").startsWith("sleep "), "a pause comes before the retry");
-        assertEquals(retry.pathText("if", ""), pause.pathText("if", ""), "the pause runs only before a retry");
+        assertEquals(retry.pathText("if", ""), pause.pathText("if", ""),
+                "the pause runs before every retry, an earlier month's entry restored or not");
         assertFalse(retry.pathBoolean("continue-on-error", false), "two failed attempts must fail the job");
         var inputs = new TreeSet<>(action.path("inputs").asMap().keySet());
         inputs.remove("cache");
@@ -110,6 +111,10 @@ class WorkflowGraalVmSetupRetryTest {
                 "the cache is restored before the setup looks in the tool cache");
         assertTrue(restore.pathText("if", "").replace(" ", "").contains("inputs.cache=='true'"),
                 "cache: 'false' must skip the restore, or a release builds with a cached GraalVM");
+        var month = steps.get(steps.indexOf(restore) - 1);
+        assertEquals("month", month.pathText("id", ""), "the month the key holds is read just before the restore");
+        assertEquals(restore.pathText("if", ""), month.pathText("if", ""),
+                "the month is read whenever the restore runs, or its key ends in '-' and never rolls over");
         var key = restore.path("with").pathText("key", "");
         for (var input : action.path("inputs").asMap().keySet()) {
             if (!input.equals("cache")) {
@@ -132,6 +137,39 @@ class WorkflowGraalVmSetupRetryTest {
         assertTrue(saveIf.contains("steps." + restore.pathText("id", "") + ".outcome=='success'"),
                 "only a run that restored, so neither cache: 'false' nor a self-hosted runner, saves");
         assertTrue(saveIf.contains("cache-hit!='true'"), "only a miss is saved");
+        assertTrue(saveIf.contains("github.ref=='refs/heads/main'"),
+                "only main saves: every branch reads its entries, and a pull request's own crowd out the Maven caches");
+    }
+
+    /**
+     * A new month's key starts empty, so an Oracle outage then would fail every job again (#3013).
+     * When the first attempt failed, an earlier month's entry serves the retry, and it is never saved
+     * under the new key, or the month would never install the line's newer build.
+     */
+    @Test
+    void anEarlierMonthServesTheRetryAndIsNeverSavedAsThisOne() throws IOException {
+        var steps = JqYaml.parse(Files.readString(ACTION)).path("runs").path("steps").asList();
+        var restores = steps.stream().filter(s -> s.pathText("uses", "").startsWith("actions/cache/restore@")).toList();
+        assertEquals(2, restores.size(), "the action restores this month's entry, then an earlier one");
+        var restore = restores.get(0);
+        var fallback = restores.get(1);
+        var setups = steps.stream().filter(WorkflowGraalVmSetupRetryTest::isSetup).toList();
+        assertTrue(steps.indexOf(setups.get(0)) < steps.indexOf(fallback) && steps.indexOf(fallback) < steps.indexOf(setups.get(1)),
+                "the earlier entry is restored between the attempts");
+        var fallbackIf = fallback.pathText("if", "").replace(" ", "");
+        assertTrue(fallbackIf.contains("steps." + setups.get(0).pathText("id", "") + ".outcome=='failure'"),
+                "an earlier entry is restored only when the first attempt failed");
+        assertTrue(fallbackIf.contains("steps." + restore.pathText("id", "") + ".outcome=='success'"),
+                "cache: 'false' must skip the earlier entry too");
+        assertTrue(fallbackIf.contains("steps." + restore.pathText("id", "") + ".outputs.cache-hit!='true'"),
+                "an earlier entry never replaces this month's when the restore hit");
+        var key = restore.path("with").pathText("key", "");
+        var prefix = key.substring(0, key.lastIndexOf("${{ steps.month.outputs.month }}"));
+        assertEquals(prefix, fallback.path("with").pathText("restore-keys", ""),
+                "the earlier entry must hold the same GraalVM, any month");
+        assertTrue(steps.getLast().pathText("if", "").replace(" ", "")
+                        .contains("steps." + fallback.pathText("id", "") + ".outputs.cache-matched-key==''"),
+                "a run the earlier entry served must not save it under this month's key");
     }
 
     /** A release builds with a GraalVM it downloaded and checked against Oracle's checksum itself, never a cached one. */

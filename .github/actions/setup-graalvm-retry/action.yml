@@ -4,8 +4,8 @@
 # page where its API answers JSON (#3013), for longer than the retry waits out.
 # The action looks in the runner's tool cache before it asks Oracle anything, so the cache restores
 # the directory it installed into, and a hit makes no request to Oracle at all.
-# Only an install the action made, its download checked against Oracle's checksum, is saved, and only
-# on a miss; a pull request's save stays in its own scope, so only main's runs feed other branches.
+# Only an install the action made, its download checked against Oracle's checksum, is saved, only on
+# a miss and only on main, whose cache every branch reads.
 # The retry runs the same action with the same inputs, so it downloads and checks exactly what the
 # first attempt would have, and does not continue on error, so two failures still fail the job.
 # Every workflow sets up GraalVM through here (WorkflowGraalVmSetupRetryTest).
@@ -28,14 +28,16 @@ inputs:
 runs:
   using: composite
   steps:
-    # Oracle answers a version such as '25.6' with its newest build of that line, which a release
-    # downloads fresh; the month in the key lets a cached build lag that by a month at most.
+    # Oracle answers the version the caller pins with its newest build of that line, which a release
+    # downloads fresh; the month in the key lets a cached build lag that by a month at most
+    # while Oracle answers (an earlier month's entry serves only a retry while it fails).
     - id: month
       if: inputs.cache == 'true' && runner.environment == 'github-hosted'
       shell: bash
       run: echo "month=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
 
-    # A self-hosted runner keeps its tool cache between jobs, so only GitHub's runners need this one.
+    # Only GitHub's runners use the cache: the Mac Mini keeps its tool cache between jobs, and the
+    # jobs the Linux runner takes skip this setup, since its template bakes GraalVM in.
     - id: cache
       if: inputs.cache == 'true' && runner.environment == 'github-hosted'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -51,7 +53,19 @@ runs:
         java-version: ${{ inputs.java-version }}
         distribution: ${{ inputs.distribution }}
 
+    # A new month starts with no entry; while Oracle fails, an earlier month's build serves the retry.
+    # It is never saved under this month's key, so the month's first install from Oracle still is.
+    - id: fallback
+      if: steps.setup.outcome == 'failure' && steps.cache.outcome == 'success' && steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.tool_cache }}/graalvm*
+        key: ${{ steps.cache.outputs.cache-primary-key }}
+        restore-keys: graalvm-${{ inputs.distribution }}-${{ inputs.version }}-java${{ inputs.java-version }}-${{ runner.os }}-${{ runner.arch }}-
+
     # The download fails for longer than the action's own tries cover; wait out a minute of it.
+    # Kept after a fallback too: if a setup-graalvm bump renamed its tool-cache directory, the
+    # earlier entry would not serve the retry, which would then ask Oracle at once.
     - if: steps.setup.outcome == 'failure'
       shell: bash
       run: sleep 60
@@ -65,7 +79,9 @@ runs:
         distribution: ${{ inputs.distribution }}
 
     # Saved at once, not at the job's end, so a job that fails later still fills the cache.
-    - if: steps.cache.outcome == 'success' && steps.cache.outputs.cache-hit != 'true'
+    - if: >-
+        github.ref == 'refs/heads/main' && steps.cache.outcome == 'success'
+        && steps.cache.outputs.cache-hit != 'true' && steps.fallback.outputs.cache-matched-key == ''
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.tool_cache }}/graalvm*

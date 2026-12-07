@@ -62,12 +62,14 @@ The retry downloads and checks exactly what the first attempt would have, so no 
 Oracle's API has also answered an HTML page instead of JSON for over an hour, past the retry, failing every job that sets GraalVM up (#3013).
 So the action first restores the directory `setup-graalvm` installs into from an `actions/cache` entry keyed on its inputs and the runner's OS and architecture.
 `setup-graalvm` looks in that directory before it asks Oracle anything, so a hit sends no request to Oracle.
-On a miss, the install is saved as soon as the setup succeeded, so a job that fails later still fills the cache.
+On a miss, a run on `main` saves the install as soon as the setup succeeded, so a job that fails later still fills the cache.
+Only `main` saves, since every branch reads `main`'s entries and a pull request's own would be several hundred megabytes only it reads, crowding the Maven caches out of the repository's quota.
 What this gives up is the per-run check: a hit serves a copy that was checked against Oracle's checksum when it was saved, not on this run.
-It also gives up the newest build: Oracle answers a version such as `25.6` with its latest build of that line, so the key holds the month and a cached build lags a release's by a month at most.
-GitHub keeps a pull request's saves in that pull request's scope, so only runs on `main` feed other branches.
+It also gives up the newest build: Oracle answers the version the workflows pin with its latest build of that line, so the key holds the month and a cached build lags a release's by a month at most while Oracle answers.
+A new month starts with no entry, so when the first attempt fails the action restores the newest earlier month's entry for the retry.
+That build is never saved under the new month's key, so the month's first install from Oracle still is.
 A release passes `cache: 'false'` and builds with a GraalVM it downloaded and checked itself, as it keeps no Maven cache either.
-A self-hosted runner keeps its tool cache between jobs and skips the cache steps.
+The Mac Mini keeps its tool cache between jobs and skips the cache steps, and the jobs the Linux runner takes skip the setup, since its template bakes GraalVM in.
 `WorkflowGraalVmSetupRetryTest` checks the action, its cache key, that a release does not use the cache, and that no workflow calls `setup-graalvm` directly.
 
 **A runner installs packages within a time bound.**
