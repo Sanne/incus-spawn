@@ -280,6 +280,7 @@ public class BuildCommand extends BaseCommand {
     protected CommandResult doExecute() throws Exception {
         this.incus = incusClient();
         this.toolDefLoader = RuntimeServices.toolDefLoader();
+        this.prefetchDownloads = true;
         if (!requireInit()) return CommandResult.valueOf(1);
         buildTotal = 1;
         buildIndex = 1;
@@ -993,7 +994,7 @@ public class BuildCommand extends BaseCommand {
         buildLog = BuildLog.open(canonicalName, verbose);
 
         long referenced;
-        try {
+        try (var ahead = downloadsAhead(imageDef, defs, build.machineType())) {
             buildInto(imageDef, defs, tempName);
 
             // Measure the just-built template's referenced size BEFORE deleting the previous subvolume.
@@ -1030,6 +1031,34 @@ public class BuildCommand extends BaseCommand {
         // Outside the try: the template is in place, so nothing here may fail its build
         endBuildLog();
         stampReferencedSize(incus, canonicalName, referenced);
+    }
+
+    /** Whether a build fetches its layer's pinned tool downloads ahead: a real run's, never a test's. */
+    boolean prefetchDownloads;
+
+    /**
+     * Start fetching this layer's pinned tool downloads while the build boots its instance and
+     * installs packages (#2411's {@link dev.incusspawn.tool.BackgroundDownloads}), so a tool's
+     * setup finds them in the cache. Planned here, on the build's thread, since the build's
+     * {@link #toolDefLoader} is not safe to share. Every ancestor counts as built, since each is a
+     * build of its own, and the base image is left out: the build fetches it first thing.
+     *
+     * @return what to close once the layer is built, or null when nothing is fetched ahead
+     */
+    private dev.incusspawn.tool.BackgroundDownloads downloadsAhead(ImageDef imageDef, Map<String, ImageDef> defs,
+                                                                   MachineType machineType) {
+        if (!prefetchDownloads) return null;
+        List<DownloadCache.Pinned> planned;
+        try {
+            planned = BuildDownloads.plan(imageDef, defs, machineType, ImageDef.hostArch(),
+                    name -> !name.equals(imageDef.getName()), def -> new BaseImage(null, null, null, null),
+                    toolDefLoader, toolSetups);
+        } catch (RuntimeException e) {
+            // The build resolves the same tools again, and says what is wrong
+            return null;
+        }
+        if (planned.isEmpty()) return null;
+        return dev.incusspawn.tool.BackgroundDownloads.start(newDownloadCache(), () -> planned);
     }
 
     /**
