@@ -140,23 +140,36 @@ public class SshProxyCommand extends BaseCommand {
      * <p>
      * A start returns once the guest answers an exec, about a second before sshd listens, so an
      * immediate {@code ssh} would be refused (#1699). The wait is here rather than on every start:
-     * only an SSH connection pays it. It has to happen before {@code nc} runs, since ssh has already
-     * written its banner to stdin and a retried exec would lose it. The probe reads the kernel's
-     * socket table, so it costs one {@code grep} when sshd is up and logs no connection in sshd.
-     * It waits only while systemd is still starting the guest, which includes the moment right
-     * after a start when {@code systemctl} cannot reach the system bus yet and prints nothing; a
-     * guest without {@code systemctl} is not waited for. After that a stopped or failed sshd
-     * will not come, and {@code nc} reports the refusal at once, as before. The deadline is wall
-     * clock, since early in boot a {@code systemctl} call to a busy PID 1 can take far longer than
-     * a pass's sleep; it is set on the first miss, so a ready instance forks no {@code date}.
+     * only an SSH connection pays it. It has to happen before the connection is handed on, since
+     * ssh has already written its banner to stdin and a retried exec would lose it. The probe reads
+     * the kernel's socket table, so it logs no connection in sshd. It waits only while systemd is
+     * still starting the guest, which includes the moment right after a start when
+     * {@code systemctl} cannot reach the system bus yet and prints nothing; a guest without
+     * {@code systemctl} is not waited for. After that a stopped or
+     * failed sshd will not come, and {@code nc} reports the refusal at once, as before. The
+     * deadline is wall clock, since early in boot a {@code systemctl} call to a busy PID 1 can take
+     * far longer than a pass's sleep; it is set on the first miss, so a ready instance forks no
+     * {@code date}.
+     * <p>
+     * Once port 22 is listening, an {@code sshd} on {@code PATH} answers the connection itself in
+     * inetd mode ({@code -i}) on the exec's pipes, rather than {@code nc} copying every byte to it
+     * over loopback. It does so only after {@code sshd -t} passes, since an exec'd sshd that
+     * fails takes the connection with it. A config edited into an error or a missing
+     * privilege separation directory (Ubuntu's socket-activated sshd before its first connection)
+     * goes to {@code nc} and the running server instead. What this gives up is in
+     * design/instances.md "SSH Key Management"; what the probe and the guard cost is in
+     * docs/dev/PERFORMANCE-NOTES.md "`sshd -i` in place of `nc` in the guest".
      */
     static String[] guestCommand() {
         return new String[]{"sh", "-c",
-                "end=; until grep -qs '" + SSHD_LISTENING + "' /proc/net/tcp6 /proc/net/tcp; do"
+                "end=; up=0; while :; do"
+                        + " if grep -qs '" + SSHD_LISTENING + "' /proc/net/tcp6 /proc/net/tcp; then up=1; break; fi;"
                         + " case $(systemctl is-system-running 2>/dev/null) in initializing|starting) ;;"
                         + " '') command -v systemctl >/dev/null || break ;; *) break ;; esac;"
                         + " now=$(date +%s); : ${end:=$((now + " + SSHD_WAIT_SECONDS + "))}; [ $now -ge $end ] && break;"
                         + " sleep 0.1; done;"
+                        + " if [ \"$up\" = 1 ] && s=$(command -v sshd 2>/dev/null)"
+                        + " && \"$s\" -t </dev/null >/dev/null 2>&1; then exec \"$s\" -i; fi;"
                         + " exec nc localhost 22"};
     }
 

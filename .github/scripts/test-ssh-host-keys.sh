@@ -103,7 +103,9 @@ diagnose() {
           end' "$EVENTS" 2>&1 | tail -n 40 | sed 's/^/    /'
     tail -n 5 "$DIAG/incus-monitor.err" | sed 's/^/    incus monitor: /'
     echo "    --- the guest's sshd journal (UTC) ---"
-    incus exec "$NAME" -- env TZ=UTC journalctl -b --no-pager -o short-precise -u sshd.service 2>&1 \
+    incus exec "$NAME" -- env TZ=UTC journalctl -b --no-pager -o short-precise \
+        _SYSTEMD_UNIT=sshd.service + UNIT=sshd.service + SYSLOG_IDENTIFIER=sshd + SYSLOG_IDENTIFIER=sshd-session \
+        + SYSLOG_IDENTIFIER=sshd-auth 2>&1 \
         | tail -n 20 | sed 's/^/    /'
     echo "    --- the host's kernel log (last 10 lines) ---"
     sudo -n dmesg 2>&1 | tail -n 10 | sed 's/^/    /'
