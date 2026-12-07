@@ -2,7 +2,6 @@ package dev.incusspawn;
 
 import dev.incusspawn.command.*;
 import dev.incusspawn.tui.PreTuiOutput;
-import io.quarkus.runtime.QuarkusApplication;
 import io.quarkus.runtime.annotations.QuarkusMain;
 import org.aesh.AeshRuntimeRunner;
 import org.aesh.command.CommandDefinition;
@@ -25,7 +24,15 @@ import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.util.VirtualThreadPollers;
 
 @QuarkusMain
-public class IncusSpawn implements QuarkusApplication {
+public class IncusSpawn {
+
+    public static void main(String[] args) {
+        // First, as in run(): the poller mode is read once (#2129)
+        VirtualThreadPollers.usePlatformThreads();
+        QuietLogging.apply();
+        // Always exit, as Quarkus's main mode did: a stray non-daemon thread must not keep a finished command alive
+        System.exit(new IncusSpawn().run(args));
+    }
 
     public static final Set<String> HIDDEN_COMMANDS = Set.of(
             "git-remote-helper", "ssh-proxy"
@@ -38,7 +45,6 @@ public class IncusSpawn implements QuarkusApplication {
             HIDDEN_COMMANDS.stream(), java.util.stream.Stream.of("completion")).collect(Collectors.toUnmodifiableSet());
     private static final Pattern ANSI_ESCAPE = Pattern.compile("\033\\[[^m]*m"); // raw ANSI: matches escapes, writes none
 
-    @Override
     public int run(String... args) {
         // Before any virtual thread waits on a socket: the poller mode is read once (#2129)
         VirtualThreadPollers.usePlatformThreads();

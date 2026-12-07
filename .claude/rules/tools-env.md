@@ -20,7 +20,7 @@ paths:
   The base image ships no system bus, so logind is opt-in per tool (#1520): a tool that lingers or installs a systemd user unit lists `dbus-broker` and `systemd-pam` in `packages:` and writes `/var/lib/systemd/linger/agentuser` directly (podman, headroom); `loginctl enable-linger` fails at build time, and `ToolDefValidator.lingersThroughLoginctl` warns on it, from the loader too.
   `ToolDefValidationTest` checks the built-ins.
   Environment variables are declared via `env:` entries and collected centrally by `GuestProvisioning.writeEnvFile()`.
-- **Java tools** (CDI `@Dependent` beans implementing `ToolSetup`): for tools needing programmatic logic (`ClaudeSetup`, `CodexSetup`, `CopilotSetup`, `GhSetup`, `GhEnterpriseSetup`, `PiSetup`, `BobSetup`, `GeminiSetup`, `OpencodeSetup`, `AntigravitySetup`).
+- **Java tools** (classes implementing `ToolSetup`, listed in `ToolDefLoader.CDI_TOOLS`): for tools needing programmatic logic (`ClaudeSetup`, `CodexSetup`, `CopilotSetup`, `GhSetup`, `GhEnterpriseSetup`, `PiSetup`, `BobSetup`, `GeminiSetup`, `OpencodeSetup`, `AntigravitySetup`).
   Declare env vars via `envEntries(Map<String,String>)` method.
   Tools can declare a `feature()` to gate themselves behind an opt-in feature flag in `SpawnConfig.features` (no built-in tool does today: `codex` graduated out of the `openai` flag, and `typesafe` out of its own).
 - Bob Shell 2.1 reads `session.maxTurns` and `session.compactionThresholdPercent` in its user settings.
