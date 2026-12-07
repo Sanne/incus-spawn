@@ -234,6 +234,9 @@ Container-root cannot open it, and crun fails when setting up `/dev` for a neste
 A systemd oneshot service (`mask-incus-mounts.service`) bind-mounts a clean tmpfs over it on every boot, with `ConditionPathIsDirectory` so it is silently skipped outside an Incus container.
 
 **Host sysctl relaxation** (`/etc/sysctl.d/99-incus-spawn.conf`, applied by `isx init`):
+- `kernel.apparmor_restrict_unprivileged_userns = 0` — allow user namespace creation inside containers.
+Incus adds `userns` to each container's AppArmor profile, but `security.nesting=true` enables AppArmor stacking, and the inner namespace runs `unconfined`.
+The sysctl blocks unconfined processes regardless of the outer profile, so podman, Testcontainers and any nested container runtime fail with `clone: Permission denied` without it.
 - `kernel.perf_event_paranoid = -1` — unrestricted perf profiling (kernel-inclusive sampling, hardware counters where available)
 
 **Kernel same-page merging** (`/etc/tmpfiles.d/incus-spawn-ksm.conf`, applied by `isx init` on Linux): sets `/sys/kernel/mm/ksm/run` to 1.
