@@ -144,6 +144,7 @@ class GuiPassthroughTest {
         var config = daemon.instance("gui").get("config");
         assertEquals("/mnt/host-xdg/pipewire-0", config.path("environment.PIPEWIRE_REMOTE").asText());
         assertEquals("unix:/mnt/host-xdg/pulse/native", config.path("environment.PULSE_SERVER").asText());
+        assertEquals("true", config.path(Metadata.GUI_ENABLED).asText(), "the stamp goes in the same write");
 
         var profile = profileScript(xdg);
         assertTrue(profile.contains("export PIPEWIRE_REMOTE=/mnt/host-xdg/pipewire-0\n"), profile);
