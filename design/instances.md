@@ -431,7 +431,11 @@ incus-spawn manages a dedicated SSH key pair, per-instance SSH configuration and
   The fresh server sees the client's address as `UNKNOWN`, not loopback.
   So an authorized_keys `from=`, a `Match Address` block or an `AllowUsers user@host` judges another address, and may refuse a login the running server let in.
   It sees no local address or port either, so a `Match LocalAddress` or `Match LocalPort` block does not match where it matched `127.0.0.1:22`.
-  The service unit's options, environment and sandboxing are not applied, such as Fedora's `/etc/sysconfig/sshd`, and the session runs in the exec's cgroup.
+  `$SSH_CONNECTION` and `$SSH_CLIENT` in the session read `UNKNOWN 65535 UNKNOWN 65535`.
+  isx's own readers, the clipboard and the TUI's terminal theme probe, only ask whether the variable is set, so they still see an SSH session.
+  The service unit's options, environment and sandboxing are not applied, such as Fedora's `/etc/sysconfig/sshd`.
+  With `UsePAM yes`, as on Fedora and Ubuntu, `pam_systemd` moves the session into its own `session-N.scope`, so restarting incus-agent leaves it running (the VM run checked a detached tmux).
+  A guest without `pam_systemd` keeps the session in the exec's cgroup, where an incus-agent restart ends it.
   It reads `sshd_config` as it stands on disk, so an edit that was never reloaded applies at once.
   A server on port 22 other than this OpenSSH, such as dropbear or an sshd started with `-f`, is passed over whenever an OpenSSH `sshd` with a valid config is installed.
   isx's own setup relies on none of these: it writes no `from=`, `Match` block or unit option.
@@ -439,8 +443,9 @@ incus-spawn manages a dedicated SSH key pair, per-instance SSH configuration and
   A config with an error, missing host keys or a missing privilege separation directory sends the connection to `nc` and the running server instead.
   That covers Ubuntu's socket-activated `ssh.socket`, whose `/run/sshd` is missing until its first connection.
   `sshd -i` failing after it starts cannot fall back, since it has already read ssh's banner from the exec's stdin, so it ends the connection.
-  On a VM it costs upload speed: `sshd -i` reading straight from incus-agent's stdin pipe was about a quarter slower than `nc` in front of it.
-  A container is faster both ways (docs/dev/PERFORMANCE-NOTES.md "`sshd -i` in place of `nc` in the guest").
+  Containers, on Linux and in the Mac's appliance, are faster both ways (docs/dev/PERFORMANCE-NOTES.md "`sshd -i` in place of `nc` in the guest").
+  On a nested VM, an Incus VM inside a KVM guest, an upload was slower, with `sshd -i` reading straight from incus-agent's stdin pipe (docs/dev/PERFORMANCE-NOTES.md "Through `isx ssh-proxy` against real instances").
+  That was accepted for VMs too: it was not measured one virtualization level down, and the Mac did not show it.
   Keeping `nc` was the alternative: no change in behaviour, at the copy's cost on every transfer.
 - **The ProxyCommand waits for sshd, the start does not** (#1699): a start returns about a second before sshd listens, so `ssh` straight after `isx run` was refused.
   The guest side first polls `/proc/net/tcp` for a socket listening on port 22, and only then hands the connection on.
