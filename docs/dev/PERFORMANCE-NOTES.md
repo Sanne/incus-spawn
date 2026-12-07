@@ -2035,3 +2035,31 @@ The proxy's part comes from folding `Platform`'s checks, which drops the macOS-o
 
 In the merged proxy profile before the change, the `saturate` load's plaintext `/health` requests outnumbered those of the TLS, model and cache loads 20 to 50 times.
 So a collection runs `bench/proxy-saturate.collect.hf.yaml`, a short burst, in place of the full ladder.
+
+## The guest's Incus forwarder: one process against socat's fork per connection, on a Mac (issue #3002)
+
+Measured 2026-12-07 by the Mac runner (Mac18,5, 16 GiB, macOS 27.2.1), on mains power and otherwise idle, in the VM isx starts (2 vCPUs, 6.4 GiB).
+One `isx` built natively from `main` at `4fb4ecf5`, with its `isx-vm` beside it, ran both sides; only the appliance differed.
+socat: the `appliance-aarch64` of `main` at `95ad3be7`.
+The new forwarder: the PR's `appliance-aarch64`, built from `39a74ae8`, which is `95ad3be7` merged with the PR at `2b40867f`.
+In the two root filesystems only `isx-agent`, `isx-start-vsock-forwarder` and the new `isx-vsock-forwarder` differ.
+Each side was booted with `ISX_APPLIANCE_DIR` and a freshly extracted root disk on the same data disk, and the booted root disk was checked to hold that side's agent.
+N=10 running instances branched from `tpl-minimal`; five rounds, the order of the two sides alternating each round.
+Per side and round: `isx overview` five times (the round's median), then 50 concurrent `isx exec <instance> -- true` spread over the ten instances, then `appliance/measure-tunnel.sh` with `RUNS=0 HELD="0 150" ROOM=192`.
+Each cell is the median of the five rounds, then the range over the rounds.
+
+| | socat | new forwarder |
+|---|---|---|
+| `isx overview`, ms | 78 (76-96) | 72 (71-73) |
+| 50 concurrent `isx exec`, wall of the burst, ms | 731 (717-755) | 706 (692-722) |
+| 50 concurrent `isx exec`, median of each, ms | 475 (464-488) | 457 (446-477) |
+| `GET /1.0`, a new connection per request, 0 held, ms | 0.282 (0.279-0.284) | 0.247 (0.235-0.266) |
+| the same with 150 connections held, ms | 0.291 (0.287-0.300) | 0.257 (0.254-0.291) |
+| `GET /1.0`, one connection for all, 0 held, ms | 0.117 (0.109-0.128) | 0.116 (0.115-0.141) |
+| the same with 150 connections held, ms | 0.122 (0.113-0.128) | 0.118 (0.115-0.143) |
+
+Nothing failed on either side: every `isx exec` and `isx overview` exited 0, every burst of 70 and 120 `GET /1.0` was answered in full, and the forwarder was back to its listener within 14 ms after each burst.
+**The new forwarder is faster where a connection is opened, and by little.**
+A new connection costs about 35 µs less (0.247 against 0.282 ms), outside the rounds' spread; on a connection already open the two are the same.
+That shows as about 6 ms (8%) on `isx overview`, whose ranges do not overlap, and about 25 ms (3%) on a burst of 50 `isx exec`, whose ranges overlap slightly.
+An `isx exec` is dominated by work in the instance, not by the tunnel.
