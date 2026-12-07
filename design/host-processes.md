@@ -40,5 +40,6 @@ A process that hands a child the terminal, or one meant to outlive isx such as t
 **What it gives up.**
 A daemon that double-forks, or a process forked after the descendants were listed, escapes the tree kill, as it did each implementation before; catching those needs a cgroup or a subreaper.
 A process in D state survives SIGKILL; the bound keeps it from holding the call, but it stays.
+A command run as root under sudo that ignores SIGTERM survives too: sudo relays SIGTERM to it, but the SIGKILL that follows stops sudo alone, so isx reports a timeout while the command still runs.
 `unbounded(why)` only makes the escape visible, and review judges the reason.
 Output limits are a number at each site rather than one project-wide default, since what a caller can carry differs: an MCP tool result is bounded by what a model reads, a probe by a line or two.

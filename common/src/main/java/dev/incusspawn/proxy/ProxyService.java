@@ -1723,7 +1723,7 @@ public final class ProxyService {
     /** Runs {@code command} quietly, freezing a live step's line only when its sudo asks (#2528, #2595). */
     private static boolean runProcess(String... command) {
         try {
-            return dev.incusspawn.util.SudoPrompt.run(pb -> {}, command).exit() == 0;
+            return dev.incusspawn.util.SudoPrompt.run(dev.incusspawn.util.SudoPrompt.SHORT, command).exit() == 0;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return false;

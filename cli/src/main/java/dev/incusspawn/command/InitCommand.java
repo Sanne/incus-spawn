@@ -2831,7 +2831,6 @@ public class InitCommand extends BaseCommand {
     void runPlumbing(List<InitStep> steps, int done) throws Exception {
         allPlumbing = true;
         // One line per outcome on the screen, the details and the host commands' output in the log (#2528)
-        hostOutputToLog = true;
         // The proxy service's lifecycle lines stay in its log, not between the steps
         var quiet = dev.incusspawn.proxy.ProxyLog.setSuppressStderr(true);
         try (var details = BuildOutput.bind(dev.incusspawn.util.Output.detailsLogged(BuildOutput.current(), ClientLog::debug))) {
@@ -2842,7 +2841,6 @@ public class InitCommand extends BaseCommand {
             }
         } finally {
             dev.incusspawn.proxy.ProxyLog.setSuppressStderr(quiet);
-            hostOutputToLog = false;
             allPlumbing = false;
         }
     }
@@ -5011,13 +5009,6 @@ public class InitCommand extends BaseCommand {
         return InitPlan.Assessment.of(changes).noting(note);
     }
 
-    /**
-     * Whether init is in a first run's block of setup, whose screen shows one line per outcome
-     * (#2528): there {@link #runHostQuiet}'s input is empty too, as {@link #runHost}'s always is,
-     * since no question of its may be asked unseen.
-     */
-    static volatile boolean hostOutputToLog;
-
     /** The lines of a failed command's output shown under its step, the rest in the log. */
     static final int FAILED_OUTPUT_LINES = 10;
 
@@ -5031,8 +5022,9 @@ public class InitCommand extends BaseCommand {
     static int runHost(String... command) {
         dev.incusspawn.util.Privilege.check(command);
         try {
-            var ran = dev.incusspawn.util.SudoPrompt.run(
-                    pb -> pb.redirectInput(ProcessBuilder.Redirect.from(new java.io.File("/dev/null"))), command);
+            var ran = dev.incusspawn.util.SudoPrompt.run(stage -> stage
+                    .unbounded("a package install ends by itself, and stopping it midway leaves it half done")
+                    .noInput(), command);
             var output = ran.output();
             var exit = ran.exit();
             ClientLog.debug("$ " + String.join(" ", command) + " (exit " + exit + ")");
@@ -5105,11 +5097,9 @@ public class InitCommand extends BaseCommand {
         try {
             // sudo may ask for a password on the tty, which a live step line would be drawn over:
             // only then is the line frozen, since a frozen line stays on the screen as a stale
-            // "… label" above the step's mark (#2595). In the first run's block its output is not
-            // on the screen, so neither may a question be
-            var ran = dev.incusspawn.util.SudoPrompt.run(pb -> pb.redirectInput(hostOutputToLog
-                    ? ProcessBuilder.Redirect.from(new java.io.File("/dev/null"))
-                    : ProcessBuilder.Redirect.INHERIT), command);
+            // "… label" above the step's mark (#2595). Its input is empty: its output is captured,
+            // so a question of the command's own would wait unseen, and sudo asks on the tty
+            var ran = dev.incusspawn.util.SudoPrompt.run(dev.incusspawn.util.SudoPrompt.SHORT, command);
             var output = ran.output();
             var exitCode = ran.exit();
             if (exitCode != 0) {
@@ -5119,6 +5109,7 @@ public class InitCommand extends BaseCommand {
             }
             return exitCode;
         } catch (IOException | InterruptedException e) {
+            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
             BuildOutput.warn("Failed to run: " + String.join(" ", command) + ": " + failure(e));
             return 1;
         }

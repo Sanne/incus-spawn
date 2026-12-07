@@ -60,7 +60,6 @@ class SubprocessGateTest {
             Map.entry("common/src/main/java/dev/incusspawn/ssh/SshKeyManager.java", NOT_MOVED),
             Map.entry("common/src/main/java/dev/incusspawn/tool/YamlToolAction.java", TERMINAL),
             Map.entry("common/src/main/java/dev/incusspawn/util/MacKeychainTrust.java", NOT_MOVED),
-            Map.entry("common/src/main/java/dev/incusspawn/util/SudoPrompt.java", NOT_MOVED),
             Map.entry("common/src/main/java/dev/incusspawn/util/TerminalProgress.java", TERMINAL),
             Map.entry("common/src/main/java/dev/incusspawn/vm/VmManager.java", OUTLIVES_ISX),
             Map.entry("proxy/src/main/java/dev/incusspawn/proxy/McpBridge.java", TERMINAL),
