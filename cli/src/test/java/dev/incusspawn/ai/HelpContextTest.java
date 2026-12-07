@@ -23,35 +23,41 @@ class HelpContextTest {
     @Test
     @Tag("docs")
     void helpReadsEveryUserPageTheSitePublishesAndEveryDesignPage() throws IOException {
+        var documentation = HelpContext.documentation();
+        assertTrue(documentation.contains("--- README.md ---\n"), "README.md");
+        assertTrue(documentation.contains("--- DESIGN.md ---\n"), "DESIGN.md");
         try (var pages = Files.list(Path.of("..", "docs"))) {
             var expected = pages.map(p -> p.getFileName().toString())
                     .filter(f -> f.endsWith(".md"))
-                    .map(f -> "help/docs/" + f).sorted().toList();
-            var listed = HelpContext.HELP_RESOURCES.stream()
-                    .filter(r -> r.startsWith("help/docs/") && r.indexOf('/', "help/docs/".length()) < 0).sorted().toList();
-            assertEquals(expected, listed);
+                    .map(f -> "docs/" + f).sorted().toList();
+            assertFalse(expected.isEmpty());
+            for (var page : expected) {
+                assertTrue(documentation.contains("--- " + page + " ---\n"), page);
+            }
         }
         try (var pages = Files.list(Path.of("..", "docs", "guides"))) {
             var expected = pages.map(p -> p.getFileName().toString())
                     .filter(f -> f.endsWith(".md"))
-                    .map(f -> "help/docs/guides/" + f).sorted().toList();
-            var listed = HelpContext.HELP_RESOURCES.stream().filter(r -> r.startsWith("help/docs/guides/")).sorted().toList();
-            assertEquals(expected, listed, "every guide is help context too, since reference pages point to them for the steps");
+                    .map(f -> "docs/guides/" + f).sorted().toList();
+            assertFalse(expected.isEmpty());
+            for (var page : expected) {
+                assertTrue(documentation.contains("--- " + page + " ---\n"),
+                        "every guide is help context too, since reference pages point to them for the steps: " + page);
+            }
         }
         try (var pages = Files.list(Path.of("..", "design"))) {
             var expected = pages.map(p -> p.getFileName().toString())
                     .filter(f -> f.endsWith(".md"))
-                    .map(f -> "help/design/" + f).sorted().toList();
-            var listed = HelpContext.HELP_RESOURCES.stream().filter(r -> r.startsWith("help/design/")).sorted().toList();
-            assertEquals(expected, listed, "every design/ page DESIGN.md indexes is help context too");
-        }
-        var documentation = HelpContext.documentation();
-        for (var resource : HelpContext.HELP_RESOURCES) {
-            assertTrue(documentation.contains("--- " + resource.substring("help/".length()) + " ---\n"), resource);
+                    .map(f -> "design/" + f).sorted().toList();
+            assertFalse(expected.isEmpty());
+            for (var page : expected) {
+                assertTrue(documentation.contains("--- " + page + " ---\n"),
+                        "every design/ page DESIGN.md indexes is help context too: " + page);
+            }
         }
     }
 
-    /** The JVM finds every resource on the classpath; a native image only those its includes name, and `*` stops at a `/`. */
+    /** The JVM finds every resource on the classpath; a native image only those its includes name. */
     @Test
     void theNativeImageIncludesEveryHelpResource() throws IOException {
         var properties = new Properties();
@@ -59,10 +65,8 @@ class HelpContextTest {
             properties.load(in);
         }
         var includes = List.of(properties.getProperty("quarkus.native.resources.includes", "").split(","));
-        for (var resource : HelpContext.HELP_RESOURCES) {
-            var glob = resource.substring(0, resource.lastIndexOf('/') + 1) + "*.md";
-            assertTrue(includes.contains(glob), resource + " is not in quarkus.native.resources.includes (" + glob + ")");
-        }
+        assertTrue(includes.contains(HelpContext.HELP_BUNDLE_RESOURCE),
+                HelpContext.HELP_BUNDLE_RESOURCE + " is not in quarkus.native.resources.includes");
     }
 
     /** Every snapshot shares the POM version 0.0.0-SNAPSHOT; the assistant is told which one it is (#2007). */

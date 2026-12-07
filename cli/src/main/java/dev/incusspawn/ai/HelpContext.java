@@ -16,22 +16,12 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.zip.GZIPInputStream;
 
 public class HelpContext {
 
-    /** README.md, the docs/ pages isx.run publishes beside it and its docs/guides/ pages, DESIGN.md and its design/ pages. Listed: a native image cannot list its resources. */
-    static final List<String> HELP_RESOURCES = List.of("help/README.md",
-            "help/docs/AGENT-INSTALL.md", "help/docs/AGENTS.md", "help/docs/CLI.md", "help/docs/CONFIGURATION.md",
-            "help/docs/CREDENTIAL-PROOFS.md", "help/docs/FAQ.md", "help/docs/FEDORA.md", "help/docs/GITHUB.md", "help/docs/INTEGRATIONS.md", "help/docs/MCP-PROTOCOL.md", "help/docs/MCP.md", "help/docs/SANDBOXES.md",
-            "help/docs/TEMPLATE-EXAMPLE.md", "help/docs/TEMPLATES.md", "help/docs/TOOLS.md", "help/docs/VISION.md",
-            "help/docs/guides/agent-commits.md", "help/docs/guides/claude-code.md", "help/docs/guides/codex-cli.md", "help/docs/guides/contribute-to-hibernate-orm.md", "help/docs/guides/contribute-to-quarkus.md", "help/docs/guides/delegate-over-mcp.md", "help/docs/guides/github-actions-runner.md", "help/docs/guides/herdr.md", "help/docs/guides/next.md", "help/docs/guides/ollama.md",
-            "help/docs/guides/openjdk.md", "help/docs/guides/orca.md", "help/docs/guides/project-template.md", "help/docs/guides/reposilite.md", "help/docs/guides/zmx.md",
-            "help/DESIGN.md",
-            "help/design/accounts.md", "help/design/doctor.md", "help/design/git.md",
-            "help/design/host-processes.md", "help/design/host-resources.md", "help/design/init.md", "help/design/instances.md", "help/design/macos-and-vms.md",
-            "help/design/mcp.md", "help/design/native-image.md", "help/design/network.md", "help/design/proxy.md",
-            "help/design/storage.md", "help/design/templates.md", "help/design/terminal.md", "help/design/testing.md",
-            "help/design/upstream.md", "help/design/visual-language.md");
+    /** Single gzipped bundle of README.md, docs/*.md, docs/guides/*.md, DESIGN.md and design/*.md. */
+    static final String HELP_BUNDLE_RESOURCE = "help/documentation.txt.gz";
     private static volatile String cachedDocumentation;
 
     static String introduction(BuildInfo build) {
@@ -87,13 +77,9 @@ public class HelpContext {
                 "Image Templates"): they have no page.
 
                 """);
-        for (var resource : HELP_RESOURCES) {
-            var content = loadResource(resource);
-            if (content != null) {
-                var label = resource.substring("help/".length());
-                sb.append("--- ").append(label).append(" ---\n");
-                sb.append(content).append("\n\n");
-            }
+        var bundle = loadGzipResource(HELP_BUNDLE_RESOURCE);
+        if (bundle != null) {
+            sb.append(bundle);
         }
         sb.append("The user is running on ").append(Platform.isMacOS() ? "macOS" : "Linux")
                 .append(" (").append(System.getProperty("os.arch", "unknown")).append(").\n\n");
@@ -199,6 +185,17 @@ public class HelpContext {
         try (var is = HelpContext.class.getClassLoader().getResourceAsStream(path)) {
             if (is == null) return null;
             return new String(is.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    private static String loadGzipResource(String path) {
+        try (var raw = HelpContext.class.getClassLoader().getResourceAsStream(path)) {
+            if (raw == null) return null;
+            try (var gz = new GZIPInputStream(raw, 32 * 1024)) {
+                return new String(gz.readAllBytes(), StandardCharsets.UTF_8);
+            }
         } catch (IOException e) {
             return null;
         }
