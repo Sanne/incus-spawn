@@ -14,6 +14,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 
 /**
@@ -73,6 +74,9 @@ public final class Subprocess {
 
         /** Reads {@code bytes}, then end of file. */
         OutputStage input(byte[] bytes);
+
+        /** Reads {@code file}, then end of file, without holding it in memory; a relative one is in the process's directory. */
+        OutputStage input(Path file);
     }
 
     /** The third stage: where the output goes, never into an unread pipe or an unbounded buffer. */
@@ -91,6 +95,22 @@ public final class Subprocess {
          * the last {@code stderrLimit} bytes of stderr as {@link Output#stderr}.
          */
         Ready toFile(Path file, int stderrLimit);
+
+        /**
+         * Writes both, interleaved as written, to {@code sink} as they come, on a thread of its own:
+         * {@code sink} must bound what it keeps, since nothing here limits what it is given, and {@link Output} holds nothing.
+         */
+        Ready merged(OutputStream sink);
+
+        /** {@link #toFile(Path, int)}, with stderr written to {@code stderr} as it comes, as {@link #merged(OutputStream)} does. */
+        Ready toFile(Path file, OutputStream stderr);
+    }
+
+    /** Looks at a running process at a fixed interval, and says whether it goes on. */
+    @FunctionalInterface
+    public interface Watch {
+        /** {@code process} is the one started, and its descendants are reachable from it; false stops the tree. */
+        boolean keepGoing(ProcessHandle process);
     }
 
     /** Every choice is made; what is left is optional, with safe defaults. */
@@ -99,17 +119,33 @@ public final class Subprocess {
 
         Ready env(String key, String value);
 
+        /** The whole environment it starts with, in place of isx's own; {@link #env} still adds to it. */
+        Ready environment(Map<String, String> whole);
+
         /** Starts it as the leader of its own session through {@link OwnSession}: one more exec, so only where it is needed. */
         Ready ownSession();
 
         /** Also stopped when {@code source} cancels the call. */
         Ready cancelOn(CancelSource source);
 
+        /**
+         * Calls {@code watch} every {@code every} while the process runs, on the thread waiting in
+         * {@link #run}; when it returns false the tree is stopped and the outcome is {@link Outcome.Cancelled}.
+         */
+        Ready watch(Duration every, Watch watch);
+
         /** Starts the process and waits until it has ended or been stopped. */
         Outcome run();
     }
 
-    /** What a process left in its output; empty for {@link OutputStage#discard}, and stdout empty for {@link OutputStage#toFile}. */
+    /**
+     * What a process left in its output, as read up to the moment isx began stopping it: what the stop
+     * makes a process print is not what it said (a shell reports its killed job, #2114). The cut is by
+     * when it is read, so what the process wrote just before the stop, still unread in the pipe, is
+     * missing too. Empty for
+     * {@link OutputStage#discard} and for what went to a caller's stream, and stdout empty for
+     * {@link OutputStage#toFile}.
+     */
     public record Output(String stdout, String stderr, long stdoutBytes, long stderrBytes, boolean truncated) {
         static final Output NONE = new Output("", "", 0, 0, false);
     }
@@ -121,7 +157,7 @@ public final class Subprocess {
         /** Stopped once its limit had passed. */
         record TimedOut(Duration after, Output partial) implements Outcome {}
 
-        /** Stopped because its call was cancelled. */
+        /** Stopped because its call was cancelled, or its {@link Ready#watch} said so. */
         record Cancelled(Output partial) implements Outcome {}
 
         /** Stopped because the waiting thread was interrupted; the thread's flag is set again. */
@@ -170,10 +206,16 @@ public final class Subprocess {
         private Duration limit;
         private CancelSource limitSource;
         private byte[] input;
+        private Path inputFile;
         private Sink sink;
         private int stdoutLimit;
         private int stderrLimit;
         private Path file;
+        private OutputStream stdoutSink;
+        private OutputStream stderrSink;
+        private Map<String, String> wholeEnv;
+        private Duration every;
+        private Watch watch;
         private Path directory;
         private final Map<String, String> env = new LinkedHashMap<>();
         private boolean ownSession;
@@ -220,6 +262,12 @@ public final class Subprocess {
         }
 
         @Override
+        public OutputStage input(Path file) {
+            this.inputFile = Objects.requireNonNull(file);
+            return this;
+        }
+
+        @Override
         public Ready capture(int stdoutLimit, int stderrLimit) {
             this.sink = Sink.CAPTURE;
             this.stdoutLimit = stdoutLimit;
@@ -249,6 +297,21 @@ public final class Subprocess {
         }
 
         @Override
+        public Ready merged(OutputStream sink) {
+            this.sink = Sink.MERGED;
+            this.stdoutSink = Objects.requireNonNull(sink);
+            return this;
+        }
+
+        @Override
+        public Ready toFile(Path file, OutputStream stderr) {
+            this.sink = Sink.FILE;
+            this.file = Objects.requireNonNull(file);
+            this.stderrSink = Objects.requireNonNull(stderr);
+            return this;
+        }
+
+        @Override
         public Ready directory(Path dir) {
             this.directory = dir;
             return this;
@@ -257,6 +320,12 @@ public final class Subprocess {
         @Override
         public Ready env(String key, String value) {
             env.put(key, value);
+            return this;
+        }
+
+        @Override
+        public Ready environment(Map<String, String> whole) {
+            this.wholeEnv = Map.copyOf(whole);
             return this;
         }
 
@@ -273,20 +342,32 @@ public final class Subprocess {
         }
 
         @Override
+        public Ready watch(Duration every, Watch watch) {
+            if (every.isNegative() || every.isZero()) throw new IllegalArgumentException("a watch's interval must be positive: " + every);
+            this.every = every;
+            this.watch = Objects.requireNonNull(watch);
+            return this;
+        }
+
+        @Override
         public Outcome run() {
             // Only a cast past the stages reaches this: fail before anything starts
             if (sink == null) throw new IllegalStateException("choose where the output goes before run()");
             var builder = new ProcessBuilder(cmd);
             if (directory != null) builder.directory(directory.toFile());
+            if (wholeEnv != null) {
+                builder.environment().clear();
+                builder.environment().putAll(wholeEnv);
+            }
             builder.environment().putAll(env);
-            if (input == null) builder.redirectInput(ProcessBuilder.Redirect.from(DEV_NULL.toFile()));
+            if (inputFile != null) builder.redirectInput(inDirectory(inputFile).toFile());
+            else if (input == null) builder.redirectInput(ProcessBuilder.Redirect.from(DEV_NULL.toFile()));
             if (sink == Sink.DISCARD) {
                 builder.redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD);
             } else if (sink == Sink.MERGED) {
                 builder.redirectErrorStream(true);
             } else if (sink == Sink.FILE) {
-                // A relative file is in the process's directory, as for the process itself
-                builder.redirectOutput((directory == null ? file : directory.resolve(file)).toFile());
+                builder.redirectOutput(inDirectory(file).toFile());
             }
             Process process;
             try {
@@ -297,40 +378,50 @@ public final class Subprocess {
             try {
                 return await(process);
             } catch (RuntimeException | Error e) {
-                // A cancel source that threw, say: the process still does not outlive the call
+                // Whatever threw before await could stop it, a reader that failed to start, say: the process still does not outlive the call
                 if (OwnSession.stop(List.of(process))) Thread.currentThread().interrupt();
                 throw e;
             }
         }
 
+        /** A relative path is in the process's directory, as for the process itself. */
+        private Path inDirectory(Path path) {
+            return directory == null ? path : directory.resolve(path);
+        }
+
         /** Waits for {@code process} to end or be stopped, and collects what it wrote. */
         private Outcome await(Process process) {
-            var out = sink == Sink.CAPTURE || sink == Sink.MERGED ? new TailBuffer(stdoutLimit) : null;
-            var err = sink == Sink.CAPTURE || sink == Sink.FILE ? new TailBuffer(stderrLimit) : null;
+            var out = stdoutSink == null && (sink == Sink.CAPTURE || sink == Sink.MERGED) ? new TailBuffer(stdoutLimit) : null;
+            var err = stderrSink == null && (sink == Sink.CAPTURE || sink == Sink.FILE) ? new TailBuffer(stderrLimit) : null;
+            var stopping = new AtomicBoolean();
+            OutputStream outTo = out != null ? out : stdoutSink, errTo = err != null ? err : stderrSink;
             var readers = new Thread[] {
-                    out == null ? null : drain(process.getInputStream(), out),
-                    err == null ? null : drain(process.getErrorStream(), err),
+                    outTo == null ? null : drain(process.getInputStream(), outTo, stopping),
+                    errTo == null ? null : drain(process.getErrorStream(), errTo, stopping),
                     input == null ? null : feed(process.getOutputStream(), input)};
             var cancelled = new CompletableFuture<Void>();
-            if (limitSource != null) limitSource.onCancel(() -> cancelled.complete(null));
-            if (cancelSource != null) cancelSource.onCancel(() -> cancelled.complete(null));
-
-            var ended = CompletableFuture.anyOf(process.onExit(), cancelled);
             Outcome outcome;
             try {
-                if (limit == null) ended.get();
-                else ended.get(limit.toNanos(), TimeUnit.NANOSECONDS);
-                outcome = process.isAlive() ? null : new Outcome.Exited(process.exitValue(), null);
-            } catch (TimeoutException e) {
-                outcome = new Outcome.TimedOut(limit, null);
+                if (limitSource != null) limitSource.onCancel(() -> cancelled.complete(null));
+                if (cancelSource != null) cancelSource.onCancel(() -> cancelled.complete(null));
+                var ended = CompletableFuture.anyOf(process.onExit(), cancelled);
+                outcome = waitFor(process, ended) ? null : new Outcome.TimedOut(limit, null);
+                if (outcome == null && !process.isAlive()) outcome = new Outcome.Exited(process.exitValue(), null);
             } catch (InterruptedException e) {
                 outcome = new Outcome.Interrupted(null);
-            } catch (ExecutionException e) {
-                throw new IllegalStateException(e); // neither future fails
+            } catch (RuntimeException | Error e) {
+                // A watch or cancel source that threw: stopped as on any other stop, and what that makes it print is not kept
+                stopping.set(true);
+                boolean interrupted = OwnSession.stop(List.of(process));
+                interrupted |= join(readers);
+                if (Arrays.stream(readers).anyMatch(t -> t != null && t.isAlive())) closeStreams(process);
+                if (interrupted) Thread.currentThread().interrupt();
+                throw e;
             }
             boolean interrupted = outcome instanceof Outcome.Interrupted;
             if (!(outcome instanceof Outcome.Exited)) {
                 if (outcome == null) outcome = new Outcome.Cancelled(null);
+                stopping.set(true);
                 // An interrupt that comes while it stops is cleared there, so it is kept here
                 interrupted |= OwnSession.stop(List.of(process));
             }
@@ -349,14 +440,40 @@ public final class Subprocess {
                 case Outcome.FailedToStart f -> f;
             };
         }
+
+        /**
+         * Waits until {@code ended} completes, calling the watch between waits, and says whether it did
+         * within the limit. A watch that says stop completes it.
+         */
+        private boolean waitFor(Process process, CompletableFuture<Object> ended) throws InterruptedException {
+            long deadline = limit == null ? 0 : System.nanoTime() + limit.toNanos();
+            while (true) {
+                long wait = watch == null ? Long.MAX_VALUE : every.toNanos();
+                if (limit != null) wait = Math.min(wait, deadline - System.nanoTime());
+                try {
+                    if (wait == Long.MAX_VALUE) ended.get();
+                    else ended.get(Math.max(0, wait), TimeUnit.NANOSECONDS);
+                    return true;
+                } catch (TimeoutException e) {
+                    if (limit != null && deadline - System.nanoTime() <= 0) return false;
+                    if (!watch.keepGoing(process.toHandle())) ended.complete(null);
+                } catch (ExecutionException e) {
+                    throw new IllegalStateException(e); // neither future fails
+                }
+            }
+        }
     }
 
     private static final Path DEV_NULL = Path.of("/dev/null");
 
-    private static Thread drain(InputStream from, OutputStream to) {
+    /** Copies {@code from} to {@code to}, and once {@code stopping} is set, reads on but keeps nothing more. */
+    private static Thread drain(InputStream from, OutputStream to, AtomicBoolean stopping) {
         return Thread.ofVirtual().start(() -> {
             try (from) {
-                from.transferTo(to);
+                var buffer = new byte[8192];
+                for (int n; (n = from.read(buffer)) != -1;) {
+                    if (!stopping.get()) to.write(buffer, 0, n);
+                }
             } catch (IOException ignored) {
                 // The outcome says what happened; what was read is kept
             }

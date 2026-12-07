@@ -127,6 +127,12 @@ class InitSudoPromptTest {
             chosen.add("input");
             return null;
         }
+
+        @Override
+        public Subprocess.OutputStage input(java.nio.file.Path file) {
+            chosen.add("input file");
+            return null;
+        }
     }
 
     /** Runs {@code run} with a runner that records each command's stages, and returns what they chose. */

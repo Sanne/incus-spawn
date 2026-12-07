@@ -3,12 +3,15 @@ package dev.incusspawn.util;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -224,6 +227,79 @@ class SubprocessTest {
             var text = Files.readString(pidFile).strip();
             return text.isEmpty() ? null : Long.parseLong(text);
         });
+    }
+
+    @Test
+    void inputFromAFileIsReadThenEndOfFile(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("in"), "from a file");
+        var exited = Subprocess.command(List.of("cat")).timeout(Duration.ofSeconds(30))
+                .input(Path.of("in")).capture(1024, 1024).directory(dir).run().orThrow(IllegalStateException::new);
+        assertEquals("from a file", exited.out().stdout());
+    }
+
+    @Test
+    void aCallersStreamGetsTheOutputAsItComes(@TempDir Path dir) throws Exception {
+        var merged = new ByteArrayOutputStream();
+        var exited = Subprocess.command(sh("echo a; echo b >&2")).timeout(Duration.ofSeconds(30)).noInput()
+                .merged(merged).run().orThrow(IllegalStateException::new);
+        assertEquals("a\nb\n", merged.toString(StandardCharsets.UTF_8));
+        assertEquals("", exited.out().stdout(), "the caller's stream holds it, not Output");
+
+        var stderr = new ByteArrayOutputStream();
+        Subprocess.command(sh("echo out; echo err >&2")).timeout(Duration.ofSeconds(30)).noInput()
+                .toFile(dir.resolve("out"), stderr).run().orThrow(IllegalStateException::new);
+        assertEquals("out\n", Files.readString(dir.resolve("out")));
+        assertEquals("err\n", stderr.toString(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void theWholeEnvironmentReplacesIsxsOwn() {
+        var exited = Subprocess.command(List.of("/bin/sh", "-c", "echo \"${HOME-unset} $A $B\""))
+                .timeout(Duration.ofSeconds(30)).noInput().capture(1024, 1024)
+                .environment(Map.of("A", "a")).env("B", "b").run().orThrow(IllegalStateException::new);
+        assertEquals("unset a b\n", exited.out().stdout());
+    }
+
+    @Test
+    void aWatchSeesTheProcessWhileItRunsAndCanStopTheTree(@TempDir Path dir) throws Exception {
+        var pidFile = dir.resolve("pid");
+        var looks = new AtomicInteger();
+        var seen = new AtomicReference<Long>();
+        var outcome = Subprocess.command(sh("sleep 60 & echo $! > " + pidFile + "; wait"))
+                .timeout(Duration.ofSeconds(30)).noInput().capture(1024, 1024)
+                .watch(Duration.ofMillis(50), process -> {
+                    seen.set(process.pid());
+                    // Looks count only once sh has written the pid whole: on a slow runner it can come late
+                    return !hasLine(pidFile) || looks.incrementAndGet() < 3;
+                }).run();
+        assertInstanceOf(Subprocess.Outcome.Cancelled.class, outcome);
+        assertEquals(3, looks.get());
+        assertNotNull(seen.get());
+        assertGone(Long.parseLong(Files.readString(pidFile).strip()));
+    }
+
+    @Test
+    void aWatchThatLetsItRunLeavesItsExit() {
+        var outcome = Subprocess.command(sh("sleep 0.3; exit 4")).timeout(Duration.ofSeconds(30)).noInput().discard()
+                .watch(Duration.ofMillis(50), process -> true).run();
+        assertEquals(4, assertInstanceOf(Subprocess.Outcome.Exited.class, outcome).code());
+    }
+
+    /** On macOS sh reports its killed job ({@code Terminated: 15}): what the stop makes it print is not what it said (#2114). */
+    @Test
+    void whatTheStopMakesItPrintIsNotKept() {
+        var outcome = Subprocess.command(sh("trap 'echo stopped; exit 143' TERM; echo started; sleep 60 & while :; do wait; done"))
+                .timeout(Duration.ofSeconds(1)).noInput().capture(1024, 1024).run();
+        assertEquals("started\n", assertInstanceOf(Subprocess.Outcome.TimedOut.class, outcome).partial().stdout());
+    }
+
+    /** Whether {@code file} holds a whole line yet: echo writes it in one go, newline included. */
+    private static boolean hasLine(Path file) {
+        try {
+            return Files.readString(file).endsWith("\n");
+        } catch (java.io.IOException notYet) {
+            return false;
+        }
     }
 
     /** Gone by the time the outcome was returned, not eventually. */
