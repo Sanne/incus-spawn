@@ -18,6 +18,7 @@ Three Maven modules under a parent POM:
   The test-jar is built even under `-Dmaven.test.skip=true`, since `cli` could not resolve it otherwise.
 - **`cli`** (`incus-spawn`): the main CLI/TUI binary (`isx`).
   Depends on common, with no `quarkus-arc` CDI runtime: `IncusSpawn.main` runs directly, so no CDI container starts and the image does not carry one.
+  Embedded help documentation for `isx ask` is packed into a single deterministic gzipped bundle (`help/documentation.txt.gz`) during `generate-resources` rather than one uncompressed Markdown resource per page, and Aesh's Windows native DLL is excluded via `-H:ExcludeResources=native/windows-.*`.
   Native image: serial GC, `-Os` (size-optimized); release builds are `-O3` with a PGO profile, see "Profile-guided optimization" below.
 - **`proxy`** (`incus-spawn-proxy`): the standalone MITM proxy binary (`isx-proxy`).
   Depends on common.

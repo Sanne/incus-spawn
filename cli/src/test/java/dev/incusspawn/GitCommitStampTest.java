@@ -123,7 +123,7 @@ class GitCommitStampTest {
         return build.displayVersion();
     }
 
-    /** A minimal pom holding only the plugins of {@code modulePom} that stamp {@code git.commit.id}. */
+    /** A minimal pom holding only the plugins and executions of {@code modulePom} that stamp {@code git.commit.id}. */
     private static String stampingPom(Path modulePom) throws Exception {
         var doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(modulePom.toFile());
         var transformer = TransformerFactory.newInstance().newTransformer();
@@ -134,6 +134,13 @@ class GitCommitStampTest {
         for (int i = 0; i < nodes.getLength(); i++) {
             var plugin = (Element) nodes.item(i);
             if (!plugin.getTextContent().contains("git.commit.id")) continue;
+            // The plugin may run other executions too (cli's pack-help-docs), which need files
+            // outside this throwaway project: keep only the ones that stamp.
+            var executions = plugin.getElementsByTagName("execution");
+            for (int j = executions.getLength() - 1; j >= 0; j--) {
+                var execution = executions.item(j);
+                if (!execution.getTextContent().contains("git.commit.id")) execution.getParentNode().removeChild(execution);
+            }
             var out = new StringWriter();
             transformer.transform(new DOMSource(plugin), new StreamResult(out));
             plugins.append(out);

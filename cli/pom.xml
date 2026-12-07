@@ -93,37 +93,6 @@
         </resources>
         <plugins>
             <plugin>
-                <artifactId>maven-resources-plugin</artifactId>
-                <executions>
-                    <execution>
-                        <id>copy-help-docs</id>
-                        <phase>generate-resources</phase>
-                        <goals><goal>copy-resources</goal></goals>
-                        <configuration>
-                            <outputDirectory>${project.build.outputDirectory}/help</outputDirectory>
-                            <resources>
-                                <resource>
-                                    <directory>${project.basedir}/..</directory>
-                                    <includes>
-                                        <include>README.md</include>
-                                        <include>DESIGN.md</include>
-                                        <include>design/*.md</include>
-                                    </includes>
-                                </resource>
-                                <resource>
-                                    <directory>${project.basedir}/../docs</directory>
-                                    <targetPath>docs</targetPath>
-                                    <includes>
-                                        <include>*.md</include>
-                                        <include>guides/*.md</include>
-                                    </includes>
-                                </resource>
-                            </resources>
-                        </configuration>
-                    </execution>
-                </executions>
-            </plugin>
-            <plugin>
                 <groupId>${quarkus.platform.group-id}</groupId>
                 <artifactId>quarkus-maven-plugin</artifactId>
                 <version>${quarkus.platform.version}</version>
@@ -160,6 +129,19 @@
                                 <argument>--format=git.commit.id=%H%ngit.commit.id.describe=%(describe:tags=true,match=v[0-9]*)</argument>
                             </arguments>
                             <outputFile>${project.build.outputDirectory}/git.properties</outputFile>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>pack-help-docs</id>
+                        <phase>generate-resources</phase>
+                        <goals><goal>exec</goal></goals>
+                        <configuration>
+                            <executable>sh</executable>
+                            <arguments>
+                                <argument>${project.basedir}/../scripts/pack-help-docs.sh</argument>
+                                <argument>${project.basedir}/..</argument>
+                                <argument>${project.build.outputDirectory}/help/documentation.txt.gz</argument>
+                            </arguments>
                         </configuration>
                     </execution>
                 </executions>
