@@ -159,7 +159,7 @@ BusyBox init handles PID 1 responsibilities (zombie reaping, signal forwarding) 
 2. Remount root with `noatime,commit=300,compress=zstd:1,discard=async`
 3. Set hostname
 4. Apply sysctl settings (IP forwarding for Incus bridge NAT)
-5. Enable the swap disk (`/dev/vdb`, `mkswap` on first boot), discarding its old pages once (`swapon --discard=once`), when the disk is attached: both isx backends attach it, CI's `vm.sh` test boot does not
+5. Enable the swap disk (`/dev/vdb`, `mkswap` on first boot, and again when `swapon` refuses a torn header), discarding its old pages once (`swapon --discard=once`), when the disk is attached: both isx backends attach it, CI's `vm.sh` test boot does not
 6. Mount the data disk (`/dev/vdc`, `mkfs.btrfs` on first boot) on `/var/lib/incus` with the root disk's options, then grow it to the device size, when the disk is attached (as for swap); then keep its reserve (`/var/lib/incus/.isx-reserve`, 1 GiB, `fallocate`d and never written): deleted when under 2 GiB is free, so `incusd` can start on a full disk, and made again once 6 GiB is free (#2555, design/storage.md "A full disk is refused before it happens")
 7. Bring up loopback and DHCP on the first network interface (`udhcpc`)
 8. Seed clock from kernel cmdline (`isx.time`) and start `qemu-ga` for the host's `guest-set-time`
