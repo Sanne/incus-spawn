@@ -1,6 +1,7 @@
 package dev.incusspawn.incus;
 
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.file.Path;
 import java.util.Map;
 
@@ -72,6 +73,18 @@ interface IncusTransport {
     interface WsConnection extends AutoCloseable {
         /** Block until next data payload. Returns null on close/EOF. */
         byte[] readPayload() throws IOException;
+        /**
+         * Block until the next data payload and write it to {@code dst}. This default copies the
+         * payload from {@link #readPayload}; the Unix socket connection overrides it to stream
+         * the frame straight through with no per-frame array. Returns {@code true} if a data frame was
+         * streamed, or {@code false} on close/EOF.
+         */
+        default boolean readPayloadTo(OutputStream dst) throws IOException {
+            var payload = readPayload();
+            if (payload == null) return false;
+            dst.write(payload);
+            return true;
+        }
         /**
          * Block until the next complete message, reassembling fragmented frames, and answer any
          * PING with a PONG on the way. Returns null on close/EOF. For long-lived, message-framed

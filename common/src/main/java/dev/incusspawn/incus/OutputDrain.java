@@ -52,7 +52,7 @@ final class OutputDrain {
     }
 
     /**
-     * @param lastData when the latest byte arrived on any data fd
+     * @param lastData when a reader last finished handing a data fd's payload to its destination
      * @param unread   whether bytes are waiting in a data socket that no reader has taken yet
      */
     boolean done(long now, long lastData, boolean unread) {

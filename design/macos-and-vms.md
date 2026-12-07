@@ -122,6 +122,12 @@ That single fault surfaced in two directions and shaped several design choices:
   Each client frame is masked a word at a time and written in one write (`UnixSocketTransport.wsSendMasked`).
   Received frames are parsed from a read-ahead (`SocketInput`), not a read per header byte.
   It starts at 4 KiB and grows to 64 KiB once a read fills it or a frame wants more, so a socket that reads only its handshake and control messages never zeroes 64 KiB.
+  An exec's output (`wsWriteTo`), a shell without the status bar and a socket read only to be emptied (`drainQuietly`) stream each payload out of that read-ahead to its destination (`WsConnection.readPayloadTo`).
+  They do not allocate and copy an array per frame (docs/dev/PERFORMANCE-NOTES.md "Exec downloads streamed without a copy per frame").
+  The shell with the status bar still reads whole frames (`readPayload`), since the bar repaints after each write and would otherwise repaint once per piece of a frame.
+  What this gives up: a frame cut off midway now leaves its first part in the destination, where a whole-frame read let none of it through.
+  That holds for a connection that ends mid-frame and for one the post-exit drain closes mid-frame alike.
+  The exec ends either way, so a reader sees a truncated stream in both cases.
   At 4 KiB frames in three writes each, an upload kept the relay near a full core and incusd at twice its work, for 240 to 275 MiB/s; it now relays 375 to 420 MiB/s at under half the CPU (native `-Os` builds, before PGO; docs/dev/PERFORMANCE-NOTES.md).
   The read-ahead is not a `BufferedInputStream`: its lock would hold the drain's `hasUnread()` behind a reader parked in `read()`, the very wait the drain must see past.
 

@@ -443,32 +443,9 @@ class UnixSocketTransport implements IncusTransport {
             int opcode = b0 & 0x0F;
 
             // From here on EOF means the frame was cut off: an error, never a shorter frame.
-            int b1 = frameByte(in);
-            long payloadLen = b1 & 0x7F;
-            if (payloadLen == 126) {
-                payloadLen = ((long) frameByte(in) << 8) | frameByte(in);
-            } else if (payloadLen == 127) {
-                payloadLen = 0;
-                for (int i = 0; i < 8; i++) payloadLen = (payloadLen << 8) | frameByte(in);
-            }
-            if (payloadLen < 0 || payloadLen > MAX_FRAME_BYTES) {
-                throw new IOException("WebSocket frame length out of range: " + payloadLen);
-            }
+            long payloadLen = framePayloadLength(in);
 
-            // A frame of a size Incus sends is read into one array; a larger length is believed only
-            // as far as bytes arrive, since a corrupt one must not allocate its claim up front.
-            byte[] payload;
-            int got;
-            if (payloadLen <= READ_BUFFER) {
-                payload = new byte[(int) payloadLen];
-                got = in.readNBytes(payload, 0, payload.length);
-            } else {
-                payload = in.readNBytes((int) payloadLen);
-                got = payload.length;
-            }
-            if (got < payloadLen) {
-                throw new java.io.EOFException("WebSocket frame cut off (" + got + "/" + payloadLen + " bytes)");
-            }
+            byte[] payload = readExactPayload(in, payloadLen);
 
             if (opcode == WS_CLOSE) return null;
             if (opcode == WS_PING) {
@@ -484,6 +461,88 @@ class UnixSocketTransport implements IncusTransport {
             }
             // Unknown opcode — skip frame
         }
+    }
+
+    /** Where a payload nobody reads goes. */
+    private static final OutputStream DISCARD = OutputStream.nullOutputStream();
+
+    /**
+     * Stream the next data frame from the server (unmasked) directly to {@code dst}, passing any
+     * PING or PONG met along the way to {@code control}. Avoids allocating and copying a fresh
+     * {@code byte[]} for every data frame on bulk downloads (such as {@code scp} through
+     * {@code isx ssh-proxy} or fast terminal output). Returns {@code false} on close frame or EOF.
+     */
+    // Package-private for testing
+    static boolean wsStreamFrame(SocketInput in, ControlFrames control, OutputStream dst) throws IOException {
+        while (true) {
+            int b0 = in.read();
+            if (b0 == -1) return false; // EOF between frames: the stream ended
+            int opcode = b0 & 0x0F;
+
+            // From here on EOF means the frame was cut off: an error, never a shorter frame.
+            long payloadLen = framePayloadLength(in);
+
+            if (opcode == WS_BINARY || opcode == 0x1 /* text */ || opcode == 0x0 /* continuation */) {
+                transferFramePayload(in, dst, payloadLen);
+                return true;
+            }
+            if (opcode == WS_CLOSE) {
+                transferFramePayload(in, DISCARD, payloadLen);
+                return false;
+            }
+            if (opcode == WS_PING || opcode == WS_PONG) {
+                byte[] payload = readExactPayload(in, payloadLen);
+                if (opcode == WS_PING) {
+                    control.ping(payload);
+                } else {
+                    control.pong();
+                }
+                continue;
+            }
+            // Unknown opcode — skip frame
+            transferFramePayload(in, DISCARD, payloadLen);
+        }
+    }
+
+    /** The payload length of a frame's header, after its first byte, checked against {@link #MAX_FRAME_BYTES}. */
+    private static long framePayloadLength(InputStream in) throws IOException {
+        int b1 = frameByte(in);
+        long payloadLen = b1 & 0x7F;
+        if (payloadLen == 126) {
+            payloadLen = ((long) frameByte(in) << 8) | frameByte(in);
+        } else if (payloadLen == 127) {
+            payloadLen = 0;
+            for (int i = 0; i < 8; i++) payloadLen = (payloadLen << 8) | frameByte(in);
+        }
+        if (payloadLen < 0 || payloadLen > MAX_FRAME_BYTES) {
+            throw new IOException("WebSocket frame length out of range: " + payloadLen);
+        }
+        return payloadLen;
+    }
+
+    /**
+     * A frame of a size Incus sends is read into one array; a larger length is believed only as
+     * far as bytes arrive, since a corrupt one must not allocate its claim up front.
+     */
+    private static byte[] readExactPayload(InputStream in, long payloadLen) throws IOException {
+        byte[] payload;
+        int got;
+        if (payloadLen <= READ_BUFFER) {
+            payload = new byte[(int) payloadLen];
+            got = in.readNBytes(payload, 0, payload.length);
+        } else {
+            payload = in.readNBytes((int) payloadLen);
+            got = payload.length;
+        }
+        if (got < payloadLen) {
+            throw new java.io.EOFException("WebSocket frame cut off (" + got + "/" + payloadLen + " bytes)");
+        }
+        return payload;
+    }
+
+    private static void transferFramePayload(SocketInput in, OutputStream dst, long payloadLen) throws IOException {
+        if (payloadLen == 0) return;
+        in.transferExactTo(dst, payloadLen);
     }
 
     // Far above anything Incus sends (exec output and event frames are kilobytes), so only a
@@ -517,7 +576,7 @@ class UnixSocketTransport implements IncusTransport {
      * head byte (#1650).
      * A pooled connection keeps the one it opened with: what it read ahead belongs to the next response.
      */
-    static InputStream socketInput(ReadableByteChannel channel) {
+    static SocketInput socketInput(ReadableByteChannel channel) {
         return new SocketInput(Channels.newInputStream(channel));
     }
 
@@ -612,6 +671,27 @@ class UnixSocketTransport implements IncusTransport {
             pos += n;
             unread = limit - pos;
             return n;
+        }
+
+        /**
+         * Streams exactly {@code count} bytes directly from the read-ahead buffer to {@code dst},
+         * without allocating an intermediate per-frame array or copying through a second buffer.
+         */
+        void transferExactTo(OutputStream dst, long count) throws IOException {
+            long remaining = count;
+            while (remaining > 0) {
+                if (pos == limit) {
+                    if (!fill((int) Math.min(remaining, READ_BUFFER))) {
+                        throw new java.io.EOFException(
+                                "WebSocket frame cut off (" + (count - remaining) + "/" + count + " bytes)");
+                    }
+                }
+                int n = (int) Math.min(remaining, limit - pos);
+                dst.write(buf, pos, n);
+                pos += n;
+                unread = limit - pos;
+                remaining -= n;
+            }
         }
 
         @Override
@@ -746,7 +826,7 @@ class UnixSocketTransport implements IncusTransport {
     private static class UnixWsConnection implements IncusTransport.WsConnection {
         private final SocketChannel channel;
         private final OutputStream out;
-        private final InputStream in;
+        private final SocketInput in;
         private final Object writeLock = new Object();
         // A keepalive may still be pinging when the close frame goes; no frame may follow it.
         private boolean closeSent; // guarded by writeLock
@@ -780,7 +860,7 @@ class UnixSocketTransport implements IncusTransport {
         };
         private volatile long lastReceivedNanos = System.nanoTime();
 
-        UnixWsConnection(SocketChannel channel, OutputStream out, InputStream in, boolean permit) {
+        UnixWsConnection(SocketChannel channel, OutputStream out, SocketInput in, boolean permit) {
             this.channel = channel;
             this.out     = out;
             this.in      = in;
@@ -793,6 +873,13 @@ class UnixSocketTransport implements IncusTransport {
             if (frame == null) return null;
             received();
             return frame.payload();
+        }
+
+        @Override
+        public boolean readPayloadTo(OutputStream dst) throws IOException {
+            if (!wsStreamFrame(in, countingControl, dst)) return false;
+            received();
+            return true;
         }
 
         @Override

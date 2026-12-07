@@ -420,6 +420,20 @@ Release builds are now `-O3` + PGO (phase 3), and these figures are not theirs.
 The change removes work rather than compiling it better, so a similar gain is expected there, but it was not measured.
 `ssh <instance> true` is unchanged (113 against 117 ms, twenty runs each).
 
+### Exec downloads streamed without a copy per frame (2026-12-07)
+
+A microbenchmark read 8192 WebSocket frames of 32 KiB (256 MiB) from memory and wrote each payload to a null stream.
+It ran on the JVM (OpenJDK 25.0.5) on a Ryzen 9 9950X3D2, through `SocketInput` with no socket, so it measures only the reading code.
+Figures are medians of the last ten of thirty rounds, with allocation counted by the thread's `getThreadAllocatedBytes`.
+
+| 256 MiB of 32 KiB frames | time | allocated |
+|---|---|---|
+| Whole frames (`wsReadFrame`, a `byte[]` per frame) | 17.8 ms | 256 MiB |
+| Streamed (`wsStreamFrame`, out of the read-ahead) | 7.2 ms | 0.06 MiB |
+
+An earlier run of the same benchmark measured 20.85 against 7.25 ms.
+It was not measured end to end: an `scp` download was already bound by incusd and `nc` in the guest (the relay's table above, under "The `ssh-proxy` relay"), so the gain there is CPU and garbage, not throughput.
+
 ### First release with profiles, v0.5.0-dev.1 (2026-10-25)
 
 Run 40229855170 on `Sanne/incus-spawn`, commit `c09f6dd9`, the first release built by the merged workflow.
