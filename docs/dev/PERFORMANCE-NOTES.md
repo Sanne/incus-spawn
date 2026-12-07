@@ -2122,3 +2122,27 @@ Small trees of one-line files, the mean of nine pushes after one discarded:
 With GNU tar removed from the guest, the Maven tree went a file at a time after the extraction script's own exit, in 139 ms against about 114 to 256 ms per file alone.
 
 On the same Incus, with GNU tar removed, the OpenJDK tree went a file at a time in 1126 ms, and again over the first copy in 995 ms, every one of its 208 symlinks replaced.
+
+## A container build from scratch boots once (PR #3014)
+
+**Booting a from-scratch container build once instead of twice took about 1.3 s (19%) off `isx build tpl-minimal`.**
+The old flow started the build with Incus's default ID mapping, wrote the container security settings, stopped it, attached `/dev/net/tun` and started it again.
+That made Incus shift the root filesystem's IDs twice and boot systemd twice.
+Now the settings and the device are in place before the only start.
+
+Measured for the PR, opened on 2026-12-07, against Incus 6.23 on a btrfs pool set up by `scripts/local-incus.sh` inside a container.
+The base was `main` at `1fc6bc232` (two boots) and the head was this PR's branch (one boot), each in its own worktree.
+Both sides carried the same measurement-only patch that drops the `tun` device, which Incus refuses in a nested container.
+Three warm rounds of `isx build tpl-minimal --yes`, alternating the two sides, in seconds:
+
+| side | rounds | median |
+|---|---|---|
+| base, two boots | 6.964, 6.290, 6.570 | 6.570 |
+| head, one boot | 5.042, 5.572, 5.307 | 5.307 |
+
+The head's three rounds are all below the base's lowest.
+`incus config show --expanded` of the two built templates matched in every key and device that Incus does not regenerate.
+
+What this does not cover: a VM build, which was not changed; the `tun` device and shifted host-resource mounts, which the nested kernel refused; and the host's hardware, which was not recorded.
+The head measured predates the `systemctl reset-failed` exec the build later gained after its wait for systemd.
+That exec is one more command in the guest.
