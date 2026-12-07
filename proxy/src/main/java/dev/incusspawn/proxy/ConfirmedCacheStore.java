@@ -91,8 +91,8 @@ final class ConfirmedCacheStore {
         return String.join("&", kept);
     }
 
-    /** One stored copy: its bytes, the {@code ETag} upstream gave them, their length and headers. */
-    record Copy(Path body, String etag, long length, List<Map.Entry<String, String>> headers) {}
+    /** One stored copy: its bytes, the {@code ETag} upstream gave them, their length, headers and last-modified time. */
+    record Copy(Path body, String etag, long length, List<Map.Entry<String, String>> headers, long lastModifiedMillis) {}
 
     /** Whether upstream's header {@code name} is kept with a copy. */
     static boolean stored(String name) {
@@ -133,7 +133,7 @@ final class ConfirmedCacheStore {
             var colon = line.indexOf(':');
             if (colon > 0) headers.add(Map.entry(line.substring(0, colon), line.substring(colon + 1).strip()));
         }
-        return new Copy(body, lines.get(0), length, List.copyOf(headers));
+        return new Copy(body, lines.get(0), length, List.copyOf(headers), bodyAttrs.lastModifiedTime().toMillis());
     }
 
     /** A new temporary file in {@code objectDir} for a fill to write to. */
@@ -184,7 +184,7 @@ final class ConfirmedCacheStore {
         }
         writeAtomically(objectDir, CURRENT, name);
         removeSuperseded(objectDir, name);
-        return new Copy(body, etag, length, List.copyOf(headers));
+        return new Copy(body, etag, length, List.copyOf(headers), System.currentTimeMillis());
     }
 
     private static void writeAtomically(Path dir, String name, String text) throws IOException {
@@ -255,7 +255,10 @@ final class ConfirmedCacheStore {
                         var name = file.getFileName().toString();
                         if (COPY_NAME.matcher(name).matches()) {
                             hasCopy = true;
-                            copies.add(new Stored(file, size(file), modified(file)));
+                            var attrs = VerifiedArtifactStore.attributesOrNull(file);
+                            copies.add(new Stored(file,
+                                    attrs != null ? attrs.size() : 0,
+                                    attrs != null ? attrs.lastModifiedTime().toMillis() : Long.MAX_VALUE));
                         } else if (name.startsWith(TEMP_PREFIX) && modified(file) < staleTemp) {
                             Files.deleteIfExists(file);
                         } else if (name.endsWith(SUPERSEDED)
@@ -313,14 +316,6 @@ final class ConfirmedCacheStore {
         Files.deleteIfExists(body.resolveSibling(body.getFileName() + SUPERSEDED));
         Files.deleteIfExists(body.resolveSibling(body.getFileName() + HEAD));
         Files.deleteIfExists(body);
-    }
-
-    private static long size(Path file) {
-        try {
-            return Files.size(file);
-        } catch (IOException e) {
-            return 0;
-        }
     }
 
     private static long modified(Path file) {
