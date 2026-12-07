@@ -45,7 +45,9 @@ class SshProxyCommandTest {
     /**
      * The guest command run with stand-ins for what it calls: {@code grep} finds sshd listening from
      * its {@code readyAfter}th probe on, {@code systemctl} reports {@code systemState}, {@code date} ticks a second per call, {@code sleep} only counts, and {@code nc} is refused until
-     * then and otherwise relays stdin, as sshd's port would. Returns the stand-ins' log.
+     * then and otherwise relays stdin, as sshd's port would. Unless {@code withSshd} is false, an
+     * {@code sshd} answers {@code -i} with stdin and passes {@code -t} unless {@code sshd-config-broken}
+     * exists; its {@code -t} reads stdin, so a guard that took ssh's banner shows. Returns the stand-ins' log.
      */
     private List<String> runGuestCommand(int readyAfter, String stdin) throws Exception {
         return runGuestCommand(readyAfter, "starting", stdin);
@@ -76,7 +78,7 @@ class SshProxyCommandTest {
         stub(bin, "sleep", "echo \"sleep $*\" >> \"$STATE/log\"");
         if (withSshd) {
             stub(bin, "sshd", """
-                    if [ "$1" = -t ]; then echo "sshd -t" >> "$STATE/log"; [ ! -e "$STATE/sshd-config-broken" ]; exit; fi
+                    if [ "$1" = -t ]; then cat >/dev/null; echo "sshd -t" >> "$STATE/log"; [ ! -e "$STATE/sshd-config-broken" ]; exit; fi
                     echo "sshd $* got $(cat)" >> "$STATE/log"
                     """);
         }
@@ -88,15 +90,11 @@ class SshProxyCommandTest {
         cmd.addAll(List.of(SshProxyCommand.guestCommand()));
         var input = Files.writeString(dir.resolve("stdin"), stdin);
         var pb = new ProcessBuilder(cmd).redirectErrorStream(true).redirectInput(input.toFile());
-        if (withSshd) {
-            pb.environment().put("PATH", bin + ":/usr/bin:/bin");
-        } else {
-            // Only the stand-ins' directory is on PATH, so a host's own sshd is not found.
-            for (var tool : List.of("sh", "cat", "touch")) {
-                stub(bin, tool, "exec " + systemTool(tool) + " \"$@\"");
-            }
-            pb.environment().put("PATH", bin.toString());
+        // Only the stand-ins' directory is on PATH, so no case finds the host's own sshd or systemctl.
+        for (var tool : List.of("sh", "cat", "touch")) {
+            stub(bin, tool, "exec " + systemTool(tool) + " \"$@\"");
         }
+        pb.environment().put("PATH", bin.toString());
         pb.environment().put("STATE", dir.toString());
         var p = pb.start();
         // The stubs write little, so waiting first cannot fill the pipe, and a loop that never ends fails here.
