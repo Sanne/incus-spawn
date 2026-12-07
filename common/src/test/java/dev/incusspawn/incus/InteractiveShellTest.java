@@ -83,7 +83,7 @@ class InteractiveShellTest {
         var prep = IncusClient.ShellPrep.fromPrefetched(null, null, null, null, true, null);
         var said = RecordingOutput.during(() -> assertThrows(RuntimeException.class,
                 () -> new InteractiveShell(daemon.client()).session("dev", "agentuser", prep, ShellMenu.NONE, false, null)));
-        assertEquals(List.of(new Event(Kind.WINDOW_TITLE, "isx:dev"), new Event(Kind.WINDOW_TITLE, "")),
+        assertEquals(List.of(new Event(Kind.PUSH_WINDOW_TITLE, "isx:dev"), new Event(Kind.POP_WINDOW_TITLE, null)),
                 said.events());
     }
 
@@ -95,7 +95,7 @@ class InteractiveShellTest {
         var prep = IncusClient.ShellPrep.fromPrefetched(null, null, null, null, false, null);
         var said = RecordingOutput.during(() -> assertThrows(RuntimeException.class,
                 () -> new InteractiveShell(daemon.client()).session("dev", "agentuser", prep, ShellMenu.NONE, false, "xterm-kitty")));
-        assertEquals(List.of(new Event(Kind.WINDOW_TITLE, "isx:dev"), new Event(Kind.WINDOW_TITLE, "")),
+        assertEquals(List.of(new Event(Kind.PUSH_WINDOW_TITLE, "isx:dev"), new Event(Kind.POP_WINDOW_TITLE, null)),
                 said.events());
     }
 

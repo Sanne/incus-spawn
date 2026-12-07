@@ -46,6 +46,22 @@ class BuildOutputTest {
         assertEquals("\u001b]0;⚠ log in  ]0;not isx\u0007", text(), "nothing in the title ends its escape");
     }
 
+    /**
+     * A pushed title saves the one the terminal had, and its pop clears the title before restoring
+     * it, so a terminal without a title stack is left with none rather than the session's.
+     */
+    @Test
+    void aPushedTitleIsSavedFirstAndItsPopRestoresIt() {
+        BuildOutput.forceAnsi = false;
+        BuildOutput.pushWindowTitle("isx");
+        BuildOutput.popWindowTitle();
+        assertEquals("", text(), "no escape off a terminal");
+        BuildOutput.forceAnsi = true;
+        BuildOutput.pushWindowTitle("isx");
+        BuildOutput.popWindowTitle();
+        assertEquals("\u001b[22;0t\u001b]0;isx\u0007\u001b]0;\u0007\u001b[23;0t", text());
+    }
+
     /** #2492: a gap spaces a question from the answer above it, and never doubles a blank line that just ended a block. */
     @Test
     void aGapIsOneBlankLineEvenAfterABlockThatEndedOnOne() {

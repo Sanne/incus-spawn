@@ -122,6 +122,19 @@ public interface Output {
     default void windowTitle(String title) {}
 
     /**
+     * Saves the window's title on the terminal's title stack, then sets {@code title} as
+     * {@link #windowTitle} does: a session that owns the window for a while, which
+     * {@link #popWindowTitle} ends. Each push is paired with one pop.
+     */
+    default void pushWindowTitle(String title) {}
+
+    /**
+     * Ends what {@link #pushWindowTitle} began: clears the title, then restores the one the push
+     * saved. A terminal without a title stack ignores the restore and is left with no title.
+     */
+    default void popWindowTitle() {}
+
+    /**
      * Where the command's answer goes: a status report, a table, a script's records
      * ({@link OutputFormat}), each line as given. A terminal's is its stdout, which holds results
      * alone; an output that is not a terminal has none, so by default what is written is dropped.

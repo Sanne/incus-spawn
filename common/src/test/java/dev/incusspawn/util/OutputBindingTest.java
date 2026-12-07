@@ -48,14 +48,17 @@ class OutputBindingTest {
         var log = new ArrayList<String>();
         try (var ignored = BuildOutput.bind(Output.copying(terminal, Output.diagnosticsTo(log::add)))) {
             reportEveryKind();
+            BuildOutput.pushWindowTitle("isx:dev-1");
             BuildOutput.windowTitle("isx:dev-1");
+            BuildOutput.popWindowTitle();
         }
 
         assertEquals(List.of("a warning\nwhat to do", "a step's warning", "CA mismatch\nrebuild the template",
                 "a definition's warning"), log);
         assertEquals(List.of("step Copying", "warn a warning", "stepWarn a step's warning",
                 "warnBanner CA mismatch", "stepFail a failed step", "note a note",
-                "warnAside a definition's warning", "windowTitle isx:dev-1"), kinds(terminal));
+                "warnAside a definition's warning", "pushWindowTitle isx:dev-1", "windowTitle isx:dev-1",
+                "popWindowTitle null"), kinds(terminal));
     }
 
     /** While the TUI draws, a line on the terminal is drawn over: every warning goes to its log, the rest nowhere. */
@@ -76,7 +79,9 @@ class OutputBindingTest {
             }
             reportEveryKind();
             BuildOutput.forceAnsi = true;
+            BuildOutput.pushWindowTitle("isx:dev-1");
             BuildOutput.windowTitle("isx:dev-1");
+            BuildOutput.popWindowTitle();
         } finally {
             BuildOutput.forceAnsi = null;
             System.setOut(previousOut);

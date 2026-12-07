@@ -159,7 +159,9 @@ Progress or a diagnostic that needs an indent goes in a `group`, whose children 
 A line about a section is printed by the code that renders that section, never by code that plans it (#1935): tool resolution returns its auto-added dependencies (`ToolResolution.autoAdded`) and the Tools group notes them.
 A line that names definitions says what each one is: "Adding the sshd tool automatically: the herdr and orca tools require it".
 Code that hands the terminal over or draws on it whole (an interactive guest command's inherited output, an interactive shell's raw bytes and its status bar, `TerminalProgress`, `isx git-remote-helper`'s and `isx ssh-proxy`'s protocol streams) takes the process's streams and console from the gate `TerminalStreams` (`common/util`), so a stray print in the same file is still caught.
-A window title is no such thing: `InteractiveShell` sets and resets it through `BuildOutput.windowTitle`; its reconnect notice is one `warn` per lost connection, each retry after it a `note`, and a session that stayed up past the longest wait (10 s) and dropped counts its retries afresh, while one that drops at once is a retry.
+A window title is no such thing.
+`InteractiveShell` saves, sets and restores it through `BuildOutput.pushWindowTitle` and `popWindowTitle`, and the TUI through `BuildOutput.terminal()`, since the output bound while it draws writes no title.
+The reconnect notice is one `warn` per lost connection, each retry after it a `note`, and a session that stayed up past the longest wait (10 s) and dropped counts its retries afresh, while one that drops at once is a retry.
 `TerminalStreams.terminal()` also holds the one copy of the JDK 22 to 24 check that stdin and stdout are a terminal, which `Prompts.terminal()` calls, and `BuildInterrupt.atTerminal()` through it.
 Only the files `RawOutputGateTest.MAY_USE_TERMINAL_STREAMS` names may call it, a method reference included, and an entry that no longer calls it fails.
 Tests assert on `RecordingOutput`'s typed events (common test-jar) instead of swapping streams: bind it (`BuildOutput.bind`, `RecordingOutput.during`) or hand it to code that takes an `Output`.

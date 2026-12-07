@@ -57,7 +57,8 @@ class TuiLaunchHandOverTest {
         }, () -> tui));
 
         assertEquals(List.of(SKEW), tui.warningsAtStart);
-        assertEquals(List.of("draw"), tui.events, "a warning the TUI shows needs no pause");
+        assertEquals(List.of("push title isx", "draw", "pop title"), tui.events,
+                "a warning the TUI shows needs no pause, and the window is titled isx only while the TUI holds it");
         assertFalse(terminal().contains(SKEW), "not printed where the TUI draws over it");
     }
 
@@ -70,7 +71,7 @@ class TuiLaunchHandOverTest {
             return true;
         }, () -> tui));
 
-        assertEquals(List.of("wait", "draw"), tui.events);
+        assertEquals(List.of("wait", "push title isx", "draw", "pop title"), tui.events);
         assertEquals(List.of(SKEW), tui.warningsAtStart);
         var shown = terminal();
         assertTrue(shown.contains("Starting incus-spawn VM"), shown);
@@ -95,6 +96,8 @@ class TuiLaunchHandOverTest {
         assertFalse(IncusSpawn.launchTui(() -> true, () -> tui),
                 "bare isx exits non-zero after the TUI reports why it failed (#1785)");
         assertTrue(terminal().contains("Error: the terminal went away"), terminal());
+        assertEquals(List.of("push title isx", "draw", "pop title"), tui.events,
+                "a failed TUI still gives the window its own title back");
     }
 
     @Test

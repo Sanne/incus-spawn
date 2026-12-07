@@ -253,7 +253,9 @@ Writing the range at every start would fix older instances without a rebuild, bu
 
 **DNS**: systemd-resolved disabled, `/etc/resolv.conf` points at Incus bridge gateway (`incusbr0`), immutable via `chattr +i`.
 
-**Terminal title**: The host terminal title is set to `isx:<containername>` during `isx shell` sessions (via OSC escape sequences) and restored on exit.
+**Terminal title**: The host terminal title is set to `isx:<containername>` during `isx shell` sessions (via OSC escape sequences), and to `isx` while the TUI holds the terminal.
+Each first saves the title it found on xterm's title stack (`Output.pushWindowTitle`) and restores it when it ends, so leaving a shell gives back the TUI's title and quitting the TUI gives back the terminal's own.
+A terminal without a title stack ignores the save and the restore, so a shell leaves it with no title, as every terminal was before, and quitting the TUI now clears the title it used to keep when no shell was opened; the TUI sets its title again whenever a shell returns to it.
 Inside containers, `PROMPT_COMMAND` in `.bashrc` overrides Fedora's default title-setting to maintain the `isx:<hostname>` title.
 Claude Code's built-in terminal title override is also suppressed so the container name stays visible.
 

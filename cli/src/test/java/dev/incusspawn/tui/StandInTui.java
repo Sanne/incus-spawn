@@ -1,5 +1,7 @@
 package dev.incusspawn.tui;
 
+import dev.incusspawn.util.Output;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -21,6 +23,16 @@ public final class StandInTui extends Tui {
     void loadServices() {
         if (servicesFailure != null) throw servicesFailure;
         super.loadServices();
+    }
+
+    /** The window's title, recorded among the events where it would be written. */
+    @Override
+    Output titleTerminal() {
+        return new Output() {
+            @Override public void warn(String msg, String... details) { }
+            @Override public void pushWindowTitle(String title) { events.add("push title " + title); }
+            @Override public void popWindowTitle() { events.add("pop title"); }
+        };
     }
 
     @Override

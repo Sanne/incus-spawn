@@ -184,6 +184,23 @@ public final class TerminalOutput implements Output {
         stdout.flush();
     }
 
+    /** xterm's title stack (XTWINOPS 22 and 23, for the icon name and the title alike), which Kitty keeps too. */
+    @Override
+    public void pushWindowTitle(String title) {
+        if (!onATerminal()) return;
+        out.get().print("\033[22;0t");
+        windowTitle(title);
+    }
+
+    @Override
+    public void popWindowTitle() {
+        if (!onATerminal()) return;
+        windowTitle("");
+        var stdout = out.get();
+        stdout.print("\033[23;0t");
+        stdout.flush();
+    }
+
     /**
      * Whether stdin and stdout are a terminal, or as a test forces escapes: a title is no colour,
      * so {@code NO_COLOR} keeps it. It asks {@link TerminalStreams#terminal}, as

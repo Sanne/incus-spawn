@@ -33,6 +33,8 @@ abstract class ForwardingOutput implements Output {
     @Override public void gap() { delegate().gap(); }
     @Override public void prompt(String question) { delegate().prompt(question); }
     @Override public void windowTitle(String title) { delegate().windowTitle(title); }
+    @Override public void pushWindowTitle(String title) { delegate().pushWindowTitle(title); }
+    @Override public void popWindowTitle() { delegate().popWindowTitle(); }
     @Override public void stepNote(String msg) { delegate().stepNote(msg); }
     @Override public void failureDetail(String msg) { delegate().failureDetail(msg); }
     @Override public void ok(String msg) { delegate().ok(msg); }
