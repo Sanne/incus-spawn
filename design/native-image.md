@@ -426,9 +426,14 @@ But that check needs the home to be distinctive, and it is not when building ins
 The build then runs as `agentuser`, and every `"/home/agentuser/..."` literal the tool setups write into instances looks like a leak (issue #708).
 Allowing the prefix would blind the check silently, exactly where isx is dogfooded, so instead the guard switches real-home matching off *and says so* when the two coincide, leaving the canaries to cover that build.
 An earlier version guessed at precision the other way, flagging only paths containing `incus-spawn`, which would have tolerated a baked `~/.m2/repository`, `~/.config/incus/` or bare `$HOME`.
-The guard also watches the builder's `user.dir`, checks `Path`, `URI` and `URL` objects as well as strings (matching embedded builder paths with a trailing separator so guest literals like `HOME=/root` stay clean), and rejects live instances of runtime-only host-state types (`IncusClient`, `SpawnConfig`, `DownloadCache`, `CertificateAuthority`, `HostLock`, `VmManager`, and siblings) in the image heap.
+The guard also watches the builder's `user.dir`, and checks `Path`, `URI` and `URL` objects as well as strings.
 A folded path can reach the heap with no matching `String` object at all (the regression produced both, and the guard reports both).
-Because object-heap scanning cannot catch non-string host state such as integer CPU counts or host RAM, `RuntimeOnly.requireRuntime` also fails immediately at the offending `<clinit>` call site when `org.graalvm.nativeimage.imagecode` is `buildtime`, guarding `Environment`, `CpuInfo`, `ResourceLimits.totalMemoryBytes()`, and `SpawnConfig.load()` even during `/home/agentuser` dogfood builds.
+A path embedded in a longer string, such as `file:///root/...`, counts only when a separator follows the directory, so a guest literal like `HOME=/root` is not flagged.
+The guard also fails on a live instance of a type that only makes sense at run time, such as an Incus client or a loaded config, since its fields hold the builder's state whatever their type.
+Its list of such types lives in `BakedHostStateFeature.FORBIDDEN_HEAP_TYPES`.
+Scanning the heap cannot recognise host state that is not a path, such as a CPU count or the host's RAM.
+So the methods that read such state call `RuntimeOnly.requireRuntime` first, which throws when it runs during the image build.
+That names the class initializer that called it, and it works in a dogfood build too, where real-home matching is off.
 
 Environment variables are covered by GraalVM itself: `native-image` hands the builder a sanitized environment (measured: `HOME`, `LANG`, `PATH`, `PWD`), so a build-time `getenv("GITHUB_TOKEN")` in a CI release build returns null rather than baking the token into a public binary.
 Only `-E<name>` widens it, and `NativeImageInitializationTest` rejects that.
@@ -439,9 +444,19 @@ It also fails if a pom redefines the list.
 A platform's own arguments join it through placeholders a profile sets (`svm.target.name.args`, `macos.plist.args`), because a pom property overrides the file and a platform's private copy is exercised by no build on the other.
 The CLI's `macos-native` profile carried such a copy until #489, and it had drifted: macOS release builds kept `-R:MaxRAM=128m` after Linux moved to 512m.
 
-`ReachabilityGuardFeature` replaces the earlier `SyscallReachabilityFeature`, which checked abstract methods on `SystemPropertiesSupport` (always returning `false` on GraalVM 25) and tried to ban lazy property resolvers that GraalVM stores in one shared `lazySystemProperties` map whenever any code calls `System.getProperty`.
-In `afterAnalysis`, `ReachabilityGuardFeature` asserts conclusive pruning invariants instead: on Linux, the concrete `SystemPropertiesSupport.singleton().getClass()` `osNameValue()` override is unreachable (proving `-Dsvm.targetName=Linux` eliminated `uname()`; macOS's returns a constant without a syscall), macOS-only classes (`VmAgentClient`, `VmControl`, `VmNetwork`, `LaunchdJob`) plus `VmManager`'s lifecycle methods and `MacKeychainTrust.read()` are unreachable on Linux, `BtrfsSysfs` is unreachable on macOS, CDI (`ArcContainerImpl`) is unreachable in `cli`, and CLI/build-only code (`InteractiveShell`, `ShellStatusBar`, `BackgroundDownloads`, `DownloadCache.download(..)`, plus `VmManager` and `java.net.http.HttpClient` on Linux) is unreachable in `proxy`.
-Runtime fast-path syscalls and foreign-host path isolation are verified directly on the built Linux native CLI binary by `scripts/check-native-binary.sh` in CI (`build-native-cli`), which copies the binary out of the workspace and runs `--help`, `--version`, `templates list`, and `tools list` inside a private mount namespace with a synthetic `/etc/passwd` and separate `HOME`, `USER`, and working directory under `strace` — asserting that `templates list` loads from the foreign home, zero syscalls touch the builder's `HOME` or workspace, zero `uname()` calls occur, and `--help` triggers no `getcwd`, `/etc/passwd`, or `config.yaml` accesses.
+`ReachabilityGuardFeature` replaces the earlier `SyscallReachabilityFeature`, which could not fail.
+That guard asked about abstract methods of GraalVM's `SystemPropertiesSupport`, which the analysis never reaches, since it reaches their concrete overrides.
+It also tried to ban lazy property resolvers that GraalVM keeps in one shared map, reached whenever any code calls `System.getProperty`.
+The new guard asks only questions with a definite answer, after analysis, about methods and classes the build must have pruned.
+On Linux, the concrete `osNameValue()` must be unreachable, which proves `-Dsvm.targetName=Linux` removed the `uname()` call; macOS's override returns a constant.
+The rest are code of the other OS, and code of the other binary, such as CDI in `cli` or the interactive shell in `proxy`.
+Code reached by mistake still works in the image, so nothing but this guard notices the size and startup work it adds.
+The list of what must be pruned lives in `ReachabilityGuardFeature` alone.
+
+What reaches the binary is checked on the binary itself, too.
+`scripts/check-native-binary.sh`, run by CI's `build-native-cli` on the Linux CLI, runs a few short commands under `strace` as a different user in a private mount namespace.
+`templates list` must find a template in that user's home, no command may touch a path of the builder's or make a `uname()` call, and `--help` and `--version` must read no config at all.
+The guards above see only what analysis and the heap show, and a lookup at run time that still resolves to the builder's paths is visible only there.
 
 `Platform` stays initialized at build time and caches `IS_MAC_OS` and `IS_LINUX` as `static final boolean` primitives derived from `OS_NAME`.
 So GraalVM points-to analysis constant-folds every `Platform.isMacOS()` and `Platform.isLinux()` guard and prunes dead OS-specific classes, such as `VmManager` and `java.net.http` on Linux `isx-proxy`.
