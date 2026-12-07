@@ -82,27 +82,20 @@ public final class AccountSelection {
     }
 
     /**
-     * Refuses a proven request to a credential's own domain from an instance whose account in
-     * that namespace holds its credential outside {@code config.yaml}, such as a Google or
-     * ChatGPT sign-in: it has no credential to inject, so the request would otherwise leave
-     * with the guest's proof in place of one. Only {@code proven} namespaces count, so a
-     * request carrying the guest's own key is never refused here. The sign-in's own hosts
-     * never reach this: their route answers them first.
+     * The sign-in accounts an instance's {@code pins} resolve to, by namespace: those whose
+     * account holds its credential outside {@code config.yaml} ({@link AccountShape#credentialOutsideConfig}).
+     * The proxy keeps the answer per selection with the configuration it read, so a proven
+     * request does not walk {@code configTree}, and a reload reads it again.
      *
-     * @param setups     tool setups keyed by namespace ({@link #byNamespace})
-     * @param pins       the instance's pins
-     * @param namespaces the namespaces the request's domain spends
-     * @param proven     the namespaces the request proved; only those count
-     * @throws SignInAccountException for the first such namespace
+     * @param setups tool setups keyed by namespace ({@link #byNamespace})
+     * @param pins   the instance's pins
      */
-    public static void refuseSignInAccount(io.hyperfoil.tools.jjq.value.JqValue configTree,
-                                           Map<String, ToolSetup> setups, String instance,
-                                           Map<String, String> pins, java.util.Collection<String> namespaces,
-                                           java.util.Set<String> proven) {
-        for (var namespace : namespaces) {
-            if (!proven.contains(namespace)) continue;
-            var setup = setups.get(namespace);
-            if (setup == null) continue;
+    public static Map<String, String> signInAccountsForSelection(JqValue configTree, Map<String, ToolSetup> setups,
+                                                                 Map<String, String> pins) {
+        Map<String, String> signIns = null;
+        for (var entry : setups.entrySet()) {
+            var namespace = entry.getKey();
+            var setup = entry.getValue();
             String account;
             try {
                 account = AccountResolver.effectiveAccount(configTree, namespace, setup.accountShape(), pins.get(namespace));
@@ -112,7 +105,35 @@ public final class AccountSelection {
             if (account.isBlank() || AccountResolver.INHERIT.equals(account)) continue;
             var node = configTree.path(namespace).path(AccountResolver.ACCOUNTS_KEY).path(account);
             if (!setup.accountShape().credentialOutsideConfig(node)) continue;
-            var message = setup.signInRefusal(instance, account);
+            if (signIns == null) signIns = new LinkedHashMap<>();
+            signIns.put(namespace, account);
+        }
+        return signIns == null ? Map.of() : Map.copyOf(signIns);
+    }
+
+    /**
+     * Refuses a proven request to a credential's own domain from an instance whose account in
+     * that namespace holds its credential outside {@code config.yaml}, such as a Google or
+     * ChatGPT sign-in: it has no credential to inject, so the request would otherwise leave
+     * with the guest's proof in place of one. Only {@code proven} namespaces count, so a
+     * request carrying the guest's own key is never refused here. The sign-in's own hosts
+     * never reach this: their route answers them first.
+     *
+     * @param setups     tool setups keyed by namespace ({@link #byNamespace})
+     * @param signIns    the instance's sign-in accounts ({@link #signInAccountsForSelection})
+     * @param namespaces the namespaces the request's domain spends ({@link DomainNamespaces#forDomain})
+     * @param proven     the namespaces the request proved; only those count
+     * @throws SignInAccountException for the first such namespace
+     */
+    public static void refuseSignInAccount(Map<String, ToolSetup> setups, String instance,
+                                           Map<String, String> signIns, java.util.Collection<String> namespaces,
+                                           java.util.Set<String> proven) {
+        if (signIns.isEmpty()) return;
+        for (var namespace : namespaces) {
+            if (!proven.contains(namespace)) continue;
+            var account = signIns.get(namespace);
+            if (account == null) continue;
+            var message = setups.get(namespace).signInRefusal(instance, account);
             throw new SignInAccountException(namespace, message != null ? message
                     : "isx did not send this request: instance '" + instance + "' uses the " + namespace + " account '"
                             + account + "', a sign-in, which does not hold a credential for it.");
@@ -691,7 +712,7 @@ public final class AccountSelection {
      * own proxy declarations -- so a refusal for one credential can be scoped to the domains
      * that use it, rather than cutting the instance off from every service.
      */
-    public static Map<String, java.util.Set<String>> namespacesByDomain(Map<String, ToolSetup> toolSetups) {
+    public static DomainNamespaces namespacesByDomain(Map<String, ToolSetup> toolSetups) {
         return namespacesByDomain(toolSetups, List.of());
     }
 
@@ -699,7 +720,7 @@ public final class AccountSelection {
      * As above, with the domains entries take from {@code config.yaml} ({@code ${key}}) as
      * {@code resolved} has them, the entries served for any account: never a raw {@code ${key}}.
      */
-    public static Map<String, java.util.Set<String>> namespacesByDomain(Map<String, ToolSetup> toolSetups,
+    public static DomainNamespaces namespacesByDomain(Map<String, ToolSetup> toolSetups,
             java.util.Collection<dev.incusspawn.proxy.ResolvedToolProxy> resolved) {
         var byDomain = new LinkedHashMap<String, java.util.Set<String>>();
         toolSetups.values().forEach(setup -> {
@@ -730,23 +751,49 @@ public final class AccountSelection {
                 byDomain.computeIfAbsent(domain, d -> new java.util.LinkedHashSet<>()).add(claude);
             }
         }
-        return byDomain;
+        return new DomainNamespaces(byDomain);
     }
 
     /**
-     * The credentials a request to {@code domain} spends, from {@link #namespacesByDomain}:
-     * an exact entry, or a {@code *.suffix} one it falls under ({@code api.github.com} under
-     * GitHub's {@code *.github.com}).
+     * The credentials a request to a domain spends, from {@link #namespacesByDomain}, split once
+     * per configuration into exact domains and {@code *.suffix} patterns, so that a request
+     * neither scans every pattern nor allocates unless it falls under more than one entry.
      */
-    public static java.util.Set<String> namespacesForDomain(Map<String, java.util.Set<String>> byDomain,
-                                                            String domain) {
-        if (domain == null) return java.util.Set.of();
-        var exact = byDomain.get(domain);
-        var result = new java.util.LinkedHashSet<String>(exact == null ? java.util.Set.of() : exact);
-        byDomain.forEach((pattern, namespaces) -> {
-            if (pattern.startsWith("*.") && domain.endsWith(pattern.substring(1))) result.addAll(namespaces);
-        });
-        return result;
+    public static final class DomainNamespaces {
+        private final Map<String, java.util.Set<String>> exact = new java.util.HashMap<>();
+        // Each pattern's suffix with its dot (".github.com"), in the order the tools declared them
+        private final List<Map.Entry<String, java.util.Set<String>>> wildcards = new java.util.ArrayList<>();
+
+        DomainNamespaces(Map<String, java.util.Set<String>> byDomain) {
+            byDomain.forEach((pattern, namespaces) -> {
+                // Ordered, so that a refusal names the same namespace on every run
+                var kept = java.util.Collections.unmodifiableSet(new java.util.LinkedHashSet<>(namespaces));
+                if (pattern.startsWith("*.")) wildcards.add(Map.entry(pattern.substring(1), kept));
+                else exact.put(pattern, kept);
+            });
+        }
+
+        /**
+         * The namespaces a request to {@code domain} spends: an exact entry's, then those of each
+         * {@code *.suffix} entry it falls under ({@code api.github.com} under GitHub's
+         * {@code *.github.com}), in declaration order. Unmodifiable.
+         */
+        public java.util.Set<String> forDomain(String domain) {
+            if (domain == null) return java.util.Set.of();
+            var match = exact.get(domain);
+            java.util.Set<String> merged = null;
+            for (var wildcard : wildcards) {
+                if (!domain.endsWith(wildcard.getKey())) continue;
+                if (match == null) {
+                    match = wildcard.getValue();
+                    continue;
+                }
+                if (merged == null) merged = new java.util.LinkedHashSet<>(match);
+                merged.addAll(wildcard.getValue());
+            }
+            if (merged != null) return java.util.Collections.unmodifiableSet(merged);
+            return match == null ? java.util.Set.of() : match;
+        }
     }
 
     /**
