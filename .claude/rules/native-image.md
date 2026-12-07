@@ -54,29 +54,31 @@ It fails if any pom (root included) defines the list, if a list drops a placehol
 
 Registered via `--features=` in both modules' `application.properties`, comma-escaped as `\\,` so Quarkus does not split the argument:
 
-- **`BakedHostStateFeature`** — registers an object replacer and aborts the build if any `String`, `Path` or `File` in the image heap trips one of four checks:
+- **`BakedHostStateFeature`** — registers an object replacer and aborts the build if any `String`, `Path`, `File`, `URI` or `URL` in the image heap trips one of four checks, or if any live instance of a runtime-only host-state type (`FORBIDDEN_HEAP_TYPES`: `IncusClient`, `IncusApi`, `UnixSocketTransport`, `SpawnConfig`, `DownloadCache`, `CertificateAuthority`, `HostLock`, `VmManager`, `VmAgentClient`) appears in the image heap:
   - **Canaries.**
     Before analysis (and so before build-time class initialization) it sets the builder's `user.home` and `user.name` to values carrying a random name; a constant containing one was derived at build time.
     Exact whoever builds and wherever.
     It is what catches the regression that shipped: verified by dropping `RuntimeConstants` from the flag (reports the download and skills caches as both `String` and `UnixPath`) and by a build-time `System.getProperty("user.name")`.
-  - **The builder's real home** (`user.home` before the swap, and `$HOME`, which survives `native-image`'s environment sanitization) and anything under it — catching what never reads the property during analysis: values Quarkus recorded in the Maven JVM, `getenv("HOME")`, JDK internals that cached `user.home` at startup.
+  - **The builder's real home** (`user.home` before the swap, and `$HOME`, which survives `native-image`'s environment sanitization) and anything under it (including embedded paths such as `file:///root/...`, requiring a trailing separator on substrings so guest literals like `HOME=/root` stay clean) — catching what never reads the property during analysis: values Quarkus recorded in the Maven JVM, `getenv("HOME")`, JDK internals that cached `user.home` at startup.
     **Disabled, with a loud notice, when the builder's home is `GUEST_HOME` (`/home/agentuser`)**: building inside an isx instance would otherwise flag every guest-path literal the tool setups write into instances (issue #708).
-    The canaries still run there, so only those side routes go unwatched when dogfooding.
+    The canaries and `RuntimeOnly` call-site traps still run there.
   - **The builder's `user.dir`** (real value — the builder resolves relative paths against it; it is the `target/` source-jar directory, which no literal matches).
   - **Credentials in the builder's environment**, by name (`SecretRedactor.looksSecret`) or shape (`SecretRedactor.hasSecretShape`); the report names the variable and withholds the value.
     Normally inert: `native-image` gives the builder only `HOME`, `LANG`, `PATH`, `PWD` (measured), so a build-time `getenv` of a token returns null.
     That sanitization is the real protection, and `NativeImageInitializationTest` keeps it by failing on any `-E<name>` pass-through.
     `sun.nio.fs.UnixPath` stores bytes and materializes its `String` lazily, which is why `Path` is checked as well as `String`.
-- **`SyscallReachabilityFeature`** — meant to keep reachable GraalVM lazy system-property resolvers (`user.dir`/`user.home`/`os.name`) off the startup path of short-lived commands.
-  **It cannot currently fail**: it resolves `userHomeValue`/`userDirValue`/… on the abstract `com.oracle.svm.core.jdk.SystemPropertiesSupport`, while the analysis reaches the concrete `PosixSystemPropertiesSupport`/`LinuxSystemPropertiesSupport` overrides, so `isReachable` answers `false` for every target regardless.
-  It now prints `??  INCONCLUSIVE` per target rather than a reassuring `ok`.
-  Fixing it means targeting the concrete subclasses *and* adding the allowed list its javadoc promises.
-  The CLI legitimately reads `user.home` and `user.name` at runtime, so a working version fails the build on correct code until those are allowed with a rationale.
+- **`RuntimeOnly.requireRuntime`** — called at the entry of `Environment.home()`, `Environment.strippedEnv()`, `Environment.applianceDir()`, `CpuInfo`, `ResourceLimits.totalMemoryBytes()`, and `SpawnConfig.load()`.
+  Throws an `AssertionError` immediately whenever `org.graalvm.nativeimage.imagecode` is `buildtime`, catching non-string host state (such as integer CPU counts or host RAM) at the offending `<clinit>` call site even when building inside `/home/agentuser`.
+- **`ReachabilityGuardFeature`** — replaces the inconclusive `SyscallReachabilityFeature` with conclusive reachability assertions in `afterAnalysis`:
+  - On Linux, resolves `SystemPropertiesSupport.singleton().getClass()` and asserts its concrete `osNameValue()` override is unreachable (proving `-Dsvm.targetName=Linux` eliminated `uname()`; macOS's `osNameValue()` returns a constant without a syscall).
+  - Verifies OS dead-code pruning (`VmAgentClient`, `VmControl`, `VmNetwork`, `LaunchdJob`, `VmManager`'s lifecycle methods, and `MacKeychainTrust.read()` unreachable on Linux; `BtrfsSysfs` unreachable on macOS).
+  - Verifies cross-module pruning (CDI `ArcContainerImpl` unreachable in `cli`; `InteractiveShell`, `ShellStatusBar`, `BackgroundDownloads`, `DownloadCache.download(..)`, and on Linux `VmManager` and `java.net.http.HttpClient` unreachable in `proxy`).
 - **`PlatformRoleFeature`** — aborts the build unless `Platform.isMacOS()` and `isLinux()` match the image's target OS (`org.graalvm.nativeimage.Platform`).
   The role decides whether the proxy keeps the Linux address check, so a Linux binary in macOS's role would drop it (#1800).
   It catches an `os.name` given to the builder and a `Platform` other than the one compiled from `common`, such as the macOS-role test build's.
 
-All three print a `[isx-…-guard]` report to stderr during the build; check it when touching one.
+All three features print a `[isx-…-guard]` report to stderr during the build; check it when touching one.
+Linux CI (`build-native-cli`) also runs `scripts/check-native-binary.sh` on the built native CLI inside a private mount namespace with a synthetic `/etc/passwd` and throwaway `HOME`/`USER`/`PWD` under `strace`, asserting zero syscalls touch the builder's paths, zero `uname()` calls across all checked commands, and zero `getcwd`/`/etc/passwd`/`config.yaml` accesses on `--help`.
 
 ## Java deserialization stays out (#458)
 

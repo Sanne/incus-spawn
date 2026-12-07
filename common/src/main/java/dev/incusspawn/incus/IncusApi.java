@@ -223,12 +223,14 @@ class IncusApi {
                 return "Cannot connect to Incus socket at " + candidate + ": " + e.getMessage();
             }
         }
-        // Check vsock socket (macOS)
-        var vsockSocket = Environment.vmVsockSocket();
-        if (Files.exists(vsockSocket)) {
-            return diagnoseVsock(vsockSocket);
-        }
         boolean macOS = Platform.isMacOS();
+        // Check vsock socket (macOS)
+        if (macOS) {
+            var vsockSocket = Environment.vmVsockSocket();
+            if (Files.exists(vsockSocket)) {
+                return diagnoseVsock(vsockSocket);
+            }
+        }
         return noSocketFound(macOS, Environment.vmDataImage(),
                 macOS && VmManager.isRunning());
     }

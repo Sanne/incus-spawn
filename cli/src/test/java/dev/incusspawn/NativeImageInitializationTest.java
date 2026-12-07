@@ -2,7 +2,7 @@ package dev.incusspawn;
 
 import dev.incusspawn.graal.BakedHostStateFeature;
 import dev.incusspawn.graal.PlatformRoleFeature;
-import dev.incusspawn.graal.SyscallReachabilityFeature;
+import dev.incusspawn.graal.ReachabilityGuardFeature;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -46,7 +46,7 @@ class NativeImageInitializationTest {
                     "native.pgo.args", "proxy.native.heap.args");
 
     private static final List<Class<?>> GUARDS =
-            List.of(SyscallReachabilityFeature.class, BakedHostStateFeature.class, PlatformRoleFeature.class);
+            List.of(ReachabilityGuardFeature.class, BakedHostStateFeature.class, PlatformRoleFeature.class);
 
     /** Fails the native build when the JDK's object reader becomes reachable (design/native-image.md). */
     private static final String DESERIALIZATION_GATE =

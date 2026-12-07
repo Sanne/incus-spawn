@@ -360,13 +360,15 @@ public class MitmProxy {
     public MitmProxy(Vertx vertx, String bindAddress, int mitmPort, int healthPort,
                      String healthBindAddress, ProxyCredentials credentials) {
         this(vertx, bindAddress, mitmPort, healthPort, healthBindAddress, ConfigFingerprint.capture());
-        this.configState = new ConfigState(NO_CONFIG, NO_CONFIG.tree(),
-                ToolProxyResolver.proxyToolSetups(NO_CONFIG, dev.incusspawn.tool.ToolDefLoader.withoutProjectTools(NO_CONFIG.getSearchPaths())), credentials,
+        var noConfig = new dev.incusspawn.config.SpawnConfig();
+        this.initialNoConfig = noConfig;
+        this.configState = new ConfigState(noConfig, noConfig.tree(),
+                ToolProxyResolver.proxyToolSetups(noConfig, dev.incusspawn.tool.ToolDefLoader.withoutProjectTools(noConfig.getSearchPaths())), credentials,
                 credentials.toolProxies(), Map.of(), false, Set.of());
     }
 
-    /** The config of a proxy built from credentials alone: empty, and never compared on reload. */
-    private static final dev.incusspawn.config.SpawnConfig NO_CONFIG = new dev.incusspawn.config.SpawnConfig();
+    /** Set only for a proxy built from credentials alone: empty, and never compared on its first reload. */
+    private dev.incusspawn.config.SpawnConfig initialNoConfig;
 
     private MitmProxy(Vertx vertx, String bindAddress, int mitmPort, int healthPort,
                       String healthBindAddress, ConfigFingerprint configFingerprint) {
@@ -963,7 +965,7 @@ public class MitmProxy {
             dev.incusspawn.Warnings.forgetReported();
             var oldState = useConfig(loaded.config());
             // A proxy built from credentials alone had no config to compare against.
-            if (oldState.config() != NO_CONFIG) logDefaultChanges(oldState, configState);
+            if (oldState.config() != initialNoConfig) logDefaultChanges(oldState, configState);
             invalidateVertexToken();
             // Account pinning is instance state, not config state, but a reload is the one
             // moment isx reliably signals -- so take the opportunity to re-read it too.

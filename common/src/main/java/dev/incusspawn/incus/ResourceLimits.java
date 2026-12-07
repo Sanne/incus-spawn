@@ -133,6 +133,7 @@ public final class ResourceLimits {
     private static volatile long cachedTotalMemoryBytes = Long.MIN_VALUE;
 
     public static long totalMemoryBytes() {
+        dev.incusspawn.graal.RuntimeOnly.requireRuntime("ResourceLimits.totalMemoryBytes()");
         var cached = cachedTotalMemoryBytes;
         if (cached != Long.MIN_VALUE) return cached;
         long total = readTotalMemoryBytes();

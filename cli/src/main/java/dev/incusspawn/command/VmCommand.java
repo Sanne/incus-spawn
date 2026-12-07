@@ -1,6 +1,7 @@
 package dev.incusspawn.command;
 
 import dev.incusspawn.Environment;
+import dev.incusspawn.Platform;
 import dev.incusspawn.RuntimeServices;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusDiagnostics;
@@ -56,6 +57,7 @@ public class VmCommand extends BaseCommand {
     public static class Start extends BaseCommand {
         @Override
         protected CommandResult doExecute() throws Exception {
+            if (!Platform.isMacOS()) return CommandResult.FAILURE;
             BuildOutput.header("Starting VM");
             return VmManager.start() ? CommandResult.SUCCESS : CommandResult.valueOf(1);
         }
@@ -76,6 +78,7 @@ public class VmCommand extends BaseCommand {
 
         @Override
         protected CommandResult doExecute() throws Exception {
+            if (!Platform.isMacOS()) return CommandResult.FAILURE;
             BuildOutput.header("Stopping VM");
             return CommandResult.valueOf(exitCode(VmManager.stop(), requireClean));
         }
@@ -102,6 +105,7 @@ public class VmCommand extends BaseCommand {
 
         @Override
         protected CommandResult doExecute() throws Exception {
+            if (!Platform.isMacOS()) return CommandResult.FAILURE;
             // As systemctl restart: a VM that is not running is started, so the command always
             // ends with the VM up. A vfkit VM an upgrade lost track of counts as running, and is
             // moved to isx-vm (#2031).
@@ -136,6 +140,7 @@ public class VmCommand extends BaseCommand {
 
         @Override
         protected CommandResult doExecute() throws Exception {
+            if (!Platform.isMacOS()) return CommandResult.FAILURE;
             var outputFormat = OutputFormat.parse(format);
             if (outputFormat != OutputFormat.TABLE) {
                 var state = VmManager.state();
@@ -214,6 +219,7 @@ public class VmCommand extends BaseCommand {
 
         @Override
         protected CommandResult doExecute() throws Exception {
+            if (!Platform.isMacOS()) return CommandResult.FAILURE;
             // Validate the requested size and read the current disk size before touching anything.
             long target = VmManager.parseDiskSize(size);
             long current = VmManager.dataDiskSizeBytes();
@@ -314,6 +320,7 @@ public class VmCommand extends BaseCommand {
 
         @Override
         protected CommandResult doExecute() throws Exception {
+            if (!Platform.isMacOS()) return CommandResult.FAILURE;
             var incus = RuntimeServices.incus();
             // Only Incus can say which instances are on the disk, and the host keeps state for
             // each (SSH config, git remotes) that the reset must remove: a stopped VM is booted to
@@ -440,6 +447,7 @@ public class VmCommand extends BaseCommand {
     public static class Console extends BaseCommand {
         @Override
         protected CommandResult doExecute() throws Exception {
+            if (!Platform.isMacOS()) return CommandResult.FAILURE;
             var logFile = Environment.vmLogFile();
             if (!Files.exists(logFile)) {
                 BuildOutput.error("No VM log file found at " + logFile, "Start the VM first: isx vm start");
@@ -461,6 +469,7 @@ public class VmCommand extends BaseCommand {
 
         @Override
         protected CommandResult doExecute() throws Exception {
+            if (!Platform.isMacOS()) return CommandResult.FAILURE;
             boolean running = VmManager.isRunning();
             // Read once: the line below shows the version the skew was decided on.
             var version = running ? VmManager.runningApplianceVersion() : null;

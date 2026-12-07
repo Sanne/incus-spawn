@@ -1548,7 +1548,7 @@ public class DoctorCommand extends BaseCommand {
      */
     static Finding incusReachableFinding(boolean reachable, double seconds, Supplier<String> connectivity,
                                          Finding forwarder) {
-        if (forwarder.remediation() == FORWARDER_RESTART) {
+        if (forwarder.remediation() == MacForwarderFix.RESTART) {
             var cause = "the leaked vsock connections below are the likely cause";
             if (!reachable) return Finding.fail("Incus not reachable", "(the Incus API did not answer; " + cause + ")", null);
             if (seconds > 5.0) return Finding.warn("Incus reachable but slow", String.format("(%.1fs; %s)", seconds, cause), null);
@@ -1601,13 +1601,19 @@ public class DoctorCommand extends BaseCommand {
                 : new Finding(base.status(), base.label(), detail, base.remediation());
     }
 
-    /** One instance, so {@link #incusReachableFinding} can tell when the forwarder finding offers it. */
-    private static final Remediation FORWARDER_RESTART = new Remediation(
-            "Restart the forwarder in the VM, without a reboot, so the running instances keep running",
-            false, DoctorCommand::restartForwarderViaAgent);
+    /**
+     * Lazy holder so {@code DoctorCommand.<clinit>} does not pull {@link VmAgentClient} into the
+     * Linux native image; still one instance so {@link #incusReachableFinding} can tell when the
+     * forwarder finding offers it.
+     */
+    private static final class MacForwarderFix {
+        static final Remediation RESTART = new Remediation(
+                "Restart the forwarder in the VM, without a reboot, so the running instances keep running",
+                false, DoctorCommand::restartForwarderViaAgent);
+    }
 
     private static Finding offerForwarderRestart(Finding base, String detail) {
-        return Finding.warn(base.label(), detail, FORWARDER_RESTART);
+        return Finding.warn(base.label(), detail, MacForwarderFix.RESTART);
     }
 
     private Finding checkApplianceVersion() {
