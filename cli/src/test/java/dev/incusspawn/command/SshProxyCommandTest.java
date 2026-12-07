@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -55,6 +56,11 @@ class SshProxyCommandTest {
     }
 
     private List<String> runGuestCommand(int readyAfter, String systemState, String stdin, boolean withSystemctl) throws Exception {
+        return runGuestCommand(readyAfter, systemState, stdin, withSystemctl, true);
+    }
+
+    private List<String> runGuestCommand(int readyAfter, String systemState, String stdin,
+                                         boolean withSystemctl, boolean withSshd) throws Exception {
         var bin = Files.createDirectories(dir.resolve("bin"));
         stub(bin, "grep", """
                 n=$(($(cat "$STATE/probes" 2>/dev/null || echo 0) + 1)); echo $n > "$STATE/probes"
@@ -68,6 +74,12 @@ class SshProxyCommandTest {
                 echo $t
                 """);
         stub(bin, "sleep", "echo \"sleep $*\" >> \"$STATE/log\"");
+        if (withSshd) {
+            stub(bin, "sshd", """
+                    if [ "$1" = -t ]; then echo "sshd -t" >> "$STATE/log"; [ ! -e "$STATE/sshd-config-broken" ]; exit; fi
+                    echo "sshd $* got $(cat)" >> "$STATE/log"
+                    """);
+        }
         stub(bin, "nc", """
                 if [ ! -e "$STATE/ready" ]; then echo "nc refused" >> "$STATE/log"; exit 1; fi
                 echo "nc $* got $(cat)" >> "$STATE/log"
@@ -76,7 +88,15 @@ class SshProxyCommandTest {
         cmd.addAll(List.of(SshProxyCommand.guestCommand()));
         var input = Files.writeString(dir.resolve("stdin"), stdin);
         var pb = new ProcessBuilder(cmd).redirectErrorStream(true).redirectInput(input.toFile());
-        pb.environment().put("PATH", bin + ":/usr/bin:/bin");
+        if (withSshd) {
+            pb.environment().put("PATH", bin + ":/usr/bin:/bin");
+        } else {
+            // Only the stand-ins' directory is on PATH, so a host's own sshd is not found.
+            for (var tool : List.of("sh", "cat", "touch")) {
+                stub(bin, tool, "exec " + systemTool(tool) + " \"$@\"");
+            }
+            pb.environment().put("PATH", bin.toString());
+        }
         pb.environment().put("STATE", dir.toString());
         var p = pb.start();
         // The stubs write little, so waiting first cannot fill the pipe, and a loop that never ends fails here.
@@ -84,6 +104,13 @@ class SshProxyCommandTest {
         p.getInputStream().readAllBytes();
         var log = dir.resolve("log");
         return Files.exists(log) ? Files.readAllLines(log) : List.of();
+    }
+
+    /** Where the host keeps a tool: {@code touch} is in {@code /usr/bin} on macOS, not {@code /bin}. */
+    private static Path systemTool(String name) {
+        return Stream.of("/bin", "/usr/bin").map(d -> Path.of(d, name))
+                .filter(Files::isExecutable).findFirst()
+                .orElseThrow(() -> new AssertionError("no " + name + " in /bin or /usr/bin"));
     }
 
     private static void stub(Path bin, String name, String body) throws Exception {
@@ -98,7 +125,7 @@ class SshProxyCommandTest {
         var log = runGuestCommand(3, "SSH-2.0-OpenSSH_9.9");
 
         assertFalse(log.contains("nc refused"), log::toString);
-        assertEquals("nc localhost 22 got SSH-2.0-OpenSSH_9.9", log.getLast(), log::toString);
+        assertEquals("sshd -i got SSH-2.0-OpenSSH_9.9", log.getLast(), log::toString);
         assertEquals(3, log.stream().filter(l -> l.startsWith("grep ")).count(), log::toString);
         assertEquals(2, log.stream().filter(l -> l.equals("sleep 0.1")).count(), log::toString);
     }
@@ -106,6 +133,29 @@ class SshProxyCommandTest {
     @Test
     void connectsAtOnceWhenSshdListens() throws Exception {
         var log = runGuestCommand(1, "hello");
+
+        assertEquals(List.of("grep -qs " + SshProxyCommand.SSHD_LISTENING
+                        + " /proc/net/tcp6 /proc/net/tcp", "sshd -t", "sshd -i got hello"), log);
+    }
+
+    /**
+     * An sshd that fails its config test would end the connection once exec'd: a config edited
+     * into an error, or Ubuntu's socket-activated sshd before its first connection, whose privilege
+     * separation directory is missing. The running server answers through {@code nc} instead, and
+     * the test reads none of ssh's banner.
+     */
+    @Test
+    void fallsBackToNcWhenSshdFailsItsConfigTest() throws Exception {
+        Files.createFile(dir.resolve("sshd-config-broken"));
+        var log = runGuestCommand(1, "hello");
+
+        assertEquals(List.of("grep -qs " + SshProxyCommand.SSHD_LISTENING
+                        + " /proc/net/tcp6 /proc/net/tcp", "sshd -t", "nc localhost 22 got hello"), log);
+    }
+
+    @Test
+    void fallsBackToNcWhenSshdBinaryIsAbsent() throws Exception {
+        var log = runGuestCommand(1, "running", "hello", true, false);
 
         assertEquals(List.of("grep -qs " + SshProxyCommand.SSHD_LISTENING
                         + " /proc/net/tcp6 /proc/net/tcp", "nc localhost 22 got hello"), log);
@@ -145,7 +195,7 @@ class SshProxyCommandTest {
         var log = runGuestCommand(3, "", "SSH-2.0-OpenSSH_9.9");
 
         assertFalse(log.contains("nc refused"), log::toString);
-        assertEquals("nc localhost 22 got SSH-2.0-OpenSSH_9.9", log.getLast(), log::toString);
+        assertEquals("sshd -i got SSH-2.0-OpenSSH_9.9", log.getLast(), log::toString);
     }
 
     /** A guest without systemctl has nothing to wait for: refused at once, as before the wait. */

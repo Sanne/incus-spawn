@@ -434,6 +434,38 @@ Figures are medians of the last ten of thirty rounds, with allocation counted by
 An earlier run of the same benchmark measured 20.85 against 7.25 ms.
 It was not measured end to end: an `scp` download was already bound by incusd and `nc` in the guest (the relay's table above, under "The `ssh-proxy` relay"), so the gain there is CPU and garbage, not throughput.
 
+### `sshd -i` in place of `nc` in the guest (PR #2998, 2026-12-07)
+
+Measured on a Fedora 45 host with OpenSSH 10.6p1, without Incus, copying 256 MiB to `/dev/shm`.
+It isolates the guest's end of the connection: no exec relay was in the path.
+
+| 256 MiB `scp` upload | rate | time |
+|---|---|---|
+| `ProxyCommand="nc localhost 22"` (Nmap `ncat` 7.92) | 519 MiB/s | 493 ms |
+| `ProxyCommand="sudo /usr/sbin/sshd -i"` | 1,580 MiB/s | 162 ms |
+
+A rerun in an isx box (Fedora 45, OpenSSH 10.6p1, no Incus) ran the guest script itself as the `ProxyCommand`, its `sshd -t` guard included, two interleaved rounds each.
+There a 256 MiB upload took 339 to 356 ms against 438 to 446 ms through `nc`, and `ssh box true` 70 to 73 ms against 149 to 151 ms.
+The gap between the two hosts' upload gains was not investigated.
+The guard `sshd -t` cost 2.9 ms per run there, over 100 runs after 20 to warm up.
+
+#### Through `isx ssh-proxy` against real instances
+
+Measured 2026-12-07 on a Linux VM (Fedora 45, 8 CPUs, 16 GiB, KVM) with a real Incus, native builds of this PR's head against `main`'s `d3503c9f` under the same Host blocks.
+The instances were a Fedora 45 container, a Fedora 45 VM with 6 vCPUs, and an Ubuntu 24.04 container with OpenSSH 9.6p1.
+Each figure is the range of three rounds, in ms, `main` then the branch, for 256 MiB.
+
+| | `scp` upload | `scp` download | `ssh true` |
+|---|---|---|---|
+| Fedora container | 616-669 → 436-511 | 836-899 → 485-572 | 177-191 → 137-140 |
+| Ubuntu container | 530-548 → 445-489 | 585-633 → 557-626 | 143-190 → 93-105 |
+| Fedora VM | 2284-3291 → 3275-3820 | 2269-3689 → 2179-2647 | 291-324 → 257-289 |
+
+On the VM the upload is slower with `sshd -i`.
+Six alternating rounds of `ssh fvm 'cat >/dev/null' < big`, no disk in the path, took 2976-3087 ms on `main` and 3593-4069 ms on the branch, about 25% slower; downloads to `/dev/null` were level (2300-2536 against 2468-2838).
+The cause is in the guest, not isx's relay: with a plain `incus exec` as the `ProxyCommand`, an upload took 2552 and 3438 ms through `nc localhost 22`, 3810 and 3888 ms through `sshd -i`, and 2995 and 2581 ms through `sh -c 'cat | sshd -i'`.
+On a VM, sshd reading straight from incus-agent's stdin pipe is slower than with a copying process in front of it; why was not investigated.
+
 ### First release with profiles, v0.5.0-dev.1 (2026-10-25)
 
 Run 40229855170 on `Sanne/incus-spawn`, commit `c09f6dd9`, the first release built by the merged workflow.

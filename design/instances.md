@@ -422,12 +422,28 @@ incus-spawn manages a dedicated SSH key pair, per-instance SSH configuration and
 
 **Design decisions:**
 
-- **`ProxyCommand` through the exec API** (a1086a1e, #128): `isx ssh-proxy` pipes the connection to `nc localhost 22` in the instance, so a client needs no route to the instance's address.
+- **`ProxyCommand` through the exec API** (a1086a1e, #128): `isx ssh-proxy` carries the connection over an Incus exec, so a client needs no route to the instance's address.
   That is what makes it work on macOS, where the address is inside the appliance VM.
   Its throughput is the exec relay's: see design/macos-and-vms.md "A bulk exec stream is framed large and read ahead".
   ssh shows a ProxyCommand's stderr on the terminal untouched, and the guest decides it, so it goes through `GuestStderr`, as `isx git-remote-helper`'s does.
+- **A fresh `sshd -i` answers, not the running server** (#2998): once port 22 listens and `sshd -t` passes, the exec runs `sshd -i` on its own pipes.
+  Before, `nc localhost 22` copied every byte to the running server over loopback, in 8 KiB chunks, which capped an `scp` (docs/dev/PERFORMANCE-NOTES.md "The `ssh-proxy` relay (issue #1643)").
+  The fresh server sees the client's address as `UNKNOWN`, not loopback.
+  So an authorized_keys `from=`, a `Match Address` block or an `AllowUsers user@host` judges another address, and may refuse a login the running server let in.
+  It sees no local address or port either, so a `Match LocalAddress` or `Match LocalPort` block does not match where it matched `127.0.0.1:22`.
+  The service unit's options, environment and sandboxing are not applied, such as Fedora's `/etc/sysconfig/sshd`, and the session runs in the exec's cgroup.
+  It reads `sshd_config` as it stands on disk, so an edit that was never reloaded applies at once.
+  A server on port 22 other than this OpenSSH, such as dropbear or an sshd started with `-f`, is passed over whenever an OpenSSH `sshd` with a valid config is installed.
+  isx's own setup relies on none of these: it writes no `from=`, `Match` block or unit option.
+  The guard is `sshd -t` on each connection, whose cost is in docs/dev/PERFORMANCE-NOTES.md "`sshd -i` in place of `nc` in the guest".
+  A config with an error, missing host keys or a missing privilege separation directory sends the connection to `nc` and the running server instead.
+  That covers Ubuntu's socket-activated `ssh.socket`, whose `/run/sshd` is missing until its first connection.
+  `sshd -i` failing after it starts cannot fall back, since it has already read ssh's banner from the exec's stdin, so it ends the connection.
+  On a VM it costs upload speed: `sshd -i` reading straight from incus-agent's stdin pipe was about a quarter slower than `nc` in front of it.
+  A container is faster both ways (docs/dev/PERFORMANCE-NOTES.md "`sshd -i` in place of `nc` in the guest").
+  Keeping `nc` was the alternative: no change in behaviour, at the copy's cost on every transfer.
 - **The ProxyCommand waits for sshd, the start does not** (#1699): a start returns about a second before sshd listens, so `ssh` straight after `isx run` was refused.
-  The guest side first polls `/proc/net/tcp` for a socket listening on port 22, and only then runs `nc`.
+  The guest side first polls `/proc/net/tcp` for a socket listening on port 22, and only then hands the connection on.
   It polls only while `systemctl is-system-running` says the guest is still starting, and for at most 20 s by the wall clock.
   After boot, a stopped or failed sshd will not come, so the refusal is reported at once, as before.
   Waiting on the sshd tool's `ready:` check at every start was the alternative, but it would charge that second to starts that never use SSH.
