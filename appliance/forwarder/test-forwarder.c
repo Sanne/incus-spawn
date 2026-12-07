@@ -9,6 +9,7 @@
  *   4. Full-duplex 1 MiB concurrent transfer under backpressure.
  *   5. No busy-spin CPU while waiting for a slow reader after the sender closed.
  *   6. 100 rounds of a target replying and closing while the peer continuously writes (no SIGPIPE).
+ *   6b. A target that refuses writes (SHUT_RD) still gets its later answer to the peer.
  *   7. 64-connection burst with zero leaked descriptors in /proc/<pid>/fd.
  *   8. Idle-timeout reaping (--idle-timeout 2) and activity-based timer reset.
  *   9. Clean SIGTERM shutdown and --query returning 0 when stopped.
@@ -27,6 +28,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -233,6 +235,9 @@ static void rig_start(Rig *rig, const char *idle_timeout_sec) {
     pid_t pid = fork();
     CHECK(pid >= 0, "fork");
     if (pid == 0) {
+        /* A failed CHECK exits the test; take the forwarder down with it. */
+        prctl(PR_SET_PDEATHSIG, SIGKILL);
+        if (getppid() == 1) _exit(1);
         close(rig->target_lfd);
         execl(g_bin, g_bin,
               "--listen-unix", rig->listen_sock,
@@ -481,6 +486,37 @@ static void test_answer_from_target_closing_while_peer_sends(void) {
     printf("  PASS: test_answer_from_target_closing_while_peer_sends (100 rounds)\n");
 }
 
+/*
+ * The target stops reading (SHUT_RD), so the forwarder's writes to it are refused with EPIPE
+ * while the peer keeps sending. The connection must stay up: the target's answer, written only
+ * after the refusal, still reaches the peer, followed by EOF when the target closes.
+ */
+static void test_write_refusal_keeps_reverse_direction(void) {
+    Rig rig;
+    rig_start(&rig, "60");
+    int client = connect_unix_path(rig.listen_sock);
+    int target = accept_timed(rig.target_lfd, 2000);
+    CHECK(client >= 0 && target >= 0, "connect");
+
+    CHECK(shutdown(target, SHUT_RD) == 0, "shutdown(SHUT_RD): %s", strerror(errno));
+    pthread_t th;
+    CHECK(pthread_create(&th, NULL, pump_until_error, &client) == 0, "pthread");
+    usleep(200000); /* the forwarder's writes to the target are refused by now */
+    CHECK(query_count(rig.status_sock) == 2, "forwarder closed the connection on a refused write");
+
+    const uint8_t answer[] = "refused";
+    CHECK(write_all(target, answer, 7), "write answer");
+    uint8_t buf[16];
+    CHECK(read_exact(client, buf, 7, 2000) == 7 && memcmp(buf, answer, 7) == 0,
+          "answer after a refused write did not arrive");
+    close(target);
+    pthread_join(th, NULL);
+    close(client);
+    CHECK(wait_for_count(rig.status_sock, 1, 1000), "count back to 1");
+    rig_stop(&rig);
+    printf("  PASS: test_write_refusal_keeps_reverse_direction\n");
+}
+
 static void test_burst_and_no_fd_leak(void) {
     Rig rig;
     rig_start(&rig, "60");
@@ -571,8 +607,9 @@ int main(int argc, char **argv) {
     test_full_duplex_backpressure();
     test_late_reader_no_busy_spin();
     test_answer_from_target_closing_while_peer_sends();
+    test_write_refusal_keeps_reverse_direction();
     test_burst_and_no_fd_leak();
     test_idle_timeout_and_activity_reset();
-    printf("All 7 isx-vsock-forwarder unit tests passed.\n");
+    printf("All 8 isx-vsock-forwarder unit tests passed.\n");
     return 0;
 }
