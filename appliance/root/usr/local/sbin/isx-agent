@@ -6,9 +6,12 @@
 #
 # Protocol: read one verb line from stdin, write the result to stdout, exit.
 
-# The forwarder's distinctive cmdline fragment — matches the parent and every fork child,
-# and nothing else (the agent's own socat uses EXEC:, not UNIX-CONNECT).
-FORWARDER_MATCH='UNIX-CONNECT:/var/lib/incus/unix.socket'
+# The forwarder's distinctive cmdline fragment — matches the Incus forwarder alone,
+# and nothing else (the test-only silent endpoint uses a different target, and the
+# agent's own socat uses EXEC:). Does not start with '-' so BusyBox pkill never treats
+# it as an option.
+FORWARDER_MATCH='isx-vsock-forwarder .*--target /var/lib/incus/unix.socket'
+FORWARDER_STATUS=/run/isx-forwarder.sock
 INCUS_VSOCK_PORT=8443
 POOL_MOUNT_PREFIX=/var/lib/incus/storage-pools
 # Where each pool's lock lives, on tmpfs, so a reboot drops it with the processes that held it.
@@ -74,13 +77,9 @@ case "$verb" in
         if [ -r /etc/isx-version ]; then cat /etc/isx-version; else echo "error: no version"; fi
         ;;
     socat-count)
-        # In-guest count of forwarder socat processes (parent + per-connection children).
-        # Compared against the connections the launcher's relay holds, this locates where
-        # streams leak: if this is low while the host count is high, the launcher is
-        # holding closed connections (link 2);
-        # if both are high, the forwarder is lingering children (link 3).
-        pgrep -f "$FORWARDER_MATCH" 2>/dev/null | wc -l | tr -d '[:space:]'
-        echo
+        # In-guest forwarder count (1 for the live daemon + active connections, or 0 if down).
+        # Verb name and baseline=1 convention are preserved for VmAgentClient / leakLayer().
+        /usr/local/sbin/isx-vsock-forwarder --query "$FORWARDER_STATUS"
         ;;
     sshd-status)
         if pgrep -x sshd >/dev/null 2>&1; then echo running; else echo stopped; fi
@@ -108,11 +107,12 @@ case "$verb" in
         pkill -f "$FORWARDER_MATCH" 2>/dev/null || true
         sleep 1
         setsid /usr/local/sbin/isx-start-vsock-forwarder "$INCUS_VSOCK_PORT" </dev/null >/dev/console 2>&1 &
-        # Verify the forwarder survived startup (bind, missing socket, etc.) before confirming.
+        # Verify the forwarder survived startup and answers status queries before confirming.
         i=0
         while [ $i -lt 4 ]; do
             sleep 0.5
-            if pgrep -f "$FORWARDER_MATCH" >/dev/null 2>&1; then
+            count=$(/usr/local/sbin/isx-vsock-forwarder --query "$FORWARDER_STATUS" 2>/dev/null || echo 0)
+            if [ "${count:-0}" -ge 1 ] 2>/dev/null; then
                 echo restarted
                 exit 0
             fi
