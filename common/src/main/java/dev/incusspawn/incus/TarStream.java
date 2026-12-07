@@ -77,9 +77,11 @@ final class TarStream extends InputStream {
 
     /**
      * The members of the tree at {@code root}, parents before children, the root itself left out.
-     * Symlinks are treated as {@code links} says.
+     * Symlinks are treated as {@code links} says; with {@link Links#FOLLOW_FILES} a symlinked
+     * {@code root} is followed too, where a walk of the link itself would list nothing.
      */
     static List<Entry> list(Path root, Links links) throws IOException {
+        if (links == Links.FOLLOW_FILES) root = root.toRealPath();
         var result = new ArrayList<Entry>();
         try (var stream = Files.walk(root)) {
             for (var p : (Iterable<Path>) stream::iterator) {
