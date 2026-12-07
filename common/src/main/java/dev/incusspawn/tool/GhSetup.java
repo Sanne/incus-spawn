@@ -458,17 +458,24 @@ public class GhSetup implements ToolSetup {
         return result.stdout().strip();
     }
 
-    private void configureGitDefaults(Container c) {
-        gitConfig(c, "push.default", "current");
-        gitConfig(c, "pull.ff", "only");
-        gitConfig(c, "init.defaultBranch", "main");
+    /** What every agentuser's Git is given, in the one exec that sets them all. */
+    private static final java.util.SequencedMap<String, String> GIT_DEFAULTS = new java.util.LinkedHashMap<>();
+    static {
+        GIT_DEFAULTS.put("push.default", "current");
+        GIT_DEFAULTS.put("pull.ff", "only");
+        GIT_DEFAULTS.put("init.defaultBranch", "main");
+        GIT_DEFAULTS.put("alias.st", "status");
+        GIT_DEFAULTS.put("alias.co", "checkout");
+        GIT_DEFAULTS.put("alias.br", "branch --sort=committerdate");
+        GIT_DEFAULTS.put("alias.l", "log --pretty=oneline --decorate --abbrev-commit");
+        GIT_DEFAULTS.put("alias.uncommit", "reset --soft HEAD^");
+        GIT_DEFAULTS.put("alias.fix", "commit --amend --no-edit");
+    }
 
-        gitConfig(c, "alias.st", "status");
-        gitConfig(c, "alias.co", "checkout");
-        gitConfig(c, "alias.br", "branch --sort=committerdate");
-        gitConfig(c, "alias.l", "log --pretty=oneline --decorate --abbrev-commit");
-        gitConfig(c, "alias.uncommit", "reset --soft HEAD^");
-        gitConfig(c, "alias.fix", "commit --amend --no-edit");
+    private void configureGitDefaults(Container c) {
+        c.shAsUser("agentuser", String.join(" && ", GIT_DEFAULTS.entrySet().stream()
+                        .map(e -> gitConfigCommand(e.getKey(), e.getValue())).toList()))
+                .assertSuccess("Failed to set the default git config");
     }
 
     private boolean gitConfigGet(Container c, String key) {
@@ -476,7 +483,10 @@ public class GhSetup implements ToolSetup {
     }
 
     private void gitConfig(Container c, String key, String value) {
-        c.shAsUser("agentuser", "git config --global " + shellQuote(key) + " " + shellQuote(value))
-                .assertSuccess("Failed to set git config " + key);
+        c.shAsUser("agentuser", gitConfigCommand(key, value)).assertSuccess("Failed to set git config " + key);
+    }
+
+    private static String gitConfigCommand(String key, String value) {
+        return "git config --global " + shellQuote(key) + " " + shellQuote(value);
     }
 }
