@@ -433,7 +433,7 @@ public class GuestProvisioning {
 
     static final String AGENTUSER_HOME = "/home/agentuser";
 
-    /** Where {@link #installTrustHelper} puts the helper. */
+    /** Where {@link #trustHelperScript} puts the helper. */
     static final String TRUST_HELPER_PATH = "/usr/local/bin/isx-trust";
 
     /**
@@ -490,7 +490,7 @@ public class GuestProvisioning {
             + TRUST_ENV.entrySet().stream().map(e -> e.getKey() + "=" + e.getValue())
                     .collect(java.util.stream.Collectors.joining(" "))
             + "\n";
-    private static final String TRUST_HELPER_SCRIPT = loadTrustHelperScript();
+    static final String TRUST_HELPER_SCRIPT = loadTrustHelperScript();
 
     private static String buildTrustEnvironmentD() {
         var sb = new StringBuilder();
@@ -520,18 +520,18 @@ public class GuestProvisioning {
      * the same names from {@code isx-env.sh} (see {@link #writeEnvFile}). The system manager reads
      * its drop-in when it starts, so a branch's services have the variables from its first boot.
      */
-    static void writeTrustEnvironmentD(Container container) {
-        container.writeFile(TRUST_ENVIRONMENT_D, TRUST_ENVIRONMENT_D_CONTENT);
-        container.writeFile(TRUST_SYSTEM_CONF_D, TRUST_SYSTEM_CONF_D_CONTENT);
+    static String trustEnvironmentDScript() {
+        return Container.writeFileScript(TRUST_ENVIRONMENT_D, TRUST_ENVIRONMENT_D_CONTENT) + "\n"
+                + Container.writeFileScript(TRUST_SYSTEM_CONF_D, TRUST_SYSTEM_CONF_D_CONTENT);
     }
 
     static final String TRUST_ENVIRONMENT_D = "/etc/environment.d/00-isx-trust.conf";
     static final String TRUST_SYSTEM_CONF_D = "/etc/systemd/system.conf.d/00-isx-trust.conf";
 
     /** Installs {@code isx-trust}, the one helper that applies the file bindings. */
-    static void installTrustHelper(Container container) {
-        container.writeFile(TRUST_HELPER_PATH, TRUST_HELPER_SCRIPT);
-        container.exec("chmod", "755", TRUST_HELPER_PATH).assertSuccess("Failed to install " + TRUST_HELPER_PATH);
+    private static String trustHelperScript() {
+        return Container.writeFileScript(TRUST_HELPER_PATH, TRUST_HELPER_SCRIPT) + "\n"
+                + "chmod 755 " + Container.shellQuote(TRUST_HELPER_PATH);
     }
 
     /**
@@ -560,9 +560,10 @@ public class GuestProvisioning {
      * The home directories are bound as {@code agentuser}, who owns them.
      */
     static void bindTrustStores(Container container) {
-        installTrustHelper(container);
-        writeTrustEnvironmentD(container);
-        installTrustPathUnits(container);
+        // One exec for every file and the enable, where each was an exec of its own
+        container.sh(String.join("\n", "set -e", trustHelperScript(), trustEnvironmentDScript(),
+                        trustPathUnitsScript()))
+                .assertSuccess("Failed to install the isx-trust helper, its environment and its path units");
         runTrustHelper(container);
     }
 
@@ -573,7 +574,7 @@ public class GuestProvisioning {
      * primes, for what they download.
      */
     static void bindInstalledRuntimes(Container container) {
-        installTrustHelper(container);
+        container.sh("set -e\n" + trustHelperScript()).assertSuccess("Failed to install " + TRUST_HELPER_PATH);
         runTrustHelper(container);
     }
 
@@ -612,13 +613,13 @@ public class GuestProvisioning {
      * entry appears in one of them: root for the system directories, {@code agentuser} for the
      * home ones. No resident process: systemd holds the watches.
      */
-    static void installTrustPathUnits(Container container) {
-        container.writeFile(TRUST_UNIT_DIR + "/isx-trust-system.path", TRUST_SYSTEM_PATH_UNIT);
-        container.writeFile(TRUST_UNIT_DIR + "/isx-trust-system.service", TRUST_SYSTEM_SERVICE_UNIT);
-        container.writeFile(TRUST_UNIT_DIR + "/isx-trust-home.path", TRUST_HOME_PATH_UNIT);
-        container.writeFile(TRUST_UNIT_DIR + "/isx-trust-home.service", TRUST_HOME_SERVICE_UNIT);
-        container.exec("systemctl", "enable", "isx-trust-system.path", "isx-trust-home.path")
-                .assertSuccess("Failed to enable the isx-trust path units");
+    private static String trustPathUnitsScript() {
+        return String.join("\n",
+                Container.writeFileScript(TRUST_UNIT_DIR + "/isx-trust-system.path", TRUST_SYSTEM_PATH_UNIT),
+                Container.writeFileScript(TRUST_UNIT_DIR + "/isx-trust-system.service", TRUST_SYSTEM_SERVICE_UNIT),
+                Container.writeFileScript(TRUST_UNIT_DIR + "/isx-trust-home.path", TRUST_HOME_PATH_UNIT),
+                Container.writeFileScript(TRUST_UNIT_DIR + "/isx-trust-home.service", TRUST_HOME_SERVICE_UNIT),
+                "systemctl enable isx-trust-system.path isx-trust-home.path");
     }
 
     private static String trustPathUnit(List<String> dirs) {

@@ -74,14 +74,47 @@ class TrustBindingsTest {
         assertFalse(all.contains("${SSL_CERT_FILE:-/etc/pki"), all);
     }
 
+    /**
+     * The helper, both environment drop-ins and the path units go to the guest in one exec. Run
+     * here against a scratch root, it writes each file whole and enables both watches.
+     */
     @Test
-    void theEnvironmentDropInSortsFirstSoAnyOtherFileOverridesIt() {
+    void oneExecInstallsTheHelperItsEnvironmentAndItsPathUnits(@TempDir Path root) throws Exception {
         var incus = mock(IncusClient.class);
         var container = recordingContainer(incus);
 
-        GuestProvisioning.writeTrustEnvironmentD(container);
+        GuestProvisioning.bindTrustStores(container);
 
-        var all = String.join("\n", writtenScripts(incus));
+        var script = writtenScripts(incus).getFirst();
+        assertTrue(script.startsWith("sh -c set -e\n"), script);
+        Files.createDirectories(root.resolve("bin"));
+        Files.writeString(root.resolve("bin/systemctl"), "#!/bin/sh\necho \"$*\" > " + root.resolve("enabled") + "\n");
+        root.resolve("bin/systemctl").toFile().setExecutable(true);
+        var run = new ProcessBuilder("sh", "-c", script.substring("sh -c ".length())
+                .replace("'/usr/", "'" + root + "/usr/").replace("'/etc/", "'" + root + "/etc/"))
+                .redirectErrorStream(true);
+        run.environment().put("PATH", root.resolve("bin") + ":" + System.getenv("PATH"));
+        var process = run.start();
+        process.getOutputStream().close();
+        var output = new String(process.getInputStream().readAllBytes());
+        process.waitFor();
+        assertEquals(0, process.exitValue(), output);
+
+        var helper = root.resolve(GuestProvisioning.TRUST_HELPER_PATH.substring(1));
+        assertTrue(Files.isExecutable(helper));
+        assertEquals(GuestProvisioning.TRUST_HELPER_SCRIPT.strip(), Files.readString(helper).strip());
+        assertTrue(Files.readString(root.resolve(GuestProvisioning.TRUST_SYSTEM_CONF_D.substring(1)))
+                .startsWith("[Manager]\nDefaultEnvironment="));
+        assertTrue(Files.exists(root.resolve(GuestProvisioning.TRUST_ENVIRONMENT_D.substring(1))));
+        for (var unit : List.of("system.path", "system.service", "home.path", "home.service")) {
+            assertTrue(Files.exists(root.resolve("etc/systemd/system/isx-trust-" + unit)), unit);
+        }
+        assertEquals("enable isx-trust-system.path isx-trust-home.path", Files.readString(root.resolve("enabled")).strip());
+    }
+
+    @Test
+    void theEnvironmentDropInSortsFirstSoAnyOtherFileOverridesIt() {
+        var all = GuestProvisioning.trustEnvironmentDScript();
         // First in filename order, so a user's own file wins; plain values, because the
         // ${NAME:-value} form broke rootless podman's registry pulls in CI.
         assertTrue(all.contains("cat > '/etc/environment.d/00-isx-trust.conf'"), all);
@@ -93,12 +126,7 @@ class TrustBindingsTest {
     void systemServicesGetTheVariablesFromTheSystemManager() {
         // #2748: a system service reads neither isx-env.sh nor environment.d, so Node.js in a
         // GitHub Actions runner installed as a service rejected the proxy's certificates.
-        var incus = mock(IncusClient.class);
-        var container = recordingContainer(incus);
-
-        GuestProvisioning.writeTrustEnvironmentD(container);
-
-        var all = String.join("\n", writtenScripts(incus));
+        var all = GuestProvisioning.trustEnvironmentDScript();
         assertTrue(all.contains("cat > '/etc/systemd/system.conf.d/00-isx-trust.conf'"), all);
         var line = all.lines().filter(l -> l.startsWith("DefaultEnvironment=")).findFirst().orElseThrow();
         var assignments = List.of(line.substring("DefaultEnvironment=".length()).split(" "));
