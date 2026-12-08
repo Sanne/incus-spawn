@@ -102,11 +102,11 @@ class InstancePrepTest {
                     org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(NAME),
                     org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(),
                     org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(moves);
-            lifecycle.when(() -> dev.incusspawn.lifecycle.InstanceLifecycle.startForUse(
+            lifecycle.when(() -> dev.incusspawn.lifecycle.InstanceLifecycle.startForUseReporting(
                     org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(NAME),
                     org.mockito.ArgumentMatchers.any(MachineType.class), org.mockito.ArgumentMatchers.any()))
                     .thenThrow(new IllegalStateException("re-read"));
-            lifecycle.when(() -> dev.incusspawn.lifecycle.InstanceLifecycle.startForUse(
+            lifecycle.when(() -> dev.incusspawn.lifecycle.InstanceLifecycle.startForUseReporting(
                     org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(NAME),
                     org.mockito.ArgumentMatchers.any(io.hyperfoil.tools.jjq.value.JqValue.class),
                     org.mockito.ArgumentMatchers.any(MachineType.class), org.mockito.ArgumentMatchers.any()))
@@ -252,11 +252,36 @@ class InstancePrepTest {
      */
     @Test
     void aStartedContainersResolvConfIsSetByItsReadinessExec() throws Exception {
+        var started = shellIntoStoppedContainerRecording("10.166.11.1");
+        assertEquals(1, started.guestScripts().size());
+        assertTrue(started.guestScripts().get(0).contains("nameserver %s\\n' '10.166.11.1'"),
+                started.guestScripts().get(0));
+        assertEquals(List.of(), started.daemon().execs(), "the readiness exec set resolv.conf already");
+    }
+
+    /**
+     * A recorded gateway the bridge has moved off: the readiness exec wrote that old address, which
+     * nothing answers, so the shell still checks resolv.conf against the bridge in its own exec.
+     */
+    @Test
+    void aStartedContainerWhoseGatewayTheBridgeMovedOffIsCheckedAgain() throws Exception {
+        var started = shellIntoStoppedContainerRecording("10.99.0.1");
+        assertTrue(started.guestScripts().get(0).contains("nameserver %s\\n' '10.99.0.1'"),
+                started.guestScripts().get(0));
+        var execs = started.daemon().execs().toString();
+        assertTrue(execs.contains(", /etc/resolv.conf]"), "the shell read resolv.conf: " + execs);
+        assertTrue(execs.contains("'nameserver 10.166.11.1"), "rewritten to the bridge's gateway: " + execs);
+    }
+
+    private record ShellStart(FakeIncusDaemon daemon, List<String> guestScripts) {}
+
+    /** {@code isx shell} into a stopped container recording {@code gateway}, the bridge's being 10.166.11.1. */
+    private static ShellStart shellIntoStoppedContainerRecording(String gateway) throws Exception {
         var config = IsolatedHome.seed(WITH_TOKEN);
         var stamps = new java.util.HashMap<String, String>(Map.of(
                 Metadata.PARENT, "dev-template",
                 Metadata.PROFILE, "dev-template",
-                Metadata.STATIC_GATEWAY, "10.166.11.1",
+                Metadata.STATIC_GATEWAY, gateway,
                 Metadata.ACCOUNT_IDENTITY_VERIFIED, "true",
                 Metadata.accountIdentityKey("github"), new GhSetup().bakedAccountIdentity(config, "me")));
         dev.incusspawn.proxy.InstanceSecret.stampInto(stamps);
@@ -276,10 +301,7 @@ class InstancePrepTest {
                     .thenReturn(true);
             InstancePrep.prepareWithInstance(incus, NAME, RecordingOutput.QUIET);
         }
-
-        assertEquals(1, guestScripts.size());
-        assertTrue(guestScripts.get(0).contains("nameserver %s\\n' '10.166.11.1'"), guestScripts.get(0));
-        assertEquals(List.of(), daemon.execs(), "the readiness exec set resolv.conf already");
+        return new ShellStart(daemon, guestScripts);
     }
 
     /**

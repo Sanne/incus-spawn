@@ -21,9 +21,11 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.spy;
@@ -139,6 +141,26 @@ class StaticAddressOnStartTest {
         return Subprocess.command(List.of("sh", "-c", script))
                 .timeout(Duration.ofSeconds(30)).noInput().capture(1024, 1024).run()
                 .orThrow(IllegalStateException::new).code();
+    }
+
+    /**
+     * A start reports the gateway its readiness exec wrote resolv.conf from, so the shell skips its
+     * own check; an instance found running ran no exec, so it reports none and the shell checks.
+     */
+    @Test
+    void aStartReportsTheNameserverItsReadinessExecWrote() {
+        var stopped = spy(new FakeIncusDaemon().container(NAME, Map.of(Metadata.STATIC_GATEWAY, "10.166.11.1"))
+                .ipFiltering(NAME, "true").client());
+        doReturn("").when(stopped).waitForReady(eq(NAME), eq(MachineType.CONTAINER), anyString(), anyMap());
+        assertEquals("10.166.11.1", InstanceLifecycle.startForUseReporting(stopped, NAME, MachineType.CONTAINER,
+                RecordingOutput.QUIET).nameserver());
+
+        var stamps = new java.util.HashMap<String, String>(Map.of(Metadata.STATIC_GATEWAY, "10.166.11.1"));
+        dev.incusspawn.proxy.InstanceSecret.stampInto(stamps);
+        var running = new FakeIncusDaemon().instance(NAME, "container", "Running", stamps);
+        var reported = InstanceLifecycle.startForUseReporting(running.ipFiltering(NAME, "true").client(), NAME,
+                MachineType.CONTAINER, RecordingOutput.QUIET);
+        assertNull(reported.nameserver());
     }
 
     /** Start {@code daemon}'s instance for use, and return the script its readiness probe ran. */

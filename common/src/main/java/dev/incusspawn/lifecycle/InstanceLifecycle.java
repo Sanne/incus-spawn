@@ -571,6 +571,28 @@ public final class InstanceLifecycle {
      */
     public static JqValue startForUse(IncusClient incus, String name, MachineType machineType,
                                        Output out) {
+        return startForUseReporting(incus, name, machineType, out).instance();
+    }
+
+    /** {@link #startForUse(IncusClient, String, MachineType, Output)}, with the stopped instance already read. */
+    public static JqValue startForUse(IncusClient incus, String name, JqValue instance, MachineType machineType,
+                                      Output out) {
+        return startForUseReporting(incus, name, instance, machineType, out).instance();
+    }
+
+    /**
+     * What a start for use did.
+     *
+     * @param instance as {@link #startForUse} returns it
+     * @param nameserver the gateway this start's own readiness exec wrote into the guest's
+     *                   resolv.conf, or null when it wrote none: a VM, an airgapped container, one
+     *                   with no gateway recorded, or one already running, for which no exec ran
+     */
+    public record UseStart(JqValue instance, String nameserver) {}
+
+    /** {@link #startForUse(IncusClient, String, MachineType, Output)}, saying what the start did. */
+    public static UseStart startForUseReporting(IncusClient incus, String name, MachineType machineType,
+                                                Output out) {
         try (var ignored = secretLock(incus, name, machineType, "starting " + name, out)) {
             // Read under the lock, so a start another isx made while this one waited is seen
             var instance = incus.instanceMetadata(name);
@@ -579,9 +601,9 @@ public final class InstanceLifecycle {
         }
     }
 
-    /** {@link #startForUse(IncusClient, String, MachineType, Output)}, with the stopped instance already read. */
-    public static JqValue startForUse(IncusClient incus, String name, JqValue instance, MachineType machineType,
-                                      Output out) {
+    /** {@link #startForUse(IncusClient, String, JqValue, MachineType, Output)}, saying what the start did. */
+    public static UseStart startForUseReporting(IncusClient incus, String name, JqValue instance,
+                                                MachineType machineType, Output out) {
         try (var lock = secretLock(incus, name, machineType, "starting " + name, out)) {
             // The read predates the wait: the holder may have started it, and a second start
             // would replace the secret it just delivered, then fail on a running instance
@@ -598,12 +620,12 @@ public final class InstanceLifecycle {
      * it may have failed before its guest took the secret, so give it one if this boot still lacks
      * it, as {@link #ensureReady} would. Free for a container that holds it, one probe for a VM.
      *
-     * @return {@code instance}, for the caller to reuse
+     * @return {@code instance}, for the caller to reuse, with no readiness exec run
      */
-    private static JqValue alreadyRunning(IncusClient incus, String name, JqValue instance, MachineType machineType,
-                                          Output out) {
+    private static UseStart alreadyRunning(IncusClient incus, String name, JqValue instance, MachineType machineType,
+                                           Output out) {
         giveSecretIfStillNeeded(incus, name, instance, machineType, out);
-        return instance;
+        return new UseStart(instance, null);
     }
 
     /**
@@ -754,8 +776,8 @@ public final class InstanceLifecycle {
     private static final java.time.Duration START_AGAIN = java.time.Duration.ofSeconds(30);
 
     /** {@link #startForUse}, with its {@link #secretLock} held. */
-    private static JqValue startHeld(IncusClient incus, String name, JqValue instance, MachineType machineType,
-                                     Output out) {
+    private static UseStart startHeld(IncusClient incus, String name, JqValue instance, MachineType machineType,
+                                      Output out) {
         var declared = ProofToken.declaredInBackground();
         var secret = ProxyOnlyAcl.explaining(incus, name, instance, () -> {
             prepareForStart(incus, name, instance, out);
@@ -798,9 +820,10 @@ public final class InstanceLifecycle {
      *
      * @param instance the instance as read before the start, for its SSH capability and address
      * @param startAgain how to start it again when Incus stopped it while it started (#2675)
-     * @return {@link #recordSecretBoot}'s read of the booted instance, or null for a VM
+     * @return {@link #recordSecretBoot}'s read of the booted instance (null for a VM), and the
+     *         nameserver the readiness exec wrote into resolv.conf, as written (null for none)
      */
-    private static JqValue awaitReady(IncusClient incus, String name, MachineType machineType, JqValue instance,
+    private static UseStart awaitReady(IncusClient incus, String name, MachineType machineType, JqValue instance,
                                       InstanceSecret.Delivery secret, boolean mcpCaller,
                                       CompletableFuture<ProofToken.Declared> declared,
                                       Runnable startAgain, Output out) {
@@ -809,13 +832,15 @@ public final class InstanceLifecycle {
         // networkd is up. First, so a slow secret delivery or MCP registration does not delay it.
         // An airgapped instance, container or VM, instead drops a static file it copied from its
         // source, which also mends one branched --no-start or by an isx before this
-        var airgapped = NetworkMode.isAirgapped(instance);
-        var applyAddress = machineType == MachineType.CONTAINER && !airgapped;
-        // resolv.conf's nameserver in the same exec, as a branch's setup script has it, so the shell
-        // that follows does not check it in an exec of its own (InstancePrep.repairBeforeUse)
-        var resolvConf = applyAddress ? RuntimeSetup.resolvConfFix(instance.path("config").path(Metadata.STATIC_GATEWAY).asText("")) : null;
-        var guestScript = (airgapped ? InstanceNetwork.DROP_STATIC_ADDRESS + "\n"
-                        : applyAddress ? InstanceNetwork.APPLY_STATIC_ADDRESS + "\n" : "")
+        var addressScript = NetworkMode.isAirgapped(instance) ? InstanceNetwork.DROP_STATIC_ADDRESS + "\n"
+                : machineType == MachineType.CONTAINER ? InstanceNetwork.APPLY_STATIC_ADDRESS + "\n" : "";
+        // resolv.conf's nameserver in the same exec for a container with network, as a branch's setup
+        // script has it, so the shell that follows does not check it in an exec of its own
+        // (InstancePrep.repairBeforeUse)
+        var gateway = instance.path("config").path(Metadata.STATIC_GATEWAY).asText("").strip();
+        var resolvConf = machineType == MachineType.CONTAINER && !NetworkMode.isAirgapped(instance)
+                ? RuntimeSetup.resolvConfFix(gateway) : null;
+        var guestScript = addressScript
                 + (resolvConf != null ? resolvConf + "\n" : "")
                 + GuestHostname.afterSecret(name, instance)
                 + (ssh ? RuntimeSetup.sshStartScript() : "");
@@ -833,7 +858,8 @@ public final class InstanceLifecycle {
                 out.warn(sshEntryNotWritten(name, e.getMessage()), sshEntryNotWrittenAdvice(name));
             }
         }
-        return booted;
+        // The address as resolvConfFix wrote it, normalized, for the caller to compare with the bridge's
+        return new UseStart(booted, resolvConf != null ? java.net.InetAddress.ofLiteral(gateway).getHostAddress() : null);
     }
 
     /**

@@ -111,7 +111,8 @@ systemd-resolved (127.0.0.53) doesn't work reliably inside Incus containers beca
 We disable it, point `/etc/resolv.conf` directly at the Incus bridge gateway (which runs dnsmasq), and make the file immutable with `chattr +i`.
 This is less flexible than systemd-resolved (no per-link DNS, no DNSSEC validation) but works reliably across container restarts and network changes.
 A container started for use checks and writes the file in its readiness exec, from the gateway it records, as a branch's setup script does (`InstanceLifecycle.awaitReady`, `RuntimeSetup.resolvConfFix`).
-So `isx shell` checks it in an exec of its own only for a running container, a VM, or a container whose recorded gateway is no longer the bridge's (`InstancePrep.repairBeforeUse`).
+So `isx shell` skips its own exec only when this start's readiness exec wrote the bridge's gateway there, which the start reports (`InstanceLifecycle.UseStart`, `InstancePrep.repairBeforeUse`).
+A running container, one another isx started first, a VM, and a container whose recorded gateway is no longer the bridge's are still checked.
 A separate exec after every start cost a POST, a WebSocket per stream and a wait.
 Domain interception for the MITM proxy is configured at the bridge level via `raw.dnsmasq` (dnsmasq `address=` directives), not via per-container `/etc/hosts`.
 This avoids a class of bugs where Incus overwrites `/etc/hosts` on container start.
