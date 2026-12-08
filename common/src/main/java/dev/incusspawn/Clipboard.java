@@ -1,10 +1,10 @@
 package dev.incusspawn;
 
 import dev.incusspawn.util.HostPath;
-import java.io.IOException;
+import dev.incusspawn.util.Subprocess;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
 
@@ -45,28 +45,14 @@ public final class Clipboard {
         return copy(command(), text);
     }
 
-    /** Copies {@code text} with {@code command}: false when it is null, failed or took over 5 seconds. */
+    /** How long a clipboard command may take: it hands the text over and exits. */
+    private static final Duration COPY_LIMIT = Duration.ofSeconds(5);
+
+    /** Copies {@code text} with {@code command}: false when it is null, failed or took over {@link #COPY_LIMIT}. */
     public static boolean copy(List<String> command, String text) {
         if (command == null) return false;
-        try {
-            // Nothing of the command's is read: wl-copy and xclip leave a child holding their output open
-            var process = new ProcessBuilder(command)
-                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                    .redirectError(ProcessBuilder.Redirect.DISCARD)
-                    .start();
-            try (var stdin = process.getOutputStream()) {
-                stdin.write(text.getBytes(StandardCharsets.UTF_8));
-            }
-            if (!process.waitFor(5, TimeUnit.SECONDS)) {
-                process.destroyForcibly();
-                return false;
-            }
-            return process.exitValue() == 0;
-        } catch (IOException e) {
-            return false;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return false;
-        }
+        // Nothing of the command's is read: wl-copy and xclip leave a child holding their output open
+        return Subprocess.command(command).timeout(COPY_LIMIT).input(text.getBytes(StandardCharsets.UTF_8)).discard()
+                .run() instanceof Subprocess.Outcome.Exited e && e.code() == 0;
     }
 }
