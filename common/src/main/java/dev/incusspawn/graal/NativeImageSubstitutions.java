@@ -34,3 +34,15 @@ final class Target_com_sun_crypto_provider_JceKeyStore {
                 "JCEKS keystore keys are excluded from native image");
     }
 }
+
+// RuntimeOnly.requireRuntime only has work to do while the image is being built, where the
+// builder's JVM runs the original. In the image it is empty, so the start and shell paths pay
+// no property lookup per call. ImageInfo.inImageBuildtimeCode() would fold the same way, but the
+// nativeimage SDK is not on the JVM install's class path.
+@TargetClass(RuntimeOnly.class)
+final class Target_dev_incusspawn_graal_RuntimeOnly {
+
+    @Substitute
+    public static void requireRuntime(String what) {
+    }
+}

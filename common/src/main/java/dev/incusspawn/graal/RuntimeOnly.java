@@ -12,7 +12,8 @@ package dev.incusspawn.graal;
  *
  * <p>At image-build time GraalVM sets {@code org.graalvm.nativeimage.imagecode=buildtime}; at image
  * run time the property is {@code runtime} (and unset on a plain JVM), so this check adds zero
- * external dependencies and never fires outside image-build time.
+ * external dependencies and never fires outside image-build time. In the image itself the method
+ * is substituted by an empty one ({@code NativeImageSubstitutions}), so it costs nothing there.
  */
 public final class RuntimeOnly {
     static final String IMAGE_CODE_PROPERTY = "org.graalvm.nativeimage.imagecode";
