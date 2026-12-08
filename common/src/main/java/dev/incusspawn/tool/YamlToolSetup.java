@@ -367,19 +367,22 @@ public class YamlToolSetup implements ToolSetup {
                                    MachineType machineType) throws IOException {
         var destination = expandUserHome(dl.getDestinationFile());
         var parent = Path.of(destination).getParent();
-        if (parent != null) {
-            container.exec("mkdir", "-p", parent.toString());
-        }
 
         if (machineType == MachineType.VM) {
-            copyFileViaMount(cached, destination, container);
-        } else {
-            container.filePush(cached.toString(), destination);
+            copyFileViaMount(cached, destination, parent, container);
+            return;
         }
-        container.exec("chmod", "a+r", destination);
+        // A push needs the directory first, so the steps around it are two checked execs
+        if (parent != null) {
+            container.exec("mkdir", "-p", "--", parent.toString())
+                    .assertSuccess("Failed to create " + parent + " for " + def.getName());
+        }
+        container.filePush(cached.toString(), destination);
+        container.exec("chmod", "--", "a+r", destination)
+                .assertSuccess("Failed to make " + destination + " readable for " + def.getName());
     }
 
-    private void copyFileViaMount(Path cached, String destination, Container container) throws IOException {
+    private void copyFileViaMount(Path cached, String destination, Path parent, Container container) throws IOException {
         var absoluteCached = cached.toAbsolutePath();
         var stagingDir = DownloadCache.stagingDirectory(absoluteCached, "mount");
         var staged = stagingDir.resolve(absoluteCached.getFileName());
@@ -391,8 +394,11 @@ public class YamlToolSetup implements ToolSetup {
             container.exec("rm", "-rf", mountPath);
             container.addDiskDevice(deviceName, HostResourceSetup.translateForVm(stagingDir.toString()), mountPath, true);
             container.waitForPath(mountPath);
-            container.runQuiet("Failed to copy download for " + def.getName(),
-                    "cp", mountPath + "/" + staged.getFileName(), destination);
+            container.runQuiet("Failed to copy download for " + def.getName(), "sh", "-c", String.join("\n",
+                    "set -e",
+                    parent == null ? "" : "mkdir -p -- " + Container.shellQuote(parent.toString()),
+                    "cp -- " + Container.shellQuote(mountPath + "/" + staged.getFileName()) + " " + Container.shellQuote(destination),
+                    "chmod -- a+r " + Container.shellQuote(destination)));
         } finally {
             removeMount(container, deviceName, mountPath);
             FileTrees.deleteQuietlyGivingOwnerWrite(stagingDir);

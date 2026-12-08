@@ -302,10 +302,32 @@ class YamlToolSetupTest {
 
         var destination = "/home/agentuser/.bashrc.d/maven-bash-completion.sh";
         InOrder order = inOrder(incus);
-        order.verify(incus).shellExec(CONTAINER, "mkdir", "-p", "/home/agentuser/.bashrc.d");
+        order.verify(incus).shellExec(CONTAINER, "mkdir", "-p", "--", "/home/agentuser/.bashrc.d");
         order.verify(incus).filePush(downloaded.toString(), CONTAINER, destination);
-        order.verify(incus).shellExec(CONTAINER, "chmod", "a+r", destination);
+        order.verify(incus).shellExec(CONTAINER, "chmod", "--", "a+r", destination);
         verify(incus, never()).filePushRecursive(any(), any(), any());
+    }
+
+    /** A step around the push that fails fails the build, rather than leaving the file unreadable. */
+    @Test
+    void destinationFileFailsTheBuildWhenItsPermissionsCannotBeSet(@TempDir Path tempDir) throws IOException {
+        var incus = mockIncusWithArch();
+        when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
+        when(incus.shellExec(CONTAINER, "chmod", "--", "a+r", "/usr/local/bin/tool"))
+                .thenReturn(new IncusClient.ExecResult(1, "", "chmod: Operation not permitted"));
+
+        var downloaded = Files.writeString(tempDir.resolve("tool"), "#!/bin/sh\n");
+        var downloadCache = mock(DownloadCache.class);
+        when(downloadCache.download(anyString(), any())).thenReturn(downloaded);
+        var dl = new ToolDef.DownloadEntry();
+        dl.setUrl("https://example.com/tool");
+        dl.setDestinationFile("/usr/local/bin/tool");
+        var def = new ToolDef();
+        def.setName("plain-file");
+        def.setDownloads(List.of(dl));
+
+        assertThrows(RuntimeException.class,
+                () -> new YamlToolSetup(def, downloadCache).install(new Container(incus, CONTAINER), Map.of()));
     }
 
     /**
@@ -533,8 +555,16 @@ class YamlToolSetupTest {
         new YamlToolSetup(def, downloadCache).install(new Container(incus, CONTAINER), Map.of());
 
         verify(incus).deviceAdd(eq(CONTAINER), eq("dl-file-vm-file"), eq("disk"), any(String[].class));
-        verify(incus).shellExec(CONTAINER, "cp", "/mnt/isx-download-file/tool.zip",
-                "/opt/downloads/tool.zip");
+        // The directory, the copy and the permissions are one checked exec
+        verify(incus).shellExec(CONTAINER, "sh", "-c", String.join("\n",
+                "set -e",
+                "mkdir -p -- '/opt/downloads'",
+                "cp -- '/mnt/isx-download-file/tool.zip' '/opt/downloads/tool.zip'",
+                "chmod -- a+r '/opt/downloads/tool.zip'"));
+        assertTrue(org.mockito.Mockito.mockingDetails(incus).getInvocations().stream()
+                        .noneMatch(call -> call.getArguments().length > 1
+                                && List.of("mkdir", "chmod").contains(call.getArguments()[1])),
+                "no mkdir or chmod of their own");
         verify(incus).deviceRemove(CONTAINER, "dl-file-vm-file");
         verify(incus, never()).filePush(any(), any(), any());
         assertEquals(cachePermissions, Files.getPosixFilePermissions(downloaded));
