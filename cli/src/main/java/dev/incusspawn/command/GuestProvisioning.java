@@ -570,13 +570,14 @@ public class GuestProvisioning {
         }
 
         /**
-         * Installs the helper and binds what is on disk now, nothing else. A build runs it before
-         * the prime commands of a layer that has some, so a vendor JDK the layer's tools just
-         * installed already trusts the isx CA when a prime uses it; {@link #bindTrustStores}
-         * follows the primes, for what they download.
+         * Installs the helper and binds what is on disk now, nothing else, when {@code layer} has
+         * prime commands; a layer without any is not bound here. A build runs it before the layer's
+         * primes, so a vendor JDK the layer's tools just installed already trusts the isx CA when a
+         * prime uses it; {@link #bindTrustStores} follows the primes, for what they download.
          */
-        void bindInstalledRuntimes() {
-            bind("Failed to install " + TRUST_HELPER_PATH);
+        void bindInstalledRuntimes(ImageDef layer) {
+            if (layer.getRepos().stream().noneMatch(ImageDef.RepoEntry::hasPrime)) return;
+            bind(helperInstalled ? "Failed to run " + TRUST_HELPER_PATH : "Failed to install " + TRUST_HELPER_PATH);
         }
 
         /**
@@ -625,19 +626,20 @@ public class GuestProvisioning {
     }
 
     /**
-     * The helper's two runs, each result framed as its exit status, a line feed and its output:
-     * root's on stdout, agentuser's on stderr. agentuser's runs through {@code runuser} from its
-     * own home, with an empty environment, since the helper reads no variable a login would set.
+     * The helper's two runs, each result framed as its output, a line feed and its exit status, so
+     * a stray line before the output stays part of it: root's on stdout, agentuser's on stderr.
+     * agentuser's runs in a {@code su -} login shell with isx's PATH in front, as
+     * {@link Container#shAsUser} gives it.
      */
     static final String RUN_TRUST_HELPER = String.join("\n",
             "out=$(" + TRUST_HELPER_PATH + " " + String.join(" ", TRUST_SYSTEM_DIRS)
                     + " 2>&1); rc=$?",
-            "printf '%s\\n%s' \"$rc\" \"$out\"",
+            "printf '%s\\n%s' \"$out\" \"$rc\"",
             // agentuser's run is the login shell Container.shAsUser gives it, as when it was an exec of its own
-            "out=$(su - agentuser -c " + Container.shellQuote("export PATH=/usr/local/sbin:/usr/local/bin:$PATH; "
+            "out=$(su - agentuser -c " + Container.shellQuote(IncusClient.LOGIN_PATH_PREFIX
                     + TRUST_HELPER_PATH + " " + String.join(" ", TRUST_HOME_DIRS.stream().map(Container::shellQuote).toList()))
                     + " 2>&1); rc=$?",
-            "printf '%s\\n%s' \"$rc\" \"$out\" >&2");
+            "printf '%s\\n%s' \"$out\" \"$rc\" >&2");
 
     /**
      * Root's result and agentuser's from one exec of {@link #RUN_TRUST_HELPER}; the exec's own
@@ -653,10 +655,10 @@ public class GuestProvisioning {
     }
 
     private static IncusClient.ExecResult framed(String output) {
-        var end = output.indexOf('\n');
+        var end = output.lastIndexOf('\n');
         if (end < 0) return null;
         try {
-            return new IncusClient.ExecResult(Integer.parseInt(output.substring(0, end)), output.substring(end + 1), "");
+            return new IncusClient.ExecResult(Integer.parseInt(output.substring(end + 1)), output.substring(0, end), "");
         } catch (NumberFormatException e) {
             return null;
         }

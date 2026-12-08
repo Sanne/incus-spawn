@@ -266,7 +266,7 @@ class TrustBindingsTest {
         for (var method : List.of("void buildFromParent(", "void buildFromScratch(")) {
             int start = src.indexOf(method);
             var body = src.substring(start, src.indexOf("\n    }\n", start));
-            int early = body.indexOf("trust.bindInstalledRuntimes()");
+            int early = body.indexOf("trust.bindInstalledRuntimes(");
             assertTrue(early >= 0 && early < body.indexOf("cloneRepos(container"), method + ": bind before cloneRepos");
         }
     }
@@ -332,7 +332,7 @@ class TrustBindingsTest {
     }
 
     @Test
-    void aBuildWritesTheHelperOnceAndBindsInOneExecEachTime() {
+    void aBuildWritesTheHelperOnceAndBindsInOneExecEachTime() throws Exception {
         // A layer with primes binds before them and the build binds again after them: two execs,
         // where each was three (the helper's write, root's run, agentuser's run), and one write of
         // the helper between them.
@@ -340,8 +340,8 @@ class TrustBindingsTest {
         var container = recordingContainer(incus);
         var trust = new GuestProvisioning.TrustBinding(container);
 
-        trust.bindInstalledRuntimes();
-        trust.bindInstalledRuntimes();
+        trust.bindInstalledRuntimes(primed());
+        trust.bindInstalledRuntimes(primed());
         trust.bindTrustStores();
 
         var scripts = writtenScripts(incus);
@@ -355,13 +355,17 @@ class TrustBindingsTest {
     @Test
     void theHelpersTwoRunsAreReportedApartFromOneExec(@TempDir Path tmp) throws Exception {
         // The framing RUN_TRUST_HELPER prints, read back: root's on stdout, agentuser's on stderr.
-        var exec = new IncusClient.ExecResult(0, "0\nbound /opt/jdk", "1\nisx-trust: /etc/pki/x is missing or empty\nsecond line");
+        var exec = new IncusClient.ExecResult(0, "bound /opt/jdk\n0", "isx-trust: /etc/pki/x is missing or empty\nsecond line\n1");
         var results = GuestProvisioning.trustHelperResults(exec);
         assertEquals(List.of(new IncusClient.ExecResult(0, "bound /opt/jdk", ""),
                 new IncusClient.ExecResult(1, "isx-trust: /etc/pki/x is missing or empty\nsecond line", "")), results);
 
+        // A line the shell printed before the helper's output stays part of it, not a failed frame
+        var stray = GuestProvisioning.trustHelperResults(new IncusClient.ExecResult(0, "bound /opt/jdk\n0", "-bash: warning\nbound\n0"));
+        assertEquals(new IncusClient.ExecResult(0, "-bash: warning\nbound", ""), stray.getLast());
+
         // A template built before isx-trust: the shell's 127, as UpdateAllCommand expects
-        var missing = GuestProvisioning.trustHelperResults(new IncusClient.ExecResult(0, "127\nnot found", "127\nnot found"));
+        var missing = GuestProvisioning.trustHelperResults(new IncusClient.ExecResult(0, "not found\n127", "not found\n127"));
         assertEquals(127, missing.getFirst().exitCode());
 
         // An exec that did not run the script through is one failure, with what it said
@@ -384,15 +388,28 @@ class TrustBindingsTest {
                 new IncusClient.ExecResult(3, "ran on /home/agentuser/opt", "")), parsed);
     }
 
-    @Test
-    void buildFromParentBindsBeforePrimesOnlyWhenTheTemplateHasSome() throws Exception {
-        // buildFromScratch already asked; buildFromParent bound on every build, and every bind walks
-        // /usr/lib/jvm, /opt, /usr/local and agentuser's landing directories.
-        var src = Files.readString(Path.of("src/main/java/dev/incusspawn/command/BuildCommand.java"));
-        int start = src.indexOf("void buildFromParent(");
-        var body = src.substring(start, src.indexOf("\n    }\n", start));
-        var guard = body.indexOf("if (imageDef.getRepos().stream().anyMatch(ImageDef.RepoEntry::hasPrime)) {");
-        assertTrue(guard >= 0 && guard < body.indexOf("trust.bindInstalledRuntimes()"), body);
+    private static ImageDef primed() throws Exception {
+        return ImageDef.parseYaml("name: tpl-primed\nrepos:\n"
+                + "  - url: https://github.com/a/b.git\n    path: ~/b\n    prime: ./fetch-deps\n");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aLayerIsBoundBeforePrimesOnlyWhenItHasSome(boolean primed) throws Exception {
+        // Every bind walks /usr/lib/jvm, /opt, /usr/local and agentuser's landing directories, so
+        // a layer without primes, the common case for a child template, binds only after its clones.
+        var incus = mock(IncusClient.class);
+        var trust = new GuestProvisioning.TrustBinding(recordingContainer(incus));
+        var layer = primed ? primed()
+                : ImageDef.parseYaml("name: tpl-plain\nrepos:\n  - url: https://github.com/a/b.git\n    path: ~/b\n");
+
+        trust.bindInstalledRuntimes(layer);
+        trust.bindTrustStores();
+
+        var scripts = writtenScripts(incus);
+        assertEquals(primed ? 2 : 1, scripts.stream().filter(sc -> sc.contains(GuestProvisioning.RUN_TRUST_HELPER)).count(),
+                String.join("\n---\n", scripts));
+        assertEquals(1, scripts.stream().filter(sc -> sc.contains("cat > '/usr/local/bin/isx-trust'")).count());
     }
 
     // --- the helper itself, run for real against fake JDK trees ---

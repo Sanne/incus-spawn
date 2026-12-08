@@ -821,7 +821,7 @@ class RepoClonerTest {
             + " (certificate_unknown) PKIX path building failed: unable to find valid certification path";
 
     /** Both of the trust helper's runs succeeding, as {@link GuestProvisioning#RUN_TRUST_HELPER} frames them. */
-    private static final IncusClient.ExecResult TRUST_BOUND = new IncusClient.ExecResult(0, "0\n", "0\n");
+    private static final IncusClient.ExecResult TRUST_BOUND = new IncusClient.ExecResult(0, "\n0", "\n0");
 
     /** A container whose prime answers {@code primes} in turn; every other command succeeds. */
     private static List<String> primeAnswers(IncusClient incus, IncusClient.ExecResult... primes) {
@@ -929,8 +929,8 @@ class RepoClonerTest {
         var incus = guest();
         var container = new Container(incus, "test");
         when(incus.shellExec(anyString(), any(String[].class)))
-                .thenReturn(new IncusClient.ExecResult(0, "127\nsh: /usr/local/bin/isx-trust: not found",
-                        "127\nenv: '/usr/local/bin/isx-trust': No such file or directory"));
+                .thenReturn(new IncusClient.ExecResult(0, "sh: line 1: /usr/local/bin/isx-trust: No such file or directory\n127",
+                        "-bash: line 1: /usr/local/bin/isx-trust: No such file or directory\n127"));
         when(incus.execInContainer(eq("test"), anyString(), anyString())).thenAnswer(inv ->
                 ((String) inv.getArgument(2)).startsWith("cd ") ? new IncusClient.ExecResult(1, PKIX, "") : OK);
 
@@ -938,7 +938,7 @@ class RepoClonerTest {
 
         assertFalse(run.success());
         assertTrue(run.label().contains("rebuild"), run.label());
-        assertTrue(run.output().contains("not found"), run.output());
+        assertTrue(run.output().contains("No such file or directory"), run.output());
         verify(incus, times(1)).execInContainer("test", "agentuser", "cd '/home/agentuser/app' && ./fetch-deps");
     }
 
