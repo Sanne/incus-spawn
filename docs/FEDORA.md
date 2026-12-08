@@ -245,7 +245,10 @@ A VM that enforces SELinux blocks the Incus agent, the program through which isx
 The base image installs its packages without weak dependencies and without documentation, and strips `/usr/share/doc`, `man`, `info`, `licenses` and `groff`.
 Packages a template installs during a build come without documentation too.
 A `dnf install` you run inside an instance installs the documentation files, as on stock Fedora.
+
 Only the English locale is installed (`glibc-langpack-en`).
+The base image also deletes the message translations of `tar`, though not those of other packages.
+A later `dnf upgrade` or reinstall of `tar` puts them back.
 
 ## dnf plugins
 
