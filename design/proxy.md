@@ -1140,8 +1140,17 @@ It is keyed with a secret the guest cannot read, rotated on every start and chec
 isx makes the session directories 0700, any missing config directory on the way included, so other users cannot list which accounts hold a session.
 isx and the proxy refuse a session file, saying why, when it is a link, anything but a regular file, not the user's or readable by anyone else.
 They refuse it as well when its directory or the namespace's is a link, not the user's or writable by others (group write on the namespace's only through the user's private group).
-These are the checks a host route's secret gets (`OwnDirectory.readOwnerOnly`, one copy for every host secret isx keeps in a file).
-`SessionStore.read` still verifies directory ownership and owner-only file permissions on every call (`OwnDirectory.verifyOwnerOnly`), and reuses the decoded `Session` while the file's `(fileKey, mtime, size)` is unchanged so proxied ChatGPT and Google requests do not reopen and re-parse `session.json` on every turn.
+These are the checks a host route's secret gets (`OwnDirectory.verifyOwnerOnly`, which `readOwnerOnly` runs, one copy for every host secret isx keeps in a file).
+`SessionStore.read` checks the directories and the file on every call, and keeps the session it decoded while the file's inode, mtime, change time and size stay the same.
+It keeps one only once the file's change time is older than `SessionStore.SETTLED`.
+A file system stamps times at a coarse tick, and a file written in the same tick, even on a reused inode, can show the same four.
+A proxied ChatGPT or Google model call then skips opening and parsing `session.json` (docs/dev/PERFORMANCE-NOTES.md "Reading a sign-in session with and without the decoded copy").
+The change time is in the key because nobody can set it: `cp -p` of an older copy keeps the inode, the size and the mtime.
+What this gives up is that the decoded tokens, refresh token included, stay in the proxy's memory between calls, until a write, a changed file or a refused read drops them.
+An account another process removes keeps its decoded copy until the proxy next reads that account, which then finds no file and serves nothing.
+A change that keeps all four after that goes unseen until the next write.
+It takes setting the system clock back, or a remote file system whose clock runs behind the proxy's, since the settle window compares the file's change time with the proxy's clock.
+Every write takes the account's lock and reads the file itself, and a refresh commits only while the file holds the session id and generation of the copy it started from.
 `config.yaml` only names the account and its type.
 OpenAI rotates the refresh token on every use and refuses a reused one, so exactly one party may refresh: the proxy, relaying the guest Codex's own refresh request.
 
