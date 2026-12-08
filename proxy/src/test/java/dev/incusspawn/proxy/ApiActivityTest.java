@@ -3,6 +3,7 @@ package dev.incusspawn.proxy;
 import io.vertx.core.buffer.Buffer;
 import org.junit.jupiter.api.Test;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -11,6 +12,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -215,6 +217,56 @@ class ApiActivityTest {
         json.accept(bytes("{\"usage\":{\"input_tokens\":"));
         json.accept(bytes("4,\"output_tokens\":2}}"));
         assertEquals(4, json.finish().input);
+    }
+
+    /**
+     * A body as large as the tap holds reads the same whether it fills the held array, which is
+     * parsed in place, or leaves part of it unused, which is copied out: usage at either end counts.
+     */
+    @Test
+    void aJsonBodyUpToTheLimitYieldsItsUsage() {
+        for (int size : new int[] {ApiActivity.UsageTap.MAX_BODY, 3 * 1024 * 1024 + 7}) {
+            var head = "{\"usage\":{\"input_tokens\":11,\"cache_read_input_tokens\":3},\"pad\":\"";
+            var tail = "\",\"message\":{\"model\":\"claude-x\",\"usage\":{\"output_tokens\":22,\"cache_creation_input_tokens\":4}}}";
+            var body = head + "x".repeat(size - head.length() - tail.length()) + tail;
+            assertEquals(size, body.length());
+            var json = new ApiActivity.UsageTap(false);
+            var bytes = body.getBytes(StandardCharsets.UTF_8);
+            for (int at = 0; at < bytes.length; at += 64 * 1024) {
+                json.accept(Buffer.buffer(java.util.Arrays.copyOfRange(bytes, at, Math.min(bytes.length, at + 64 * 1024))));
+            }
+
+            var usage = json.finish();
+
+            assertNotNull(usage, "a body of " + size + " bytes");
+            assertEquals(11, usage.input);
+            assertEquals(22, usage.output);
+            assertEquals(3, usage.cacheRead);
+            assertEquals(4, usage.cacheCreation);
+            assertEquals("claude-x", json.model());
+        }
+    }
+
+    /** A body of one chunk of at least 1 KiB fills the held array exactly, and its usage counts. */
+    @Test
+    void aJsonBodyInOneChunkYieldsItsUsage() {
+        var json = new ApiActivity.UsageTap(false);
+        json.accept(bytes("{\"usage\":{\"input_tokens\":4},\"note\":\"" + "x".repeat(2048)
+                + "\",\"message\":{\"usage\":{\"output_tokens\":5}}}"));
+
+        var usage = json.finish();
+
+        assertNotNull(usage);
+        assertEquals(4, usage.input);
+        assertEquals(5, usage.output);
+    }
+
+    /** A body cut short inside a string that fills the held array, as one chunk does, counts no usage. */
+    @Test
+    void aBodyCutInsideAStringCountsNoUsage() {
+        var json = new ApiActivity.UsageTap(false);
+        json.accept(bytes("{\"usage\":{\"input_tokens\":4},\"note\":\"" + "x".repeat(2048)));
+        assertNull(json.finish());
     }
 
     @Test
