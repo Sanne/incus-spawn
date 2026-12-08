@@ -13,6 +13,7 @@ How isx is tested without and with a real Incus.
 - `IncusApiTest` — REST API request/response parsing, exec body format, default exec environment, LOGIN_PATH_PREFIX
 - `InstanceLifecycleRequestBudgetTest` — exact Incus round-trip counts for the start/shell/branch flows (see "Request budgets" below)
 - `ActionResolverRequestBudgetTest` — the same for building an action context, paid before every `isx run` action
+- `StartRequestBudgetTest` — the same for `isx start` of a stopped and of a running container, through the command with the proxy's real health check, a stopped container's readiness exec left out
 - `HelpChatModalTest` — the TUI's AI Help dialog, rendered headlessly and compared against golden text snapshots (see below), plus its key handling
 
 CI runs them on Linux (`unit-tests`) and on an arm64 macOS runner (`unit-tests-macos`) on every PR.
