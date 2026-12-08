@@ -17,6 +17,9 @@ import java.util.function.Function;
  * writes it, else the tool's default. A written null ({@code model: null}) decides it as the
  * default, so a child can reset what an ancestor set. An entry that writes a parameter others
  * {@linkplain ToolSetup#followingParameters follow} without them writes those as null too.
+ * Once a layer has listed the tool itself, a nearer layer's {@code requires} entry no longer
+ * decides a parameter that is not {@code reconfigurable}: the installed value stays, as before
+ * #2934 (#1909), and the build warns.
  * The build, {@code list_templates}, the first run's account questions and the credential check
  * all read a chain's parameters through {@link #chosen}, so they cannot disagree.
  */
@@ -85,6 +88,7 @@ public final class ChainParameters {
      * result with {@link ParameterResolver} for the values a build uses.
      */
     public static Map<String, String> chosen(List<Writes> nearestFirst, ToolSetup tool) {
+        nearestFirst = keepingFixed(nearestFirst, tool);
         var chosen = new LinkedHashMap<String, String>();
         var decided = new HashSet<String>();
         var tiers = new ArrayList<Function<Writes, Map<String, String>>>();
@@ -100,6 +104,31 @@ public final class ChainParameters {
             }
         }
         return chosen;
+    }
+
+    /**
+     * {@code nearestFirst} without the {@code requires} writes of a parameter that is not
+     * {@code reconfigurable} in each layer nearer than one listing the tool: that layer installed
+     * the tool, and a dependency's wish does not change what it set up. A kept leader so keeps
+     * its followers too, unless the {@code requires} entry writes them itself.
+     */
+    static List<Writes> keepingFixed(List<Writes> nearestFirst, ToolSetup tool) {
+        var defs = tool.parameters();
+        List<Writes> out = nearestFirst;
+        var listedFarther = false;
+        for (int i = nearestFirst.size() - 1; i >= 0; i--) {
+            var writes = nearestFirst.get(i);
+            if (listedFarther) {
+                var required = new LinkedHashMap<>(writes.required());
+                required.keySet().removeIf(key -> defs.get(key) != null && !defs.get(key).isReconfigurable());
+                if (required.size() != writes.required().size()) {
+                    if (out == nearestFirst) out = new ArrayList<>(nearestFirst);
+                    out.set(i, new Writes(writes.listed(), required));
+                }
+            }
+            if (writes.listed() != null) listedFarther = true;
+        }
+        return out;
     }
 
     /** The chain's values for {@code tool} through {@code def}, nearest layer first, {@code requires} walked with {@code find}. */

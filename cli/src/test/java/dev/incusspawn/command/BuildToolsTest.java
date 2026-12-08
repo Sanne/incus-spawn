@@ -587,6 +587,162 @@ class BuildToolsTest {
         assertTrue(result.effective().isEmpty());
     }
 
+    /**
+     * A parent lists the tool bare, and a child's dependency requires it with another value of a
+     * parameter. One a child cannot change keeps the installed value with a warning, rather than
+     * failing the build over a dependency's wish (#1909); a reconfigurable one is the requires
+     * entry's to decide, since no explicit entry writes it (#2934).
+     */
+    @Test
+    void aBareAncestorEntryKeepsAFixedParameterOnlyAChildsRequiresEntryWrites() {
+        for (var reconfigurable : List.of(false, true)) {
+            var toolDefLoader = mock(ToolDefLoader.class);
+            when(toolDefLoader.find("sshd")).thenReturn(toolWithModel("sshd", reconfigurable));
+            when(toolDefLoader.find("orca")).thenReturn(yamlToolRequiring("orca",
+                    new ToolDef.ToolRef("sshd", java.util.Map.of("model", "other"))));
+            var parent = new ImageDef();
+            parent.setName("tpl-p");
+            parent.setTools(List.of(new ToolDef.ToolRef("sshd")));
+            var child = new ImageDef();
+            child.setName("tpl-c");
+            child.setParent("tpl-p");
+            child.setTools(List.of(new ToolDef.ToolRef("orca")));
+
+            var result = new BuildTools.ToolResolution[1];
+            var recorded = RecordingOutput.during(() -> result[0] = BuildTools.collectEffectiveTools(child,
+                    java.util.Map.of("tpl-p", parent, "tpl-c", child), toolDefLoader, List.of()));
+            var sshd = result[0].effective().stream().filter(t -> t.name().equals("sshd")).findFirst();
+            if (reconfigurable) {
+                assertEquals(java.util.Map.of("model", "other"), sshd.orElseThrow().parameters());
+                assertEquals(List.of(), recorded.warnings());
+            } else {
+                assertTrue(sshd.isEmpty(), result[0].effective().toString());
+                assertEquals(List.of("The tool sshd keeps the parameters {model=stock} that template tpl-p set up, not the"
+                        + " {model=other} a requires entry asks for. A child template cannot change model, so set it in the tools of template tpl-p."),
+                        recorded.warnings());
+            }
+        }
+    }
+
+    /**
+     * A grandchild sees the fixed value its parent kept back from a requires entry, the one the
+     * image holds, in the build and in every reader of the chain's parameters.
+     */
+    @Test
+    void aGrandchildSeesTheFixedValueItsParentKept() {
+        var toolDefLoader = mock(ToolDefLoader.class);
+        var sshdTool = toolWithModel("sshd", false);
+        when(toolDefLoader.find("sshd")).thenReturn(sshdTool);
+        when(toolDefLoader.find("orca")).thenReturn(yamlToolRequiring("orca",
+                new ToolDef.ToolRef("sshd", java.util.Map.of("model", "other"))));
+        var parent = new ImageDef();
+        parent.setName("tpl-p");
+        parent.setTools(List.of(new ToolDef.ToolRef("sshd")));
+        var child = new ImageDef();
+        child.setName("tpl-c");
+        child.setParent("tpl-p");
+        child.setTools(List.of(new ToolDef.ToolRef("orca")));
+        var grandchild = new ImageDef();
+        grandchild.setName("tpl-g");
+        grandchild.setParent("tpl-c");
+        grandchild.setTools(List.of(new ToolDef.ToolRef("sshd")));
+        var defs = java.util.Map.of("tpl-p", parent, "tpl-c", child, "tpl-g", grandchild);
+
+        var result = new BuildTools.ToolResolution[1];
+        RecordingOutput.during(() -> result[0] = BuildTools.collectEffectiveTools(grandchild, defs, toolDefLoader, List.of()));
+        var sshd = result[0].ancestors().stream().filter(t -> t.name().equals("sshd")).findFirst().orElseThrow();
+        assertEquals(java.util.Map.of("model", "stock"), sshd.parameters());
+        assertEquals(List.of(), result[0].effective());
+        var find = BuildTools.finder(toolDefLoader, List.of());
+        assertEquals(java.util.Map.of(), dev.incusspawn.tool.ChainParameters.chosen(grandchild, defs, sshdTool, find));
+    }
+
+    /**
+     * A template that lists the tool already is told to set a parameter it can change on its entry,
+     * not to list the tool; one it cannot change is the ancestor's to set.
+     */
+    @Test
+    void theWarningNamesTheEntryWhenTheTemplateListsTheToolAlready() {
+        for (var reconfigurable : List.of(true, false)) {
+            var toolDefLoader = mock(ToolDefLoader.class);
+            when(toolDefLoader.find("sshd")).thenReturn(toolWithModel("sshd", reconfigurable));
+            when(toolDefLoader.find("orca")).thenReturn(yamlToolRequiring("orca",
+                    new ToolDef.ToolRef("sshd", java.util.Map.of("model", "other"))));
+            var parent = new ImageDef();
+            parent.setName("tpl-p");
+            parent.setTools(List.of(new ToolDef.ToolRef("sshd", java.util.Map.of("model", "pinned"))));
+            var child = new ImageDef();
+            child.setName("tpl-c");
+            child.setParent("tpl-p");
+            child.setTools(List.of(new ToolDef.ToolRef("sshd"), new ToolDef.ToolRef("orca")));
+
+            var recorded = RecordingOutput.during(() -> assertEquals(List.of("orca"), BuildTools.collectEffectiveTools(child,
+                    java.util.Map.of("tpl-p", parent, "tpl-c", child), toolDefLoader, List.of()).effective().stream()
+                    .map(BuildTools.ResolvedTool::name).toList()));
+            assertEquals(List.of("The tool sshd keeps the parameters {model=pinned} that template tpl-p set up, not the"
+                    + " {model=other} a requires entry asks for. " + (reconfigurable
+                            ? "To change them, set model on its entry in this template's tools."
+                            : "A child template cannot change model, so set it in the tools of template tpl-p.")),
+                    recorded.warnings());
+        }
+    }
+
+    /** A requires entry's reset of a fixed parameter an ancestor pinned is kept back with the same warning, never silently. */
+    @Test
+    void anOverriddenRequiresResetIsWarnedAbout() {
+        var reset = new java.util.HashMap<String, String>();
+        reset.put("model", null);
+        var recorded = RecordingOutput.during(() -> assertTrue(childReachingPinnedSshd(false,
+                new ToolDef.ToolRef("sshd", reset)).effective().isEmpty()));
+        assertEquals(List.of("The tool sshd keeps the parameters {model=pinned} that template tpl-p set up, not the"
+                + " {model=null} a requires entry asks for. A child template cannot change model, so set it in the tools of template tpl-p."),
+                recorded.warnings());
+    }
+
+    /**
+     * A kept fixed parameter keeps the parameters that follow it as installed too, rather than
+     * the defaults the requires entry's write of it reset them to.
+     */
+    @Test
+    void aKeptFixedParameterKeepsItsFollowers() {
+        var leader = new ToolDef.ParameterDef();
+        leader.setType("string");
+        leader.setDefault("a");
+        var follower = new ToolDef.ParameterDef();
+        follower.setType("string");
+        follower.setOptional(true);
+        follower.setReconfigurable(true);
+        var tool = new ToolSetup() {
+            @Override public String name() { return "led"; }
+            @Override public void install(Container container, java.util.Map<String, String> params) {}
+            @Override public java.util.Map<String, ToolDef.ParameterDef> parameters() {
+                return java.util.Map.of("leader", leader, "follower", follower);
+            }
+            @Override public java.util.Map<String, List<String>> followingParameters() {
+                return java.util.Map.of("leader", List.of("follower"));
+            }
+        };
+        var toolDefLoader = mock(ToolDefLoader.class);
+        when(toolDefLoader.find("led")).thenReturn(tool);
+        when(toolDefLoader.find("needs-led")).thenReturn(yamlToolRequiring("needs-led",
+                new ToolDef.ToolRef("led", java.util.Map.of("leader", "b"))));
+        when(toolDefLoader.find("needs-x")).thenReturn(yamlToolRequiring("needs-x",
+                new ToolDef.ToolRef("led", java.util.Map.of("follower", "x"))));
+        // The parent lists led bare, and its follower comes from a requires entry, which the child's would outrank
+        var parent = new ImageDef();
+        parent.setName("tpl-p");
+        parent.setTools(List.of(new ToolDef.ToolRef("led"), new ToolDef.ToolRef("needs-x")));
+        var child = new ImageDef();
+        child.setName("tpl-c");
+        child.setParent("tpl-p");
+        child.setTools(List.of(new ToolDef.ToolRef("needs-led")));
+
+        var result = RecordingOutput.during(() -> assertTrue(BuildTools.collectEffectiveTools(child,
+                java.util.Map.of("tpl-p", parent, "tpl-c", child), toolDefLoader, List.of()).effective().stream()
+                .noneMatch(t -> t.name().equals("led")), "the installation stays as it is"));
+        assertEquals(1, result.warnings().size(), result.warnings().toString());
+    }
+
     /** The child is told why its requires entry's parameters were not applied, and how to apply them. */
     @Test
     void anAncestorsExplicitPinOverATransitiveDependencyIsWarnedAbout() {

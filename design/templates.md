@@ -372,6 +372,9 @@ A required tool that cannot be found is warned about, and one a parent template 
 A `requires` entry that sets parameters other than a parent's, all of them reconfigurable, sets the tool up again, so it is announced; one without parameters keeps the parent's installation.
 A requires entry decides, parameter by parameter, only what no explicit entry writes ("A template's entry changes only what it writes"): a parent's explicit `tools:` entry beats a descendant's `requires` entry for the parameters it writes, which only warns (#1909).
 Two requires entries, in one template or down the chain, merge the same way, and conflict only over a parameter both write with different values.
+A child's requires entry never changes a parameter a child cannot change on a tool an ancestor listed itself, even one the ancestor left at its default.
+The installed value stays, with the same warning, rather than failing the build over a dependency's wish (`ChainParameters.keepingFixed`).
+Every reader of a chain's parameters keeps it too, so a grandchild sees the value the image holds.
 This gives up forcing a dependency's parameters over an author's pin: the tool runs against the pinned ones until the template lists the dependency itself.
 Its note names only the dependents this build sets up, or all of them when it sets up none.
 Packages the build installs anyway do not silence the note, since the tool is still added and its setup still runs.

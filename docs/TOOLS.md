@@ -134,7 +134,9 @@ So when an ancestor template already installed it, the child keeps the ancestor'
 
 An entry with parameters decides only the parameters it writes, and only those no `tools:` entry writes.
 For each parameter, isx takes the nearest `tools:` entry that writes it, else the nearest `requires` entry that writes it, else its default.
+
 When a `requires` entry loses a parameter to an ancestor's `tools:` entry, isx warns.
+It also loses, with the same warning, a parameter that is not `reconfigurable` of a tool an ancestor lists.
 
 `env` supports structured entries with merge strategies, see [Environment Variables](#environment-variables).
 
