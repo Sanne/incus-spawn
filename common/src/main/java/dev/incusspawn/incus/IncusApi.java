@@ -224,12 +224,11 @@ class IncusApi {
             }
         }
         boolean macOS = Platform.isMacOS();
-        // Check vsock socket (macOS)
-        if (macOS) {
-            var vsockSocket = Environment.vmVsockSocket();
-            if (Files.exists(vsockSocket)) {
-                return diagnoseVsock(vsockSocket);
-            }
+        // The vsock socket: the Mac's VM, or a Linux host bridged to one. Only a Mac asks the VM's
+        // agent about its disk, so VmAgentClient stays out of the Linux image.
+        var vsockSocket = Environment.vmVsockSocket();
+        if (Files.exists(vsockSocket)) {
+            return macOS ? diagnoseVsock(vsockSocket) : diagnoseVsock(vsockSocket, java.util.Optional::empty);
         }
         return noSocketFound(macOS, Environment.vmDataImage(),
                 macOS && VmManager.isRunning());
