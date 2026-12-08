@@ -1,16 +1,21 @@
 package dev.incusspawn;
 
 import java.io.IOException;
+import java.nio.channels.FileChannel;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermissions;
 
 /**
  * Replaces a file that holds secrets, such as {@code config.yaml}, whole and owner-only. The new
  * content goes to a {@code 0600} temporary file beside the target, which is then renamed over it,
- * so no reader sees a half-written file and no byte is ever readable by another user.
+ * so no reader sees a half-written file and no byte is ever readable by another user. The
+ * temporary file reaches the disk before the rename and the directory after it, so a power loss
+ * leaves the old file or the new one, never an empty one.
  */
 public final class OwnerOnlyFile {
 
@@ -49,9 +54,31 @@ public final class OwnerOnlyFile {
                 : Files.createTempFile(dir, tempPrefix, ".tmp");
         try {
             writer.write(temp);
+            forceFile(temp);
             Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            forceDirectory(dir);
         } finally {
             Files.deleteIfExists(temp);
+        }
+    }
+
+    /** Writes {@code file}'s content and metadata to the disk, as {@code fsync} does. */
+    public static void forceFile(Path file) throws IOException {
+        try (var channel = FileChannel.open(file, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
+            channel.force(true);
+        }
+    }
+
+    /**
+     * Writes {@code dir}'s entries to the disk, so a rename into it survives a power loss. A file
+     * system or OS that cannot open or sync a directory is let be: the rename has happened, and
+     * only its durability is then the file system's own.
+     */
+    public static void forceDirectory(Path dir) {
+        try (var channel = FileChannel.open(dir, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
+            channel.force(true);
+        } catch (IOException | UnsupportedOperationException e) {
+            // e.g. EINVAL from a file system that does not sync directories
         }
     }
 }

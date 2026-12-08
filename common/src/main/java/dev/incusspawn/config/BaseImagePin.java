@@ -1,6 +1,6 @@
 package dev.incusspawn.config;
 
-import dev.incusspawn.OwnDirectory;
+import dev.incusspawn.OwnerOnlyFile;
 import io.hyperfoil.tools.jjq.mapper.JqInclude;
 import io.hyperfoil.tools.jjq.mapper.JqMapped;
 import io.hyperfoil.tools.jjq.mapper.JqName;
@@ -157,8 +157,8 @@ public class BaseImagePin extends MappedDefinition {
     }
 
     public void write(Path file) throws IOException {
-        OwnDirectory.create(file.getParent());
-        Jjq.writeYaml(file, this);
+        // Replaced whole, never in place: an interrupted write would leave a pin that does not parse
+        OwnerOnlyFile.replace(file, ".pin-", temp -> Jjq.writeYaml(temp, this));
     }
 
     /**
