@@ -127,6 +127,9 @@ public final class SshKeyManager {
      * @return true if successful
      */
     private static boolean derivePublicKey() throws InterruptedException {
+        // waitFor sees an interrupt only while ssh-keygen still runs, so one that came first is
+        // checked here: an interrupted caller starts no ssh-keygen (#3036)
+        if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
         Path tmpPub = null;
         try {
             var pb = new ProcessBuilder(
