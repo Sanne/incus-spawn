@@ -167,6 +167,16 @@ public final class ProxyConfig {
     static final java.time.Duration RESOLV_CONF_READ_LIMIT = java.time.Duration.ofSeconds(10);
 
     /**
+     * A running guest's resolv.conf, read within {@link #RESOLV_CONF_READ_LIMIT} and at most
+     * {@link #RESOLV_CONF_READ_BYTES} of it, throwing {@link IncusException}
+     * past either: root in the guest may have linked the file to an endless one, or to a FIFO.
+     */
+    public static IncusClient.ExecResult readResolvConf(IncusClient incus, String name) {
+        return incus.shellExecWithin(name, RESOLV_CONF_READ_LIMIT, RESOLV_CONF_READ_BYTES,
+                "head", "-c", String.valueOf(RESOLV_CONF_READ_BYTES), "/etc/resolv.conf");
+    }
+
+    /**
      * @return true if resolv.conf was updated
      */
     public static boolean fixResolvConfIfNeeded(IncusClient incus, String name) {
@@ -183,9 +193,7 @@ public final class ProxyConfig {
     public static boolean fixResolvConfIfNeeded(IncusClient incus, String name, JqValue instance) {
         var gateway = instance == null ? "" : instance.path("config").path(Metadata.STATIC_GATEWAY).asText("");
         var expected = resolvConfContent(gateway.isEmpty() ? resolveGatewayIp(incus) : gateway);
-        // Bounded, failing past its limits: root in the guest may have linked the file to an endless one
-        var result = incus.shellExecWithin(name, RESOLV_CONF_READ_LIMIT, RESOLV_CONF_READ_BYTES,
-                "head", "-c", String.valueOf(RESOLV_CONF_READ_BYTES), "/etc/resolv.conf");
+        var result = readResolvConf(incus, name);
         if (result.success() && result.stdout().contains(expected.strip())) return false;
         var write = incus.shellExec(name, "sh", "-c",
                 "rm -f /etc/resolv.conf; printf '%s' '" + expected + "' > /etc/resolv.conf");

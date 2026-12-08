@@ -2832,7 +2832,7 @@ public class DoctorCommand extends BaseCommand {
 
         // Check /etc/resolv.conf
         try {
-            var result = incus.shellExec(name, "cat", "/etc/resolv.conf");
+            var result = ProxyConfig.readResolvConf(incus, name);
             if (result.success()) {
                 var content = result.stdout();
                 if (!gatewayIp.isEmpty() && content.contains("nameserver " + gatewayIp)) {
