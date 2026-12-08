@@ -1222,6 +1222,7 @@ jobs:
             exit 1
           fi
 
+      # isx init lifts it only after a person's yes at a terminal, which CI has not got
       - name: Allow unprivileged user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 

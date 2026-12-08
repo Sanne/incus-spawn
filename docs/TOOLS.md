@@ -869,6 +869,11 @@ The tools that reach an instance over SSH, such as `vscode-remote`, `idea-backen
 The `podman` tool installs Podman with the `docker` command and a Docker socket, so a tool that expects Docker, such as Testcontainers, works unchanged.
 It sets `DOCKER_HOST` to that socket, and lets the Testcontainers cleanup container run privileged.
 
+In rootful mode it lays a small tmpfs over `/dev/.incus-mounts` at each boot, since Podman's privileged mode cannot read the directory Incus keeps there.
+Incus moves an unshifted disk added to a running instance through that directory, so with the mask such a disk does not mount.
+
+On a Linux host whose AppArmor restricts user namespaces, as Ubuntu's does by default, containers in an instance fail until you run `isx init podman`, which asks before it lifts the restriction.
+
 The proxy caches image layers and manifests on your host, as [Caching](CONFIGURATION.md#caching) describes.
 A nested container gets no credential unless you pass one to it: [Credential proofs](CREDENTIAL-PROOFS.md).
 

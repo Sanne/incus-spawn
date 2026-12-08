@@ -398,7 +398,8 @@ public class DoctorCommand extends BaseCommand {
             // With no config.yaml, checkConfigFile already says to run 'isx init', which asks each of them
             if (Files.exists(SpawnConfig.file())) {
                 var config = SpawnConfig.loadStrict();
-                findings.addAll(notSetUp(config));
+                findings.addAll(notSetUp(config, HostSetup.asksAboutUserNamespaces(
+                        Path.of(HostSetup.USERNS_RESTRICTION), Path.of(HostSetup.USERNS_CONF))));
                 findings.addAll(searchPathFindings(config));
             }
         } catch (IOException e) {
@@ -416,7 +417,7 @@ public class DoctorCommand extends BaseCommand {
      * An unreadable {@code mcp.yaml} is not noted here: approvals it may hold are not missing,
      * and {@link #mcpClientFindings} reports it where a coordinator depends on it.
      */
-    static List<Finding> notSetUp(SpawnConfig config) {
+    static List<Finding> notSetUp(SpawnConfig config, boolean userNamespacesRestricted) {
         var findings = new ArrayList<Finding>();
         if (config.getSearchPaths().isEmpty()) {
             findings.add(Finding.note("Template search paths", "(not set up: 'isx init search-paths' adds a directory of your templates)"));
@@ -430,6 +431,10 @@ public class DoctorCommand extends BaseCommand {
             }
         } catch (McpConfig.Invalid e) {
             // Said by the MCP checks
+        }
+        if (userNamespacesRestricted) {
+            findings.add(Finding.note("Podman and Docker in instances", "(not set up: 'isx init podman' asks whether to lift"
+                    + " AppArmor's user namespace restriction, which they need)"));
         }
         return findings;
     }

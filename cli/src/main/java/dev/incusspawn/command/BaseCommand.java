@@ -62,6 +62,22 @@ public abstract class BaseCommand implements Command<CommandInvocation> {
         }
     }
 
+    /**
+     * The answer to a question that listed its answers above {@code Choice [N]:}, Enter being No:
+     * y or yes is true; Enter, n and end of input are false; anything else is asked again.
+     */
+    static boolean yesWhereEnterIsNo(Prompts prompts) {
+        while (true) {
+            var answer = prompts.ask(Prompts.choiceEnterTakes("N"));
+            if (answer == null) return false;
+            switch (answer.strip().toLowerCase(java.util.Locale.ROOT)) {
+                case "y", "yes" -> { return true; }
+                case "", "n", "no" -> { return false; }
+                default -> prompts.say("Please answer y or n.");
+            }
+        }
+    }
+
     /** {@link #askYesNo(Prompts, String, boolean, boolean)}, EOF declining. */
     protected static boolean askYesNo(Prompts prompts, String question, boolean defaultValue) {
         return askYesNo(prompts, question, defaultValue, false);

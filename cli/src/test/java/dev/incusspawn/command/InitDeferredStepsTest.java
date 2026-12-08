@@ -80,7 +80,7 @@ class InitDeferredStepsTest {
         assertEquals(List.of("search-paths", "mcp"), init.ran);
         var said = recorded.events().stream().filter(e -> e.msg() != null).map(RecordingOutput.Event::msg).toList();
         assertTrue(said.contains("1  credentials       set up"), said.toString());
-        assertTrue(said.contains("Type a number from 1 to 4, or a step's name."), said.toString());
+        assertTrue(said.contains("Type a number from 1 to 5, or a step's name."), said.toString());
     }
 
     @Test

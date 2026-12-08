@@ -72,7 +72,7 @@ final class AgentGitIdentityStep {
             prompts.say("  N  no: Git in " + machines + " refuses to commit until it");
             prompts.say("     has a name. 'isx account add github' gives it one.");
             // What "no" means was said with the question, and the first run's closing box repeats it once
-            if (!yes(prompts)) return false;
+            if (!BaseCommand.yesWhereEnterIsNo(prompts)) return false;
         }
         config.useGitIdentity(identity);
         config.save();
@@ -82,19 +82,6 @@ final class AgentGitIdentityStep {
         // Under the text of the ✓, not under the ✓
         for (var line : said.subList(1, said.size())) BuildOutput.stepNote(line);
         return true;
-    }
-
-    /** The answer to the identity question: y or yes; Enter, n and end of input are No, anything else is asked again. */
-    private static boolean yes(Prompts prompts) {
-        while (true) {
-            var answer = prompts.ask(Prompts.choiceEnterTakes("N"));
-            if (answer == null) return false;
-            switch (answer.strip().toLowerCase(java.util.Locale.ROOT)) {
-                case "y", "yes" -> { return true; }
-                case "", "n", "no" -> { return false; }
-                default -> prompts.say("Please answer y or n.");
-            }
-        }
     }
 
     /**

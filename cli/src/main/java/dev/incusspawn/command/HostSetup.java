@@ -863,7 +863,7 @@ class HostSetup {
     InitPlan.Assessment planHostSysctls(Path sysctlPath) {
         if (SYSCTL_CONTENT.equals(readIfReadable(sysctlPath))) return InitPlan.Assessment.done();
         return InitPlan.Assessment.of(List.of(
-                InitPlan.Change.rootFile("Raise the inotify limits, allow perf and allow user namespaces in containers", SYSCTL_CONF, "0644", SYSCTL_CONTENT),
+                InitPlan.Change.rootFile("Raise the inotify limits and allow perf in containers", SYSCTL_CONF, "0644", SYSCTL_CONTENT),
                 tolerated(InitPlan.Change.sudo("Apply the sysctls", "sudo sysctl -p " + SYSCTL_CONF))));
     }
 
@@ -894,7 +894,7 @@ class HostSetup {
         }
     }
 
-    private static final String LIMITS_UNCHANGED = "The file-watch, perf and userns limits stay as they were.";
+    private static final String LIMITS_UNCHANGED = "The file-watch and perf limits stay as they were.";
 
     static final String SYSCTL_CONTENT = """
                 # All containers share one host UID range, so they draw on the same
@@ -910,14 +910,160 @@ class HostSetup {
                 # see. -1 removes all restrictions -- the container is the security
                 # boundary, not this sysctl.
                 kernel.perf_event_paranoid=-1
+                """;
 
-                # Allow unprivileged user namespace creation inside containers. With
-                # security.nesting=true Incus adds "userns" to each container's
-                # AppArmor profile, but AppArmor stacking makes the inner namespace
-                # unconfined, and the sysctl blocks unconfined processes regardless.
-                # Podman, Testcontainers and any nested container runtime need this.
+    /**
+     * AppArmor's switch that refuses user namespaces to unconfined programs, on by default on
+     * Ubuntu 24.04 and later; a kernel without AppArmor has no such file. Containers inside an
+     * instance need it off: {@code security.nesting} stacks AppArmor profiles, so the nested
+     * runtime runs unconfined, whatever the instance's own profile allows (#3010).
+     */
+    static final String USERNS_RESTRICTION = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
+
+    /** isx's file for that switch, apart from {@link #SYSCTL_CONF}: it is written only after a person's yes. */
+    static final String USERNS_CONF = "/etc/sysctl.d/99-incus-spawn-userns.conf";
+
+    static final String USERNS_CONTENT = """
+                # Written by isx init after you agreed to it: podman, Docker and
+                # Testcontainers inside an instance need user namespaces, and AppArmor
+                # refuses them to the unconfined programs Incus's nesting runs them as.
+                # It applies to every program on this host, not only to instances.
+                # Delete this file and reboot to restore the restriction.
                 kernel.apparmor_restrict_unprivileged_userns=0
                 """;
+
+    /**
+     * Whether the Podman step would ask on a host whose switch and isx's file are at these paths:
+     * the restriction is on, and nobody agreed to lifting it. {@code isx doctor} notes it then.
+     */
+    static boolean asksAboutUserNamespaces(Path restriction, Path conf) {
+        var value = readIfReadable(restriction);
+        return value != null && !"0".equals(value.strip()) && !USERNS_CONTENT.equals(readIfReadable(conf));
+    }
+
+    /** Whether AppArmor refuses user namespaces to unconfined programs now; false on a kernel without AppArmor. */
+    boolean userNamespacesRestricted() {
+        var value = readIfReadable(init.hostFile(USERNS_RESTRICTION));
+        return value != null && !"0".equals(value.strip());
+    }
+
+    /** Whether a person agreed to lifting the restriction in an earlier run: isx's file is in place. */
+    private boolean userNamespacesAllowedByIsx() {
+        return USERNS_CONTENT.equals(readIfReadable(init.hostFile(USERNS_CONF)));
+    }
+
+    /** What {@link #applyAgreedUserNamespaces} would do: apply a yes given before, if it is not in effect. */
+    InitPlan.Assessment planAgreedUserNamespaces() {
+        if (!userNamespacesRestricted() || !userNamespacesAllowedByIsx()) return InitPlan.Assessment.done();
+        return InitPlan.Assessment.of(List.of(tolerated(InitPlan.Change.sudo(
+                "Lift AppArmor's user namespace restriction, as you agreed before", "sudo sysctl -p " + USERNS_CONF))));
+    }
+
+    /**
+     * Part of the proxy step, which asks nothing (design/init.md): applies a yes given before to
+     * lifting AppArmor's user namespace restriction, when it is not in effect, and on a first run
+     * says which step asks about it. The question is the Podman step's alone.
+     */
+    void applyAgreedUserNamespaces() {
+        if (!userNamespacesRestricted()) return;
+        if (userNamespacesAllowedByIsx()) applyUserNamespaces();
+        else pointAtNestedContainers();
+    }
+
+    /** On a first run, which leaves the Podman step for the menu: where Podman fails in instances, which step asks. */
+    private void pointAtNestedContainers() {
+        if (!init.firstRun || !userNamespacesRestricted() || userNamespacesAllowedByIsx()) return;
+        BuildOutput.note("Podman and Docker inside " + init.machines() + " need '" + NESTED_CONTAINERS_COMMAND + "' first.");
+    }
+
+    /** The command that runs the Podman step alone. */
+    static final String NESTED_CONTAINERS_COMMAND = "isx init podman";
+
+    /** The Podman step's plan: whether it would ask, which only a host with the restriction on does. */
+    InitPlan.Assessment planUserNamespaces() {
+        if (!userNamespacesRestricted() || userNamespacesAllowedByIsx()) return InitPlan.Assessment.done();
+        // The person's choice, never the --no-sudo script's: it is not a sudo change
+        return new InitPlan.Assessment(InitPlan.State.OPTIONAL, !init.noSudo(), List.of(new InitPlan.Change(
+                "Lift AppArmor's user namespace restriction for every program on the host", InitPlan.Who.APPROVAL,
+                NESTED_CONTAINERS_COMMAND, USERNS_CONF)), null);
+    }
+
+    /**
+     * The Podman step (#3010): offers to lift AppArmor's user namespace restriction,
+     * only on a host that has it on. It applies to every program on the host, so it is lifted only
+     * after a person's yes, which the question asks with that said; Enter, n and no terminal leave
+     * it on. A yes is kept in {@link #USERNS_CONF}, which the proxy step applies again on later runs.
+     *
+     * @param prompts the terminal, or null without one
+     */
+    void offerUserNamespaces(Prompts prompts) {
+        if (!userNamespacesRestricted()) {
+            stepFit("The host does not restrict user namespaces, so Podman and Docker can run inside " + init.machines() + ".");
+            return;
+        }
+        if (userNamespacesAllowedByIsx()) {
+            applyUserNamespaces();
+            return;
+        }
+        if (prompts == null || init.noSudo()) {
+            noteUserNamespacesByHand(init.noSudo() ? "'" + NESTED_CONTAINERS_COMMAND + "'"
+                    : "'" + NESTED_CONTAINERS_COMMAND + "' at a terminal");
+            return;
+        }
+        // The step's hint said what they need and why it is asked; the question says what each answer does
+        BuildOutput.gap();
+        prompts.say("Should Podman and Docker run inside " + init.machines() + "?");
+        for (var line : Lines.wrap("AppArmor on the host restricts the user namespaces they need.")) prompts.say(line);
+        prompts.say("");
+        answer(prompts, "y", "yes: isx lifts that restriction for every program on the host,"
+                + " not only in " + init.machines() + ". The restriction makes kernel bugs harder"
+                + " for a program without privileges to reach.");
+        answer(prompts, "N", "no: Podman and Docker inside " + init.machines() + " fail with 'clone: Permission denied'."
+                + " '" + NESTED_CONTAINERS_COMMAND + "' asks again.");
+        if (!BaseCommand.yesWhereEnterIsNo(prompts)) return;
+        try {
+            var tempFile = Files.createTempFile("isx-userns-", ".conf");
+            try {
+                Files.writeString(tempFile, USERNS_CONTENT);
+                if (installHostFile(tempFile, USERNS_CONF) != 0) {
+                    BuildOutput.warn(USERNS_KEPT, fit("isx could not write " + USERNS_CONF + "."));
+                    return;
+                }
+            } finally {
+                Files.deleteIfExists(tempFile);
+            }
+        } catch (IOException e) {
+            BuildOutput.warn(USERNS_KEPT, fit("isx could not write " + USERNS_CONF + ": " + BaseCommand.failure(e) + "."));
+            return;
+        }
+        applyUserNamespaces();
+    }
+
+    private void applyUserNamespaces() {
+        if (runHostQuiet("sudo", "sysctl", "-p", USERNS_CONF) != 0) {
+            BuildOutput.warn("AppArmor's user namespace restriction is lifted at the next reboot.",
+                    fit("isx wrote " + USERNS_CONF + ", but could not apply it now."));
+            return;
+        }
+        stepFit("Podman and Docker may run inside " + init.machines() + ".");
+    }
+
+    private static final String USERNS_KEPT = "AppArmor's user namespace restriction stays on.";
+
+    /** One answer of the offer: its key, then what it does, wrapped under its own text. */
+    private static void answer(Prompts prompts, String key, String does) {
+        var lines = Lines.wrap(does, Lines.WIDTH - 5);
+        prompts.say("  " + key + "  " + lines.getFirst());
+        for (var line : lines.subList(1, lines.size())) prompts.say("     " + line);
+    }
+
+    /** Where nobody can be asked: what containers inside instances need, and how to give it by hand. */
+    private void noteUserNamespacesByHand(String toBeAsked) {
+        BuildOutput.note("AppArmor's user namespace restriction is on.");
+        stepFit("Podman and Docker inside " + init.machines() + " fail while it is. Lifting it applies to every program on"
+                + " the host. Run " + toBeAsked + " to be asked, or lift it yourself until the next reboot:");
+        BuildOutput.stepNote("sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0");
+    }
 
     private static final String KSM_RUN = "/sys/kernel/mm/ksm/run";
     private static final String KSM_TMPFILES = "/etc/tmpfiles.d/incus-spawn-ksm.conf";
@@ -1093,6 +1239,8 @@ class HostSetup {
             if (!redirect.isEmpty()) throw new InitCommand.WaitingOnPerson(redirect);
             if (redirectNotInEffect) redirected = false;
             else BuildOutput.note(doneByScript("sent the HTTPS of instances to the proxy"));
+            // The script applies only a yes given before, as a run with sudo does
+            pointAtNestedContainers();
         } else {
             redirected = useUfw
                     ? configureMitmProxyUfw(gatewayIp, UfwCheck.readBeforeRules())
@@ -1101,6 +1249,7 @@ class HostSetup {
             if (redirected) forgetBridgeMove();
             configureHostSysctls();
             configureKsm();
+            applyAgreedUserNamespaces();
         }
 
         // Generate CA certificate if it doesn't exist
@@ -1256,6 +1405,7 @@ class HostSetup {
         }
         parts.add(planHostSysctls(init.hostFile(SYSCTL_CONF)));
         parts.add(planKsm());
+        parts.add(planAgreedUserNamespaces());
         if (!CertificateAuthority.exists()) {
             parts.add(InitPlan.Assessment.of(List.of(InitPlan.Change.write("Generate the MITM CA certificate",
                     InitPlan.Who.NONE, Environment.configDir().resolve("ca.crt").toString()))));

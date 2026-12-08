@@ -1554,4 +1554,21 @@ class RepoClonerTest {
     static String shown(RecordingOutput.Work work) {
         return String.join("\n", RecordingOutput.during(work).lines());
     }
+
+    /** Only an unshifted disk into a container passes Incus's staging directory, which the podman tool's mask hides (#3010). */
+    @Test
+    void onlyAnUnshiftedContainerDiskUncoversTheStagingDirectory() {
+        assertTrue(RepoCloner.passesStagingDirectory(MachineType.CONTAINER, List.of("source=/a", "readonly=true")));
+        assertFalse(RepoCloner.passesStagingDirectory(MachineType.CONTAINER, List.of("source=/a", "shift=true")));
+        assertFalse(RepoCloner.passesStagingDirectory(MachineType.VM, List.of("source=/a")));
+    }
+
+    /** The build lifts the mask by its source name, so the podman tool must mount it under that name. */
+    @Test
+    void thePodmanToolMountsItsMaskUnderTheNameTheBuildLifts() throws Exception {
+        try (var in = RepoCloner.class.getResourceAsStream("/tools/podman.yaml")) {
+            var podman = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            assertTrue(podman.contains("'ExecStart=/usr/bin/" + RepoCloner.COVER_STAGING_DIRECTORY + "'"), podman);
+        }
+    }
 }
