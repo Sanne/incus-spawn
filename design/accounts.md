@@ -322,6 +322,9 @@ An unrecognized proof waits asynchronously for the next permitted refresh before
 The shared timer observes the one-second listing floor and bounds the wait even when other registry readers keep refreshing.
 Independent credentials do not wait for proof refresh.
 Concurrent credential checks share the refresh.
+The refresh waits for a listing that started after each request it serves arrived, by the number `InstanceRegistry.nextListing` gives on arrival, never one taken when the worker runs.
+A request on a stale snapshot starts a listing as it arrives (`MitmProxy.callerAt`), and that listing is fresh enough for it: a number taken later would wait it out and list again, so the first call after an idle spell would wait for two listings.
+A request that joins a refresh whose worker already runs takes that worker's answer, as it always did.
 A failed registry refresh clears credential verifiers while retaining the account snapshot, so unavailable Incus cannot keep authorizing stale proofs indefinitely.
 The proxy's Incus client connects again after a failed connection, so a proxy started before Incus answers, as a Mac's at boot, recovers on a later refresh instead of refusing every proof until it is restarted (#2386).
 Warnings about isx placeholders are deduplicated and bounded, never print authentication values, and point to recovery instructions.

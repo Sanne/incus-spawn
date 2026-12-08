@@ -440,6 +440,12 @@ public class MitmProxy {
         return contextFor(configState, domain, callerAt(sourceAddress), Set.of(), null);
     }
 
+    /** The registry's {@link InstanceRegistry#nextListing} as a request arrives, 0 with no registry. Non-blocking. */
+    private long listingOnArrival() {
+        var registry = instanceRegistry;
+        return registry == null ? 0 : registry.nextListing();
+    }
+
     /**
      * The instance at {@code sourceAddress} as the registry has it, null for none (or no
      * registry). Used for traffic attribution. Credential authorization obtains its own caller
@@ -1453,6 +1459,8 @@ public class MitmProxy {
             var host = CallerCheck.hostOf(clientReq);
             var sni = CallerCheck.sniOf(clientReq);
             var address = sourceAddressOf(clientReq);
+            // Before callerAt, which may start a listing for this request: that one counts as fresh
+            var arrived = listingOnArrival();
             var caller = callerAt(address);
             var routes = configState.hostRoutes();
             // The route, decided once: which branch authorizes also decides how the flow is counted
@@ -1510,7 +1518,7 @@ public class MitmProxy {
             } else if (authorizes) {
                 clientReq.pause();
                 var state = configState;
-                authorize(state, domain, address, byProofAlone, clientReq.headers()).onComplete(result -> {
+                authorize(state, domain, address, byProofAlone, clientReq.headers(), arrived).onComplete(result -> {
                     var proven = result.succeeded() ? result.result() : null;
                     begin(flow, proven == null ? caller : proven.caller());
                     if (proven == null) {
@@ -1627,6 +1635,8 @@ public class MitmProxy {
      */
     private final Object proofRefreshLock = new Object();
     private Future<Void> proofRefresh;
+    /** The listing {@link #proofRefresh} waits for: see {@link #refreshProofs}. */
+    private long proofRefreshWanted;
     private final java.util.concurrent.atomic.AtomicLong refusedInjections = new java.util.concurrent.atomic.AtomicLong();
     /** Claimed proofs refused after a check, and from an address no instance has, for {@code /activity} (#1586). */
     private final java.util.concurrent.atomic.AtomicLong refusedProofs = new java.util.concurrent.atomic.AtomicLong();
@@ -1642,7 +1652,7 @@ public class MitmProxy {
      * each need only their own (#1423). Claude's domains still need all of theirs.
      */
     private Future<Proof> authorize(ConfigState state, String domain, String address, boolean byProofAlone,
-                                    io.vertx.core.MultiMap headers) {
+                                    io.vertx.core.MultiMap headers, long arrived) {
         var registry = instanceRegistry;
         var presented = state.proofCarriers().read(domain, headers::getAll);
         var digests = presented.digests();
@@ -1684,7 +1694,7 @@ public class MitmProxy {
         var caller = registry.prove(address, offered, byProofAlone);
         if (caller != null && !registry.isStale()) return Future.succeededFuture(new Proof(caller, offered.keySet()));
         var viewBefore = registry.incarnations().view();
-        var refreshed = refreshProofs(registry);
+        var refreshed = refreshProofs(registry, arrived > 0 ? arrived : registry.nextListing());
         return refreshed.map(done -> provenOrWarn(registry, address, byProofAlone, presented, offered, viewBefore))
                 .recover(error -> {
                     // The refresh timed out or failed: the snapshot may lack the caller's proofs
@@ -1693,10 +1703,19 @@ public class MitmProxy {
                 });
     }
 
-    /** Coalesce worker jobs too, including requests arriving on different event loops. */
-    private Future<Void> refreshProofs(InstanceRegistry registry) {
+    /**
+     * Coalesce worker jobs too, including requests arriving on different event loops.
+     * {@code wanted}: the listing number the request took when it arrived ({@link #listingOnArrival}).
+     * A listing numbered that or later started after the request did, so it is fresh enough for it;
+     * the refresh waits for the newest number of the requests that joined before it went to the
+     * worker. Taken at the request's arrival, not when the worker runs: {@link #callerAt} starts a
+     * listing for a stale snapshot first, and a number taken after that would wait it out and list
+     * a second time.
+     */
+    private Future<Void> refreshProofs(InstanceRegistry registry, long wanted) {
         io.vertx.core.Promise<Void> promise;
         synchronized (proofRefreshLock) {
+            proofRefreshWanted = Math.max(proofRefreshWanted, wanted);
             if (proofRefresh != null) return proofRefresh;
             promise = io.vertx.core.Promise.promise();
             proofRefresh = promise.future();
@@ -1722,8 +1741,12 @@ public class MitmProxy {
         }
         var remaining = Math.max(1, java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()));
         var timeout = vertx.setTimer(remaining, ignored -> promise.tryFail("Credential registry refresh timed out"));
+        long wanted;
+        synchronized (proofRefreshLock) {
+            wanted = proofRefreshWanted;
+        }
         vertx.<Void>executeBlocking(() -> {
-            registry.refreshAfterNow(CallerCheck.REFRESH_WAIT_MILLIS);
+            registry.refreshFrom(wanted, CallerCheck.REFRESH_WAIT_MILLIS);
             return null;
         }, false).onComplete(result -> {
             vertx.cancelTimer(timeout);
@@ -1737,7 +1760,10 @@ public class MitmProxy {
 
     private void releaseProofRefresh(io.vertx.core.Promise<Void> promise) {
         synchronized (proofRefreshLock) {
-            if (proofRefresh == promise.future()) proofRefresh = null;
+            if (proofRefresh == promise.future()) {
+                proofRefresh = null;
+                proofRefreshWanted = 0;
+            }
         }
     }
 
@@ -1972,6 +1998,7 @@ public class MitmProxy {
             var colon = host == null ? -1 : host.indexOf(':');
             var domain = CallerCheck.hostName(colon > 0 ? host.substring(0, colon) : host);
             domainRef.set(domain);
+            var arrived = listingOnArrival();
             var caller = callerAt(address);
             var mcp = McpBridge.claims(handshake) || ProxyConfig.MCP_DOMAIN.equals(domain);
             var routes = configState.hostRoutes();
@@ -2027,7 +2054,7 @@ public class MitmProxy {
                     }
                 } else {
                     var state = configState;
-                    authorize(state, domain, address, byProofAlone, handshake.headers()).onComplete(result -> {
+                    authorize(state, domain, address, byProofAlone, handshake.headers(), arrived).onComplete(result -> {
                         int decided;
                         try {
                             var proven = result.succeeded() ? result.result() : null;

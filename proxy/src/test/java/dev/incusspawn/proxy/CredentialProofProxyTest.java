@@ -109,6 +109,8 @@ class CredentialProofProxyTest {
     String openaiConfig = "";
     final AtomicInteger tokenFetches = new AtomicInteger();
     final AtomicInteger listings = new AtomicInteger();
+    /** How far the registry's clock runs ahead of the real one, to age its snapshot. */
+    volatile long clockAhead;
 
     @BeforeAll static void start() throws Exception {
         previousHome = System.getProperty("user.home");
@@ -246,7 +248,7 @@ class CredentialProofProxyTest {
                 return JqValues.parse("[" + JqValues.toPrettyJsonString(JqObject.builder(3)
                         .put("name", "outer-instance").put("status", "Running").put("config", config.build()).build()) + "]");
             }
-        });
+        }, () -> System.currentTimeMillis() + clockAhead);
         registry.refresh();
         proxy = new MitmProxy(vertx, "127.0.0.1", 0, 0, "127.0.0.1", ConfigFingerprint.load()) {
             @Override String fetchGcloudToken() { tokenFetches.incrementAndGet(); return "ya29.outer"; }
@@ -993,6 +995,24 @@ class CredentialProofProxyTest {
             holdListing.complete(null);
             reloading.get(10, TimeUnit.SECONDS);
         }
+    }
+
+    /** Repeated: on the old code a second listing followed only when the listing callerAt started won the race to Incus, most runs. */
+    @org.junit.jupiter.api.RepeatedTest(5) void aProvenRequestOnAStaleSnapshotWaitsForOneListingNotTwo() throws Exception {
+        serve(claude("api-key"));
+        clockAhead = InstanceRegistry.STALE_AFTER_MS + 1_000;
+        holdListing = new CompletableFuture<>();
+        int before = listings.get();
+        var valid = "Bearer " + ProofTestSupport.token("github", "gho_");
+        // The stale snapshot starts a listing as the request arrives; the proof check waits for it
+        var answered = CompletableFuture.supplyAsync(() -> {
+            try { return request(false, GITHUB, "Authorization", valid); }
+            catch (Exception e) { throw new java.util.concurrent.CompletionException(e); }
+        });
+        listingEntered.get(3, TimeUnit.SECONDS);
+        holdListing.complete(null);
+        assertEquals("Bearer ghp_outer", answered.get(10, TimeUnit.SECONDS).authorization());
+        assertEquals(before + 1, listings.get(), "the listing the request started is fresh enough for it");
     }
 
     @Test void resetAcknowledgementReportsOnlyAppliedStateAndFailureClearsIt() throws Exception {
