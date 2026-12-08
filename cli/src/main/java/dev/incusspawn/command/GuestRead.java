@@ -174,7 +174,9 @@ public record GuestRead(WorkState work, AgentSessions sessions, java.time.Instan
     /** Runs the script in the guest, killed after {@code limit}. */
     static Answer ask(IncusClient incus, String name, java.time.Duration limit) {
         var out = new WorkState.Bounded(MAX_OUTPUT);
-        int exit = incus.execProbe(name, WorkState.AGENT_UID, WorkState.AGENT_HOME, SCRIPT, out, limit);
+        // Its own bound cuts the answer and says so; the probe's, twice that, fails only a guest
+        // printing far more than the script writes, where a cut answer would be unknown anyway.
+        int exit = incus.execProbe(name, WorkState.AGENT_UID, WorkState.AGENT_HOME, SCRIPT, out, limit, 2 * MAX_OUTPUT);
         return new Answer(exit, out.text(), out.cut, java.time.Instant.now());
     }
 

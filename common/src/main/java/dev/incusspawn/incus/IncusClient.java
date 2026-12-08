@@ -370,13 +370,24 @@ public class IncusClient {
      * guest user's profile does runs first, so it cannot hang the script. Killed once
      * {@code limit} has passed and given up on shortly after, throwing {@link IncusException}.
      * Only as many probes run at once as the connection cap carries; the limit starts when this
-     * one's turn comes (#2527).
+     * one's turn comes (#2527). At most {@link #PROBE_MAX_BYTES} of its output reach
+     * {@code stdout}; past that it fails too, so a guest printing without end cannot fill the
+     * caller's buffer.
      */
     public int execProbe(String container, int uid, String home, String script, OutputStream stdout,
                          Duration limit) {
-        return http().execStreamWithin(container, List.of("sh", "-c", LOGIN_PATH_PREFIX + script),
-                uid, uid, home, Map.of("HOME", home), stdout, null, limit);
+        return execProbe(container, uid, home, script, stdout, limit, PROBE_MAX_BYTES);
     }
+
+    /** {@link #execProbe}, for a read whose answer may be larger: at most {@code maxBytes} reach {@code stdout}. */
+    public int execProbe(String container, int uid, String home, String script, OutputStream stdout,
+                         Duration limit, int maxBytes) {
+        return http().execStreamWithin(container, List.of("sh", "-c", LOGIN_PATH_PREFIX + script),
+                uid, uid, home, Map.of("HOME", home), stdout, null, limit, maxBytes);
+    }
+
+    /** What a probe hands on of its output by default: far above any probe script's answer. */
+    public static final int PROBE_MAX_BYTES = 1024 * 1024;
 
     /** A scope in which {@link #execProbe}s learn their ends together; closing it never throws. */
     public interface ProbeBatch extends AutoCloseable {

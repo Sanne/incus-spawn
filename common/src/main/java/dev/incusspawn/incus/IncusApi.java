@@ -1100,14 +1100,63 @@ class IncusApi {
     IncusClient.ExecResult execCaptureWithin(String instance, List<String> command,
                                              Integer uid, Integer gid, String cwd, Map<String, String> env,
                                              Duration limit, int maxBytes) {
-        var stdout = new CapturedOutput(maxBytes);
-        var stderr = new CapturedOutput(maxBytes);
-        int exitCode = execStreamWithin(instance, command, uid, gid, cwd, env, stdout, stderr, limit);
-        if (stdout.total() > maxBytes || stderr.total() > maxBytes) {
+        var stdout = new ByteArrayOutputStream();
+        var stderr = new ByteArrayOutputStream();
+        int exitCode = execStreamWithin(instance, command, uid, gid, cwd, env, stdout, stderr, limit, maxBytes);
+        return new IncusClient.ExecResult(exitCode,
+                stdout.toString(StandardCharsets.UTF_8), stderr.toString(StandardCharsets.UTF_8));
+    }
+
+    /**
+     * {@link #execStreamWithin}, handing on at most {@code maxBytes} of each stream and then
+     * failing, thrown as {@link IncusException}, once the command has ended or been given up on:
+     * so a caller's buffer holds no more than that, whatever the guest prints.
+     */
+    int execStreamWithin(String instance, List<String> command,
+                         Integer uid, Integer gid, String cwd, Map<String, String> env,
+                         OutputStream stdout, OutputStream stderr, Duration limit, int maxBytes) {
+        var out = stdout == null ? null : new BoundedStream(stdout, maxBytes);
+        var err = stderr == null ? null : new BoundedStream(stderr, maxBytes);
+        int exitCode = execStreamWithin(instance, command, uid, gid, cwd, env, out, err, limit);
+        if ((out != null && out.passed) || (err != null && err.passed)) {
             throw new IncusException("A command isx ran in " + instance + " printed more than " + maxBytes
                     + " bytes, more than isx reads from it");
         }
-        return new IncusClient.ExecResult(exitCode, stdout.text(), stderr.text());
+        return exitCode;
+    }
+
+    /**
+     * Hands on its first {@code max} bytes and drops the rest, remembering that it did. It never
+     * throws for the overflow itself: the stream is written on the websocket's reader thread,
+     * where an exception would only end the read and leave the command running.
+     */
+    private static final class BoundedStream extends OutputStream {
+        private final OutputStream to;
+        private long room;
+        private volatile boolean passed;
+
+        BoundedStream(OutputStream to, int max) {
+            this.to = to;
+            this.room = max;
+        }
+
+        @Override
+        public void write(int b) throws IOException {
+            write(new byte[] {(byte) b}, 0, 1);
+        }
+
+        @Override
+        public synchronized void write(byte[] b, int off, int len) throws IOException {
+            int kept = (int) Math.min(len, room);
+            if (kept > 0) to.write(b, off, kept);
+            room -= kept;
+            if (kept < len) passed = true;
+        }
+
+        @Override
+        public void flush() throws IOException {
+            to.flush();
+        }
     }
 
     /**
