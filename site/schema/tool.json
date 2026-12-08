@@ -187,7 +187,7 @@
           "auto_return": {"type": "boolean", "default": false, "description": "Return without waiting for a key after the action completes."},
           "shell_menu": {"type": "boolean", "default": false, "description": "Also show the action in the shell menu."},
           "shortcut": {"type": "string", "description": "A key that runs the action."},
-          "macos_app": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,154}$", "description": "For type url, the bundle identifier of the macOS app the URL ends up in, brought to the front a few times in the seconds after the URL opens."}
+          "macos_app": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,154}$", "description": "For type url, the bundle identifier of the macOS app the URL ends up in, brought to the front a few times in the seconds after the URL opens. Ignored on a tool from a project's .incus-spawn/tools/."}
         }
       }
     },

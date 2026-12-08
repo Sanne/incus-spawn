@@ -53,6 +53,7 @@ public class ActionResolver {
         var handledTools = new java.util.HashSet<String>();
 
         // YAML-declared actions
+        Set<String> projectLocal = null;
         for (var toolName : installedTools) {
             var setup = toolDefLoader.find(toolName);
             if (setup instanceof YamlToolSetup yts) {
@@ -61,12 +62,19 @@ public class ActionResolver {
                     handledTools.add(toolName);
                 }
                 for (var entry : toolDef.getActions()) {
+                    // A project's own tool may not start a host app by name: `open -b` reaches any
+                    // installed app, more than its URL's scheme does. Read only when one sets it.
+                    var bringsAppForward = entry.getMacosApp() != null;
+                    if (bringsAppForward) {
+                        if (projectLocal == null) projectLocal = toolDefLoader.projectToolNames();
+                        bringsAppForward = !projectLocal.contains(toolName);
+                    }
                     if (YamlToolAction.EXPAND_REPOS.equals(entry.getExpand())) {
                         for (var repo : repos) {
-                            actions.add(new YamlToolAction(toolName, entry, repo));
+                            actions.add(new YamlToolAction(toolName, entry, repo, bringsAppForward));
                         }
                     } else {
-                        actions.add(new YamlToolAction(toolName, entry));
+                        actions.add(new YamlToolAction(toolName, entry, null, bringsAppForward));
                     }
                 }
             }

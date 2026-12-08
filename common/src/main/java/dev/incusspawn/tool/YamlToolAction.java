@@ -21,15 +21,28 @@ public class YamlToolAction implements ToolAction {
     private final String toolName;
     private final ToolDef.ActionEntry entry;
     private final ActionContext.RepoInfo repo; // null if not expanded
+    private final boolean bringsAppForward; // false for a project-local tool's macos_app
 
     public YamlToolAction(String toolName, ToolDef.ActionEntry entry) {
         this(toolName, entry, null);
     }
 
     public YamlToolAction(String toolName, ToolDef.ActionEntry entry, ActionContext.RepoInfo repo) {
+        this(toolName, entry, repo, true);
+    }
+
+    /** {@code bringsAppForward} false ignores the entry's {@code macos_app}, as for a project's own tool. */
+    public YamlToolAction(String toolName, ToolDef.ActionEntry entry, ActionContext.RepoInfo repo,
+                          boolean bringsAppForward) {
         this.toolName = toolName;
         this.entry = entry;
         this.repo = repo;
+        this.bringsAppForward = bringsAppForward;
+    }
+
+    /** The macOS app to bring forward after the URL opens, or null. */
+    String macosApp() {
+        return bringsAppForward ? entry.getMacosApp() : null;
     }
 
     @Override
@@ -160,8 +173,8 @@ public class YamlToolAction implements ToolAction {
 
         if (dev.incusspawn.Platform.openUrl(url)) {
             // Best effort and in the background: the URL did open, and the app shows its window later.
-            if (entry.getMacosApp() != null) {
-                dev.incusspawn.Platform.bringMacAppToFrontSoon(entry.getMacosApp());
+            if (macosApp() != null) {
+                dev.incusspawn.Platform.bringMacAppToFrontSoon(macosApp());
             }
             return ActionResult.ok("Opened " + url);
         } else {
