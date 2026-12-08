@@ -278,6 +278,16 @@ public class IncusClient {
     }
 
     /**
+     * {@link #shellExec(String, String...)} for a command in a running guest whose answer isx
+     * waits on, a guest whose root its agent may hold: killed and given up on once {@code limit}
+     * has passed, and a failure once either stream carries more than {@code maxBytes}, both thrown
+     * as {@link IncusException}.
+     */
+    public ExecResult shellExecWithin(String container, Duration limit, int maxBytes, String... command) {
+        return http().execCaptureWithin(container, List.of(command), 0, 0, null, Map.of(), limit, maxBytes);
+    }
+
+    /**
      * Execute a command inside a container as root with inherited IO (visible output).
      */
     public int shellExecInteractive(String container, String... command) {

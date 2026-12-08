@@ -229,6 +229,7 @@ A guest without flock (util-linux) holds no lock, so its runs and joins refuse w
 The lock is on the directory, which cannot be swapped for a FIFO that would hold the open (#1080).
 A person who resumes by hand (`claude --resume` in an `isx shell`) takes no lock; for them the `Presence` check at `send_message` is all there is, as before.
 The read is bounded (10 s, `IncusClient.execProbe`), so a guest that never answers cannot freeze the TUI at the keypress.
+So is the read of what a busy task did lately, which `isx shell --task` shows beside its refusal (`TaskJoin.recent`), and it runs no login profile either.
 The joined command runs outside the instance's tmux or zmx session (`ShellPrep.withCommandOnly`), since attaching to one that already exists would enter it instead.
 Plain `isx shell` on an instance with the `isx mcp` stamp prints one hint line with the command, at the cost of one guest exec; other instances pay nothing.
 `task_status.join_command` holds the same host command, so a coordinator relays it verbatim.

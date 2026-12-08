@@ -1070,7 +1070,10 @@ class IncusApi {
     // =========================================================================
 
     /**
-     * Non-interactive exec — captures stdout/stderr, returns exit code + output.
+     * Non-interactive exec — captures stdout/stderr, returns exit code + output. Each stream is
+     * held in bounded memory ({@link CapturedOutput}): past {@link CapturedOutput#KEPT} bytes at
+     * either end, the middle is left out, so a guest that prints without end cannot exhaust isx's.
+     * It has no time limit: a build's commands run for as long as they need.
      */
     IncusClient.ExecResult execCapture(String instance, List<String> command,
                                        Integer uid, Integer gid, String cwd,
@@ -1083,12 +1086,28 @@ class IncusApi {
                                                         Integer uid, Integer gid, String cwd,
                                                         Map<String, String> env) {
         var exec = postExec(instance, command, uid, gid, cwd, env, false, 0, 0);
-        var stdoutBuf = new ByteArrayOutputStream();
-        var stderrBuf = new ByteArrayOutputStream();
+        var stdoutBuf = new CapturedOutput();
+        var stderrBuf = new CapturedOutput();
         int exitCode = execWebSocket(exec, stdoutBuf, stderrBuf, null);
-        return new IncusClient.ExecResult(exitCode,
-                stdoutBuf.toString(StandardCharsets.UTF_8),
-                stderrBuf.toString(StandardCharsets.UTF_8));
+        return new IncusClient.ExecResult(exitCode, stdoutBuf.text(), stderrBuf.text());
+    }
+
+    /**
+     * {@link #execCapture}, bounded in time and size for a command in a guest that may not answer
+     * as isx expects: killed and given up on as {@link #execStreamWithin} is, and a failure,
+     * thrown as {@link IncusException}, once either stream carries more than {@code maxBytes}.
+     */
+    IncusClient.ExecResult execCaptureWithin(String instance, List<String> command,
+                                             Integer uid, Integer gid, String cwd, Map<String, String> env,
+                                             Duration limit, int maxBytes) {
+        var stdout = new CapturedOutput(maxBytes);
+        var stderr = new CapturedOutput(maxBytes);
+        int exitCode = execStreamWithin(instance, command, uid, gid, cwd, env, stdout, stderr, limit);
+        if (stdout.total() > maxBytes || stderr.total() > maxBytes) {
+            throw new IncusException("A command isx ran in " + instance + " printed more than " + maxBytes
+                    + " bytes, more than isx reads from it");
+        }
+        return new IncusClient.ExecResult(exitCode, stdout.text(), stderr.text());
     }
 
     /**

@@ -161,6 +161,11 @@ public final class ProxyConfig {
         return "nameserver " + gatewayIp + "\n";
     }
 
+    /** How much of a guest's resolv.conf is read: isx's own is one line. */
+    static final int RESOLV_CONF_READ_BYTES = 4096;
+    /** How long the read may take before it is killed and given up on. */
+    static final java.time.Duration RESOLV_CONF_READ_LIMIT = java.time.Duration.ofSeconds(10);
+
     /**
      * @return true if resolv.conf was updated
      */
@@ -178,7 +183,9 @@ public final class ProxyConfig {
     public static boolean fixResolvConfIfNeeded(IncusClient incus, String name, JqValue instance) {
         var gateway = instance == null ? "" : instance.path("config").path(Metadata.STATIC_GATEWAY).asText("");
         var expected = resolvConfContent(gateway.isEmpty() ? resolveGatewayIp(incus) : gateway);
-        var result = incus.shellExec(name, "cat", "/etc/resolv.conf");
+        // Bounded, failing past its limits: root in the guest may have linked the file to an endless one
+        var result = incus.shellExecWithin(name, RESOLV_CONF_READ_LIMIT, RESOLV_CONF_READ_BYTES,
+                "head", "-c", String.valueOf(RESOLV_CONF_READ_BYTES), "/etc/resolv.conf");
         if (result.success() && result.stdout().contains(expected.strip())) return false;
         var write = incus.shellExec(name, "sh", "-c",
                 "rm -f /etc/resolv.conf; printf '%s' '" + expected + "' > /etc/resolv.conf");
