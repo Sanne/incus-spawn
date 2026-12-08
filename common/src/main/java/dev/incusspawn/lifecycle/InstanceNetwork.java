@@ -478,6 +478,17 @@ public final class InstanceNetwork {
             + "&& { [ -z \"$isx_gw\" ] || ip route replace default via \"$isx_gw\" dev eth0 proto static; }; "
             + "fi; } >/dev/null 2>&1; unset isx_net isx_addr isx_gw; true";
 
+    /**
+     * Shell that removes a static {@link #NETWORK_FILE} from an airgapped guest. An airgapped branch
+     * of an instance copies its source's file, which names an address no device can hold, and the
+     * base images' network watchdog kept restarting systemd-networkd trying to put it in place.
+     * A template's DHCP file holds no {@code Address=} and stays. A branch that gets a network again
+     * is pushed a file of its own: a container before it starts, a VM once it runs. Best-effort,
+     * idempotent and bounded: root reads a root-owned file.
+     */
+    static final String DROP_STATIC_ADDRESS = "{ grep -qs '^Address=' '" + NETWORK_FILE + "' && rm -f '"
+            + NETWORK_FILE + "'; } >/dev/null 2>&1; true";
+
     private static final Pattern MAC = Pattern.compile("[0-9a-f]{2}(:[0-9a-f]{2}){5}");
 
     /**

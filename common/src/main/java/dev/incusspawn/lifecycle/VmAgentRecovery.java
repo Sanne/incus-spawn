@@ -3,6 +3,7 @@ package dev.incusspawn.lifecycle;
 import dev.incusspawn.util.Output;
 import io.hyperfoil.tools.jjq.value.JqValue;
 import dev.incusspawn.Platform;
+import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.incus.MachineType;
@@ -106,7 +107,10 @@ public final class VmAgentRecovery {
         if (restarted > 0) stamps.put(Metadata.AGENT_RESTART_BOOT, Long.toString(restarted));
         var secret = InstanceLifecycle.rotateInstanceSecret(incus, name, instance, stamps, declared.join());
         InstanceLifecycle.withCurrentProofs(incus, name, secret, current -> {
-            incus.waitForReady(name, MachineType.VM, GuestHostname.afterSecret(name, instance),
+            // As every start of an airgapped instance does (InstanceLifecycle.awaitReady)
+            var guestScript = (NetworkMode.isAirgapped(instance)
+                    ? InstanceNetwork.DROP_STATIC_ADDRESS + "\n" : "") + GuestHostname.afterSecret(name, instance);
+            incus.waitForReady(name, MachineType.VM, guestScript,
                     InstanceSecret.guestEnv(current, Metadata.isMcpCaller(instance), declared.join().placeholders()));
             return null;
         });

@@ -97,6 +97,13 @@ This also masks the InfiniBand devices of an instance airgapped before #1507.
 The TUI restarts an airgapped instance as a stop and a start for use, reading it after the stop, so the mask is written while it is down; `isx shell` into a running instance masks it live, and a device Incus will not take from a running guest refuses that shell, with the advice to stop it.
 An instance that gained passthrough hardware is refused instead, and one that gained nothing costs no request.
 As with proxy-only, a start outside isx is not checked.
+An airgapped branch of an instance copies its source's static `10-eth0.network`, whose address no device can hold, and the base images' network watchdog (docs/FEDORA.md) kept restarting systemd-networkd trying to apply it.
+So the branch's setup script and every start for use of an airgapped instance remove that file when it holds an `Address=` (`InstanceNetwork.DROP_STATIC_ADDRESS`), in an exec they run anyway; a template's DHCP file stays.
+The exec that gives the secret to a boot isx did not make, such as Incus restoring the instance after a host reboot, removes it too.
+Removing it gives up nothing, since no command changes an existing instance's network mode.
+A container branched with network from an airgapped instance is pushed a file of its own before it starts.
+A VM branched that way gets its file only after it starts (`pushDeferredVmFiles`), and until the file applies at its next boot, the VM image's `enp5s0.network` gives it the same address from DHCP.
+The watchdog change of incus-spawn-images#65 also leaves a guest with no network device alone, which covers an instance started outside isx that no isx command reaches, once a released base image carries it.
 Other ways out are not covered by either mode: `raw.qemu` or `raw.lxc` (a QEMU `-netdev user`), `unix-char` and `unix-hotplug` devices such as a serial modem, and a `disk` device sharing a host socket that can open connections.
 
 ## DNS: static resolv.conf + bridge dnsmasq

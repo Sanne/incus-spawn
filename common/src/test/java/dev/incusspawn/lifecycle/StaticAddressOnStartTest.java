@@ -2,16 +2,26 @@ package dev.incusspawn.lifecycle;
 
 import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.incus.FakeIncusDaemon;
+import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.incus.Metadata;
+import dev.incusspawn.proxy.InstanceSecret;
 import dev.incusspawn.util.RecordingOutput;
+import dev.incusspawn.util.Subprocess;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
@@ -43,6 +53,92 @@ class StaticAddressOnStartTest {
         var airgapped = probe(new FakeIncusDaemon().container(NAME,
                 Map.of(Metadata.NETWORK_MODE, NetworkMode.AIRGAP.name())), MachineType.CONTAINER);
         assertFalse(airgapped.contains(InstanceNetwork.APPLY_STATIC_ADDRESS), airgapped);
+    }
+
+    /**
+     * An airgapped branch of an instance keeps its source's static file, whose address no device
+     * can hold, and the base images' watchdog kept restarting networkd for it. Its start and
+     * its branch's setup drop it; an instance with network keeps its own.
+     */
+    @Test
+    void anAirgappedInstanceDropsItsCopiedStaticFile() {
+        var airgapped = probe(new FakeIncusDaemon().container(NAME,
+                Map.of(Metadata.NETWORK_MODE, NetworkMode.AIRGAP.name())), MachineType.CONTAINER);
+        assertTrue(airgapped.contains(InstanceNetwork.DROP_STATIC_ADDRESS), airgapped);
+        var full = probe(new FakeIncusDaemon().container(NAME, Map.of()), MachineType.CONTAINER);
+        assertFalse(full.contains(InstanceNetwork.DROP_STATIC_ADDRESS), full);
+        var proxyOnly = probe(new FakeIncusDaemon().container(NAME,
+                Map.of(Metadata.NETWORK_MODE, NetworkMode.PROXY_ONLY.name())), MachineType.CONTAINER);
+        assertFalse(proxyOnly.contains(InstanceNetwork.DROP_STATIC_ADDRESS), proxyOnly);
+        // A VM copies the file the same way, so its start drops it too
+        var airgappedVm = probe(new FakeIncusDaemon().instance(NAME, "virtual-machine", "Stopped",
+                Map.of(Metadata.NETWORK_MODE, NetworkMode.AIRGAP.name())), MachineType.VM);
+        assertTrue(airgappedVm.contains(InstanceNetwork.DROP_STATIC_ADDRESS), airgappedVm);
+
+        assertTrue(RuntimeSetup.buildSetupScript(null, null, NetworkMode.AIRGAP, List.of())
+                .contains(InstanceNetwork.DROP_STATIC_ADDRESS));
+        for (var mode : new NetworkMode[] {NetworkMode.FULL, NetworkMode.PROXY_ONLY}) {
+            assertFalse(RuntimeSetup.buildSetupScript(null, null, mode, List.of())
+                    .contains(InstanceNetwork.DROP_STATIC_ADDRESS), mode.name());
+        }
+    }
+
+    /** A VM restarted because its agent stopped answering is a start too, and drops the file the same way. */
+    @Test
+    void anAirgappedVmRestartedForItsAgentDropsItsCopiedStaticFile() {
+        var daemon = new FakeIncusDaemon().instance(NAME, "virtual-machine", "Running",
+                Map.of(Metadata.NETWORK_MODE, NetworkMode.AIRGAP.name()));
+        // FakeIncusDaemon serves no exec, so the wait times out; the probe it sent is what matters
+        assertThrows(IncusException.class,
+                () -> VmAgentRecovery.restartForAgent(daemon.clientWithShortReadyWait(), NAME, RecordingOutput.QUIET));
+        var probes = daemon.execs().stream().map(e -> String.join(" ", e.command()))
+                .filter(c -> c.contains(InstanceSecret.GUEST_SCRIPT)).toList();
+        assertFalse(probes.isEmpty(), "the restart's readiness probe ran");
+        assertTrue(probes.stream().allMatch(c -> c.contains(InstanceNetwork.DROP_STATIC_ADDRESS)), probes.toString());
+    }
+
+    /**
+     * A box Incus started without isx, such as one it restored after a host reboot, gets its
+     * secret from the first shell or {@code isx mcp} call, and the same exec drops the file.
+     */
+    @Test
+    void anAirgappedBoxGivenItsSecretLateDropsItsCopiedStaticFile() {
+        for (var mode : new NetworkMode[] {NetworkMode.AIRGAP, NetworkMode.FULL}) {
+            var daemon = new FakeIncusDaemon().container(NAME, Map.of(Metadata.NETWORK_MODE, mode.name()));
+            InstanceLifecycle.giveSecretHeld(daemon.client(), NAME, daemon.instance(NAME), null, false,
+                    RecordingOutput.QUIET);
+            var deliveries = daemon.execs().stream().map(e -> String.join(" ", e.command()))
+                    .filter(c -> c.contains(InstanceSecret.GUEST_SCRIPT)).toList();
+            assertFalse(deliveries.isEmpty(), "the secret's exec ran");
+            assertEquals(mode == NetworkMode.AIRGAP,
+                    deliveries.stream().allMatch(c -> c.contains(InstanceNetwork.DROP_STATIC_ADDRESS)), mode.name());
+        }
+    }
+
+    /** The script itself, in a real shell: a static file goes, a template's DHCP file and a missing one stay as they are. */
+    @Test
+    void onlyAStaticFileIsDropped(@TempDir Path dir) throws Exception {
+        var file = dir.resolve("10-eth0.network");
+        var script = InstanceNetwork.DROP_STATIC_ADDRESS.replace(InstanceNetwork.NETWORK_FILE, file.toString());
+
+        Files.writeString(file, "[Match]\nName=eth0\n\n[Network]\nAddress=10.1.0.5/24\nGateway=10.1.0.1\n");
+        assertEquals(0, sh(script));
+        assertFalse(Files.exists(file), "a static file names an address no device holds");
+
+        var dhcp = "[Match]\nName=eth0\n\n[Network]\nDHCP=ipv4\n\n[DHCPv4]\nUseDNS=no\n";
+        Files.writeString(file, dhcp);
+        assertEquals(0, sh(script));
+        assertEquals(dhcp, Files.readString(file));
+
+        Files.delete(file);
+        assertEquals(0, sh(script), "a guest with no file is left as it is");
+    }
+
+    private static int sh(String script) throws Exception {
+        // sh, as the readiness probe and the setup script run it
+        return Subprocess.command(List.of("sh", "-c", script))
+                .timeout(Duration.ofSeconds(30)).noInput().capture(1024, 1024).run()
+                .orThrow(IllegalStateException::new).code();
     }
 
     /** Start {@code daemon}'s instance for use, and return the script its readiness probe ran. */
