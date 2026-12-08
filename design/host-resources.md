@@ -320,6 +320,11 @@ So it applies to all definitions, trusted or not:
   The timer restarts on each chunk, so a slow link that keeps delivering never trips it, and the retry and resume path above takes over.
   Without it, a connection that went silent would hold the URL's lock for the whole hour, and every waiter with it.
   Every use of the cache deletes `download-*.tmp` files (an older isx's, or those of a download that could not take its lock) that nobody has written to for an hour, and partial files nobody has continued for a week whose lock is free.
+  It also deletes a build's staging directories (`isx-extract-<pid>-*`, `isx-mount-<pid>-*`) whose process is no longer running, which a killed build leaves beside the cache.
+  Each name also records when that process started, so a pid that a reboot gave to another process does not keep the directory.
+  On Linux that start is the boot id and the clock ticks since boot (`DownloadCache.processStart`), because the JDK's reading moves when the clock is stepped, as a VM's is after its host slept.
+  Unlike `/tmp`, the cache is not cleared by a reboot, so this sweep is what removes them.
+  It first gives each directory its owner's write, since an archive can unpack read-only directories.
   A download that waits for another reports how far that one has got (`Listener.anotherReceived`): about every 250 ms it reads the size of the partial file, and the length from its record, only when the record names its own URL.
   So a build that waits for a file fetched ahead, by this process or another, shows that download's progress instead of a bare wait.
 - **A cache name belongs to one URL** (#2418).

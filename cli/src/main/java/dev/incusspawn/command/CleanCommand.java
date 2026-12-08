@@ -240,7 +240,8 @@ public class CleanCommand extends BaseCommand {
         // First: Incus may need what the directories hold, such as the config
         if (dnfCache != null) dnfCache.delete();
         for (var info : infos) {
-            FileTrees.delete(info.path, keep);
+            // A killed build's extraction beside the download cache may hold read-only directories
+            FileTrees.deleteGivingOwnerWrite(info.path, keep);
         }
         if (!infos.isEmpty()) {
             long total = infos.stream().mapToLong(i -> i.size).sum();

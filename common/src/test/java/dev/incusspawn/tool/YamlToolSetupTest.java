@@ -336,6 +336,129 @@ class YamlToolSetupTest {
         verify(incus).shellExec(CONTAINER, "tar", "xf", "/tmp/tool.tar.gz", "-C", "/opt/tool");
     }
 
+    /** A real {@code .tar.gz} in {@code cacheDir}, holding {@code tool/bin/run}. */
+    private static Path archive(Path cacheDir, Path scratch) throws Exception {
+        var tree = scratch.resolve("tree/tool/bin");
+        if (!Files.exists(tree)) {
+            Files.createDirectories(tree);
+            Files.writeString(tree.resolve("run"), "#!/bin/sh\n");
+        }
+        var archive = cacheDir.resolve("tool.tar.gz").toAbsolutePath();
+        YamlToolSetup.runProcess("tar", "tar", "czf", archive.toString(), "-C", scratch.resolve("tree").toString(), "tool");
+        return archive;
+    }
+
+    private static ToolDef extractingTool(String name) {
+        var dl = new ToolDef.DownloadEntry();
+        dl.setUrl("https://example.com/tool.tar.gz");
+        dl.setExtract("/opt");
+        var def = new ToolDef();
+        def.setName(name);
+        def.setDownloads(List.of(dl));
+        return def;
+    }
+
+    @Test
+    void aVmsArchiveIsExtractedBesideTheCacheNotInTheHostsTmp(@TempDir Path tempDir) throws Exception {
+        var incus = mockIncusWithArch();
+        when(incus.machineType(CONTAINER)).thenReturn(dev.incusspawn.incus.MachineType.VM);
+        when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
+        var cacheDir = Files.createDirectory(tempDir.resolve("downloads")).toAbsolutePath();
+        var downloaded = archive(cacheDir, Files.createDirectory(tempDir.resolve("scratch")));
+        var downloadCache = mock(DownloadCache.class);
+        when(downloadCache.download(anyString(), any())).thenReturn(downloaded);
+
+        var mounted = new AtomicReference<Path>();
+        doAnswer(invocation -> {
+            var source = Path.of(((String) invocation.getArgument(3)).substring("source=".length()));
+            mounted.set(source);
+            assertTrue(Files.exists(source.resolve("tool/bin/run")), "extracted before the mount");
+            return null;
+        }).when(incus).deviceAdd(eq(CONTAINER), eq("dl-vm-tool"), eq("disk"), any(String[].class));
+
+        new YamlToolSetup(extractingTool("vm-tool"), downloadCache).install(new Container(incus, CONTAINER), Map.of());
+
+        // On Fedora /tmp is a tmpfs: a multi-GB IDE extracted there would sit in the host's memory
+        assertEquals(cacheDir, mounted.get().getParent());
+        assertTrue(mounted.get().getFileName().toString().startsWith("isx-extract-"), mounted.get().toString());
+        assertFalse(Files.exists(mounted.get()), "removed once copied");
+    }
+
+    @Test
+    void aContainersArchiveIsExtractedBesideTheCacheNotInTheHostsTmp(@TempDir Path tempDir) throws Exception {
+        var incus = mockIncusWithArch();
+        when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
+        var cacheDir = Files.createDirectory(tempDir.resolve("downloads")).toAbsolutePath();
+        var downloaded = archive(cacheDir, Files.createDirectory(tempDir.resolve("scratch")));
+        var downloadCache = mock(DownloadCache.class);
+        when(downloadCache.download(anyString(), any())).thenReturn(downloaded);
+
+        new YamlToolSetup(extractingTool("ct-tool"), downloadCache).install(new Container(incus, CONTAINER), Map.of());
+
+        var pushed = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(incus).filePushRecursive(pushed.capture(), eq(CONTAINER), eq("/opt"));
+        var source = Path.of(pushed.getValue());
+        assertEquals("tool", source.getFileName().toString());
+        assertEquals(cacheDir, source.getParent().getParent());
+        assertTrue(source.getParent().getFileName().toString().startsWith("isx-extract-"), source.toString());
+    }
+
+    @Test
+    void anArchiveWithReadOnlyDirectoriesLeavesNoExtractionBehind(@TempDir Path tempDir) throws Exception {
+        var incus = mockIncusWithArch();
+        when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
+        var cacheDir = Files.createDirectory(tempDir.resolve("downloads")).toAbsolutePath();
+        var scratch = Files.createDirectory(tempDir.resolve("scratch"));
+        // Directories unpacked as r-x, as some JDK and IDE archives ship them
+        var r_x = java.nio.file.attribute.PosixFilePermissions.fromString("r-xr-xr-x");
+        var bin = scratch.resolve("tree/tool/bin");
+        Files.createDirectories(bin);
+        Files.writeString(bin.resolve("run"), "#!/bin/sh\n");
+        Files.setPosixFilePermissions(bin, r_x);
+        Files.setPosixFilePermissions(bin.getParent(), r_x);
+        var downloaded = archive(cacheDir, scratch);
+        var downloadCache = mock(DownloadCache.class);
+        when(downloadCache.download(anyString(), any())).thenReturn(downloaded);
+
+        new YamlToolSetup(extractingTool("ct-tool"), downloadCache).install(new Container(incus, CONTAINER), Map.of());
+
+        try (var left = Files.list(cacheDir)) {
+            assertEquals(List.of(downloaded), left.toList());
+        }
+    }
+
+    @Test
+    void aWorldReadableCachedFileIsLinkedForTheVmMountNotCopied(@TempDir Path tempDir) throws IOException {
+        var incus = mockIncusWithArch();
+        when(incus.machineType(CONTAINER)).thenReturn(dev.incusspawn.incus.MachineType.VM);
+        when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
+        var cacheDir = Files.createDirectory(tempDir.resolve("downloads"));
+        var downloaded = Files.writeString(cacheDir.resolve("tool.zip"), "fake").toAbsolutePath();
+        var mode = java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--");
+        Files.setPosixFilePermissions(downloaded, mode);
+        var downloadCache = mock(DownloadCache.class);
+        when(downloadCache.download(anyString(), any())).thenReturn(downloaded);
+        var dl = new ToolDef.DownloadEntry();
+        dl.setUrl("https://example.com/tool.zip");
+        dl.setDestinationFile("/opt/downloads/tool.zip");
+        var def = new ToolDef();
+        def.setName("vm-file");
+        def.setDownloads(List.of(dl));
+
+        var linked = new AtomicReference<Boolean>();
+        doAnswer(invocation -> {
+            var source = Path.of(((String) invocation.getArgument(3)).substring("source=".length()));
+            linked.set(Files.isSameFile(source.resolve("tool.zip"), downloaded));
+            return null;
+        }).when(incus).deviceAdd(eq(CONTAINER), eq("dl-file-vm-file"), eq("disk"), any(String[].class));
+
+        new YamlToolSetup(def, downloadCache).install(new Container(incus, CONTAINER), Map.of());
+
+        assertEquals(Boolean.TRUE, linked.get(), "the same file, not a second copy of it");
+        assertEquals(mode, Files.getPosixFilePermissions(downloaded));
+        assertEquals("fake", Files.readString(downloaded));
+    }
+
     @Test
     void destinationFileStagesCopyForVmWithoutChangingCachePermissions(@TempDir Path tempDir) throws IOException {
         var incus = mockIncusWithArch();

@@ -239,7 +239,7 @@ public class ResetCommand extends BaseCommand {
                 }
                 BuildOutput.stepStart("Deleting " + info.path());
                 try {
-                    FileTrees.delete(info.path(), keepNow);
+                    FileTrees.deleteGivingOwnerWrite(info.path(), keepNow);
                     BuildOutput.stepDone();
                 } catch (Exception e) {
                     BuildOutput.stepFail(e.getMessage());
