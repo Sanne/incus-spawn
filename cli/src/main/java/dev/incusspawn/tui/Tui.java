@@ -184,9 +184,9 @@ public class Tui {
     // Live refresh: changes made outside this TUI (another terminal, a script, `incus` itself)
     // arrive through the Incus event feed and trigger a *light* refresh -- just the instance
     // listing (plus the pool gauge), fetched off the UI thread and swapped in on it. The TUI's
-    // own background tasks use the same off-thread light refresh so render() never stalls on
-    // Incus I/O, YAML reloads, or btrfs probes. The heavy parts of reloadData() (definitions on
-    // disk, btrfs accounting probes, proxy health) keep their own cadences on `r` and TUI re-entry.
+    // own background tasks use the same off-thread light refresh, so render() never runs
+    // reloadData(). The heavy parts of reloadData() (definitions on disk, btrfs accounting probes)
+    // run only on `r` and TUI re-entry; the proxy and appliance checks also run on a task's refresh.
     // See design/terminal.md "Keeping a long-lived TUI current".
     private InstanceEventWatcher eventWatcher;
     // `tui-live-refresh: false` in config.yaml: no subscription and no polling -- only `r`,
@@ -2067,7 +2067,7 @@ public class Tui {
                     try (var lock = lockOpt.get()) {
                         if (incus.exists(name)) {
                             incus.setPendingOperation(name, Metadata.OP_DELETING);
-                            refreshListingAfterBackground();
+                            refreshAfterBackground();
                             try {
                                 incus.delete(name, true);
                                 InstanceLifecycle.removeHostIntegration(name, drawing);
@@ -2077,7 +2077,7 @@ public class Tui {
                                 // Now, so the failure stays on the line should clearing the mark throw too
                                 setStatusMessage(failure);
                                 incus.clearPendingOperation(name);
-                                refreshDataAfterBackground();
+                                refreshAfterBackground();
                                 break;
                             }
                         }
@@ -2089,7 +2089,7 @@ public class Tui {
             if (destroyed > 0) InstanceDestroyer.refreshProxy();
             var msg = destroyBatchSummary(kind, destroyed, busyHere, lockedElsewhere, failure);
             if (msg != null) setStatusMessage(msg);
-            refreshDataAfterBackground();
+            refreshAfterBackground();
         });
     }
 
@@ -2294,7 +2294,6 @@ public class Tui {
         motion.beginFrame();
         // Apply background task state BEFORE layout/rendering so this frame uses fresh data
         backgroundTasks.cleanupCompleted(TASK_DISPLAY_DURATION);
-        refreshDetailAccountsIfStale();
         String pending = pendingStatusMessage.getAndSet(null);
         if (pending != null) {
             if (holdingStatus) deferredStatus = pending;
@@ -2926,7 +2925,7 @@ public class Tui {
                     } finally {
                         backgroundTasks.releaseClaim(instance);
                         detailAccountsStale.set(true);
-                        refreshDataAfterBackground();
+                        refreshAfterBackground();
                     }
                 });
         return true;
@@ -3192,20 +3191,20 @@ public class Tui {
             } catch (java.io.UncheckedIOException e) {
                 backgroundTasks.releaseClaim(targetName);
                 setStatusMessage("Failed to take the lock of " + targetName + ": " + e.getCause().getMessage());
-                refreshDataAfterBackground();
+                refreshAfterBackground();
                 throw e;
             }
             if (lockOpt.isEmpty()) {
                 backgroundTasks.releaseClaim(targetName);
                 setStatusMessage(targetName + " is in use by another isx process. Try again when it is done.");
-                refreshDataAfterBackground();
+                refreshAfterBackground();
                 throw new IllegalStateException("In use by another isx process");
             }
 
             try (var lock = lockOpt.get()) {
                 if (pendingOp != null) {
                     incus.setPendingOperation(targetName, pendingOp);
-                    refreshListingAfterBackground();
+                    refreshAfterBackground();
                 }
                 try {
                     action.run();
@@ -3215,28 +3214,20 @@ public class Tui {
                     throw t;
                 } finally {
                     incus.clearPendingOperation(targetName);
-                    refreshDataAfterBackground();
+                    refreshAfterBackground();
                 }
             } finally {
                 backgroundTasks.releaseClaim(targetName);
-                refreshDataAfterBackground();
+                refreshAfterBackground();
             }
         });
     }
 
     /**
-     * Signal that the listing should refresh off the UI thread after a background task completes.
-     * Handled by {@link #tickLiveRefresh} (debounced) so {@code render()} never blocks on Incus.
+     * Signal that the listing should refresh off the UI thread for a background task: a pending
+     * marker it set or its completion. Handled by {@link #tickLiveRefresh} (debounced) so {@code render()} never blocks on Incus.
      */
-    void refreshDataAfterBackground() {
-        needsRefresh.set(true);
-    }
-
-    /**
-     * Signal a listing-only refresh while a background operation is in flight (e.g. to show a
-     * pending-operation marker) without stalling the UI thread on YAML or health probes.
-     */
-    private void refreshListingAfterBackground() {
+    void refreshAfterBackground() {
         needsRefresh.set(true);
     }
 
@@ -3672,6 +3663,11 @@ public class Tui {
         refreshDetailAccountsIfStale();
     }
 
+    /** The proxy and appliance checks, off the UI thread; tests override it to count calls. */
+    void refreshHealth() {
+        loader.refreshHealth();
+    }
+
     private void refreshDetailAccountsIfStale() {
         if (detailAccountsStale.getAndSet(false) && mode == Mode.INSTANCE_DETAIL) {
             var selected = selectedEntry(instanceTableState);
@@ -3765,7 +3761,9 @@ public class Tui {
         boolean wanted = (liveRefreshEnabled && liveRefreshRequested.get()) || needsRefresh.get();
         if (wanted && !liveRefreshInFlight.get() && now - lastLiveRefreshMs >= REFRESH_DEBOUNCE_MS) {
             liveRefreshRequested.set(false);
-            needsRefresh.set(false);
+            // A task's own refresh also re-checks the proxy and the appliance, as its full
+            // reload did: nothing else does between presses of `r`.
+            if (needsRefresh.getAndSet(false)) refreshHealth();
             lastLiveRefreshMs = now;
             startLiveRefresh();
         }
@@ -3880,8 +3878,7 @@ public class Tui {
         if (exists) return false;
         mode = Mode.BROWSE;
         statusMessage = name + " no longer exists";
-        if (liveRefreshEnabled) liveRefreshRequested.set(true);
-        else needsRefresh.set(true);
+        needsRefresh.set(true);
         return true;
     }
 
