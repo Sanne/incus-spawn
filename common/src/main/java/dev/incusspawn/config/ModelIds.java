@@ -17,6 +17,7 @@ public final class ModelIds {
 
     private static final String RESOURCE = "models.yaml";
     private static final java.util.regex.Pattern ID = java.util.regex.Pattern.compile("[a-z][a-z0-9.]*(-[a-z0-9.@]+)+");
+    // Read in the image builder: models.yaml reaches the native binary only as this value (NativeImageInitializationTest).
     private static final Map<String, String> IDS = load();
 
     private ModelIds() {}

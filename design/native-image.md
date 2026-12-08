@@ -443,7 +443,15 @@ The guard keeps a backstop anyway — any builder variable that is a credential 
 Second, `NativeImageInitializationTest` parses both modules' build arguments — each declared once, in its `resources-filtered/application.properties` — and fails in `mvn test` if one stops deferring a class, stops registering a guard, or passes an environment variable through with `-E`.
 It reads the initialization lists name by name, as GraalVM does: a name applies to that class and to a package's classes, so `dev.incusspawn.RuntimeConstantsOld` does not defer `RuntimeConstants`.
 An `--initialize-at-build-time` name that covers an isx class or package fails it too, since it would run that initializer in the builder.
-It also fails if a pom redefines the list.
+Some classes read a class-path resource in their static initializer, and the test's map `READS_RESOURCES_IN_THE_BUILDER` names them with the resources they read.
+The builder runs those initializers, and the image keeps the values they read.
+A module whose `quarkus.native.resources.includes` does not carry such a resource cannot defer the class, since the binary would then read a resource it does not hold.
+Deferred without its resources, `ModelIds` would fail on its first use, and `BuildInfo` would report version `dev`, which isx treats as a development build.
+`ToolDefLoader` and `ImageDef`'s built-ins throw when a built-in file is missing, so deferred without theirs they would fail on their first use.
+The proxy loads tools at run time, so a deferred `ToolDefLoader` would fail its first tool load there unless the proxy's includes carried the tool files.
+The test fails when a run-time name covers such a class while a resource it reads is not included, or an `-H:ExcludeResources` pattern drops it, in a module's list or in a placeholder it splices in.
+It also fails if a pom redefines the list or sets `quarkus.native.resources.includes`, since a pom property overrides the file the test reads.
+It fails as well when a pom or module sets `quarkus.native.resources.excludes`, or a module sets a `%profile.` form of the excludes, the includes or the list, since the test reads none of those.
 A platform's own arguments join it through placeholders a profile sets (`svm.target.name.args`, `macos.plist.args`), because a pom property overrides the file and a platform's private copy is exercised by no build on the other.
 A placeholder's value, and the value of any property it splices in, may not hold `-E` or `--initialize-at-build-time` at all, and its `--initialize-at-run-time` names may not cover `Platform`, so a profile cannot change either for its platform alone.
 The test does not read `-H:ClassInitialization`, so a profile that defers a class through it still passes.

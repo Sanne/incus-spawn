@@ -494,6 +494,7 @@ public class GuestProvisioning {
             + TRUST_ENV.entrySet().stream().map(e -> e.getKey() + "=" + e.getValue())
                     .collect(java.util.stream.Collectors.joining(" "))
             + "\n";
+    // Read in the image builder: a module that defers this class must include its resources (NativeImageInitializationTest).
     static final String TRUST_HELPER_SCRIPT = loadTrustHelperScript();
 
     private static String buildTrustEnvironmentD() {
