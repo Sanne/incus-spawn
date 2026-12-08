@@ -18,14 +18,11 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
-import java.nio.file.attribute.BasicFileAttributes;
-import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 
@@ -86,21 +83,29 @@ public abstract class SessionStore<T> {
     private static final int MAX_SESSION_BYTES = 1024 * 1024;
     private static final Map<Path, ReentrantLock> LOCKS = new ConcurrentHashMap<>();
 
-    private record FileStamp(Object fileKey, FileTime modified, long size) {
-        static FileStamp of(BasicFileAttributes attrs) {
-            return new FileStamp(attrs.fileKey(), attrs.lastModifiedTime(), attrs.size());
-        }
-    }
-
-    private record CachedSession<T>(FileStamp stamp, Session<T> session) {}
+    /** A decoded session, kept while one look at its file still says what it said when it was read. */
+    private record CachedSession<T>(OwnDirectory.FileFacts facts, Session<T> session) {}
 
     private final Supplier<Path> root;
     private final Map<Path, CachedSession<T>> readCache = new ConcurrentHashMap<>();
-    /** Number of full file reads + JSON parses performed by this store (for cache hit tests). */
-    final AtomicInteger parseCount = new AtomicInteger();
+    /** The clock a decoded session's settling is judged on. */
+    private final Supplier<Instant> now;
+
+    /**
+     * How long a file's change time must lie in the past before its decoded session is kept. A
+     * file system stamps times at a coarse tick (a jiffy, or a second on some), so a file written
+     * in the same tick, even on a reused inode, can show the very same four facts.
+     */
+    static final java.time.Duration SETTLED = java.time.Duration.ofSeconds(2);
 
     protected SessionStore(Supplier<Path> root) {
+        this(root, Instant::now);
+    }
+
+    /** A store that judges settling on {@code now}, for a test to set. */
+    SessionStore(Supplier<Path> root, Supplier<Instant> now) {
         this.root = root;
+        this.now = now;
     }
 
     /** The tokens as the file holds them. */
@@ -112,14 +117,15 @@ public abstract class SessionStore<T> {
     /**
      * {@code account}'s session, or null when it has none.
      *
-     * <p>Every call still verifies directory and owner-only file permissions without following
-     * links; when the verified file's {@code (fileKey, mtime, size)} matches the cached read, the
-     * decoded immutable {@link Session} is returned without reopening or re-parsing {@code session.json}.
+     * <p>Every call checks the directories and the file as {@link #verifyFile} does. It returns the
+     * session it decoded last while the file's identity, mtime, change time and size are those it
+     * had then, without opening the file again (design/proxy.md "The session").
      */
     public Session<T> read(String account) {
         return readInternal(account, true);
     }
 
+    /** {@code account}'s session read from its file, for a write that must start from what the file holds. */
     private Session<T> readUncached(String account) {
         return readInternal(account, false);
     }
@@ -129,87 +135,63 @@ public abstract class SessionStore<T> {
         var dir = file.getParent();
         var rootDir = root.get();
         String text;
-        FileStamp stampBefore = null;
+        OwnDirectory.CheckedFile checked;
         try {
-            if (Files.isSymbolicLink(rootDir)) {
-                readCache.remove(file);
-                throw new IOException(OwnDirectory.isALink(rootDir, "isx"));
-            }
-            if (!Files.exists(rootDir, LinkOption.NOFOLLOW_LINKS)) {
-                readCache.remove(file);
-                return null;
-            }
-            if (Files.isSymbolicLink(dir)) {
-                readCache.remove(file);
-                throw new IOException(OwnDirectory.isALink(dir, "isx"));
-            }
-            if (!Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) {
-                readCache.remove(file);
-                return null;
-            }
-            if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
-                readCache.remove(file);
-                return null;
-            }
+            if (Files.isSymbolicLink(rootDir)) throw new IOException(OwnDirectory.isALink(rootDir, "isx"));
+            if (!Files.exists(rootDir, LinkOption.NOFOLLOW_LINKS)) return forget(file);
+            if (Files.isSymbolicLink(dir)) throw new IOException(OwnDirectory.isALink(dir, "isx"));
+            if (!Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) return forget(file);
+            if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return forget(file);
             var uid = HostRouteSecret.ownUid(rootDir);
+            checked = verifyFile(rootDir, dir, file, uid);
             if (useCache) {
-                var attrs = verifyFile(rootDir, dir, file, uid);
-                if (attrs.fileKey() != null) {
-                    stampBefore = FileStamp.of(attrs);
-                    var hit = readCache.get(file);
-                    if (hit != null && hit.stamp().equals(stampBefore)) {
-                        return hit.session();
-                    }
-                }
+                var hit = readCache.get(file);
+                if (hit != null && hit.facts().equals(checked.facts())) return hit.session();
             }
-            text = readVerified(rootDir, dir, file, uid);
+            text = new String(checked.read(), StandardCharsets.UTF_8);
         } catch (NoSuchFileException e) {
-            readCache.remove(file);
-            return null;
+            return forget(file);
         } catch (IOException e) {
-            readCache.remove(file);
+            forget(file);
             throw new UncheckedIOException(e);
         }
-        parseCount.incrementAndGet();
         var rootNode = JqValues.parseStrict(text);
         var sessionId = rootNode.pathText("session_id", "");
         var refreshing = rootNode.pathText("refreshing", "");
         if (!SessionNames.isValid(sessionId)) throw new IllegalStateException("Malformed session file: " + file);
         var session = new Session<>(account, sessionId, rootNode.path("generation").asLong(0),
                 decode(rootNode.path("tokens")), refreshing.isEmpty() ? null : Instant.parse(refreshing));
-        if (stampBefore != null) {
+        var facts = checked.facts();
+        if (useCache && facts.fileKey() != null && facts.changed() != null
+                && facts.changed().toInstant().isBefore(now.get().minus(SETTLED))) {
             try {
-                var after = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-                if (stampBefore.equals(FileStamp.of(after))) {
-                    readCache.put(file, new CachedSession<>(stampBefore, session));
+                // kept only when the file did not change while it was read
+                if (facts.equals(OwnDirectory.verifyOwnerOnly(file, null, MAX_SESSION_BYTES, "isx").facts())) {
+                    readCache.put(file, new CachedSession<>(facts, session));
                 }
-            } catch (IOException ignored) {
-                // Skip caching if the file changed or disappeared right after reading.
+            } catch (IOException changed) {
+                // gone or replaced since: the next read looks again
             }
         }
         return session;
     }
 
-    private static BasicFileAttributes verifyFile(Path rootDir, Path accountDir, Path file, Integer uid) throws IOException {
+    /** Drops what was decoded from {@code file}, which is gone or refused: null, as for no session. */
+    private Session<T> forget(Path file) {
+        readCache.remove(file);
+        return null;
+    }
+
+    /**
+     * That {@code file} may be read: both directories {@code uid}'s and writable by nobody else,
+     * the file a regular one of theirs readable by them alone ({@link OwnDirectory#verifyOwnerOnly}),
+     * judged without following a link and without opening it.
+     */
+    static OwnDirectory.CheckedFile verifyFile(Path rootDir, Path accountDir, Path file, Integer uid) throws IOException {
         try {
             OwnDirectory.require(rootDir, uid, uid, "isx");
             OwnDirectory.require(accountDir, uid, null, "isx");
             return OwnDirectory.verifyOwnerOnly(file, uid, MAX_SESSION_BYTES, "isx");
-        } catch (OwnDirectory.NotOwn e) {
-            throw new IOException(file + " " + e.getMessage(), e);
-        }
-    }
-
-    /**
-     * The session file's text, read only from directories of {@code uid}'s that nobody else can
-     * write to, and only when it is a regular file of theirs readable by them alone
-     * ({@link OwnDirectory#readOwnerOnly}).
-     */
-    static String readVerified(Path rootDir, Path accountDir, Path file, Integer uid) throws IOException {
-        try {
-            OwnDirectory.require(rootDir, uid, uid, "isx");
-            OwnDirectory.require(accountDir, uid, null, "isx");
-            return new String(OwnDirectory.readOwnerOnly(file, uid, MAX_SESSION_BYTES, "isx"), StandardCharsets.UTF_8);
         } catch (OwnDirectory.NotOwn e) {
             throw new IOException(file + " " + e.getMessage(), e);
         }

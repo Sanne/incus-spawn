@@ -6,6 +6,7 @@ import io.hyperfoil.tools.jjq.value.JqString;
 import io.hyperfoil.tools.jjq.value.JqValue;
 
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.function.Supplier;
 
 /**
@@ -29,6 +30,10 @@ public final class ChatGptSessionStore extends SessionStore<ChatGptSessionStore.
 
     ChatGptSessionStore(Supplier<Path> root) {
         super(root);
+    }
+
+    ChatGptSessionStore(Supplier<Path> root, Supplier<Instant> now) {
+        super(root, now);
     }
 
     @Override
