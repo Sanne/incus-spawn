@@ -714,7 +714,8 @@ class SshKeyManagerTest {
 
         Thread.currentThread().interrupt();
         try {
-            assertThrows(RuntimeException.class, SshKeyManager::ensureKeyPairExists);
+            var e = assertThrows(RuntimeException.class, SshKeyManager::ensureKeyPairExists);
+            assertInstanceOf(InterruptedException.class, e.getCause(), "it fails for the interrupt");
             assertTrue(Thread.currentThread().isInterrupted(), "the interrupt is kept for the caller");
         } finally {
             Thread.interrupted();
