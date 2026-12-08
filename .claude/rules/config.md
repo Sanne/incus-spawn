@@ -13,6 +13,8 @@ paths:
   A search path with neither `images/` nor `tools/`, or one that does not exist, is warned of by `SearchPaths.problems` whenever templates load, and `isx doctor` lists it.
   Code that changes and saves the file reads it with `SpawnConfig.loadToChange(again)`, which stops with `YamlErrors.friendly` before anything is asked and leaves the file as it is.
 - A file holding secrets (`config.yaml`, `mcp.yaml`, the CA's `ca.key`, the proxy's leaf keys under `certs/`) is written through `OwnerOnlyFile.replace`, never in place: a `0600` temporary file renamed over the link's target, so no reader sees half a file and no other user sees a byte.
+  The temporary file is synced before the rename and its directory after it, so a power loss leaves the old file or the new one, never an empty one.
+  `base-image-pin.yaml` holds no secret but is written the same way, since a truncated pin does not parse.
   `CertStore` refuses a link in `certs/` instead of writing through it.
 - `ImageDef.loadAll()`: discovers all image definitions across resolution layers
 - `ToolDefLoader`: discovers tools across resolution layers

@@ -1,6 +1,7 @@
 package dev.incusspawn.proxy;
 
 import dev.incusspawn.OwnDirectory;
+import dev.incusspawn.OwnerOnlyFile;
 import io.hyperfoil.tools.jjq.value.JqNumber;
 import io.hyperfoil.tools.jjq.value.JqObject;
 import io.hyperfoil.tools.jjq.value.JqString;
@@ -334,9 +335,7 @@ public abstract class SessionStore<T> {
                 channel.force(true);
             }
             Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            try (var directory = FileChannel.open(dir, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
-                directory.force(true);
-            }
+            OwnerOnlyFile.forceDirectory(dir);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
