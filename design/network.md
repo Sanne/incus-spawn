@@ -108,7 +108,7 @@ Other ways out are not covered by either mode: `raw.qemu` or `raw.lxc` (a QEMU `
 
 ## DNS: static resolv.conf + bridge dnsmasq
 systemd-resolved (127.0.0.53) doesn't work reliably inside Incus containers because it expects to manage the network configuration.
-We disable it, point `/etc/resolv.conf` directly at the Incus bridge gateway (which runs dnsmasq), and make the file immutable with `chattr +i`.
+We disable it and point `/etc/resolv.conf` directly at the Incus bridge gateway (which runs dnsmasq).
 This is less flexible than systemd-resolved (no per-link DNS, no DNSSEC validation) but works reliably across container restarts and network changes.
 A container started for use checks and writes the file in its readiness exec, from the gateway it records, as a branch's setup script does (`InstanceLifecycle.awaitReady`, `RuntimeSetup.resolvConfFix`).
 So `isx shell` skips its own exec only when this start's readiness exec wrote the bridge's gateway there, which the start reports (`InstanceLifecycle.UseStart`, `InstancePrep.repairBeforeUse`).
