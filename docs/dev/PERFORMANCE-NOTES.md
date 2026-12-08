@@ -1682,6 +1682,22 @@ Booking calls to runs keeps every model call of the read in memory until the end
 It is paid only by the overview's on-demand read, never by `isx list`.
 Not done: adding a name's calls to its unbooked total before its first task line, which would depend on the files' order across a rollover.
 
+## Reading a sign-in session with and without the decoded copy
+
+Measured 2026-12-08 on a Linux x86_64 box (Ryzen 9 9950X3D2, btrfs on NVMe), JVM 25, `SessionStore.read` of one ChatGPT `session.json` of 3,826 bytes.
+Each figure is the mean of 200,000 reads in a round, rounds three to five of five, in two runs of each build.
+A hit is one store reading again; a miss is a new store, with nothing decoded yet, reading.
+
+| Build | Hit | Miss |
+| --- | --- | --- |
+| `main`, no decoded copy | 19.1-19.3 µs | 19.0-19.3 µs |
+| decoded copy kept | 11.9-13.7 µs | 18.3-19.5 µs |
+
+A hit saves about 7 µs, the open, read and parse; the directory and file checks it still makes cost about 12 µs.
+The proxy reads the session once per Codex or Antigravity CLI model call, which takes seconds upstream.
+A miss costs what `main` does within the measured spread, though it looks at the file once more after decoding it, to keep the copy only when the file did not change meanwhile.
+A file changed within `SessionStore.SETTLED` is always a miss, so a session is decoded again for a moment after each refresh.
+
 ## The appliance's data disk when it fills, on Linux (issue #2555)
 
 Measured 2026-11-24 on a Linux box (Fedora 45, x86_64), booting this branch's appliance in QEMU/KVM with a fresh 8 GiB sparse raw `data.img` as `/dev/vdc` and the plain `incus` client over the vsock tunnel.
