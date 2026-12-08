@@ -300,7 +300,7 @@ public final class RuntimeSetup {
 
         var keys = acceptedKeys();
         if (keys.isEmpty()) {
-            BuildOutput.step("SSH is available but no public key found.");
+            out.step("SSH is available but no public key found.");
         }
         return keys;
     }
