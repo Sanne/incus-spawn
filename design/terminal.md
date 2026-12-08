@@ -523,6 +523,10 @@ The TUI had to redirect one and copy the other, and the copy caught `BuildOutput
 Progress printed while the TUI drew scrambled its screen, since only `Warnings` were redirected.
 Now `BuildOutput`'s static methods hand every message to one bound `Output`, and only the owner of the terminal binds it: the CLI keeps the `TerminalOutput` default, the TUI binds its log while it draws and a copying terminal while it lends it out, `PreTuiOutput` a terminal that holds what `Warnings` reports, `isx mcp` a terminal on stderr, the proxy its log.
 The first run of `isx init` binds `Output.detailsLogged` around its block of setup and its build (#2528): outcomes, warnings and questions reach the terminal, while step lines, notes and lists go to the client log, shown only before a warning or question that follows them.
+The client log (`ClientLog`, `~/.local/state/incus-spawn/client.log`) keeps to a size, since every isx process on the host appends to it for as long as the host is used.
+It rolls over as `mcp.log` does (design/mcp.md "The audit log rolls over at a size"), at `ClientLog.MAX_FILE_BYTES` and keeping `ClientLog.KEPT` older files.
+The size is set from its largest writer, a first run's details and the whole output of its host commands, so the current file holds several such runs.
+A rollover during a run leaves that run's first lines in `client.log.1`, so when `client.log` is short `isx doctor --bundle` makes up the rest of its tail from that file.
 A failure's diagnostics are a kind of their own, `Output.failureDetail`: a note wherever a person reads the whole report, and in this output a line of the log that is never shown again.
 A failed build's container status and LXC log were notes, which this output held and replayed before the warning that names the saved report: twenty lines wider than the frame, above a closing box that said "Fix the error above".
 The error and the warning with the report's path stay on the screen.

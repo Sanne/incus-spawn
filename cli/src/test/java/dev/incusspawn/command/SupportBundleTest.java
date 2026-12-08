@@ -1,6 +1,8 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.Environment;
 import dev.incusspawn.config.McpConfig;
+import dev.incusspawn.util.RollingLog;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
@@ -43,6 +45,33 @@ class SupportBundleTest {
         policy = SupportBundle.collectMcpPolicy();
         assertTrue(policy.startsWith("# the mcp: section of config.yaml is no longer read"), policy);
         assertTrue(policy.contains("tpl-java"), policy);
+    }
+
+    /** Right after a rollover the bundle makes up a short client.log from the file before it, and only then. */
+    @Test
+    @ExtendWith(IsolatedHome.class)
+    void aShortClientLogIsMadeUpFromTheOneBeforeIt() throws Exception {
+        var log = Environment.clientLogFile();
+        Files.createDirectories(log.getParent());
+        Files.writeString(RollingLog.older(log, 1), lines("old", SupportBundle.LOG_TAIL_LINES));
+        Files.writeString(log, lines("new", 3));
+        var bundle = new SupportBundle(Map.of());
+        bundle.addClientLog();
+        var previous = bundle.files().get("client.log.1");
+        assertEquals(SupportBundle.LOG_TAIL_LINES - 3, previous.lines().count(), "only the lines client.log lacks");
+        assertTrue(previous.endsWith("old " + SupportBundle.LOG_TAIL_LINES + "\n"), "the end of the older file");
+        assertEquals(List.of("client.log.1", "client.log"), List.copyOf(bundle.files().keySet()), "older lines first");
+
+        Files.writeString(log, lines("new", SupportBundle.LOG_TAIL_LINES));
+        bundle = new SupportBundle(Map.of());
+        bundle.addClientLog();
+        assertFalse(bundle.files().containsKey("client.log.1"), "a full tail needs no older file");
+    }
+
+    private static String lines(String word, int count) {
+        var text = new StringBuilder();
+        for (int i = 1; i <= count; i++) text.append(word).append(' ').append(i).append('\n');
+        return text.toString();
     }
 
     @Test
