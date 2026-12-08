@@ -184,11 +184,14 @@ public final class SshKeyManager {
                         + Environment.sshPubKeyFile() + ": " + e.getMessage() + ".", e);
             }
             var quoted = dev.incusspawn.incus.Container.shellQuote(key.toString());
+            // The shell creates a redirect's file before ssh-keygen runs, and an empty .pub would count
+            // as present, so the advice writes beside it and moves it into place only on success
+            var pub = dev.incusspawn.incus.Container.shellQuote(Environment.sshPubKeyFile().toString());
+            var tmp = dev.incusspawn.incus.Container.shellQuote(Environment.sshPubKeyFile() + ".new");
             throw new RuntimeException("isx kept its SSH key " + key
                     + " but could not derive its public key: " + e.getMessage() + ". "
                     + "A key with a passphrase is one cause. "
-                    + "Run ssh-keygen -y -f " + quoted + " > "
-                    + dev.incusspawn.incus.Container.shellQuote(Environment.sshPubKeyFile().toString())
+                    + "Run ssh-keygen -y -f " + quoted + " > " + tmp + " && mv " + tmp + " " + pub
                     + " to write the public key yourself.", e);
         } finally {
             if (tmpPub != null) {
