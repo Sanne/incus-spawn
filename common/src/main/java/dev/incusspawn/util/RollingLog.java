@@ -1,0 +1,113 @@
+package dev.incusspawn.util;
+
+import dev.incusspawn.Warnings;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.time.Duration;
+
+/**
+ * A text log that rolls over at a size: once the file reaches {@code maxBytes} it is renamed to
+ * {@code <name>.1}, each older one moves up a number, and the one past {@code kept} is deleted,
+ * so the log never holds much more than {@code (kept + 1) * maxBytes}.
+ * Several processes may append at once (each {@code isx mcp} session writes its own lines).
+ * Only a rollover takes a lock, on the sibling {@code <name>.lock}, and rolls only if the file is
+ * still full under it, so two processes that find it full together roll it once and lose no line.
+ * A caller that finds the lock held does not wait: the holder is rolling, so it appends.
+ * An append to a file that is not full takes no lock.
+ * Where the lock file cannot be locked at all (a home on NFS without lockd) it warns and rolls
+ * without the lock, and two rollovers at once can then replace the newest older file.
+ * Where the rollover fails it warns and appends without rolling, and the file grows past its
+ * size until a later rollover; so does a file whose lock a stuck process keeps.
+ */
+public final class RollingLog {
+
+    private RollingLog() {}
+
+    /** Append {@code line} and a line break to {@code file}, rolling it over first once it is {@code maxBytes} or more. */
+    public static void append(Path file, String line, long maxBytes, int kept) throws IOException {
+        if (kept < 1) throw new IllegalArgumentException("kept must be at least 1, was " + kept);
+        // A set interrupt would close the write's channel and lose the line: cleared for the whole
+        // append, so no channel below sees it, and restored after
+        boolean interrupted = Thread.interrupted();
+        try {
+            Files.createDirectories(file.getParent());
+            try {
+                rollIfFull(file, maxBytes, kept);
+            } catch (IOException e) {
+                // A rollover that fails must not cost the line: write it to the full file, one line over
+                Warnings.warn("Could not roll over " + file + ", appending without rolling: " + e.getMessage());
+            }
+            // getBytes replaces what UTF-8 cannot encode (a lone surrogate), where writeString would throw and lose the line
+            Files.write(file, (line + System.lineSeparator()).getBytes(StandardCharsets.UTF_8),
+                    StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt();
+        }
+    }
+
+    /** {@code file}'s {@code n}th older generation, {@code <name>.<n>}. */
+    public static Path older(Path file, int n) {
+        return file.resolveSibling(file.getFileName() + "." + n);
+    }
+
+    private static void rollIfFull(Path file, long maxBytes, int kept) throws IOException {
+        if (isFull(file, maxBytes)) rollUnlessRolled(file, maxBytes, kept);
+    }
+
+    /** Roll {@code file}, found full, unless another process holds the lock or has rolled it since. */
+    static void rollUnlessRolled(Path file, long maxBytes, int kept) throws IOException {
+        HostLock lock;
+        try {
+            // No wait: the holder is rolling this very file, and a stuck one must not hold up every append
+            lock = HostLock.acquireOrDegrade(file.resolveSibling(file.getFileName() + ".lock"),
+                    "rolling over " + file.getFileName(), message -> {}, Warnings::warn, Duration.ZERO);
+        } catch (HostLock.HostLockException e) {
+            return;
+        }
+        try (lock) {
+            // Another process may have rolled it since it was found full: its fresh file is not full
+            if (isFull(file, maxBytes)) roll(file, kept);
+        }
+    }
+
+    private static boolean isFull(Path file, long maxBytes) throws IOException {
+        try {
+            return Files.size(file) >= maxBytes;
+        } catch (NoSuchFileException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Each file replaces the one above it, so a file is removed only by the one moving onto it.
+     * Only the files below the lowest gap move: a rollover retried after it failed halfway finds
+     * the gap it left, wherever it is, and removes nothing more.
+     */
+    private static void roll(Path file, int kept) throws IOException {
+        int top = kept;
+        for (int n = 1; n < kept; n++) {
+            if (!Files.exists(older(file, n))) {
+                top = n;
+                break;
+            }
+        }
+        for (int n = top - 1; n >= 1; n--) {
+            moveIfThere(older(file, n), older(file, n + 1));
+        }
+        moveIfThere(file, older(file, 1));
+    }
+
+    private static void moveIfThere(Path from, Path to) throws IOException {
+        try {
+            Files.move(from, to, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (NoSuchFileException e) {
+            // a gap in the numbering: nothing to move
+        }
+    }
+}

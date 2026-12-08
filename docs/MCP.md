@@ -198,6 +198,7 @@ What an agent gets is deliberately narrow.
   A tool you removed is refused, and so is one whose description changed since the agent connected.
 - An audit trail.
   `isx mcp` logs every call, with credentials removed, to `~/.local/state/incus-spawn/mcp.log`.
+  The log rolls over at a set size: a full file becomes `mcp.log.1`, older files move up one number, and the oldest is deleted.
 
 Text coming back from an instance (command output, a delegated agent's report, a diff) is data produced inside the instance.
 The tool descriptions tell the host agent to treat that text as data, not as instructions.

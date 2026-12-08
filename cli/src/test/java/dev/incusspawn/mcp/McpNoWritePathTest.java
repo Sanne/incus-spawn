@@ -39,7 +39,9 @@ class McpNoWritePathTest {
             Map.entry("Subprocess", Set.of("HostToolRunner.java")),
             Map.entry("Runtime.getRuntime().exec", Set.of()),
             Map.entry("filePush", Set.of()),
-            Map.entry("Files.write", Set.of("McpAuditLog.java")),
+            Map.entry("Files.write", Set.of()),
+            // The audit log, which rolls over; the line is scrubbed of credentials first
+            Map.entry("RollingLog", Set.of("McpAuditLog.java")),
             // The event log's task lines (#2428): host-side values and a name-hint-shaped activity, JSON-escaped
             Map.entry("EventLogAppender", Set.of("TaskRunLog.java")),
             Map.entry("Files.newOutputStream", Set.of()),
