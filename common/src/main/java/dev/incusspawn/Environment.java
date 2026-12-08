@@ -24,7 +24,7 @@ public final class Environment {
      * Returns "" when unset, so callers need only an {@code isBlank()} check.
      */
     public static String strippedEnv(String name) {
-        dev.incusspawn.graal.RuntimeOnly.requireRuntime("Environment.strippedEnv(" + name + ")");
+        dev.incusspawn.graal.RuntimeOnly.requireRuntime("Environment.strippedEnv()");
         var value = System.getenv(name);
         return value == null ? "" : value.strip();
     }

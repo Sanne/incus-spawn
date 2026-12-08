@@ -434,6 +434,7 @@ Its list of such types lives in `BakedHostStateFeature.FORBIDDEN_HEAP_TYPES`.
 Scanning the heap cannot recognise host state that is not a path, such as a CPU count or the host's RAM.
 So the methods that read such state call `RuntimeOnly.requireRuntime` first, which throws when it runs during the image build.
 That names the class initializer that called it, and it works in a dogfood build too, where real-home matching is off.
+In the image that method is substituted by an empty one, so the start and shell paths pay nothing for the check.
 
 Environment variables are covered by GraalVM itself: `native-image` hands the builder a sanitized environment (measured: `HOME`, `LANG`, `PATH`, `PWD`), so a build-time `getenv("GITHUB_TOKEN")` in a CI release build returns null rather than baking the token into a public binary.
 Only `-E<name>` widens it, and `NativeImageInitializationTest` rejects that.
