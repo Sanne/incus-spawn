@@ -156,8 +156,9 @@ public final class SshKeyManager {
                 throw e;
             }
             if (!exited) {
+                // A slow ssh-keygen says nothing about the key either
                 process.destroyForcibly();
-                return false;
+                throw new IOException("ssh-keygen did not derive the public key within 10 seconds");
             }
             var pubKey = new String(process.getInputStream().readAllBytes()).strip();
             if (process.exitValue() != 0 || pubKey.isEmpty()) return false;
@@ -171,8 +172,10 @@ public final class SshKeyManager {
             return true;
         } catch (InterruptedException e) {
             throw e;
-        } catch (Exception e) {
-            return false;
+        } catch (IOException e) {
+            // Only ssh-keygen's answer about the key may delete it, never a failure around it
+            throw new RuntimeException("isx kept its SSH key " + Environment.sshKeyFile()
+                    + ", whose public key it could not write again: " + e.getMessage(), e);
         } finally {
             if (tmpPub != null) {
                 try { Files.deleteIfExists(tmpPub); } catch (IOException ignored) {}
