@@ -228,9 +228,9 @@ public class Tui {
     /** What the instance the details show may control over MCP, when it is a coordinator (#1812). */
     private dev.incusspawn.config.McpScope detailMcpScope;
     /**
-     * Reads what the details need, {@code config.yaml}, the instance's stamps from Incus and for a
-     * coordinator the trusted definitions and {@code mcp.yaml}, off the UI thread; tests queue or
-     * run it inline.
+     * Reads what the details need, {@code config.yaml}, the instance's stamps from Incus, the host
+     * integrations' record files ({@code HostIntegration.registeredWith}) and for a coordinator the
+     * trusted definitions and {@code mcp.yaml}, off the UI thread; tests queue or run it inline.
      */
     java.util.concurrent.Executor detailFilesReader = r -> Thread.ofVirtual().name("tui-detail-files").start(r);
     /** The latest read of the details' files: an earlier one that ends later is dropped. */
@@ -241,9 +241,11 @@ public class Tui {
      * What the details read for {@code instance}: {@code config} null when config.yaml could not
      * be read, {@code stamps} null when Incus could not be asked for the instance's own stamps,
      * {@code trusted} and {@code mcpTemplates} null for an instance that is no coordinator, or
-     * when the definitions or {@code mcp.yaml} could not be read.
+     * when the definitions or {@code mcp.yaml} could not be read. {@code registeredWith} is what
+     * the host integrations' record files name.
      */
     private record DetailFiles(long read, String instance, SpawnConfig config, Map<String, String> stamps,
+                               List<String> registeredWith,
                                Map<String, dev.incusspawn.config.ImageDef> trusted, List<String> mcpTemplates) {}
 
     /** Result of a light refresh, produced off the UI thread. Exactly one of instances/error is set. */
@@ -1466,8 +1468,8 @@ public class Tui {
             // Shown once their files are read, off the UI thread
             detailAccountUses = List.of();
             detailMcpScope = null;
+            detailRegisteredWith = List.of();
             readDetailFiles(selected);
-            detailRegisteredWith = dev.incusspawn.lifecycle.HostIntegration.registeredWith(selected.name());
             mode = Mode.INSTANCE_DETAIL;
             return true;
         }
@@ -2852,6 +2854,13 @@ public class Tui {
             } catch (RuntimeException e) {
                 // As config.yaml: the details go without their accounts
             }
+            // The host integrations' record files, such as herdr's and Rex's, are files on the host too
+            List<String> registeredWith = List.of();
+            try {
+                registeredWith = dev.incusspawn.lifecycle.HostIntegration.registeredWith(name);
+            } catch (RuntimeException e) {
+                // The details go without the section rather than without their read
+            }
             if (coordinator) {
                 try {
                     trusted = dev.incusspawn.config.ImageDef.loadTrusted();
@@ -2861,7 +2870,7 @@ public class Tui {
                     trusted = null;
                 }
             }
-            var files = new DetailFiles(read, name, config, stamps, trusted, templates);
+            var files = new DetailFiles(read, name, config, stamps, registeredWith, trusted, templates);
             // Each read runs on its own thread: an older one that ends later never replaces a newer one
             pendingDetailFiles.accumulateAndGet(files,
                     (held, now) -> held == null || now.read() > held.read() ? now : held);
@@ -2878,6 +2887,7 @@ public class Tui {
         if (selected == null || !selected.name().equals(files.instance())) return false;
         detailAccountUses = accountUsesFor(selected, files.config(), files.stamps());
         detailMcpScope = mcpScopeFor(selected, files);
+        detailRegisteredWith = files.registeredWith();
         return true;
     }
 
