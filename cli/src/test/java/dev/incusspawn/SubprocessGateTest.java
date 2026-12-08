@@ -34,6 +34,8 @@ class SubprocessGateTest {
     private static final String TERMINAL = "hands a child the terminal, which Subprocess does not do yet (#2796 step 2)";
     /** Starts a process meant to outlive isx. */
     private static final String OUTLIVES_ISX = "starts the VM launcher, which outlives isx (#2796 step 2)";
+    /** Leaves what it starts running: a desktop notification, or an opener that waits on the browser it opened. */
+    private static final String LEFT_RUNNING = "leaves its notifier or URL opener running, which Subprocess does not do yet (#2796 step 2)";
 
     /** Who may still start a process without {@code Subprocess}, each with why. */
     static final Map<String, String> EXEMPT = Map.ofEntries(
@@ -45,7 +47,7 @@ class SubprocessGateTest {
             Map.entry("cli/src/main/java/dev/incusspawn/command/ProxyStartCommand.java", TERMINAL),
             Map.entry("cli/src/main/java/dev/incusspawn/command/SetupTokenCapture.java", TERMINAL),
             Map.entry("cli/src/main/java/dev/incusspawn/command/TemplatesCommand.java", TERMINAL),
-            Map.entry("common/src/main/java/dev/incusspawn/Platform.java", NOT_MOVED),
+            Map.entry("common/src/main/java/dev/incusspawn/Platform.java", LEFT_RUNNING),
             Map.entry("common/src/main/java/dev/incusspawn/incus/BridgeSubnetCheck.java", NOT_MOVED),
             Map.entry("common/src/main/java/dev/incusspawn/incus/IncusApi.java", TERMINAL),
             Map.entry("common/src/main/java/dev/incusspawn/lifecycle/RuntimeSetup.java", NOT_MOVED),
@@ -53,8 +55,7 @@ class SubprocessGateTest {
             Map.entry("common/src/main/java/dev/incusspawn/util/MacKeychainTrust.java", NOT_MOVED),
             Map.entry("common/src/main/java/dev/incusspawn/util/TerminalProgress.java", TERMINAL),
             Map.entry("common/src/main/java/dev/incusspawn/vm/VmManager.java", OUTLIVES_ISX),
-            Map.entry("proxy/src/main/java/dev/incusspawn/proxy/McpBridge.java", TERMINAL),
-            Map.entry("proxy/src/main/java/dev/incusspawn/proxy/MitmProxy.java", NOT_MOVED));
+            Map.entry("proxy/src/main/java/dev/incusspawn/proxy/McpBridge.java", TERMINAL));
 
     @Test
     void hostProcessesStartThroughSubprocess() throws IOException {
