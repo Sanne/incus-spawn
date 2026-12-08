@@ -59,11 +59,13 @@ public class ReachabilityGuardFeature implements Feature {
 
     /**
      * Classes that must stay out of the CLI binary on every OS. {@code Arc} is ArC's public entry,
-     * through which Quarkus starts the CDI container. The CLI does not depend on ArC, so the build
-     * reports it as not on the class path until a dependency brings ArC in, and then checks it.
+     * through which Quarkus starts the CDI container, and {@code ArcContainerImpl} is that container,
+     * reachable only when one is started. The CLI does not depend on ArC, so the build reports both
+     * as not on the class path until a dependency brings ArC in, and then checks them.
      */
     static final List<String> CLI_FORBIDDEN_CLASSES = List.of(
-            "io.quarkus.arc.Arc");
+            "io.quarkus.arc.Arc",
+            "io.quarkus.arc.impl.ArcContainerImpl");
 
     /** CLI/build-only classes in {@code common} that must stay out of the proxy binary on every OS. */
     static final List<String> PROXY_FORBIDDEN_CLASSES = List.of(

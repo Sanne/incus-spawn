@@ -445,6 +445,8 @@ It reads the initialization lists name by name, as GraalVM does: a name applies 
 An `--initialize-at-build-time` name that covers an isx class or package fails it too, since it would run that initializer in the builder.
 It also fails if a pom redefines the list.
 A platform's own arguments join it through placeholders a profile sets (`svm.target.name.args`, `macos.plist.args`), because a pom property overrides the file and a platform's private copy is exercised by no build on the other.
+A placeholder's value gets the same checks of its `--initialize-at-run-time` and `--initialize-at-build-time` names, so a profile cannot defer `Platform` or name an isx class at build time through those options for its platform alone.
+The test does not read `-H:ClassInitialization`, so a profile that defers a class through it still passes.
 The CLI's `macos-native` profile carried such a copy until #489, and it had drifted: macOS release builds kept `-R:MaxRAM=128m` after Linux moved to 512m.
 
 `ReachabilityGuardFeature` replaces the earlier `SyscallReachabilityFeature`, which could not fail.
@@ -457,8 +459,9 @@ tamboui's Windows terminal must stay out of the CLI on every OS.
 `PanamaBackend` constructs it only when tamboui's `PlatformConstants.isWindows()` is true.
 The CLI initializes `PlatformConstants` at build time, so the build folds that test to false and prunes the class.
 Nothing else keeps it out, so the guard names it.
-The CLI does not depend on ArC, so the build cannot find ArC's `Arc` class and reports it as not on the class path, distinct from a class it found unreachable.
-The check names that stable public class rather than an implementation class, so it still applies if a dependency ever brings ArC in.
+The CLI does not depend on ArC, so the build cannot find ArC's classes and reports them as not on the class path, distinct from a class it found unreachable.
+The check names ArC's public entry, `Arc`, and its container, `ArcContainerImpl`, which is reachable only when a container is started.
+`ReachabilityGuardFeatureTest` resolves both on the tests' class path, where ArC is, so a rename in ArC fails `mvn test` rather than leaving the check empty if a dependency ever brings ArC in.
 Code reached by mistake still works in the image, so nothing but this guard notices the size and startup work it adds.
 The list of what must be pruned lives in `ReachabilityGuardFeature` alone.
 

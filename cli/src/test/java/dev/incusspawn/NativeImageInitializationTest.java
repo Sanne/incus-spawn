@@ -197,7 +197,7 @@ class NativeImageInitializationTest {
         for (var name : names(arguments, "--initialize-at-build-time")) {
             if (covers(name, OWN_PACKAGE) || name.startsWith(OWN_PACKAGE + ".")) {
                 problems.add("--initialize-at-build-time names " + (name.isEmpty() ? "every class" : name)
-                        + ", which covers isx's own classes and can override their run-time initialization."
+                        + ", which covers isx's own classes and would run their static initializers in the builder."
                         + " Name a class GraalVM must initialize at build time on its own, outside " + OWN_PACKAGE + ".");
             }
         }
