@@ -165,9 +165,18 @@ public final class SshKeyManager {
         // checked here
         if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
         // ssh-keygen refuses a private key others can read, which would read here as an unusable key
-        // and replace it with one no existing instance accepts: the key is isx's own, so it is made 0600
+        // and replace it with one no existing instance accepts: the key is isx's own, so it is made 0600.
+        // A link is left as it is, so the mode of a key a user linked in is never changed behind them,
+        // and so is a key others cannot read (0400, say), which ssh-keygen accepts.
         try {
-            Files.setPosixFilePermissions(Environment.sshKeyFile(), PRIVATE_PERMS);
+            var view = Files.getFileAttributeView(Environment.sshKeyFile(),
+                    java.nio.file.attribute.PosixFileAttributeView.class, java.nio.file.LinkOption.NOFOLLOW_LINKS);
+            var attributes = view == null ? null : view.readAttributes();
+            if (attributes != null && attributes.isRegularFile()
+                    && attributes.permissions().stream().anyMatch(p -> p.name().startsWith("GROUP_") || p.name().startsWith("OTHERS_"))) {
+                // Not followed, so a link put in its place since the read is refused rather than its target changed
+                view.setPermissions(PRIVATE_PERMS);
+            }
         } catch (IOException | UnsupportedOperationException e) {
             // ssh-keygen's answer decides, as before
         }
