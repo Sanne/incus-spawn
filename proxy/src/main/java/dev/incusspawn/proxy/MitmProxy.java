@@ -1620,6 +1620,12 @@ public class MitmProxy {
     }
 
     private final ProofWarningWindow refusedProofWarnings = new ProofWarningWindow();
+    /**
+     * Guards {@link #proofRefresh}, never {@code this}: the event loop takes it for every proof
+     * refresh, and {@link #reload} holds the instance monitor while it lists Incus and waits for
+     * the TLS update, so sharing that monitor would stop the loop for as long as a reload runs.
+     */
+    private final Object proofRefreshLock = new Object();
     private Future<Void> proofRefresh;
     private final java.util.concurrent.atomic.AtomicLong refusedInjections = new java.util.concurrent.atomic.AtomicLong();
     /** Claimed proofs refused after a check, and from an address no instance has, for {@code /activity} (#1586). */
@@ -1688,17 +1694,19 @@ public class MitmProxy {
     }
 
     /** Coalesce worker jobs too, including requests arriving on different event loops. */
-    private synchronized Future<Void> refreshProofs(InstanceRegistry registry) {
-        if (proofRefresh != null) return proofRefresh;
-        var promise = io.vertx.core.Promise.<Void>promise();
-        var refreshed = promise.future();
-        proofRefresh = refreshed;
+    private Future<Void> refreshProofs(InstanceRegistry registry) {
+        io.vertx.core.Promise<Void> promise;
+        synchronized (proofRefreshLock) {
+            if (proofRefresh != null) return proofRefresh;
+            promise = io.vertx.core.Promise.promise();
+            proofRefresh = promise.future();
+        }
         // One timer and one worker for every waiter, with a bounded total wait even if other
         // registry consumers keep refreshing. Ordinary independent credentials never get here.
         refreshProofsWhenDue(registry, promise, System.nanoTime()
                 + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(InstanceRegistry.MISS_REFRESH_INTERVAL_MS
                         + CallerCheck.REFRESH_WAIT_MILLIS));
-        return refreshed;
+        return promise.future();
     }
 
     private void refreshProofsWhenDue(InstanceRegistry registry, io.vertx.core.Promise<Void> promise, long deadline) {
@@ -1727,8 +1735,10 @@ public class MitmProxy {
         });
     }
 
-    private synchronized void releaseProofRefresh(io.vertx.core.Promise<Void> promise) {
-        if (proofRefresh == promise.future()) proofRefresh = null;
+    private void releaseProofRefresh(io.vertx.core.Promise<Void> promise) {
+        synchronized (proofRefreshLock) {
+            if (proofRefresh == promise.future()) proofRefresh = null;
+        }
     }
 
     /**
