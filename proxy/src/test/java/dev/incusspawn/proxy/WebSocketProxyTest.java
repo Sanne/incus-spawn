@@ -86,6 +86,41 @@ class WebSocketProxyTest {
     // Every upstream dial the proxy starts, with the options it dials with
     static final ConcurrentLinkedQueue<WebSocketConnectOptions> upstreamDials = new ConcurrentLinkedQueue<>();
 
+    // The relay's backpressure: a peer that reads slowly holds the writer back
+    static final int CHUNK = 32 * 1024;
+    // Far above what the sockets' and the write queues' buffers hold between the two peers
+    static final long PUMP_LIMIT = 128L * 1024 * 1024;
+    static final java.util.concurrent.atomic.AtomicLong slowReaderReceived = new java.util.concurrent.atomic.AtomicLong();
+    static volatile CompletableFuture<io.vertx.core.http.ServerWebSocket> slowReader = new CompletableFuture<>();
+    static final java.util.concurrent.atomic.AtomicLong firehoseSent = new java.util.concurrent.atomic.AtomicLong();
+
+    /**
+     * Writes binary frames to {@code ws} until {@link #PUMP_LIMIT}, waiting whenever its write queue
+     * is full. A few frames per event-loop turn: Vert.x sees a full socket only between turns.
+     */
+    static void pump(io.vertx.core.http.WebSocketBase ws, java.util.concurrent.atomic.AtomicLong sent) {
+        var chunk = Buffer.buffer(new byte[CHUNK]);
+        for (int i = 0; i < 4 && sent.get() < PUMP_LIMIT && !ws.isClosed(); i++) {
+            ws.writeBinaryMessage(chunk);
+            sent.addAndGet(CHUNK);
+            if (ws.writeQueueFull()) {
+                ws.drainHandler(v -> pump(ws, sent));
+                return;
+            }
+        }
+        if (sent.get() < PUMP_LIMIT && !ws.isClosed()) Vertx.currentContext().runOnContext(v -> pump(ws, sent));
+    }
+
+    /** Waits until {@code sent} stops growing, and gives where it stopped. */
+    private static long stalled(java.util.concurrent.atomic.AtomicLong sent) throws Exception {
+        return Eventually.poll("the writer stops", Duration.ofSeconds(WAIT_SECONDS), () -> {
+            long before = sent.get();
+            // pause is the test: a writer held back makes no progress over it
+            Thread.sleep(500);
+            return before > 0 && sent.get() == before ? before : null;
+        });
+    }
+
     @BeforeAll
     static void startProxy() throws Exception {
         origHome = System.getProperty("user.home");
@@ -123,6 +158,18 @@ class WebSocketProxyTest {
                 // Speaks first, in the handshake's own event-loop turn: the proxy must
                 // not lose a frame that reaches it before it has wired the relay
                 ws.writeTextMessage("greeting");
+            }
+            if (ws.path().startsWith("/v1/slow-reader")) {
+                // Reads nothing until the test lets it, as a peer that cannot keep up
+                ws.pause();
+                ws.binaryMessageHandler(buf -> slowReaderReceived.addAndGet(buf.length()));
+                slowReader.complete(ws);
+                return;
+            }
+            if (ws.path().startsWith("/v1/firehose")) {
+                // Writes as fast as the proxy takes it
+                pump(ws, firehoseSent);
+                return;
             }
             ws.textMessageHandler(msg -> {
                 if ("close-with-4008".equals(msg)) {
@@ -279,6 +326,45 @@ class WebSocketProxyTest {
             proxy.upstreamWsPort = port;
             proxy.upstream.clearUpstreamOverride("api.openai.com");
         }
+    }
+
+    @Test
+    void anUpstreamThatReadsSlowlyHoldsTheClientBack() throws Exception {
+        slowReader = new CompletableFuture<>();
+        slowReaderReceived.set(0);
+        var client = createClient();
+        var sent = new java.util.concurrent.atomic.AtomicLong();
+        connect(client, connectOptions("/v1/slow-reader"), ws -> pump(ws, sent));
+        var upstreamWs = slowReader.get(WAIT_SECONDS, TimeUnit.SECONDS);
+
+        long held = stalled(sent);
+        assertTrue(held < PUMP_LIMIT, "The proxy stops reading the client while upstream's write queue is full, "
+                + "rather than queueing all " + PUMP_LIMIT + " bytes; the client sent " + held);
+
+        serverVertx.runOnContext(v -> upstreamWs.resume());
+        waitUntil(() -> slowReaderReceived.get() == PUMP_LIMIT);
+        assertEquals(PUMP_LIMIT, slowReaderReceived.get(), "Once upstream reads again, every byte arrives");
+        close(client);
+    }
+
+    @Test
+    void aClientThatReadsSlowlyHoldsUpstreamBack() throws Exception {
+        firehoseSent.set(0);
+        var client = createClient();
+        var received = new java.util.concurrent.atomic.AtomicLong();
+        var clientWs = connect(client, connectOptions("/v1/firehose"), ws -> {
+            ws.pause();
+            ws.binaryMessageHandler(buf -> received.addAndGet(buf.length()));
+        });
+
+        long held = stalled(firehoseSent);
+        assertTrue(held < PUMP_LIMIT, "The proxy stops reading upstream while the client's write queue is full, "
+                + "rather than queueing all " + PUMP_LIMIT + " bytes; upstream sent " + held);
+
+        clientContext.runOnContext(v -> clientWs.resume());
+        waitUntil(() -> received.get() == PUMP_LIMIT);
+        assertEquals(PUMP_LIMIT, received.get(), "Once the client reads again, every byte arrives");
+        close(client);
     }
 
     @Test

@@ -363,6 +363,7 @@ Key design:
 - WebSocket passthrough: handles Upgrade requests by establishing an upstream WebSocket connection (with credential injection via both Anthropic auth and tool proxy lookup), then relaying frames bidirectionally with keepalive pings and close-code propagation.
   A host that `ISX_BENCH_UPSTREAM` overrides is dialled at the override's address, with the real host in the `Host` header (a WebSocket client reads `setServer` only when no host is set), so `bench/run.sh --load=websocket` reaches its stub.
   `routeWebSocket` is the `webSocketHandshakeHandler`: it decides the `ServerWebSocketHandshake` once the caller's account is resolved, and dials only once `accept()` has succeeded, i.e. Netty validated the handshake (#972); keep any new rejection (e.g. `reject(502)`) before the `accept()`.
+  Each leg pauses the other while its write queue is full (`relayFrames`); a new relay of frames does the same, or a slow reader fills the shared proxy's heap.
   Used by Codex CLI for `api.openai.com`
 - **Vert.x 5 rules that the compiler does not enforce** (full record in `docs/dev/QUARKUS-4.md`):
   - Every path through `routeWebSocket` must `accept()` or `reject()` the `ServerWebSocketHandshake`: Vert.x 5 leaves an undecided one, even one whose handler threw, hanging until the MITM idle timeout.
