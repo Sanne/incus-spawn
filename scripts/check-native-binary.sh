@@ -56,6 +56,19 @@ else
     echo "Warning: cannot isolate /etc/passwd via unshare; skipping foreign-passwd home override" >&2
 fi
 
+# Without a namespace the binary reads its home from the real /etc/passwd entry. When that is
+# BUILDER_HOME (a developer building as themselves), a trace naming it proves nothing, so only
+# then is the builder HOME check skipped; a different builder home (/root in the builder
+# container) is still checked.
+SKIP_BUILDER_HOME=0
+if [ "$NS_MODE" = "none" ]; then
+    PASSWD_HOME=$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f6 || true)
+    if [ "${PASSWD_HOME%/}" = "$BUILDER_HOME" ]; then
+        SKIP_BUILDER_HOME=1
+        echo "Warning: builder HOME ($BUILDER_HOME) is this user's own home; skipping the builder HOME check" >&2
+    fi
+fi
+
 WORK=$(mktemp -d /tmp/isx-foreign-check.XXXXXX)
 cleanup() {
     if [ "$NS_MODE" = "sudo" ]; then
@@ -97,7 +110,7 @@ fail() {
 
 check_no_builder_paths() {
     local label="$1" trace="$2"
-    if [ -n "$BUILDER_HOME" ] && [ "$BUILDER_HOME" != "/" ]; then
+    if [ "$SKIP_BUILDER_HOME" -eq 0 ] && [ -n "$BUILDER_HOME" ] && [ "$BUILDER_HOME" != "/" ]; then
         if grep -F -- "$BUILDER_HOME" "$trace" >/dev/null; then
             fail "$label touched builder HOME ($BUILDER_HOME):"
             grep -F -- "$BUILDER_HOME" "$trace" | head -n 10 | sed 's/^/  /' >&2
