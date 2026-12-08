@@ -229,14 +229,25 @@ QEMU rejects unknown device properties, so this needs QEMU 5.1 or later.
 
 **Capabilities**: `lxc.cap.drop =` (don't drop any — the container is the security boundary).
 
-**Masked `/dev/.incus-mounts`**: Incus mounts a tmpfs at `/dev/.incus-mounts` for device-mount tracking, owned by the host's root (which maps to `nobody` inside the user namespace) with mode 0711.
-Container-root cannot open it, and crun fails when setting up `/dev` for a nested container.
-A systemd oneshot service (`mask-incus-mounts.service`) bind-mounts a clean tmpfs over it on every boot, with `ConditionPathIsDirectory` so it is silently skipped outside an Incus container.
+**The podman tool masks `/dev/.incus-mounts` in rootful mode** (#3010).
+Incus mounts its staging directory for hot-plugged disks there, owned by the host's root (which maps to `nobody` inside the instance) with mode 0711, so the instance's root cannot list it.
+Rootful podman's `--privileged` (Testcontainers' Ryuk) opens every directory under `/dev`, and fails on that one: podman skips LXD's `.lxd-mounts` but not `.incus-mounts`.
+The tool's `isx-podman-incus-mounts.service` lays a small tmpfs named `isx-podman-mask` over it at every boot, before podman can start, and does nothing outside an Incus container.
+What it gives up: Incus moves an unshifted disk into a running container through that directory, so such a hot-plug fails under the mask.
+isx's own hot-plugs into running containers are shifted on Linux, and an idmapped mount does not pass there.
+On macOS a build's repository references are unshifted, so the build lifts the mask, by that name and never Incus's mount beneath it, for each one it attaches, and lays it again once the disk is in place (`RepoCloner.UNCOVER_STAGING_DIRECTORY`).
+It lives in the podman tool, not in every image, until a podman that skips `.incus-mounts` ships; rootless podman does not need it.
+
+**AppArmor's user namespace restriction** (`/etc/sysctl.d/99-incus-spawn-userns.conf`, written by `isx init podman` only after a yes, #3010).
+Ubuntu 24.04 and later set `kernel.apparmor_restrict_unprivileged_userns=1`, which refuses user namespaces to unconfined programs.
+Incus adds `userns` to each container's AppArmor profile, but `security.nesting=true` stacks profiles and the nested runtime runs unconfined, so podman fails with `clone: Permission denied`.
+The switch is the host's, so lifting it removes the restriction for every program there, not only in instances.
+So only the step `isx init podman` lifts it, after a question that says so, where Enter and no terminal are no (`HostSetup.offerUserNamespaces`).
+It is a step of the menu, never a question in the setup, which asks nothing (design/init.md); a first run's setup names the step where the host needs it, and `isx doctor` notes it.
+A yes is kept in its own file, which the proxy step of later runs applies again without asking.
+A host without AppArmor has no such switch, and is not asked.
 
 **Host sysctl relaxation** (`/etc/sysctl.d/99-incus-spawn.conf`, applied by `isx init`):
-- `kernel.apparmor_restrict_unprivileged_userns = 0` — allow user namespace creation inside containers.
-Incus adds `userns` to each container's AppArmor profile, but `security.nesting=true` enables AppArmor stacking, and the inner namespace runs `unconfined`.
-The sysctl blocks unconfined processes regardless of the outer profile, so podman, Testcontainers and any nested container runtime fail with `clone: Permission denied` without it.
 - `kernel.perf_event_paranoid = -1` — unrestricted perf profiling (kernel-inclusive sampling, hardware counters where available)
 
 **Kernel same-page merging** (`/etc/tmpfiles.d/incus-spawn-ksm.conf`, applied by `isx init` on Linux): sets `/sys/kernel/mm/ksm/run` to 1.

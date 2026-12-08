@@ -146,7 +146,8 @@ public class InitCommand extends BaseCommand {
             Map.entry("ca", "Generates a custom Certificate Authority for the MITM proxy. Containers trust this CA so the proxy can intercept HTTPS and inject credentials transparently."),
             Map.entry("ssh-key", "Generates a dedicated SSH key pair used only by isx to connect to containers. This is separate from your personal SSH keys and won't interfere with them. Your ~/.ssh/config is updated automatically."),
             Map.entry("git-remote-helper", "Puts the git-remote-isx helper beside a JVM install of isx, so git can reach instances as remotes."),
-            Map.entry("vm", "Incus runs in a small Linux VM on macOS: init downloads its appliance when it is missing and starts it."));
+            Map.entry("vm", "Incus runs in a small Linux VM on macOS: init downloads its appliance when it is missing and starts it."),
+            Map.entry("podman", "Lets instances run containers of their own (podman, Docker, Testcontainers) on a Linux host whose AppArmor restricts user namespaces, as Ubuntu's does. Lifting the restriction applies to every program on the host, so this step asks first."));
 
     /** A step's hint, broken into lines that fit under its header. */
     private static String[] hint(String text) {
@@ -1266,14 +1267,15 @@ public class InitCommand extends BaseCommand {
      * The steps a person runs when they need them, by name ({@code isx init <step>}), and from the
      * menu a re-run shows (#2407): each asks a question only an established user can answer.
      */
-    static final List<String> DEFERRED = List.of("credentials", "search-paths", "code-directories", "mcp");
+    static final List<String> DEFERRED = List.of("credentials", "search-paths", "code-directories", "mcp", "podman");
 
     /** What each of {@link #DEFERRED} is for, in one line of the menu. */
     static final Map<String, String> PURPOSE = Map.of(
             "credentials", "The accounts isx adds to the requests of instances",
             "search-paths", "Where isx finds templates and tools of your own",
             "code-directories", "Your Git repositories, for fast clones and remotes",
-            "mcp", "Templates an agent may make instances from, over MCP");
+            "mcp", "Templates an agent may make instances from, over MCP",
+            "podman", "Podman, Docker and Testcontainers inside instances");
 
     /** Whether this run is init again at a terminal, which shows {@link #DEFERRED} as a menu rather than asking each. */
     boolean rerun;
@@ -1291,6 +1293,7 @@ public class InitCommand extends BaseCommand {
             case "mcp" -> mcpStep();
             case "search-paths" -> searchPathsStep();
             case "code-directories" -> codeDirectoriesStep();
+            case "podman" -> podmanStep();
             default -> throw new IllegalArgumentException(id);
         };
     }
@@ -3391,6 +3394,7 @@ public class InitCommand extends BaseCommand {
                 searchPathsStep(),
                 codeDirectoriesStep(),
                 mcpStep(),
+                podmanStep(),
                 dnsStep(),
                 service);
     }
@@ -3422,6 +3426,19 @@ public class InitCommand extends BaseCommand {
                 + " run commands in them, and hand tasks to the agents inside them."
                 + " An agent cannot approve a template itself."),
                 this::setupMcp, this::planMcp, PURPOSES.get("mcp"));
+    }
+
+    /**
+     * Podman and Docker (#3010): whether to lift AppArmor's user namespace restriction, which
+     * containers inside instances need, on a host that has it on. A first run leaves it for the
+     * menu, as it does the steps after Credential Setup: it writes as root, and the first run's one
+     * sudo prompt comes after its questions.
+     */
+    InitStep podmanStep() {
+        return new InitStep("podman", "Podman and Docker", hint("Podman, Docker and Testcontainers inside "
+                + machines() + " need user namespaces. On a host whose AppArmor restricts them, as Ubuntu's does,"
+                + " this step asks whether to lift that restriction, which applies to every program on the host."),
+                () -> host().offerUserNamespaces(prompts()), () -> host().planUserNamespaces(), PURPOSES.get("podman"));
     }
 
     /** What the proxy service is for, under Linux's service step and the full walk's question about it. */

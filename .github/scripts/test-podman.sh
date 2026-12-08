@@ -169,6 +169,19 @@ echo "  Cleaning up..."
 su -l agentuser -c "podman rm -f test-pg" >/dev/null 2>&1
 
 echo ""
+echo "[8] Rootful privileged podman (Testcontainers' Ryuk)"
+# The podman tool's rootful mode hides /dev/.incus-mounts, which podman's
+# privileged device scan cannot open: this run fails without it.
+echo "  /dev/.incus-mounts: $(stat -c '%U:%G %a' /dev/.incus-mounts 2>&1)"
+privileged_out=""
+for attempt in 1 2 3; do
+    privileged_out=$(podman run --rm --quiet --privileged docker.io/library/alpine echo hello 2>&1) && break
+    echo "  attempt $attempt: $privileged_out"
+    sleep 2
+done
+assert_eq "rootful podman run --privileged" "hello" echo "$privileged_out"
+
+echo ""
 echo "========================================"
 TOTAL=$((PASS + FAIL))
 printf " Results: \033[1m%d/%d passed\033[0m" "$PASS" "$TOTAL"

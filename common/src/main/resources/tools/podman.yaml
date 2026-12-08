@@ -41,7 +41,23 @@ run:
         > /etc/tmpfiles.d/podman-docker.conf &&
       mkdir -p /etc/systemd/system/podman.socket.d &&
       printf '[Socket]\nSocketMode=0666\n' \
-        > /etc/systemd/system/podman.socket.d/override.conf
+        > /etc/systemd/system/podman.socket.d/override.conf &&
+      # Rootful --privileged (Testcontainers' Ryuk) opens every directory under /dev, and Incus's
+      # /dev/.incus-mounts is not readable by the instance's root: podman skips .lxd-mounts
+      # but not .incus-mounts. A small tmpfs over it lets podman read it. Incus moves mounts
+      # into a running instance through that directory, so only rootful podman's instances
+      # hide it, until a podman that skips it ships (design/instances.md).
+      printf '%s\n' '[Unit]' \
+        'Description=Hide /dev/.incus-mounts from rootful podman' \
+        'ConditionPathIsDirectory=/dev/.incus-mounts' \
+        'DefaultDependencies=no' \
+        'Before=sysinit.target podman.socket podman.service podman-restart.service shutdown.target' \
+        'Conflicts=shutdown.target' \
+        '[Service]' 'Type=oneshot' 'RemainAfterExit=yes' \
+        'ExecStart=/usr/bin/mount -t tmpfs -o mode=0755,size=4k isx-podman-mask /dev/.incus-mounts' \
+        '[Install]' 'WantedBy=sysinit.target' \
+        > /etc/systemd/system/isx-podman-incus-mounts.service &&
+      systemctl enable --now isx-podman-incus-mounts.service
     else
       # Rootless: enable user socket via lingering session
       mkdir -p /home/agentuser/.config/systemd/user/sockets.target.wants &&

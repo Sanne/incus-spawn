@@ -121,6 +121,30 @@ class RepoCloner {
         }
     }
 
+    /**
+     * The source name of the tmpfs the {@code podman} tool's rootful mode lays over Incus's
+     * {@code /dev/.incus-mounts}, which podman's privileged device scan cannot read (#3010).
+     * Its unit in {@code tools/podman.yaml} mounts it under this name, so isx lifts its own mask
+     * and never Incus's mount beneath it.
+     */
+    static final String INCUS_MOUNTS_MASK = "isx-podman-mask";
+
+    /** Unmounts that mask when it is the topmost mount there, saying so, and does nothing otherwise. */
+    static final String UNCOVER_STAGING_DIRECTORY = "if [ \"$(findmnt -n -o SOURCE --mountpoint /dev/.incus-mounts 2>/dev/null"
+            + " | tail -n 1)\" = " + INCUS_MOUNTS_MASK + " ]; then umount /dev/.incus-mounts && echo uncovered; fi";
+
+    /** Lays the mask again, as the podman tool's unit does at boot. */
+    static final String COVER_STAGING_DIRECTORY = "mount -t tmpfs -o mode=0755,size=4k " + INCUS_MOUNTS_MASK + " /dev/.incus-mounts";
+
+    /**
+     * Whether Incus hot-plugs this disk into a running instance through its staging directory: an
+     * unshifted disk into a container, as on macOS. A shifted one is moved in by an idmapped
+     * mount, which does not pass there, and a VM has no such directory.
+     */
+    static boolean passesStagingDirectory(MachineType machineType, java.util.List<String> deviceArgs) {
+        return machineType == MachineType.CONTAINER && !deviceArgs.contains("shift=true");
+    }
+
     /** Attaches and detaches the host references of one {@link #cloneRepos} run. */
     interface ReferenceMounts {
         /** Attach {@code ref}, returning it, or a skipped reference saying why the repo clones from the network. */
@@ -160,11 +184,18 @@ class RepoCloner {
             var refArgs = new java.util.ArrayList<>(java.util.List.of(
                     "source=" + ref.source(), "path=" + ref.containerPath(), "readonly=true"));
             HostResourceSetup.addShiftIfSupported(refArgs, machineType);
+            var staged = passesStagingDirectory(machineType, refArgs);
             while (true) {
                 slots.acquire();
                 try {
                     synchronized (this) {
-                        incus.deviceAdd(container.name(), ref.deviceName(), "disk", refArgs.toArray(String[]::new));
+                        var uncovered = staged && uncoverStagingDirectory();
+                        try {
+                            incus.deviceAdd(container.name(), ref.deviceName(), "disk", refArgs.toArray(String[]::new));
+                        } finally {
+                            // The disk is in place once the add returns: a prime may run podman --privileged
+                            if (uncovered) container.sh(COVER_STAGING_DIRECTORY);
+                        }
                         attached.add(idx);
                     }
                     return ref;
@@ -176,6 +207,23 @@ class RepoCloner {
                             : "could not mount the host reference: " + e.getMessage());
                 }
             }
+        }
+
+        /** Whether the build was found without the podman tool's mask: it is then never asked again. */
+        private boolean unmasked;
+
+        /**
+         * Lifts the podman tool's mask from Incus's staging directory, if the build's template
+         * laid it there, and says whether it did: Incus moves an unshifted disk into a running
+         * container through that directory, so under the mask the reference would not mount
+         * (#3010). The caller lays it again once the disk is in place.
+         */
+        private boolean uncoverStagingDirectory() {
+            if (unmasked) return false;
+            // A failure to lift shows in the attach that follows, which then clones from the network
+            var uncovered = container.sh(UNCOVER_STAGING_DIRECTORY).stdout().contains("uncovered");
+            if (!uncovered) unmasked = true;
+            return uncovered;
         }
 
         public synchronized boolean detach(int idx) {

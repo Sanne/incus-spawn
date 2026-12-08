@@ -113,6 +113,14 @@ class InitAgainTranscriptsTest {
                     init.runOne("mcp");
                     init.runOne("mcp");
                 }));
+        // isx init podman on a host whose AppArmor restricts user namespaces: the question, then Enter (#3010)
+        f.add(new Flow("16-alone-podman-restricted", "isx init podman at a terminal, AppArmor restricting user namespaces; Enter",
+                false, true, new ScriptedPrompts().line(""), init -> {
+                    var restriction = init.root.resolve(HostSetup.USERNS_RESTRICTION.substring(1));
+                    Files.createDirectories(restriction.getParent());
+                    Files.writeString(restriction, "1\n");
+                    init.runOne("podman");
+                }));
         return f;
     }
 

@@ -131,7 +131,7 @@ class InitPlanTest {
         assertTrue(init.ran.contains("git-remote-helper"));
         assertEquals(run, ids(init.planSteps(false)));
         assertEquals(List.of("dependencies", "incus", "subids", "storage-network", "firewall", "mitm-proxy", "ssh-key",
-                "credentials", "git-remote-helper", "search-paths", "code-directories", "mcp", "dns", "proxy-service"),
+                "credentials", "git-remote-helper", "search-paths", "code-directories", "mcp", "podman", "dns", "proxy-service"),
                 ids(init.planSteps(false)));
     }
 
@@ -311,6 +311,82 @@ class InitPlanTest {
         assertEquals(InitPlan.State.PENDING, init.host().planHostSysctls(conf).state());
         Files.writeString(conf, HostSetup.SYSCTL_CONTENT);
         assertEquals(InitPlan.State.DONE, init.host().planHostSysctls(conf).state());
+    }
+
+    // ── AppArmor's user namespace restriction (#3010) ──────────────────────────────
+
+    private static final String USERNS_INSTALL = "sudo install -m 0644 ";
+    private static final String USERNS_APPLY = "sudo sysctl -p " + HostSetup.USERNS_CONF;
+
+    private static void restriction(Path root, String value) throws Exception {
+        var file = root.resolve(HostSetup.USERNS_RESTRICTION.substring(1));
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, value + "\n");
+    }
+
+    /** A kernel without AppArmor, or with the restriction off, is not asked anything and nothing is run. */
+    @Test
+    void aHostWithoutTheRestrictionIsNotAskedAboutUserNamespaces(@TempDir Path root) throws Exception {
+        for (var value : new String[] {null, "0"}) {
+            var init = init(root);
+            if (value != null) restriction(root, value);
+            var prompts = new ScriptedPrompts();
+            RecordingOutput.during(() -> init.host().offerUserNamespaces(prompts));
+            RecordingOutput.during(() -> init.host().applyAgreedUserNamespaces());
+            assertEquals(List.of(), prompts.conversation(), String.valueOf(value));
+            assertEquals(List.of(), init.ran, String.valueOf(value));
+            assertEquals(InitPlan.State.DONE, init.host().planUserNamespaces().state());
+            assertEquals(InitPlan.State.DONE, init.host().planAgreedUserNamespaces().state());
+        }
+    }
+
+    /** Lifting the restriction reaches every program on the host, so Enter and no terminal leave it on (Sanne, #3010). */
+    @Test
+    void theUserNamespaceRestrictionIsLiftedOnlyAfterAYes(@TempDir Path root) throws Exception {
+        restriction(root, "1");
+        var init = init(root);
+        var plan = init.host().planUserNamespaces();
+        assertEquals(InitPlan.State.OPTIONAL, plan.state());
+        assertTrue(plan.asks(), "the plan says it asks");
+        assertTrue(plan.changes().stream().noneMatch(c -> c.who() == InitPlan.Who.SUDO), "the --no-sudo script never lifts it");
+
+        // The proxy step asks nothing (design/init.md): only the Nested Containers step asks
+        RecordingOutput.during(() -> init.host().applyAgreedUserNamespaces());
+        assertEquals(List.of(), init.ran);
+        assertEquals(InitPlan.State.DONE, init.host().planAgreedUserNamespaces().state());
+
+        var enter = ScriptedPrompts.lines("");
+        RecordingOutput.during(() -> init.host().offerUserNamespaces(enter));
+        assertEquals(List.of(), init.ran, "Enter is No");
+        var said = String.join(" ", enter.conversation());
+        assertTrue(said.contains("every program on the host"), "the question says it is the whole host's: " + said);
+        for (var line : enter.conversation()) assertTrue(line.length() <= Lines.WIDTH, line);
+
+        var output = RecordingOutput.during(() -> init.host().offerUserNamespaces(null));
+        assertEquals(List.of(), init.ran, "nobody to ask");
+        assertTrue(output.lines().contains("sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0"), output.lines().toString());
+
+        RecordingOutput.during(() -> init.host().offerUserNamespaces(ScriptedPrompts.lines("y")));
+        assertEquals(2, init.ran.size(), init.ran.toString());
+        assertTrue(init.ran.getFirst().startsWith(USERNS_INSTALL) && init.ran.getFirst().endsWith(" " + HostSetup.USERNS_CONF),
+                init.ran.toString());
+        assertEquals(USERNS_APPLY, init.ran.getLast());
+    }
+
+    /** A yes is kept in isx's file: the proxy step applies it again without asking, and so does the --no-sudo script. */
+    @Test
+    void aYesGivenBeforeIsAppliedWithoutAsking(@TempDir Path root) throws Exception {
+        restriction(root, "1");
+        var init = init(root);
+        var conf = root.resolve(HostSetup.USERNS_CONF.substring(1));
+        Files.createDirectories(conf.getParent());
+        Files.writeString(conf, HostSetup.USERNS_CONTENT);
+
+        assertEquals(InitPlan.State.DONE, init.host().planUserNamespaces().state());
+        var plan = init.host().planAgreedUserNamespaces();
+        assertEquals(List.of(USERNS_APPLY), plan.changes().stream().map(InitPlan.Change::command).toList());
+        RecordingOutput.during(() -> init.host().applyAgreedUserNamespaces());
+        assertEquals(List.of(USERNS_APPLY), init.ran);
     }
 
     @Test
