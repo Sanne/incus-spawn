@@ -822,7 +822,7 @@ public final class InstanceLifecycle {
         });
         if (ssh) {
             try {
-                RuntimeSetup.ensureSshHostEntry(name, instance, answer[0]);
+                RuntimeSetup.ensureSshHostEntry(name, instance, answer[0], out);
             } catch (RuntimeException e) {
                 // A convenience: the instance is up, and isx shell still reaches it
                 out.warn(sshEntryNotWritten(name, e.getMessage()), sshEntryNotWrittenAdvice(name));

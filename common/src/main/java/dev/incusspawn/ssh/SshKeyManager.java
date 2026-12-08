@@ -53,6 +53,28 @@ public final class SshKeyManager {
     }
 
     /**
+     * The private key when it exists but this user cannot read it, as a {@code sudo isx} leaves it,
+     * else null. {@link #exists()} counts such a pair, and instances accept its public half, but
+     * ssh then fails with {@code Permission denied} (#3075). One {@code access(2)} for a key this
+     * user reads, and a {@code stat} only for one it does not, to tell an unreadable key from none.
+     */
+    public static Path unreadableKey() {
+        var key = Environment.sshKeyFile();
+        return !Files.isReadable(key) && Files.exists(key) ? key : null;
+    }
+
+    /**
+     * The command that makes isx's SSH files this user's again: the whole directory, since the
+     * {@code sudo isx} that left the key root's may have written the Host block config and the
+     * host-key pins there too, which isx then cannot write.
+     */
+    public static String unreadableKeyAdvice() {
+        var dir = Container.shellQuote(Environment.sshDir().toString());
+        var key = Container.shellQuote(Environment.sshKeyFile().toString());
+        return "Run sudo chown -R \"$USER\" " + dir + " && chmod 600 " + key + " to make isx's SSH files yours again.";
+    }
+
+    /**
      * Generate an ed25519 key pair if one does not already exist.
      */
     public static void ensureKeyPairExists() {
@@ -73,11 +95,9 @@ public final class SshKeyManager {
                 // ssh-keygen fails on a key it cannot read just as on a corrupt one, so an unreadable
                 // key (say root's, left by a sudo isx) is kept: deleting it would cut every instance
                 if (!Files.isReadable(Environment.sshKeyFile())) {
-                    var key = Environment.sshKeyFile();
-                    var quoted = Container.shellQuote(key.toString());
-                    throw new RuntimeException("isx cannot read its SSH key " + key + ". "
+                    throw new RuntimeException("isx cannot read its SSH key " + Environment.sshKeyFile() + ". "
                             + "Every instance trusts that key, so isx keeps it rather than making a new one. "
-                            + "Run sudo chown \"$USER\" " + quoted + " && chmod 600 " + quoted + " to make the key yours again.");
+                            + unreadableKeyAdvice());
                 }
                 // ssh-keygen refuses a key with a passphrase just as a corrupt one when it cannot ask,
                 // so such a key (one a person protected) is kept, with what makes it usable

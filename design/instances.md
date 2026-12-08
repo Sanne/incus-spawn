@@ -436,6 +436,9 @@ incus-spawn manages a dedicated SSH key pair, per-instance SSH configuration and
    isx tells such a key from a damaged one by how the key file says it is encrypted: OpenSSH's cipher and KDF fields, or the PEM and PKCS#8 markers.
    isx passes `ssh-keygen` an empty passphrase so it never prompts.
    A key `ssh-keygen` then refuses as having a passphrase or being damaged, which it cannot tell apart, is kept too, and isx names both ways out (#3081).
+   A pair whose `.pub` is there counts as present even when isx cannot read the private key, so instances still accept it and `ssh` fails with `Permission denied`.
+   `isx doctor`, and each branch or start that gives an instance its Host block, then warn (#3075).
+   That warning and the error above advise a `chown -R` of the whole SSH directory, since the `sudo isx` that left the key root's may have left the Host block config and the host-key pins root's too.
 2. **`isx branch`** (via `RuntimeSetup.injectSshKeyIfAvailable`): injects the managed public key and the user's first default key (`~/.ssh/id_ed25519.pub`, `id_ecdsa.pub` or `id_rsa.pub`) into the container's `authorized_keys`.
    The setup script writes that file whole as agentuser through `runuser` (`RuntimeSetup.WRITE_KEYS`), never as root (#1698).
    A branch of an instance copies the `~/.ssh` agentuser owns, so a symlink planted there must not steer a root write in the copy.
