@@ -61,7 +61,15 @@ reaches_through_proxy() {
     done
     return 1
 }
-cannot_reach_through_proxy() { ! connects_through_proxy "$@"; }
+# A masked device leaves nothing listening on the port, so the only no-egress answer is curl's
+# "connection refused" (7). A timeout (28) means something listened and its connection out hung,
+# as in #3045: a leak that this check would otherwise pass. Any other exit is Incus or the guest
+# failing to run curl, which shows nothing either.
+cannot_reach_through_proxy() {
+    local rc=0
+    connects_through_proxy "$@" || rc=$?
+    [ "$rc" -eq 7 ] || { echo "  :$2 answered with curl exit $rc, not 7 (refused)" >&2; return 1; }
+}
 has_nic() { [ -n "$(nics "$1")" ]; }
 stamped() { [ "$(incus config get "$1" user.incus-spawn.network-mode)" = "$2" ]; }
 only_loopback() { [ "$(incus exec "$1" -- ls /sys/class/net)" = "lo" ]; }
