@@ -849,6 +849,9 @@ Additional differences:
   On Fedora `/tmp` is a tmpfs, so an IDE or a JDK of a few GB extracted there would sit in the host's memory until the copy ends.
   A file exposed by `destination_file` is staged in such a directory as a hard link to the cached file, which writes no second copy of it.
   It is copied instead when the staging's `chmod -R a+rX` would change the cached file's mode, which a link shares.
+  What runs in the guest after the archive or the mount arrives (the directory, the extraction or the copy, the permissions and the links) is one checked `sh -c` with every path quoted, so a failed step fails the build and a path with a space or a quote stays one word.
+  With `extract_in_container`, that script removes the pushed archive on exit, whether or not `tar` succeeded.
+  Its permissions step leaves the mount points below the extraction directory alone, since `chmod -R` fails on a read-only host resource mounted there (`YamlToolSetup.readableOutsideMounts`).
 
 None of this applies to `type: kvm`, which builds a **container**: `effectiveMachineType()` returns `MachineType.CONTAINER` for `kvm`, since `BuildCommand.InstanceType` maps both `container` and `kvm` to `MachineType.CONTAINER`.
 The type is stamped as the template's `instance-mode`, and `isx branch` then passes the host's `/dev/kvm` (and `/dev/vhost-vsock`) in as `unix-char` devices (`KvmPassthrough`) so the branch can run VMs itself; `--no-kvm` opts a branch out.
