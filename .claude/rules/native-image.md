@@ -100,7 +100,7 @@ In a native image a sub-poller started during `Poller`'s static initializer can 
 
 ## Log records never look up the host name (#3030)
 
-Each entry point calls `LogHostName.set()` before it starts any virtual thread, and a new entry point does too: first thing in `IncusSpawn.main`, and in `ProxyMain.run`, which Quarkus calls after starting on platform threads.
-Without it the first log record made on a virtual thread fails `HostName`'s initialization in a native image, and every record after it throws into the code that logged.
-`isx mcp` handles every tool call on a virtual thread (design/native-image.md "Log records never look up the host name").
-`build-native-cli` runs `scripts/native-log-check/native-log-check.sh`, which needs the failure without the call and its absence with it.
+Keep `quarkus.log.min-level=WARN` in the CLI's `application.properties`: it is read when the image is built, and without it the JDK logs a DEBUG event whenever isx parses a certificate.
+Each entry point calls `LogHostName.set()` before it starts any virtual thread, and a new entry point does too: in `IncusSpawn.main`, and in `ProxyMain.run`, which Quarkus calls after starting on platform threads.
+Without either, the first log record made on a virtual thread fails `HostName`'s initialization in a native image, and every record after it throws into the code that logged; `isx mcp` handles every tool call on a virtual thread (design/native-image.md "Log records never look up the host name").
+`isx-integration-tests-native` runs `.github/scripts/test-mcp-delegate.sh`, and `build-native-cli` runs `scripts/native-log-check/native-log-check.sh`, which needs the failure without the call and its absence with it.
