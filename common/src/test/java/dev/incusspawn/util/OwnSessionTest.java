@@ -79,8 +79,10 @@ class OwnSessionTest {
     @Test
     void whatItStartsDuringTheGraceIsStoppedToo(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
         var pidFile = dir.resolve("pid");
+        // The shell's child ignores SIGTERM, so the shell's wait ends only by the shell's own SIGTERM, which runs the trap.
+        // Were the child to die of its own SIGTERM first, the shell could leave its wait and exit before its SIGTERM came (#3033).
         var process = new ProcessBuilder("sh", "-c",
-                "trap 'sleep 60 & echo $! > \"" + pidFile + "\"; wait' TERM; echo ready; sleep 60 & wait").start();
+                "trap 'sleep 60 & echo $! > \"" + pidFile + "\"; wait' TERM; (trap '' TERM; echo ready; exec sleep 60) & wait").start();
         try {
             assertEquals("ready", new java.io.BufferedReader(new java.io.InputStreamReader(process.getInputStream())).readLine());
             OwnSession.stop(List.of(process));
