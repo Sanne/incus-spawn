@@ -279,7 +279,7 @@ Its line has no `-`, so if the map ever shrinks below that, `systemd-sysctl.serv
 Writing the range at every start would fix older instances without a rebuild, but it adds work to the start path for a setting that belongs to the image.
 `setcap cap_net_raw+p` on `ping` is not used: a file capability in an unprivileged container is tied to the namespace's root ID, and it gives every user raw sockets rather than ICMP echo.
 
-**DNS**: systemd-resolved disabled, `/etc/resolv.conf` points at Incus bridge gateway (`incusbr0`), immutable via `chattr +i`.
+**DNS**: systemd-resolved disabled, `/etc/resolv.conf` points at Incus bridge gateway (`incusbr0`).
 
 **Terminal title**: The host terminal title is set to `isx:<containername>` during `isx shell` sessions (via OSC escape sequences), and to `isx` while the TUI holds the terminal.
 Each first saves the title it found on xterm's title stack (`Output.pushWindowTitle`) and restores it when it ends, so leaving a shell gives back the TUI's title and quitting the TUI gives back the terminal's own.
