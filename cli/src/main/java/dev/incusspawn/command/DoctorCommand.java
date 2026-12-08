@@ -389,11 +389,14 @@ public class DoctorCommand extends BaseCommand {
 
     // ---- Layer 1: Host configuration ----
 
-    private List<Finding> checkHostConfig() {
+    List<Finding> checkHostConfig() {
         var findings = new ArrayList<Finding>();
         findings.add(checkConfigFile());
         findings.add(checkCaCertificate());
         findings.addAll(checkCredentials());
+        // A local file, so it shows while Incus is down too
+        var sshKey = sshKeyFinding(dev.incusspawn.ssh.SshKeyManager.unreadableKey());
+        if (sshKey != null) findings.add(sshKey);
         try {
             // With no config.yaml, checkConfigFile already says to run 'isx init', which asks each of them
             if (Files.exists(SpawnConfig.file())) {
@@ -2404,6 +2407,20 @@ public class DoctorCommand extends BaseCommand {
                         + (missing.size() == 1 ? "its entry runs" : "their entries run")
                         + " an isx that is not there: " + paths + ")",
                 new Remediation(advice, false, null));
+    }
+
+    /**
+     * isx's SSH private key when this user cannot read it, as a {@code sudo isx} leaves it, or null
+     * when it can or there is none. Every instance accepts the key's public half, so ssh to each
+     * one fails with {@code Permission denied} until the key is the user's again (#3075).
+     *
+     * @param unreadable {@code SshKeyManager.unreadableKey()}
+     */
+    static Finding sshKeyFinding(java.nio.file.Path unreadable) {
+        if (unreadable == null) return null;
+        return Finding.warn("SSH key unreadable",
+                "('ssh' fails for every instance, since isx cannot read its key " + unreadable + ")",
+                new Remediation(dev.incusspawn.ssh.SshKeyManager.unreadableKeyAdvice(), false, null));
     }
 
     private Finding checkInstanceSubnets() {

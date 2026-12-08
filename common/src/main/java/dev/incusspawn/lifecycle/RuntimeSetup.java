@@ -16,6 +16,7 @@ import dev.incusspawn.ssh.HostKeys;
 import dev.incusspawn.ssh.SshKeyManager;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Output;
+import dev.incusspawn.util.OutputFormat;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -432,8 +433,12 @@ public final class RuntimeSetup {
      * @param probeAnswer what the readiness probe's guest script printed ({@link HostKeys#parse});
      *     null or without keys pins nothing, and the block still works for a client that does not
      *     insist on checking
+     * @param out where a private key isx cannot read is warned about, on every start while it lasts
      */
-    static void ensureSshHostEntry(String name, JqValue instance, String probeAnswer) {
+    static void ensureSshHostEntry(String name, JqValue instance, String probeAnswer, Output out) {
+        // Before the pair's check: a key whose .pub is gone too still fails every ssh, and a start
+        // makes no key, so nothing else would say so
+        warnIfKeyUnreadable(name, out);
         if (!SshKeyManager.exists()) return;
         var address = instance.path("config").pathText(Metadata.STATIC_IP, "");
         // The pin first, so a strict client never meets a block whose key is not there yet
@@ -467,6 +472,7 @@ public final class RuntimeSetup {
                                       List<HostKeys.HostKey> hostKeys, Output out) {
         if (!SshKeyManager.exists()) return;
         if (!hasSsh) return;
+        boolean keyUnreadable = warnIfKeyUnreadable(name, out);
 
         boolean includeConfigured = SshKeyManager.ensureSshConfigInclude();
         boolean hostConfigured = false;
@@ -477,13 +483,31 @@ public final class RuntimeSetup {
             out.warn(InstanceLifecycle.sshEntryNotWritten(name, e.getMessage()), InstanceLifecycle.sshEntryNotWrittenAdvice(name));
         }
 
-        if (hostConfigured && includeConfigured) {
+        if (keyUnreadable) {
+            // The warning above says 'ssh' fails, so no line here offers it or calls SSH available
+            BuildOutput.step("Connect with: isx shell " + name);
+        } else if (hostConfigured && includeConfigured) {
             BuildOutput.step("SSH access: ssh " + name);
         } else if (hostConfigured) {
             BuildOutput.step("SSH access: ssh -F ~/.config/incus-spawn/ssh/config " + name);
         } else {
             BuildOutput.step("SSH is available — connect with: isx shell " + name);
         }
+    }
+
+    /**
+     * A key pair isx counts as present, whose private half it cannot read, gets the instance's
+     * entry and is accepted by it, but every ssh fails with {@code Permission denied}: said, with
+     * the chown that fixes it, rather than left to ssh (#3075).
+     *
+     * @return whether it warned
+     */
+    private static boolean warnIfKeyUnreadable(String name, Output out) {
+        var key = SshKeyManager.unreadableKey();
+        if (key == null) return false;
+        out.warn("isx cannot read its SSH key " + key + ", so 'ssh " + OutputFormat.oneLine(name) + "' fails",
+                SshKeyManager.unreadableKeyAdvice());
+        return true;
     }
 
     /** {@link #hasSshCapability(String, String)} from the instance the caller already read; false for null. */

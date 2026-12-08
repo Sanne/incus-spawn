@@ -7,7 +7,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Doctor names the SSH entries whose isx moved away, and changes nothing (#2916). */
+/** Doctor names the SSH entries whose isx moved away (#2916) and a key isx cannot read (#3075), and changes nothing. */
 class DoctorSshEntryTest {
 
     @Test
@@ -33,5 +33,38 @@ class DoctorSshEntryTest {
     @Test
     void noneMissingIsNoFinding() {
         assertNull(DoctorCommand.sshEntryFinding(Map.of(), "/bin/sh"));
+    }
+
+    @Test
+    void anUnreadableKeyIsAWarningNamingTheChown() {
+        var key = java.nio.file.Path.of("/home/me/.config/incus-spawn/ssh/id_ed25519");
+        var finding = DoctorCommand.sshKeyFinding(key);
+        assertEquals(DoctorCommand.Status.WARN, finding.status());
+        assertTrue(finding.detail().contains("cannot read its key " + key), finding.detail());
+        assertNull(finding.remediation().action(), "only root can give the key back; doctor only reports");
+        assertTrue(finding.remediation().description().startsWith("Run sudo chown -R \"$USER\" "),
+                finding.remediation().description());
+    }
+
+    @Test
+    void aReadableKeyIsNoFinding() {
+        assertNull(DoctorCommand.sshKeyFinding(null));
+    }
+
+    @Test
+    @org.junit.jupiter.api.extension.ExtendWith(IsolatedHome.class)
+    void theHostConfigLayerReportsAnUnreadableKeyWithoutIncus() throws java.io.IOException {
+        var key = dev.incusspawn.Environment.sshKeyFile();
+        java.nio.file.Files.createDirectories(key.getParent());
+        java.nio.file.Files.writeString(key, "key");
+        java.nio.file.Files.setPosixFilePermissions(key, java.nio.file.attribute.PosixFilePermissions.fromString("---------"));
+        try {
+            // Root, or any process with CAP_DAC_OVERRIDE, reads a mode 0000 file anyway
+            org.junit.jupiter.api.Assumptions.assumeFalse(java.nio.file.Files.isReadable(key));
+            var labels = new DoctorCommand().checkHostConfig().stream().map(DoctorCommand.Finding::label).toList();
+            assertTrue(labels.contains("SSH key unreadable"), labels.toString());
+        } finally {
+            java.nio.file.Files.setPosixFilePermissions(key, java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"));
+        }
     }
 }
