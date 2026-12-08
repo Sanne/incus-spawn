@@ -55,7 +55,7 @@ The log keeps every warning, from any thread, deduplicated (a repeat moves to th
 `render()` announces what arrived since the last frame on the status line, but only when the line is empty or holds an older announcement (`canAnnounceWarnings()`).
 An action's result such as "Failed to build" is never replaced, the warnings wait for the next key (`WarningLog.statusLine`: the latest, led by the count when several arrived, since a long line is cut off at the terminal width), the header shows "⚠ N warnings (w)" while any are unread, ahead of the running badge, and `w` opens `WarningsModal` (extracted and snapshot-tested like `HelpChatModal`): every warning, newest first, in full with its lines kept.
 `c` clears the log and calls `Warnings.forgetReported(drawing)`, so any that are still true come back on the next reload.
-`reloadData()` sends definition warnings through `Warnings.warn` rather than straight to the log, so the reloads that run on every background-task completion do not re-announce them; `r` calls `Warnings.forgetReported(drawing)` first, so an explicit reload does.
+`reloadData()` sends definition warnings through `Warnings.warn` rather than straight to the log, so the reloads on each TUI re-entry do not re-announce them; `r` calls `Warnings.forgetReported(drawing)` first, so an explicit reload does.
 Warnings still unread when the TUI exits are printed to stderr once the terminal is released.
 **Before the TUI opens** (#1154), bare `isx` runs inside a `PreTuiOutput` window (`IncusSpawn.launchTui()` opens it, `doExecute()` hands it over first thing, before the first reload, so a pause leaves no stale listing).
 `Warnings` raised meanwhile (the macOS VM's stale-appliance notice, `VmManager.warnOfSkew`) are held by `Output.holding`, then go into the `WarningLog` through `Warnings.warn(drawing, ...)`, so the TUI does not announce them a second time; a `BuildOutput.warn` still prints under its step.
@@ -93,14 +93,15 @@ Reconnects back off from 2s, doubling; while `isConnected()` is false the TUI po
 After `MAX_CONSECUTIVE_FAILURES` (3) failures in a row -- a connect that fails, or a subscription that drops within `HEALTHY_SESSION_MS` (60s) -- it stops for the session (`hasGivenUp()`), the TUI says "Live updates unavailable" once and stays on 60s polling.
 A session that lasted past 60s resets the budget, so a daemon restart gets ~14s of retries.
 Each attempt is a new connection (a vsock stream through the macOS forwarder, where closed streams can linger until `socat -T` reaps them), so a reconnect loop must be bounded.
-`tui-live-refresh: false` in `config.yaml` (`SpawnConfig.tuiLiveRefreshEnabled()`, null = on and never written back) turns all of it off: no subscription, no polling, no light refreshes; a vanished-target hit requests a full refresh instead.
+`tui-live-refresh: false` in `config.yaml` (`SpawnConfig.tuiLiveRefreshEnabled()`, null = on and never written back) turns all of it off: no subscription, no polling, no light refreshes for events; a vanished-target hit and a TUI task's own refresh still take the light path.
 Ages still re-render (no Incus involved).
 
 A request is served by a **light refresh**, not `reloadData()`.
 `tickLiveRefresh()` (called from the `TickEvent` handler, debounced by `REFRESH_DEBOUNCE_MS`) starts `startLiveRefresh()`, which runs `collectEntries()` + `clearStalePendingOps()` + the pool-usage read on a virtual thread and parks a `LiveSnapshot`.
 The next tick applies it on the UI thread via `applyLiveInstances()` -> `mergeInstances()` / `applyDiskModel(false)` / `publishRows()`, with `preservingSelection()` keeping both panels on the same names.
-The light path never re-reads YAML, never probes btrfs (`applyDiskModel(false)` re-applies the last full reload's in-memory backfill, `backfilledReferenced`, instead of probing), and never checks proxy/appliance health -- those stay on `reloadData()` (`r` and TUI re-entry) and their own cadences.
-Background-task completions (`needsRefresh`) use the same off-thread light path even when `tui-live-refresh` is off, so `render()` never runs `reloadData()` on the UI thread.
+The light path never re-reads YAML and never probes btrfs (`applyDiskModel(false)` re-applies the last full reload's in-memory backfill, `backfilledReferenced`, instead of probing) -- those stay on `reloadData()` (`r` and TUI re-entry).
+Refreshes a TUI task asks for (`needsRefresh`, `refreshAfterBackground()`) use the same off-thread light path even when `tui-live-refresh` is off, so `render()` never runs `reloadData()`.
+Dispatching one also runs `ListingLoader.refreshHealth()`, the proxy and appliance checks a full reload runs; nothing else runs them between presses of `r`.
 A full reload clears `liveRefreshRequested` and `needsRefresh` (it satisfies every earlier request; start follow-ups stay scheduled) and bumps `dataGeneration`; a snapshot from an older generation is dropped so it can't overwrite newer data.
 Light-refresh failures never open the error modal: they show one status line (`liveRefreshErrorShown`) until a refresh succeeds.
 

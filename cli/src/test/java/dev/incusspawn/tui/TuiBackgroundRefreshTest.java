@@ -28,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class TuiBackgroundRefreshTest {
 
     private TuiRunner runner;
+    private final java.util.concurrent.atomic.AtomicInteger healthChecks = new java.util.concurrent.atomic.AtomicInteger();
 
     @AfterEach
     void close() {
@@ -41,6 +42,7 @@ class TuiBackgroundRefreshTest {
             @Override boolean showProxyError() { return false; }
             @Override String displayVersion() { return "1.2.3"; }
             @Override String currentVersion() { return "1.2.3"; }
+            @Override void refreshHealth() { healthChecks.incrementAndGet(); }
         };
         tui.liveRefreshEnabled = liveRefreshEnabled;
         tui.liveRefreshRunner = queuedFetches::add;
@@ -63,7 +65,7 @@ class TuiBackgroundRefreshTest {
                 Metadata.TYPE, "branch", Metadata.PARENT, "tpl-minimal", Metadata.PROFILE, "tpl-minimal"));
         int requestsBeforeRender = daemon.requests().size();
 
-        tui.refreshDataAfterBackground();
+        tui.refreshAfterBackground();
         TuiSnapshot.render(100, 24, tui::render);
 
         assertEquals(requestsBeforeRender, daemon.requests().size(),
@@ -73,6 +75,7 @@ class TuiBackgroundRefreshTest {
         // Tick dispatches the fetch onto liveRefreshRunner without blocking the UI thread.
         tui.handleEvent(TickEvent.of(1), runner);
         assertEquals(1, fetches.size(), "tick must queue the off-thread listing fetch");
+        assertEquals(1, healthChecks.get(), "a task's refresh must re-check the proxy and appliance, as its full reload did");
         assertEquals(requestsBeforeRender, daemon.requests().size(),
                 "Incus listing must run on the background runner, not on the UI thread");
 
@@ -83,6 +86,20 @@ class TuiBackgroundRefreshTest {
     }
 
     @Test
+    void eventRefreshLeavesTheHealthChecksAlone() throws Exception {
+        var daemon = new FakeIncusDaemon()
+                .instance("ws", "container", "Stopped", Map.of(
+                        Metadata.TYPE, "branch", Metadata.PARENT, "tpl-minimal", Metadata.PROFILE, "tpl-minimal"));
+        var fetches = new ArrayList<Runnable>();
+        var tui = openTui(daemon, fetches, true);
+
+        tui.liveRefreshRequested.set(true);
+        tui.handleEvent(TickEvent.of(1), runner);
+        assertEquals(1, fetches.size(), "an event's request still dispatches a light fetch");
+        assertEquals(0, healthChecks.get(), "an event's light refresh must not run the health checks");
+    }
+
+    @Test
     void staleBackgroundFetchIsDiscardedAfterFullReload() throws Exception {
         var daemon = new FakeIncusDaemon()
                 .instance("ws", "container", "Stopped", Map.of(
@@ -90,7 +107,7 @@ class TuiBackgroundRefreshTest {
         var fetches = new ArrayList<Runnable>();
         var tui = openTui(daemon, fetches, true);
 
-        tui.refreshDataAfterBackground();
+        tui.refreshAfterBackground();
         tui.handleEvent(TickEvent.of(1), runner);
         assertEquals(1, fetches.size());
         // Fetch runs while daemon still reports Stopped.

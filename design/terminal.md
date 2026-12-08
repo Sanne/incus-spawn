@@ -446,11 +446,13 @@ Event messages are read with `readMessage()`, which reassembles fragmented frame
 
 **A cheap refresh path.**
 `reloadData()` does far more than list instances -- it re-reads every YAML definition, measures pool usage, reads btrfs accounting status (an agent round trip on macOS), and may run a privileged rfer probe -- all on the UI thread.
-Proxy health and macOS appliance-skew checks still ride `reloadData()`'s cadence, but run off the UI thread on virtual threads and request a repaint only when their result changes.
+Proxy health and macOS appliance-skew checks run off the UI thread on virtual threads and request a repaint only when their result changes.
+They run on every full reload and on every refresh a TUI task asks for, the proxy check at most once per `Tui.PROXY_AUTH_CHECK_INTERVAL_MS`.
 Running `reloadData()` per event would stall the UI during bursts (`isx clean`, a template rebuild's create/rename/delete).
 So events and the TUI's own background tasks (both intermediate pending-operation markers and completion refreshes) drive a *light* refresh: the instance listing and pool usage are fetched on a background thread and merged on the UI thread with the definitions already in memory, reusing the last full reload's disk-accounting results.
 Definitions cannot change because an instance did, and the accounting reads are deliberately on their own cadence ("the privileged read is rare, not per-refresh").
-Full reloads remain on `r` and on TUI re-entry, so `render()` never blocks the UI thread on Incus HTTP, YAML reloads, or btrfs probes, and a generation counter discards a light result that a full reload overtook.
+Full reloads remain on `r` and on TUI re-entry, so `render()` no longer runs `reloadData()`, and a generation counter discards a light result that a full reload overtook.
+What this gives up: after a task such as a destroy, the btrfs accounting status, its repair poll and the referenced-size backfill are read again only on `r` or TUI re-entry.
 
 **Races are closed at the point of action.**
 No refresh latency makes "the list is current" true at the instant a key is pressed, so actions re-check existence immediately before running and report "no longer exists" in the TUI instead of an Incus error.

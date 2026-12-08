@@ -185,8 +185,7 @@ final class ListingLoader {
         allInstances = clearStalePendingOps(allInstances);
         mergeInstances(allInstances);
 
-        refreshProxyAuthError();
-        refreshApplianceSkew();
+        refreshHealth();
         refreshAccountingStatus();
         applyDiskModel(true);
         tui.publishRows();
@@ -426,6 +425,15 @@ final class ListingLoader {
             new java.util.concurrent.atomic.AtomicBoolean();
     private final java.util.concurrent.atomic.AtomicBoolean applianceSkewInFlight =
             new java.util.concurrent.atomic.AtomicBoolean();
+
+    /**
+     * The proxy's health and the macOS appliance's skew, each read on a virtual thread with a
+     * repaint only when it changed. Run by every full reload and every task-completion refresh.
+     */
+    void refreshHealth() {
+        refreshProxyAuthError();
+        refreshApplianceSkew();
+    }
 
     private void refreshProxyAuthError() {
         long now = System.currentTimeMillis();
