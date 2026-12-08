@@ -416,6 +416,22 @@ final class IncusInstanceBackend implements InstanceBackend {
      */
     private final Map<String, String> vmBootsHoldingSecret = new java.util.concurrent.ConcurrentHashMap<>();
 
+    /**
+     * How long a boot whose probe or delivery ran but could not be read is not asked again. Its
+     * guest's root may be blocking the command, which would cost every call its limit (the
+     * delivery's two minutes, for a container too); or the guest may only be slow, and must get
+     * its secret once it answers in time.
+     */
+    static final java.time.Duration UNREAD_RETRY = java.time.Duration.ofMinutes(5);
+
+    private record UnreadBoot(String boot, long askedAt) {}
+
+    /** Each instance whose boot last could not be read, by name. */
+    private final Map<String, UnreadBoot> bootsUnread = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Tests' seam: the clock {@link #bootsUnread} is timed on, in nanoseconds. */
+    java.util.function.LongSupplier nanoClock = System::nanoTime;
+
     @Override
     public void giveSecretIfMissing(String name, Map<String, String> metadata) {
         var boot = metadata.getOrDefault(LAST_USED_AT, "");
@@ -425,13 +441,25 @@ final class IncusInstanceBackend implements InstanceBackend {
                 metadata.getOrDefault(Metadata.INSTANCE_SECRET_BOOT, ""))) {
             return;
         }
+        var unread = bootsUnread.get(name);
+        if (!boot.isEmpty() && unread != null && boot.equals(unread.boot())
+                && nanoClock.getAsLong() - unread.askedAt() < UNREAD_RETRY.toNanos()) {
+            return;
+        }
         try {
             // A missed boot only: the delivery wants the whole instance, and this read is its first request
             var instance = incus.instanceMetadataOrThrow(name);
             if (instance == null) return;
-            if (InstanceLifecycle.giveSecretIfMissing(incus, name, instance, dev.incusspawn.util.BuildOutput.bound())
+            var found = InstanceLifecycle.giveSecretIfMissing(incus, name, instance, dev.incusspawn.util.BuildOutput.bound());
+            var asked = instance.pathText("last_used_at", "");
+            if (found == InstanceLifecycle.BootSecret.UNREAD) {
+                bootsUnread.put(name, new UnreadBoot(asked, nanoClock.getAsLong()));
+                return;
+            }
+            bootsUnread.remove(name);
+            if (found == InstanceLifecycle.BootSecret.HELD
                     && IncusClient.machineType(instance) == dev.incusspawn.incus.MachineType.VM) {
-                vmBootsHoldingSecret.put(name, instance.pathText("last_used_at", ""));
+                vmBootsHoldingSecret.put(name, asked);
             }
         } catch (IncusException e) {
             // The read; the command still runs: without its proofs the proxy refuses its credentials, which is safe

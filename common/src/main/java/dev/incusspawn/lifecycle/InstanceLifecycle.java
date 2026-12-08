@@ -592,21 +592,38 @@ public final class InstanceLifecycle {
      * container whose boot is stamped as holding it; a VM's guest is probed. Never starts or
      * recovers anything, and never throws: a box left without its secret is refused by the proxy.
      *
-     * @return whether this boot holds its secret as far as isx can tell: false for one not running,
-     *         a VM whose agent does not answer or whose probe ran but could not be read (warned),
-     *         or a delivery that failed (and warned)
+     * @return what isx can tell of this boot's secret: {@link BootSecret#UNREAD} for a command
+     *         that ran in the guest and could not be read (warned), and otherwise whether it holds it
      */
-    public static boolean giveSecretIfMissing(IncusClient incus, String name, JqValue instance, Output out) {
-        if (!isRunning(instance)) return false;
+    public static BootSecret giveSecretIfMissing(IncusClient incus, String name, JqValue instance, Output out) {
+        if (!isRunning(instance)) return BootSecret.NOT_HELD;
         var machineType = IncusClient.machineType(instance);
-        if (machineType == MachineType.CONTAINER && secretRecordedForBoot(instance)) return true;
+        if (machineType == MachineType.CONTAINER && secretRecordedForBoot(instance)) return BootSecret.HELD;
         // A VM's guest is asked before the lock, so one that holds its secret never waits on another isx
         if (machineType == MachineType.VM) {
             var probe = probeAgent(incus, name, instance, out);
-            if (!probe.answered()) return false;
-            if (!probe.secretMissing()) return true;
+            if (probe.inconclusive()) return BootSecret.UNREAD;
+            if (!probe.answered()) return BootSecret.NOT_HELD;
+            if (!probe.secretMissing()) return BootSecret.HELD;
         }
         return giveSecretToThisBoot(incus, name, instance, machineType, out);
+    }
+
+    /** What {@link #giveSecretIfMissing} found of a running instance's boot. */
+    public enum BootSecret {
+        /** It holds its secret, as far as isx can tell. */
+        HELD,
+        /** Not running, a VM whose agent does not answer, or a delivery that could not run (and warned). */
+        NOT_HELD,
+        /**
+         * A command isx ran in the guest ran, but its answer could not be read or was not the one
+         * asked for (warned): a VM's probe past its time limit or its output bound, or one that
+         * exited above 0; or a delivery past its time limit or its output bound, one that exited
+         * above 0, or one after which the guest did not hold the secret. The guest's root may
+         * decide that, and may take up to the limit to, so asking again at once could cost the
+         * same limit for the same answer.
+         */
+        UNREAD
     }
 
     /**
@@ -619,20 +636,20 @@ public final class InstanceLifecycle {
      * whether this boot still needs a secret, since the holder may have given it one or stopped it;
      * otherwise what the caller read or probed still stands, so a VM is not asked twice.
      *
-     * @return whether the boot holds its secret now
+     * @return what isx can tell of the boot's secret now
      */
-    private static boolean giveSecretToThisBoot(IncusClient incus, String name, JqValue instance,
+    private static BootSecret giveSecretToThisBoot(IncusClient incus, String name, JqValue instance,
                                                 MachineType machineType, Output out) {
         try (var lock = secretLock(incus, name, machineType, "giving " + name + " a new secret", out)) {
             if (lock.waited()) {
                 return giveSecretIfStillNeeded(incus, name, incus.instanceMetadataOrThrow(name), machineType, out);
             }
-            return giveSecretHeld(incus, name, instance, machineType == MachineType.VM ? null : bootOf(instance),
+            return deliver(incus, name, instance, machineType == MachineType.VM ? null : bootOf(instance),
                     Metadata.isMcpCaller(instance), out);
         } catch (HostLock.HostLockException | IncusException e) {
             // The wait or the re-read after it; a nesting bug (already held by this thread) still throws
             out.warn(secretNotGiven(name, e.getMessage()), secretNotGivenAdvice(name));
-            return false;
+            return BootSecret.NOT_HELD;
         }
     }
 
@@ -641,20 +658,22 @@ public final class InstanceLifecycle {
      * none, for a container from its boot stamp, for a VM from the guest. A VM whose agent does not
      * answer is left to the next shell, which recovers it.
      *
-     * @return whether the boot holds its secret now; false for one not running, a VM whose agent
-     *         does not answer, or a VM whose probe ran but could not be read (warned)
+     * @return what isx can tell of the boot's secret now: {@link BootSecret#NOT_HELD} for one not
+     *         running or a VM whose agent does not answer, {@link BootSecret#UNREAD} for a command
+     *         that ran in the guest and could not be read (warned)
      */
-    private static boolean giveSecretIfStillNeeded(IncusClient incus, String name, JqValue instance,
-                                                   MachineType machineType, Output out) {
-        if (!isRunning(instance)) return false;
+    private static BootSecret giveSecretIfStillNeeded(IncusClient incus, String name, JqValue instance,
+                                                      MachineType machineType, Output out) {
+        if (!isRunning(instance)) return BootSecret.NOT_HELD;
         if (machineType == MachineType.VM) {
             var probe = probeAgent(incus, name, instance, out);
-            if (!probe.answered()) return false;
-            return !probe.secretMissing()
-                    || giveSecretHeld(incus, name, instance, null, Metadata.isMcpCaller(instance), out);
+            if (probe.inconclusive()) return BootSecret.UNREAD;
+            if (!probe.answered()) return BootSecret.NOT_HELD;
+            return probe.secretMissing()
+                    ? deliver(incus, name, instance, null, Metadata.isMcpCaller(instance), out) : BootSecret.HELD;
         }
         return secretRecordedForBoot(instance)
-                || giveSecretHeld(incus, name, instance, bootOf(instance), Metadata.isMcpCaller(instance), out);
+                ? BootSecret.HELD : deliver(incus, name, instance, bootOf(instance), Metadata.isMcpCaller(instance), out);
     }
 
     private static boolean isRunning(JqValue instance) {
@@ -1092,9 +1111,20 @@ public final class InstanceLifecycle {
      */
     static boolean giveSecretHeld(IncusClient incus, String name, JqValue instance, String bootedAt,
                                   boolean mcpCaller, Output out) {
+        return deliver(incus, name, instance, bootedAt, mcpCaller, out) == BootSecret.HELD;
+    }
+
+    /**
+     * {@link #giveSecretHeld}, saying {@link BootSecret#UNREAD} for a delivery that ran and did not
+     * leave the guest holding its secret, killed at its limit included, so {@code isx mcp} does not
+     * wait that out again on its next call.
+     */
+    private static BootSecret deliver(IncusClient incus, String name, JqValue instance, String bootedAt,
+                                      boolean mcpCaller, Output out) {
         // The same boot isx did not make may hold its zmx mount over a directory the host lost (#2915)
         if (bootedAt != null && bootedWithoutIsx(instance, bootedAt)) remountZmx(incus, name, instance, out);
         String failure;
+        var found = BootSecret.NOT_HELD;
         try {
             var declared = ProofToken.declaredInBackground();
             var secret = rotateInstanceSecret(incus, name, instance,
@@ -1114,11 +1144,19 @@ public final class InstanceLifecycle {
                 }
                 return result;
             });
-            if (delivery.success() && !InstanceSecret.missingIn(delivery.stdout())) return true;
+            if (delivery.success() && !InstanceSecret.missingIn(delivery.stdout())) return BootSecret.HELD;
             failure = delivery.success() ? "the guest did not keep it" : "exit code " + delivery.exitCode();
+            // The command ran: what it answered is the guest's root's to decide, after as long as
+            // it likes within the limit, so isx mcp must not ask again on every call. Only -1, an
+            // exec that could not run, is worth asking again at once.
+            if (delivery.exitCode() >= 0) found = BootSecret.UNREAD;
         } catch (ExecTimeLimitException e) {
             // Killed: the hash went first, so the guest's old secret is refused, as after any failed delivery
             failure = "the command that connects them did not finish within " + DELIVERY_LIMIT.toSeconds() + " s";
+            found = BootSecret.UNREAD;
+        } catch (ExecOutputTooLargeException e) {
+            failure = e.getMessage();
+            found = BootSecret.UNREAD;
         } catch (RuntimeException e) {
             failure = e.getMessage();
         }
@@ -1133,7 +1171,7 @@ public final class InstanceLifecycle {
             }
         }
         out.warn(secretNotGiven(name, failure), secretNotGivenAdvice(name));
-        return false;
+        return found;
     }
 
     /**

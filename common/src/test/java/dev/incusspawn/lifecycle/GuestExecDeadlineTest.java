@@ -141,7 +141,7 @@ class GuestExecDeadlineTest {
     }
 
     @Test
-    void isxMcpsCheckOfAVmWhoseProbeNeverEndsSaysItHoldsNoSecret() {
+    void isxMcpsCheckOfAVmWhoseProbeNeverEndsSaysItCouldNotBeRead() {
         var daemon = new FakeIncusDaemon().instance(NAME, "virtual-machine", "Running",
                 Map.of(Metadata.INSTANCE_SECRET_SHA256, InstanceSecret.sha256(InstanceSecret.generate())))
                 .execHangs(InstanceSecret.GUEST_CHECK);
@@ -150,7 +150,7 @@ class GuestExecDeadlineTest {
         var holds = assertTimeoutPreemptively(HELD, () -> InstanceLifecycle.giveSecretIfMissing(
                 daemon.clientWithBoundedExecsCappedAt(CAP), NAME, daemon.instance(NAME), RecordingOutput.into(said)));
 
-        assertFalse(holds);
+        assertEquals(InstanceLifecycle.BootSecret.UNREAD, holds);
         assertEquals(1, said.size(), said::toString);
         assertTrue(said.getFirst().startsWith(InstanceLifecycle.probeInconclusive(NAME, "did not finish within " + InstanceLifecycle.PROBE_LIMIT.toSeconds() + " s")), said.getFirst());
         assertEquals(List.of(), daemon.stateActions());
