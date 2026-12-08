@@ -805,7 +805,7 @@ public class GuestProvisioning {
 
         for (var repo : repos) {
             var expandedPath = expandHome(repo.getPath());
-            var section = "[projects.\"" + expandedPath + "\"]";
+            var section = "[projects." + CodexSetup.tomlString(expandedPath) + "]";
             if (!existing.contains(section)) {
                 sb.append("\n").append(section).append("\n");
                 sb.append("trust_level = \"trusted\"\n");
