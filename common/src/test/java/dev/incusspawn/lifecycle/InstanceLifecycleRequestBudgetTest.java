@@ -269,6 +269,53 @@ class InstanceLifecycleRequestBudgetTest {
     }
 
     @Test
+    void aContainerBranchUpToItsStartWithTheProxysOwnHealthCheck() throws Exception {
+        // Every request of a container branch from its preflight to its start, with the real
+        // health check against a proxy answering on the bridge's address: the other branch budgets
+        // replace the check, so a request it or its drift check adds would pass them. After the
+        // start, aBranchsCaCheckReusesTheReadThatRecordsItsBoot pins the rest.
+        var daemon = new FakeIncusDaemon().container("dev-0", Map.of(Metadata.PROFILE, "tpl-dev"))
+                .network("incusbr0", Map.of("ipv4.address", "127.0.0.1/24"));
+        var incus = spy(daemon.client());
+        doReturn("").when(incus).pollUntilReadyOutput(eq(NAME), anyInt(), anyMap(), any(String[].class));
+        var request = new BranchFlow.Request("dev-0", NAME, false, false, NetworkMode.FULL,
+                null, null, null, null, List.of(), true, Map.of());
+        try (var health = dev.incusspawn.proxy.HealthEndpoint.serve()) {
+            BranchFlow.create(incus, BranchFlow.preflight(incus, request, Map.of()));
+            assertEquals(1, health.asked(), "the drift check judges the health check's own answer");
+        }
+
+        var instance = "/1.0/instances/" + NAME;
+        var bridge = "GET /1.0/networks/incusbr0";
+        var requests = daemon.requests();
+        var throughStart = requests.subList(0, requests.indexOf("PUT " + instance + "/state") + 2);
+        // The source and the free name, the pool's free space, the bridge (the health check's on
+        // Linux, which every later step takes), the pools for the copy, the copy and its wait,
+        // the new machine-id, configureBranch's read, the addresses taken, the .network file and
+        // the one write, the start's prefetch, then the start and its wait
+        var expected = List.of(
+                "GET /1.0/instances/dev-0", "GET " + instance,
+                "GET /1.0/storage-pools/default/resources", bridge, "GET /1.0/storage-pools?recursion=1",
+                "POST /1.0/instances", "GET /1.0/operations/op-1/wait?timeout=120",
+                "POST " + instance + "/files?path=%2Fetc%2Fmachine-id",
+                "GET " + instance, "GET /1.0/instances?recursion=1",
+                "POST " + instance + "/files?path=%2Fetc%2Fsystemd%2Fnetwork%2F10-eth0.network",
+                "PATCH " + instance, "GET " + instance,
+                "PUT " + instance + "/state", "GET /1.0/operations/op-2/wait?timeout=120");
+        java.util.function.Supplier<String> listed = () -> "a branch through its start:\n  "
+                + String.join("\n  ", requests)
+                + "\nMore is a latency regression; fewer is an improvement -- lower the budget.";
+        if (Platform.isLinux()) {
+            assertEquals(expected, throughStart, listed);
+        } else {
+            // macOS asks the proxy on loopback, so the branch's configuration reads the bridge first
+            assertEquals(expected.stream().filter(r -> !r.equals(bridge)).toList(),
+                    throughStart.stream().filter(r -> !r.equals(bridge)).toList(), listed);
+            assertEquals(1, throughStart.stream().filter(bridge::equals).count(), listed);
+        }
+    }
+
+    @Test
     void aVmBranchAfterItsAgentAnswers() {
         // #1238 saw about 2.3 s from the agent answering to the branch being ready. Everything after
         // the readiness wait: the .network file pushed for the MAC Incus gave the NIC at the start,
