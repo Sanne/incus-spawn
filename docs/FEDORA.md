@@ -247,8 +247,11 @@ Packages a template installs during a build come without documentation too.
 A `dnf install` you run inside an instance installs the documentation files, as on stock Fedora.
 
 Only the English locale is installed (`glibc-langpack-en`).
-The base image also deletes the message translations of `tar`, though not those of other packages.
-A later `dnf upgrade` or reinstall of `tar` puts them back.
+Packages install only their English message translations, as in Fedora's own container image.
+That holds for a `dnf install` inside an instance too, so an instance set to another language shows English messages.
+
+The setting is `%_install_langs en_US` in `/etc/rpm/macros.image-language-conf`.
+To get a language back, delete that file, install its `glibc-langpack-<lang>` and reinstall the packages whose messages you want translated.
 
 ## dnf plugins
 
