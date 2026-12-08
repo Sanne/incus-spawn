@@ -48,8 +48,20 @@ nics() {
 
 no_nics() { [ -z "$(nics "$1")" ]; }
 device_type() { [ "$(incus query "/1.0/instances/$1" | jq -r ".expanded_devices[\"$2\"].type")" = "$3" ]; }
-reaches_through_proxy() { incus exec "$1" -- curl -s -m 5 -o /dev/null "http://127.0.0.1:$2/"; }
-cannot_reach_through_proxy() { ! reaches_through_proxy "$@"; }
+connects_through_proxy() { incus exec "$1" -- curl -s -m 5 -o /dev/null "http://127.0.0.1:$2/"; }
+# A few tries: the proxy device connects from the host to 1.1.1.1, and one connection from the
+# runner can hang there (#3045). A positive check may retry; the no-egress check never does.
+reaches_through_proxy() {
+    local try rc
+    for try in 1 2 3; do
+        connects_through_proxy "$@" && return 0
+        rc=$?
+        echo "  try $try to :$2 failed (exit $rc)" >&2
+        [ "$try" -lt 3 ] && sleep 2
+    done
+    return 1
+}
+cannot_reach_through_proxy() { ! connects_through_proxy "$@"; }
 has_nic() { [ -n "$(nics "$1")" ]; }
 stamped() { [ "$(incus config get "$1" user.incus-spawn.network-mode)" = "$2" ]; }
 only_loopback() { [ "$(incus exec "$1" -- ls /sys/class/net)" = "lo" ]; }
