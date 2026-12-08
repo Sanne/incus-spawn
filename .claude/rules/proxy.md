@@ -281,7 +281,7 @@ Key design:
   Every check is made before the file is opened (a FIFO would block `reload()` for good): its type, and that it, `host-routes/` and the config directory belong to the proxy's uid (of a file it created, never a name lookup) with nobody else able to write them: no group write on `host-routes/`, and on the config directory only by a user-private group (its gid equals the proxy's uid; never a gid read off a file made inside it, which takes a setgid directory's group).
   isx makes the config directory without group write whatever the umask, and never repairs an existing one (#2136).
   Every writer that may make it first, `HostLock` included, goes through `OwnDirectory.create`, which makes the missing parents the same way; a new writer there uses it too.
-  A refused caller's retry is `InstanceRegistry.refreshAfterNow`: one listing started after the call answers every waiter, so a burst of wrong secrets costs one listing.
+  A refused caller's retry goes through `ListingWait`: one listing started after the refusal answers every waiter, on one worker job per registry, so a burst of wrong secrets costs one listing and holds one worker; never give a refused request a blocking job of its own.
   The routes live in `ConfigState` (replaced whole on reload) and their names in the routing's intercepted domains, from `ToolProxyResolver.hostRoutes`, which `resolvedDomains` includes for the CLI's DNS writers.
   See design/proxy.md "Host routes".
 - **Exposed host ports are relayed raw (#2117).**

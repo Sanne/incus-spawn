@@ -227,6 +227,8 @@ A stopped start goes through `InstanceLifecycle.startForUse` -- `isx shell`/`isx
 The proxy is not signalled: on Linux that costs every start a bridge read, a `/health` call and a fork, and has the proxy list every instance while this one boots.
 Nothing needs it sooner -- the previous secret went with the guest's `/run` -- and `identify()` documents that a refusal right after a start is worth one refresh and a retry, throttled by `wantsMissRefresh()` as a lookup miss is.
 A guest can present wrong secrets at will, and each refresh lists every instance.
+So refused callers share their refresh (`ListingWait`): one worker job per registry lists, or waits for a listing under way, for the oldest listing any of them still wants, then the next, and each caller's wait ends on a Vert.x timer of its own.
+A worker job per refused request, each waiting up to `CallerCheck.REFRESH_WAIT_MILLIS` for a hung Incus, would hold the pool that DNS lookups and cache disk work share.
 A refusal inside the throttle's interval waits for it to pass and is asked again, not refused from that snapshot (`CallerCheck.identify`, #1800).
 A branch signals the proxy just before it starts the instance, so the instance's first call meets a snapshot that young, from before its secret: every `--mcp-client` branch on a fast host warned it could not reach `isx mcp`.
 Template builds get none, so no image carries one.
