@@ -227,6 +227,22 @@ public class Tui {
     private List<String> detailRegisteredWith = List.of();
     /** What the instance the details show may control over MCP, when it is a coordinator (#1812). */
     private dev.incusspawn.config.McpScope detailMcpScope;
+    /**
+     * Reads the files the details need, {@code config.yaml} and for a coordinator the trusted
+     * definitions and {@code mcp.yaml}, off the UI thread; tests queue or run it inline.
+     */
+    java.util.concurrent.Executor detailFilesReader = r -> Thread.ofVirtual().name("tui-detail-files").start(r);
+    /** The latest read of the details' files: an earlier one that ends later is dropped. */
+    private final java.util.concurrent.atomic.AtomicLong detailFilesReads = new java.util.concurrent.atomic.AtomicLong();
+    private final AtomicReference<DetailFiles> pendingDetailFiles = new AtomicReference<>();
+
+    /**
+     * What the details read from disk for {@code instance}: {@code config} null when config.yaml
+     * could not be read, {@code trusted} and {@code mcpTemplates} null for an instance that is no
+     * coordinator, or when the definitions or {@code mcp.yaml} could not be read.
+     */
+    private record DetailFiles(long read, String instance, SpawnConfig config,
+                               Map<String, dev.incusspawn.config.ImageDef> trusted, List<String> mcpTemplates) {}
 
     /** Result of a light refresh, produced off the UI thread. Exactly one of instances/error is set. */
     private record LiveSnapshot(long generation, List<InstanceInfo> instances,
@@ -1130,6 +1146,7 @@ public class Tui {
             // The event log read off the UI thread may find more for the Work tab's search
             refilterIfStale();
             repaint |= tickLiveRefresh(tableState);
+            repaint |= applyDetailFiles();
             return repaint || pendingStatusMessage.get() != null
                     || (warningLog.hasUnannounced() && canAnnounceWarnings())
                     || backgroundTasks.hasRunningTasks()
@@ -1444,9 +1461,11 @@ public class Tui {
         if (key.isKey(KeyCode.F3)) {
             instanceDetail.open();
             detailInstanceName = selected.name();
-            detailAccountUses = accountUsesFor(selected);
+            // Shown once their files are read, off the UI thread
+            detailAccountUses = List.of();
+            detailMcpScope = null;
+            readDetailFiles(selected);
             detailRegisteredWith = dev.incusspawn.lifecycle.HostIntegration.registeredWith(selected.name());
-            detailMcpScope = mcpScopeFor(selected);
             mode = Mode.INSTANCE_DETAIL;
             return true;
         }
@@ -1910,7 +1929,7 @@ public class Tui {
             mode = Mode.CONFIRM_STOP_FOR_RENAME;
             return;
         }
-        applyEdit(tableState);
+        applyEdit();
     }
 
     /** Whether the edit dialog holds a new name: Enter and the stop-first confirm ask the same. */
@@ -1934,7 +1953,7 @@ public class Tui {
      * changed; a rename needs it stopped. One metadata write for the purpose, none when unchanged
      * (#2239). A failed purpose write is reported and the rename still made, so a stop is never wasted.
      */
-    private void applyEdit(TableState tableState) {
+    private void applyEdit() {
         var newName = edit.name();
         var purpose = edit.purpose();
         String purposeDone = null;
@@ -1963,7 +1982,8 @@ public class Tui {
         } else {
             statusMessage = purposeFailed != null ? purposeFailed : purposeDone;
         }
-        refreshData(tableState);
+        // No definition on disk changed: the light refresh, off the UI thread, shows the new name or purpose
+        refreshAfterBackground();
     }
 
 
@@ -2252,7 +2272,7 @@ public class Tui {
                     incus.stop(source);
                 });
                 progressMessage = null;
-                applyEdit(tableState);
+                applyEdit();
             } catch (Exception e) {
                 progressMessage = null;
                 statusMessage = "Failed to stop " + renameSourceName + ": " + e.getMessage();
@@ -2802,20 +2822,65 @@ public class Tui {
     }
 
     /**
+     * Read the files the details of {@code selected} need off the UI thread; the next tick shows
+     * what they give ({@link #applyDetailFiles}). The listing already holds the instance's own
+     * stamps, so this asks Incus nothing.
+     */
+    private void readDetailFiles(InstanceInfo selected) {
+        long read = detailFilesReads.incrementAndGet();
+        var name = selected.name();
+        boolean coordinator = selected.mcpCaller() && selected.metadata() != null;
+        detailFilesReader.execute(() -> {
+            SpawnConfig config = null;
+            Map<String, dev.incusspawn.config.ImageDef> trusted = null;
+            List<String> templates = null;
+            try {
+                config = SpawnConfig.load();
+            } catch (RuntimeException e) {
+                // The details are worth showing without their accounts
+            }
+            if (coordinator) {
+                try {
+                    trusted = dev.incusspawn.config.ImageDef.loadTrusted();
+                    templates = dev.incusspawn.config.McpConfig.load().templates();
+                } catch (RuntimeException e) {
+                    // mcp.yaml unusable or a load failing: the details go without the scope
+                    trusted = null;
+                }
+            }
+            pendingDetailFiles.set(new DetailFiles(read, name, config, trusted, templates));
+            needsRepaint.set(true);
+        });
+    }
+
+    /** Show what the latest read of the details' files gave, when the details still show its instance. */
+    private boolean applyDetailFiles() {
+        var files = pendingDetailFiles.getAndSet(null);
+        if (files == null || files.read() != detailFilesReads.get()
+                || !files.instance().equals(detailInstanceName)) return false;
+        var selected = instanceTableState == null ? null : selectedEntry(instanceTableState);
+        if (selected == null || !selected.name().equals(files.instance())) return false;
+        detailAccountUses = accountUsesFor(selected, files.config());
+        detailMcpScope = mcpScopeFor(selected, files);
+        return true;
+    }
+
+    /**
      * What a coordinator may control, judged as {@code isx mcp} judges it: its lineage from the
      * listing, its template's definition and {@code mcp.yaml} as they are now; null for an instance
      * that is no coordinator, or when {@code mcp.yaml} or the definitions cannot be read.
      */
-    private dev.incusspawn.config.McpScope mcpScopeFor(InstanceInfo info) {
-        if (!info.mcpCaller() || info.metadata() == null) return null;
+    private dev.incusspawn.config.McpScope mcpScopeFor(InstanceInfo info, DetailFiles files) {
+        if (!info.mcpCaller() || info.metadata() == null || files.trusted() == null || files.mcpTemplates() == null) {
+            return null;
+        }
         try {
             var configs = new java.util.HashMap<String, io.hyperfoil.tools.jjq.value.JqValue>();
             for (var entry : allEntries == null ? List.<InstanceInfo>of() : allEntries) {
                 if (entry.metadata() != null) configs.put(entry.name(), entry.metadata().path("config"));
             }
             var lineage = dev.incusspawn.proxy.InstanceRegistry.lineageOf(info.metadata().path("config"), configs);
-            return dev.incusspawn.config.McpScope.coordinator(lineage,
-                    dev.incusspawn.config.ImageDef.loadTrusted(), dev.incusspawn.config.McpConfig.load().templates());
+            return dev.incusspawn.config.McpScope.coordinator(lineage, files.trusted(), files.mcpTemplates());
         } catch (RuntimeException e) {
             // As accountUsesFor: the details are worth showing without it (mcp.yaml unusable, a load failing)
             return null;
@@ -2826,15 +2891,16 @@ public class Tui {
      * What {@code isx account show} reports for this instance, for the detail dialog. Best effort:
      * the dialog is worth opening without it, so a failure leaves the section out.
      */
-    private List<dev.incusspawn.config.AccountUsage.Use> accountUsesFor(InstanceInfo info) {
+    private List<dev.incusspawn.config.AccountUsage.Use> accountUsesFor(InstanceInfo info, SpawnConfig config) {
+        if (config == null || info.metadata() == null) return List.of();
         try {
-            var config = SpawnConfig.load();
             var template = InstanceActions.resolveTemplateName(info);
             var templateDef = template == null ? null : imageDefs.get(template);
             var templateAccounts = templateDef == null ? Map.<String, String>of()
                     : dev.incusspawn.config.ImageDef.resolveAccounts(templateDef, imageDefs);
-            // One instance read for the pins and who chose them.
-            var metadata = incus.configByPrefix(info.name(), Metadata.PREFIX);
+            // The pins and who chose them, from the listing: an account change refreshes it, and
+            // that refresh reads these again (detailAccountsStale)
+            var metadata = IncusClient.configByPrefix(info.metadata(), Metadata.PREFIX);
             var pins = new java.util.LinkedHashMap<String, String>();
             var pinPrefix = Metadata.ACCOUNT_PREFIX.substring(Metadata.PREFIX.length());
             metadata.forEach((k, v) -> {
@@ -2935,8 +3001,7 @@ public class Tui {
         mode = accountsReturnMode;
         if (mode == Mode.INSTANCE_DETAIL) {
             var selected = selectedEntry(instanceTableState);
-            detailAccountUses = selected == null ? List.of() : accountUsesFor(selected);
-            detailMcpScope = selected == null ? null : mcpScopeFor(selected);
+            if (selected != null) readDetailFiles(selected);
         }
         accountsModal = null;
     }
@@ -3671,8 +3736,7 @@ public class Tui {
     private void refreshDetailAccountsIfStale() {
         if (detailAccountsStale.getAndSet(false) && mode == Mode.INSTANCE_DETAIL) {
             var selected = selectedEntry(instanceTableState);
-            detailAccountUses = selected == null ? List.of() : accountUsesFor(selected);
-            detailMcpScope = selected == null ? null : mcpScopeFor(selected);
+            if (selected != null) readDetailFiles(selected);
         }
     }
 

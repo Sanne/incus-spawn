@@ -6,6 +6,8 @@ import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.tool.ToolDefLoader;
 import dev.tamboui.tui.TuiRunner;
+import dev.tamboui.tui.event.KeyCode;
+import dev.tamboui.tui.event.KeyEvent;
 import dev.tamboui.tui.event.TickEvent;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -122,5 +124,60 @@ class TuiBackgroundRefreshTest {
         // The older snapshot queued before reloadData() must be ignored.
         tui.handleEvent(TickEvent.of(2), runner);
         assertEquals("Running", tui.entries.getFirst().status());
+    }
+
+    /**
+     * F3's details read config.yaml (and for a coordinator the definitions and mcp.yaml) off the UI
+     * thread, and take the instance's account pins from the listing, so opening them asks Incus
+     * nothing and a slow disk or a wedged daemon cannot freeze the keypress.
+     */
+    @Test
+    void theDetailsOpenWithoutReadingIncusOrFilesOnTheUiThread() throws Exception {
+        var daemon = new FakeIncusDaemon()
+                .instance("ws", "container", "Stopped", Map.of(
+                        Metadata.TYPE, "branch", Metadata.PARENT, "tpl-minimal", Metadata.PROFILE, "tpl-minimal",
+                        Metadata.ACCOUNT_PREFIX + "github", "work"));
+        var tui = openTui(daemon, new ArrayList<>(), false);
+        var reads = new ArrayList<Runnable>();
+        tui.detailFilesReader = reads::add;
+        daemon.clearRequests();
+
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.TAB), runner);
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.F3), runner);
+
+        assertEquals(List.of(), daemon.requests(), "the details' keypress must not wait on Incus");
+        assertEquals(1, reads.size(), "the details' files are read off the UI thread");
+        reads.removeFirst().run();
+        assertTrue(tui.handleEvent(TickEvent.of(1), runner), "the read's result is shown at the next tick");
+        assertEquals(List.of(), daemon.requests(), "the pins come from the listing");
+    }
+
+    /**
+     * A purpose or a name changed in the edit dialog changes nothing on disk, so the listing is
+     * refreshed by the light path off the UI thread, never by a full reload on the keypress.
+     */
+    @Test
+    void anEditRefreshesTheListingOffTheUiThread() throws Exception {
+        var daemon = new FakeIncusDaemon()
+                .instance("ws", "container", "Stopped", Map.of(
+                        Metadata.TYPE, "branch", Metadata.PARENT, "tpl-minimal", Metadata.PROFILE, "tpl-minimal"));
+        var fetches = new ArrayList<Runnable>();
+        var tui = openTui(daemon, fetches, false);
+        daemon.clearRequests();
+
+        for (var key : List.of(KeyEvent.ofKey(KeyCode.TAB), KeyEvent.ofChar('p'), KeyEvent.ofChar('x'),
+                KeyEvent.ofKey(KeyCode.ENTER))) {
+            tui.handleEvent(key, runner);
+        }
+        assertEquals("x", daemon.client().readInstance("ws").metadata().path("config").pathText(Metadata.PURPOSE, ""));
+        daemon.clearRequests();
+        assertTrue(tui.needsRefresh.get(), "the edit asks for a light refresh");
+
+        tui.handleEvent(TickEvent.of(1), runner);
+        assertEquals(1, fetches.size(), "the listing is read on the background runner");
+        assertEquals(List.of(), daemon.requests(), "nothing is read from Incus on the UI thread");
+        fetches.removeFirst().run();
+        tui.handleEvent(TickEvent.of(2), runner);
+        assertEquals("x", tui.entries.getFirst().metadata().path("config").pathText(Metadata.PURPOSE, ""));
     }
 }
