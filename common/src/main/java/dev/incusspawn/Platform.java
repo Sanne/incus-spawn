@@ -156,6 +156,10 @@ public final class Platform {
         return id != null && MAC_BUNDLE_ID.matcher(id).matches();
     }
 
+    // After the URL opened: the app takes from under a second to several to show its window.
+    private static final List<Duration> ACTIVATE_AT = List.of(
+            Duration.ofMillis(400), Duration.ofMillis(1500), Duration.ofMillis(3000));
+
     /**
      * Brings a macOS app to the front, by bundle identifier, starting it when it is not running.
      * An app that receives a URL from another app, as JetBrains Gateway does from Toolbox, shows
@@ -169,5 +173,28 @@ public final class Platform {
         return Subprocess.command(List.of("open", "-b", bundleId))
                 .timeout(ACTIVATE_LIMIT).noInput().discard().run()
                 instanceof Subprocess.Outcome.Exited e && e.code() == 0;
+    }
+
+    /**
+     * {@link #bringMacAppToFront} a few times over the seconds after a URL was handed to the app,
+     * without making the caller wait: the app shows its window some time after it got the URL,
+     * and one attempt made before then may leave that window behind. Ends with the isx process.
+     */
+    public static void bringMacAppToFrontSoon(String bundleId) {
+        if (!isMacOS() || !isMacBundleId(bundleId)) {
+            return;
+        }
+        Thread.ofPlatform().daemon().name("isx-activate-app").start(() -> {
+            var waited = Duration.ZERO;
+            for (var at : ACTIVATE_AT) {
+                try {
+                    Thread.sleep(at.minus(waited));
+                } catch (InterruptedException e) {
+                    return;
+                }
+                waited = at;
+                bringMacAppToFront(bundleId);
+            }
+        });
     }
 }

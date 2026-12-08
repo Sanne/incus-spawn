@@ -159,9 +159,9 @@ public class YamlToolAction implements ToolAction {
         }
 
         if (dev.incusspawn.Platform.openUrl(url)) {
-            // Best effort: the URL did open, so a refused focus change is not the action's failure.
+            // Best effort and in the background: the URL did open, and the app shows its window later.
             if (entry.getMacosApp() != null) {
-                dev.incusspawn.Platform.bringMacAppToFront(entry.getMacosApp());
+                dev.incusspawn.Platform.bringMacAppToFrontSoon(entry.getMacosApp());
             }
             return ActionResult.ok("Opened " + url);
         } else {
