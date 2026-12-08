@@ -68,5 +68,7 @@ Other agents read the one for the area they touch.
 
 ## Skills
 
-`.agents/skills/validate-on-real-incus` links to `.claude/skills/validate-on-real-incus`, so Claude Code and Antigravity CLI read one file.
-Use it when a change touches how isx talks to Incus, and before calling such a change verified.
+Skills live canonically under `.claude/skills/` and are symlinked from `.agents/skills/`, so Claude Code and Antigravity CLI read one file:
+
+- `validate-on-real-incus`: use when a change touches how isx talks to Incus, and before calling such a change verified.
+- `codebase-audit`: use for a codebase-wide efficiency, reliability, concurrency, and native-image audit (phased execution, release-grade PGO benchmarking, and pruning stale performance notes).
