@@ -414,6 +414,9 @@ incus-spawn manages a dedicated SSH key pair, per-instance SSH configuration and
    Another `Include` may not either, since isx does not read its file, which can set the same options or a `Host *` block.
    Such a config counts as not including it, and init, or a branch or start that writes a Host block, prepends the Include again rather than editing the user's line.
    The key pair is also created lazily at first branch for users upgrading from older versions.
+   A private key whose public half is missing gets that half derived again, since every instance trusts the old key.
+   Only a key `ssh-keygen` cannot read as a key is replaced.
+   A key isx cannot open, such as one a `sudo isx` left owned by root, is kept, and isx says which file it is and the `chown` that fixes it (#3053).
 2. **`isx branch`** (via `RuntimeSetup.injectSshKeyIfAvailable`): injects the managed public key and the user's first default key (`~/.ssh/id_ed25519.pub`, `id_ecdsa.pub` or `id_rsa.pub`) into the container's `authorized_keys`.
    The setup script writes that file whole as agentuser through `runuser` (`RuntimeSetup.WRITE_KEYS`), never as root (#1698).
    A branch of an instance copies the `~/.ssh` agentuser owns, so a symlink planted there must not steer a root write in the copy.
