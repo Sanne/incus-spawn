@@ -196,8 +196,9 @@ public class CertStore {
             }
             var certPem = DerEncoder.toPem("CERTIFICATE", entry.cert().getEncoded());
             var keyPem = DerEncoder.toPem("PRIVATE KEY", entry.key().getEncoded());
-            OwnerOnlyFile.replace(certFile, ".isx-cert-", tmp -> Files.writeString(tmp, certPem));
-            OwnerOnlyFile.replace(keyFile, ".isx-key-", tmp -> Files.writeString(tmp, keyPem));
+            // Unsynced: this runs inside a handshake, and a leaf lost to a power loss is minted again.
+            OwnerOnlyFile.replaceUnsynced(certFile, ".isx-cert-", tmp -> Files.writeString(tmp, certPem));
+            OwnerOnlyFile.replaceUnsynced(keyFile, ".isx-key-", tmp -> Files.writeString(tmp, keyPem));
         } catch (Exception e) {
             // Best-effort: an in-memory cert still serves this run; it just won't
             // have a stable notBefore across restarts until persistence succeeds.

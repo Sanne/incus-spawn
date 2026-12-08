@@ -40,4 +40,12 @@ class OwnerOnlyFileTest {
             assertEquals(List.of(), left.filter(p -> p.getFileName().toString().startsWith(".t-")).toList());
         }
     }
+
+    @Test
+    void aDirectorySyncThatFailsIsReportedUnlessTheFileSystemCannotSyncOne(@TempDir Path dir) {
+        assertThrows(IOException.class, () -> OwnerOnlyFile.forceDirectory(dir.resolve("gone")),
+                "a directory that cannot be opened is not read as a durable save");
+        assertTrue(OwnerOnlyFile.isUnsupportedSync(new IOException("Invalid argument")), "fsync's EINVAL is let be");
+        assertFalse(OwnerOnlyFile.isUnsupportedSync(new IOException("Input/output error")), "EIO is thrown");
+    }
 }
