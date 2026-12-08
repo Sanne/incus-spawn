@@ -620,6 +620,19 @@ public class MitmProxy {
      * for -- typically because the global default it follows moved to another Claude auth mode.
      * Scoped to that credential's domains: the instance's other services keep working.
      */
+    /** The most instance records {@code ConfigState.mismatchesByInstance} holds before it starts again. */
+    static final int MAX_CACHED_MISMATCHES = 1024;
+
+    /** For tests: {@link #refuseIfUnservable} against the current config. */
+    void refuseIfUnservable(InstanceRegistry.InstanceAccounts instance, String domain) {
+        refuseIfUnservable(configState, instance, domain);
+    }
+
+    /** For tests: how many instance records the current config's mismatch cache holds. */
+    int cachedMismatches() {
+        return configState.mismatchesByInstance().size();
+    }
+
     private void refuseIfUnservable(ConfigState state, InstanceRegistry.InstanceAccounts instance,
                                     String domain) {
         var mismatches = state.mismatchesByInstance().get(instance);
@@ -627,6 +640,9 @@ public class MitmProxy {
             mismatches = dev.incusspawn.config.AccountSelection.servingMismatches(state.config(),
                     state.setupsByNamespace(), instance.instanceName(),
                     instance.accountsByNamespace(), instance.bakedIdentities());
+            // A record per instance, and per pin and build of it: destroyed instances and old pins
+            // would stay until the next reload, so a full cache starts again
+            if (state.mismatchesByInstance().size() >= MAX_CACHED_MISMATCHES) state.mismatchesByInstance().clear();
             state.mismatchesByInstance().put(instance, mismatches);
         }
         if (mismatches.isEmpty()) return;

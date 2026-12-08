@@ -80,6 +80,34 @@ class Upstream {
     }
     private final ConcurrentHashMap<String, DnsEntry> dns = new ConcurrentHashMap<>();
 
+    /**
+     * The most hosts {@link #dns} holds. The names come from the clients' {@code Host} headers
+     * under intercepted domains, wildcards included, so an instance can ask for any number of them;
+     * past this many, {@link #pruneDns} drops entries before another is added. Overridable for tests.
+     */
+    static final int MAX_DNS_HOSTS = 1024;
+    int maxDnsHosts = MAX_DNS_HOSTS;
+
+    /** For tests: how many hosts the DNS cache holds. */
+    int dnsHosts() {
+        return dns.size();
+    }
+
+    /**
+     * Brings {@link #dns} down to half its bound, so a burst of new names prunes once per half
+     * rather than once per name: expired answers first, then any other answer. A lookup in flight
+     * stays, since callers wait on it. A dropped host is looked up again when next asked.
+     */
+    private void pruneDns() {
+        int target = maxDnsHosts / 2;
+        dns.entrySet().removeIf(e -> !e.getValue().isResolving() && !e.getValue().isValid());
+        if (dns.size() <= target) return;
+        for (var e : dns.entrySet()) {
+            if (dns.size() <= target) return;
+            if (!e.getValue().isResolving()) dns.remove(e.getKey(), e.getValue());
+        }
+    }
+
     private DnsEntry resolved(String ip) {
         return new DnsEntry(ip, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(dnsCacheTtlMillis), null, null);
     }
@@ -469,6 +497,7 @@ class Upstream {
             if (cached.isValid()) return Future.succeededFuture(cached.ip());
             if (cached.isResolving()) return cached.inflight();
         }
+        if (cached == null && dns.size() >= maxDnsHosts) pruneDns();
         var claimed = new AtomicReference<Promise<String>>();
         var entry = dns.compute(host, (h, existing) -> {
             if (existing != null && (existing.isValid() || existing.isResolving()))

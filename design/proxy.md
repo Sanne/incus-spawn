@@ -1025,6 +1025,9 @@ Up to four HTTP/2 connections per host (`PoolOptions.setHttp2MaxSize`): with one
 Connections are pooled per resolved address, so the DNS cache (60s) keeps a host's address across a refresh for as long as the answer still lists it, whatever order it comes in (#862).
 Central's and Gradle's CDNs answer with two addresses in a random order, which moved about half of all refreshes to the other one and its fresh TLS handshake.
 A failed connect drops the cached address (a connect timeout cut short to fit a client's budget does not), so the next request resolves again and takes the first one listed instead of staying on one that stopped answering.
+The DNS cache holds at most `Upstream.MAX_DNS_HOSTS` hosts, since its names come from the clients' `Host` headers, any name under an intercepted wildcard included.
+A new host past that bound first prunes the cache to half of it: expired answers go first, then others, and a lookup in flight stays.
+A dropped host is looked up again when next asked, and may then move to another address and its pool.
 Hashing a large artifact happens outside the lock, re-checked under it against the file's identity, so it does not stall other artifacts in the same stripe.
 The benchmark (`bench/run.sh --load=maven`) points Central at a loopback stub through `ISX_BENCH_UPSTREAM`, since a confirmed hit makes a `HEAD` (with the default tiers, the benchmark's warm hits are fresh and make none).
 The end-to-end tests use the same hook.

@@ -182,4 +182,41 @@ class DnsCacheTest {
 
         assertEquals("127.0.0.1", await(refreshing));
     }
+
+    @Test
+    void theCacheHoldsAtMostItsBoundOfHosts() throws Exception {
+        var proxy = new GatedProxy();
+        proxy.release.countDown();
+        proxy.upstream.maxDnsHosts = 8;
+        for (int i = 0; i < 100; i++) await(proxy.upstream.resolveHost("h" + i + ".example.test"));
+        assertTrue(proxy.upstream.dnsHosts() <= 8,
+                "Every name a client asks for under a wildcard must not stay for good: " + proxy.upstream.dnsHosts());
+        assertEquals("192.0.2.1", await(proxy.upstream.resolveHost("h99.example.test")));
+    }
+
+    @Test
+    void pruningLeavesALookupInFlight() throws Exception {
+        var proxy = new GatedProxy();
+        proxy.upstream.maxDnsHosts = 4;
+        var pending = proxy.upstream.resolveHost("slow.example.test");
+        for (int i = 0; i < 3; i++) proxy.upstream.overrideDns("h" + i + ".example.test", "198.51.100.7");
+        // A new name over the bound prunes while slow.example.test is still being looked up
+        var next = proxy.upstream.resolveHost("next.example.test");
+        proxy.release.countDown();
+        assertEquals("192.0.2.1", await(pending));
+        assertEquals("192.0.2.1", await(next));
+        assertEquals("192.0.2.1", await(proxy.upstream.resolveHost("slow.example.test")));
+        assertEquals(2, proxy.lookups.get(), "The lookup in flight was kept, and its answer cached");
+    }
+
+    @Test
+    void theMismatchCacheHoldsAtMostItsBoundOfInstances() {
+        var proxy = new GatedProxy();
+        for (int i = 0; i < MitmProxy.MAX_CACHED_MISMATCHES * 3; i++) {
+            proxy.refuseIfUnservable(new dev.incusspawn.proxy.InstanceRegistry.InstanceAccounts(
+                    "box-" + i, java.util.Map.of("claude", "work"), java.util.Map.of()), "api.anthropic.com");
+        }
+        assertTrue(proxy.cachedMismatches() <= MitmProxy.MAX_CACHED_MISMATCHES,
+                "An instance branched and destroyed must not stay cached until a reload: " + proxy.cachedMismatches());
+    }
 }

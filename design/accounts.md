@@ -483,6 +483,8 @@ But a default change moves instances without asking, so the proxy checks instead
 The refusal is scoped to that credential's domains (`namespacesByDomain`/`namespacesForDomain`, from the tools' own proxy declarations, `*.suffix` patterns included), so the instance's GitHub traffic keeps working while Claude is refused.
 Results are cached per registry record inside the proxy's `ConfigState`, which each reload replaces whole.
 So a request that read the old config and finishes after the reload can only write its stale answer into a cache nothing reads any more.
+Each instance, and each pin or build of it, is a record of its own, so the cache would otherwise hold every instance branched since the last reload, destroyed ones included.
+It holds at most `MitmProxy.MAX_CACHED_MISMATCHES` records and starts again empty when full, which costs one recomputation per instance that asks afterwards.
 Only branches count as followers (`accountStates` skips templates and failed builds): a template makes no requests, and pinning one on "keep" would pin every future branch of it.
 `isx doctor` and `isx account show` report the same state.
 If #866 makes Claude's auth modes interchangeable, `bakedAccountIdentity` returns "" for Claude and all of this goes quiet by itself.
