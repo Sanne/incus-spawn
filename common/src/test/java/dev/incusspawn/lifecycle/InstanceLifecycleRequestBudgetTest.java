@@ -980,4 +980,51 @@ class InstanceLifecycleRequestBudgetTest {
             assertBudget(2, daemon, "findStaleSubnetInstances with " + n + " instance(s)");
         }
     }
+
+    // The three root execs of a running guest that isx waits on have a time limit: each is still
+    // one exec, its POST, a WebSocket per fd and one wait for its exit code, and nothing more.
+
+    /** The requests of one exec in {@code name}: its POST, a WebSocket per fd and its wait. */
+    private static void assertOneExec(List<String> requests, String what) {
+        assertEquals(1, requests.stream().filter(r -> r.equals("POST /1.0/instances/" + NAME + "/exec")).count(),
+                () -> what + ":\n" + String.join("\n", requests));
+        assertEquals(4, requests.stream().filter(r -> r.startsWith("WS ")).count(), () -> what + ":\n" + String.join("\n", requests));
+        assertEquals(1, requests.stream().filter(r -> r.startsWith("GET /1.0/operations/") && r.contains("/wait")).count(),
+                () -> what + ":\n" + String.join("\n", requests));
+    }
+
+    @Test
+    void aRunningVmsAgentProbeIsOneExec() {
+        var daemon = new FakeIncusDaemon().instance(NAME, "virtual-machine", "Running", stableProofConfig()).servesExecs();
+        InstanceLifecycle.ensureReady(daemon.client(), NAME, daemon.instance(NAME), MachineType.VM, RecordingOutput.FAIL_ON_WARN);
+        assertOneExec(daemon.requests(), "the agent probe");
+        assertBudget(6, daemon, "ensureReady (running VM holding its secret)");
+    }
+
+    @Test
+    void aSecretGivenToABootIsxDidNotMakeIsOneExecAndNothingAfterIt() {
+        // A container rebooted outside isx: the hash and its boot stamp in one write, then the delivery
+        var config = new java.util.HashMap<>(stableProofConfig());
+        config.put(Metadata.INSTANCE_SECRET_BOOT, InstanceLifecycle.secretBootStamp("2026-10-01T09:00:00Z"));
+        var daemon = new FakeIncusDaemon().instance(NAME, "container", "Running", config)
+                .lastUsedAt(NAME, "2026-10-05T07:30:00Z").servesExecs();
+        InstanceLifecycle.ensureReady(daemon.client(), NAME, daemon.instance(NAME), MachineType.CONTAINER, RecordingOutput.FAIL_ON_WARN);
+        var requests = daemon.requests();
+        var delivery = requests.subList(requests.lastIndexOf("POST /1.0/instances/" + NAME + "/exec"), requests.size());
+        assertOneExec(delivery, "the delivery");
+        assertEquals(6, delivery.size(), () -> "the delivery and after it:\n" + String.join("\n", requests));
+    }
+
+    @Test
+    void aCaReconcileIsTwoWritesAndOneExec() {
+        // With no read of the caller's: the stamp read, its authoritative read under the lock, the
+        // pending stamp, the exec, the stamp
+        CertificateAuthority.loadOrCreate();
+        var daemon = new FakeIncusDaemon().container(NAME, Map.of(Metadata.CA_FINGERPRINT, "deadbeef")).servesExecs();
+        assertTrue(CertificateAuthority.fixContainerCaIfNeeded(daemon.client(), NAME, null, msg -> {
+            throw new AssertionError(msg);
+        }));
+        assertOneExec(daemon.requests(), "the reconcile");
+        assertBudget(10, daemon, "fixContainerCaIfNeeded (stale stamp, no caller read)");
+    }
 }

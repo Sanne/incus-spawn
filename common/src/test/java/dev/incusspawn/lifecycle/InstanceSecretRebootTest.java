@@ -67,7 +67,7 @@ class InstanceSecretRebootTest {
                     "recorded before the guest is handed it");
             delivered.add(secret);
             return new IncusClient.ExecResult(0, "", "");
-        }).when(incus).shellExec(eq(NAME), anyMap(), any(String[].class));
+        }).when(incus).shellExecWithin(eq(NAME), anyMap(), any(java.time.Duration.class), anyInt(), any(String[].class));
         return incus;
     }
 
@@ -251,7 +251,7 @@ class InstanceSecretRebootTest {
                 Map.of(Metadata.INSTANCE_SECRET_SHA256, InstanceSecret.sha256(InstanceSecret.generate())));
         var incus = vmWhoseGuestAnswers(daemon, InstanceSecret.MISSING + "\n");
         doReturn(new IncusClient.ExecResult(0, InstanceSecret.MISSING + "\n", ""))
-                .when(incus).shellExec(eq(NAME), anyMap(), any(String[].class));
+                .when(incus).shellExecWithin(eq(NAME), anyMap(), any(java.time.Duration.class), anyInt(), any(String[].class));
         var said = new ArrayList<String>();
 
         InstanceLifecycle.ensureReady(incus, NAME, instance(daemon), MachineType.VM, RecordingOutput.into(said));
@@ -263,7 +263,7 @@ class InstanceSecretRebootTest {
     /** A running VM whose agent answers the probe with {@code stdout}, which FakeIncusDaemon cannot serve. */
     private static IncusClient vmWhoseGuestAnswers(FakeIncusDaemon daemon, String stdout) {
         var incus = spy(daemon.client());
-        doReturn(new IncusClient.ExecResult(0, stdout, "")).when(incus).shellExec(eq(NAME), any(String[].class));
+        doReturn(new IncusClient.ExecResult(0, stdout, "")).when(incus).shellExecWithin(eq(NAME), any(java.time.Duration.class), anyInt(), any(String[].class));
         return incus;
     }
 
@@ -282,7 +282,7 @@ class InstanceSecretRebootTest {
         doAnswer(call -> {
             envs.add(call.getArgument(1));
             return new IncusClient.ExecResult(0, "", "");
-        }).when(incus).shellExec(eq(NAME), anyMap(), any(String[].class));
+        }).when(incus).shellExecWithin(eq(NAME), anyMap(), any(java.time.Duration.class), anyInt(), any(String[].class));
         InstanceLifecycle.ensureReady(incus, NAME, instance(daemon), MachineType.CONTAINER, RecordingOutput.QUIET);
 
         assertEquals(1, envs.size(), daemon.requests()::toString);
@@ -316,7 +316,7 @@ class InstanceSecretRebootTest {
                 .device(name, "zmx-sockets", Map.of("type", "disk", "source", instanceDir.toString(),
                         "path", "/home/agentuser/.zmx", "required", "false", "shift", "true"));
         var incus = spy(daemon.client());
-        doReturn(new IncusClient.ExecResult(0, "", "")).when(incus).shellExec(eq(name), anyMap(), any(String[].class));
+        doReturn(new IncusClient.ExecResult(0, "", "")).when(incus).shellExecWithin(eq(name), anyMap(), any(java.time.Duration.class), anyInt(), any(String[].class));
         var seen = new ArrayList<String>();
         doAnswer(call -> {
             call.callRealMethod();

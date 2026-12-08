@@ -21,6 +21,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
@@ -77,7 +78,7 @@ class InstanceSecretConcurrencyTest {
             beforeDelivery.run();
             guest.take(call.getArgument(1));
             return new IncusClient.ExecResult(0, "", "");
-        }).when(incus).shellExec(eq(NAME), anyMap(), any(String[].class));
+        }).when(incus).shellExecWithin(eq(NAME), anyMap(), any(java.time.Duration.class), anyInt(), any(String[].class));
         return incus;
     }
 

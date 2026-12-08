@@ -1095,7 +1095,7 @@ class IncusApi {
     /**
      * {@link #execCapture}, bounded in time and size for a command in a guest that may not answer
      * as isx expects: killed and given up on as {@link #execStreamWithin} is, and a failure,
-     * thrown as {@link IncusException}, once either stream carries more than {@code maxBytes}.
+     * thrown as {@link ExecOutputTooLargeException}, once either stream carries more than {@code maxBytes}.
      * Not admitted to {@link #BOUNDED_EXECS}, as the capture it replaces was not: it is one read on
      * the start and shell path, which must not wait behind a fan-out of probes.
      */
@@ -1112,7 +1112,7 @@ class IncusApi {
 
     /**
      * {@link #execStreamWithin}, handing on at most {@code maxBytes} of each stream and then
-     * failing, thrown as {@link IncusException}, once the command has ended or been given up on:
+     * failing, thrown as {@link ExecOutputTooLargeException}, once the command has ended or been given up on:
      * so a caller's buffer holds no more than that, whatever the guest prints.
      */
     int execStreamWithin(String instance, List<String> command,
@@ -1128,7 +1128,7 @@ class IncusApi {
         var err = stderr == null ? null : new BoundedStream(stderr, maxBytes);
         int exitCode = exec.apply(out, err);
         if ((out != null && out.passed) || (err != null && err.passed)) {
-            throw new IncusException("A command isx ran in " + instance + " printed more than " + maxBytes
+            throw new ExecOutputTooLargeException("A command isx ran in " + instance + " printed more than " + maxBytes
                     + " bytes, more than isx reads from it");
         }
         return exitCode;
@@ -1180,7 +1180,7 @@ class IncusApi {
 
     /**
      * {@link #execStream}, killed once {@code limit} has passed and given up on
-     * {@link #KILL_GRACE_SECONDS} later (throwing {@link IncusException}) whether or not the kill
+     * {@link #KILL_GRACE_SECONDS} later (throwing {@link ExecTimeLimitException}) whether or not the kill
      * ended it: for a command in a guest the caller cannot trust to answer -- a login profile
      * that never returns -- which must not hold the caller, or a host thread, past that.
      */

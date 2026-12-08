@@ -284,7 +284,33 @@ public class IncusClient {
      * as {@link IncusException}.
      */
     public ExecResult shellExecWithin(String container, Duration limit, int maxBytes, String... command) {
-        return http().execCaptureWithin(container, List.of(command), 0, 0, null, Map.of(), limit, maxBytes);
+        return shellExecWithin(container, Map.of(), limit, maxBytes, command);
+    }
+
+    /**
+     * How long past its limit a {@link #shellExecWithin} may still hold its caller: the wait for
+     * the killed command to be reported ended, before it is given up on.
+     */
+    public static final Duration EXEC_KILL_GRACE = Duration.ofSeconds(IncusApi.KILL_GRACE_SECONDS);
+
+    /**
+     * {@link #shellExecWithin(String, Duration, int, String...)} with {@code env} added to the
+     * command's environment: for a root script isx hands what it must not put on the command line,
+     * such as an instance's secret. A command past {@code limit} throws
+     * {@link ExecTimeLimitException}.
+     */
+    public ExecResult shellExecWithin(String container, Map<String, String> env, Duration limit, int maxBytes,
+                                      String... command) {
+        var cap = boundedExecCap;
+        var within = cap != null && cap.compareTo(limit) < 0 ? cap : limit;
+        return http().execCaptureWithin(container, List.of(command), 0, 0, null, env, within, maxBytes);
+    }
+
+    /** Tests' seam: a limit every {@link #shellExecWithin} takes when it is shorter than the caller's. */
+    private volatile Duration boundedExecCap;
+
+    void capBoundedExecs(Duration cap) {
+        this.boundedExecCap = cap;
     }
 
     /**

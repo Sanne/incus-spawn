@@ -12,6 +12,8 @@ import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.git.AutoRemoteService;
 import dev.incusspawn.incus.BridgeAddress;
 import dev.incusspawn.incus.Container;
+import dev.incusspawn.incus.ExecOutputTooLargeException;
+import dev.incusspawn.incus.ExecTimeLimitException;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.incus.MachineType;
@@ -512,10 +514,10 @@ public final class InstanceLifecycle {
         } else if (machineType == MachineType.VM) {
             // QEMU may reboot a VM in place, which changes nothing the host can see: only the
             // guest can tell, so the agent probe asks it on the way, for no request of its own
-            var probe = probeAgent(incus, name, instance);
-            if (probe == null) {
+            var probe = probeAgent(incus, name, instance, out);
+            if (probe.agentDown()) {
                 VmAgentRecovery.restartForAgent(incus, name, out);
-            } else if (InstanceSecret.missingIn(probe)) {
+            } else if (probe.secretMissing()) {
                 giveSecretToThisBoot(incus, name, instance, MachineType.VM, out);
             }
         } else {
@@ -599,9 +601,9 @@ public final class InstanceLifecycle {
         if (machineType == MachineType.CONTAINER && secretRecordedForBoot(instance)) return true;
         // A VM's guest is asked before the lock, so one that holds its secret never waits on another isx
         if (machineType == MachineType.VM) {
-            var probe = probeAgent(incus, name, instance);
-            if (probe == null) return false;
-            if (!InstanceSecret.missingIn(probe)) return true;
+            var probe = probeAgent(incus, name, instance, out);
+            if (!probe.answered()) return false;
+            if (!probe.secretMissing()) return true;
         }
         return giveSecretToThisBoot(incus, name, instance, machineType, out);
     }
@@ -644,9 +646,9 @@ public final class InstanceLifecycle {
                                                    MachineType machineType, Output out) {
         if (!isRunning(instance)) return false;
         if (machineType == MachineType.VM) {
-            var probe = probeAgent(incus, name, instance);
-            if (probe == null) return false;
-            return !InstanceSecret.missingIn(probe)
+            var probe = probeAgent(incus, name, instance, out);
+            if (!probe.answered()) return false;
+            return !probe.secretMissing()
                     || giveSecretHeld(incus, name, instance, null, Metadata.isMcpCaller(instance), out);
         }
         return secretRecordedForBoot(instance)
@@ -683,8 +685,9 @@ public final class InstanceLifecycle {
      * stop or restart it and then start it ({@link #STATE_CHANGES}), the usual stuck-holder
      * margin, and for a VM the graceful stop {@link VmAgentRecovery} tries before forcing one and
      * the one more start and wait {@link HostSideStart} gives a VM Incus stopped as it started
-     * (#2675). Not reentrant: code under it calls the
-     * {@code *Held} variants.
+     * (#2675), and the delivery of the secret ({@link #DELIVERY_LIMIT}, then
+     * {@link IncusClient#EXEC_KILL_GRACE} before it is given up on). Not reentrant: code under it
+     * calls the {@code *Held} variants.
      *
      * <p>A lock file per instance name, never deleted, under its own directory, so it can never be
      * the TUI's {@code <instance>.lock}. Uncontended it costs no Incus request.
@@ -692,6 +695,7 @@ public final class InstanceLifecycle {
     static HostLock secretLock(IncusClient incus, String name, MachineType machineType, String activity, Output out) {
         return HostLock.acquire(Environment.lockDir().resolve("instance-secret").resolve(name + ".lock"),
                 activity, out::step, incus.readyTimeout(machineType).plus(HostLock.TIMEOUT).plus(STATE_CHANGES)
+                        .plus(DELIVERY_LIMIT).plus(IncusClient.EXEC_KILL_GRACE)
                         .plus(machineType == MachineType.VM ? incus.readyTimeout(machineType).plus(START_AGAIN)
                                 : java.time.Duration.ZERO)
                         .plusSeconds(machineType == MachineType.VM ? VmAgentRecovery.GRACEFUL_STOP_SECONDS : 0));
@@ -1100,7 +1104,8 @@ public final class InstanceLifecycle {
             // boot isx did not make, such as Incus restoring it after a host reboot, ran no drop
             var drop = NetworkMode.isAirgapped(instance) ? InstanceNetwork.DROP_STATIC_ADDRESS + "\n" : "";
             var delivery = withCurrentProofs(incus, name, secret, current -> {
-                var result = incus.shellExec(name, InstanceSecret.guestEnv(current, mcpCaller, declared.join().placeholders()), "sh", "-c",
+                var result = incus.shellExecWithin(name, InstanceSecret.guestEnv(current, mcpCaller, declared.join().placeholders()),
+                        DELIVERY_LIMIT, GUEST_OUTPUT_BYTES, "sh", "-c",
                         drop + GuestHostname.afterSecret(name, instance) + InstanceSecret.GUEST_CHECK);
                 if (bootedAt != null && !secret.proofGeneration().equals(current.proofGeneration())) {
                     incus.configSet(name, Metadata.INSTANCE_SECRET_BOOT, secretBootStamp(bootedAt, current.proofGeneration()));
@@ -1109,6 +1114,9 @@ public final class InstanceLifecycle {
             });
             if (delivery.success() && !InstanceSecret.missingIn(delivery.stdout())) return true;
             failure = delivery.success() ? "the guest did not keep it" : "exit code " + delivery.exitCode();
+        } catch (ExecTimeLimitException e) {
+            // Killed: the hash went first, so the guest's old secret is refused, as after any failed delivery
+            failure = "the command that connects them did not finish within " + DELIVERY_LIMIT.toSeconds() + " s";
         } catch (RuntimeException e) {
             failure = e.getMessage();
         }
@@ -1150,18 +1158,75 @@ public final class InstanceLifecycle {
     }
 
     /**
-     * Ask a running VM's agent whether it answers, and its guest whether it still holds its
-     * secret ({@link InstanceSecret#GUEST_CHECK}): what the guest printed, or null if the agent
-     * does not answer.
+     * How long the exec that gives a boot its secret may run ({@link InstanceSecret#GUEST_SCRIPT}
+     * and what rides with it). Above the sum of the time limits inside it, so only a guest that
+     * blocks what isx runs reaches it (design/accounts.md "A guest cannot hold the shell's execs").
      */
-    static String probeAgent(IncusClient incus, String name, JqValue instance) {
+    static final Duration DELIVERY_LIMIT = Duration.ofSeconds(120);
+
+    /** How long {@link #probeAgent}'s few file tests may take, as other reads of a guest isx waits on. */
+    static final Duration PROBE_LIMIT = Duration.ofSeconds(10);
+
+    /** What either keeps of the guest's output: each prints one line at most. */
+    static final int GUEST_OUTPUT_BYTES = 64 * 1024;
+
+    /**
+     * What {@link #probeAgent} learned: what the guest printed; or that the agent does not answer
+     * ({@code output} null); or that the agent ran the probe and its answer could not be read
+     * ({@code inconclusive}: past its time limit or its output bound).
+     */
+    record AgentProbe(String output, boolean inconclusive) {
+        static final AgentProbe DOWN = new AgentProbe(null, false);
+        static final AgentProbe INCONCLUSIVE = new AgentProbe(null, true);
+
+        boolean answered() {
+            return output != null;
+        }
+
+        /** Its agent cannot run a command: what a restart of the VM can help. */
+        boolean agentDown() {
+            return output == null && !inconclusive;
+        }
+
+        boolean secretMissing() {
+            return output != null && InstanceSecret.missingIn(output);
+        }
+    }
+
+    /**
+     * Ask a running VM's agent whether it answers, and its guest whether it still holds its
+     * secret ({@link InstanceSecret#GUEST_CHECK}), within {@link #PROBE_LIMIT}. A probe cut off
+     * there, or one that printed more than isx reads, is warned of and is not taken for an agent
+     * that does not answer: the agent ran it, and a restart would end whatever the guest is doing
+     * because of one command its root controls.
+     */
+    static AgentProbe probeAgent(IncusClient incus, String name, JqValue instance, Output out) {
         var generation = instance.path("config").pathText(Metadata.INSTANCE_PROOF_ID, "");
         try {
-            var result = incus.shellExec(name, "sh", "-c", InstanceSecret.GUEST_CHECK + "\n" + InstanceSecret.generationCheck(generation));
-            return result != null && result.success() ? result.stdout() : null;
+            var result = incus.shellExecWithin(name, PROBE_LIMIT, GUEST_OUTPUT_BYTES,
+                    "sh", "-c", InstanceSecret.GUEST_CHECK + "\n" + InstanceSecret.generationCheck(generation));
+            return result != null && result.success() ? new AgentProbe(result.stdout(), false) : AgentProbe.DOWN;
+        } catch (ExecTimeLimitException e) {
+            out.warn(probeInconclusive(name, "did not finish within " + PROBE_LIMIT.toSeconds() + " s"),
+                    probeInconclusiveAdvice(name));
+            return AgentProbe.INCONCLUSIVE;
+        } catch (ExecOutputTooLargeException e) {
+            out.warn(probeInconclusive(name, "printed more than isx reads from it"), probeInconclusiveAdvice(name));
+            return AgentProbe.INCONCLUSIVE;
         } catch (RuntimeException agentDown) {
-            return null;
+            return AgentProbe.DOWN;
         }
+    }
+
+    /** The warning for a probe whose answer could not be read: {@code what} the command did. */
+    static String probeInconclusive(String name, String what) {
+        return "Could not check that " + OutputFormat.oneLine(name) + " is connected to the host's accounts: "
+                + "a command isx ran in it " + what;
+    }
+
+    static String probeInconclusiveAdvice(String name) {
+        return "If its tools cannot use them, stop it with 'isx stop " + OutputFormat.oneLine(name)
+                + "', and 'isx shell " + OutputFormat.oneLine(name) + "' starts it connected.";
     }
 
     /**

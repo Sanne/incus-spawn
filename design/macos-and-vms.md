@@ -97,6 +97,7 @@ That single fault surfaced in two directions and shaped several design choices:
   Any other failure throws.
   `isx branch` then fails, while a start or `isx shell` goes on and leaves the guest's resolv.conf as it is.
   `isx doctor` reports a failed read, a hung one included, as a warning, and so does the MCP client check.
+  Three root scripts in a running guest use `shellExecWithin` too: the secret's delivery, which takes the secret in its environment, a VM's agent probe (design/accounts.md "A guest cannot hold the shell's execs") and the CA reconcile (design/proxy.md "Host CA propagation").
   An interactive `isx shell` has no operation to wait on, and Incus never times one out, so a link that went silent with isx still running held the session, and the guest's shell, forever (#1996).
   Its control fd's keepalive therefore also watches for silence: Incus answers each ping with a pong, so once `EXEC_SILENCE_LIMIT_MS` (50 s) passes with nothing received, the link is gone.
   The check runs at each ping, so the cut comes up to one ping interval (15 s) later.

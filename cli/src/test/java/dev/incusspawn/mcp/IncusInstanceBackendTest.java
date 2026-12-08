@@ -55,7 +55,8 @@ class IncusInstanceBackendTest {
             java.util.Map<String, String> env = call.getArgument(1);
             if (env.containsKey(dev.incusspawn.proxy.InstanceSecret.DELIVERY_ENV)) delivered.add(env.get(dev.incusspawn.proxy.InstanceSecret.DELIVERY_ENV));
             return new IncusClient.ExecResult(0, "", "");
-        }).when(client).shellExec(org.mockito.ArgumentMatchers.eq("box"), org.mockito.ArgumentMatchers.anyMap(),
+        }).when(client).shellExecWithin(org.mockito.ArgumentMatchers.eq("box"), org.mockito.ArgumentMatchers.anyMap(),
+                org.mockito.ArgumentMatchers.any(java.time.Duration.class), org.mockito.ArgumentMatchers.anyInt(),
                 org.mockito.ArgumentMatchers.any(String[].class));
         var real = new IncusInstanceBackend(client, mock(InstanceLockManager.class));
 
@@ -82,7 +83,8 @@ class IncusInstanceBackendTest {
         org.mockito.Mockito.doAnswer(call -> {
             probes.incrementAndGet();
             return new IncusClient.ExecResult(0, "", ""); // holds its secret
-        }).when(client).shellExec(org.mockito.ArgumentMatchers.eq("vm"), org.mockito.ArgumentMatchers.any(String[].class));
+        }).when(client).shellExecWithin(org.mockito.ArgumentMatchers.eq("vm"), org.mockito.ArgumentMatchers.any(java.time.Duration.class),
+                org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.any(String[].class));
         var real = new IncusInstanceBackend(client, mock(InstanceLockManager.class));
 
         real.giveSecretIfMissing("vm", real.metadata("vm"));

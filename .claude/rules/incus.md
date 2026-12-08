@@ -83,6 +83,7 @@ A `KeepAliveConnection` keeps its one read-ahead for life, since bytes read past
   At the limit it sends `signalMessage(9)` on the control fd, then gives up `KILL_GRACE_SECONDS` later whether or not the operation ended (a child holding the output can keep it open), throwing.
   Any other exit before the command finished (a `/wait` overrunning its slack, a lost op, an interrupt) sends the kill too, from `waitForExecOp`'s `finally`.
   `IncusApiLossyTunnelTest` pins all three.
+  A root command isx waits on in a running guest goes through `IncusClient.shellExecWithin`, an environment included when it needs one, never `shellExec`, which has no limit; a caller that must tell a guest that misbehaved from a dead VM agent catches `ExecTimeLimitException` and `ExecOutputTooLargeException`.
   A bounded exec (`execStreamWithin`) waits for a slot in `IncusApi.BOUNDED_EXECS` before it is posted (#2527, `ExecAdmissionTest`).
   A bounded capture (`execCaptureWithin`, `IncusClient.shellExecWithin`) takes no slot (design/macos-and-vms.md "macOS vsock robustness").
   `UnixSocketTransport.CONCURRENT_EXECS` slots exist: the cap less the pool's idle connections and a probe batch's subscription, divided by the four connections one exec holds, which is 62 on Linux and 36 on macOS.

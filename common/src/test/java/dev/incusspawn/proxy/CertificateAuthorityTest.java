@@ -38,6 +38,7 @@ import java.util.function.Supplier;
 import static dev.incusspawn.DerEncoder.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
@@ -670,7 +671,7 @@ class CertificateAuthorityTest {
         var daemon = new FakeIncusDaemon().container("dev-1", Map.of(Metadata.CA_FINGERPRINT, "deadbeef"));
         var incus = spy(daemon.client());
         doReturn(new IncusClient.ExecResult(1, "", "update-ca-trust: failed"))
-                .when(incus).shellExec(eq("dev-1"), any(String[].class));
+                .when(incus).shellExecWithin(eq("dev-1"), any(java.time.Duration.class), anyInt(), any(String[].class));
 
         var warnings = new java.util.ArrayList<String>();
         assertFalse(CertificateAuthority.fixContainerCaIfNeeded(incus, "dev-1", null, warnings::add));
@@ -718,7 +719,7 @@ class CertificateAuthorityTest {
             var written = Pattern.compile("cat > \\S*/(isx-[0-9a-f]{64}\\.crt)").matcher(script);
             while (written.find()) guest.add(written.group(1));
             return new IncusClient.ExecResult(0, "", "");
-        }).when(incus).shellExec(eq("dev-1"), any(String[].class));
+        }).when(incus).shellExecWithin(eq("dev-1"), any(java.time.Duration.class), anyInt(), any(String[].class));
 
         var failure = new AtomicReference<Throwable>();
         a[0] = new Thread(() -> {
@@ -760,6 +761,27 @@ class CertificateAuthorityTest {
                 "only the last line of the error is shown: " + warnings.get(0));
         assertTrue(warnings.get(0).endsWith("x".repeat(200) + "..."),
                 "the line is cut at 200 characters: " + warnings.get(0));
+    }
+
+    @Test
+    void aReconcileThatNeverEndsIsKilledAndRetriedOnTheNextUse() {
+        // A guest whose root blocks update-ca-trust cannot hold isx shell, or isx mcp, waiting on it.
+        // The client cuts the limit to 300 ms, so the test does not wait out the real one.
+        CertificateAuthority.loadOrCreate();
+        var daemon = new FakeIncusDaemon().container("dev-1", Map.of(Metadata.CA_FINGERPRINT, "deadbeef"))
+                .execHangs("update-ca-trust");
+        var incus = daemon.clientWithBoundedExecsCappedAt(java.time.Duration.ofMillis(300));
+
+        var warnings = new java.util.ArrayList<String>();
+        assertFalse(org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(java.time.Duration.ofSeconds(30),
+                () -> CertificateAuthority.fixContainerCaIfNeeded(incus, "dev-1", null, warnings::add)));
+
+        assertEquals(1, daemon.killedExecs(), "the guest's command is killed, never left running");
+        assertEquals(1, warnings.size(), warnings::toString);
+        assertTrue(warnings.get(0).endsWith("did not finish within " + CertificateAuthority.RECONCILE_LIMIT.toSeconds() + " s"),
+                warnings.get(0));
+        assertTrue(incus.configGet("dev-1", Metadata.CA_FINGERPRINT).endsWith("+pending"),
+                "the stamp matches no set, so the next use tries again");
     }
 
     @Test

@@ -52,9 +52,10 @@ public final class VmAgentRecovery {
             JqValue instance = null;
             if (lock.waited()) {
                 instance = incus.instanceMetadataOrThrow(name);
-                var probe = InstanceLifecycle.probeAgent(incus, name, instance);
-                if (probe != null) {
-                    if (InstanceSecret.missingIn(probe)) {
+                var probe = InstanceLifecycle.probeAgent(incus, name, instance, out);
+                // A probe whose answer could not be read was run by the agent: no restart for it
+                if (!probe.agentDown()) {
+                    if (probe.secretMissing()) {
                         InstanceLifecycle.giveSecretHeld(incus, name, instance, null, Metadata.isMcpCaller(instance), out);
                     }
                     return;

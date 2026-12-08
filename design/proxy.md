@@ -494,13 +494,18 @@ With no blocklist entry the fingerprint is the one host anchors alone always gav
 `fixContainerCaIfNeeded` reconciles the entire set in one guest exec (`buildReconcileScript`).
 It first stamps `<ca fingerprint>+pending`, which matches no set, so a failed install is retried even if the set changes back (an empty stamp would read as "built before stamps" and never be checked again).
 It then removes the old `incus-spawn-mitm.crt` and every `isx-<sha256>.crt`, in the anchors and the blocklist directory alike, writes the current set via `Container.heredoc` (safe against content escaping the heredoc), runs `update-ca-trust`, and re-stamps on success.
+In a running instance the exec has a time limit, `CertificateAuthority.RECONCILE_LIMIT` (`IncusClient.shellExecWithin`), since root in the guest can block what it runs, and `isx shell`, a branch and `isx mcp` wait on it.
+The limit leaves the file writes and `update-ca-trust` ample room on a loaded VM; their time was not measured.
+A reconcile cut off there is killed and counts as a failed one: the stamp still reads pending, so the next use tries again.
+Until then the guest may hold none of isx's anchors, and its TLS through the proxy fails rather than trusting an old set.
+A build's install (`installTrustAnchors`) has no time limit, as no build command has.
 Only names of exactly that form are isx's: `isx-`, 64 lowercase hex digits, `.crt`, so a custom anchor such as `isx-company.crt` is kept, propagation on or off (#1382).
 The script tests each `isx-*.crt` against that form as a `case` pattern rather than globbing it as a path: matching nothing, the glob would reach `rm` as itself, longer than a file name may be, and fail the script.
 Two reconciles of one instance are serialized across isx processes on this host by a per-instance `HostLock` (`~/.cache/incus-spawn/locks/trust/<instance>.lock`), held from an authoritative re-read of the stamp to the final stamp, with the set collected under it (#1381).
 Unserialized, two overlapping reconciles from different snapshots both removed the managed anchors before either wrote, so a CA one snapshot held and the newer one dropped survived under the newer stamp, and every later use skipped the repair.
 The unlocked check, from the caller's read when it has one, only decides whether to take the lock: a stamp is written only after the guest holds its set and is marked pending before anything there changes, so a match is safe to trust without it.
 Builds install and stamp under the same lock (`CertificateAuthority.lockTrust`).
-A lock another process holds past `HostLock.TIMEOUT` changes nothing, is reported, and is retried on the next use; a lock file that cannot be used at all (NFS without lockd) degrades, with one warning, to the in-process lock rather than to no repair.
+A lock another process holds past `CertificateAuthority.TRUST_LOCK_WAIT`, which covers a holder's reconcile run to its limit and killed, changes nothing, is reported, and is retried on the next use; a lock file that cannot be used at all (NFS without lockd) degrades, with one warning, to the in-process lock rather than to no repair.
 Only isx processes on this host take the lock; isx on another host using the same Incus does not.
 `CaTrust.classify` compares only the stamp's CA part, which says which CA an image was built against: a host anchor added or removed since is reconciled on first use like a superseded CA, and does not make a template `FOREIGN` (which blocks `isx branch`).
 `buildFromScratch` and `buildFromParent` (`BuildCommand.refreshTrustAnchors`) install the set through the same script (`installTrustAnchors`), fail the build if that fails, and stamp the build with that same set right then, never with one read again at the end; `BranchFlow` and `InstancePrep.repairBeforeUse` (the `isx shell` and TUI shell prep) reconcile through `fixContainerCaIfNeeded`.
