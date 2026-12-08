@@ -677,6 +677,19 @@ The pieces, and why each is the way it is:
 The tool contract is the stdio one, unchanged: the same tools, approved templates, `mcp.yaml` limits and audit log, the session's host-side stamps (`mcp-cwd`, `mcp-client-pid`) simply absent.
 Out of scope: gating outward actions such as pushes at the proxy (the complement to this), and reaching Incus on another host.
 
+**The audit log rolls over at a size.**
+`mcp.log` gets one line per tool call, and a coordinator that polls runs for months, so a file that only grew would fill the host's disk.
+`McpAuditLog` appends through `RollingLog` (`common` `util/`): at `MAX_FILE_BYTES` the file becomes `mcp.log.1`, each older one moves up a number, and the one past `KEPT` is deleted.
+Several `isx mcp` processes append to it at once, so a rollover takes a `HostLock` on `mcp.log.lock` and rolls only if the file is still full under it.
+Without that, two processes that found the file full together would each roll it, and the second would move the fresh file over the full one the first had just rolled, losing the newest older file.
+With it, no line is lost.
+The lock costs only the call that finds the file full, once per full file, never the others: a lock per tool call would cost every call a file lock.
+Where the lock file cannot be locked at all, `HostLock` degrades with a warning and that race is back.
+A caller that finds the lock held does not wait for it: the holder is rolling the file, so the caller appends its line and leaves the rollover to it.
+So a process stuck while holding the lock costs no call a wait, at the cost of a file that grows past its size until that process ends.
+A rollover that fails, on a file it cannot move, warns and appends to the full file the same way, keeping its line.
+Each file replaces the one above it, so a rollover that failed halfway and is retried by the next call finds the gap it left and removes no older file.
+
 ## Agents driving isx over MCP
 
 `isx mcp` exposes a deliberately narrow surface: approved, trusted, built templates only; each instance usable only by the host user's session holding it (another session of that user must adopt it first, never another user's); no host command execution and no host file access; results returned as text.
