@@ -703,9 +703,8 @@ The VM base image isx uses (`-vm-direct.tar.xz`, from the first incus-spawn-imag
   Fedora 45 releases carry this one alone, with `SHA256SUMS.v2` as their only manifest (#1862).
   The images repo's release job publishes it only when the boot test (`appliance/test-vm-kernel.sh`) passed on it, and checks every line of `SHA256SUMS.v2` against the file published under its name.
 
-Measured under nested KVM in an isx VM (the same host as docs/dev/PERFORMANCE-NOTES.md "VM boot: where the wait goes", Incus 6.23, 8 vCPUs, 4 GiB), three runs each, from the start request until an exec answers: 21.8 s on the stock-based image, 11.9 s on this one; through `isx branch` (`bench/vm-boot.sh --isx`), 22 s and 12.6 s.
-In plain QEMU with the boot test, firmware to `basic.target` took 4.2 s under the same nesting (median of three, on the image incus-spawn-images#22 built, reported there); at one level of virtualization #1255 measured 2.4 s, against 6.0 s for the stock-based image with Secure Boot off.
-The firmware, about 1 s at one level of virtualization, is what remains; a trimmed OVMF measured 0.26 s less under nested KVM, which suggests about 0.1 s at one level, and is not shipped (below).
+This image reaches an exec in about half the time the stock-based one takes, and the firmware is what remains (docs/dev/PERFORMANCE-NOTES.md "The direct-boot VM image").
+A trimmed OVMF saved too little to ship (below).
 
 ### Kernel updates (#1355)
 

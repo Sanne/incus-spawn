@@ -21,10 +21,12 @@ per-domain cert, routes by SNI, classifies the domain, hits the artifact cache a
 real body back — the work a container build actually causes. The `/health` figures describe
 the Vert.x server underneath and must never be quoted as "the proxy's throughput".
 
-## Headline figures
+## Headline figures (2026-08-28, historical)
 
 Measured 2026-08-28, Linux x86_64, 32 logical cores, quiet host. Oracle GraalVM 25.3.4.1,
-native image, `-O3` + G1 (the release configuration).
+native image, `-O3` + G1 (the release configuration then).
+These figures predate profile-guided release builds, the CLI's move from `-Os` to `-O3`, and Quarkus 4, so they describe the binaries of that date and not the current release.
+The released binaries since are measured in "First release with profiles, v0.5.0-dev.1" and "The released binaries, v0.4.2 against v0.5.0-dev.1".
 
 | What | Figure | Conditions |
 |---|---|---|
@@ -60,33 +62,6 @@ A profile of the fixed build shows nothing left to chase on this path: the singl
 is idle more than half the time while serving over 1 GB/s, and its working time is socket
 writes plus TLS encryption, both irreducible. The blocking pool is idle during serving
 entirely (its only samples are one-time keystore construction at startup).
-
-## GraalVM 25.2 → 25.3 (issue #590)
-
-Same commit, same host, both toolchains from the release builder images.
-
-**On the real path (`--load=maven`): no measurable difference.** Four runs with the order
-counterbalanced, 100% 2xx throughout. Note these were taken *before* the `-march` fix, so
-software AES was saturating the event loop throughout — which is itself why there was nothing
-for a better inliner to improve. Worth re-running on a build where crypto is not the
-bottleneck:
-
-| Rung | 25.2 | 25.2b | 25.3 | 25.3b |
-|---|---|---|---|---|
-| 8 | 116 | 116 | 116 | 116 |
-| 32 | 115 | 115 | 114 | 116 |
-| 64 | 114 | 114 | 114 | 114 |
-
-Differences of 0–2 req/s, under 1%. Expected, given the ~70 MB/s bottleneck above: the path
-is not bound by compiled-code speed, so a better inliner has nothing to bite on.
-
-**On `/health` (`--load=saturate`): 25.3 ahead in 8/8 rungs, +0.6% to +3.8%.** Real for that
-path, but it does not transfer to the workload above. Treat as a curiosity.
-
-**Binary size: proxy −1.0%, CLI −2.6%** under 25.3. **Startup: flat** (515 → 514 ms).
-
-**RSS: no signal.** −5.2% in one round, +21% in the next. G1's adaptive sizing under a
-10-second burst is not a stable measurement. Do not quote RSS deltas between toolchains.
 
 ## G1 on Apple Silicon (issue #1140)
 
@@ -132,7 +107,7 @@ clients do not move. For `maven` that ceiling is known, and it is not the collec
 ### The `maven` path on aarch64 is bound by software AES
 
 118 req/s is 74 MB/s, the figure the x86_64 build had before `-march=haswell` (see "Resolved:
-the ~70 MB/s ceiling was software AES"). The cause is the same. On aarch64 the proxy passes
+the ~70 MB/s ceiling was software AES"). The cause is the same. On aarch64 the proxy then passed
 no `-march`, GraalVM's default there is `armv8-a` or `armv8.1-a`, and `native-image
 -march=list` shows neither includes AES or PMULL. The same commit built with
 `-march=armv8.1-a+aes`, three interleaved rounds again:
@@ -144,13 +119,17 @@ no `-march`, GraalVM's default there is `armv8-a` or `armv8.1-a`, and `native-im
 | p50 / p99 at 32 concurrent | 261 / 521 ms | 31 / 60 ms |
 | Binary (serial) | 75,665,944 B | 75,682,472 B |
 
-That is **8.5x**, and it applies to every aarch64 build, Linux arm64 included (not measured
-there). It is not changed here: which aarch64 CPUs a `+aes` build would stop running on is a
-decision of its own. With AES the two collectors are still level (1,000 against 1,001 req/s),
+That is **8.5x**, and it applied to every aarch64 build then, Linux arm64 included (not measured
+there). Both binaries have been built with `-march=armv8.1-a+aes` on aarch64 since, and
+design/native-image.md "aarch64: `+aes`" says which CPUs that leaves out and why it costs none in
+practice. With AES the two collectors are still level (1,000 against 1,001 req/s),
 so the verdict above does not depend on it; RSS after load is 95 MB for serial and 106 to
 124 MB for G1.
 
-## CLI `-Os` vs `-O3` (GraalVM 25.3)
+## CLI `-Os` vs unprofiled `-O3` (GraalVM 25.3, superseded)
+
+Superseded: the CLI ships at `-O3` with a profile, which "Phase 2, measurement (2026-10-25)" below measured 17 to 20% faster to start than `-Os` at +0.66 MB.
+The verdict here holds only for an unprofiled `-O3`, which no release builds.
 
 Interleaved A/B/A/B, 60 pairs, so drift hits both variants equally:
 
@@ -159,8 +138,8 @@ Interleaved A/B/A/B, 60 pairs, so drift hits both variants equally:
 | Binary | 31,525,880 B | 72,682,488 B (**+131%**) |
 | Startup median | 3,952 µs | 3,736 µs (**−5.5%**) |
 
-`-O3` buys ~216 µs of startup for +41 MB. Verdict: **keep `-Os`.** A CLI invocation cannot
-perceive 216 µs, and 41 MB is a real download and disk cost for users.
+Unprofiled, `-O3` bought ~216 µs of startup for +41 MB, so it was rejected: a CLI invocation
+cannot perceive 216 µs, and 41 MB is a real download and disk cost for users.
 
 ## Profile-guided optimization (issue #1637)
 
@@ -192,7 +171,7 @@ optimized build keeps the release's `-H:-ParseRuntimeOptions`.
 `bench/pgo-collect.sh` runs them (bench/README.md, "PGO Profile Collection"): about six
 minutes on the host above, 5 proxy profiles (11 MB gzipped) and 111 CLI profiles (141 MB).
 The credential paths now have loads of their own, `--load=anthropic` and `--load=vertex`,
-which answers open question 1 below once phase 2 measures them.
+which phase 2 measured, partly answering open question 1 below.
 
 A first look at what the profiles do, one optimized build each from that collection
 (`--pgo` over every file of a side, `-O3`), single runs, so indicative only until phase 2's
@@ -670,19 +649,31 @@ The guest's and the host's `ls-remote` cost the same with `refs/tags/*` as witho
   makes it look trustworthy; against a fast one it silently pins every build to the same
   number and hides the differences between them. Every figure on this page that was once
   wrong was wrong for this reason. Use `bench/run.sh`.
+- **Do not quote RSS deltas between toolchains.** Comparing GraalVM 25.2 with 25.3, the
+  proxy's RSS moved −5.2% in one round and +21% in the next: G1's adaptive sizing under a
+  10-second burst is not a stable measurement.
+- **Read `bench/run.sh`'s phases, not its headline.** It reports as its headline the phase
+  with the most throughput, which differed between runs of the same binary, and its p50 then
+  jumped by 7x between runs that measured the same latency per phase (found on #2169).
 - **Closed-loop latency is a function of concurrency.** p50 at 64 concurrent and p50 at 8
   concurrent describe the same server at the same throughput. Quote the pair, never the
   flattering half.
 
 ## Open questions before a landing page
 
-1. **Credential injection overhead** — the Anthropic/OpenAI paths rewrite headers and, for
-   Vertex, translate request bodies. Unmeasured, and closer to the product's core claim than
-   artifact caching is.
+1. **Credential injection overhead**, partly answered.
+   `--load=anthropic` and `--load=vertex` measure the throughput of the header rewrite and
+   the Vertex translation, though not against an uninjected baseline; their figures are in
+   "Phase 2, measurement (2026-10-25)" and "The released binaries, v0.4.2 against
+   v0.5.0-dev.1".
 2. **Cache effectiveness in aggregate** — the 16× per-artifact figure is good; bandwidth and
    wall-clock saved across a realistic full build would be better.
-3. **Container branch time** — CoW branching is a headline feature; "new environment in N
-   seconds" would likely be the most compelling number on the page, and it is not measured.
+3. **Container branch time**, partly answered.
+   `isx branch --shell` to a usable prompt is measured in "CLI latency on macOS: the vsock
+   tunnel is not where the time goes" and "Claude Code's first screen: where the wait goes",
+   on a Mac and in nested Incus, and in "Phase 2, measurement (2026-10-25)" and "Branch
+   setup: the static address (issue #801)" in a Linux VM; none was measured on a Linux host
+   that is not virtualized.
 4. **Comparison baseline** — every figure here is absolute. A landing page needs a reference
    point (a plain forward proxy? no proxy at all?) for any of it to land.
 
@@ -822,9 +813,18 @@ So the new shell adds 0.0-0.3 ms per launch, under the noise of the login, again
 
 ## VM boot: where the wait goes
 
-A container answers exec in well under a second; a VM from `tpl-isx-agent-vm` took about 11 s on Sanne's host (#1238).
+A container answers exec in well under a second; a VM from `tpl-isx-agent-vm` took about 11 s on Sanne's host (#1238), on the stock-based image.
 Almost none of that is isx: it is firmware, the guest's boot, and Incus noticing the agent.
 `bench/vm-boot.sh` splits it, with the host's clock on the serial console and on Incus's answers, and the guest's own clock for what happens inside it.
+
+The table and findings below were measured on the stock-based VM image (`-vm.tar.xz`), which boots through shim, GRUB and an initrd.
+The VM image isx uses now (`-vm-direct.tar.xz`, design/macos-and-vms.md "The VM image's boot chain") has none of the three, and its kernel command line is built in.
+The memory finding and isx's own polling still hold for it.
+The Secure Boot finding is why Secure Boot is off for every VM isx starts (the decisions below).
+The vCPU finding no longer applies: the extra firmware time was all SMM, which Secure Boot off removes.
+The default cap of 8 vCPUs in the decisions below stays as Sanne's choice.
+The console and initrd findings, and the GRUB row of the table, are kept as the record of why that image boots at `loglevel=5` with no initrd and no GRUB.
+Its own figures are in "The direct-boot VM image", after the decisions below.
 
 Measured on 2026-10-10 with `bench/vm-boot.sh` inside an isx VM, so **under nested KVM** (AMD Ryzen 9 9950X3D2, Incus 6.23, btrfs pool, 8 vCPUs and 4 GiB unless stated), copying a stopped VM of base image `fedora-44-20261009`.
 Nesting inflates every exit to the hypervisor, so these figures rank the phases and the effect of each change; they are not what a VM on bare metal waits:
@@ -833,8 +833,8 @@ Nesting inflates every exit to the hypervisor, so these figures rank the phases 
 |---|---|---|
 | Firmware until shim (OVMF, Secure Boot) | 25 s; 37 s with 30 vCPUs; 5 s with Secure Boot off, at 8 or 30 | host |
 | GRUB loading kernel and initrd | ~3-4 s | host, guest |
-| Guest `systemd-analyze` (kernel, initrd, userspace), image as released | ~19 s | guest |
-| Start request until Incus's `GET /state` reports the agent connected, image as released | 49.4 s | host |
+| Guest `systemd-analyze` (kernel, initrd, userspace), stock-based image as released | ~19 s | guest |
+| Start request until Incus's `GET /state` reports the agent connected, stock-based image as released | 49.4 s | host |
 | That, until an exec answers (probed every 50 ms) | 0.06-0.11 s | host |
 
 The time between `incus-agent` becoming active and Incus reporting it connected is not in the table: the first is read from the guest's clock, which was a few tenths of a second off the host's, as much as that gap.
@@ -845,16 +845,14 @@ What it shows:
   With `security.secureboot` on, Incus boots `OVMF_CODE.secboot.fd`, which needs SMM; every SMM entry is expensive under nesting, and OVMF enters it per vCPU.
   With it off, the firmware takes ~5 s at 8 or 30 vCPUs.
   On Sanne's host, one level of virtualization, #1238 measured ~4.3 s from the request to the guest kernel starting, copy and QEMU start included, so there Secure Boot costs at most that.
-- **The kernel's console output was the next largest.**
-  The released image boots with `console=tty1 console=ttyS0` at the default log level, ~125 KB per boot through an emulated UART and framebuffer.
-  incus-spawn-images#19 (a draft; it reaches users only with an image release and the `minimal.yaml` bump that follows) proposes `loglevel=5`, set for every kernel in `/etc/kernel/cmdline`.
-  Built locally, it cut start-to-exec from 49.5 s to 41.3 s and `systemd-analyze` from 19.4 s to 12.1 s (three alternating runs each).
-  The console then shows warnings, errors and panics, ~300 bytes on a normal boot, and systemd's status lines, which are not kernel messages, so `VmAgentFailure` still finds `Failed to start incus-agent.service`.
-  `quiet` caps the kernel's console at level 4, which drops its warnings too, and turns systemd's status lines off until a unit fails or stalls; measured against `loglevel=4`, that second part was worth ~0.8 s.
-  The SELinux avc denials `VmAgentFailure` also matches (#842) are notices and no longer reach the console, so a report would quote the failure but not that cause; the image pins SELinux off, which is what keeps that case from happening.
-- **The initrd is not worth trimming.**
-  Dropping `fips`, `tpm2-tss`, `memstrack`, `i18n`, `kernel-modules-extra` and others took it from 34 MB to 28 MB with no measurable change.
-  A host-only initrd is not an option anyway: the image is built in a chroot on a CI runner, whose hardware a host-only dracut would detect.
+- **The kernel's console output was the next largest, on the stock-based image.**
+  It booted with `console=tty1 console=ttyS0` at the default log level, ~125 KB per boot through an emulated UART and framebuffer.
+  Built locally with `loglevel=5`, it cut start-to-exec from 49.5 s to 41.3 s and `systemd-analyze` from 19.4 s to 12.1 s (three alternating runs each).
+  The direct-boot image's built-in command line carries `loglevel=5` and one serial console, and no framebuffer console.
+  `quiet` was not used: it also drops the kernel's warnings, and it turns off systemd's status lines until a unit fails or stalls.
+  `VmAgentFailure` finds `Failed to start incus-agent.service` in those lines; measured against `loglevel=4`, turning them off was worth ~0.8 s.
+  At `loglevel=5` the SELinux avc denials `VmAgentFailure` also matches (#842) are notices and do not reach the console, so a report would quote the failure but not that cause; the image pins SELinux off, which keeps that case from happening.
+- **Trimming the initrd made no measurable change**, from 34 MB to 28 MB; the direct-boot image has no initrd.
 - **Memory slows the kernel, vCPUs slow the firmware.** 12 GiB instead of 4 added ~1.7 s of kernel time (memory zone setup).
   30 vCPUs instead of 8 added ~12 s of firmware, all of it SMM, which turning Secure Boot off removes.
   The VM in #1238 had 32 vCPUs and 15 GiB (isx's default VM memory is a quarter of host RAM, up to 16 GiB).
@@ -891,6 +889,15 @@ What was decided (Sanne, 2026-10-10, on #1240):
 - **Of the services #1238 listed, only `dnf-makecache.timer` is masked** (incus-spawn-images, `configure-base.sh`, container and VM alike).
   The LVM units have a user in a nested Incus with an LVM pool, and `upower` and `rtkit-daemon` come from templates, rtkit for GUI audio.
 - **Resuming a VM from a stateful snapshot is deferred**; it would need its own design.
+
+### The direct-boot VM image (issue #1255)
+
+Measured under nested KVM in an isx VM (the same host as above, Incus 6.23, 8 vCPUs, 4 GiB), three runs each, from the start request until an exec answers: 21.8 s on the stock-based image, 11.9 s on the direct-boot one.
+Through `isx branch` (`bench/vm-boot.sh --isx`), 22 s and 12.6 s.
+In plain QEMU with the boot test (`appliance/test-vm-kernel.sh`), firmware to `basic.target` took 4.2 s under the same nesting (median of three, on the image incus-spawn-images#22 built, reported there).
+At one level of virtualization #1255 measured 2.4 s, against 6.0 s for the stock-based image with Secure Boot off.
+The firmware, about 1 s at one level of virtualization, is what remains.
+A trimmed OVMF measured 0.26 s less under nested KVM, which suggests about 0.1 s at one level.
 
 ## VM root disk: bus and host cache mode (issue #810)
 
@@ -1256,31 +1263,20 @@ Each series made N copies with `incus copy`, deleted them, forced a commit, then
 
 ## Quarkus 4.0.0.CR1 against Beta3 (issue #2169)
 
-Measured on 2026-11-12 in a nested isx instance (x86_64, 32 vCPUs), with Oracle GraalVM 25.0.4.1.1 and unprofiled native builds.
-Base is `main` at 8b8fd9b4 on Beta3, head that commit with only the version bump to CR1, which keeps Vert.x 5.2.3 and Netty 4.2.20.
-Each row is the median of alternated `bench/run.sh --skip-build` runs, per Hyperfoil phase: three pairs for `maven`, two for `npm` (four phases each, as the ladder repeats them) and five for `saturate`.
+Measured on 2026-11-12 in a nested isx instance (x86_64, 32 vCPUs), with Oracle GraalVM 25.0.4.1.1 and unprofiled native builds, base `main` at 8b8fd9b4 on Beta3 and head that commit with only the version bump.
+Each figure is the median of alternated `bench/run.sh --skip-build` runs, per Hyperfoil phase: three pairs for `maven`, two for `npm` and five for `saturate`.
+Superseded for size and startup by "Quarkus 4.0.0 against CR1" below, which did not measure throughput.
+Its builds were unprofiled, so no figure here describes a release build; what is kept is what it found:
 
-| Load, concurrency | Beta3 req/s | CR1 req/s | Beta3 p50 / p99 | CR1 p50 / p99 |
-|---|---|---|---|---|
-| `maven`, 8 | 1,533 | 1,470 | 4.69 / 11.40 ms | 5.05 / 11.80 ms |
-| `maven`, 64 | 1,536 | 1,626 | 44.30 / 53.74 ms | 37.75 / 55.05 ms |
-| `npm`, 8 | 1,462 | 1,555 | 2.74 / 5.69 ms | 2.49 / 5.34 ms |
-| `npm`, 64 | 1,489 | 1,584 | 20.97 / 40.37 ms | 19.92 / 35.65 ms |
-| `saturate`, 16 | 93,253 | 92,129 | 0.15 / 0.35 ms | 0.16 / 0.33 ms |
-| `saturate`, 256 | 95,663 | 91,580 | 2.62 / 3.41 ms | 2.70 / 4.15 ms |
-
-- **The intercepted HTTPS paths are unchanged.**
-  `maven` and `npm` differ by less than run-to-run spread, in both directions.
-- **The plain-HTTP ceiling is slightly lower on CR1.**
-  `saturate` was 1 to 4% lower at 16 to 256 connections, and its p50 at 256 connections 3% higher, in all five pairs.
-  No proxy code changed and Vert.x and Netty are the same, so the likely cause is the unprofiled build's code layout; a profiled release build was not compared.
-- **Memory and startup are unchanged.**
-  Idle RSS was 66 MB on both, peak 110 MB under `maven` and 113 MB under `npm`; proxy startup was 260 ms.
+- **The intercepted HTTPS paths were unchanged.**
+  `maven` and `npm` differed by less than run-to-run spread, in both directions (about 1,460 to 1,630 req/s at 8 and 64 connections on both).
+- **The plain-HTTP ceiling was 1 to 4% lower on CR1** at 16 to 256 connections, in all five `saturate` pairs (about 92,000 against 93,000 to 96,000 req/s).
+  Its p50 at 256 connections was 3% higher, in all five pairs.
+  No proxy code changed and Vert.x and Netty were the same, so the likely cause is the unprofiled build's code layout; a profiled release build was not compared.
+- **Memory and startup were unchanged.**
+  Idle RSS was 66 MB on both, peak 110 MB under `maven` and 113 MB under `npm`; proxy startup was 260 ms, dominated by `bench/run.sh`'s 250 ms poll.
   The CLI's `--version` took a median 2.5 ms on CR1 and 2.6 ms on Beta3, over 300 runs each.
-- **Size:** the proxy is 832 KiB smaller (104,664,400 bytes against 105,516,368), as Netty's DNS resolver left it; the CLI is the same size.
-- **Read the phases, not the headline.**
-  `bench/run.sh` reports as its headline the phase with the most throughput, which differed between runs of the same binary.
-  Its p50 then jumped by 7x between runs that measured the same latency per phase.
+- **Size:** the proxy was 832 KiB smaller (104,664,400 bytes against 105,516,368), as Netty's DNS resolver left it; the CLI was the same size.
 
 ## Quarkus 4.0.0 against CR1 (issue #2377)
 
