@@ -77,8 +77,7 @@ Registered via `--features=` in both modules' `application.properties`, comma-es
 
 All three features print a `[isx-…-guard]` report to stderr during the build; check it when touching one.
 
-`RuntimeOnly.requireRuntime` is not a feature: it throws when called during the image build, and prints no report.
-A method that reads host state other than a path, such as the CPU count or the host's RAM, calls it first, as `Environment`, `CpuInfo`, `ResourceLimits` and `SpawnConfig.load()` do.
+A method that reads host state other than a path, such as the CPU count or the host's RAM, calls `RuntimeOnly.requireRuntime` first, as `Environment`, `CpuInfo`, `ResourceLimits` and `SpawnConfig.load()` do (design/native-image.md "Build-time initialization must not capture host paths").
 
 Linux CI (`build-native-cli`) also runs `scripts/check-native-binary.sh` on the built CLI, which fails when a short command touches the builder's paths or calls `uname()`.
 Run it after a change to what those commands read at startup, with `REQUIRE_STRACE=1` as CI does, since without `strace` it skips those checks.
