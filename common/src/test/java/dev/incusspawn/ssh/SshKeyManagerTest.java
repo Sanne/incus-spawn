@@ -724,6 +724,20 @@ class SshKeyManagerTest {
     }
 
     @Test
+    void anInterruptedCallerGeneratesNoKeyPair() {
+        // waitFor would miss an interrupt once a fast ssh-keygen had exited (#3036)
+        Thread.currentThread().interrupt();
+        try {
+            var e = assertThrows(RuntimeException.class, SshKeyManager::ensureKeyPairExists);
+            assertInstanceOf(InterruptedException.class, e.getCause(), "it fails for the interrupt");
+            assertTrue(Thread.currentThread().isInterrupted(), "the interrupt is kept for the caller");
+        } finally {
+            Thread.interrupted();
+        }
+        assertFalse(SshKeyManager.exists(), "no key pair is written");
+    }
+
+    @Test
     void concurrentEnsureKeyPairExistsGeneratesOneConsistentKeyPair() throws Exception {
         int threads = 8;
         var ready = new java.util.concurrent.CountDownLatch(threads);
