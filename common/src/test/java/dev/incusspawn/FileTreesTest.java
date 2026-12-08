@@ -109,4 +109,21 @@ class FileTreesTest {
 
         assertTrue(Files.exists(root.resolve("f")));
     }
+
+    @Test
+    void aDirectoryItsOwnerCannotReadGoesWhenGivenOwnerWrite() throws Exception {
+        // Root ignores a directory's mode, so the test would prove nothing
+        org.junit.jupiter.api.Assumptions.assumeFalse("root".equals(System.getProperty("user.name")),
+                "root reads any directory");
+        var root = dir.resolve("root");
+        var locked = Files.createDirectories(root.resolve("a/locked"));
+        Files.writeString(locked.resolve("f"), "x");
+        var none = java.nio.file.attribute.PosixFilePermissions.fromString("-w-------");
+        Files.setPosixFilePermissions(locked, none);
+        Files.setPosixFilePermissions(root, java.nio.file.attribute.PosixFilePermissions.fromString("--x------"));
+
+        FileTrees.deleteGivingOwnerWrite(root, java.util.List.of());
+
+        assertFalse(Files.exists(root));
+    }
 }

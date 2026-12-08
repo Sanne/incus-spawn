@@ -12,6 +12,8 @@ import dev.incusspawn.util.Subprocess;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermission;
+import java.util.EnumSet;
 import java.util.List;
 
 /**
@@ -379,12 +381,12 @@ public class YamlToolSetup implements ToolSetup {
 
     private void copyFileViaMount(Path cached, String destination, Container container) throws IOException {
         var absoluteCached = cached.toAbsolutePath();
-        var stagingDir = Files.createTempDirectory(absoluteCached.getParent(), "isx-mount-");
+        var stagingDir = DownloadCache.stagingDirectory(absoluteCached, "mount");
         var staged = stagingDir.resolve(absoluteCached.getFileName());
         var deviceName = DeviceNames.hotplug("dl-file-" + def.getName());
         var mountPath = "/mnt/isx-download-file";
         try {
-            Files.copy(absoluteCached, staged);
+            linkOrCopy(absoluteCached, staged);
             ensureWorldReadable(stagingDir);
             container.exec("rm", "-rf", mountPath);
             container.addDiskDevice(deviceName, HostResourceSetup.translateForVm(stagingDir.toString()), mountPath, true);
@@ -393,7 +395,51 @@ public class YamlToolSetup implements ToolSetup {
                     "cp", mountPath + "/" + staged.getFileName(), destination);
         } finally {
             removeMount(container, deviceName, mountPath);
-            FileTrees.deleteQuietly(stagingDir);
+            FileTrees.deleteQuietlyGivingOwnerWrite(stagingDir);
+        }
+    }
+
+    /**
+     * Puts {@code cached} at {@code staged}, on the same filesystem: a hard link when the cached
+     * file's mode already gives everyone read and execute either to all or to none, so that the
+     * staging directory's {@code chmod -R a+rX} leaves the cached file's mode as it was; a copy
+     * otherwise, when another user owns the cached file, and wherever a link cannot be made. The
+     * mount is read-only, so the guest cannot write to the cached file through the link.
+     */
+    static void linkOrCopy(Path cached, Path staged) throws IOException {
+        // A file another user owns would be linked, then fail the staging's chmod
+        if (chmodLeavesAlone(cached) && ownedLikeStaging(cached, staged.getParent())) {
+            try {
+                Files.createLink(staged, cached);
+                return;
+            } catch (IOException | UnsupportedOperationException e) {
+                // Copied below
+            }
+        }
+        Files.copy(cached, staged);
+    }
+
+    /** Whether {@code file} has the owner of {@code stagingDir}, which this process made. */
+    private static boolean ownedLikeStaging(Path file, Path stagingDir) {
+        try {
+            return Files.getOwner(file).equals(Files.getOwner(stagingDir));
+        } catch (IOException | UnsupportedOperationException e) {
+            return false;
+        }
+    }
+
+    /** Whether {@code chmod a+rX} would leave {@code file}'s mode as it is. */
+    private static boolean chmodLeavesAlone(Path file) {
+        try {
+            var mode = Files.getPosixFilePermissions(file);
+            var readable = mode.containsAll(EnumSet.of(PosixFilePermission.OWNER_READ,
+                    PosixFilePermission.GROUP_READ, PosixFilePermission.OTHERS_READ));
+            var execute = EnumSet.of(PosixFilePermission.OWNER_EXECUTE,
+                    PosixFilePermission.GROUP_EXECUTE, PosixFilePermission.OTHERS_EXECUTE);
+            execute.retainAll(mode);
+            return readable && (execute.isEmpty() || execute.size() == 3);
+        } catch (IOException | UnsupportedOperationException e) {
+            return false;
         }
     }
 
@@ -444,7 +490,7 @@ public class YamlToolSetup implements ToolSetup {
 
     private void extractOnHostAndMountCopy(ToolDef.DownloadEntry dl, Path cached, Container container)
             throws IOException {
-        var extractDir = Files.createTempDirectory("isx-extract-");
+        var extractDir = DownloadCache.stagingDirectory(cached, "extract");
         var deviceName = DeviceNames.hotplug("dl-" + def.getName());
         var mountPath = "/mnt/isx-download";
         try {
@@ -454,7 +500,7 @@ public class YamlToolSetup implements ToolSetup {
             // Remove stale mount point from a previous tool's download so
             // waitForPath detects the new virtio-fs mount, not the leftover dir
             container.exec("rm", "-rf", mountPath);
-            container.addDiskDevice(deviceName, extractDir.toString(), mountPath, true);
+            container.addDiskDevice(deviceName, HostResourceSetup.translateForVm(extractDir.toString()), mountPath, true);
             container.waitForPath(mountPath);
             container.exec("mkdir", "-p", dl.getExtract());
             container.runQuiet("Failed to copy download for " + def.getName(),
@@ -466,13 +512,13 @@ public class YamlToolSetup implements ToolSetup {
             }
         } finally {
             removeMount(container, deviceName, mountPath);
-            FileTrees.deleteQuietly(extractDir);
+            FileTrees.deleteQuietlyGivingOwnerWrite(extractDir);
         }
     }
 
     private void extractOnHostAndPush(ToolDef.DownloadEntry dl, Path cached, Container container)
             throws IOException {
-        var extractDir = Files.createTempDirectory("isx-extract-");
+        var extractDir = DownloadCache.stagingDirectory(cached, "extract");
         try {
             extractOnHost(cached, extractDir);
             ensureWorldReadable(extractDir);
@@ -488,7 +534,7 @@ public class YamlToolSetup implements ToolSetup {
                 container.exec("ln", "-sf", linkEntry.getKey(), linkEntry.getValue());
             }
         } finally {
-            FileTrees.deleteQuietly(extractDir);
+            FileTrees.deleteQuietlyGivingOwnerWrite(extractDir);
         }
     }
 

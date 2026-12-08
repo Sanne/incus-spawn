@@ -1064,6 +1064,77 @@ class DownloadCacheTest {
                 cacheDir.relativize(recent).toString()), leftovers(cacheDir));
     }
 
+    @Test
+    void aStagingDirectoryOfAProcessThatEndedIsGoneAfterTheNextUse(@TempDir Path cacheDir) throws IOException {
+        var url = "https://example.com/tool.tar.gz";
+        var cached = Files.writeString(cacheDir.resolve(DownloadCache.cacheFilename(url)), "cached");
+        // This process's own, still in use
+        var own = DownloadCache.stagingDirectory(cached, "extract");
+        Files.writeString(own.resolve("bin"), "in use");
+        // A killed build's: no process has this pid
+        var killed = Files.createDirectories(cacheDir.resolve("isx-extract-" + Integer.MAX_VALUE + "-123"));
+        Files.writeString(Files.createDirectories(killed.resolve("jdk/bin")).resolve("java"), "left behind");
+        // An older isx's, named without a pid: gone once nobody wrote it for an hour
+        var older = Files.createDirectories(cacheDir.resolve("isx-mount-456"));
+        Files.setLastModifiedTime(older, java.nio.file.attribute.FileTime.fromMillis(
+                System.currentTimeMillis() - Duration.ofHours(2).toMillis()));
+
+        new DownloadCache(cacheDir, uri -> false).download(url, DownloadCache.computeSha256(cached));
+
+        assertTrue(Files.exists(own.resolve("bin")));
+        assertFalse(Files.exists(killed));
+        assertFalse(Files.exists(older));
+        assertEquals(cacheDir, own.getParent());
+        assertTrue(own.getFileName().toString().startsWith("isx-extract-" + ProcessHandle.current().pid() + "-"));
+    }
+
+    @Test
+    void aStagingDirectoryWhosePidALaterProcessTookIsGoneAfterTheNextUse(@TempDir Path cacheDir) throws IOException {
+        var url = "https://example.com/tool.tar.gz";
+        var cached = Files.writeString(cacheDir.resolve(DownloadCache.cacheFilename(url)), "cached");
+        // A live process other than this one, as a daemon that took a killed build's pid after a reboot
+        var live = ProcessHandle.current().parent().orElseThrow();
+        var started = DownloadCache.processStart(live.pid()).orElseThrow();
+        var reused = Files.createDirectories(cacheDir.resolve(
+                "isx-extract-" + live.pid() + "-s" + anotherStart(started) + "-123"));
+        // Its read-only directories, as an archive unpacked them, go too
+        var readOnly = Files.createDirectories(reused.resolve("jdk/bin"));
+        Files.writeString(readOnly.resolve("java"), "left behind");
+        var r_x = java.nio.file.attribute.PosixFilePermissions.fromString("r-xr-xr-x");
+        Files.setPosixFilePermissions(readOnly, r_x);
+        Files.setPosixFilePermissions(readOnly.getParent(), r_x);
+        // On Linux, one of an earlier boot at the same clock tick: the boot id tells them apart
+        var otherBoot = started.startsWith("m") ? reused : Files.createDirectories(cacheDir.resolve(
+                "isx-extract-" + live.pid() + "-s" + "0".repeat(32) + started.substring(started.indexOf('.')) + "-789"));
+        // That process's own, named with its start: still in use
+        var owned = Files.createDirectories(cacheDir.resolve("isx-mount-" + live.pid() + "-s" + started + "-456"));
+
+        new DownloadCache(cacheDir, uri -> false).download(url, DownloadCache.computeSha256(cached));
+
+        assertFalse(Files.exists(reused));
+        assertFalse(Files.exists(otherBoot));
+        assertTrue(Files.exists(owned));
+    }
+
+    /**
+     * {@code start}, a {@link DownloadCache#processStart} token, one tick or millisecond apart: another
+     * start in the same boot. Never below zero, since a CI runner may run the tests a minute after boot.
+     */
+    private static String anotherStart(String start) {
+        var digits = start.length();
+        while (digits > 0 && Character.isDigit(start.charAt(digits - 1))) digits--;
+        var value = Long.parseLong(start.substring(digits));
+        return start.substring(0, digits) + (value == 0 ? 1 : value - 1);
+    }
+
+    @Test
+    void theStartOfOneProcessReadsTheSameEveryTime() {
+        var pid = ProcessHandle.current().pid();
+        var start = DownloadCache.processStart(pid).orElseThrow();
+        // Two processes may share a start, within one clock tick: the name pairs it with the pid
+        assertEquals(start, DownloadCache.processStart(pid).orElseThrow());
+    }
+
     /** Records what a download reported, in order. */
     private static final class RecordingListener implements DownloadCache.Listener {
         final List<String> events = new ArrayList<>();

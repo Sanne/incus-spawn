@@ -1,5 +1,6 @@
 package dev.incusspawn.tool;
 
+import dev.incusspawn.FileTrees;
 import dev.incusspawn.RuntimeConstants;
 import dev.incusspawn.util.HostLock;
 import dev.incusspawn.util.HttpRedirect;
@@ -18,6 +19,7 @@ import java.nio.ByteBuffer;
 import java.nio.channels.UnresolvedAddressException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
@@ -31,6 +33,7 @@ import java.util.Collections;
 import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
@@ -124,6 +127,20 @@ public class DownloadCache {
 
     /** A partial download nobody has continued for this long is deleted, unless it is being continued. */
     static final Duration STALE_PARTIAL = Duration.ofDays(7);
+
+    /**
+     * A directory a build stages a cached file in, or extracts it into, beside the cache: the kind,
+     * then the pid of the isx that made it and, after {@code s}, when that process started
+     * ({@link #processStart}). An older isx named a staging directory without either.
+     */
+    private static final Pattern STAGING =
+            Pattern.compile("isx-(?:mount|extract)-(?:(\\d+)-(?:s([0-9a-fm.]+)-)?)?.*", Pattern.DOTALL);
+
+    /** The separator of {@code /proc/<pid>/stat}'s fields after the command name. */
+    private static final Pattern SPACE = Pattern.compile(" ");
+
+    /** Hyphens of the boot id, which a staging directory's name leaves out. */
+    private static final Pattern HYPHEN = Pattern.compile("-");
 
     /** Waits before a retry; a seam so tests neither sleep nor lose what was asked for. */
     interface Pause {
@@ -469,7 +486,8 @@ public class DownloadCache {
     /**
      * Deletes what interrupted downloads left that nobody will continue: temporary files, of an older
      * isx or of a download that could not take its lock, which no process has written to for an
-     * hour, and partial files of other URLs nobody has asked for in a week, whose lock is free.
+     * hour, partial files of other URLs nobody has asked for in a week, whose lock is free, and
+     * staging directories no live process uses ({@link #abandonedStaging}).
      */
     private void sweep(String current) {
         var now = System.currentTimeMillis();
@@ -480,6 +498,8 @@ public class DownloadCache {
                     if (olderThan(file, STALE_TEMPORARY, now)) deleteQuietly(file);
                 } else if (OLD_NAME.matcher(name).matches() && Files.isRegularFile(file)) {
                     if (olderThan(file, STALE_OLD_NAME, now)) deleteQuietly(file);
+                } else if (abandonedStaging(file, name, now)) {
+                    FileTrees.deleteQuietlyGivingOwnerWrite(file);
                 }
             }
         } catch (IOException ignored) {
@@ -509,6 +529,72 @@ public class DownloadCache {
             } catch (HostLock.HostLockException busy) {
                 // Being downloaded right now
             }
+        }
+    }
+
+    /**
+     * A directory beside {@code cached}, on the cache's filesystem, for a build to stage that file in
+     * ({@code kind} {@code mount}) or extract it into ({@code extract}). Never the host's {@code /tmp}:
+     * on Fedora that is a tmpfs, and an extracted IDE or JDK of a few GB would sit in the host's
+     * memory. The name carries this process's pid and start, so a later use of the cache deletes
+     * what a killed build left ({@link #sweep}), even once a reboot has given the pid to another
+     * process.
+     */
+    public static Path stagingDirectory(Path cached, String kind) throws IOException {
+        var pid = ProcessHandle.current().pid();
+        var start = processStart(pid).map(token -> "s" + token + "-").orElse("");
+        return Files.createTempDirectory(cached.toAbsolutePath().getParent(), "isx-" + kind + "-" + pid + "-" + start);
+    }
+
+    /**
+     * When process {@code pid} started, as a token two readings of one process always agree on and
+     * a pid's next process never shares. On Linux it is the boot id and the start in clock ticks
+     * since that boot ({@code /proc/<pid>/stat}, field 22), which no clock step moves: the JDK's
+     * {@code startInstant} there adds a boot time each JVM reads once from the clock, so a clock
+     * stepped between two isx starts would put their readings of one process apart. Elsewhere, macOS
+     * included, the kernel records the start itself, and the token is it in milliseconds after
+     * {@code m}.
+     */
+    static Optional<String> processStart(long pid) {
+        var stat = Path.of("/proc", Long.toString(pid), "stat");
+        var bootId = Path.of("/proc/sys/kernel/random/boot_id");
+        if (Files.isReadable(bootId)) {
+            try {
+                var line = Files.readString(stat);
+                // The command name, in parentheses, may hold spaces; the fields after it do not
+                var fields = SPACE.split(line.substring(line.lastIndexOf(')') + 2));
+                var ticks = Long.parseLong(fields[19]);
+                var boot = HYPHEN.matcher(Files.readString(bootId).strip()).replaceAll("");
+                return Optional.of(boot + "." + ticks);
+            } catch (IOException | RuntimeException e) {
+                return Optional.empty();
+            }
+        }
+        return ProcessHandle.of(pid).flatMap(p -> p.info().startInstant()).map(started -> "m" + started.toEpochMilli());
+    }
+
+    /**
+     * Whether {@code file} is a {@link #stagingDirectory} no live process uses: no process runs
+     * under its pid, or the one that does started at another time than the name records, so the pid
+     * was reused, after a reboot or not. Named by an older isx without a pid, it is abandoned once
+     * nobody has written to it for an hour.
+     */
+    private static boolean abandonedStaging(Path file, String name, long now) {
+        var staging = STAGING.matcher(name);
+        if (!staging.matches() || !Files.isDirectory(file, LinkOption.NOFOLLOW_LINKS)) return false;
+        if (staging.group(1) == null) return olderThan(file, STALE_TEMPORARY, now);
+        try {
+            var pid = Long.parseLong(staging.group(1));
+            if (ProcessHandle.of(pid).filter(ProcessHandle::isAlive).isEmpty()) return true;
+            var recorded = staging.group(2);
+            if (recorded == null) return false;
+            // A start that cannot be read, or is read another way than the name's, is taken to be the owner's
+            return processStart(pid)
+                    .filter(live -> live.startsWith("m") == recorded.startsWith("m"))
+                    .map(live -> !live.equals(recorded))
+                    .orElse(false);
+        } catch (NumberFormatException e) {
+            return olderThan(file, STALE_TEMPORARY, now);
         }
     }
 

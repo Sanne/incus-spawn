@@ -835,7 +835,11 @@ Additional differences:
   Any other boot, one the user started or a guest reboot, gets its one restart, so no stamp ever needs clearing, not even on a copy.
   Both callers reach it through `InstanceLifecycle.ensureReady`, the one "start it, or recover its agent" step before a shell.
   The guest is asked to shut down first (ACPI, which needs no agent, 15s) and powered off only if it ignores that.
-- **Tool downloads**: large file pushes over vsock are slow, so `YamlToolSetup` uses a mount-and-copy strategy for both extracted archive and downloaded files exposed via `destination_file`
+- **Tool downloads**: large file pushes over vsock are slow, so `YamlToolSetup` uses a mount-and-copy strategy for both extracted archive and downloaded files exposed via `destination_file`.
+  An archive is extracted on the host into a directory beside the download cache (`DownloadCache.stagingDirectory`), never into the host's `/tmp`.
+  On Fedora `/tmp` is a tmpfs, so an IDE or a JDK of a few GB extracted there would sit in the host's memory until the copy ends.
+  A file exposed by `destination_file` is staged in such a directory as a hard link to the cached file, which writes no second copy of it.
+  It is copied instead when the staging's `chmod -R a+rX` would change the cached file's mode, which a link shares.
 
 None of this applies to `type: kvm`, which builds a **container**: `effectiveMachineType()` returns `MachineType.CONTAINER` for `kvm`, since `BuildCommand.InstanceType` maps both `container` and `kvm` to `MachineType.CONTAINER`.
 The type is stamped as the template's `instance-mode`, and `isx branch` then passes the host's `/dev/kvm` (and `/dev/vhost-vsock`) in as `unix-char` devices (`KvmPassthrough`) so the branch can run VMs itself; `--no-kvm` opts a branch out.
