@@ -164,6 +164,13 @@ public final class SshKeyManager {
         // the process is started, and ssh-keygen may have answered by then, so one that came first is
         // checked here
         if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+        // ssh-keygen refuses a private key others can read, which would read here as an unusable key
+        // and replace it with one no existing instance accepts: the key is isx's own, so it is made 0600
+        try {
+            Files.setPosixFilePermissions(Environment.sshKeyFile(), PRIVATE_PERMS);
+        } catch (IOException | UnsupportedOperationException e) {
+            // ssh-keygen's answer decides, as before
+        }
         Path tmpPub = null;
         boolean derived = false;
         try {

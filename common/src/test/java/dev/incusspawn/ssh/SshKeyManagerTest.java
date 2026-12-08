@@ -850,6 +850,24 @@ class SshKeyManagerTest {
         assertEquals(original, Files.readString(keyFile), "the private key is kept");
     }
 
+    /** ssh-keygen refuses a key others can read: that must not read as an unusable key and replace it. */
+    @Test
+    void aTooOpenPrivateKeyIsKeptAndItsPublicKeyDerived() throws IOException {
+        SshKeyManager.ensureKeyPairExists();
+        var keyFile = tempDir.resolve(".config/incus-spawn/ssh/id_ed25519");
+        var pubFile = tempDir.resolve(".config/incus-spawn/ssh/id_ed25519.pub");
+        var original = Files.readString(keyFile);
+        var originalPub = Files.readString(pubFile);
+        Files.delete(pubFile);
+        Files.setPosixFilePermissions(keyFile, PosixFilePermissions.fromString("rw-r--r--"));
+
+        SshKeyManager.ensureKeyPairExists();
+
+        assertEquals(original, Files.readString(keyFile), "the private key is kept");
+        assertEquals(originalPub.strip().split(" ")[1], Files.readString(pubFile).strip().split(" ")[1], "its own public key");
+        assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(keyFile)));
+    }
+
     @Test
     void anInterruptedCallerGeneratesNoKeyPair() {
         // waitFor would miss an interrupt once a fast ssh-keygen had exited (#3036)
