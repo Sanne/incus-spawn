@@ -89,6 +89,7 @@ That single fault surfaced in two directions and shaped several design choices:
   The cost is a build's command printing more than twice that: its failure report loses the middle, never the end where the error is.
   A capture has no time limit of its own, since a build's commands run for as long as they need.
   A read of a running guest whose answer isx waits on goes through `IncusClient.shellExecWithin` instead: it is killed at its limit, as a probe is, and fails once a stream carries more than its own small bound.
+  It takes no slot among the probes (`BOUNDED_EXECS`, below), as the capture it replaced took none, so a start never waits behind the overview's reads.
   A probe (`IncusClient.execProbe`) writes into its caller's buffer instead, so it hands on at most its own bound and fails past it the same way.
   The resolv.conf check, at start, at `isx shell` and in `isx doctor`, and the MCP client check after `isx branch --mcp-client` use `shellExecWithin`.
   A read that fails either limit throws.

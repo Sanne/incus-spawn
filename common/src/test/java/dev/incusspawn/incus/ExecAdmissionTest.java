@@ -178,6 +178,21 @@ class ExecAdmissionTest {
         assertTrue(transport.waits.get() > 0, "the probes waiting when it dropped asked /wait");
     }
 
+    // The start's and shell's resolv.conf read is one bounded capture: it never waits behind the probes
+    @Test
+    @Timeout(10)
+    void aBoundedCaptureTakesNoSlot() {
+        var daemon = new FakeIncusDaemon().container("dev", Map.of()).execOutput("head", "nameserver 10.0.0.1\n");
+        var incus = new IncusClient(new IncusApi(daemon));
+        int held = IncusApi.BOUNDED_EXECS.drainPermits();
+        try {
+            assertEquals("nameserver 10.0.0.1\n", incus.shellExecWithin("dev", Duration.ofSeconds(5), 4096,
+                    "head", "-c", "4096", "/etc/resolv.conf").stdout());
+        } finally {
+            IncusApi.BOUNDED_EXECS.release(held);
+        }
+    }
+
     @Test
     @Timeout(30)
     void aFanOutOfProbesRunsWithinTheConnectionCap() throws Exception {

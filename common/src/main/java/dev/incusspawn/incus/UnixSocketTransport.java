@@ -97,7 +97,8 @@ class UnixSocketTransport implements IncusTransport {
     // an exec in every running instance (#2527): unadmitted, a fan-out's execs take every permit
     // with their sockets, and a finished command's /wait then waits for one past the 5 s Incus
     // keeps a finished operation. So a bounded exec is admitted first, and only as many run at
-    // once as fit beside the pool's idle connections, each with all of its connections.
+    // once as fit beside the pool's idle connections, each with all of its connections. A bounded
+    // capture (IncusApi.execCaptureWithin), one read on the start path, is not admitted.
     //
     // An exec opens its sockets at once and closes stdin as soon as it is connected (#2626), and its
     // /wait comes after that, so it holds at most four at a time; within a probe batch the batch's

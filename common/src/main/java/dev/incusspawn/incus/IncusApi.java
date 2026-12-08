@@ -1096,13 +1096,16 @@ class IncusApi {
      * {@link #execCapture}, bounded in time and size for a command in a guest that may not answer
      * as isx expects: killed and given up on as {@link #execStreamWithin} is, and a failure,
      * thrown as {@link IncusException}, once either stream carries more than {@code maxBytes}.
+     * Not admitted to {@link #BOUNDED_EXECS}, as the capture it replaces was not: it is one read on
+     * the start and shell path, which must not wait behind a fan-out of probes.
      */
     IncusClient.ExecResult execCaptureWithin(String instance, List<String> command,
                                              Integer uid, Integer gid, String cwd, Map<String, String> env,
                                              Duration limit, int maxBytes) {
         var stdout = new ByteArrayOutputStream();
         var stderr = new ByteArrayOutputStream();
-        int exitCode = execStreamWithin(instance, command, uid, gid, cwd, env, stdout, stderr, limit, maxBytes);
+        int exitCode = bounded(instance, stdout, stderr, maxBytes,
+                (out, err) -> runWithin(instance, command, uid, gid, cwd, env, out, err, limit));
         return new IncusClient.ExecResult(exitCode,
                 stdout.toString(StandardCharsets.UTF_8), stderr.toString(StandardCharsets.UTF_8));
     }
@@ -1115,9 +1118,15 @@ class IncusApi {
     int execStreamWithin(String instance, List<String> command,
                          Integer uid, Integer gid, String cwd, Map<String, String> env,
                          OutputStream stdout, OutputStream stderr, Duration limit, int maxBytes) {
+        return bounded(instance, stdout, stderr, maxBytes,
+                (out, err) -> execStreamWithin(instance, command, uid, gid, cwd, env, out, err, limit));
+    }
+
+    private static int bounded(String instance, OutputStream stdout, OutputStream stderr, int maxBytes,
+                               java.util.function.BiFunction<OutputStream, OutputStream, Integer> exec) {
         var out = stdout == null ? null : new BoundedStream(stdout, maxBytes);
         var err = stderr == null ? null : new BoundedStream(stderr, maxBytes);
-        int exitCode = execStreamWithin(instance, command, uid, gid, cwd, env, out, err, limit);
+        int exitCode = exec.apply(out, err);
         if ((out != null && out.passed) || (err != null && err.passed)) {
             throw new IncusException("A command isx ran in " + instance + " printed more than " + maxBytes
                     + " bytes, more than isx reads from it");
@@ -1180,20 +1189,27 @@ class IncusApi {
                          OutputStream stdout, OutputStream stderr, Duration limit) {
         admitExec(instance);
         try {
-            // Once admitted, so the wait for a slot is not taken from the command; once, so a retry
-            // does not extend it.
-            long deadline = System.nanoTime() + limit.toNanos();
-            return retryOnNotRunning(() -> {
-                var watcher = operations();
-                var exec = postExec(instance, command, uid, gid, cwd, env, false, 0, 0);
-                // Registered before its sockets open: the command starts only once they have
-                try (var end = watcher != null ? watcher.register(exec.opId()) : null) {
-                    return execWebSocket(exec, stdout, stderr, null, deadline, end);
-                }
-            });
+            // Once admitted, so the wait for a slot is not taken from the command
+            return runWithin(instance, command, uid, gid, cwd, env, stdout, stderr, limit);
         } finally {
             BOUNDED_EXECS.release();
         }
+    }
+
+    /** {@link #execStreamWithin} without its admission. */
+    private int runWithin(String instance, List<String> command,
+                          Integer uid, Integer gid, String cwd, Map<String, String> env,
+                          OutputStream stdout, OutputStream stderr, Duration limit) {
+        // Once, so a retry does not extend it
+        long deadline = System.nanoTime() + limit.toNanos();
+        return retryOnNotRunning(() -> {
+            var watcher = operations();
+            var exec = postExec(instance, command, uid, gid, cwd, env, false, 0, 0);
+            // Registered before its sockets open: the command starts only once they have
+            try (var end = watcher != null ? watcher.register(exec.opId()) : null) {
+                return execWebSocket(exec, stdout, stderr, null, deadline, end);
+            }
+        });
     }
 
     /**
@@ -1206,7 +1222,7 @@ class IncusApi {
      * and {@code TaskJoin}), and only they wait here; {@code isx mcp}'s task status poll runs an
      * unbounded exec and is not admitted. FIFO, so no read waits behind every later one.
      */
-    private static final java.util.concurrent.Semaphore BOUNDED_EXECS =
+    static final java.util.concurrent.Semaphore BOUNDED_EXECS =
             new java.util.concurrent.Semaphore(UnixSocketTransport.CONCURRENT_EXECS, true);
 
     // How long this thread has waited for a slot, in total, so a caller that times an exec can
