@@ -1,5 +1,6 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.Platform;
 import dev.incusspawn.RuntimeServices;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.tool.ActionResolver;
@@ -14,6 +15,7 @@ import org.aesh.command.CommandResult;
 import org.aesh.command.option.Argument;
 import org.aesh.command.option.Option;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -24,6 +26,9 @@ import java.util.List;
         generateHelp = true
 )
 public class RunCommand extends BaseCommand {
+
+    // Covers Platform.ACTIVATE_AT's last attempt, which starts a few seconds after the URL opened.
+    private static final Duration MAC_APP_WAIT = Duration.ofSeconds(5);
 
     @Argument(completer = Completers.Instance.class, description = "Name of the instance", required = true)
     String name;
@@ -130,6 +135,8 @@ public class RunCommand extends BaseCommand {
         if (toolAction instanceof YamlToolAction yamlAction && !yamlAction.shouldAutoReturn()) {
             if (prompts != null) prompts.ask("Press Enter to continue...");
         }
+        // A URL action may still be bringing its app forward on macOS, and isx exiting would end that.
+        Platform.awaitMacAppsToFront(MAC_APP_WAIT);
 
         return succeeded ? CommandResult.SUCCESS : CommandResult.valueOf(1);
     }

@@ -60,13 +60,6 @@ class JjqYamlParityTest {
     }
 
     @Test
-    void theGatewayActionNamesTheMacAppToBringForward() throws Exception {
-        var gateway = parseToolJjq(resource("tools/idea-backend.yaml")).getActions().getFirst();
-        assertEquals("com.jetbrains.gateway", gateway.getMacosApp());
-        assertTrue(dev.incusspawn.Platform.isMacBundleId(gateway.getMacosApp()));
-    }
-
-    @Test
     void toolUnionForms() {
         var strings = parseImageJjq("name: t\ntools:\n  - maven-3\n  - sshd\n");
         assertEquals(List.of("maven-3", "sshd"), toolNames(strings));

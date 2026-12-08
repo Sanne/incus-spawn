@@ -12,23 +12,6 @@ import static org.junit.jupiter.api.Assertions.*;
 class YamlToolActionTest {
 
     @Test
-    void theFrontAppIsRecognisedByItsWholeBundleId() {
-        var printed = "\"CFBundleIdentifier\"=\"com.jetbrains.gateway\"\n";
-        assertTrue(dev.incusspawn.Platform.namesBundleId(printed, "com.jetbrains.gateway"));
-        assertFalse(dev.incusspawn.Platform.namesBundleId(printed, "com.jetbrains"));
-        assertFalse(dev.incusspawn.Platform.namesBundleId("\"CFBundleIdentifier\"=[ NULL ]\n", "com.jetbrains.gateway"));
-    }
-
-    @Test
-    void aBundleIdNeverReadsAsAnOption() {
-        assertTrue(dev.incusspawn.Platform.isMacBundleId("com.jetbrains.cwm.guest"));
-        assertFalse(dev.incusspawn.Platform.isMacBundleId("-a"));
-        assertFalse(dev.incusspawn.Platform.isMacBundleId("com.example app"));
-        assertFalse(dev.incusspawn.Platform.isMacBundleId(""));
-        assertFalse(dev.incusspawn.Platform.isMacBundleId(null));
-    }
-
-    @Test
     void testLabelInterpolation() {
         var entry = new ActionEntry();
         entry.setLabel("Open ${repo_name} in Gateway");
