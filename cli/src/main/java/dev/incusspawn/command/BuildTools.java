@@ -508,15 +508,33 @@ public final class BuildTools {
         // What this template's own entry writes, the parameters it resets through followers included
         var listed = own.listed() == null ? Map.<String, String>of() : ChainParameters.withFollowers(own.listed(), setup);
         own.required().forEach((key, value) -> {
-            if (value == null || listed.containsKey(key) || resolvedValue(setup, key, value).equals(parameters.get(key))) return;
+            if (listed.containsKey(key)) return;
+            // A reset asks for the default, which a kept installed value can differ from too
+            var def = setup.parameters().get(key);
+            var asDefault = def == null || def.getDefault() == null ? null : resolvedValue(setup, key, def.getDefault());
+            var wanted = value != null ? resolvedValue(setup, key, value) : asDefault;
+            if (java.util.Objects.equals(wanted, parameters.get(key))) return;
             asked.put(key, value);
             kept.put(key, parameters.get(key));
         });
         if (asked.isEmpty()) return;
+        // A child cannot change a fixed parameter at all, so only the template that set it up can
+        var defs = setup.parameters();
+        var fixed = asked.keySet().stream()
+                .filter(key -> defs.get(key) != null && !defs.get(key).isReconfigurable()).toList();
+        var changeable = asked.keySet().stream().filter(key -> !fixed.contains(key)).toList();
+        var advice = changeable.isEmpty() ? ""
+                : own.listed() == null ? "To change them, list " + name + " in this template's tools."
+                : "To change them, set " + OutputFormat.oneLine(String.join(", ", changeable))
+                        + " on its entry in this template's tools.";
+        if (!fixed.isEmpty()) {
+            advice += (advice.isEmpty() ? "" : " ") + "A child template cannot change "
+                    + OutputFormat.oneLine(String.join(", ", fixed)) + ", so set it in the tools of template "
+                    + OutputFormat.oneLine(template) + ".";
+        }
         Warnings.warn("The tool " + name + " keeps the parameters " + OutputFormat.oneLine(String.valueOf(kept))
                 + " that template " + OutputFormat.oneLine(template) + " set up, not the "
-                + OutputFormat.oneLine(String.valueOf(asked)) + " a requires entry asks for. To change them, list "
-                + name + " in this template's tools.");
+                + OutputFormat.oneLine(String.valueOf(asked)) + " a requires entry asks for. " + advice);
     }
 
     /** {@code value} of {@code key} as {@link dev.incusspawn.tool.ParameterResolver} resolves it: a boolean lower-cased. */
