@@ -1,16 +1,18 @@
 package dev.incusspawn.lifecycle;
 
-import dev.incusspawn.util.OwnSession;
+import dev.incusspawn.util.Subprocess;
 
-import java.io.File;
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 
 /** {@link HostCommands#SYSTEM}: the commands run on the real host. */
 class SystemHostCommands implements HostCommands {
+
+    /**
+     * The most of a command's output kept, stdout and stderr together: room for a JSON listing of
+     * thousands of herdr machines or Rex hosts. Output past it is a failure, never a cut listing.
+     */
+    static final int OUTPUT_LIMIT = 1024 * 1024;
 
     @Override
     public boolean onPath(String command) {
@@ -19,63 +21,25 @@ class SystemHostCommands implements HostCommands {
 
     @Override
     public Result run(Duration timeout, List<String> command, java.nio.file.Path directory) {
-        Process started = null;
-        try {
-            var builder = new ProcessBuilder(command).redirectErrorStream(true)
-                    .redirectInput(ProcessBuilder.Redirect.from(new File("/dev/null")));
-            if (directory != null) builder.directory(directory.toFile());
-            builder.environment().put(dev.incusspawn.ssh.SshKeyManager.NO_START_ENV, "1");
-            var process = builder.start();
-            started = process;
-            // Read while it runs, so a chatty command cannot fill the pipe and stall
-            var output = new StringBuilder();
-            var reader = Thread.ofVirtual().start(() -> {
-                // Appended as it is read, so what came before a daemon kept the pipe open is kept
-                try (var in = new java.io.InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8)) {
-                    var chunk = new char[4096];
-                    for (int n; (n = in.read(chunk)) >= 0; ) {
-                        synchronized (output) {
-                            output.append(chunk, 0, n);
-                        }
-                    }
-                } catch (IOException ignored) {
-                    // The exit status says what happened
-                }
-            });
-            var deadline = System.nanoTime() + timeout.toNanos();
-            if (!process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
-                // What it said before it hung says why, often; taken before the kill, so nothing the
-                // kill makes it print, such as the shell's report of its killed child, stands in for it
-                String said;
-                synchronized (output) {
-                    var lines = output.toString().strip().lines().toList();
-                    said = lines.isEmpty() ? "" : lines.getLast();
-                }
-                kill(process);
-                return new Result(-1, said + (said.isEmpty() ? "" : "\n") + "timed out after " + timeout.toSeconds() + " seconds");
+        var ready = Subprocess.command(command).timeout(timeout).noInput().merged(OUTPUT_LIMIT)
+                .env(dev.incusspawn.ssh.SshKeyManager.NO_START_ENV, "1");
+        if (directory != null) ready = ready.directory(directory);
+        return switch (ready.run()) {
+            // Only the tail of a longer output is kept, which no caller can parse as a listing; a failure keeps its code and tail
+            case Subprocess.Outcome.Exited e when e.code() == 0 && e.out().truncated() ->
+                    new Result(-1, "printed more than " + OUTPUT_LIMIT + " bytes, more than isx reads");
+            case Subprocess.Outcome.Exited e -> new Result(e.code(), e.out().stdout());
+            // What it said before it hung says why, often: its last line, read before the stop began
+            case Subprocess.Outcome.TimedOut t -> {
+                var lines = t.partial().stdout().strip().lines().toList();
+                var said = lines.isEmpty() ? "" : lines.getLast() + "\n";
+                yield new Result(-1, said + "timed out after " + (timeout.toSeconds() > 0
+                        ? timeout.toSeconds() + " seconds" : timeout.toMillis() + " milliseconds"));
             }
-            // A daemon it left behind may hold the pipe open: the output is read within the same time
-            if (!reader.join(Duration.ofNanos(Math.max(deadline - System.nanoTime(), 0)).plusSeconds(1))) {
-                process.descendants().forEach(ProcessHandle::destroyForcibly);
-            }
-            synchronized (output) {
-                return new Result(process.exitValue(), output.toString());
-            }
-        } catch (IOException e) {
-            return new Result(-1, e.getMessage());
-        } catch (InterruptedException e) {
             // Its caller stops waiting: so does the command, with whatever it started
-            if (started != null) OwnSession.stop(List.of(started));
-            Thread.currentThread().interrupt();
-            return new Result(-1, "interrupted");
-        }
-    }
-
-    /**
-     * Stops a command past its time, its descendants included, through {@link OwnSession#stop}, the
-     * tree-kill isx shares; a seam, so a test can hold the moment open.
-     */
-    void kill(Process process) {
-        if (OwnSession.stop(List.of(process))) Thread.currentThread().interrupt();
+            case Subprocess.Outcome.Interrupted i -> new Result(-1, "interrupted");
+            case Subprocess.Outcome.Cancelled c -> new Result(-1, "cancelled");
+            case Subprocess.Outcome.FailedToStart f -> new Result(-1, f.cause().getMessage());
+        };
     }
 }

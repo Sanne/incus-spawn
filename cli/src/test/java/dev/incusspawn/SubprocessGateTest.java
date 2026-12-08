@@ -49,7 +49,6 @@ class SubprocessGateTest {
             Map.entry("common/src/main/java/dev/incusspawn/incus/BridgeSubnetCheck.java", NOT_MOVED),
             Map.entry("common/src/main/java/dev/incusspawn/incus/IncusApi.java", TERMINAL),
             Map.entry("common/src/main/java/dev/incusspawn/lifecycle/RuntimeSetup.java", NOT_MOVED),
-            Map.entry("common/src/main/java/dev/incusspawn/lifecycle/SystemHostCommands.java", NOT_MOVED),
             Map.entry("common/src/main/java/dev/incusspawn/tool/YamlToolAction.java", TERMINAL),
             Map.entry("common/src/main/java/dev/incusspawn/util/MacKeychainTrust.java", NOT_MOVED),
             Map.entry("common/src/main/java/dev/incusspawn/util/TerminalProgress.java", TERMINAL),
