@@ -65,9 +65,10 @@ public final class SshKeyManager {
                 // key (say root's, left by a sudo isx) is kept: deleting it would cut every instance
                 if (!Files.isReadable(Environment.sshKeyFile())) {
                     var key = Environment.sshKeyFile();
+                    var quoted = dev.incusspawn.incus.Container.shellQuote(key.toString());
                     throw new RuntimeException("isx cannot read its SSH key " + key + ". "
                             + "Every instance trusts that key, so isx keeps it rather than making a new one. "
-                            + "Run sudo chown \"$USER\" '" + key + "' && chmod 600 '" + key + "' to make the key yours again.");
+                            + "Run sudo chown \"$USER\" " + quoted + " && chmod 600 " + quoted + " to make the key yours again.");
                 }
                 // Private key exists but public key is missing — derive it rather than
                 // regenerating, because containers already have the old public key
