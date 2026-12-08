@@ -373,6 +373,18 @@ class InitPlanTest {
         assertEquals(USERNS_APPLY, init.ran.getLast());
     }
 
+    /** A first run's yes, given with its questions, is lifted by the proxy step, which asks nothing itself. */
+    @Test
+    void aFirstRunsYesIsLiftedByTheSetup(@TempDir Path root) throws Exception {
+        restriction(root, "1");
+        var init = init(root);
+        init.liftUserNamespaces = true;
+        RecordingOutput.during(() -> init.host().applyAgreedUserNamespaces());
+        assertEquals(2, init.ran.size(), init.ran.toString());
+        assertTrue(init.ran.getFirst().endsWith(" " + HostSetup.USERNS_CONF), init.ran.toString());
+        assertEquals(USERNS_APPLY, init.ran.getLast());
+    }
+
     /** A yes is kept in isx's file: the proxy step applies it again without asking, and so does the --no-sudo script. */
     @Test
     void aYesGivenBeforeIsAppliedWithoutAsking(@TempDir Path root) throws Exception {

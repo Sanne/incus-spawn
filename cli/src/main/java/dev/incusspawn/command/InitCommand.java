@@ -1476,6 +1476,8 @@ public class InitCommand extends BaseCommand {
     }
 
     /** The words of {@link FirstRunAnswers#walk}: that every step was asked, and what its own steps were answered. */
+    static final String WALK_LIFT_USERNS = "lift-userns";
+
     static final String WALK_ALL = "all", WALK_NO_SERVICES = "no-services", WALK_BUILD_LATER = "build-later",
             WALK_TEMPLATE = "template=", WALK_AGENT = "agent=", WALK_AGENT_PARAM = "agent-param=";
 
@@ -1503,6 +1505,7 @@ public class InitCommand extends BaseCommand {
     List<String> walkWords() {
         var words = new ArrayList<String>();
         if (all) words.add(WALK_ALL);
+        if (liftUserNamespaces) words.add(WALK_LIFT_USERNS);
         if (servicesDeclined) words.add(WALK_NO_SERVICES);
         if (buildLater) words.add(WALK_BUILD_LATER);
         if (ownTemplate != null) words.add(WALK_TEMPLATE + ownTemplate);
@@ -1516,6 +1519,7 @@ public class InitCommand extends BaseCommand {
     /** Takes over what the full walk decided in the process that started this continuation. */
     void takeWalk(FirstRunAnswers given) {
         all |= given.walk().contains(WALK_ALL);
+        liftUserNamespaces = given.walk().contains(WALK_LIFT_USERNS);
         servicesDeclined = given.walk().contains(WALK_NO_SERVICES);
         buildLater = given.walk().contains(WALK_BUILD_LATER);
         ownTemplate = given.walk(WALK_TEMPLATE).stream().findFirst().orElse(null);
@@ -2036,6 +2040,7 @@ public class InitCommand extends BaseCommand {
                 }
                 totalKnown = true;
             }
+            offerUserNamespaces();
             for (var step : later) begin(step);
             if (askServices) {
                 begin(servicesQuestionStep());
@@ -2065,6 +2070,26 @@ public class InitCommand extends BaseCommand {
             recap.clear();
             credentials.closeHttpClient();
         }
+    }
+
+    /**
+     * Whether a first run's question was answered yes to lifting AppArmor's user namespace
+     * restriction (#3010): the proxy step lifts it, as root, after the run's one sudo prompt.
+     */
+    boolean liftUserNamespaces;
+
+    /**
+     * The first run's question about AppArmor's user namespace restriction, on a Linux host that
+     * has it on: asked with the other questions, never in the setup, which acts on the answer.
+     * Under --no-sudo it is not asked, since the setup's script never lifts it; the setup names
+     * the step that asks.
+     */
+    private void offerUserNamespaces() {
+        var prompts = prompts();
+        if (macOsRun || noSudo || prompts == null || !host().asksAboutUserNamespaces()) return;
+        liftUserNamespaces = host().askToLiftUserNamespaces(prompts);
+        recap.add(liftUserNamespaces ? new Answered("Podman", "allowed for every program on " + Platform.thisComputer(), Mark.DONE)
+                : new Answered("Podman", "left for later", Mark.LATER));
     }
 
     /** Every answer of the questions that just ended, for {@link #printQuestionsDone}. */

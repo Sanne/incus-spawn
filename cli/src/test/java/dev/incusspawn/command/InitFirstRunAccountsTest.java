@@ -27,6 +27,10 @@ class InitFirstRunAccountsTest {
     }
 
     static class Init extends InitCommand {
+        /** The host's switch for AppArmor's user namespace restriction: missing, whatever the computer running the test has. */
+        @Override java.nio.file.Path hostFile(String path) {
+            return HostSetup.USERNS_RESTRICTION.equals(path) ? java.nio.file.Path.of("/nonexistent/userns-restriction") : super.hostFile(path);
+        }
         Prompts prompts;
         @Override Prompts prompts() { return prompts; }
         @Override List<HostAgentProbe.HostAgent> probeAgents() { return List.of(); }

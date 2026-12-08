@@ -961,16 +961,22 @@ class HostSetup {
 
     /**
      * Part of the proxy step, which asks nothing (design/init.md): applies a yes given before to
-     * lifting AppArmor's user namespace restriction, when it is not in effect, and on a first run
-     * says which step asks about it. The question is the Podman step's alone.
+     * lifting AppArmor's user namespace restriction, or to a first run's question, which comes
+     * with that run's other questions. It asks nothing itself.
      */
     void applyAgreedUserNamespaces() {
         if (!userNamespacesRestricted()) return;
         if (userNamespacesAllowedByIsx()) applyUserNamespaces();
-        else pointAtNestedContainers();
+        // The yes a first run's question gave, before its one sudo prompt
+        else if (init.liftUserNamespaces) liftUserNamespaces();
     }
 
-    /** On a first run, which leaves the Podman step for the menu: where Podman fails in instances, which step asks. */
+    /** Whether a first run asks about the restriction: on a host that has it on, with nobody's yes yet. */
+    boolean asksAboutUserNamespaces() {
+        return userNamespacesRestricted() && !userNamespacesAllowedByIsx();
+    }
+
+    /** On a first run under --no-sudo, which does not ask: where Podman fails in instances, which step asks. */
     private void pointAtNestedContainers() {
         if (!init.firstRun || !userNamespacesRestricted() || userNamespacesAllowedByIsx()) return;
         BuildOutput.note("Podman and Docker inside " + init.machines() + " need '" + NESTED_CONTAINERS_COMMAND + "' first.");
@@ -1010,17 +1016,31 @@ class HostSetup {
                     : "'" + NESTED_CONTAINERS_COMMAND + "' at a terminal");
             return;
         }
-        // The step's hint said what they need and why it is asked; the question says what each answer does
+        if (askToLiftUserNamespaces(prompts)) liftUserNamespaces();
+    }
+
+    /**
+     * The question of the Podman step, and of a first run on a host that restricts user
+     * namespaces, where it comes with the other questions and the setup acts on the answer.
+     * It says the change is the whole host's; Enter and end of input are no.
+     */
+    boolean askToLiftUserNamespaces(Prompts prompts) {
+        // The first run's words for the host (.claude/rules/interface-text.md)
+        var here = init.firstRun ? Platform.thisComputer() : "the host";
         BuildOutput.gap();
         prompts.say("Should Podman and Docker run inside " + init.machines() + "?");
-        for (var line : Lines.wrap("AppArmor on the host restricts the user namespaces they need.")) prompts.say(line);
+        for (var line : Lines.wrap("They need user namespaces, which AppArmor on " + here + " restricts.")) prompts.say(line);
         prompts.say("");
-        answer(prompts, "y", "yes: isx lifts that restriction for every program on the host,"
-                + " not only in " + init.machines() + ". The restriction makes kernel bugs harder"
+        answer(prompts, "y", "yes: isx lifts that restriction for every program on " + here
+                + ", not only in " + init.machines() + ". The restriction makes kernel bugs harder"
                 + " for a program without privileges to reach.");
         answer(prompts, "N", "no: Podman and Docker inside " + init.machines() + " fail with 'clone: Permission denied'."
                 + " '" + NESTED_CONTAINERS_COMMAND + "' asks again.");
-        if (!BaseCommand.yesWhereEnterIsNo(prompts)) return;
+        return BaseCommand.yesWhereEnterIsNo(prompts);
+    }
+
+    /** Lifts the restriction a person agreed to lift: isx's file, then applied now. */
+    void liftUserNamespaces() {
         try {
             var tempFile = Files.createTempFile("isx-userns-", ".conf");
             try {
