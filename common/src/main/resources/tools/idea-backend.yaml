@@ -132,3 +132,5 @@ actions:
     url: "jetbrains-gateway://connect#idePath=%2Fopt%2Fidea&host=${name}&port=22&user=agentuser&type=ssh&deploy=false&projectPath=${repo_path}"
     shell_menu: true
     shortcut: g
+    # Toolbox hands the URL to Gateway, which then shows its dialog without coming to the front.
+    macos_app: com.jetbrains.gateway
