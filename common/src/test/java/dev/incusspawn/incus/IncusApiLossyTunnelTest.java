@@ -133,6 +133,29 @@ class IncusApiLossyTunnelTest {
 
     @Test
     @Timeout(10)
+    void aBoundedStreamOfEndlessOutputHandsOnAtMostItsBoundAndFails() {
+        // A probe writes into the caller's own buffer: that buffer, not a capture, has to stay small
+        server.streamsForever = true;
+        server.diesOnSignal = true;
+        var out = new java.io.ByteArrayOutputStream();
+        assertThrows(IncusException.class, () -> api().execStreamWithin("c1", List.of("sh", "-c", "probe"),
+                1000, 1000, "/home/agentuser", Map.of(), out, null, Duration.ofMillis(300), 4096));
+        assertEquals(4096, out.size(), "handed on its bound, and not a byte more");
+    }
+
+    @Test
+    @Timeout(10)
+    void aBoundedStreamOfMoreThanItsBoundFailsOnceTheCommandEnded() {
+        server.stdoutFiller = 4097;
+        var out = new java.io.ByteArrayOutputStream();
+        var e = assertThrows(IncusException.class, () -> api().execStreamWithin("c1", List.of("sh", "-c", "probe"),
+                1000, 1000, "/home/agentuser", Map.of(), out, null, Duration.ofSeconds(30), 4096));
+        assertEquals("A command isx ran in c1 printed more than 4096 bytes, more than isx reads from it", e.getMessage());
+        assertEquals(4096, out.size());
+    }
+
+    @Test
+    @Timeout(10)
     void aBoundedCaptureWithinItsBoundIsAnswered() {
         server.stdout = "nameserver 10.0.0.1\n";
         server.stderr = "warn";
