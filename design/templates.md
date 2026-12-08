@@ -323,11 +323,19 @@ A child template changing a reconfigurable parameter of an ancestor's YAML tool 
 The whole install fetched and extracted every download again: `idea-backend`'s IDE is over 1 GB, unpacked into the child's copy-on-write layer to change one line of `idea64.vmoptions`.
 After the tool's pin moved it also left two `idea-IU-*` directories in `/opt`, and its `ln -snf /opt/idea-IU-* /opt/idea` failed.
 `idea-backend` names its install's heap step again under `reconfigure` with a YAML anchor, so the step is written once, and the step replaces the heap lines it wrote before.
-A parameter the child's entry leaves out keeps the ancestor's value when it is not reconfigurable: the child cannot change it, so its default could only fail the build.
-That value is the farthest installation's, carried past every layer between that leaves it out.
-`BuildTools.Installed` folds the chain this way once, for the build's resolution, the build source it records and the memory need alike, so they cannot disagree.
-A reconfigurable one it leaves out still takes its default, since a layer's entry decides those alone (`IncusInstanceBackend.delegateModel` reads them that way).
-**Alternatives:** setting the heap at session start (a second place that writes `idea64.vmoptions`, and Gateway starts the backend itself); a Java `ToolSetup` for `idea-backend` (the rest of the tool is declarative); merging every parameter with the ancestor's (changes what a child's `model` entry means for the agent tools).
+**Alternatives:** setting the heap at session start (a second place that writes `idea64.vmoptions`, and Gateway starts the backend itself); a Java `ToolSetup` for `idea-backend` (the rest of the tool is declarative).
+
+**A template's entry changes only what it writes** (#2934).
+Every parameter of a tool is decided on its own, for every tool, in YAML or in Java, with a default or without: by the nearest explicit `tools:` entry that writes it, else the nearest `requires` entry that writes it, else its default (`ChainParameters`).
+It is the per-key merge `accounts:` already uses down the chain.
+A child that sets Claude's `effort` keeps the `model` and `advisor-model` its parent chose, and a child that sets the heap of a grandparent's `idea-backend` keeps its `index-mcp` plugin, which a child could not change anyway.
+A YAML tool's parameter with no default keeps its value too, where its steps would otherwise read it empty and the build would report success.
+A written null (`model: null`) decides a parameter as its default, so a child can still reset what an ancestor set.
+A tool may name parameters that follow another (`ToolSetup.followingParameters`): Pi's `model`, and opencode's `model`, `small-model` and `effort`, follow `provider`, so an entry that writes the provider without them resets them, and a parent's OpenAI model never runs on the child's Anthropic provider.
+`BuildTools.Installed` folds the chain once, for the build's resolution, the build source it records and the memory need; `list_templates` (`IncusInstanceBackend.delegateModel`), the first run's account questions and `CredentialCheck` read the same fold, so none disagrees with the build.
+This gives up a child that lists an agent to get its defaults back: it now keeps the parent's values and must write the reset.
+No template in `incus-spawn-templates` relied on that, but a user's own template could.
+**Alternatives:** the old three rules, where a child kept an ancestor's value only for a parameter it could not change, or for a YAML tool's parameter with no default, and every other one took its default (what a child kept depended on whether the tool was written in YAML or Java and whether the parameter had a default, which a template author cannot see, and the reset was silent); refusing a child that leaves out a defaultless parameter its ancestor set (every child would repeat the ancestor's values); carrying only the defaultless parameters (a parent's model would run on the provider the child reset).
 Environment variables are collected centrally after all tools run, and only then does `ToolVerifier` run each installed tool's `verify` (`ToolSetup.verifyCommand()`), for agentuser checks with `/etc/profile.d/isx-env.sh` loaded.
 It runs **as `agentuser`** through a login shell (`Container.shAsUser`, the same path as `run_as_user`), unless the tool sets `verify_as_root`: that is what the image's user gets, and a root run can leave root-owned state in their home when the env points there (0.3.9: zmx's `ZMX_DIR`, then `error: AccessDenied` on every `zmx` run).
 A `verify_as_root` check runs in root's own environment instead, `env -i HOME=/root PATH=<root's default> sh -c <verify>`: without `isx-env.sh`, and without whatever the exec itself carries (an instance's `environment.*` keys, such as the agentuser `XDG_RUNTIME_DIR` GUI passthrough sets).
@@ -362,9 +370,8 @@ Resolution only returns them (`ToolResolution.autoAdded`), and the Tools group p
 Printed during resolution, it landed after whatever step ran last and before the Packages group.
 A required tool that cannot be found is warned about, and one a parent template already installed is inherited; neither is announced as added.
 A `requires` entry that sets parameters other than a parent's, all of them reconfigurable, sets the tool up again, so it is announced; one without parameters keeps the parent's installation.
-A parent's explicit `tools:` entry beats a descendant's `requires` entry with parameters, which only warns (#1909).
-Per tool the order is the nearest explicit entry, then the nearest `requires` entry with parameters, then the defaults; `ResolvedTool.explicit` carries the first rank.
-A requires entry reconfigures only a tool the ancestors reached through `requires` alone.
+A requires entry decides, parameter by parameter, only what no explicit entry writes ("A template's entry changes only what it writes"): a parent's explicit `tools:` entry beats a descendant's `requires` entry for the parameters it writes, which only warns (#1909).
+Two requires entries, in one template or down the chain, merge the same way, and conflict only over a parameter both write with different values.
 This gives up forcing a dependency's parameters over an author's pin: the tool runs against the pinned ones until the template lists the dependency itself.
 Its note names only the dependents this build sets up, or all of them when it sets up none.
 Packages the build installs anyway do not silence the note, since the tool is still added and its setup still runs.

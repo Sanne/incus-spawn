@@ -132,9 +132,9 @@ isx resolves `requires` transitively, and detects and rejects a circular depende
 An entry without parameters only asks for the tool to be installed.
 So when an ancestor template already installed it, the child keeps the ancestor's parameters.
 
-An entry with parameters never overrides a tool an ancestor listed in its own `tools:`.
-isx warns, and the child keeps the ancestor's parameters until it lists the tool itself.
-For each tool, isx takes the nearest explicit entry in a `tools:` list, else the nearest `requires` entry with parameters, else the defaults.
+An entry with parameters decides only the parameters it writes, and only those no `tools:` entry writes.
+For each parameter, isx takes the nearest `tools:` entry that writes it, else the nearest `requires` entry that writes it, else its default.
+When a `requires` entry loses a parameter to an ancestor's `tools:` entry, isx warns.
 
 `env` supports structured entries with merge strategies, see [Environment Variables](#environment-variables).
 
@@ -931,8 +931,11 @@ Every parameter also takes `default`, `description`, `optional` and `reconfigura
 A parameter with no value and no default is an error unless it is `optional` or `reconfigurable`.
 A child template may change a `reconfigurable` parameter of a tool an ancestor installed; changing any other parameter of that tool in a child template is an error.
 
-A parameter the child leaves out keeps the ancestor's value when it is not `reconfigurable`, and takes its default when it is.
-The change runs the tool's `reconfigure` commands when it has them, and otherwise the whole install again, downloads included.
+A template's entry for a tool changes only the parameters it writes, for every tool.
+Every other parameter keeps the value the template's ancestors gave it, or its default when none did.
+To reset a parameter to its default, write it as `null`, such as `- claude: {model: null}`.
+
+A child's change to a `reconfigurable` parameter runs the tool's `reconfigure` commands when it has them, and otherwise the whole install again, downloads included.
 
 A parameter `memory` is `${param_memory}` in `run`, `run_as_user`, `verify`, env values and file paths and content:
 

@@ -306,13 +306,13 @@ public final class CredentialCheck {
     private static Gaps gaps(JqValue tree, Map<String, ToolSetup> owners, SpawnConfig config, ImageDef template, Map<String, ImageDef> allDefs,
                              Map<String, String> selection, Map<String, ToolSetup> allTools,
                              Map<String, ToolSetup> served, java.util.function.Supplier<Map<String, ToolSetup>> trusted) {
-        // Leaf first, so a child's params win over an ancestor's for the same tool.
-        var toolRefs = new LinkedHashMap<String, ToolDef.ToolRef>();
+        // Every tool the chain lists, leaf first; their parameters are folded below (ChainParameters)
+        var toolRefs = new LinkedHashSet<String>();
         for (var layer : ImageDef.chain(template, allDefs).reversed()) {
-            for (var toolRef : layer.getTools()) toolRefs.putIfAbsent(toolRef.getName(), toolRef);
+            for (var toolRef : layer.getTools()) toolRefs.add(toolRef.getName());
         }
         var tools = new LinkedHashSet<String>();
-        toolRefs.keySet().forEach(name -> ToolSetup.addWithRequires(name, allTools, tools));
+        toolRefs.forEach(name -> ToolSetup.addWithRequires(name, allTools, tools));
 
         var secretsOf = new LinkedHashSet<>(tools);
         // Each missing credential once, with the notes of the tools that need it
@@ -327,11 +327,10 @@ public final class CredentialCheck {
         for (var name : tools) {
             var tool = allTools.get(name);
             if (tool == null) continue;
-            var ref = toolRefs.get(name);
-            // Resolved as the build resolves them: defaults applied, a null value included.
+            // Folded and resolved as the build resolves them (#2934): defaults applied.
             // An invalid value is the build's to report, so what did resolve is used.
             var params = dev.incusspawn.tool.ParameterResolver.resolve(tool.parameters(),
-                    ref == null ? Map.of() : ref.getParams()).resolvedValues();
+                    dev.incusspawn.tool.ChainParameters.chosen(template, allDefs, tool, allTools::get)).resolvedValues();
             var namespaces = tool.credentialNamespaces(params);
             var own = "";
             for (var namespace : namespaces) {

@@ -65,6 +65,16 @@ public class OpencodeSetup implements ToolSetup {
         return PARAMETERS;
     }
 
+    /**
+     * Both models name one provider's model, and the effort is a variant of the template's model,
+     * so a child that changes the provider gets the new provider's defaults for all three (#2934).
+     * A kept effort would also fail the build, since off {@code anthropic} it needs a model.
+     */
+    @Override
+    public Map<String, List<String>> followingParameters() {
+        return Map.of("provider", List.of("model", "small-model", "effort"));
+    }
+
     private static Map<String, ToolDef.ParameterDef> buildParameters() {
         var params = new LinkedHashMap<String, ToolDef.ParameterDef>();
 

@@ -3051,7 +3051,7 @@ public class BuildCommand extends BaseCommand {
         var projectRoots = new LinkedHashMap<String, String>();
 
         var visited = new HashSet<String>();
-        var installed = new BuildTools.Installed();
+        var installed = new BuildTools.Installed(BuildTools.finder(toolDefLoader, toolSetups));
         for (var current : ImageDef.chain(imageDef, defs).reversed()) {
             definitions.put(current.getName(), current);
             sources.put(current.getName(), current.getSource());

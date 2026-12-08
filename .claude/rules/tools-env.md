@@ -9,6 +9,9 @@ paths:
 
 # Tool System
 
+Read the parameters a template chain gives a tool through `ChainParameters` (or `BuildTools.Installed` in a build), never from the nearest layer listing the tool: an entry changes only what it writes, so the nearest entry alone disagrees with the build (#2934, design/templates.md "A template's entry changes only what it writes").
+A tool whose parameter names something of another, as a model names its provider's model, declares it in `ToolSetup.followingParameters`, so a child that changes the one gets the default of the other.
+
 `ToolSetup` interface with two implementations:
 - **YAML tools** (`ToolDef` + `YamlToolSetup`): declarative definitions in `common/src/main/resources/tools/`.
   Download entries may set `extract`, `destination_file`, or both; `~/` destinations resolve under `/home/agentuser`.

@@ -21,6 +21,8 @@ import dev.incusspawn.lifecycle.RuntimeSetup;
 import dev.incusspawn.lifecycle.TemplateLock;
 import dev.incusspawn.proxy.ProxyActivity;
 import dev.incusspawn.proxy.ProxyHealthCheck;
+import dev.incusspawn.RuntimeServices;
+import dev.incusspawn.tool.ChainParameters;
 import dev.incusspawn.tool.OpencodeSetup;
 import dev.incusspawn.tool.PiSetup;
 import dev.incusspawn.tui.InstanceLockManager;
@@ -131,10 +133,9 @@ final class IncusInstanceBackend implements InstanceBackend {
     }
 
     /**
-     * The {@code model} the {@code claude} tool is configured with: the nearest layer listing
-     * the tool decides alone, as the build reconfigures it with that layer's parameters only;
-     * null when it sets none. What the definition says: a template built before a change to it
-     * is listed as {@code stale}.
+     * The {@code model} the {@code claude} tool is configured with, as the build folds the
+     * chain's entries (#2934): null when none sets one. What the definition says: a template
+     * built before a change to it is listed as {@code stale}.
      */
     static String delegateModel(ImageDef def, Map<String, ImageDef> defs) {
         return delegateModel(def, defs, "claude");
@@ -142,42 +143,38 @@ final class IncusInstanceBackend implements InstanceBackend {
 
     /**
      * The {@code model} of {@code agent}'s tool, as {@link #delegateModel(ImageDef, Map)} reads
-     * Claude's. opencode's and Pi's are given with the provider of the same layer in front,
-     * {@code <provider>/<model>}, the form both CLIs' {@code --model} reads, with Pi's own name for
-     * the provider ({@code google-vertex} for isx's {@code vertex}): a coordinator passes
-     * it back to {@code delegate}, whose runners pass no provider of their own. A gateway's
+     * Claude's. opencode's and Pi's are given with the provider in front, {@code <provider>/<model>},
+     * the form both CLIs' {@code --model} reads, with Pi's own name for the provider
+     * ({@code google-vertex} for isx's {@code vertex}): a coordinator passes it back to
+     * {@code delegate}, whose runners pass no provider of their own. A gateway's
      * {@code zai-org/glm-5-3} alone would reach opencode as provider {@code zai-org}, and Pi would
-     * look for it, or {@code anthropic/...}, under every provider rather than the template's. The
-     * provider is the same layer's: a layer listing the tool reconfigures it with its own
-     * parameters alone, the others at their defaults, never merged with an ancestor's.
+     * look for it, or {@code anthropic/...}, under every provider rather than the template's.
      */
     static String delegateModel(ImageDef def, Map<String, ImageDef> defs, String agent) {
-        return nearestEntry(def, defs, agent).map(ref -> {
-                    var model = ref.getParams().get("model");
-                    if (model == null) return model;
-                    if (DelegateAgent.OPENCODE.id.equals(agent))
-                        return ref.getParams().getOrDefault("provider", OpencodeSetup.DEFAULT_PROVIDER) + "/" + model;
-                    if (DelegateAgent.PI.id.equals(agent))
-                        return PiSetup.piProvider(ref.getParams().getOrDefault("provider", PiSetup.DEFAULT_PROVIDER)) + "/" + model;
-                    return model;
-                }).orElse(null);
+        var chosen = chosen(def, defs, agent);
+        var model = chosen.get("model");
+        if (model == null) return null;
+        if (DelegateAgent.OPENCODE.id.equals(agent))
+            return chosen.getOrDefault("provider", OpencodeSetup.DEFAULT_PROVIDER) + "/" + model;
+        if (DelegateAgent.PI.id.equals(agent))
+            return PiSetup.piProvider(chosen.getOrDefault("provider", PiSetup.DEFAULT_PROVIDER)) + "/" + model;
+        return model;
+    }
+
+    /** The {@code effort} of {@code agent}'s tool, folded as {@link #delegateModel(ImageDef, Map, String)}'s model. */
+    static String delegateEffort(ImageDef def, Map<String, ImageDef> defs, String agent) {
+        return chosen(def, defs, agent).get("effort");
     }
 
     /**
-     * The {@code effort} of {@code agent}'s tool, from the same layer as
-     * {@link #delegateModel(ImageDef, Map, String)}'s model: a layer listing the tool never
-     * carries an ancestor's effort over.
+     * The parameters the chain through {@code def} writes for {@code agent}'s tool, folded as the
+     * build folds them ({@link ChainParameters}), no default applied; empty for a tool isx does not know.
      */
-    static String delegateEffort(ImageDef def, Map<String, ImageDef> defs, String agent) {
-        return nearestEntry(def, defs, agent).map(ref -> ref.getParams().get("effort")).orElse(null);
-    }
-
-    /** The entry for {@code agent}'s tool in the nearest layer of {@code def}'s chain that lists it. */
-    private static java.util.Optional<dev.incusspawn.tool.ToolDef.ToolRef> nearestEntry(ImageDef def, Map<String, ImageDef> defs, String agent) {
-        return ImageDef.chain(def, defs).reversed().stream()
-                .flatMap(d -> d.getTools().stream())
-                .filter(ref -> agent.equals(ref.getName()))
-                .findFirst();
+    private static Map<String, String> chosen(ImageDef def, Map<String, ImageDef> defs, String agent) {
+        // Trusted tools alone: isx mcp serves trusted templates, never a project's .incus-spawn/tools/
+        var tools = RuntimeServices.toolDefLoader().trustedToolSetups();
+        var setup = tools.get(agent);
+        return setup == null ? Map.of() : ChainParameters.chosen(def, defs, setup, tools::get);
     }
 
     @Override

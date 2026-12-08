@@ -5,6 +5,7 @@ import dev.incusspawn.tool.ToolDef.ToolRef;
 import io.hyperfoil.tools.jjq.mapper.ValueConverter;
 import io.hyperfoil.tools.jjq.mapper.JqMapperException;
 import io.hyperfoil.tools.jjq.value.JqArray;
+import io.hyperfoil.tools.jjq.value.JqNull;
 import io.hyperfoil.tools.jjq.value.JqObject;
 import io.hyperfoil.tools.jjq.value.JqString;
 import io.hyperfoil.tools.jjq.value.JqValue;
@@ -74,6 +75,11 @@ public class ToolRefListConverter implements ValueConverter<List<ToolRef>> {
             // '- name:' with no params: same as the plain string form.
         } else if (paramsValue.isObject()) {
             for (var param : paramsValue.asMap().entrySet()) {
+                if (param.getValue() == null || param.getValue().isNull()) {
+                    // 'model: null' resets the parameter to the tool's default (ChainParameters, #2934)
+                    params.put(param.getKey(), null);
+                    continue;
+                }
                 if (!param.getValue().isScalar()) {
                     throw new JqMapperException("Parameter '" + param.getKey() + "' for tool '" + name
                             + "' in " + fieldName + " must be a scalar value (string, number, boolean)");
@@ -97,7 +103,7 @@ public class ToolRefListConverter implements ValueConverter<List<ToolRef>> {
             } else {
                 var params = JqObject.builder(ref.getParams().size());
                 for (var e : ref.getParams().entrySet()) {
-                    params.put(e.getKey(), JqString.of(e.getValue()));
+                    params.put(e.getKey(), e.getValue() == null ? JqNull.NULL : JqString.of(e.getValue()));
                 }
                 builder.add(JqObject.ofEntries(ref.getName(), params.build()));
             }
