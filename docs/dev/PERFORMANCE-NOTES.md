@@ -2196,3 +2196,25 @@ The head's three rounds are all below the base's lowest.
 What this does not cover: a VM build, which was not changed; the `tun` device and shifted host-resource mounts, which the nested kernel refused; and the host's hardware, which was not recorded.
 The head measured predates the `systemctl reset-failed` exec the build later gained after its wait for systemd.
 That exec is one more command in the guest.
+
+## The exposed host ports' relay buffers (issue #3021)
+
+Measured 2026-12-08 in an isx instance (Incus container, AMD Ryzen 9 9950X3D2, 32 threads, Fedora 45, kernel 7.3.6), on the JVM (OpenJDK 25.0.5).
+A throwaway JUnit harness, kept outside the repository, sent 4 GiB through `HostPortRelay` on loopback, once from the guest side to the service (`up`) and once back (`down`), four rounds each, in 256 KiB writes.
+`main` (`d3503c9f6`) reads each direction into a fixed 64 KiB buffer.
+The change reads into 4 KiB, moves to 64 KiB on a full read while more waits, and drops back to 4 KiB whenever a read leaves nothing waiting.
+A first version of it doubled the buffer on each such read, through 8, 16 and 32 KiB, rather than moving straight to 64 KiB; it is measured beside the final one.
+Each version ran on its own JVM, interleaved with runs of `main`: four runs of `main` and of the doubling version, then two of the final version and two more of `main`.
+
+| | `main`, 6 runs | doubling, 4 runs | final, 2 runs |
+|---|---|---|---|
+| `up`, 4 rounds a run | 4,768 to 6,964 MB/s | 5,122 to 6,827 MB/s | 5,300 to 6,636 MB/s |
+| `down`, 4 rounds a run | 5,350 to 6,938 MB/s | 5,451 to 6,596 MB/s | 5,861 to 6,616 MB/s |
+
+Reading it:
+
+- **Bulk throughput does not move.** The ranges overlap almost entirely, and the spread between one build's rounds is larger than any gap between the builds.
+- **Only a sender faster than the relay was measured.** It never empties the socket mid-transfer, so the buffer never drops back to 4 KiB there; a slower sender, which allocates the 64 KiB buffer again for each burst, was not measured.
+- **An idle connection holds 8 KiB instead of 128 KiB.** That follows from the code, not a measurement: each of its two directions waits in a read with a 4 KiB buffer, whatever it carried before.
+  A hundred idle connections hold 0.78 MiB of heap rather than 12.5 MiB.
+- The native binary was not measured; its copy loop is the same blocking read and write.
