@@ -188,6 +188,8 @@ The file applies at the VM's next boot or `networkctl reload`, and matches the V
 
 A watchdog (`isx-network-watchdog.timer`, 10 seconds after boot and every 30 seconds) restarts systemd-networkd when the address is missing or the gateway does not answer, as happens after the host sleeps.
 
+isx removes the static file from an airgapped instance when it branches or starts it, and keeps a DHCP file.
+
 The watchdog in base images before `fedora-44-20261009` reads the address of `eth0` with `awk`.
 The container image has no `awk`, and a VM's network interface is not named `eth0`, so that watchdog reads no address, in containers and in VMs alike.
 Their watchdog restarts systemd-networkd on every run, and logs `IP mismatch` with an empty current address each time (`journalctl -t isx-watchdog`).

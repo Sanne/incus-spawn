@@ -760,9 +760,12 @@ public final class InstanceLifecycle {
                                       Runnable startAgain, Output out) {
         var ssh = RuntimeSetup.hasSshCapability(instance);
         // A container's address before the shell, as a branch has it (#801): exec answers before
-        // networkd is up. First, so a slow secret delivery or MCP registration does not delay it
-        var applyAddress = machineType == MachineType.CONTAINER && !NetworkMode.isAirgapped(instance);
-        var guestScript = (applyAddress ? InstanceNetwork.APPLY_STATIC_ADDRESS + "\n" : "")
+        // networkd is up. First, so a slow secret delivery or MCP registration does not delay it.
+        // An airgapped instance, container or VM, instead drops a static file it copied from its
+        // source, which also mends one branched --no-start or by an isx before this
+        var addressScript = NetworkMode.isAirgapped(instance) ? InstanceNetwork.DROP_STATIC_ADDRESS + "\n"
+                : machineType == MachineType.CONTAINER ? InstanceNetwork.APPLY_STATIC_ADDRESS + "\n" : "";
+        var guestScript = addressScript
                 + GuestHostname.afterSecret(name, instance)
                 + (ssh ? RuntimeSetup.sshStartScript() : "");
         var answer = new String[1];
@@ -1092,10 +1095,13 @@ public final class InstanceLifecycle {
                     bootedAt == null ? Map.of() : Map.of(Metadata.INSTANCE_SECRET_BOOT, secretBootStamp(bootedAt)),
                     declared.join());
             // GUEST_SCRIPT never fails, so the same exec asks whether the secret is now there:
-            // a write it skipped would otherwise give a VM a new secret on every shell, silently
+            // a write it skipped would otherwise give a VM a new secret on every shell, silently.
+            // An airgapped one drops its copied static file here too, as on every start, since a
+            // boot isx did not make, such as Incus restoring it after a host reboot, ran no drop
+            var drop = NetworkMode.isAirgapped(instance) ? InstanceNetwork.DROP_STATIC_ADDRESS + "\n" : "";
             var delivery = withCurrentProofs(incus, name, secret, current -> {
                 var result = incus.shellExec(name, InstanceSecret.guestEnv(current, mcpCaller, declared.join().placeholders()), "sh", "-c",
-                        GuestHostname.afterSecret(name, instance) + InstanceSecret.GUEST_CHECK);
+                        drop + GuestHostname.afterSecret(name, instance) + InstanceSecret.GUEST_CHECK);
                 if (bootedAt != null && !secret.proofGeneration().equals(current.proofGeneration())) {
                     incus.configSet(name, Metadata.INSTANCE_SECRET_BOOT, secretBootStamp(bootedAt, current.proofGeneration()));
                 }

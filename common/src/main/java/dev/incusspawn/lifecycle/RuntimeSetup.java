@@ -201,11 +201,14 @@ public final class RuntimeSetup {
         // The static .network config is pushed into the stopped container before start
         // (see configureBranch). A container applies it first thing rather than waiting ~200 ms
         // for networkd, which is ordered after udev, to come up and apply it (#801); a VM's
-        // address is DHCP's until then, and there already. Airgap branches have no NIC.
+        // address is DHCP's until then, and there already. Airgap branches have no NIC, so they
+        // drop the static file copied from their source instead.
         if (networkMode != NetworkMode.AIRGAP) {
             sb.append(InstanceNetwork.APPLY_STATIC_ADDRESS).append('\n');
             var resolvFix = resolvConfFix(prefetched != null ? prefetched.staticGateway() : null);
             if (resolvFix != null) sb.append(resolvFix).append('\n');
+        } else {
+            sb.append(InstanceNetwork.DROP_STATIC_ADDRESS).append('\n');
         }
         if (prefetched != null && prefetched.terminfo() != null) {
             sb.append(Container.heredoc("tic -x - 2>/dev/null", prefetched.terminfo())).append('\n');
