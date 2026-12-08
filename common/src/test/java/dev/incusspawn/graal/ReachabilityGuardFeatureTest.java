@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ReachabilityGuardFeatureTest {
 
@@ -56,5 +57,15 @@ class ReachabilityGuardFeatureTest {
             assertFalse(ReachabilityGuardFeature.findConcreteDeclaredMethods(clazz, target.methodName()).isEmpty(),
                     "missing guarded method: " + target.className() + "." + target.methodName() + "(..)");
         }
+    }
+
+    @Test
+    void onlyIsxOwnClassesMustBeFound() {
+        // A missing isx class was renamed, so the guard fails; a JDK or Quarkus class may be absent by design.
+        for (var name : ReachabilityGuardFeature.LINUX_FORBIDDEN_CLASSES) {
+            assertTrue(ReachabilityGuardFeature.isOwn(name), name);
+        }
+        assertFalse(ReachabilityGuardFeature.isOwn("io.quarkus.arc.impl.ArcContainerImpl"));
+        assertFalse(ReachabilityGuardFeature.isOwn("java.net.http.HttpClient"));
     }
 }
