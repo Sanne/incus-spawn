@@ -143,6 +143,7 @@ public final class SshKeyManager {
         // checked here: an interrupted caller starts no ssh-keygen (#3036)
         if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
         Path tmpPub = null;
+        boolean derived = false;
         try {
             var pb = new ProcessBuilder(
                     "ssh-keygen", "-y", "-f", Environment.sshKeyFile().toString());
@@ -163,6 +164,7 @@ public final class SshKeyManager {
             }
             var pubKey = new String(process.getInputStream().readAllBytes()).strip();
             if (process.exitValue() != 0 || pubKey.isEmpty()) return false;
+            derived = true;
 
             tmpPub = Files.createTempFile(Environment.sshDir(), ".id_ed25519.pub.", ".tmp");
             Files.writeString(tmpPub, pubKey + "\n");
@@ -176,6 +178,11 @@ public final class SshKeyManager {
         } catch (IOException e) {
             // Only ssh-keygen's answer about the key may delete it, never a failure around it
             var key = Environment.sshKeyFile();
+            if (derived) {
+                // ssh-keygen answered: the key is fine, and the disk or the .pub's owner is not
+                throw new RuntimeException("isx kept its SSH key " + key + " but could not write its public key to "
+                        + Environment.sshPubKeyFile() + ": " + e.getMessage() + ".", e);
+            }
             var quoted = dev.incusspawn.incus.Container.shellQuote(key.toString());
             throw new RuntimeException("isx kept its SSH key " + key
                     + " but could not derive its public key: " + e.getMessage() + ". "
