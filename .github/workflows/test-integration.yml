@@ -1472,6 +1472,10 @@ jobs:
       - name: Test --mcp-client registration
         run: sg incus-admin -c "bash .github/scripts/test-mcp-client.sh"
 
+      # The native host isx mcp failed every create_instance and delegate after #3000 (#3030)
+      - name: Test isx mcp create_instance and delegate
+        run: sg incus-admin -c "bash .github/scripts/test-mcp-delegate.sh"
+
       - name: Test VM
         run: |
           # Pinned to an account so the VM path is covered too: a VM reaches the proxy

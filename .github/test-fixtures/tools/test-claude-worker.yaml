@@ -1,0 +1,15 @@
+# Stands in for Claude Code as a delegate's worker, for the native isx mcp delegate test (#3030).
+# Named `claude` so that a template built with it reads to isx mcp as one Claude Code can work in.
+# test-mcp-delegate.sh installs it in ~/.config/incus-spawn/tools/ only while the script runs and
+# removes it on exit, since it overrides the built-in claude tool and its proxy entries for every
+# later build and the proxy.
+# The stub records each call in ~/claude-calls.log and exits 0, so a delegated run ends at once.
+name: claude
+run:
+  - |
+    cat > /usr/local/bin/claude <<'STUB'
+    #!/bin/sh
+    printf '%s %s\n' "$(id -un)" "$*" >> "$HOME/claude-calls.log"
+    exit 0
+    STUB
+    chmod 755 /usr/local/bin/claude
