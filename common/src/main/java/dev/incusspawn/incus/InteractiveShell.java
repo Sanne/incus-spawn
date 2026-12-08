@@ -56,12 +56,15 @@ final class InteractiveShell {
         String savedStatusRight = null;
         if (inTmux) {
             savedWindowName = hostExecCapture("tmux", "display-message", "-p", "#W");
-            hostExecQuiet("tmux", "rename-window", title);
+            // Renamed only when the old name was read, so the finally below can put it back
+            if (savedWindowName != null) hostExecQuiet("tmux", "rename-window", title);
             if (prep.subnetDiagnostic() != null) {
+                // Set only when the old one was read (empty when unset), so the finally below can put it back
                 savedStatusRight = hostExecCapture("tmux", "show-option", "-v", "status-right");
-                if (savedStatusRight == null) savedStatusRight = "";
-                hostExecQuiet("tmux", "set-option", "status-right",
-                        "#[bg=yellow,fg=black,bold] ⚠ Bridge subnet conflict — run 'isx init' #[default]");
+                if (savedStatusRight != null) {
+                    hostExecQuiet("tmux", "set-option", "status-right",
+                            "#[bg=yellow,fg=black,bold] ⚠ Bridge subnet conflict — run 'isx init' #[default]");
+                }
             }
         }
 
@@ -319,10 +322,29 @@ final class InteractiveShell {
         return false;
     }
 
-    /** What a short host command printed, stripped, or null when it failed, did not end in time or printed too much. */
+    /** How long a host command whose answer is read may take: tmux and infocmp answer at once. */
+    private static final java.time.Duration CAPTURE_LIMIT = java.time.Duration.ofSeconds(5);
+    /** The most of its stdout kept: a terminfo description is a few KiB. */
+    private static final int CAPTURE_OUTPUT = 64 * 1024;
+    /** The most of its stderr kept, which is never read: a warning of a line or two. */
+    private static final int CAPTURE_ERRORS = 4 * 1024;
+
+    /**
+     * What a short host command printed on stdout, stripped, or null when it failed, did not end in
+     * time or printed too much. Stderr is left out: a warning {@code infocmp -x} prints there is not
+     * terminfo source, and the guest's {@code tic} would read it as such. An interrupt that came
+     * before it does not stop it, as for {@link #hostExecQuiet}: otherwise the window name read before
+     * a rename would be missing, and the rename never undone. The flag is set again after.
+     */
     private static String hostExecCapture(String... command) {
-        return Subprocess.probe(List.of(command)).run() instanceof Subprocess.Outcome.Exited e
-                && e.code() == 0 && !e.out().truncated() ? e.out().stdout().strip() : null;
+        boolean interrupted = Thread.interrupted();
+        try {
+            return Subprocess.command(List.of(command)).timeout(CAPTURE_LIMIT).noInput().capture(CAPTURE_OUTPUT, CAPTURE_ERRORS)
+                    .run() instanceof Subprocess.Outcome.Exited e
+                    && e.code() == 0 && e.out().stdoutBytes() <= CAPTURE_OUTPUT ? e.out().stdout().strip() : null;
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt();
+        }
     }
 
     /** How long a host command run for its effect alone may take: tmux answers at once. */
