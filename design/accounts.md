@@ -296,6 +296,9 @@ Each line of the probe ends with a command that succeeds, so only a guest whose 
 Its agent ran the command, so a restart, which `VmAgentRecovery` makes for an agent that does not answer, would end the guest's work because of one command the guest's root controls.
 Only an exec that could not run, an exit code of -1 or a thrown `IncusException`, is taken for an agent that does not answer.
 A guest whose root removed `sh` reads the same, since Incus fails that exec before it runs, and its VM is restarted.
+`isx mcp` does not ask such a boot again for `IncusInstanceBackend.UNREAD_RETRY`, nor a boot whose delivery ran and did not leave it holding its secret, a container's included.
+That covers a delivery cut off at its limit, one past its output bound, one that exited above 0 and one after which the guest showed no secret, since root in the guest can make each of them take up to the limit.
+So a guest that blocks either command does not cost every call its limit, and one that was only slow still gets its secret.
 What this gives up: such a VM keeps an unchecked secret until it is stopped and started through isx, which the warning names.
 The readiness probe of a start and a branch's setup script deliver a secret too, and have no limit of this kind.
 

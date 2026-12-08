@@ -97,6 +97,93 @@ class IncusInstanceBackendTest {
     }
 
     @Test
+    @org.junit.jupiter.api.extension.ExtendWith(dev.incusspawn.command.IsolatedHome.class)
+    void aVmWhoseProbeCannotBeReadIsAskedAgainOnlyAfterAWhile() {
+        // Its guest's root makes the probe exit 1, or run to its limit: asking on every call would
+        // cost each one the probe's limit and a warning; never asking again would leave a guest
+        // that was only slow without its secret
+        var daemon = new dev.incusspawn.incus.FakeIncusDaemon().instance("vm", "virtual-machine", "Running", java.util.Map.of())
+                .lastUsedAt("vm", "2026-11-03T16:33:00Z");
+        var client = org.mockito.Mockito.spy(daemon.client());
+        var probes = new java.util.concurrent.atomic.AtomicInteger();
+        org.mockito.Mockito.doAnswer(call -> {
+            probes.incrementAndGet();
+            return new IncusClient.ExecResult(1, "", "");
+        }).when(client).shellExecWithin(org.mockito.ArgumentMatchers.eq("vm"), org.mockito.ArgumentMatchers.any(java.time.Duration.class),
+                org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.any(String[].class));
+        var real = new IncusInstanceBackend(client, mock(InstanceLockManager.class));
+        var now = new java.util.concurrent.atomic.AtomicLong();
+        real.nanoClock = now::get;
+
+        real.giveSecretIfMissing("vm", real.metadata("vm"));
+        real.giveSecretIfMissing("vm", real.metadata("vm"));
+        assertEquals(1, probes.get());
+        assertEquals(java.util.List.of(), daemon.stateActions(), "and its VM is not restarted");
+
+        now.addAndGet(IncusInstanceBackend.UNREAD_RETRY.toNanos());
+        real.giveSecretIfMissing("vm", real.metadata("vm"));
+        assertEquals(2, probes.get(), "a guest that was only slow is asked again in a while, and gets its secret once it answers");
+
+        daemon.lastUsedAt("vm", "2026-11-04T08:00:00Z");
+        real.giveSecretIfMissing("vm", real.metadata("vm"));
+        assertEquals(3, probes.get(), "a new boot is asked again");
+    }
+
+    @Test
+    @org.junit.jupiter.api.extension.ExtendWith(dev.incusspawn.command.IsolatedHome.class)
+    void aContainerWhoseDeliveryIsCutOffIsGivenItsSecretAgainOnlyAfterAWhile() {
+        // Its guest's root blocks the delivery: the boot stamp is unset, so without a pause every
+        // call would deliver again and wait out the delivery's limit
+        var daemon = new dev.incusspawn.incus.FakeIncusDaemon().instance("box", "container", "Running", java.util.Map.of(
+                        Metadata.INSTANCE_SECRET_SHA256, dev.incusspawn.proxy.InstanceSecret.sha256(dev.incusspawn.proxy.InstanceSecret.generate()),
+                        Metadata.INSTANCE_SECRET_BOOT, "2026-11-02T19:04:00Z proofs-v4:"))
+                .lastUsedAt("box", "2026-11-03T16:33:00.123456789Z")
+                .execHangs("isx_secret=$");
+        var real = new IncusInstanceBackend(daemon.clientWithBoundedExecsCappedAt(java.time.Duration.ofMillis(300)),
+                mock(InstanceLockManager.class));
+        var now = new java.util.concurrent.atomic.AtomicLong();
+        real.nanoClock = now::get;
+
+        real.giveSecretIfMissing("box", real.metadata("box"));
+        real.giveSecretIfMissing("box", real.metadata("box"));
+        assertEquals(1, daemon.killedExecs());
+
+        now.addAndGet(IncusInstanceBackend.UNREAD_RETRY.toNanos());
+        real.giveSecretIfMissing("box", real.metadata("box"));
+        assertEquals(2, daemon.killedExecs(), "a guest that was only slow is given its secret again in a while");
+    }
+
+    @Test
+    @org.junit.jupiter.api.extension.ExtendWith(dev.incusspawn.command.IsolatedHome.class)
+    void aContainerWhoseDeliveryFailsIsGivenItsSecretAgainOnlyAfterAWhile() {
+        // Its guest's root makes the delivery exit 1, which it may do just inside the limit: without
+        // a pause every call would wait that out again
+        var daemon = new dev.incusspawn.incus.FakeIncusDaemon().instance("box", "container", "Running", java.util.Map.of(
+                        Metadata.INSTANCE_SECRET_SHA256, dev.incusspawn.proxy.InstanceSecret.sha256(dev.incusspawn.proxy.InstanceSecret.generate()),
+                        Metadata.INSTANCE_SECRET_BOOT, "2026-11-02T19:04:00Z proofs-v4:"))
+                .lastUsedAt("box", "2026-11-03T16:33:00.123456789Z");
+        var client = org.mockito.Mockito.spy(daemon.client());
+        var deliveries = new java.util.concurrent.atomic.AtomicInteger();
+        org.mockito.Mockito.doAnswer(call -> {
+            deliveries.incrementAndGet();
+            return new IncusClient.ExecResult(1, "", "");
+        }).when(client).shellExecWithin(org.mockito.ArgumentMatchers.eq("box"), org.mockito.ArgumentMatchers.anyMap(),
+                org.mockito.ArgumentMatchers.any(java.time.Duration.class), org.mockito.ArgumentMatchers.anyInt(),
+                org.mockito.ArgumentMatchers.any(String[].class));
+        var real = new IncusInstanceBackend(client, mock(InstanceLockManager.class));
+        var now = new java.util.concurrent.atomic.AtomicLong();
+        real.nanoClock = now::get;
+
+        real.giveSecretIfMissing("box", real.metadata("box"));
+        real.giveSecretIfMissing("box", real.metadata("box"));
+        assertEquals(1, deliveries.get());
+
+        now.addAndGet(IncusInstanceBackend.UNREAD_RETRY.toNanos());
+        real.giveSecretIfMissing("box", real.metadata("box"));
+        assertEquals(2, deliveries.get(), "a guest that failed once is given its secret again in a while");
+    }
+
+    @Test
     void onlyAnInstanceIncusSaysIsMissingReadsAsGone() {
         when(incus.instanceMetadataOrThrow("gone")).thenReturn(null);
         assertNull(backend.metadata("gone"));
