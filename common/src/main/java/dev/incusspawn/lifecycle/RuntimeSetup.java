@@ -294,7 +294,8 @@ public final class RuntimeSetup {
             }
         } catch (Exception e) {
             // Said, not swallowed: an unreadable key's error names the chown that fixes it (#3053)
-            out.warn("The instance will not accept isx's SSH key", e.getMessage());
+            out.warn("The instance will not accept isx's SSH key",
+                    e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
         }
 
         var keys = acceptedKeys();
