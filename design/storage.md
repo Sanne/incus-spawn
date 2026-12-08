@@ -202,8 +202,8 @@ A drop at threshold 0 marks the accounting inconsistent, and marking it cancels 
 Without that wait, 20 `isx destroy` in a row cancelled each previous one's rescan 14 times, and once left the pool reading "rescan running" with no rescan, refusing every new one, until it was mounted again.
 The wait costs back-to-back destroys one rescan each: 20 in a row took 58 s instead of 32 s on a 2.3 GiB source, and a destroy with no rescan running waits for nothing.
 A rescan the wait does not see end (60 s on Linux, 4 s through the macOS agent, inside its 5 s reply timeout) leaves the threshold as it is, so that delete is traced as before.
-A wait that times out kills `sudo`, not the `btrfs` it forked, which keeps both pipes open.
-So the reads of its output give up after a second (`BtrfsUsage.runProcess`), and the destroy goes on while that `btrfs` ends on its own.
+A wait that times out stops `sudo` and tries to stop the `btrfs` it forked, which survives as a root process and keeps both pipes open.
+So the caller is back once the stop's bounds (`OwnSession.stop`) and the drain's (`Subprocess.DRAIN`) have passed, and the destroy goes on while that `btrfs` ends on its own.
 isx puts a threshold it replaced back from a shutdown hook too (`IncusClient.restoreReplacedThresholds`), for Ctrl-C or SIGTERM during a batch, whose settle then never runs.
 Left at 0, every delete isx does not make would go untraced until the next mount, and isx's own next delete, reading 0, would put nothing back.
 The hook writes the threshold alone, and the next delete, TUI refresh, build or doctor run rescans; a SIGKILL runs no hook.

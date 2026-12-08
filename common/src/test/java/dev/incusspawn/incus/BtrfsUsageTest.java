@@ -138,9 +138,9 @@ class BtrfsUsageTest {
         // Reading stdout inline with readAllBytes() blocks until EOF, so the bounded wait was never
         // reached and the caller (TUI reload, post-delete repair trigger) hung for as long as the
         // child lived. Draining both streams off-thread is what makes the timeout real.
-        var pb = new ProcessBuilder("sh", "-c", "echo partial; sleep 60");
+        var cmd = java.util.List.of("sh", "-c", "echo partial; sleep 60");
         var started = System.nanoTime();
-        var result = BtrfsUsage.runProcess(pb, 2);
+        var result = BtrfsUsage.runProcess(cmd, java.time.Duration.ofSeconds(2), null);
         var elapsedSeconds = (System.nanoTime() - started) / 1_000_000_000.0;
 
         assertNull(result, "a child that outlives the timeout must yield no result");
@@ -152,27 +152,27 @@ class BtrfsUsageTest {
      * {@code sudo} forks the command it runs, so killing it on a timeout leaves the root
      * {@code btrfs} alive with both pipes open (review, #2061). Here {@code sh} stands in for sudo
      * and its background {@code sleep} for btrfs: the caller must still be back within the timeout
-     * and the drains' bounded joins, not when the grandchild ends.
+     * and the bounded stop and drain, not when the grandchild ends.
      */
     @Test
     @org.junit.jupiter.api.Timeout(20)
     void timeoutIsEnforcedWhenAGrandchildHoldsThePipesAfterTheChildIsKilled() {
-        var pb = new ProcessBuilder("sh", "-c", "sleep 30 & wait");
+        var cmd = java.util.List.of("sh", "-c", "sleep 30 & wait");
         var started = System.nanoTime();
-        var result = BtrfsUsage.runProcess(pb, 1);
+        var result = BtrfsUsage.runProcess(cmd, java.time.Duration.ofSeconds(1), null);
         var elapsedSeconds = (System.nanoTime() - started) / 1_000_000_000.0;
 
         assertNull(result, "a timed-out child yields no result");
         assertTrue(elapsedSeconds < 5,
-                "must return after the 1 s timeout and two 1 s drain joins at most, not after the grandchild's 30 s; took "
+                "must return after the 1 s timeout and the bounded stop and drain, not after the grandchild's 30 s; took "
                         + elapsedSeconds + "s");
     }
 
     @Test
     @org.junit.jupiter.api.Timeout(20)
     void capturesBothStreamsAndExitCodeOfAWellBehavedProcess() {
-        var pb = new ProcessBuilder("sh", "-c", "echo to-stdout; echo to-stderr >&2; exit 3");
-        var result = BtrfsUsage.runProcess(pb, 10);
+        var result = BtrfsUsage.runProcess(java.util.List.of("sh", "-c", "echo to-stdout; echo to-stderr >&2; exit 3"),
+                java.time.Duration.ofSeconds(10), null);
         assertEquals(3, result.exit());
         assertEquals("to-stdout", result.stdout().strip());
         assertEquals("to-stderr", result.stderr().strip());   // stderr drives the "in progress" check
@@ -183,11 +183,11 @@ class BtrfsUsageTest {
     void largeOutputDoesNotDeadlockOnAFullPipe() {
         // Both streams must be drained concurrently: a child filling one pipe while the parent reads
         // the other would deadlock if either were left unread.
-        var pb = new ProcessBuilder("sh", "-c", "seq 1 200000; seq 1 200000 >&2");
-        var result = BtrfsUsage.runProcess(pb, 15);
+        var result = BtrfsUsage.runProcess(java.util.List.of("sh", "-c", "seq 1 200000; seq 1 200000 >&2"),
+                java.time.Duration.ofSeconds(15), null);
         assertEquals(0, result.exit());
         assertTrue(result.stdout().endsWith("200000\n"), "stdout must be captured in full");
-        assertTrue(result.stderr().endsWith("200000\n"), "stderr must be captured in full");
+        assertTrue(result.stderr().endsWith("200000\n"), "stderr's tail must be captured");
     }
 
     // --- opportunistic throttle: a burst of deletes must cost one check, not one per instance ---

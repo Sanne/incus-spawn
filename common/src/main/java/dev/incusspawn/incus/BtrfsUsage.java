@@ -1,6 +1,7 @@
 package dev.incusspawn.incus;
 
 import dev.incusspawn.Platform;
+import dev.incusspawn.util.Subprocess;
 import dev.incusspawn.vm.VmAgentClient;
 
 import java.io.IOException;
@@ -9,7 +10,6 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
 /**
@@ -528,7 +528,7 @@ public final class BtrfsUsage {
         if (!isFsid(fsid) || threshold < 0) return false;
         var cmd = List.of("sudo", "-n", TEE, dropThresholdPath(fsid));
         dev.incusspawn.util.Privilege.check(cmd);
-        var r = runProcess(new ProcessBuilder(cmd), PROBE_TIMEOUT_SECONDS,
+        var r = runProcess(cmd, Duration.ofSeconds(PROBE_TIMEOUT_SECONDS),
                 (threshold + "\n").getBytes(StandardCharsets.US_ASCII));
         return r != null && r.exit() == 0;
     }
@@ -834,30 +834,6 @@ public final class BtrfsUsage {
     /** Package-private so the timeout behaviour can be tested without invoking sudo/btrfs. */
     record ProcResult(int exit, String stdout, String stderr) {}
 
-    /** A stream being consumed on its own thread, so no read can outlive the caller's timeout. */
-    private record Drain(Thread thread, java.util.concurrent.atomic.AtomicReference<byte[]> bytes) {
-        /** At most a second: a grandchild still holding the pipe, such as the btrfs sudo forked, never blocks the caller. */
-        void join() throws InterruptedException {
-            thread.join(1000);
-        }
-
-        String text() {
-            return new String(bytes.get(), StandardCharsets.UTF_8);
-        }
-    }
-
-    private static Drain drain(java.io.InputStream stream) {
-        var bytes = new java.util.concurrent.atomic.AtomicReference<byte[]>(new byte[0]);
-        var thread = Thread.ofVirtual().start(() -> {
-            try (stream) {
-                bytes.set(stream.readAllBytes());
-            } catch (IOException ignored) {
-                // Killed process / closed pipe — whatever arrived before that is enough.
-            }
-        });
-        return new Drain(thread, bytes);
-    }
-
     /**
      * Run {@code sudo -n btrfs <args>} on the host and capture both streams (the rescan trigger
      * needs stderr to tell "already in progress" from a real failure); null if it couldn't run.
@@ -873,52 +849,29 @@ public final class BtrfsUsage {
         cmd.add("btrfs");
         java.util.Collections.addAll(cmd, args);
         dev.incusspawn.util.Privilege.check(cmd);
-        var pb = new ProcessBuilder(cmd);
-        pb.redirectErrorStream(false);
-        return runProcess(pb, timeoutSeconds);
+        return runProcess(cmd, Duration.ofSeconds(timeoutSeconds), null);
     }
 
     /**
-     * Run a process, capture both streams, and give up after {@code timeoutSeconds}. Package-private
-     * (rather than inlined above) so the timeout is testable without shelling out to sudo/btrfs —
-     * this is the path that must never block the TUI, so the bound is worth pinning down in a test.
+     * The most of btrfs's stdout kept, and more than that is no result rather than a partial one.
+     * {@code subvolume list} prints a line per subvolume in the filesystem, nested ones included:
+     * Docker's btrfs driver in an instance makes one per image layer, at about 150 bytes a line, so
+     * this is room for about 28,000 of them.
      */
-    static ProcResult runProcess(ProcessBuilder pb, long timeoutSeconds) {
-        return runProcess(pb, timeoutSeconds, null);
-    }
+    static final int STDOUT_LIMIT = 4 * 1024 * 1024;
+    /** The most of its stderr kept: an error of a few lines, read for "already in progress". */
+    static final int STDERR_LIMIT = 64 * 1024;
 
-    /** {@link #runProcess(ProcessBuilder, long)}, writing {@code input} to the process's stdin first, when given. */
-    static ProcResult runProcess(ProcessBuilder pb, long timeoutSeconds, byte[] input) {
-        try {
-            var proc = pb.start();
-            try (var stdin = proc.getOutputStream()) {
-                if (input != null) stdin.write(input);
-            } catch (IOException ignored) {
-                // A process that exited before reading: its exit status says what happened
-            }
-            // Drain BOTH streams on their own threads. readAllBytes() blocks until EOF, so reading
-            // either one inline would outlast the bounded wait below whenever the child hangs with
-            // its pipe still open — the timeout would never be reached and the caller would block
-            // indefinitely. That caller is now the TUI reload and the post-delete repair trigger,
-            // not just build-time stamping, so an unbounded wait here is a UI hang.
-            var out = drain(proc.getInputStream());
-            var err = drain(proc.getErrorStream());
-            if (!proc.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
-                // Kills sudo, not the root btrfs it forked, which can keep both pipes open: the
-                // drain joins are bounded (Drain.join), and the virtual drain threads end with it
-                proc.destroyForcibly();
-                out.join();
-                err.join();
-                return null;
-            }
-            out.join();
-            err.join();
-            return new ProcResult(proc.exitValue(), out.text(), err.text());
-        } catch (IOException e) {
-            return null;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return null;
-        }
+    /**
+     * Run {@code cmd}, writing {@code input} to its stdin when given, capture both streams, and give
+     * up after {@code limit}: null when it did not exit by itself or its stdout was cut. Package-private
+     * so the timeout is testable without shelling out to sudo/btrfs: this path runs on the TUI reload
+     * and the post-delete repair trigger, so it must never block.
+     */
+    static ProcResult runProcess(List<String> cmd, Duration limit, byte[] input) {
+        var stages = Subprocess.command(cmd).timeout(limit);
+        var outcome = (input == null ? stages.noInput() : stages.input(input)).capture(STDOUT_LIMIT, STDERR_LIMIT).run();
+        if (!(outcome instanceof Subprocess.Outcome.Exited e) || e.out().stdoutBytes() > STDOUT_LIMIT) return null;
+        return new ProcResult(e.code(), e.out().stdout(), e.out().stderr());
     }
 }
