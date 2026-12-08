@@ -27,8 +27,13 @@ BUILDER_CWD="${BUILDER_CWD%/}"
 
 [ -x "$BINARY" ] || { echo "Error: binary is not executable: $BINARY" >&2; exit 2; }
 
+# Resolved once to an absolute path: each command runs under env -i with a minimal PATH,
+# where a strace outside /usr/bin and /bin would not be found.
 HAVE_STRACE=0
-if command -v strace >/dev/null 2>&1; then
+STRACE=""
+if STRACE=$(type -P strace) && [ -n "$STRACE" ]; then
+    # A relative PATH entry yields a relative path, which the commands' own working directory would break.
+    case "$STRACE" in /*) ;; *) STRACE="$PWD/$STRACE" ;; esac
     HAVE_STRACE=1
 elif [ "${REQUIRE_STRACE:-0}" = "1" ]; then
     echo "Error: REQUIRE_STRACE=1 but strace is not on PATH" >&2
@@ -137,7 +142,7 @@ run_traced() {
     shift 2
     local cmd=()
     if [ "$HAVE_STRACE" -eq 1 ]; then
-        cmd=(strace -f -e trace=file,uname,getcwd -o "$trace" "$WORK/bin/isx" "$@")
+        cmd=("$STRACE" -f -e trace=file,uname,getcwd -o "$trace" "$WORK/bin/isx" "$@")
     else
         cmd=("$WORK/bin/isx" "$@")
     fi
