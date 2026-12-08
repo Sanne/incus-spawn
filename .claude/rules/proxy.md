@@ -487,6 +487,8 @@ Key design:
   Don't give `probeClient` a read-idle or all-idle timeout instead: Netty ticks the first from the last read, cutting a request just sent on a long-pooled connection, and requests' writes restart the second (#1007).
   `Upstream.resolveHost` keeps the expired entry's address while the refreshed answer still lists it, since connections pool per address; `requestWithAsyncDns` drops it on a failed connect so the stickiness never pins a dead address (#862).
   Keep `PoolOptions.setHttp2MaxSize` above 1, or bursts to HTTP/1.1-only or unreachable hosts serialize.
+  Keep `upstreamClient`'s HTTP/1.1 pool (`Upstream.UPSTREAM_HTTP1_POOL_SIZE`) far above the concurrent model calls to one host: a streamed call holds its connection, and a full pool makes the next one wait until it is cut (design/proxy.md "How many connections one host may have").
+  A timeout waiting for a full pool is not a connect failure: `requestWithAsyncDns` keeps the address and the backoff for it (`waitedForAFullPool`).
   `~/.m2` imports copy/reflink, never hardlink.
   Commit/reconcile/evict go through `VerifiedArtifactStore`'s striped lock; don't touch the cache files around it
 - **Proxy lifecycle locking**: `ProxyService` guards mutating operations (`restart`, `stop`, `install`, `uninstall`, `startService`, `reinstallIfChanged`, `upgradeIfNeeded`) with a `HostLock` (`proxy.lock` in `configDir()`).

@@ -1497,6 +1497,21 @@ Given up: the registrations follow the account and list the template was built w
 Switching an instance's account changes which keys are sent, not which servers are registered.
 A nested isx on `inherit` resolves no list, so it neither intercepts the hosts nor registers servers for them.
 
+## How many connections one host may have
+Every relayed request and cache download takes an HTTP/1.1 connection from `Upstream.upstreamClient`, and keeps it until its answer ends.
+A streamed model call keeps it for as long as the model writes, often minutes.
+Vert.x pools connections per resolved address and host, and the DNS cache keeps one address per host (#862), so every instance's calls to one model API share one pool.
+When the pool is full, the next call waits for a connection to be given back.
+A model call sets no connect timeout, so it waits until the relay's silence budget cuts it with a 502; a pool of 20 did that to the 21st concurrent call.
+The pool holds `Upstream.UPSTREAM_HTTP1_POOL_SIZE` connections per address and host, far above the concurrent calls a host's agents make to one API.
+The limit still bounds what a runaway client can open, since each upstream connection also holds a client connection, two file descriptors in all.
+An idle connection closes after the keep-alive timeout, so the larger pool costs nothing while it is not used.
+A cache download sets a connect timeout, and Vert.x bounds the wait for a pooled connection with it too.
+A wait that times out while every connection of the pool is open is not taken as the host being out of reach (`Upstream.waitedForAFullPool`), since the host answered each of those connections.
+It keeps the address and starts no backoff, where a connect failure drops the address and, on a cached repository's domain, starts the backoff ("Maven/Gradle cache integrity", its *Offline* item).
+The proxy logs at most once a minute that every connection was in use.
+`Upstream` counts the open connections per address and host itself (`withConnectHandler`), since Vert.x fails the wait with the same `TimeoutException` as a TLS handshake that hangs.
+
 ## Upstream rate limits are counted per domain (#2303)
 A registry that answers 429 to the host's address makes a build inside an instance slow or failing, behind isx's proxy, so the user reasonably suspects isx.
 `Throttles` (`Upstream.throttles`) counts, per domain, the 429s upstream answered to any request the proxy made, the cached copies served unconfirmed because of one (after the 429 itself, or without asking while the domain still refuses, as in the backoff a 429 starts), when the first and last came, and whether the domain's latest answer was one.
