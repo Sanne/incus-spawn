@@ -212,6 +212,45 @@ class GuestProvisioningTest {
     }
 
     @Test
+    void theBuildsClaudeDeviceIsMarkedAsAskedAboutTheAutocompactDefault() {
+        // #3052: a claude mcp add at build made this device and its first start
+        var incus = mock(IncusClient.class);
+        var device = "0f".repeat(32);
+        when(incus.shellExec(eq("test"), eq("sh"), eq("-c"), anyString())).thenAnswer(call -> {
+            String script = call.getArgument(3);
+            return script.startsWith("[ ! -f ")
+                    ? new IncusClient.ExecResult(0, "{\"userID\": \"" + device + "\", \"mcpServers\": {}}", "")
+                    : OK;
+        });
+        when(incus.shellExec(eq("test"), eq("chown"), anyString(), anyString(), anyString())).thenReturn(OK);
+
+        GuestProvisioning.markClaudeAutocompactNoticeShown(new Container(incus, "test"));
+
+        var written = io.hyperfoil.tools.jjq.value.JqValues.parseStrict(capturedWrite(incus, ".claude.json"));
+        assertEquals(device, written.path("lowerAutoWindowAskedOf").getElement(0).asText());
+        assertTrue(written.path("mcpServers").isObject(), "the rest of the file is kept");
+    }
+
+    @Test
+    void bothBuildPathsMarkTheAutocompactNoticeAfterTheirLastClaudeRun() throws Exception {
+        // The mark lists the device ID a claude run made, so it must come after the build's last
+        // one: the MCP servers' registration, after every tool's setup and every prime. The build
+        // has no fake guest to run (BuildCommandAccountsWiringTest), so this pins the source order.
+        var src = Files.readString(Path.of("src/main/java/dev/incusspawn/command/BuildCommand.java"));
+        for (var method : List.of("void buildFromParent(", "void buildFromScratch(")) {
+            int start = src.indexOf(method);
+            assertTrue(start >= 0, method);
+            var body = src.substring(start, src.indexOf("\n    }\n", start));
+            int register = body.lastIndexOf("McpServerRegistration.register(");
+            int mark = body.indexOf("markClaudeAutocompactNoticeShown(");
+            assertTrue(register >= 0 && mark > register, method + ": the mark must follow the MCP registration");
+            for (var earlier : List.of("runToolSetup(", "cloneRepos(")) {
+                assertTrue(body.lastIndexOf(earlier) < mark, method + ": the mark must follow " + earlier);
+            }
+        }
+    }
+
+    @Test
     void updateClaudeJsonTrustAddsProjectsAndGithubPaths() throws Exception {
         var incus = mock(IncusClient.class);
         var container = new Container(incus, "test");

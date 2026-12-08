@@ -732,6 +732,15 @@ It waits for what people need after template-level remotes, since remote names a
 Claude Code and Codex trust is restored for repositories from the whole template chain after all tool setup finishes, in both build paths.
 Reconfiguring either tool in a child layer rewrites its config, so trusting only that layer's repositories would lose the parent's pre-approvals.
 
+Claude Code asks at launch whether to keep a lower autocompact default (#3052), unless its first run was less than an hour ago or `lowerAutoWindowAskedOf` in `~/.claude.json` lists the account or device.
+A build that runs `claude` (a `claude mcp add` of `McpServerRegistration` or a tool's `run_as_user`) makes the device ID and starts that hour, so every instance branched an hour later would ask on its first launch.
+So after the last such run both build paths list the build's device ID there (`GuestProvisioning.markClaudeAutocompactNoticeShown`), which keeps the new default as dismissing the notice does.
+Claude Code may still say once, in one line of a session's output, that it compacts sooner, since the mark does not record that line as shown.
+A template whose build never ran `claude` has no device ID, and the first `claude` command in an instance makes one and starts the hour.
+A Claude Code session that runs a request within that hour marks the device itself.
+On an instance branched with `--mcp-client`, it is the start's own `claude mcp add-json` (`McpClientRegistration`), so an instance first opened more than an hour after that start still asks once.
+An account that Claude Code knows by its account ID is keyed by that ID, which no build can know, so such an instance may still ask once.
+
 Codex's footer renders a custom permission profile's name verbatim (verified with stock Codex 0.162.1).
 The built-in tool selects a profile named `Running unconstrained in isx [version] [container]`, granting root filesystem writes and network access with approvals disabled, and `web_search = "live"` restores the live search a custom profile would otherwise lose.
 Its login script refreshes only that name after `isx-env.sh`, so clones display their own identity while preserving custom footer fields and user-selected permissions.
