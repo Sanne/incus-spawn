@@ -96,6 +96,12 @@ public class ReachabilityGuardFeature implements Feature {
                 linux ? "linux" : macOs ? "macos" : "other",
                 isCli ? "cli" : isProxy ? "proxy" : "unknown");
 
+        if (!isCli && !isProxy) {
+            throw new Error("[isx-reachability-guard] Build aborted: neither dev.incusspawn.IncusSpawn nor"
+                    + " dev.incusspawn.proxy.ProxyMain is in the image, so no module's checks would run."
+                    + " Update " + ReachabilityGuardFeature.class.getSimpleName() + " if an entry point moved.");
+        }
+
         List<String> violations = new ArrayList<>();
 
         if (linux) {
@@ -122,7 +128,7 @@ public class ReachabilityGuardFeature implements Feature {
 
         if (!violations.isEmpty()) {
             throw new Error("[isx-reachability-guard] Build aborted: " + violations.size()
-                    + " forbidden class(es)/method(s) became reachable in the native image:\n  "
+                    + " pruning check(s) failed in the native image:\n  "
                     + String.join("\n  ", violations)
                     + "\nCheck Platform.isMacOS()/isLinux() guards, module dependencies, and -Dsvm.targetName=Linux.");
         }
@@ -182,6 +188,10 @@ public class ReachabilityGuardFeature implements Feature {
     private static void checkClassUnreachable(AfterAnalysisAccess access, String className,
                                               String why, List<String> violations) {
         Class<?> clazz = access.findClassByName(className);
+        if (clazz == null && isOwn(className)) {
+            notFound(className, why, violations);
+            return;
+        }
         if (clazz != null && access.isReachable(clazz)) {
             List<String> reachableMethods = new ArrayList<>();
             for (Method m : clazz.getDeclaredMethods()) {
@@ -201,6 +211,10 @@ public class ReachabilityGuardFeature implements Feature {
     private static void checkMethodUnreachable(AfterAnalysisAccess access, MethodTarget target,
                                                String why, List<String> violations) {
         Class<?> clazz = access.findClassByName(target.className());
+        if (clazz == null && isOwn(target.className())) {
+            notFound(target.className(), why, violations);
+            return;
+        }
         if (clazz == null) {
             System.err.printf("[isx-reachability-guard]   ok  %s.%s(..) — class not loaded (%s)%n",
                     target.className(), target.methodName(), why);
@@ -221,5 +235,19 @@ public class ReachabilityGuardFeature implements Feature {
             System.err.printf("[isx-reachability-guard]   ok  %s.%s(..) — unreachable (%s)%n",
                     target.className(), target.methodName(), why);
         }
+    }
+
+    /**
+     * isx's own classes are always on the image's class path, so one the build cannot find was
+     * renamed or moved, and its check would otherwise pass without a word.
+     */
+    static boolean isOwn(String className) {
+        return className.startsWith("dev.incusspawn.");
+    }
+
+    private static void notFound(String className, String why, List<String> violations) {
+        System.err.printf("[isx-reachability-guard]   !!  %s — NOT FOUND (%s)%n", className, why);
+        violations.add(className + " not found (" + why + ") — update "
+                + ReachabilityGuardFeature.class.getSimpleName());
     }
 }
