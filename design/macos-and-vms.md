@@ -130,7 +130,7 @@ That single fault surfaced in two directions and shaped several design choices:
   What this gives up: a frame cut off midway now leaves its first part in the destination, where a whole-frame read let none of it through.
   That holds for a connection that ends mid-frame and for one the post-exit drain closes mid-frame alike.
   The exec ends either way, so a reader sees a truncated stream in both cases.
-  At 4 KiB frames in three writes each, an upload kept the relay near a full core and incusd at twice its work, for 240 to 275 MiB/s; it then relayed 375 to 420 MiB/s at under half the CPU, measured with 64 KiB frames, not the 32 KiB it sends now (native `-Os` builds, before PGO; docs/dev/PERFORMANCE-NOTES.md).
+  At 4 KiB frames in three writes each, an upload kept the relay near a full core and incusd at twice its work, for 240 to 275 MiB/s; it then relayed 375 to 420 MiB/s at under half the CPU, measured with 64 KiB frames, not the frame `IncusApi.STDIN_CHUNK` sets now (native `-Os` builds, before PGO; docs/dev/PERFORMANCE-NOTES.md).
   The read-ahead is not a `BufferedInputStream`: its lock would hold the drain's `hasUnread()` behind a reader parked in `read()`, the very wait the drain must see past.
 
 - **One silent connection can wedge the whole API.**
