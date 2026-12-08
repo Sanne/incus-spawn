@@ -118,7 +118,9 @@ That single fault surfaced in two directions and shaped several design choices:
 - **A bulk exec stream is framed large and read ahead (#1643).**
   `isx ssh-proxy` relays scp and every other ssh byte through an exec's fds, and git's pack exchange does the same.
   Each frame and each socket read costs the same however small it is.
-  So stdin goes in frames of up to 64 KiB (`IncusApi.STDIN_CHUNK`; a read returns what is there, so a typed key still goes at once).
+  So stdin goes in frames of up to `IncusApi.STDIN_CHUNK` (a read returns what is there, so a typed key still goes at once).
+  Its size is the fewest frames among those measured equally fast on a Mac (docs/dev/PERFORMANCE-NOTES.md "Frame and buffer sizes on a Mac").
+  What this gives up: an upload goes in twice as many frames as at 64 KiB, which Linux has not been measured to absorb.
   Each client frame is masked a word at a time and written in one write (`UnixSocketTransport.wsSendMasked`).
   Received frames are parsed from a read-ahead (`SocketInput`), not a read per header byte.
   It starts at 4 KiB and grows to 64 KiB once a read fills it or a frame wants more, so a socket that reads only its handshake and control messages never zeroes 64 KiB.
@@ -128,7 +130,7 @@ That single fault surfaced in two directions and shaped several design choices:
   What this gives up: a frame cut off midway now leaves its first part in the destination, where a whole-frame read let none of it through.
   That holds for a connection that ends mid-frame and for one the post-exit drain closes mid-frame alike.
   The exec ends either way, so a reader sees a truncated stream in both cases.
-  At 4 KiB frames in three writes each, an upload kept the relay near a full core and incusd at twice its work, for 240 to 275 MiB/s; it now relays 375 to 420 MiB/s at under half the CPU (native `-Os` builds, before PGO; docs/dev/PERFORMANCE-NOTES.md).
+  At 4 KiB frames in three writes each, an upload kept the relay near a full core and incusd at twice its work, for 240 to 275 MiB/s; it then relayed 375 to 420 MiB/s at under half the CPU, measured with 64 KiB frames, not the 32 KiB it sends now (native `-Os` builds, before PGO; docs/dev/PERFORMANCE-NOTES.md).
   The read-ahead is not a `BufferedInputStream`: its lock would hold the drain's `hasUnread()` behind a reader parked in `read()`, the very wait the drain must see past.
 
 - **One silent connection can wedge the whole API.**

@@ -2208,9 +2208,10 @@ class IncusApi {
     /**
      * The most one stdin frame carries. A read returns what is there, so an interactive byte still
      * goes at once; a bulk stream (scp through {@code isx ssh-proxy}, a git pack) goes in frames
-     * this large. At 4 KiB the relay spent most of a core framing an upload (#1643).
+     * this large. At 4 KiB the relay spent most of a core framing an upload (#1643); on a Mac,
+     * 8 to 32 KiB uploaded about 3% faster than 64 KiB, and 32 KiB is the fewest frames of those (#3044).
      */
-    static final int STDIN_CHUNK = 64 * 1024;
+    static final int STDIN_CHUNK = 32 * 1024;
 
     /** Send everything {@code src} holds to {@code ws}, one frame per read. */
     static void forwardStdin(InputStream src, IncusTransport.WsConnection ws) throws IOException {
