@@ -639,7 +639,7 @@ final class ApiActivity {
             if (eventStream) {
                 line();
             } else if (!overflow && count > 0) {
-                read(0, count);
+                readBody();
             }
             count = 0;
             pending = null;
@@ -726,6 +726,20 @@ final class ApiActivity {
 
         private void read(int offset, int length) {
             readBytes(java.util.Arrays.copyOfRange(pending, offset, offset + length));
+        }
+
+        /**
+         * The held body: the array itself when the body is exactly as long as the array, else copied
+         * out of it. Parsing a larger array in place would scan its unused tail three times over,
+         * which measured slower than the copy (docs/dev/PERFORMANCE-NOTES.md "The usage tap's JSON
+         * body", which lists when a body fills its array).
+         */
+        private void readBody() {
+            if (count == pending.length) {
+                readBytes(pending);
+            } else {
+                read(0, count);
+            }
         }
 
         private void readBytes(byte[] slice) {

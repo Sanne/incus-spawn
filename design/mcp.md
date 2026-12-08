@@ -258,6 +258,8 @@ Asking the instance costs an exec and reads what the agent says about itself.
 The proxy already sees every model call and knows which instance made it, so `instance_activity` asks the proxy instead -- VISION.md's "the proxy is the control plane" applied to its first consumer.
 `MitmProxy` counts, per instance, the Messages API creates (`/v1/messages`, and Vertex `:rawPredict`/`:streamRawPredict`; not `count_tokens`, batches, settings or telemetry, which an idle Claude Code keeps sending): requests made and in flight, when the last one started and ended, and the tokens their 2xx responses report in `usage`.
 The usage is read off the relayed stream (`ApiActivity.UsageTap`, one SSE line held at a time, a plain JSON body up to 4 MB).
+A plain JSON body that fills the array holding it is parsed there, which saves a second copy of up to the bound on the event loop.
+Any other body is copied out first, since parsing the array's unused tail as well measured slower than the copy (docs/dev/PERFORMANCE-NOTES.md "The usage tap's JSON body").
 A stream reports it in `message_start` and, cumulatively, in `message_delta`, so each field keeps its largest value rather than summing.
 Those calls are sent upstream with `Accept-Encoding: identity`, since a compressed answer would hide its usage; a response compressed anyway is relayed and not counted.
 A call ends once, on the client response's end or close, so a failed or abandoned call never stays in flight.
