@@ -476,16 +476,45 @@ public class YamlToolSetup implements ToolSetup {
         var filename = cached.getFileName().toString();
         var containerArchive = "/tmp/" + filename;
 
-        container.exec("mkdir", "-p", dl.getExtract());
         container.filePush(cached.toString(), containerArchive);
-        container.runQuiet("Failed to extract " + filename + " in container",
-                "tar", "xf", containerArchive, "-C", dl.getExtract());
-        container.exec("rm", "-f", containerArchive);
-        container.exec("chmod", "-R", "a+rX", dl.getExtract());
+        // One exec, checked: the archive goes whether or not tar succeeded
+        container.runQuiet("Failed to extract " + filename + " in container", "sh", "-c", String.join("\n",
+                "set -e",
+                // The action is parsed again when the trap fires, so the path is quoted twice
+                "trap " + Container.shellQuote("rm -f -- " + Container.shellQuote(containerArchive)) + " EXIT",
+                "mkdir -p -- " + Container.shellQuote(dl.getExtract()),
+                "tar xf " + Container.shellQuote(containerArchive) + " -C " + Container.shellQuote(dl.getExtract()),
+                readableOutsideMounts(dl.getExtract()),
+                linksScript(dl)));
+    }
 
-        for (var linkEntry : dl.getLinks().entrySet()) {
-            container.exec("ln", "-sf", linkEntry.getKey(), linkEntry.getValue());
+    /**
+     * A shell command that makes {@code path} and everything below it readable, except the mount
+     * points below it and what they hold: a read-only host resource under the extraction directory
+     * (one at {@code /opt/x} beside an archive extracted into {@code /opt}) makes {@code chmod -R}
+     * fail. Only then is the tree walked again around the mounts, as {@link Container#chown} does;
+     * symlinks are left alone, never their targets. A failure anywhere else fails the command.
+     */
+    static String readableOutsideMounts(String path) {
+        var p = Container.shellQuote(path);
+        return "chmod -R -- a+rX " + p + " 2>/dev/null || { chmod -- a+rX " + p + " && find " + p
+                + " -mindepth 1 -exec mountpoint -q {} \\; -prune -o ! -type l -exec chmod -- a+rX {} +; }";
+    }
+
+    /** The {@code ln -sf} of each of the download's links, one line each; empty when it has none. */
+    private static String linksScript(ToolDef.DownloadEntry dl) {
+        var script = new StringBuilder();
+        for (var link : dl.getLinks().entrySet()) {
+            script.append("ln -sf -- ").append(Container.shellQuote(link.getKey())).append(' ')
+                    .append(Container.shellQuote(link.getValue())).append('\n');
         }
+        return script.toString();
+    }
+
+    /** Makes the download's links in one checked exec, when it has any. */
+    private void makeLinks(ToolDef.DownloadEntry dl, Container container) {
+        if (dl.getLinks().isEmpty()) return;
+        container.runQuiet("Failed to link the files of " + def.getName(), "sh", "-c", "set -e\n" + linksScript(dl));
     }
 
     private void extractOnHostAndMountCopy(ToolDef.DownloadEntry dl, Path cached, Container container)
@@ -502,14 +531,12 @@ public class YamlToolSetup implements ToolSetup {
             container.exec("rm", "-rf", mountPath);
             container.addDiskDevice(deviceName, HostResourceSetup.translateForVm(extractDir.toString()), mountPath, true);
             container.waitForPath(mountPath);
-            container.exec("mkdir", "-p", dl.getExtract());
-            container.runQuiet("Failed to copy download for " + def.getName(),
-                    "cp", "-a", mountPath + "/.", dl.getExtract());
-            container.exec("chmod", "-R", "a+rX", dl.getExtract());
-
-            for (var linkEntry : dl.getLinks().entrySet()) {
-                container.exec("ln", "-sf", linkEntry.getKey(), linkEntry.getValue());
-            }
+            container.runQuiet("Failed to copy download for " + def.getName(), "sh", "-c", String.join("\n",
+                    "set -e",
+                    "mkdir -p -- " + Container.shellQuote(dl.getExtract()),
+                    "cp -a " + Container.shellQuote(mountPath + "/.") + " " + Container.shellQuote(dl.getExtract()),
+                    readableOutsideMounts(dl.getExtract()),
+                    linksScript(dl)));
         } finally {
             removeMount(container, deviceName, mountPath);
             FileTrees.deleteQuietlyGivingOwnerWrite(extractDir);
@@ -523,16 +550,14 @@ public class YamlToolSetup implements ToolSetup {
             extractOnHost(cached, extractDir);
             ensureWorldReadable(extractDir);
 
-            container.exec("mkdir", "-p", dl.getExtract());
+            container.exec("mkdir", "-p", "--", dl.getExtract())
+                    .assertSuccess("Failed to create " + dl.getExtract() + " for " + def.getName());
             try (var entries = Files.list(extractDir)) {
                 for (var entry : entries.toList()) {
                     container.filePushRecursive(entry.toString(), dl.getExtract());
                 }
             }
-
-            for (var linkEntry : dl.getLinks().entrySet()) {
-                container.exec("ln", "-sf", linkEntry.getKey(), linkEntry.getValue());
-            }
+            makeLinks(dl, container);
         } finally {
             FileTrees.deleteQuietlyGivingOwnerWrite(extractDir);
         }

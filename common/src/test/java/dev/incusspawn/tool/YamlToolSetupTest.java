@@ -308,6 +308,41 @@ class YamlToolSetupTest {
         verify(incus, never()).filePushRecursive(any(), any(), any());
     }
 
+    /**
+     * When {@code chmod -R} fails, as it does on a read-only host resource mounted under the
+     * extraction directory, the tree is made readable around the mounts, never through a symlink.
+     */
+    @Test
+    void readableOutsideMountsWalksTheTreeWhenChmodRecursiveFails(@TempDir Path tempDir) throws Exception {
+        var tree = Files.createDirectories(tempDir.resolve("opt dir/tool/bin"));
+        var file = Files.writeString(tree.resolve("tool"), "x");
+        var outside = Files.writeString(tempDir.resolve("outside"), "y");
+        Files.setPosixFilePermissions(file, EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE));
+        Files.setPosixFilePermissions(outside, EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE));
+        Files.createSymbolicLink(tree.resolve("link"), outside);
+        // A chmod that fails its recursive form, the way a read-only mount makes the real one fail
+        var bin = Files.createDirectories(tempDir.resolve("bin"));
+        var realChmod = new ProcessBuilder("sh", "-c", "command -v chmod").start();
+        var chmodPath = new String(realChmod.getInputStream().readAllBytes()).strip();
+        assertEquals(0, realChmod.waitFor());
+        var fake = Files.writeString(bin.resolve("chmod"),
+                "#!/bin/sh\n[ \"$1\" = -R ] && exit 1\nexec " + chmodPath + " \"$@\"\n");
+        Files.setPosixFilePermissions(fake, EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_EXECUTE));
+
+        var root = tempDir.resolve("opt dir").toString();
+        var run = new ProcessBuilder("sh", "-c", YamlToolSetup.readableOutsideMounts(root)).redirectErrorStream(true);
+        run.environment().put("PATH", bin + ":" + System.getenv("PATH"));
+        var process = run.start();
+        process.getOutputStream().close();
+        var output = new String(process.getInputStream().readAllBytes());
+        assertEquals(0, process.waitFor(), output);
+
+        assertTrue(Files.getPosixFilePermissions(file).contains(PosixFilePermission.OTHERS_READ));
+        assertTrue(Files.getPosixFilePermissions(tree).contains(PosixFilePermission.OTHERS_EXECUTE));
+        assertFalse(Files.getPosixFilePermissions(outside).contains(PosixFilePermission.OTHERS_READ),
+                "a symlink's target outside the tree is left alone");
+    }
+
     @Test
     void destinationFileAndExtractAreBothProcessed(@TempDir Path tempDir) throws IOException {
         var incus = mockIncusWithArch();
@@ -333,7 +368,8 @@ class YamlToolSetupTest {
 
         verify(incus).filePush(downloaded.toString(), CONTAINER, "/opt/downloads/tool.tar.gz");
         verify(incus).filePush(downloaded.toString(), CONTAINER, "/tmp/tool.tar.gz");
-        verify(incus).shellExec(CONTAINER, "tar", "xf", "/tmp/tool.tar.gz", "-C", "/opt/tool");
+        verify(incus).shellExec(eq(CONTAINER), eq("sh"), eq("-c"),
+                contains("tar xf '/tmp/tool.tar.gz' -C '/opt/tool'"));
     }
 
     /** A real {@code .tar.gz} in {@code cacheDir}, holding {@code tool/bin/run}. */
@@ -577,46 +613,67 @@ class YamlToolSetupTest {
     }
 
     @Test
-    void extractInContainerPushesArchiveAndExtractsInsideContainer(@TempDir Path tempDir) throws IOException {
+    void extractInContainerPushesTheArchiveThenExtractsAndLinksInOneCheckedExec(@TempDir Path tempDir) throws Exception {
         var incus = mockIncusWithArch();
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
-
-        var fakeArchive = tempDir.resolve("idea.tar.gz");
-        Files.writeString(fakeArchive, "fake");
+        // A real archive, so the guest's one script can be run here
+        var tree = Files.createDirectories(tempDir.resolve("tree/idea/bin"));
+        Files.writeString(tree.resolve("idea"), "#!/bin/sh\n");
+        // A space and a quote in the name, which the script, its trap included, must keep one word
+        var name = "isx test '" + ProcessHandle.current().pid() + "-" + System.nanoTime() + ".tar.gz";
+        var archive = tempDir.resolve(name);
+        var tar = new ProcessBuilder("tar", "czf", archive.toString(), "-C", tempDir.resolve("tree").toString(), "idea")
+                .redirectErrorStream(true).start();
+        tar.getOutputStream().close();
+        assertEquals(0, tar.waitFor(), new String(tar.getInputStream().readAllBytes()));
 
         var downloadCache = mock(DownloadCache.class);
-        when(downloadCache.download(anyString(), any())).thenReturn(fakeArchive);
-
+        when(downloadCache.download(anyString(), any())).thenReturn(archive);
+        var opt = tempDir.resolve("opt dir");
+        var link = tempDir.resolve("bin/idea");
+        Files.createDirectories(link.getParent());
         var dl = new ToolDef.DownloadEntry();
         dl.setUrl("https://example.com/idea.tar.gz");
         dl.setSha256("abc123");
-        dl.setExtract("/opt");
+        dl.setExtract(opt.toString());
         dl.setExtractInContainer(true);
-        dl.setLinks(Map.of("/opt/idea/bin/idea", "/usr/local/bin/idea"));
-
+        dl.setLinks(Map.of(opt + "/idea/bin/idea", link.toString()));
         var def = new ToolDef();
         def.setName("idea-backend");
         def.setDownloads(List.of(dl));
 
-        var setup = new YamlToolSetup(def, downloadCache);
-        setup.install(new Container(incus, CONTAINER), Map.of());
+        new YamlToolSetup(def, downloadCache).install(new Container(incus, CONTAINER), Map.of());
 
+        var pushedTo = "/tmp/" + name;
         InOrder order = inOrder(incus);
-        // 1. mkdir -p /opt
-        order.verify(incus).shellExec(eq(CONTAINER), eq("mkdir"), eq("-p"), eq("/opt"));
-        // 2. push archive into container
-        order.verify(incus).filePush(eq(fakeArchive.toString()), eq(CONTAINER), eq("/tmp/idea.tar.gz"));
-        // 3. extract inside container (quiet — captured exec)
-        order.verify(incus).shellExec(eq(CONTAINER),
-                eq("tar"), eq("xf"), eq("/tmp/idea.tar.gz"), eq("-C"), eq("/opt"));
-        // 4. clean up archive
-        order.verify(incus).shellExec(eq(CONTAINER), eq("rm"), eq("-f"), eq("/tmp/idea.tar.gz"));
-        // 5. create symlinks
-        order.verify(incus).shellExec(eq(CONTAINER), eq("ln"), eq("-sf"),
-                eq("/opt/idea/bin/idea"), eq("/usr/local/bin/idea"));
-
-        // filePushRecursive should NOT be called
+        order.verify(incus).filePush(archive.toString(), CONTAINER, pushedTo);
+        var script = org.mockito.ArgumentCaptor.forClass(String.class);
+        order.verify(incus).shellExec(eq(CONTAINER), eq("sh"), eq("-c"), script.capture());
+        // Nothing else ran in the guest: no mkdir, rm, chmod or ln of their own
+        verify(incus, times(1)).shellExec(anyString(), any(String[].class));
         verify(incus, never()).filePushRecursive(any(), any(), any());
+
+        // What that exec does, in a real shell, with the archive where the push put it
+        Files.copy(archive, Path.of(pushedTo));
+        try {
+            var run = new ProcessBuilder("sh", "-c", script.getValue()).redirectErrorStream(true).start();
+            run.getOutputStream().close();
+            var output = new String(run.getInputStream().readAllBytes());
+            assertEquals(0, run.waitFor(), output);
+            assertTrue(Files.exists(opt.resolve("idea/bin/idea")));
+            assertEquals(opt.resolve("idea/bin/idea"), Files.readSymbolicLink(link));
+            assertFalse(Files.exists(Path.of(pushedTo)), "the archive is removed");
+
+            // A tar that fails fails the exec, and the archive still goes
+            Files.writeString(Path.of(pushedTo), "not an archive");
+            var failing = new ProcessBuilder("sh", "-c", script.getValue()).redirectErrorStream(true).start();
+            failing.getOutputStream().close();
+            failing.getInputStream().readAllBytes();
+            assertNotEquals(0, failing.waitFor());
+            assertFalse(Files.exists(Path.of(pushedTo)));
+        } finally {
+            Files.deleteIfExists(Path.of(pushedTo));
+        }
     }
 
     @Test
