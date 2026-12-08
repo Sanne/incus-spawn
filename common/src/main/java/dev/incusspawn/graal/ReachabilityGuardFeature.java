@@ -25,6 +25,8 @@ import java.util.List;
  *   <li><b>Platform dead-code pruning:</b> verifies that constant-folding {@code Platform.IS_MAC_OS}
  *       / {@code Platform.IS_LINUX} keeps OS-specific classes and methods out of the wrong OS's
  *       binary.</li>
+ *   <li><b>Windows pruning:</b> verifies that tamboui's Windows terminal stays out of the CLI on
+ *       every OS.</li>
  *   <li><b>Cross-module pruning:</b> verifies that the CLI stays free of Quarkus ArC (CDI) and
  *       that the proxy stays free of CLI/build-only classes from {@code common}.</li>
  * </ul>
@@ -77,6 +79,17 @@ public class ReachabilityGuardFeature implements Feature {
             "dev.incusspawn.vm.VmManager",
             "java.net.http.HttpClient");
 
+    /**
+     * Windows-only library classes that must stay out of the CLI binary on every OS. tamboui's
+     * {@code PanamaBackend.createPlatformTerminal()} constructs {@code WindowsTerminal} when
+     * {@code PlatformConstants.isWindows()}; the CLI initializes {@code PlatformConstants} at build
+     * time, so that branch folds to false and the class is pruned. Deferred, {@code PlatformConstants}
+     * would leave the branch to run time, and the Windows console code would reach the binary with
+     * no error: this check is what fails then.
+     */
+    static final List<String> CLI_WINDOWS_ONLY_CLASSES = List.of(
+            "dev.tamboui.backend.panama.windows.WindowsTerminal");
+
     record MethodTarget(String className, String methodName) {}
 
     @Override
@@ -114,6 +127,7 @@ public class ReachabilityGuardFeature implements Feature {
         }
         if (isCli) {
             for (var name : CLI_FORBIDDEN_CLASSES) checkClassUnreachable(access, name, "CLI stays CDI-free", violations);
+            for (var name : CLI_WINDOWS_ONLY_CLASSES) checkClassUnreachable(access, name, "Windows-only", violations);
         }
         if (isProxy) {
             for (var name : PROXY_FORBIDDEN_CLASSES) checkClassUnreachable(access, name, "CLI/build-only", violations);
