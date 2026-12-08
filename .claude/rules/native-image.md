@@ -50,6 +50,7 @@ The CLI's `macos-native` profile had such a copy, and it drifted — macOS relea
 `NativeImageInitializationTest` (in `cli`) parses both lists and asserts each defers the right classes, registers its guards *and* passes no `-E` environment variable to the builder.
 It fails if any pom (root included) defines the list, or if a list drops a placeholder it must carry — so drift fails `mvn test` rather than shipping.
 How it reads the initialization lists, placeholder values included, is in design/native-image.md "Build-time initialization must not capture host paths".
+A new class that reads a class-path resource in its static initializer is added to the test's `READS_RESOURCES_IN_THE_BUILDER` with the resources it reads (same section).
 
 ## Build-time guards (`graal/`)
 

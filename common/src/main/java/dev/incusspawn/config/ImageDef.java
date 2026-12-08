@@ -45,7 +45,7 @@ import java.util.function.Consumer;
 @JqMapped
 public class ImageDef extends DefinitionOrigin {
 
-    private static final String RESOURCE_DIR = "images/";
+    public static final String RESOURCE_DIR = "images/";
 
     // Hardcoded list of built-in image filenames. Classpath directory scanning
     // is unreliable in GraalVM native image, so we enumerate explicitly.
@@ -1433,6 +1433,7 @@ public class ImageDef extends DefinitionOrigin {
      * initialized before {@link #validate} runs.
      */
     private static final class Builtins {
+        // Read in the image builder: a module that defers this class must include its resources (NativeImageInitializationTest).
         static final List<Builtin> ALL = load();
         static final Map<String, Builtin> BY_NAME = index(ALL);
 

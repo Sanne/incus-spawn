@@ -39,7 +39,7 @@ import java.util.stream.Stream;
  */
 public class ToolDefLoader {
 
-    private static final String RESOURCE_DIR = "tools/";
+    public static final String RESOURCE_DIR = "tools/";
     public static final List<String> BUILTIN_TOOLS = List.of(
             "agent-cli-tools.yaml",
             "atlassian-mcp.yaml",
@@ -79,6 +79,7 @@ public class ToolDefLoader {
      * depends on host paths, environment, or user configuration; user, search-path and project-local
      * layers still override them at runtime in {@link #load()}.
      */
+    // Read in the image builder: a module that defers this class must include its resources (NativeImageInitializationTest).
     private static final Map<String, YamlToolSetup> BUILTIN_SETUPS = loadBuiltinSetups();
 
     private static Map<String, YamlToolSetup> loadBuiltinSetups() {

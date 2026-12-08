@@ -8,6 +8,7 @@ public record BuildInfo(String version, String gitSha, String runtime, String di
 
     private static final Pattern GIT_DESCRIBE = Pattern.compile("v?(\\d\\S*?)(?:-(\\d+)-g[0-9a-f]+)?");
 
+    // Read in the image builder: build.properties and git.properties reach the native binary only as this value (NativeImageInitializationTest).
     private static final BuildInfo INSTANCE = createInstance();
 
     public BuildInfo(String version, String gitSha, String runtime) {
