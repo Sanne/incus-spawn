@@ -18,7 +18,8 @@ Read both layers before raising findings so proposals neither weaken security no
 - **Historical performance rationale (read to understand *why*, then challenge where premises shifted):**
   - `design/*.md` (including "Considered and deferred" sections) and `docs/dev/PERFORMANCE-NOTES.md`.
   - Treat old benchmarks as dated evidence, not permanent truth.
-  - Check whether newer changes (GraalVM upgrades, jjq, the CDI-free CLI, the epoll forwarder, heap/GC changes, batched execs, single-boot builds) invalidated an earlier trade-off or shifted where the real bottleneck sits.
+  - Check whether newer changes invalidated an earlier trade-off or moved where the real bottleneck sits.
+    Look both within our own codebase (new features, refactors, changed call frequencies, or earlier optimization passes that shifted the profile) and in dependencies or runtimes (JDK, GraalVM, Quarkus, Vert.x, Netty, Incus, or kernel upgrades).
 
 ## 2. Run parallel read-only reconnaissance across subsystems
 
