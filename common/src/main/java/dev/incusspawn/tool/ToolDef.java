@@ -322,6 +322,8 @@ public class ToolDef extends FingerprintCache {
         @JqName("shell_menu")
         private boolean shellMenu = false;
         private String shortcut;
+        @JqName("macos_app")
+        private String macosApp;
 
         public String getId() { return id; }
         public void setId(String id) { this.id = id; }
@@ -345,6 +347,8 @@ public class ToolDef extends FingerprintCache {
         public void setShellMenu(boolean shellMenu) { this.shellMenu = shellMenu; }
         public String getShortcut() { return shortcut; }
         public void setShortcut(String shortcut) { this.shortcut = shortcut; }
+        public String getMacosApp() { return macosApp; }
+        public void setMacosApp(String macosApp) { this.macosApp = macosApp; }
     }
 
     public static class ToolRef {

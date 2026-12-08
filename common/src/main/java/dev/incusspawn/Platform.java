@@ -1,11 +1,15 @@
 package dev.incusspawn;
 
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.Subprocess;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 /**
  * Build-time platform constants.
@@ -141,5 +145,29 @@ public final class Platform {
         } catch (IOException e) {
             return false;
         }
+    }
+
+    // Letters, digits, '.', '-' and '_' after a letter or digit, so a value never reads as an option of open(1).
+    private static final Pattern MAC_BUNDLE_ID = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,154}");
+    private static final Duration ACTIVATE_LIMIT = Duration.ofSeconds(3);
+
+    /** Whether {@code id} has the shape of a macOS bundle identifier, such as {@code com.jetbrains.gateway}. */
+    public static boolean isMacBundleId(String id) {
+        return id != null && MAC_BUNDLE_ID.matcher(id).matches();
+    }
+
+    /**
+     * Brings a macOS app to the front, by bundle identifier, starting it when it is not running.
+     * An app that receives a URL from another app, as JetBrains Gateway does from Toolbox, shows
+     * its window without becoming the active app, so the window stays behind the terminal.
+     * False off macOS, for a value that is no bundle identifier, and when {@code open} fails.
+     */
+    public static boolean bringMacAppToFront(String bundleId) {
+        if (!isMacOS() || !isMacBundleId(bundleId)) {
+            return false;
+        }
+        return Subprocess.command(List.of("open", "-b", bundleId))
+                .timeout(ACTIVATE_LIMIT).noInput().discard().run()
+                instanceof Subprocess.Outcome.Exited e && e.code() == 0;
     }
 }
