@@ -165,6 +165,8 @@ PATCH cannot remove a device, so when the copy inherited KVM devices the write i
 A removal of a device the instance does not declare is dropped rather than forcing that PUT (which also makes `devicesRemoveAll` of absent devices a read only).
 Devices are sent complete -- their expanded config with the new properties merged in -- so a profile device such as `root` or `eth0` is overridden, not replaced by a fragment Incus rejects.
 `InstanceLifecycleRequestBudgetTest` pins the one write.
+Its read also serves `integrateWithHost`, which needs only the host resources, host repositories, template and build source the copy carried, so a branch does not read the copy again for them.
+`configureBranch` returns that read with the parent and the caller's stamps it wrote laid over it; it changes none of the keys integration reads.
 
 One write cannot say which of its settings Incus refused, and the old separate writes existed partly to keep two apart: failing to pin the address is fatal, failing to enable `security.ipv4_filtering` only warns.
 Incus rolls a refused write back whole, so on failure the write is retried once without filtering: failure surfaces the real error.

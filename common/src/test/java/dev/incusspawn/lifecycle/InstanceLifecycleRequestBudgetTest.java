@@ -223,6 +223,31 @@ class InstanceLifecycleRequestBudgetTest {
     }
 
     @Test
+    void aBranchReadsItsCopyOnceBeforeItStarts() {
+        // configureBranch's read, which integration with the host takes too: it read the copy
+        // again for its host resources, host repositories and build source
+        var daemon = new FakeIncusDaemon().container("dev-0", Map.of(Metadata.PROFILE, "tpl-dev"));
+        var incus = spy(daemon.client());
+        doReturn("").when(incus).pollUntilReadyOutput(eq(NAME), anyInt(), anyMap(), any(String[].class));
+        var request = new BranchFlow.Request("dev-0", NAME, false, false, NetworkMode.FULL,
+                null, null, null, null, List.of(), true, Map.of());
+        var original = BranchFlow.proxyHealthCheck;
+        BranchFlow.proxyHealthCheck = (i, bridge) -> true;
+        try {
+            BranchFlow.create(incus, BranchFlow.preflight(incus, request, Map.of()));
+        } finally {
+            BranchFlow.proxyHealthCheck = original;
+        }
+
+        // Between the copy and the start: configureBranch's read and the start's prefetch
+        var requests = daemon.requests();
+        var beforeStart = requests.subList(requests.indexOf("POST /1.0/instances"),
+                requests.indexOf("PUT /1.0/instances/" + NAME + "/state"));
+        assertEquals(2, beforeStart.stream().filter(("GET /1.0/instances/" + NAME)::equals).count(),
+                () -> String.join("\n", requests));
+    }
+
+    @Test
     void aBranchReadsTheBridgeOnceAndAsksTheProxyOnce() throws Exception {
         // The proxy's health check, its drift check, the subnet check and the branch's
         // configuration each read the bridge (a proxy-only branch's ACL a fifth time), and the

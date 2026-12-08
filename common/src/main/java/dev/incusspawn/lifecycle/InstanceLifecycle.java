@@ -110,19 +110,30 @@ public final class InstanceLifecycle {
     /**
      * {@link #configureBranch(IncusClient, String, BranchSettings)} with the branch's one read of
      * the bridge, which its preflight has usually made already for the proxy's health check.
+     *
+     * @return the instance as its one read found it, with the {@link Metadata#PARENT} and
+     *         {@link BranchSettings#extraConfig} the write set: what {@link #integrateWithHost}
+     *         reads from it is none of what the write changes otherwise
      */
-    public static void configureBranch(IncusClient incus, String name, BranchSettings settings, BridgeRead bridgeRead) {
+    public static JqValue configureBranch(IncusClient incus, String name, BranchSettings settings, BridgeRead bridgeRead) {
         var mode = settings.networkMode();
         if (mode == NetworkMode.AIRGAP) BuildOutput.step("Enabling network airgap.");
         if (mode == NetworkMode.PROXY_ONLY) BuildOutput.step("Configuring proxy-only network.");
         // One read gives the gateway, the subnet to allocate from and the prefix to push; none of
         // it depends on the instance, so a retry does not read it again
         var bridge = mode == NetworkMode.AIRGAP ? null : bridgeRead.require();
-        IncusClient.retryWhileChanged(() -> configureBranchOnce(incus, name, settings, bridge));
+        var configured = new JqValue[1];
+        IncusClient.retryWhileChanged(() -> configured[0] = configureBranchOnce(incus, name, settings, bridge));
+        var instance = configured[0];
+        if (settings.parent() != null) instance = withConfig(instance, Metadata.PARENT, settings.parent());
+        for (var entry : settings.extraConfig().entrySet()) {
+            instance = withConfig(instance, entry.getKey(), entry.getValue());
+        }
+        return instance;
     }
 
-    private static void configureBranchOnce(IncusClient incus, String name, BranchSettings settings,
-                                            BridgeAddress bridge) {
+    private static JqValue configureBranchOnce(IncusClient incus, String name, BranchSettings settings,
+                                               BridgeAddress bridge) {
         var mode = settings.networkMode();
         var read = incus.readInstance(name);
         var instance = read.metadata();
@@ -205,6 +216,7 @@ public final class InstanceLifecycle {
 
         if (nicDevice == null) incus.update(name, read, update);
         else InstanceNetwork.claimAndWrite(incus, name, read, update, nicDevice, bridge, Set.of(), true);
+        return instance;
     }
 
     /**
@@ -1459,7 +1471,18 @@ public final class InstanceLifecycle {
                                          MachineType machineType,
                                          SpawnConfig loadedConfig,
                                          Map<String, dev.incusspawn.config.ImageDef> loadedDefs) {
-        var instance = incus.instanceMetadataOrThrow(name);
+        integrateWithHost(incus, name, incus.instanceMetadataOrThrow(name), instanceType, machineType,
+                loadedConfig, loadedDefs);
+    }
+
+    /**
+     * As above, from {@code instance}, a read of the branch that holds its host resources, host
+     * repositories, template and build source: {@link #configureBranch}'s, which is made after
+     * the copy and before anything changes them, so {@code isx branch} does not read it again.
+     */
+    public static void integrateWithHost(IncusClient incus, String name, JqValue instance, InstanceType instanceType,
+                                         MachineType machineType, SpawnConfig loadedConfig,
+                                         Map<String, dev.incusspawn.config.ImageDef> loadedDefs) {
         var hrJson = instance.path("config").path(Metadata.HOST_RESOURCES).asText("");
         var hostResources = HostResourceSetup.deserialize(hrJson);
         if (!hostResources.isEmpty()) {

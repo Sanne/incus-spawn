@@ -730,11 +730,12 @@ public final class BranchFlow {
         if (req.kvm() == null && defaults.kvmNote() != null) BuildOutput.warn(defaults.kvmNote());
         var enableKvm = req.kvm() != null ? req.kvm() : defaults.kvm();
         var machineType = defaults.machineType();
-        InstanceLifecycle.configureBranch(incus, name, new InstanceLifecycle.BranchSettings(
+        var configured = InstanceLifecycle.configureBranch(incus, name, new InstanceLifecycle.BranchSettings(
                 cpu, memory, disk, networkMode, source, preflight.accounts(),
                 preflight.accountOrigins(), enableKvm, req.extraConfig(), req.start()), preflight.bridgeOf(incus));
         announceAccountSelection(preflight.accounts());
-        InstanceLifecycle.integrateWithHost(incus, name, InstanceType.INSTANCE, machineType,
+        // From the configuration's own read: nothing since has changed what integration reads
+        InstanceLifecycle.integrateWithHost(incus, name, configured, InstanceType.INSTANCE, machineType,
                 preflight.settings(), preflight.defs());
 
         // Inherited KVM passthrough was already dropped by configureBranch when not enabled.
