@@ -455,6 +455,11 @@ jobs:
       - name: Build CLI native image
         run: .github/scripts/mvn-ci.sh '${{ steps.maven-cache.outputs.cache-hit }}' package -Dnative -DskipTests -Dnative.optimization=-Ob -pl cli -am
 
+      # A native image fails smallrye's HostName on a virtual thread unless LogHostName ran
+      # first, which broke every isx mcp tool call that logged (#3030)
+      - name: Check that a native image can log on a virtual thread
+        run: scripts/native-log-check/native-log-check.sh cli/target/incus-spawn-*-native-image-source-jar/lib
+
       - name: Upload CLI native binary
         uses: ./.github/actions/upload-artifact-retry
         with:

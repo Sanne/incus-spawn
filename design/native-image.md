@@ -542,6 +542,32 @@ If a later JDK drops mode 1, its `Poller` fails to initialize and every socket w
 The native image's class-initialization wait and its monitors still park on the virtual thread's permit.
 Any JDK code that registers for a wakeup, then waits on one of them, then parks can lose that wakeup the same way; only the pollers' case is closed here.
 
+## Log records never look up the host name
+
+Both binaries log through jboss-logmanager, and every record it makes asks smallrye's `HostName` for the machine's name.
+A JDK `System.Logger` call makes such a record at any level, before jboss-logmanager checks the level.
+The first ask initializes `HostName`, and in a native image smallrye's substitution looks the name up in a buffer it allocates on the stack (`StackValue`).
+GraalVM refuses that allocation on a virtual thread, so when the first record is made on one, `HostName` fails to initialize.
+That record, and every later one on any thread, then throws an error into the code that logged.
+
+A native `isx` built from `main` after 0.6.2 failed every `isx mcp` `delegate` call this way (#3030).
+`isx mcp` handles each tool call on a virtual thread.
+Its first call reported `Could not initialize class io.smallrye.common.net.HostName`, and every call after it `ExceptionInInitializerError`.
+The failure was already possible in 0.6.2: a record made on a virtual thread failed the same way in a native build of that tag.
+Quarkus's logging setup did not ask for the name either, so the CLI no longer starting Quarkus did not cause it.
+Which library's record on the host's delegate path reached it first is not established; a call tree of the image lists too many candidates to tell.
+The CLI calls it first thing in `main`; the proxy in `ProxyMain.run`, after Quarkus has started on platform threads and before it starts a virtual thread of its own.
+
+So both entry points call `LogHostName.set()` before any virtual thread can log, which sets `jboss.qualified.host.name` to `isx` unless it is set.
+`HostName` takes that property and looks nothing up, on any thread.
+Neither binary prints a record's host name, so the value only has to be a name.
+Initializing `HostName` on the main thread at start would also work, but it would look the name up on every command, and nothing reads it.
+
+`scripts/native-log-check/native-log-check.sh` is the test, run by the `build-native-cli` job on the jars of the CLI's own native build.
+It builds a small native program that asks `HostName` on a virtual thread, once after `LogHostName.set()`, which must work, and once without it, which must fail.
+The second run shows the check still meets the failure: if smallrye's substitution stops failing on a virtual thread, the job says so, and `LogHostName` can go.
+What it gives up: a log record carries `isx` rather than the machine's name, which nothing shows.
+
 ## jjq rather than Jackson
 YAML definitions, `config.yaml` and every JSON isx reads or writes go through jjq (#1250, from #1249): `Jjq` holds one mapper with the generated `@JqMapped` mappings registered explicitly (no reflection, no `ServiceLoader`), YAML in `YamlOptions.STRICT` (duplicate keys fail), JSON through `JqValues.parseStrict`.
 Every DTO it binds has a registered generated mapping (`JjqGeneratedMappingTest`), `ImageDef` included, so no DTO carries `@RegisterForReflection`: jjq's reflective fallback would need it in the native image (#1316).

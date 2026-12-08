@@ -74,7 +74,7 @@ Key jobs:
 - **`macos-keychain-trust.yml`** (`native-keychain-smoke`, `macos-15`): builds the native CLI and proxy on macOS weekly, by hand and on a PR touching `MacKeychainTrust`, `SystemTrust`, `DeniedChainTrustManager`, the proxy's `Upstream` or what the smoke goes through, and runs `.github/scripts/macos-keychain-smoke.sh`, which `release.yml` also runs on each macOS CLI: a CA trusted in the System keychain must appear in `isx doctor --format=json`, and one denied there must not (#1467).
   It then runs `KeychainTrustMacTest`, which the Mini never runs (#2298), and a change to that test triggers it too.
   Given the proxy too, it points `api.github.com` at a local server in `/etc/hosts` and fakes the VM's lease, and both native binaries must accept a chain through a root's copy cross-signed by a trusted root, then refuse it once that root's self-signed certificate is denied, in a handshake the server sees aborted (#1631)
-- **`build-native-cli`**: builds the CLI native image, uploads artifact
+- **`build-native-cli`**: builds the CLI native image, runs `scripts/native-log-check/native-log-check.sh` on its jars (design/native-image.md "Log records never look up the host name"), uploads artifact
 - **`build-native-proxy`**: builds the proxy native image, uploads artifact
 - **`integration-tests (x86_64)`, `integration-tests (aarch64)`**: a matrix.
   Each boots its arch's appliance VM image under QEMU with a `vhost-vsock-pci` device, checks it reaches `ISX READY` and passes the in-guest Incus smoke test, then bridges the guest's vsock ports to Unix sockets with the launcher's relay (`isx-vsock-bridge` from `launcher-linux`, standing in for the macOS launcher) and runs `appliance/test-tunnel.sh` and the real native `isx` through them -- see below.
