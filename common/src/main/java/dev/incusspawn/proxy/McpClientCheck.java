@@ -75,12 +75,17 @@ public final class McpClientCheck {
             """.formatted(InstanceSecret.GUEST_PATH, InstanceSecret.HEADER, ProxyConfig.MCP_DOMAIN,
                     McpClientRegistration.ANY_CONFIG_HAS_ENTRY);
 
+    /** Past the curl time limits of {@link #SCRIPT}, which add up to 50 seconds. */
+    static final java.time.Duration LIMIT = java.time.Duration.ofSeconds(90);
+    /** Far above the server's answers, so only a guest that changed what runs reaches it. */
+    static final int MAX_OUTPUT_BYTES = 1024 * 1024;
+
     private McpClientCheck() {}
 
     /** Run the check in running instance {@code name}. Never throws: a failure is an outcome. */
     public static Outcome run(IncusClient incus, String name) {
         try {
-            var result = incus.shellExec(name, "sh", "-c", SCRIPT);
+            var result = incus.shellExecWithin(name, LIMIT, MAX_OUTPUT_BYTES, "sh", "-c", SCRIPT);
             if (result.stdout().isBlank()) {
                 return new Outcome(false, null, 0, "the check did not run (exit code " + result.exitCode() + ")");
             }

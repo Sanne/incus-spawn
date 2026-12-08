@@ -99,6 +99,10 @@ final class LossyIncusServer implements AutoCloseable {
     volatile boolean trailingInOneWrite = false;
     /** The command never ends by itself: a login profile that never returns. */
     volatile boolean runsForever = false;
+    /** Stdout without end, until a signal or the client hanging up ends it: a {@code cat} of {@code /dev/zero}. */
+    volatile boolean streamsForever = false;
+    /** This many bytes of {@code x} on stdout, before {@link #stdout}. */
+    volatile long stdoutFiller = 0;
     /** With {@link #runsForever}, a signal on the control fd ends it, as Incus's does a killable process. */
     volatile boolean diesOnSignal = false;
     /**
@@ -477,6 +481,10 @@ final class LossyIncusServer implements AutoCloseable {
     }
 
     private void runCommand() {
+        if (streamsForever) {
+            streamUntilEnded();
+            return;
+        }
         if (runsForever) return; // only a signal, if anything, ends it
         if (interactive && cutsControl) { // the operation stays Running
             execFds.get("control").drop();
@@ -498,6 +506,7 @@ final class LossyIncusServer implements AutoCloseable {
                 return;
             }
             awaitPings(runsUntilPinged);
+            sendFiller(stdoutFiller);
             execFds.get("1").send(0x2, stdout.getBytes(StandardCharsets.UTF_8));
             execFds.get("2").send(0x2, stderr.getBytes(StandardCharsets.UTF_8));
             if (sendCloseFrames) {
@@ -517,6 +526,22 @@ final class LossyIncusServer implements AutoCloseable {
             // The client force-closed an fd, or the test is over: nothing more can be sent.
         } finally {
             operationDone.countDown();
+        }
+    }
+
+    private static final byte[] FILLER = "x".repeat(32 * 1024).getBytes(StandardCharsets.US_ASCII);
+
+    private void sendFiller(long bytes) throws IOException {
+        for (long left = bytes; left > 0; left -= FILLER.length) {
+            execFds.get("1").send(0x2, left >= FILLER.length ? FILLER : java.util.Arrays.copyOf(FILLER, (int) left));
+        }
+    }
+
+    private void streamUntilEnded() {
+        try {
+            while (operationDone.getCount() > 0) execFds.get("1").send(0x2, FILLER);
+        } catch (IOException ignored) {
+            // The client hung up
         }
     }
 
