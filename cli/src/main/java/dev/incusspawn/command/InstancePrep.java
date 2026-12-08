@@ -224,15 +224,30 @@ public class InstancePrep {
             mutated = fixStaticIpMismatch(incus, name, instance, machineType, out, bridge);
         }
         var postCa = fixCaMismatch(incus, name, instance, stopped, mutated, machineType, out);
+        boolean resolvConfSet = false;
         if (postCa != null) {
             instance = postCa;
             stopped = false;
             mutated = false;
+            // A container's start wrote resolv.conf in its readiness exec, from the gateway it
+            // records; only one the bridge has since moved off needs the check below
+            resolvConfSet = machineType == MachineType.CONTAINER && recordsBridgeGateway(instance, bridge);
         }
-        if (!stopped) {
+        if (!stopped && !resolvConfSet) {
             fixResolvConfMismatch(incus, name, bridge, out);
         }
         return mutated ? incus.instanceMetadata(name) : instance;
+    }
+
+    /** Whether {@code instance}'s recorded gateway is the bridge's, from the flow's one read of it. */
+    private static boolean recordsBridgeGateway(JqValue instance, BridgeRead bridge) {
+        var recorded = instance.path("config").path(Metadata.STATIC_GATEWAY).asText("");
+        if (recorded.isEmpty()) return false;
+        try {
+            return bridge.address().map(b -> b.gateway().equals(recorded)).orElse(false);
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     private static boolean fixStaticIpMismatch(IncusClient incus, String name, JqValue instance,
