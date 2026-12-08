@@ -34,6 +34,10 @@ class InitFirstRunTest {
 
     /** A first run whose host, credential steps, plumbing, build and branch are the test's own. */
     static class FirstRunInit extends InitCommand {
+        /** The host's switch for AppArmor's user namespace restriction: missing, whatever the computer running the test has. */
+        @Override java.nio.file.Path hostFile(String path) {
+            return HostSetup.USERNS_RESTRICTION.equals(path) ? java.nio.file.Path.of("/nonexistent/userns-restriction") : super.hostFile(path);
+        }
         Prompts prompts;
         List<HostAgentProbe.HostAgent> found = List.of();
         String login;
@@ -932,6 +936,24 @@ class InitFirstRunTest {
         assertFalse(plain.all);
         assertEquals(List.of(), plain.moreAgents);
         assertEquals(ExampleTemplate.NAME, plain.firstTemplateName());
+    }
+
+    /**
+     * A yes to lifting AppArmor's user namespace restriction reaches the continuation under sg,
+     * whose setup lifts it: the question came before the run's one sudo prompt (#3010).
+     */
+    @Test
+    void theYesToPodmanReachesTheContinuation() {
+        var parent = new FirstRunInit();
+        parent.liftUserNamespaces = true;
+        var continuation = new FirstRunInit();
+        continuation.takeWalk(InitCommand.FirstRunAnswers.decode(
+                new InitCommand.FirstRunAnswers(false, false, false, false, Map.of(), parent.walkWords()).encode()));
+        assertTrue(continuation.liftUserNamespaces);
+
+        var declined = new FirstRunInit();
+        declined.takeWalk(InitCommand.FirstRunAnswers.decode(new InitCommand.FirstRunAnswers(false, false, false, false).encode()));
+        assertFalse(declined.liftUserNamespaces);
     }
 
     /** {@code a} at the welcome is {@code isx init --all}; Enter is the first run's few questions. */

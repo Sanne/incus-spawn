@@ -289,8 +289,9 @@ What these steps decide stores nothing in config.yaml, so the continuation under
 The first run gets shorter, and isx does not get smaller.
 
 - Every step a first run leaves out runs by name, `isx init credentials | search-paths | code-directories | mcp | podman`, and is in the menu of a later run (#2407).
-- `isx init --all` asks every step in turn, those left out included, on a first run or a later one, except `podman`.
-  It writes a root file, and the first run's one sudo prompt comes after its questions, so its setup only names it where the host needs it (#3010).
+- `isx init --all` asks every step in turn, those left out included, on a first run or a later one.
+  `podman` is asked on a first run only where the host restricts user namespaces, as one question beside the others, and the setup acts on the answer, since lifting the restriction needs the run's sudo (#3010).
+  Under `--no-sudo` it is not asked, and the setup names the step.
   They are asked with the first run's questions, before the plumbing, so DNS still follows the search paths.
   "The full walk" says what it asks beyond them.
 - The flags that answer init's questions stay; in a first run, a step whose answer flag is given runs with that answer.

@@ -238,12 +238,14 @@ isx's own hot-plugs into running containers are shifted on Linux, and an idmappe
 On macOS a build's repository references are unshifted, so the build lifts the mask, by that name and never Incus's mount beneath it, for each one it attaches, and lays it again once the disk is in place (`RepoCloner.UNCOVER_STAGING_DIRECTORY`).
 It lives in the podman tool, not in every image, until a podman that skips `.incus-mounts` ships; rootless podman does not need it.
 
-**AppArmor's user namespace restriction** (`/etc/sysctl.d/99-incus-spawn-userns.conf`, written by `isx init podman` only after a yes, #3010).
+**AppArmor's user namespace restriction** (`/etc/sysctl.d/99-incus-spawn-userns.conf`, written by `isx init` only after a yes, #3010).
 Ubuntu 24.04 and later set `kernel.apparmor_restrict_unprivileged_userns=1`, which refuses user namespaces to unconfined programs.
 Incus adds `userns` to each container's AppArmor profile, but `security.nesting=true` stacks profiles and the nested runtime runs unconfined, so podman fails with `clone: Permission denied`.
 The switch is the host's, so lifting it removes the restriction for every program there, not only in instances.
-So only the step `isx init podman` lifts it, after a question that says so, where Enter and no terminal are no (`HostSetup.offerUserNamespaces`).
-It is a step of the menu, never a question in the setup, which asks nothing (design/init.md); a first run's setup names the step where the host needs it, and `isx doctor` notes it.
+So isx lifts it only after a question that says so, where Enter and no terminal are no (`HostSetup.askToLiftUserNamespaces`).
+A first run on a host that has it on asks with its other questions, and its setup lifts it after the run's one sudo prompt; the answer reaches the continuation under `sg` (design/init.md).
+Later, the step `isx init podman` asks, from the menu or alone, and `isx doctor` notes it until someone answers yes.
+The setup itself never asks.
 A yes is kept in its own file, which the proxy step of later runs applies again without asking.
 A host without AppArmor has no such switch, and is not asked.
 

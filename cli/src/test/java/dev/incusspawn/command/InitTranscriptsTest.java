@@ -202,7 +202,13 @@ class InitTranscriptsTest {
         private boolean inIncusAdmin;
 
         @Override boolean hostHasCommand(String command) { return realSetup ? hostCommandsInstalled.contains(command) : super.hostHasCommand(command); }
-        @Override Path hostFile(String path) { return realSetup ? root.resolve(path.substring(1)) : super.hostFile(path); }
+        /** A host of the test's when its setup is real; else the user namespace switch is missing, whatever the computer running the test has. */
+        @Override Path hostFile(String path) {
+            if (realSetup) return root.resolve(path.substring(1));
+            return HostSetup.USERNS_RESTRICTION.equals(path) ? Path.of("/nonexistent/userns-restriction") : super.hostFile(path);
+        }
+        /** Whether the test's host restricts user namespaces, as Ubuntu's AppArmor does (#3010). */
+        boolean userNamespacesRestricted;
 
         /** A command of the host, recorded and answered as a host that runs it would: it succeeds, and what it installs is there. */
         int ranOnHost(String... command) {
@@ -536,6 +542,11 @@ class InitTranscriptsTest {
                 i -> { i.wholeRun = true; i.realSetup = true; i.noSudoRun = false; i.found = sub;
                     i.hostCommandsInstalled = new HashSet<>(Set.of("dnf", "sg")); i.daemon = new FakeIncusDaemon().noStoragePool(); }, claudeHere,
                 new ScriptedPrompts().line("", "").secret(OAUTH_TOKEN).line("1").secret(GITHUB_TOKEN).line("", ""),
+                false, true));
+        // On a host whose AppArmor restricts user namespaces, the run asks with its questions and its setup lifts it (#3010)
+        if (LINUX_ROLE) b.add(new Branch("34e-whole-run-linux-userns", "The whole run on Linux, AppArmor restricting user namespaces; Claude Code; yes to Podman",
+                i -> { i.wholeRun = true; i.realSetup = true; i.noSudoRun = false; i.found = sub; i.userNamespacesRestricted = true; }, claudeHere,
+                new ScriptedPrompts().line("", "").secret(OAUTH_TOKEN).line("1").secret(GITHUB_TOKEN).line("", "y", ""),
                 false, true));
         // A build that warns (#2588): the pool refuses the DNF cache's volume, and the build goes on without it
         if (LINUX_ROLE) b.add(new Branch("34d-whole-run-linux-build-warns", "The whole run on Linux with --no-sudo; Claude Code; the build cannot mount the DNF cache",
@@ -991,6 +1002,11 @@ class InitTranscriptsTest {
         Files.createDirectories(init.root.resolve("etc/NetworkManager/conf.d"));
         Files.createDirectories(init.root.resolve("sys/kernel/mm/ksm"));
         Files.writeString(init.root.resolve("sys/kernel/mm/ksm/run"), "0\n");
+        if (init.userNamespacesRestricted) {
+            var restriction = init.root.resolve(HostSetup.USERNS_RESTRICTION.substring(1));
+            Files.createDirectories(restriction.getParent());
+            Files.writeString(restriction, "1\n");
+        }
         if (init.daemon == null) init.daemon = new FakeIncusDaemon().pool("default", "btrfs")
                 .network("incusbr0", Map.of("ipv4.address", "10.1.2.1/24"));
         // The guest answers the build's readiness probe, and every other command with nothing
