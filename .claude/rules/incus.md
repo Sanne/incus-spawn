@@ -152,7 +152,8 @@ A `KeepAliveConnection` keeps its one read-ahead for life, since bytes read past
   Its inactivity backstop reaps them, and both guest listeners set a backlog well above socat's default of 5, which refused concurrent connects while one exec opens about five (values in `isx-start-vsock-forwarder` and `incus-spawn-vm-init`).
   A change to the forwarder keeps the tunnel's invariants its header lists and adds a case to `appliance/forwarder/test-forwarder.c`, which `build.sh` runs before the binary enters the image.
   `isx doctor` diagnoses it (host-side connection gauge in `UnixSocketTransport` / `vm status` vs the agent's `socat-count`, one plus the forwarder's open connections, localizing the launcher vs forwarder) and can restart the forwarder via the agent **without rebooting the VM**.
-  `ClientLog` is a file-only (TUI-safe) diagnostic log for expected-but-noisy events like stale-connection recycling.
+  `ClientLog` is the diagnostic log for expected-but-noisy events like stale-connection recycling: its lines go to a file, never to the terminal.
+  Never rely on a call to it staying off the screen: a failed rollover of its file warns through `Warnings`, which the bound output shows (`RollingLog`).
   The leak's source was vfkit's relay, which waited for both directions to end and could not tell the guest that the host closed (design/macos-and-vms.md "Where the vsock leak comes from", reproduced on Linux).
   The replacement is the relay in `launcher/` (Swift package, module `IsxRelay`, #2031): it ends a connection as soon as either side ends and closes both sides, and its accept loop goes on after a failed accept.
   It gives up half-close, which isx never sends, so do not add one to a tunnel client.

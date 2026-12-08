@@ -225,7 +225,7 @@ class UnixSocketTransport implements IncusTransport {
         } catch (KeepAliveConnection.StaleConnectionException stale) {
             // The request provably did not execute — recycle and retry once on a fresh
             // connection. Expected keep-alive hygiene: diagnoseable in the file log, never
-            // surfaced to the user or the TUI.
+            // surfaced to the user or the TUI (only a failed rollover of that log warns).
             conn.close();
             dev.incusspawn.ClientLog.debug("recycled stale pooled connection ("
                     + (reused ? "reused" : "fresh") + ") for " + method + " " + path

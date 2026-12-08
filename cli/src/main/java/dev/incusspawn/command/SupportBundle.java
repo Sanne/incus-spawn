@@ -13,6 +13,7 @@ import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.proxy.ProxyHealthCheck;
 import dev.incusspawn.proxy.ProxyService;
 
+import dev.incusspawn.util.RollingLog;
 import dev.incusspawn.util.Subprocess;
 
 import java.io.IOException;
@@ -45,7 +46,7 @@ final class SupportBundle {
     /** Where a user should send the archive, printed after it is written. */
     static final String ISSUE_URL = "https://github.com/Sanne/incus-spawn/issues";
 
-    private static final int LOG_TAIL_LINES = 1000;
+    static final int LOG_TAIL_LINES = 1000;
     /** The most of a log's tail kept, for lines far longer than usual. */
     private static final int LOG_TAIL_BYTES = 4 * 1024 * 1024;
     /** How long tail may take: it reads the end of one local file. */
@@ -87,7 +88,7 @@ final class SupportBundle {
         bundle.add("findings.json", findingsJson);
         bundle.add("versions.txt", collectVersions());
         bundle.add("proxy.log", logTail(Environment.proxyLogFile()));
-        bundle.add("client.log", logTail(Environment.clientLogFile()));
+        bundle.addClientLog();
         if (Platform.isMacOS()) {
             bundle.add("vm.log", logTail(Environment.vmLogFile()));
             bundle.add("isx-vm.log", logTail(Environment.launcherLogFile()));
@@ -104,6 +105,22 @@ final class SupportBundle {
         bundle.add("REDACTIONS.txt", bundle.redactionManifest(redaction.redactedPaths()));
         bundle.add(README, readme());
         return bundle;
+    }
+
+    /**
+     * The client log's tail. Right after a rollover the current file holds a few lines, so the
+     * file before it makes up the rest, and only then: an older file's lines would otherwise ride
+     * along in every bundle and every {@code --explain} request.
+     */
+    void addClientLog() {
+        var current = logTail(Environment.clientLogFile());
+        int missing = LOG_TAIL_LINES - (int) current.lines().count();
+        var previous = RollingLog.older(Environment.clientLogFile(), 1);
+        // The older lines first: --explain sends the files in this order, so the model reads them in time
+        if (missing > 0 && Files.exists(previous)) {
+            add("client.log.1", logTail(previous, missing));
+        }
+        add("client.log", current);
     }
 
     /** The name of the archive's guide for a person, which {@code --explain} leaves out. */
@@ -200,6 +217,7 @@ final class SupportBundle {
                   findings.json         the same findings, machine-readable
                   versions.txt          isx, Incus, OS and Java versions
                   proxy.log             tail of the MITM proxy log
+                  client.log.1          the client log before client.log, when that is short
                   client.log            tail of the isx client log
                   vm.log                tail of the appliance VM console (macOS only)
                   proxy-service.log     tail of the proxy service log (macOS only)
@@ -293,31 +311,36 @@ final class SupportBundle {
      * archive already depends on {@code tar}; the in-process read stays as the fallback.
      */
     private static String logTail(Path src) {
+        return logTail(src, LOG_TAIL_LINES);
+    }
+
+    /** The last {@code lines} lines of a log. */
+    private static String logTail(Path src, int lines) {
         try {
             if (!Files.exists(src)) {
                 return "(file not found: " + src + ")\n";
             }
-            var tailed = runTail(src);
-            return tailed != null ? tailed : readTail(src);
+            var tailed = runTail(src, lines);
+            return tailed != null ? tailed : readTail(src, lines);
         } catch (Exception e) {
             return "(could not read: " + e.getMessage() + ")\n";
         }
     }
 
     /** Null when {@code tail} is unavailable or fails, so the caller can fall back. */
-    private static String runTail(Path src) {
+    private static String runTail(Path src, int lines) {
         // Past the limit the end of the log is kept, which is the part a bundle is for
-        var outcome = Subprocess.command(List.of("tail", "-n", String.valueOf(LOG_TAIL_LINES), src.toString()))
+        var outcome = Subprocess.command(List.of("tail", "-n", String.valueOf(lines), src.toString()))
                 .timeout(TAIL_TIME).noInput().capture(LOG_TAIL_BYTES, 0).run();
         return outcome instanceof Subprocess.Outcome.Exited e && e.code() == 0 ? e.out().stdout() : null;
     }
 
-    private static String readTail(Path src) throws IOException {
-        var tail = new ArrayDeque<String>(LOG_TAIL_LINES);
+    private static String readTail(Path src, int lines) throws IOException {
+        var tail = new ArrayDeque<String>(lines);
         try (var reader = Files.newBufferedReader(src)) {
             String line;
             while ((line = reader.readLine()) != null) {
-                if (tail.size() == LOG_TAIL_LINES) tail.removeFirst();
+                if (tail.size() == lines) tail.removeFirst();
                 tail.addLast(line);
             }
         }
