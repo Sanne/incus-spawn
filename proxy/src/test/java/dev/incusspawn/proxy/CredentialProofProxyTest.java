@@ -976,6 +976,25 @@ class CredentialProofProxyTest {
         }
     }
 
+    @Test void aReloadWaitingOnAStalledListingDoesNotHoldUpAProofRefresh() throws Exception {
+        serve(claude("api-key"));
+        holdListing = new CompletableFuture<>();
+        var invalid = "Bearer gho_isx_" + "9".repeat(ProofToken.DIGEST_HEX_CHARS);
+        // The reload lists Incus while it holds the proxy's monitor, and that listing hangs
+        var reloading = CompletableFuture.runAsync(proxy::reload);
+        try {
+            listingEntered.get(3, TimeUnit.SECONDS);
+            // A proof the snapshot does not know refreshes from the event loop: it gives up at its
+            // deadline and is relayed unchanged, rather than waiting for the reload to end
+            assertEquals(200, http(GITHUB, "Authorization", invalid));
+            assertEquals(invalid, received.get(1, TimeUnit.SECONDS).authorization());
+            assertFalse(reloading.isDone(), "the reload is still waiting for its listing");
+        } finally {
+            holdListing.complete(null);
+            reloading.get(10, TimeUnit.SECONDS);
+        }
+    }
+
     @Test void resetAcknowledgementReportsOnlyAppliedStateAndFailureClearsIt() throws Exception {
         serve(claude("api-key"));
         try (var reader = java.net.http.HttpClient.newHttpClient()) {

@@ -456,6 +456,9 @@ Comparing recorded values involves no clock, and also catches an edit landing in
 Capturing before the read means an edit racing the load shows as drift rather than being recorded as already seen; the premise that a restart always clears config drift, which keeps it out of the `DriftRestartRecord` gate, depends on this.
 Everything the proxy serves is derived from that one read: startup and `reload()` both build an immutable `ConfigState` from the loaded config (credentials, routing, tool setups and the per-account caches) and publish it whole.
 Startup used to leave the per-account part to a lazy read on the first pinned request, which escaped the fingerprint and could land after a reload, putting the old config back (#837).
+A reload holds the proxy's monitor while it lists Incus, which can wait 5 s or longer on a hung daemon, and while it waits for the TLS update.
+So nothing the event loop runs may take that monitor: the shared proof refresh has a lock of its own (`proofRefreshLock`).
+When it shared the monitor, a request whose proof the snapshot did not know stopped its event loop until the reload ended, and every other request on that loop with it.
 
 **CA certificate mismatch**: At branch time, `BranchCommand` compares the template's `ca-fingerprint` metadata against the current CA certificate.
 If they differ (e.g. after `isx init` regenerated the CA), a warning is shown suggesting to rebuild the template.
