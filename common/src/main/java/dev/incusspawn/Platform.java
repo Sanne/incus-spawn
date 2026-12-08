@@ -150,6 +150,7 @@ public final class Platform {
     // Letters, digits, '.', '-' and '_' after a letter or digit, so a value never reads as an option of open(1).
     private static final Pattern MAC_BUNDLE_ID = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,154}");
     private static final Duration ACTIVATE_LIMIT = Duration.ofSeconds(3);
+    private static final int LSAPPINFO_LIMIT = 4096;
 
     /** Whether {@code id} has the shape of a macOS bundle identifier, such as {@code com.jetbrains.gateway}. */
     public static boolean isMacBundleId(String id) {
@@ -178,7 +179,8 @@ public final class Platform {
     /**
      * {@link #bringMacAppToFront} a few times over the seconds after a URL was handed to the app,
      * without making the caller wait: the app shows its window some time after it got the URL,
-     * and one attempt made before then may leave that window behind. Ends with the isx process.
+     * and one attempt made before then may leave that window behind. Stops at the first attempt
+     * that finds the app already in front, and ends with the isx process.
      */
     public static void bringMacAppToFrontSoon(String bundleId) {
         if (!isMacOS() || !isMacBundleId(bundleId)) {
@@ -193,8 +195,33 @@ public final class Platform {
                     return;
                 }
                 waited = at;
+                // In front once is enough: a later attempt would take the screen back from
+                // whatever the person switched to since.
+                if (isMacAppInFront(bundleId)) {
+                    return;
+                }
                 bringMacAppToFront(bundleId);
             }
         });
+    }
+
+    /** Whether the frontmost macOS app has this bundle identifier; false when that cannot be read. */
+    static boolean isMacAppInFront(String bundleId) {
+        var front = lsappinfo(List.of("lsappinfo", "front"));
+        if (front == null || front.isBlank()) {
+            return false;
+        }
+        var info = lsappinfo(List.of("lsappinfo", "info", "-only", "bundleid", front.strip()));
+        return info != null && namesBundleId(info, bundleId);
+    }
+
+    /** Whether {@code lsappinfo info -only bundleid} printed this identifier, as {@code "CFBundleIdentifier"="<id>"}. */
+    public static boolean namesBundleId(String lsappinfoOutput, String bundleId) {
+        return lsappinfoOutput.contains("=\"" + bundleId + "\"");
+    }
+
+    private static String lsappinfo(List<String> command) {
+        return Subprocess.command(command).timeout(ACTIVATE_LIMIT).noInput().capture(LSAPPINFO_LIMIT, 0).run()
+                instanceof Subprocess.Outcome.Exited e && e.code() == 0 ? e.out().stdout() : null;
     }
 }
