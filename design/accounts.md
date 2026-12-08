@@ -291,8 +291,11 @@ So both run through `IncusClient.shellExecWithin`, which kills the command at it
 The delivery's limit, `InstanceLifecycle.DELIVERY_LIMIT`, is above the sum of the limits inside its script: two commands per agent in each MCP registration under `McpClientRegistration.AS_AGENT`'s `timeout`, the config reads under `CONFIG_READ_SECONDS`, and the bounded wait for `/run`.
 A delivery cut off there is a failed delivery: the hash moved first, so the proxy refuses the secret the guest held before, the boot stamp is unset, and the next shell tries again.
 The probe runs a few file tests, so its limit, `InstanceLifecycle.PROBE_LIMIT`, is the one the other reads of a running guest have (`TaskJoin`'s, the resolv.conf read).
-A probe cut off there, or one that prints more than `InstanceLifecycle.GUEST_OUTPUT_BYTES` (`ExecOutputTooLargeException`), is warned of, and the VM is left running.
+A probe cut off there, one that prints more than `InstanceLifecycle.GUEST_OUTPUT_BYTES` (`ExecOutputTooLargeException`), or one that exits above 0 is warned of, and the VM is left running.
+Each line of the probe ends with a command that succeeds, so only a guest whose root changed its shell exits otherwise.
 Its agent ran the command, so a restart, which `VmAgentRecovery` makes for an agent that does not answer, would end the guest's work because of one command the guest's root controls.
+Only an exec that could not run, an exit code of -1 or a thrown `IncusException`, is taken for an agent that does not answer.
+A guest whose root removed `sh` reads the same, since Incus fails that exec before it runs, and its VM is restarted.
 What this gives up: such a VM keeps an unchecked secret until it is stopped and started through isx, which the warning names.
 The readiness probe of a start and a branch's setup script deliver a secret too, and have no limit of this kind.
 

@@ -593,7 +593,8 @@ public final class InstanceLifecycle {
      * recovers anything, and never throws: a box left without its secret is refused by the proxy.
      *
      * @return whether this boot holds its secret as far as isx can tell: false for one not running,
-     *         a VM whose agent does not answer, or a delivery that failed (and warned)
+     *         a VM whose agent does not answer or whose probe ran but could not be read (warned),
+     *         or a delivery that failed (and warned)
      */
     public static boolean giveSecretIfMissing(IncusClient incus, String name, JqValue instance, Output out) {
         if (!isRunning(instance)) return false;
@@ -640,7 +641,8 @@ public final class InstanceLifecycle {
      * none, for a container from its boot stamp, for a VM from the guest. A VM whose agent does not
      * answer is left to the next shell, which recovers it.
      *
-     * @return whether the boot holds its secret now; false for one not running or a VM whose agent does not answer
+     * @return whether the boot holds its secret now; false for one not running, a VM whose agent
+     *         does not answer, or a VM whose probe ran but could not be read (warned)
      */
     private static boolean giveSecretIfStillNeeded(IncusClient incus, String name, JqValue instance,
                                                    MachineType machineType, Output out) {
@@ -1173,7 +1175,7 @@ public final class InstanceLifecycle {
     /**
      * What {@link #probeAgent} learned: what the guest printed; or that the agent does not answer
      * ({@code output} null); or that the agent ran the probe and its answer could not be read
-     * ({@code inconclusive}: past its time limit or its output bound).
+     * ({@code inconclusive}: past its time limit or its output bound, or exited above 0).
      */
     record AgentProbe(String output, boolean inconclusive) {
         static final AgentProbe DOWN = new AgentProbe(null, false);
@@ -1196,17 +1198,25 @@ public final class InstanceLifecycle {
     /**
      * Ask a running VM's agent whether it answers, and its guest whether it still holds its
      * secret ({@link InstanceSecret#GUEST_CHECK}), within {@link #PROBE_LIMIT}. A probe cut off
-     * there, or one that printed more than isx reads, is warned of and is not taken for an agent
-     * that does not answer: the agent ran it, and a restart would end whatever the guest is doing
-     * because of one command its root controls.
+     * there, one that printed more than isx reads, or one that exited above 0 is warned of and is
+     * not taken for an agent that does not answer: the agent ran it, and a restart would end
+     * whatever the guest is doing because of one command its root controls. Only an exec that
+     * could not run (an exit code of -1, or a thrown {@link IncusException}) is the agent down.
      */
     static AgentProbe probeAgent(IncusClient incus, String name, JqValue instance, Output out) {
         var generation = instance.path("config").pathText(Metadata.INSTANCE_PROOF_ID, "");
         try {
             var result = incus.shellExecWithin(name, PROBE_LIMIT, GUEST_OUTPUT_BYTES,
                     "sh", "-c", InstanceSecret.GUEST_CHECK + "\n" + InstanceSecret.generationCheck(generation));
-            return result != null && result.success() ? new AgentProbe(result.stdout(), false) : AgentProbe.DOWN;
+            if (result == null || result.exitCode() < 0) return AgentProbe.DOWN;
+            if (result.success()) return new AgentProbe(result.stdout(), false);
+            // Each of the probe's two lines ends with a command that succeeds ("true", or the echo
+            // after a grep), so only a guest that changed its shell exits otherwise
+            out.warn(probeInconclusive(name, "exited " + result.exitCode()), probeInconclusiveAdvice(name));
+            return AgentProbe.INCONCLUSIVE;
         } catch (ExecTimeLimitException e) {
+            // Given up on (finished() false) as well: a child the guest's root left holding the
+            // output keeps the operation open after the kill, so it is no sign of a dead agent
             out.warn(probeInconclusive(name, "did not finish within " + PROBE_LIMIT.toSeconds() + " s"),
                     probeInconclusiveAdvice(name));
             return AgentProbe.INCONCLUSIVE;

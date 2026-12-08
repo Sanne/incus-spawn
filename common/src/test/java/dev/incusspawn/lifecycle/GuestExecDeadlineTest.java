@@ -122,6 +122,25 @@ class GuestExecDeadlineTest {
     }
 
     @Test
+    void aVmProbeThatExitsAboveZeroIsWarnedOfAndRestartsNothing() {
+        // The probe ends with "true": only a guest whose root changed its shell makes it exit 1
+        var daemon = new FakeIncusDaemon().instance(NAME, "virtual-machine", "Running",
+                Map.of(Metadata.INSTANCE_SECRET_SHA256, InstanceSecret.sha256(InstanceSecret.generate())))
+                .execExit(InstanceSecret.GUEST_CHECK, 1);
+        var previous = config(daemon, Metadata.INSTANCE_SECRET_SHA256);
+        var said = new ArrayList<String>();
+
+        assertTimeoutPreemptively(HELD, () -> InstanceLifecycle.ensureReady(daemon.client(),
+                NAME, daemon.instance(NAME), MachineType.VM, RecordingOutput.into(said)));
+
+        assertEquals(1, said.size(), said::toString);
+        assertTrue(said.getFirst().startsWith(InstanceLifecycle.probeInconclusive(NAME, "exited 1")), said.getFirst());
+        assertEquals(List.of(), daemon.stateActions(), "its agent ran the probe: a restart would be the guest's root choosing it");
+        assertEquals(1, daemon.execs().size(), "and no delivery follows");
+        assertEquals(previous, config(daemon, Metadata.INSTANCE_SECRET_SHA256));
+    }
+
+    @Test
     void isxMcpsCheckOfAVmWhoseProbeNeverEndsSaysItHoldsNoSecret() {
         var daemon = new FakeIncusDaemon().instance(NAME, "virtual-machine", "Running",
                 Map.of(Metadata.INSTANCE_SECRET_SHA256, InstanceSecret.sha256(InstanceSecret.generate())))
