@@ -290,10 +290,10 @@ The first run gets shorter, and isx does not get smaller.
 
 - Every step a first run leaves out runs by name, `isx init credentials | search-paths | code-directories | mcp | podman`, and is in the menu of a later run (#2407).
 - `isx init --all` asks every step in turn, those left out included, on a first run or a later one.
-  `podman` is asked on a first run only where the host restricts user namespaces, as one question beside the others, and the setup acts on the answer, since lifting the restriction needs the run's sudo (#3010).
-  Under `--no-sudo` it is not asked, and the setup names the step.
   They are asked with the first run's questions, before the plumbing, so DNS still follows the search paths.
   "The full walk" says what it asks beyond them.
+- `podman` is asked on a first run only where the host restricts user namespaces, as one question beside the others, and the setup acts on the answer, since lifting the restriction needs the run's sudo (#3010).
+  Under `--no-sudo` it is not asked, and the setup names the step.
 - The flags that answer init's questions stay; in a first run, a step whose answer flag is given runs with that answer.
 - The completion message names `isx init`, whose menu lists each deferred step.
 - A later run's closing box reads whether any template is built, in one listing (`InitCommand.anyTemplateBuilt`) (#2598).

@@ -74,6 +74,8 @@ class InitDeferredStepsTest {
     @Test
     void theMenuRunsWhatIsChosenUntilEnter() throws Exception {
         var init = new DeferredInit();
+        // Linux's menu, whichever platform runs the test
+        init.macOsRun = false;
         init.rerun = true;
         init.prompts = ScriptedPrompts.lines("2", "mcp", "9", "");
         var recorded = RecordingOutput.during(init::offerMenu);
@@ -81,6 +83,19 @@ class InitDeferredStepsTest {
         var said = recorded.events().stream().filter(e -> e.msg() != null).map(RecordingOutput.Event::msg).toList();
         assertTrue(said.contains("1  credentials       set up"), said.toString());
         assertTrue(said.contains("Type a number from 1 to 5, or a step's name."), said.toString());
+    }
+
+    /** A Mac's menu has no Podman step, since its Linux VM restricts no user namespaces (#3010). */
+    @Test
+    void aMacsMenuHasNoPodmanStep() throws Exception {
+        var init = new DeferredInit();
+        init.macOsRun = true;
+        init.rerun = true;
+        init.prompts = ScriptedPrompts.lines("podman", "");
+        var recorded = RecordingOutput.during(init::offerMenu);
+        assertEquals(List.of(), init.ran);
+        var said = recorded.events().stream().filter(e -> e.msg() != null).map(RecordingOutput.Event::msg).toList();
+        assertTrue(said.contains("Type a number from 1 to 4, or a step's name."), said.toString());
     }
 
     @Test
@@ -122,12 +137,12 @@ class InitDeferredStepsTest {
 
     @Test
     void theMenuTakesANumberOrAName() {
-        assertEquals("credentials", InitCommand.menuChoice("1"));
-        assertEquals("mcp", InitCommand.menuChoice("4"));
-        assertEquals("search-paths", InitCommand.menuChoice("search-paths"));
-        assertEquals("mcp", InitCommand.menuChoice("MCP"));
-        assertNull(InitCommand.menuChoice("0"));
-        assertNull(InitCommand.menuChoice("dns"));
+        assertEquals("credentials", InitCommand.menuChoice("1", InitCommand.DEFERRED));
+        assertEquals("mcp", InitCommand.menuChoice("4", InitCommand.DEFERRED));
+        assertEquals("search-paths", InitCommand.menuChoice("search-paths", InitCommand.DEFERRED));
+        assertEquals("mcp", InitCommand.menuChoice("MCP", InitCommand.DEFERRED));
+        assertNull(InitCommand.menuChoice("0", InitCommand.DEFERRED));
+        assertNull(InitCommand.menuChoice("dns", InitCommand.DEFERRED));
     }
 
     /** A step by name refuses an answer flag it does not read, rather than dropping it unsaid. */

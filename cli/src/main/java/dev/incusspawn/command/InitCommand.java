@@ -1065,7 +1065,7 @@ public class InitCommand extends BaseCommand {
         printSetupBanner("About 2 minutes.", null);
         var servicesInstalled = new AtomicBoolean();
 
-        runSteps(macOsSetup(), finalSteps(macOsServicesStep(servicesInstalled)));
+        runSteps(macOsSetup(), finalSteps(macOsServicesStep(servicesInstalled), true));
         offerMenu();
 
         printCompletionBox(macOsClosingSteps(servicesInstalled.get()));
@@ -1269,6 +1269,19 @@ public class InitCommand extends BaseCommand {
      */
     static final List<String> DEFERRED = List.of("credentials", "search-paths", "code-directories", "mcp", "podman");
 
+    /**
+     * The steps of {@link #DEFERRED} this platform has: on macOS not {@code podman}, since the
+     * Mac's Linux VM restricts no user namespaces (#3010).
+     */
+    static List<String> deferred(boolean macOs) {
+        return macOs ? DEFERRED.stream().filter(id -> !id.equals("podman")).toList() : DEFERRED;
+    }
+
+    /** {@link #deferred(boolean)} for this run's platform. */
+    List<String> deferred() {
+        return deferred(macOsRun);
+    }
+
     /** What each of {@link #DEFERRED} is for, in one line of the menu. */
     static final Map<String, String> PURPOSE = Map.of(
             "credentials", "The accounts isx adds to the requests of instances",
@@ -1306,9 +1319,9 @@ public class InitCommand extends BaseCommand {
      */
     int runOne(String id) throws Exception {
         alone = true;
-        if (!DEFERRED.contains(id)) {
+        if (!deferred().contains(id)) {
             BuildOutput.error("'" + OutputFormat.oneLine(id) + "' is not a step that runs alone.",
-                    "These steps run alone:", String.join(", ", DEFERRED) + ".");
+                    "These steps run alone:", String.join(", ", deferred()) + ".");
             return 1;
         }
         if (id.equals("credentials")) {
@@ -1336,12 +1349,12 @@ public class InitCommand extends BaseCommand {
         var prompts = prompts();
         if (prompts == null) return;
         while (true) {
-            var entries = planEntries(DEFERRED.stream().map(this::deferredStep).toList());
+            var entries = planEntries(deferred().stream().map(this::deferredStep).toList());
             BuildOutput.section("More setup, each step also run alone as 'isx init <step>'");
             for (int i = 0; i < entries.size(); i++) menuLines(i + 1, entries.get(i)).forEach(prompts::say);
             var answer = readInput(prompts.ask("Step to run, by number or name, or Enter to finish: "));
             if (answer.isEmpty()) return;
-            var id = menuChoice(answer);
+            var id = menuChoice(answer, deferred());
             if (id == null) {
                 prompts.say("Type a number from 1 to " + entries.size() + ", or a step's name.");
                 continue;
@@ -1375,12 +1388,12 @@ public class InitCommand extends BaseCommand {
     }
 
     /** The step of {@link #DEFERRED} that {@code answer}, a number from the menu or a name, chooses; null for none. */
-    static String menuChoice(String answer) {
+    static String menuChoice(String answer, List<String> steps) {
         answer = answer.toLowerCase(java.util.Locale.ROOT);
-        if (DEFERRED.contains(answer)) return answer;
+        if (steps.contains(answer)) return answer;
         try {
             var n = Integer.parseInt(answer);
-            return n >= 1 && n <= DEFERRED.size() ? DEFERRED.get(n - 1) : null;
+            return n >= 1 && n <= steps.size() ? steps.get(n - 1) : null;
         } catch (NumberFormatException e) {
             return null;
         }
@@ -1476,10 +1489,11 @@ public class InitCommand extends BaseCommand {
     }
 
     /** The words of {@link FirstRunAnswers#walk}: that every step was asked, and what its own steps were answered. */
-    static final String WALK_LIFT_USERNS = "lift-userns";
-
     static final String WALK_ALL = "all", WALK_NO_SERVICES = "no-services", WALK_BUILD_LATER = "build-later",
             WALK_TEMPLATE = "template=", WALK_AGENT = "agent=", WALK_AGENT_PARAM = "agent-param=";
+
+    /** The word of {@link FirstRunAnswers#walk} for a yes to lifting AppArmor's user namespace restriction (#3010). */
+    static final String WALK_LIFT_USERNS = "lift-userns";
 
     /**
      * The agents the full walk added beside {@link #chosenAgent}, with each one's parameters: the
@@ -3415,13 +3429,16 @@ public class InitCommand extends BaseCommand {
 
     /** The steps both platforms end with, the last being {@code service}. */
     List<InitStep> finalSteps(InitStep service) {
-        return List.of(
-                searchPathsStep(),
-                codeDirectoriesStep(),
-                mcpStep(),
-                podmanStep(),
-                dnsStep(),
-                service);
+        return finalSteps(service, false);
+    }
+
+    /** {@link #finalSteps(InitStep)} on {@code macOs}'s platform, whose walk has no Podman step. */
+    List<InitStep> finalSteps(InitStep service, boolean macOs) {
+        var steps = new ArrayList<>(List.of(searchPathsStep(), codeDirectoriesStep(), mcpStep()));
+        if (!macOs) steps.add(podmanStep());
+        steps.add(dnsStep());
+        steps.add(service);
+        return steps;
     }
 
     InitStep dnsStep() {
@@ -4745,7 +4762,7 @@ public class InitCommand extends BaseCommand {
         steps.add(credentialSetup());
         steps.add(gitRemoteHelper());
         steps.addAll(finalSteps(macOS ? macOsServicesStep(new AtomicBoolean())
-                : proxyServiceStep(new AtomicBoolean())));
+                : proxyServiceStep(new AtomicBoolean()), macOS));
         return steps;
     }
 
