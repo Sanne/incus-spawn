@@ -833,6 +833,29 @@ class GuestProvisioningTest {
     }
 
     @Test
+    void updateCodexTrustEscapesAPathCodexWouldOtherwiseRefuse() {
+        var incus = mock(IncusClient.class);
+        var container = new Container(incus, "test");
+        when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
+        var config = "model = \"m\"\n";
+        when(incus.shellExec("test", "cat", CodexSetup.CONFIG_PATH))
+                .thenReturn(new IncusClient.ExecResult(0, config, ""));
+        var repo = new ImageDef.RepoEntry();
+        repo.setPath("~/say \"hi\"\\there");
+        var imageDef = new ImageDef();
+        imageDef.setName("tpl-odd");
+        imageDef.setRepos(List.of(repo));
+
+        GuestProvisioning.updateCodexTrust(container, imageDef, Map.of());
+
+        var written = capturedWrite(incus, ".codex/config.toml");
+        assertNotNull(written);
+        // A TOML basic string: the quote and the backslash escaped, so the key stays one string
+        assertTrue(written.contains("\n[projects.\"/home/agentuser/say \\\"hi\\\"\\\\there\"]\ntrust_level = \"trusted\""),
+                written);
+    }
+
+    @Test
     void chainReposSkipsEntriesWithoutPathAndDedupesResolvedPaths() {
         var parentRepo = new ImageDef.RepoEntry();
         parentRepo.setPath("~/repo");

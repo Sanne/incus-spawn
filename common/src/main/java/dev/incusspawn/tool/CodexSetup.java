@@ -365,13 +365,34 @@ public class CodexSetup implements ToolSetup {
         var toml = new StringBuilder(AgentContextGenerator.HEADING).append('\n');
         toml.append("# Written by isx at each build: the environment instructions, as Codex's managed developer instructions\n");
         toml.append("additional_developer_instructions = \"\"\"\n");
+        appendEscaped(toml, text, true);
+        return toml.append("\n\"\"\"\n").toString();
+    }
+
+    /**
+     * {@code text} as a TOML basic string, quotes included: a quote, a backslash and every control
+     * character escaped, so a value such as a repository path holding {@code "} or {@code \}
+     * cannot end the string early and leave a file Codex refuses to load.
+     */
+    public static String tomlString(String text) {
+        var toml = new StringBuilder("\"");
+        appendEscaped(toml, text, false);
+        return toml.append('"').toString();
+    }
+
+    /**
+     * Appends {@code text} escaped for the inside of a TOML basic string. A multi-line one keeps
+     * its line feeds and tabs as they are, which only it may hold raw.
+     */
+    private static void appendEscaped(StringBuilder toml, String text, boolean multiLine) {
         text.codePoints().forEach(c -> {
             switch (c) {
                 case '\\' -> toml.append("\\\\");
                 case '"' -> toml.append("\\\"");
-                case '\n', '\t' -> toml.appendCodePoint(c);
                 default -> {
-                    if (Character.isSurrogate((char) c)) {
+                    if (multiLine && (c == '\n' || c == '\t')) {
+                        toml.appendCodePoint(c);
+                    } else if (Character.isSurrogate((char) c)) {
                         // A lone one: TOML holds only scalar values, and UTF-8 cannot encode it.
                         toml.append("\\uFFFD");
                     } else if (c < 0x20 || c == 0x7f) {
@@ -382,7 +403,6 @@ public class CodexSetup implements ToolSetup {
                 }
             }
         });
-        return toml.append("\n\"\"\"\n").toString();
     }
 
     private static void appendIfPresent(StringBuilder toml, Map<String, String> params,

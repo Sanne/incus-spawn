@@ -330,6 +330,15 @@ class CodexSetupTest {
         assertTrue(e.getMessage().contains("agent notes"), e.getMessage());
     }
 
+    @Test
+    void aTomlStringHoldsAnyTextAsOneBasicString() {
+        var text = "a \"quoted\" \\path\n\twith\u0001controls";
+        var toml = CodexSetup.tomlString(text);
+
+        assertEquals("\"a \\\"quoted\\\" \\\\path\\u000A\\u0009with\\u0001controls\"", toml);
+        assertEquals(text, unescape(toml.substring(1, toml.length() - 1)));
+    }
+
     /** TOML basic-string unescaping, for the escapes {@link CodexSetup#requirementsToml} writes. */
     private static String unescape(String body) {
         var out = new StringBuilder();
