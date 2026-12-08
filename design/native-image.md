@@ -550,22 +550,27 @@ The first ask initializes `HostName`, and in a native image smallrye's substitut
 GraalVM refuses that allocation on a virtual thread, so when the first record is made on one, `HostName` fails to initialize.
 That record, and every later one on any thread, then throws an error into the code that logged.
 
-A native `isx` built from `main` after 0.6.2 failed every `isx mcp` `delegate` call this way (#3030).
-`isx mcp` handles each tool call on a virtual thread.
-Its first call reported `Could not initialize class io.smallrye.common.net.HostName`, and every call after it `ExceptionInInitializerError`.
-The failure was already possible in 0.6.2: a record made on a virtual thread failed the same way in a native build of that tag.
-Quarkus's logging setup did not ask for the name either, so the CLI no longer starting Quarkus did not cause it.
-Which library's record on the host's delegate path reached it first is not established; a call tree of the image lists too many candidates to tell.
-The CLI calls it first thing in `main`; the proxy in `ProxyMain.run`, after Quarkus has started on platform threads and before it starts a virtual thread of its own.
+A native `isx` built from `main` after 0.6.2 failed every `isx mcp` tool call that loaded isx's CA this way (#3030).
+`isx mcp` handles each tool call on a virtual thread, and `create_instance` and a `delegate` to a template check the CA before they branch.
+Parsing the CA certificate makes the JDK log an X.509 certificate event to its `jdk.event.security` logger, at DEBUG.
+The JDK asks that logger once whether it logs DEBUG.
+Before #3000 the CLI's `quarkus.log.min-level=WARN` made the answer no, and the JDK made no record.
+#3000 dropped that key with the other `quarkus.log` keys, when the CLI stopped starting Quarkus, so the record was made, on the tool call's virtual thread.
+The answer was fixed while the image was built: at run time the logger says no, after `QuietLogging` has set the root level, and the event is still logged.
 
-So both entry points call `LogHostName.set()` before any virtual thread can log, which sets `jboss.qualified.host.name` to `isx` unless it is set.
+isx keeps two fixes, one for each half.
+The CLI's `application.properties` sets `quarkus.log.min-level=WARN` again, so no logger in the image logs below WARN and the certificate event makes no record.
+Both entry points call `LogHostName.set()` before any virtual thread starts, which sets `jboss.qualified.host.name` to `isx` unless it is set, so a record made on a virtual thread for any other reason, a warning included, does not fail.
 `HostName` takes that property and looks nothing up, on any thread.
 Neither binary prints a record's host name, so the value only has to be a name.
 Initializing `HostName` on the main thread at start would also work, but it would look the name up on every command, and nothing reads it.
+The CLI calls `LogHostName.set()` in `main`; the proxy in `ProxyMain.run`, after Quarkus has started on platform threads and before it starts a virtual thread of its own.
 
-`scripts/native-log-check/native-log-check.sh` is the test, run by the `build-native-cli` job on the jars of the CLI's own native build.
-It builds a small native program that asks `HostName` on a virtual thread, once after `LogHostName.set()`, which must work, and once without it, which must fail.
-The second run shows the check still meets the failure: if smallrye's substitution stops failing on a virtual thread, the job says so, and `LogHostName` can go.
+`.github/scripts/test-mcp-delegate.sh`, in `isx-integration-tests-native`, is the test of the path that failed: the native host `isx mcp` makes an instance and delegates to a stub `claude` in it, twice.
+It fails on the commit of #3000 and passes on its parent, and fails with both fixes reverted.
+Either fix alone makes it pass, so `scripts/native-log-check/native-log-check.sh`, run by `build-native-cli` on the jars of the CLI's native build, checks `LogHostName` on its own.
+It builds a small native program that asks `HostName` on a virtual thread, once after `LogHostName.set()`, which must work, and once without it, which must fail with GraalVM's refusal.
+That second run shows the check still meets the failure: if smallrye's substitution stops failing on a virtual thread, the job says so, and `LogHostName` can go.
 What it gives up: a log record carries `isx` rather than the machine's name, which nothing shows.
 
 ## jjq rather than Jackson
