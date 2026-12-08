@@ -181,7 +181,7 @@ class VmNetworkConfigTest {
                 null, null, null, null, List.of(), false, Map.of());
         // A non-airgapped branch checks the host's proxy first; this host may not run one.
         var original = BranchFlow.proxyHealthCheck;
-        BranchFlow.proxyHealthCheck = i -> true;
+        BranchFlow.proxyHealthCheck = (i, bridge) -> true;
         try {
             BranchFlow.create(daemon.client(), BranchFlow.preflight(daemon.client(), request, Map.of()));
         } finally {

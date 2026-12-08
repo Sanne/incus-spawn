@@ -26,10 +26,6 @@ public final class BridgeSubnetCheck {
         return CANDIDATE_SUBNETS.getFirst() + " to " + CANDIDATE_SUBNETS.getLast();
     }
 
-    public static String resolveBridgeCidr(IncusClient incus) {
-        return incus.networkConfigGet(BridgeAddress.BRIDGE, "ipv4.address");
-    }
-
     public static List<String> getHostRoutes() {
         try {
             var pb = new ProcessBuilder("ip", "route", "show", "table", "all");
@@ -105,12 +101,17 @@ public final class BridgeSubnetCheck {
 
     /** {@link #detect(IncusClient)} against the given route lines, or the host's when {@code null}. */
     public static ConflictResult detect(IncusClient incus, List<String> hostRoutes) {
-        var bridgeCidr = resolveBridgeCidr(incus);
-        if (bridgeCidr == null || BridgeAddress.parse(bridgeCidr).isEmpty()) {
+        return detect(BridgeRead.of(incus), hostRoutes);
+    }
+
+    /** {@link #detect(IncusClient, List)} from a flow's one read of the bridge. */
+    static ConflictResult detect(BridgeRead bridge, List<String> hostRoutes) {
+        var address = bridge.address();
+        if (address.isEmpty()) {
             return new ConflictResult(false, null, null, null); // no IPv4 address: nothing to overlap
         }
         // An address without a prefix length is a /24, as BridgeAddress reads it, not a single host
-        if (!bridgeCidr.contains("/")) bridgeCidr += "/24";
+        var bridgeCidr = address.get().gateway() + "/" + address.get().prefixLen();
         var routes = hostRoutes != null ? hostRoutes : getHostRoutes();
         var conflict = findConflictingRoute(bridgeCidr, routes);
         if (conflict == null) {
@@ -136,13 +137,23 @@ public final class BridgeSubnetCheck {
         return warnIfConflictDiagnostic(incus) != null;
     }
 
+    /** {@link #warnIfConflict(IncusClient)} from a flow's one read of the bridge. */
+    public static boolean warnIfConflict(BridgeRead bridge) {
+        return warnIfConflictDiagnostic(bridge) != null;
+    }
+
     /**
      * As {@link #warnIfConflict(IncusClient)}, returning the diagnostic string (or null when there
      * is no conflict) so callers like {@code BranchFlow} can reuse it without re-probing.
      */
     public static String warnIfConflictDiagnostic(IncusClient incus) {
+        return warnIfConflictDiagnostic(BridgeRead.of(incus));
+    }
+
+    /** {@link #warnIfConflictDiagnostic(IncusClient)} from a flow's one read of the bridge. */
+    public static String warnIfConflictDiagnostic(BridgeRead bridge) {
         try {
-            var diagnostic = detectConflictDiagnostic(incus);
+            var diagnostic = detectConflictDiagnostic(bridge);
             if (diagnostic == null) return null;
             BuildOutput.warnBanner("Bridge subnet conflict detected:", diagnostic);
             return diagnostic;
@@ -156,9 +167,14 @@ public final class BridgeSubnetCheck {
      * bridge, so a warning there would be a dead end (#1202).
      */
     public static String detectConflictDiagnostic(IncusClient incus) {
+        return detectConflictDiagnostic(BridgeRead.of(incus));
+    }
+
+    /** {@link #detectConflictDiagnostic(IncusClient)} from a flow's one read of the bridge. */
+    public static String detectConflictDiagnostic(BridgeRead bridge) {
         if (!Platform.isLinux()) return null;
         try {
-            var result = detect(incus);
+            var result = detect(bridge, null);
             if (!result.conflictDetected()) return null;
             return "Possible cause: the Incus bridge subnet (" + result.oldSubnet()
                     + ") overlaps with a host route:\n  " + result.conflictingRoute()

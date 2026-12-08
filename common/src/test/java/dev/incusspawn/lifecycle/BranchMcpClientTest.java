@@ -54,7 +54,7 @@ class BranchMcpClientTest {
         var request = new BranchFlow.Request("tpl-coord", "coord", false, false, NetworkMode.FULL, null, null, null,
                 null, List.of(), false, Map.of(Metadata.MCP_CALLER, stale), true);
         var original = BranchFlow.proxyHealthCheck;
-        BranchFlow.proxyHealthCheck = i -> true;
+        BranchFlow.proxyHealthCheck = (i, bridge) -> true;
         try {
             BranchFlow.create(daemon.client(), BranchFlow.preflight(daemon.client(), request, Map.of()));
         } finally {
@@ -108,7 +108,7 @@ class BranchMcpClientTest {
         var request = new BranchFlow.Request(source, name, false, false, network, null, null, null, null,
                 List.of(), false, Map.of(), mcpClient);
         var original = BranchFlow.proxyHealthCheck;
-        BranchFlow.proxyHealthCheck = i -> true;
+        BranchFlow.proxyHealthCheck = (i, bridge) -> true;
         try {
             BranchFlow.create(daemon.client(), BranchFlow.preflight(daemon.client(), request, defs));
         } finally {
@@ -147,7 +147,7 @@ class BranchMcpClientTest {
         var request = new BranchFlow.Request("tpl-coord", "orca-ws", false, false, NetworkMode.FULL, null, null, null,
                 null, List.of(), false, Map.of(Metadata.OWNER, "orca", Metadata.OWNER_ID, "rt-1"));
         var original = BranchFlow.proxyHealthCheck;
-        BranchFlow.proxyHealthCheck = i -> true;
+        BranchFlow.proxyHealthCheck = (i, bridge) -> true;
         try {
             BranchFlow.create(daemon.client(), BranchFlow.preflight(daemon.client(), request, coordinatorTemplate(true)));
         } finally {
