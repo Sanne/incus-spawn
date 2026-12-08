@@ -398,6 +398,7 @@ Key design:
   The token realm is followed only to an `https` host in `REGISTRY_DOMAINS`, with the proxy's own pull scope and no redirect.
 - Caches OCI blobs by SHA256, Maven/Gradle artifacts by repository path (confirmed with upstream per `ArtifactCacheTiers`, see below), and npm tarballs from `registry.npmjs.org` with ETag-based packument verification.
   The caching lives in `ArtifactCacheHandler`, built only from `Upstream` (the upstream clients, async DNS, backoff, relay and response helpers it shares with `MitmProxy`) and given no `RequestContext`, so by its types it cannot choose or inject a credential; keep it that way.
+  A cache serves a stored file through `CachedFile` (opened on a worker, closed by `CachedFile.send`), never `sendFile(String)`, which opens the path on the event loop (design/proxy.md "A cache hit opens its copy on a worker").
   The one exception is a private repository's (#2312): `MitmProxy.privateRepositoryCredential` hands `servePrivate` the single header `injectHeaders` would send, only after `authorize` proved the namespace the repository names, never an inherited one, as an `ArtifactCacheHandler.Credential`.
   npm's per-version digest lookups go through `probeClient` (`fetchNpmVersion` → `fetchSmallBody`) like Maven/Gradle checksums.
   A `5xx` is asked once more (while over half the client's budget is left), since a failed lookup relays the tarball uncached and unresumable (#925).

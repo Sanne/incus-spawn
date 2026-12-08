@@ -1056,6 +1056,52 @@ class ArtifactCacheProxyTest {
         assertTrue(proxy.artifactCache.cacheStats.drain().contains("(1 served on a fresh confirmation)"));
     }
 
+    /**
+     * A hit served on a trusted confirmation and one confirmed first both open the copy on a
+     * worker, never on the event loop that every instance's connections share, and the proxy
+     * closes it once it is sent.
+     */
+    @Test
+    void hitsAreOpenedOffTheEventLoopAndClosed() throws Exception {
+        var stored = cacheJar(CENTRAL, JAR, "v1");
+        var trustedHeader = hex("SHA-1", "v1".getBytes());
+
+        try (var opener = RecordingOpener.install()) {
+            var trusted = get(CENTRAL, JAR);
+            confirmedAgo(stored, Duration.ofDays(8));
+            var confirmed = get(CENTRAL, JAR);
+
+            assertEquals("v1", trusted.text());
+            assertEquals(trustedHeader, trusted.checksumHeader());
+            assertEquals("v1", confirmed.text());
+            assertEquals(1, headsOn(CENTRAL, JAR), "past max-stale the copy is confirmed first");
+            assertEquals(2, opener.opened.size(), opener.opened.toString());
+            assertTrue(opener.opened.stream().allMatch(o -> o.file().equals(cached(CENTRAL, JAR))), opener.opened.toString());
+            Eventually.await("each copy opened off the event loop and closed after its send",
+                    opener::allOffTheEventLoopAndClosed);
+        }
+    }
+
+    /**
+     * A copy that cannot be opened is not served on its trusted confirmation: it goes through the
+     * confirm-first path, and when it still cannot be read the client gets a 500, as before.
+     */
+    @Test
+    void aCopyThatCannotBeOpenedIsConfirmedFirstThenA500() throws Exception {
+        cacheJar(CENTRAL, JAR, "v1");
+        hits.clear();
+
+        try (var opener = RecordingOpener.install()) {
+            opener.failWith = new java.nio.file.AccessDeniedException(JAR);
+            var answer = get(CENTRAL, JAR);
+
+            assertEquals(500, answer.status());
+            assertEquals(1, headsOn(CENTRAL, JAR), "the copy was not confirmed before the second open");
+            assertEquals(2, opener.opened.size(), opener.opened.toString());
+        }
+        assertEquals("v1", get(CENTRAL, JAR).text(), "the copy is served again once it opens");
+    }
+
     @Test
     void hitSummaryIsLoggedOnceTheIntervalPasses() throws Exception {
         cacheJar(CENTRAL, JAR, "v1");
