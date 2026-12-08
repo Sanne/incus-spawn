@@ -38,7 +38,11 @@ final class HostPortRelay {
     /** How long a connect to loopback may take: answered at once, or by nothing. */
     private static final int CONNECT_TIMEOUT_MILLIS = 5_000;
 
-    private static final int BUFFER_BYTES = 64 * 1024;
+    /** The buffer each direction waits in a read with, and reads into while its traffic is small. */
+    static final int SMALL_BUFFER_BYTES = 4 * 1024;
+
+    /** The buffer a direction reads into once a read fills its small one while more waits. */
+    static final int LARGE_BUFFER_BYTES = 64 * 1024;
 
     /** How long closing a listener waits for its accepting thread to let go of the port. */
     private static final long ACCEPT_JOIN_SECONDS = 5;
@@ -253,10 +257,14 @@ final class HostPortRelay {
             try {
                 InputStream in = from.getInputStream();
                 OutputStream out = to.getOutputStream();
-                var buffer = new byte[BUFFER_BYTES];
+                // The small buffer is kept for the connection's life: dropping back to it allocates nothing.
+                var small = new byte[SMALL_BUFFER_BYTES];
+                var buffer = small;
                 int read;
                 while ((read = in.read(buffer)) >= 0) {
                     out.write(buffer, 0, read);
+                    var size = nextBufferSize(buffer.length, read, in.available());
+                    if (size != buffer.length) buffer = size == SMALL_BUFFER_BYTES ? small : new byte[size];
                 }
                 to.shutdownOutput();
                 done.run();
@@ -310,6 +318,19 @@ final class HostPortRelay {
             for (var socket : new ArrayList<>(hosts)) closeQuietly(socket);
             hosts.clear();
         }
+    }
+
+    /**
+     * The buffer size for the next read, after one of {@code read} bytes into {@code current},
+     * with {@code available} bytes already waiting: {@link #SMALL_BUFFER_BYTES} when none are, so
+     * a connection waits for its next bytes, idle perhaps for hours, holding a small buffer
+     * whatever it carried before (#3021); {@link #LARGE_BUFFER_BYTES} after a read that filled it
+     * while more waits, so a burst reads in large chunks for one allocation; else unchanged.
+     */
+    static int nextBufferSize(int current, int read, int available) {
+        if (available <= 0) return SMALL_BUFFER_BYTES;
+        if (read == current) return LARGE_BUFFER_BYTES;
+        return current;
     }
 
     private static void closeQuietly(java.io.Closeable closeable) {

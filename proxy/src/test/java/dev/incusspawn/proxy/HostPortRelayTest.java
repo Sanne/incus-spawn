@@ -267,6 +267,26 @@ class HostPortRelayTest {
         assertEquals(Set.of(), relay.bound());
     }
 
+    /**
+     * An idle connection waits in a read, holding that direction's buffer (#3021): a bulk
+     * transfer reads in large chunks, and once nothing more waits the buffer is small again,
+     * whatever the last read was.
+     */
+    @Test
+    void aDirectionsBufferGrowsForBulkAndIsSmallWheneverNothingMoreWaits() {
+        var small = HostPortRelay.SMALL_BUFFER_BYTES;
+        var large = HostPortRelay.LARGE_BUFFER_BYTES;
+        assertEquals(small, HostPortRelay.nextBufferSize(small, 100, 1), "a short read keeps the small buffer");
+        assertEquals(large, HostPortRelay.nextBufferSize(small, small, 1),
+                "a read that fills the small buffer while more waits moves straight to the large one");
+        assertEquals(large, HostPortRelay.nextBufferSize(large, large, 1 << 20), "and it grows no further");
+        assertEquals(large, HostPortRelay.nextBufferSize(large, 100, 1), "a short read while more waits keeps it");
+        assertEquals(small, HostPortRelay.nextBufferSize(large, large / 3, 0),
+                "the last, partial read of a bulk transfer leaves a small buffer to wait with");
+        assertEquals(small, HostPortRelay.nextBufferSize(large, large, 0), "so does a full one");
+        assertEquals(small, HostPortRelay.nextBufferSize(small, small, 0), "a full small read with nothing after does not grow it");
+    }
+
     /** End of stream, or a reset taken as one: either way the connection is gone. */
     private static int readOrReset(Socket socket) {
         try {
