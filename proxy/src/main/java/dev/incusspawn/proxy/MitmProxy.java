@@ -3,6 +3,7 @@ package dev.incusspawn.proxy;
 import dev.incusspawn.BuildInfo;
 import dev.incusspawn.Environment;
 import dev.incusspawn.Platform;
+import dev.incusspawn.util.Subprocess;
 
 
 import io.vertx.core.Future;
@@ -3084,6 +3085,8 @@ public class MitmProxy {
     // --- GCP access token ---
 
     private static final long GCLOUD_TIMEOUT_SECONDS = 15;
+    /** The most of each of gcloud's streams kept: a token, or an error of a few lines. */
+    private static final int GCLOUD_OUTPUT = 64 * 1024;
 
     /**
      * Acquire a GCP access token asynchronously, returning a cached value when valid.
@@ -3121,33 +3124,35 @@ public class MitmProxy {
 
     /** The token from {@code gcloud}; overridable so tests need none. */
     String fetchGcloudToken() {
-        Process process = null;
-        try {
-            process = new ProcessBuilder("gcloud", "auth", "print-access-token").start();
-            if (!process.waitFor(GCLOUD_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-                process.destroyForcibly();
-                throw new RuntimeException("gcloud auth print-access-token timed out after "
-                        + GCLOUD_TIMEOUT_SECONDS + "s");
-            }
-            var stdout = new String(process.getInputStream().readAllBytes()).strip();
-            var stderr = new String(process.getErrorStream().readAllBytes()).strip();
-            var exitCode = process.exitValue();
-            if (exitCode != 0) {
-                throw new RuntimeException("gcloud auth print-access-token failed (exit " + exitCode + "): " + stderr);
-            }
-            if (stdout.isBlank()) {
-                throw new RuntimeException("gcloud auth print-access-token returned an empty token");
-            }
-            return stdout;
-        } catch (InterruptedException e) {
+        var outcome = Subprocess.command(List.of("gcloud", "auth", "print-access-token"))
+                .timeout(java.time.Duration.ofSeconds(GCLOUD_TIMEOUT_SECONDS)).noInput()
+                .capture(GCLOUD_OUTPUT, GCLOUD_OUTPUT).run();
+        var exited = switch (outcome) {
+            case Subprocess.Outcome.Exited e -> e;
+            case Subprocess.Outcome.TimedOut t -> throw new RuntimeException(
+                    "gcloud auth print-access-token timed out after " + GCLOUD_TIMEOUT_SECONDS + "s");
             // Interrupted, not refused: gcloud is stopped and its login is not blamed
-            process.destroyForcibly();
-            Thread.currentThread().interrupt();
-            throw new RuntimeException("Interrupted while waiting for gcloud auth print-access-token", e);
-        } catch (IOException e) {
-            throw new RuntimeException("Failed to obtain GCP access token: " + e.getMessage() +
-                    ". Ensure 'gcloud' is installed and 'gcloud auth login' has been run.", e);
+            case Subprocess.Outcome.Interrupted i -> throw new RuntimeException(
+                    "Interrupted while waiting for gcloud auth print-access-token", new InterruptedException());
+            case Subprocess.Outcome.Cancelled c -> throw new RuntimeException(
+                    "gcloud auth print-access-token was cancelled");
+            case Subprocess.Outcome.FailedToStart f -> throw new RuntimeException(
+                    "Failed to obtain GCP access token: " + f.cause().getMessage()
+                            + ". Ensure 'gcloud' is installed and 'gcloud auth login' has been run.", f.cause());
+        };
+        var stdout = exited.out().stdout().strip();
+        if (exited.code() != 0) {
+            throw new RuntimeException("gcloud auth print-access-token failed (exit " + exited.code() + "): "
+                    + exited.out().stderr().strip());
         }
+        if (stdout.isBlank()) {
+            throw new RuntimeException("gcloud auth print-access-token returned an empty token");
+        }
+        // Only the tail of a longer stdout is kept, which is not the token
+        if (exited.out().stdoutBytes() > GCLOUD_OUTPUT) {
+            throw new RuntimeException("gcloud auth print-access-token printed more than " + GCLOUD_OUTPUT + " bytes");
+        }
+        return stdout;
     }
 
     /** Whether {@code e} is a token fetch that was interrupted, not one gcloud refused. */
