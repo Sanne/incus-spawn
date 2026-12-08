@@ -390,6 +390,37 @@ class InitPlanTest {
                 "the script's change");
     }
 
+    /**
+     * An isx in a container, as inside an isx instance, reads the outermost host's switch, which no
+     * sudo there can write: the step asks nothing, runs nothing, and says who lifts it (#3010).
+     */
+    @Test
+    void inAContainerTheStepLeavesTheRestrictionToTheOutermostHost(@TempDir Path root) throws Exception {
+        restriction(root, "1");
+        var marker = root.resolve(HostSetup.CONTAINER_MARKER.substring(1));
+        Files.createDirectories(marker.getParent());
+        Files.writeString(marker, "lxc\n");
+        var init = init(root);
+        init.liftUserNamespaces = true;
+        assertFalse(init.host().asksAboutUserNamespaces(), "a first run does not ask");
+        var plan = init.host().planUserNamespaces();
+        assertEquals(InitPlan.State.DONE, plan.state());
+        assertTrue(plan.note().contains("only the outermost host"), plan.note());
+
+        var prompts = ScriptedPrompts.lines("y");
+        var output = RecordingOutput.during(() -> init.host().offerUserNamespaces(prompts));
+        assertEquals(List.of(), prompts.conversation(), "nothing is asked");
+        assertTrue(String.join(" ", output.lines()).contains("only the outermost host can lift"), output.lines().toString());
+
+        // A yes given here before cannot take: later runs neither apply it nor warn of a reboot
+        var conf = root.resolve(HostSetup.USERNS_CONF.substring(1));
+        Files.createDirectories(conf.getParent());
+        Files.writeString(conf, HostSetup.USERNS_CONTENT);
+        RecordingOutput.during(() -> init.host().applyAgreedUserNamespaces());
+        assertEquals(InitPlan.State.DONE, init.host().planAgreedUserNamespaces().state());
+        assertEquals(List.of(), init.ran);
+    }
+
     /** A first run's yes, given with its questions, is lifted by the proxy step, which asks nothing itself. */
     @Test
     void aFirstRunsYesIsLiftedByTheSetup(@TempDir Path root) throws Exception {

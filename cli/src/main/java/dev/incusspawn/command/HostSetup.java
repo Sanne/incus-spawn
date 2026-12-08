@@ -932,13 +932,59 @@ class HostSetup {
                 kernel.apparmor_restrict_unprivileged_userns=0
                 """;
 
+    /** This process's user ID map: a container's maps a range, the host's the whole of it. */
+    static final String UID_MAP = "/proc/self/uid_map";
+
+    /** The file systemd's container managers, Incus's included, write in a container. */
+    static final String CONTAINER_MARKER = "/run/systemd/container";
+
     /**
-     * Whether the Podman step would ask on a host whose switch and isx's file are at these paths:
-     * the restriction is on, and nobody agreed to lifting it. {@code isx doctor} notes it then.
+     * Every file that says this is a container: systemd's, and those Podman and Docker write,
+     * whose rootful containers map the whole range and run no systemd.
      */
-    static boolean asksAboutUserNamespaces(Path restriction, Path conf) {
+    static final List<String> CONTAINER_MARKERS = List.of(CONTAINER_MARKER, "/run/.containerenv", "/.dockerenv");
+
+    /** The host's own user ID map, the whole range onto itself. */
+    private static final Pattern WHOLE_UID_MAP = Pattern.compile("\\A\\s*0\\s+0\\s+4294967295\\s*\\z");
+
+    /**
+     * Whether this isx runs in a container, as it does inside an isx instance. The user namespace
+     * switch is then the kernel's, the outermost host's: no sudo here can write it, so isx
+     * neither asks about it nor promises it (#3010).
+     */
+    static boolean inContainer(Path uidMap, Path... markers) {
+        for (var marker : markers) if (Files.exists(marker)) return true;
+        var map = readIfReadable(uidMap);
+        return map != null && !WHOLE_UID_MAP.matcher(map).find();
+    }
+
+    /** What the Podman step finds about AppArmor's user namespace restriction. */
+    enum UserNamespaces {
+        /** Off, or lifted by a yes given before: nothing to ask. */
+        FREE,
+        /** On, and nobody agreed to lifting it: the step asks, and {@code isx doctor} notes it. */
+        ASKS,
+        /** On, and this isx runs in a container: only the outermost host can lift it. */
+        OUTER_HOST
+    }
+
+    /** {@link UserNamespaces} on a host whose files are at these paths. */
+    static UserNamespaces userNamespaces(Path restriction, Path conf, Path uidMap, Path... markers) {
         var value = readIfReadable(restriction);
-        return value != null && !"0".equals(value.strip()) && !USERNS_CONTENT.equals(readIfReadable(conf));
+        if (value == null || "0".equals(value.strip())) return UserNamespaces.FREE;
+        if (inContainer(uidMap, markers)) return UserNamespaces.OUTER_HOST;
+        return USERNS_CONTENT.equals(readIfReadable(conf)) ? UserNamespaces.FREE : UserNamespaces.ASKS;
+    }
+
+    /** {@link UserNamespaces} on this host, read through {@link InitCommand#hostFile}. */
+    UserNamespaces userNamespaces() {
+        return userNamespaces(init.hostFile(USERNS_RESTRICTION), init.hostFile(USERNS_CONF),
+                init.hostFile(UID_MAP), CONTAINER_MARKERS.stream().map(init::hostFile).toArray(Path[]::new));
+    }
+
+    /** Whether the restriction is on in a container, where nothing isx runs can lift it. */
+    private boolean restrictedByOuterHost() {
+        return userNamespaces() == UserNamespaces.OUTER_HOST;
     }
 
     /** Whether AppArmor refuses user namespaces to unconfined programs now; false on a kernel without AppArmor. */
@@ -954,7 +1000,7 @@ class HostSetup {
 
     /** What {@link #applyAgreedUserNamespaces} would do: apply a yes given before, if it is not in effect. */
     InitPlan.Assessment planAgreedUserNamespaces() {
-        if (!userNamespacesRestricted() || !userNamespacesAllowedByIsx()) return InitPlan.Assessment.done();
+        if (!userNamespacesRestricted() || !userNamespacesAllowedByIsx() || restrictedByOuterHost()) return InitPlan.Assessment.done();
         return InitPlan.Assessment.of(List.of(tolerated(InitPlan.Change.sudo(
                 "Lift AppArmor's user namespace restriction, as you agreed before", "sudo sysctl -p " + USERNS_CONF))));
     }
@@ -965,7 +1011,7 @@ class HostSetup {
      * with that run's other questions. It asks nothing itself.
      */
     void applyAgreedUserNamespaces() {
-        if (!userNamespacesRestricted()) return;
+        if (!userNamespacesRestricted() || restrictedByOuterHost()) return;
         if (userNamespacesAllowedByIsx()) applyUserNamespaces();
         // The yes a first run's question gave, before its one sudo prompt
         else if (init.liftUserNamespaces) liftUserNamespaces();
@@ -973,7 +1019,7 @@ class HostSetup {
 
     /** Whether a first run asks about the restriction: on a host that has it on, with nobody's yes yet. */
     boolean asksAboutUserNamespaces() {
-        return asksAboutUserNamespaces(init.hostFile(USERNS_RESTRICTION), init.hostFile(USERNS_CONF));
+        return userNamespaces() == UserNamespaces.ASKS;
     }
 
     /** On a first run under --no-sudo, which does not ask: where Podman fails in instances, which step asks. */
@@ -982,11 +1028,16 @@ class HostSetup {
         BuildOutput.note("Podman and Docker inside " + init.machines() + " need '" + NESTED_CONTAINERS_COMMAND + "' first.");
     }
 
+    /** Who lifts the restriction for an isx in a container: the kernel's switch is the outermost host's. */
+    static final String OUTER_HOST_LIFTS = "only the outermost host can lift that restriction, with '"
+            + "isx init podman' there";
+
     /** The command that runs the Podman step alone. */
     static final String NESTED_CONTAINERS_COMMAND = "isx init podman";
 
     /** The Podman step's plan: whether it would ask, which only a host with the restriction on does. */
     InitPlan.Assessment planUserNamespaces() {
+        if (restrictedByOuterHost()) return InitPlan.Assessment.done(OUTER_HOST_LIFTS);
         if (!userNamespacesRestricted() || userNamespacesAllowedByIsx()) return InitPlan.Assessment.done();
         // The person's choice, never the --no-sudo script's: it is not a sudo change
         return new InitPlan.Assessment(InitPlan.State.OPTIONAL, !init.noSudo(), List.of(new InitPlan.Change(
@@ -1005,6 +1056,11 @@ class HostSetup {
     void offerUserNamespaces(Prompts prompts) {
         if (!userNamespacesRestricted()) {
             stepFit("The host does not restrict user namespaces, so Podman and Docker can run inside " + init.machines() + ".");
+            return;
+        }
+        if (restrictedByOuterHost()) {
+            stepFit("AppArmor restricts user namespaces, which Podman and Docker inside " + init.machines() + " need."
+                    + " This isx runs in a container, and " + OUTER_HOST_LIFTS + ".");
             return;
         }
         if (userNamespacesAllowedByIsx()) {

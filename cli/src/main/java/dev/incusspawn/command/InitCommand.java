@@ -1695,7 +1695,7 @@ public class InitCommand extends BaseCommand {
             out.add(boxLine(INTRO_INDENT + line));
         }
         out.add(boxLine(""));
-        var stages = List.of(introQuestions(questions), introSetup(macOs, noSudo),
+        var stages = List.of(introQuestions(questions, asksAboutPodman()), introSetup(macOs, noSudo),
                 "Your agent is ready to open in an instance: its own isolated Linux system.");
         for (int n = 0; n < stages.size(); n++) {
             var lines = Lines.wrap(stages.get(n), BOX_WIDTH - 2 * INTRO_INDENT.length() - INTRO_INDENT.length());
@@ -1755,12 +1755,16 @@ public class InitCommand extends BaseCommand {
     /** The intro's margin inside the box, and the width of a stage's number, "1. ". */
     private static final String INTRO_INDENT = "   ";
 
-    /** The intro's first stage: the questions this run asks, the agent's among them always. */
-    static String introQuestions(Questions questions) {
+    /**
+     * The intro's first stage: the questions this run asks, the agent's among them always, and
+     * {@code podman}, the question about AppArmor's user namespace restriction, when it is asked.
+     */
+    static String introQuestions(Questions questions, boolean podman) {
         var asked = new ArrayList<>(List.of("your preferred coding agent"));
         if (questions.accountIsGitHub()) asked.add("its GitHub account");
         else if (questions.account()) asked.add("its account");
         if (questions.gitHub()) asked.add("GitHub");
+        if (podman) asked.add("Podman in instances");
         if (asked.size() == 1) return "A question about " + asked.getFirst() + ".";
         return "A few questions about " + String.join(", ", asked.subList(0, asked.size() - 1))
                 + " and " + asked.getLast() + ".";
@@ -2092,6 +2096,11 @@ public class InitCommand extends BaseCommand {
      */
     boolean liftUserNamespaces;
 
+    /** Whether this first run asks about the restriction, which its welcome then names. */
+    private boolean asksAboutPodman() {
+        return !macOsRun && !noSudo && prompts() != null && host().asksAboutUserNamespaces();
+    }
+
     /**
      * The first run's question about AppArmor's user namespace restriction, on a Linux host that
      * has it on: asked with the other questions, never in the setup, which acts on the answer.
@@ -2099,9 +2108,8 @@ public class InitCommand extends BaseCommand {
      * the step that asks.
      */
     private void offerUserNamespaces() {
-        var prompts = prompts();
-        if (macOsRun || noSudo || prompts == null || !host().asksAboutUserNamespaces()) return;
-        liftUserNamespaces = host().askToLiftUserNamespaces(prompts);
+        if (!asksAboutPodman()) return;
+        liftUserNamespaces = host().askToLiftUserNamespaces(prompts());
         recap.add(liftUserNamespaces ? new Answered("Podman", "allowed for every program on " + Platform.thisComputer(), Mark.DONE)
                 : new Answered("Podman", "left for later", Mark.LATER));
     }

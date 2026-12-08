@@ -236,6 +236,8 @@ The tool's `isx-podman-incus-mounts.service` lays a small tmpfs named `isx-podma
 What it gives up: Incus moves an unshifted disk into a running container through that directory, so such a hot-plug fails under the mask.
 isx's own hot-plugs into running containers are shifted on Linux, and an idmapped mount does not pass there.
 On macOS a build's repository references are unshifted, so the build lifts the mask, by that name and never Incus's mount beneath it, for each one it attaches, and lays it again once the disk is in place (`RepoCloner.UNCOVER_STAGING_DIRECTORY`).
+Primes of other repositories run meanwhile, so a prime that starts rootful `podman --privileged` while a reference attaches can fail.
+That needs a Mac, rootful Podman, two repositories and a container in a prime, and the mask is off for one attach at a time.
 A mask that cannot go back is a warning: the reference stays attached and is detached as usual, and only that build's rootful `podman --privileged` fails, since the template lays the mask at every boot.
 It lives in the podman tool, not in every image, until a podman that skips `.incus-mounts` ships; rootless podman does not need it.
 
@@ -250,6 +252,8 @@ A Mac has neither the step nor the question, since its Linux VM restricts no use
 The setup itself never asks.
 A yes is kept in its own file, which the proxy step of later runs applies again without asking.
 A host without AppArmor has no such switch, and is not asked.
+An isx that runs in a container, such as one inside an instance, reads the switch of the kernel it shares, which no sudo there can write (`HostSetup.inContainer`).
+So it never asks, ignores a yes given there, and both the step and `isx doctor` say that only the outermost host can lift it.
 
 **Host sysctl relaxation** (`/etc/sysctl.d/99-incus-spawn.conf`, applied by `isx init`):
 - `kernel.perf_event_paranoid = -1` — unrestricted perf profiling (kernel-inclusive sampling, hardware counters where available)
