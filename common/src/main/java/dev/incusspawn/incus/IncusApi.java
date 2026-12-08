@@ -2060,8 +2060,8 @@ class IncusApi {
                     }
                     long left = (killed ? giveUp : limit) - now;
                     if (killed && left <= 0) {
-                        throw new IncusException("exec " + opPath + " did not finish within its time limit, "
-                                + "nor " + KILL_GRACE_SECONDS + "s after it was killed; given up on");
+                        throw new ExecTimeLimitException("exec " + opPath + " did not finish within its time limit, "
+                                + "nor " + KILL_GRACE_SECONDS + "s after it was killed; given up on", false);
                     }
                     // Incus takes whole seconds: rounded down, so the kill is late by less than one;
                     // never below one, or the long-poll would spin.
@@ -2103,7 +2103,7 @@ class IncusApi {
                     continue; // long-poll window elapsed; command still running
                 }
                 finished = true;
-                if (killed) throw new IncusException("exec " + opPath + " was killed: it ran past its time limit");
+                if (killed) throw new ExecTimeLimitException("exec " + opPath + " was killed: it ran past its time limit", true);
                 return exitCode(exec, status, meta.getField("metadata"), meta.pathText("err", ""));
             }
             var timedOut = "exec operation timed out after "
