@@ -185,6 +185,54 @@ class InstancePrepTest {
                 () -> String.join("\n", daemon.requests()));
     }
 
+    /**
+     * {@code isx shell} into a stopped container: the CA repair starts it, and the step after
+     * takes that start's read. The read predated the boot stamp the start wrote, so the step took
+     * the boot for one isx did not make, and gave the instance a second secret: a PATCH, an exec
+     * and another PATCH. The proxy's health check is stubbed here: this host may not run a proxy.
+     */
+    @Test
+    void aStoppedContainerGetsItsSecretOnceOnTheShellPath() throws Exception {
+        var config = IsolatedHome.seed(WITH_TOKEN);
+        var stamps = new java.util.HashMap<String, String>(Map.of(
+                Metadata.PARENT, "dev-template",
+                Metadata.PROFILE, "dev-template",
+                Metadata.ACCOUNT_IDENTITY_VERIFIED, "true",
+                Metadata.accountIdentityKey("github"), new GhSetup().bakedAccountIdentity(config, "me")));
+        dev.incusspawn.proxy.InstanceSecret.stampInto(stamps);
+        var daemon = new FakeIncusDaemon().container(NAME, stamps).ipFiltering(NAME, "true")
+                .execOutput("resolv.conf", "nameserver 10.166.11.1\n");
+        var incus = org.mockito.Mockito.spy(daemon.client());
+        org.mockito.Mockito.doReturn("").when(incus).waitForReady(org.mockito.ArgumentMatchers.eq(NAME),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.anyMap());
+        try (var health = org.mockito.Mockito.mockStatic(dev.incusspawn.proxy.ProxyHealthCheck.class,
+                org.mockito.Mockito.CALLS_REAL_METHODS)) {
+            health.when(() -> dev.incusspawn.proxy.ProxyHealthCheck.checkOrWarn(org.mockito.ArgumentMatchers.any()))
+                    .thenReturn(true);
+            InstancePrep.prepareWithInstance(incus, NAME, RecordingOutput.QUIET);
+        }
+
+        var requests = daemon.requests();
+        var patches = requests.stream().filter(r -> r.equals("PATCH /1.0/instances/" + NAME)).count();
+        // The secret's hash before the start, and the boot stamp once the guest answered
+        assertEquals(2, patches, () -> String.join("\n", requests));
+        assertEquals(1, daemon.execs().size(), () -> "resolv.conf's check alone: " + daemon.execs());
+        assertEquals(List.of(NAME + " start"), daemon.stateActions());
+        var instance = "/1.0/instances/" + NAME;
+        // The whole preparation, fewer an improvement: lower it. The read, the bridge subnet check
+        // (Linux only), the secret's hash, the start and its wait, the boot's read and stamp, then
+        // resolv.conf's bridge lookup and exec; each exec is its POST, a WebSocket per fd and its wait
+        var expected = new ArrayList<>(List.of("GET " + instance));
+        if (dev.incusspawn.Platform.isLinux()) expected.add("GET /1.0/networks/incusbr0");
+        expected.addAll(List.of("PATCH " + instance,
+                "PUT " + instance + "/state", "GET /1.0/operations/op-1/wait?timeout=120",
+                "GET " + instance, "PATCH " + instance,
+                "GET /1.0/networks/incusbr0", "POST " + instance + "/exec", "GET /1.0/operations/exec-1/wait?timeout=120"));
+        assertEquals(expected, requests.stream().filter(r -> !r.startsWith("WS ")).toList(),
+                () -> String.join("\n", requests));
+    }
+
     private static InstancePrep.Notices notices(Output out) {
         return new InstancePrep.Notices(out, (title, detail) -> { });
     }
