@@ -321,7 +321,7 @@ final class ListingLoader {
                     mergedFromStamps.add(entry.getKey());
                 }
             }
-            tui.toolDefLoader.addFallbacks(buildSource.getTools());
+            tui.toolDefLoader.addFallbacks(buildSource.getTools(), buildSource.builtFromProject());
             var why = MissingDefinition.ofStamp(inst.name(), buildSource, loaded);
             if (why != null) missing.put(inst.name(), why);
 

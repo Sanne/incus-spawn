@@ -134,8 +134,13 @@ public class BuildSource {
         if (json == null || json.isBlank()) return false;
         // The same reading as a rebuild's, so the two can never disagree about a definition
         var source = fromJson(json);
+        return source == null || source.builtFromProject();
+    }
+
+    /** Whether a project's own definitions took part in this build, as definitions or project roots. */
+    public boolean builtFromProject() {
         // A project root with no definition beside it still says a project was there
-        return source == null || source.usedProjectLocal() || !source.getProjectRoots().isEmpty();
+        return usedProjectLocal() || !projectRoots.isEmpty();
     }
 
     /**

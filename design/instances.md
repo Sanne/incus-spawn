@@ -358,9 +358,11 @@ A `url` action may name the macOS app its URL ends up in (`macos_app`, a bundle 
 JetBrains Gateway does: `open` hands Toolbox the `jetbrains-gateway://` URL, and Gateway shows its connection dialog without becoming the active app, so the person has to find it by hand.
 After the URL opens, isx runs `open -b <id>`, which activates the app and starts it when it is not running, at the times `Platform.ACTIVATE_AT` lists, on a background thread so neither F9, F12 nor the TUI waits.
 There are several attempts because the app shows its window some time after it got the URL, and an attempt made before then leaves the window behind.
-The app in front is read with `lsappinfo` before the first attempt and before each one, and the attempts stop once the target or any other app is in front, so a switch the person made is not undone.
+The app in front is read with `lsappinfo` before the first attempt and before each one, and the attempts stop once the target, or any app other than the one in front before the first attempt, is in front, so a switch the person made is not undone.
 `isx run` exits right after its action, which would end the thread, so it waits for the attempts, up to `RunCommand.MAC_APP_WAIT`.
 A value not shaped like a bundle identifier is ignored, so it can never read as an option of `open`.
+A tool from a project's `.incus-spawn/tools/` gets its `macos_app` ignored (`ActionResolver`), since `open -b` starts any installed app, which is more than its URL's scheme reaches.
+So does a stored copy of a tool that the TUI reads from the build stamp of a template a project's definitions built, since that may be the project's tool too (`ToolDefLoader.projectToolNames`).
 What it gives up: a person who switches back to the terminal itself before the next attempt is brought back to the app, since isx cannot tell that from the app's window not having shown yet.
 An app slower than the last attempt still opens behind the terminal, and in the TUI or an `isx shell` the attempts end if isx exits first.
 `open -b` on a running app with no window sends it a reopen event, so an early attempt may open the app's own start window before the URL's.

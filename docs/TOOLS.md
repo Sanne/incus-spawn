@@ -1083,6 +1083,8 @@ A `url` action may also set `macos_app`, the bundle identifier of the macOS app 
 In the seconds after the URL opens, isx brings that app to the front a few times, for an app that would otherwise show its window behind the terminal.
 It has no effect on Linux.
 
+isx ignores `macos_app` on a tool from a project's `.incus-spawn/tools/`.
+
 Template variables available in `url`, `command`, and `text`: `${ip}`, `${name}`, `${parent}`.
 When `expand: repos` is set, repo-specific variables are also available: `${repo_name}`, `${repo_path}`, `${repo_url}`.
 

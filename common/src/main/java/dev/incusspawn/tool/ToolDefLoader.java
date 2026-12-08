@@ -124,6 +124,8 @@ public class ToolDefLoader {
      * trusted definition of each name, for {@link #trustedToolSetups}. Null when it read none.
      */
     private Map<String, YamlToolSetup> beforeProject;
+    // Stored definitions taken as fallbacks from a template a project's own definitions built.
+    private final Set<String> projectFallbacks = new HashSet<>();
     private List<String> warnings = List.of();
     private List<LoadFailure> loadFailures = List.of();
 
@@ -208,6 +210,7 @@ public class ToolDefLoader {
     public void reload() {
         this.defs = null;
         this.beforeProject = null;
+        this.projectFallbacks.clear();
     }
 
     /** Same-directory name collisions found during the last load (always a mistake). */
@@ -270,6 +273,17 @@ public class ToolDefLoader {
     }
 
     /**
+     * {@link #projectLocalToolNames()}, and the stored definitions taken from a template a project's
+     * own definitions built, which may be that project's tools though no file of it is in reach.
+     */
+    public Set<String> projectToolNames() {
+        if (projectFallbacks.isEmpty()) return projectLocalToolNames();
+        var result = new HashSet<>(projectLocalToolNames());
+        result.addAll(projectFallbacks);
+        return result;
+    }
+
+    /**
      * {@link #allToolSetups()}, with each tool this loader took from a project's
      * {@code .incus-spawn/tools/} replaced in its place by the trusted definition it overrode, or
      * left out when it overrode none. Taken from what the same load read before the project's
@@ -328,6 +342,15 @@ public class ToolDefLoader {
      * hold one. The name it is stored under is checked as well, since that is the name listed.
      */
     public void addFallbacks(Map<String, ToolDef> fallbacks) {
+        addFallbacks(fallbacks, false);
+    }
+
+    /**
+     * {@link #addFallbacks(Map)}, where {@code fromProject} says the template was built from a
+     * project's own definitions, so the tools it adds may be that project's and count among
+     * {@link #projectToolNames()}.
+     */
+    public void addFallbacks(Map<String, ToolDef> fallbacks, boolean fromProject) {
         if (fallbacks == null || fallbacks.isEmpty()) return;
         var map = load().defs();
         for (var entry : fallbacks.entrySet()) {
@@ -336,6 +359,7 @@ public class ToolDefLoader {
             if (refused == null) refused = ToolDefValidator.refusal(entry.getValue());
             if (refused == null) {
                 map.put(entry.getKey(), new YamlToolSetup(entry.getValue()));
+                if (fromProject) projectFallbacks.add(entry.getKey());
             } else {
                 Warnings.warn("A tool definition stored in a template is skipped: " + refused);
             }
