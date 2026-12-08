@@ -731,6 +731,7 @@ It waits for what people need after template-level remotes, since remote names a
 
 Claude Code and Codex trust is restored for repositories from the whole template chain after all tool setup finishes, in both build paths.
 Reconfiguring either tool in a child layer rewrites its config, so trusting only that layer's repositories would lose the parent's pre-approvals.
+Each reads its config with one exec, `Container.readIfPresent`, which exits `Container.ABSENT` when nothing is there, so finding the file and reading it cost one guest round trip rather than two.
 
 Codex's footer renders a custom permission profile's name verbatim (verified with stock Codex 0.162.1).
 The built-in tool selects a profile named `Running unconstrained in isx [version] [container]`, granting root filesystem writes and network access with approvals disabled, and `web_search = "live"` restores the live search a custom profile would otherwise lose.

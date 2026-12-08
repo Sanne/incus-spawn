@@ -94,6 +94,36 @@ class ContainerTest {
     }
 
     @Test
+    void readIfPresentTellsAMissingFileFromAnUnreadableOneInARealShell() throws Exception {
+        // Callers skip on ABSENT and warn or fail on any other non-zero exit, so check the exits a
+        // shell really gives: a file's content, nothing there, a dangling link, and a directory.
+        var dir = java.nio.file.Files.createTempDirectory("read-if-present");
+        try {
+            var file = java.nio.file.Files.writeString(dir.resolve("a file"), "{\"x\": 1}\n");
+            var dangling = java.nio.file.Files.createSymbolicLink(dir.resolve("dangling"), dir.resolve("gone"));
+            assertEquals(0, readIfPresent(file.toString()).exitCode());
+            assertEquals("{\"x\": 1}\n", readIfPresent(file.toString()).stdout());
+            assertEquals(Container.ABSENT, readIfPresent(dir.resolve("missing").toString()).exitCode());
+            assertEquals(Container.ABSENT, readIfPresent(dangling.toString()).exitCode());
+            assertEquals(Container.ABSENT, readIfPresent("-n").exitCode());
+            var directory = readIfPresent(dir.toString()).exitCode();
+            assertTrue(directory != 0 && directory != Container.ABSENT, "a directory is not absent: " + directory);
+        } finally {
+            try (var paths = java.nio.file.Files.walk(dir)) {
+                paths.sorted(java.util.Comparator.reverseOrder()).forEach(p -> p.toFile().delete());
+            }
+        }
+    }
+
+    private static IncusClient.ExecResult readIfPresent(String path) {
+        var exited = dev.incusspawn.util.Subprocess.command(
+                        java.util.List.of("sh", "-c", Container.READ_IF_PRESENT, "sh", path))
+                .timeout(java.time.Duration.ofSeconds(30)).noInput().capture(4096, 4096).run()
+                .orThrow(IllegalStateException::new);
+        return new IncusClient.ExecResult(exited.code(), exited.out().stdout(), exited.out().stderr());
+    }
+
+    @Test
     void quietRunsShowAFailedCommandsOutputAsText() {
         // A tool's run: step decides what it prints (#1588).
         var hostile = new IncusClient.ExecResult(1, "\033]52;c;eA==\007out\n", "\033[2Jerr\n");

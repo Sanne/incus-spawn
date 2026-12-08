@@ -26,8 +26,7 @@ class GuestProvisioningOutputTest {
     @Test
     void aClaudeJsonItCannotUpdateIsAWarning() {
         var incus = mock(IncusClient.class);
-        when(incus.shellExec(eq("test"), eq("test"), eq("-f"), anyString())).thenReturn(OK);
-        when(incus.shellExec(eq("test"), eq("cat"), anyString())).thenReturn(new IncusClient.ExecResult(0, "\"a string\"", ""));
+        when(incus.shellExec(eq("test"), eq("sh"), eq("-c"), eq(Container.READ_IF_PRESENT), eq("sh"), anyString())).thenReturn(new IncusClient.ExecResult(0, "\"a string\"", ""));
         var repo = new ImageDef.RepoEntry();
         repo.setUrl("https://github.com/quarkusio/quarkus.git");
         repo.setPath("~/quarkus");

@@ -92,12 +92,12 @@ class JsonFileMergeTest {
     @Test
     void theBuildMergesIntoTheFileThereAndKeepsItsOwner() {
         var incus = mockIncus();
-        when(incus.shellExec(eq(CONTAINER), eq("sh"), eq("-c"), startsWith("[ -e ")))
+        when(incus.shellExec(eq(CONTAINER), eq("sh"), eq("-c"), eq(Container.READ_IF_PRESENT), eq("sh"), eq(PATH)))
                 .thenReturn(new IncusClient.ExecResult(0, "{\"providers\": {\"theirs\": {}}}", ""));
 
         new YamlToolSetup(tool()).install(new Container(incus, CONTAINER), Map.of("id", "mine"));
 
-        verify(incus).shellExec(CONTAINER, "sh", "-c", "[ -e '" + PATH + "' ] || exit 3; cat '" + PATH + "'");
+        verify(incus).shellExec(CONTAINER, "sh", "-c", Container.READ_IF_PRESENT, "sh", PATH);
         verify(incus).shellExec(eq(CONTAINER), eq("sh"), eq("-c"), argThat((String script) -> script.startsWith("mkdir -p")
                 && script.contains("\"theirs\": {}") && script.contains("\"mine\": {\n      \"url\": \"https://b\"")));
         verify(incus).shellExec(CONTAINER, "chown", "-R", "agentuser:agentuser", PATH);
@@ -106,8 +106,8 @@ class JsonFileMergeTest {
     @Test
     void theBuildWritesTheEntryWhenThereIsNoFile() {
         var incus = mockIncus();
-        when(incus.shellExec(eq(CONTAINER), eq("sh"), eq("-c"), startsWith("[ -e ")))
-                .thenReturn(new IncusClient.ExecResult(3, "", ""));
+        when(incus.shellExec(eq(CONTAINER), eq("sh"), eq("-c"), eq(Container.READ_IF_PRESENT), eq("sh"), eq(PATH)))
+                .thenReturn(new IncusClient.ExecResult(Container.ABSENT, "", ""));
 
         new YamlToolSetup(tool()).install(new Container(incus, CONTAINER), Map.of("id", "mine"));
 
@@ -118,7 +118,7 @@ class JsonFileMergeTest {
     @Test
     void theBuildFailsOnAFileThatIsNotJsonAndWritesNothing() {
         var incus = mockIncus();
-        when(incus.shellExec(eq(CONTAINER), eq("sh"), eq("-c"), startsWith("[ -e ")))
+        when(incus.shellExec(eq(CONTAINER), eq("sh"), eq("-c"), eq(Container.READ_IF_PRESENT), eq("sh"), eq(PATH)))
                 .thenReturn(new IncusClient.ExecResult(0, "providers = 1\n", ""));
 
         var e = assertThrows(IncusException.class,

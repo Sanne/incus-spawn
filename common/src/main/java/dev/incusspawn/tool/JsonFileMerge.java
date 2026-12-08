@@ -19,9 +19,6 @@ import java.util.Map;
  */
 final class JsonFileMerge {
 
-    /** The read's exit status when the file is not there, which {@code cat} never returns. */
-    private static final int ABSENT = 3;
-
     private JsonFileMerge() {}
 
     /**
@@ -29,14 +26,13 @@ final class JsonFileMerge {
      * {@code entry} as it stands when there is no file. {@code tool} names the definition in errors.
      */
     static String contentFor(Container container, String tool, String path, String entry) {
-        var quoted = Container.shellQuote(path);
-        var read = container.sh("[ -e " + quoted + " ] || exit " + ABSENT + "; cat " + quoted);
-        if (read.exitCode() != ABSENT && !read.success()) {
+        var read = container.readIfPresent(path);
+        if (read.exitCode() != Container.ABSENT && !read.success()) {
             throw new IncusException("tool '" + tool + "': could not read " + path + " to merge into it: "
                     + read.stderr().strip());
         }
         try {
-            return merged(read.exitCode() == ABSENT ? null : read.stdout(), tool, path, entry);
+            return merged(read.exitCode() == Container.ABSENT ? null : read.stdout(), tool, path, entry);
         } catch (IllegalArgumentException e) {
             throw new IncusException(e.getMessage());
         }
