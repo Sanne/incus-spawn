@@ -148,6 +148,23 @@ class InstanceLifecycleRequestBudgetTest {
     }
 
     @Test
+    void aContainerStartedForUseIsReadyWithoutAnotherSecret() {
+        // isx shell into a stopped container: its CA repair starts it, then ensureReady takes the
+        // start's read. That read predates the boot stamp the start wrote, so it used to look
+        // like a boot isx did not make: a second secret (PATCH, exec, PATCH) and a zmx remount
+        var daemon = new FakeIncusDaemon().container(NAME, stableProofConfig()).ipFiltering(NAME, "true");
+        var incus = spy(daemon.client());
+        doReturn("").when(incus).waitForReady(eq(NAME), any(), any(), anyMap());
+        var started = InstanceLifecycle.startForUse(incus, NAME, MachineType.CONTAINER, RecordingOutput.QUIET);
+        var beforeReady = daemon.requests().size();
+        InstanceLifecycle.ensureReady(incus, NAME, started, MachineType.CONTAINER, RecordingOutput.QUIET);
+        var requests = daemon.requests();
+        assertEquals(List.of(), requests.subList(beforeReady, requests.size()),
+                () -> "ensureReady after startForUse must ask Incus nothing:\n" + String.join("\n", requests));
+        assertTrue(daemon.execs().isEmpty(), () -> "and nothing of the guest: " + daemon.execs());
+    }
+
+    @Test
     void anSshInstancesKeyAndHostEntryCostAStartNoRequest() throws Exception {
         // The key rides in the readiness probe and the Host entry is a local file (#1640): an
         // SSH-capable start asks Incus exactly what any other start asks

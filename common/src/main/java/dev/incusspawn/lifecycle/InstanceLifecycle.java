@@ -1,5 +1,7 @@
 package dev.incusspawn.lifecycle;
 
+import io.hyperfoil.tools.jjq.value.JqObject;
+import io.hyperfoil.tools.jjq.value.JqString;
 import io.hyperfoil.tools.jjq.value.JqValue;
 import dev.incusspawn.Environment;
 import dev.incusspawn.Platform;
@@ -1028,13 +1030,24 @@ public final class InstanceLifecycle {
             var instance = incus.instanceMetadataOrThrow(name);
             if (instance == null) return null;
             var bootedAt = bootOf(instance);
-            if (!bootedAt.isEmpty()) incus.configSet(name, Metadata.INSTANCE_SECRET_BOOT, secretBootStamp(bootedAt,
-                    generation == null ? instance.path("config").pathText(Metadata.INSTANCE_PROOF_ID, "") : generation));
-            return instance;
+            if (bootedAt.isEmpty()) return instance;
+            var stamp = secretBootStamp(bootedAt,
+                    generation == null ? instance.path("config").pathText(Metadata.INSTANCE_PROOF_ID, "") : generation);
+            incus.configSet(name, Metadata.INSTANCE_SECRET_BOOT, stamp);
+            // The read predates the stamp: handed on as read, it shows the last boot's, and
+            // ensureReady would take this boot for one isx did not make and give it a second secret
+            return withConfig(instance, Metadata.INSTANCE_SECRET_BOOT, stamp);
         } catch (RuntimeException e) {
             // The next ensureReady sees an unrecorded boot
             return null;
         }
+    }
+
+    /** {@code instance} as Incus shows it once {@code key} is set to {@code value} in its config. */
+    private static JqValue withConfig(JqValue instance, String key, String value) {
+        if (!(instance instanceof JqObject object)) return instance;
+        var config = object.get("config") instanceof JqObject c ? c : JqObject.EMPTY;
+        return object.with("config", config.with(key, JqString.of(value)));
     }
 
     /**
