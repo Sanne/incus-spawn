@@ -68,6 +68,9 @@ public final class SshKeyManager {
                 Files.deleteIfExists(Environment.sshKeyFile());
             }
 
+            // As in derivePublicKey: an interrupted caller starts no ssh-keygen
+            if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+
             // Generate into a private temporary directory inside sshDir, then move the private key
             // and finally the public key into place so concurrent readers never observe partial keys
             // and ssh-keygen never prompts to overwrite.
