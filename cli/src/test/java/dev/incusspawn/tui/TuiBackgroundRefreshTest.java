@@ -126,17 +126,24 @@ class TuiBackgroundRefreshTest {
         assertEquals("Running", tui.entries.getFirst().status());
     }
 
+    private static Map<String, String> branchWithGithub(String account) {
+        return Map.of(Metadata.TYPE, "branch", Metadata.PARENT, "tpl-minimal", Metadata.PROFILE, "tpl-minimal",
+                Metadata.ACCOUNT_PREFIX + "github", account);
+    }
+
+    /** The github account the details' accounts section shows, or null when it shows none. */
+    private static String shownGithubAccount(Tui tui) {
+        return tui.detailAccountUses.stream().filter(u -> u.namespace().equals("github"))
+                .map(dev.incusspawn.config.AccountUsage.Use::account).findFirst().orElse(null);
+    }
+
     /**
-     * F3's details read config.yaml (and for a coordinator the definitions and mcp.yaml) off the UI
-     * thread, and take the instance's account pins from the listing, so opening them asks Incus
-     * nothing and a slow disk or a wedged daemon cannot freeze the keypress.
+     * F3's details read config.yaml, the instance's pins (and for a coordinator the definitions and
+     * mcp.yaml) off the UI thread, so a slow disk or a wedged daemon cannot freeze the keypress.
      */
     @Test
     void theDetailsOpenWithoutReadingIncusOrFilesOnTheUiThread() throws Exception {
-        var daemon = new FakeIncusDaemon()
-                .instance("ws", "container", "Stopped", Map.of(
-                        Metadata.TYPE, "branch", Metadata.PARENT, "tpl-minimal", Metadata.PROFILE, "tpl-minimal",
-                        Metadata.ACCOUNT_PREFIX + "github", "work"));
+        var daemon = new FakeIncusDaemon().instance("ws", "container", "Stopped", branchWithGithub("work"));
         var tui = openTui(daemon, new ArrayList<>(), false);
         var reads = new ArrayList<Runnable>();
         tui.detailFilesReader = reads::add;
@@ -149,7 +156,67 @@ class TuiBackgroundRefreshTest {
         assertEquals(1, reads.size(), "the details' files are read off the UI thread");
         reads.removeFirst().run();
         assertTrue(tui.handleEvent(TickEvent.of(1), runner), "the read's result is shown at the next tick");
-        assertEquals(List.of(), daemon.requests(), "the pins come from the listing");
+        assertEquals("work", shownGithubAccount(tui), "the details show the instance's pin");
+    }
+
+    /**
+     * Two reads of the details can end in either order: an older one that ends last must not
+     * replace the newer one, or the tick drops both and the accounts section stays blank.
+     */
+    @Test
+    void anOlderDetailsReadEndingLastDoesNotBlankTheDetails() throws Exception {
+        var daemon = new FakeIncusDaemon().instance("ws", "container", "Stopped", branchWithGithub("work"));
+        var fetches = new ArrayList<Runnable>();
+        var tui = openTui(daemon, fetches, false);
+        var reads = new ArrayList<Runnable>();
+        tui.detailFilesReader = reads::add;
+
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.TAB), runner);
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.F3), runner);
+        // An account change ending while the first read runs asks for a second one
+        tui.detailAccountsStale.set(true);
+        tui.refreshAfterBackground();
+        tui.handleEvent(TickEvent.of(1), runner);
+        fetches.removeFirst().run();
+        tui.handleEvent(TickEvent.of(2), runner);
+        assertEquals(2, reads.size(), "the applied refresh reads the details again");
+
+        reads.removeLast().run();
+        reads.removeFirst().run();
+        tui.handleEvent(TickEvent.of(3), runner);
+        assertEquals("work", shownGithubAccount(tui), "the newer read is shown");
+    }
+
+    /**
+     * A refresh fetched before an account change ended, and applied after it, still holds the old
+     * pin: the details must show the new account, so they ask Incus rather than the listing.
+     */
+    @Test
+    void anAccountChangeDuringARefreshShowsTheNewAccount() throws Exception {
+        var daemon = new FakeIncusDaemon().instance("ws", "container", "Stopped", branchWithGithub("work"));
+        var fetches = new ArrayList<Runnable>();
+        var tui = openTui(daemon, fetches, false);
+        var reads = new ArrayList<Runnable>();
+        tui.detailFilesReader = reads::add;
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.TAB), runner);
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.F3), runner);
+        reads.removeFirst().run();
+        tui.handleEvent(TickEvent.of(1), runner);
+        assertEquals("work", shownGithubAccount(tui));
+
+        // A refresh fetches the listing just before the change stamps the new pin
+        tui.refreshAfterBackground();
+        tui.handleEvent(TickEvent.of(2), runner);
+        fetches.removeFirst().run();
+        daemon.instance("ws", "container", "Stopped", branchWithGithub("home"));
+        // The change's task ends, then the earlier fetch is applied
+        tui.detailAccountsStale.set(true);
+        tui.handleEvent(TickEvent.of(3), runner);
+
+        assertEquals(1, reads.size(), "the applied refresh reads the details again");
+        reads.removeFirst().run();
+        tui.handleEvent(TickEvent.of(4), runner);
+        assertEquals("home", shownGithubAccount(tui), "the details show the account the change set");
     }
 
     /**

@@ -221,15 +221,16 @@ public class Tui {
     private AccountsModal accountsModal;
     /** Mode to return to when it closes: it opens from the instance list and from its details. */
     private Mode accountsReturnMode = Mode.BROWSE;
-    /** The detail dialog's "Credential accounts" section, resolved once per opening. */
-    private List<dev.incusspawn.config.AccountUsage.Use> detailAccountUses = List.of();
+    /** The detail dialog's "Credential accounts" section, resolved once per opening; package-private for tests. */
+    List<dev.incusspawn.config.AccountUsage.Use> detailAccountUses = List.of();
     /** Read from host state when the details open, never while they draw. */
     private List<String> detailRegisteredWith = List.of();
     /** What the instance the details show may control over MCP, when it is a coordinator (#1812). */
     private dev.incusspawn.config.McpScope detailMcpScope;
     /**
-     * Reads the files the details need, {@code config.yaml} and for a coordinator the trusted
-     * definitions and {@code mcp.yaml}, off the UI thread; tests queue or run it inline.
+     * Reads what the details need, {@code config.yaml}, the instance's stamps from Incus and for a
+     * coordinator the trusted definitions and {@code mcp.yaml}, off the UI thread; tests queue or
+     * run it inline.
      */
     java.util.concurrent.Executor detailFilesReader = r -> Thread.ofVirtual().name("tui-detail-files").start(r);
     /** The latest read of the details' files: an earlier one that ends later is dropped. */
@@ -237,11 +238,12 @@ public class Tui {
     private final AtomicReference<DetailFiles> pendingDetailFiles = new AtomicReference<>();
 
     /**
-     * What the details read from disk for {@code instance}: {@code config} null when config.yaml
-     * could not be read, {@code trusted} and {@code mcpTemplates} null for an instance that is no
-     * coordinator, or when the definitions or {@code mcp.yaml} could not be read.
+     * What the details read for {@code instance}: {@code config} null when config.yaml could not
+     * be read, {@code stamps} null when Incus could not be asked for the instance's own stamps,
+     * {@code trusted} and {@code mcpTemplates} null for an instance that is no coordinator, or
+     * when the definitions or {@code mcp.yaml} could not be read.
      */
-    private record DetailFiles(long read, String instance, SpawnConfig config,
+    private record DetailFiles(long read, String instance, SpawnConfig config, Map<String, String> stamps,
                                Map<String, dev.incusspawn.config.ImageDef> trusted, List<String> mcpTemplates) {}
 
     /** Result of a light refresh, produced off the UI thread. Exactly one of instances/error is set. */
@@ -1982,7 +1984,11 @@ public class Tui {
         } else {
             statusMessage = purposeFailed != null ? purposeFailed : purposeDone;
         }
-        // No definition on disk changed: the light refresh, off the UI thread, shows the new name or purpose
+        // No definition on disk changed: the light refresh, off the UI thread, shows the new name or purpose.
+        // It skips the debounce, since until it lands the row names an instance a rename removed.
+        // A listing fetched before the edit, still in flight, is dropped, as the full reload this replaced did
+        dataGeneration++;
+        lastLiveRefreshMs = 0;
         refreshAfterBackground();
     }
 
@@ -2822,9 +2828,9 @@ public class Tui {
     }
 
     /**
-     * Read the files the details of {@code selected} need off the UI thread; the next tick shows
-     * what they give ({@link #applyDetailFiles}). The listing already holds the instance's own
-     * stamps, so this asks Incus nothing.
+     * Read what the details of {@code selected} need off the UI thread; the next tick shows what
+     * it gives ({@link #applyDetailFiles}). The pins are asked of Incus here rather than taken
+     * from the listing, which a refresh fetched before an account change ended may still hold.
      */
     private void readDetailFiles(InstanceInfo selected) {
         long read = detailFilesReads.incrementAndGet();
@@ -2832,12 +2838,19 @@ public class Tui {
         boolean coordinator = selected.mcpCaller() && selected.metadata() != null;
         detailFilesReader.execute(() -> {
             SpawnConfig config = null;
+            Map<String, String> stamps = null;
             Map<String, dev.incusspawn.config.ImageDef> trusted = null;
             List<String> templates = null;
             try {
                 config = SpawnConfig.load();
             } catch (RuntimeException e) {
                 // The details are worth showing without their accounts
+            }
+            try {
+                // One instance read for the pins and who chose them
+                stamps = incus.configByPrefix(name, Metadata.PREFIX);
+            } catch (RuntimeException e) {
+                // As config.yaml: the details go without their accounts
             }
             if (coordinator) {
                 try {
@@ -2848,7 +2861,10 @@ public class Tui {
                     trusted = null;
                 }
             }
-            pendingDetailFiles.set(new DetailFiles(read, name, config, trusted, templates));
+            var files = new DetailFiles(read, name, config, stamps, trusted, templates);
+            // Each read runs on its own thread: an older one that ends later never replaces a newer one
+            pendingDetailFiles.accumulateAndGet(files,
+                    (held, now) -> held == null || now.read() > held.read() ? now : held);
             needsRepaint.set(true);
         });
     }
@@ -2860,7 +2876,7 @@ public class Tui {
                 || !files.instance().equals(detailInstanceName)) return false;
         var selected = instanceTableState == null ? null : selectedEntry(instanceTableState);
         if (selected == null || !selected.name().equals(files.instance())) return false;
-        detailAccountUses = accountUsesFor(selected, files.config());
+        detailAccountUses = accountUsesFor(selected, files.config(), files.stamps());
         detailMcpScope = mcpScopeFor(selected, files);
         return true;
     }
@@ -2891,16 +2907,14 @@ public class Tui {
      * What {@code isx account show} reports for this instance, for the detail dialog. Best effort:
      * the dialog is worth opening without it, so a failure leaves the section out.
      */
-    private List<dev.incusspawn.config.AccountUsage.Use> accountUsesFor(InstanceInfo info, SpawnConfig config) {
-        if (config == null || info.metadata() == null) return List.of();
+    private List<dev.incusspawn.config.AccountUsage.Use> accountUsesFor(InstanceInfo info, SpawnConfig config,
+                                                                         Map<String, String> metadata) {
+        if (config == null || metadata == null) return List.of();
         try {
             var template = InstanceActions.resolveTemplateName(info);
             var templateDef = template == null ? null : imageDefs.get(template);
             var templateAccounts = templateDef == null ? Map.<String, String>of()
                     : dev.incusspawn.config.ImageDef.resolveAccounts(templateDef, imageDefs);
-            // The pins and who chose them, from the listing: an account change refreshes it, and
-            // that refresh reads these again (detailAccountsStale)
-            var metadata = IncusClient.configByPrefix(info.metadata(), Metadata.PREFIX);
             var pins = new java.util.LinkedHashMap<String, String>();
             var pinPrefix = Metadata.ACCOUNT_PREFIX.substring(Metadata.PREFIX.length());
             metadata.forEach((k, v) -> {

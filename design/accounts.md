@@ -459,7 +459,6 @@ The refusal check runs while the dialog is open, so a Claude cross-mode swap is 
 The change itself runs in the background through `InstanceLifecycle.changeAccounts`, the path `isx account set/unset` also take.
 So the two front ends cannot drift the way the TUI's branch flow did (#800).
 The F3 instance details carry the same "Credential accounts" section `isx account show` prints.
-They read `config.yaml` off the UI thread and the instance's pins from the listing the TUI already holds, so opening them makes no request to Incus.
 
 **Choosing accounts when branching in the TUI.**
 The branch dialog offers a dropdown per credential the template's tools use (`ToolSetup.credentialNamespaces()`, which derives them from proxy entries -- borrowed ones included, as Copilot's `github.token` -- and which `PiSetup` overrides, since Pi spends Claude's or OpenAI's credential without declaring one) and per credential the inheritance already mentions, but only where there is a choice: two or more usable accounts, or an inherited pin that no longer resolves.
