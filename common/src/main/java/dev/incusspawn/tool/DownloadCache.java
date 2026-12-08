@@ -33,10 +33,12 @@ import java.util.Collections;
 import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Flow;
 import java.util.concurrent.ScheduledExecutorService;
@@ -141,6 +143,24 @@ public class DownloadCache {
 
     /** Hyphens of the boot id, which a staging directory's name leaves out. */
     private static final Pattern HYPHEN = Pattern.compile("-");
+
+    /** The buffer a file is hashed through: large reads, since a tool archive can be several GB. */
+    static final int HASH_BUFFER = 1 << 20;
+
+    /**
+     * A file this process hashed and found to match a checksum, as it was then: its real path, its
+     * {@link Version} and its last status change (ctime, which no write can set back, unlike the last
+     * write). A file is hashed in full the first time a process uses it, and again whenever any of
+     * those differ, but never twice while they hold: a build does not read through SHA-256 again a
+     * file it fetched ahead or that another layer already asked for.
+     */
+    private record Verified(Path path, Version version, Object changed, String sha256) {}
+
+    /** What this process verified, kept no longer than the process. */
+    private static final Set<Verified> VERIFIED = ConcurrentHashMap.newKeySet();
+
+    /** Entries past this are dropped all at once; a process verifies a few dozen files at most. */
+    private static final int VERIFIED_LIMIT = 4096;
 
     /** Waits before a retry; a seam so tests neither sleep nor lose what was asked for. */
     interface Pause {
@@ -411,8 +431,34 @@ public class DownloadCache {
 
     private static boolean matches(Path cached, String sha256, Listener listener) throws IOException {
         if (!Files.exists(cached)) return false;
+        var before = verified(cached, sha256);
+        if (before != null && VERIFIED.contains(before)) return true;
         listener.verifyingCached();
-        return sha256.equalsIgnoreCase(computeSha256(cached));
+        if (!sha256.equalsIgnoreCase(computeSha256(cached))) return false;
+        // Remembered only when the file did not change while it was read
+        if (before != null && before.equals(verified(cached, sha256))) remember(before);
+        return true;
+    }
+
+    /**
+     * {@code file} as it is now, with the checksum it is checked against; null when it cannot be told
+     * apart, which a file system without file keys or a status change time is.
+     */
+    private static Verified verified(Path file, String sha256) {
+        try {
+            var version = version(file);
+            if (version == null || version.key() == null) return null;
+            var changed = Files.getAttribute(file, "unix:ctime");
+            if (changed == null) return null;
+            return new Verified(file.toRealPath(), version, changed, sha256.toLowerCase(Locale.ROOT));
+        } catch (IOException | UnsupportedOperationException | IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    private static void remember(Verified file) {
+        if (VERIFIED.size() >= VERIFIED_LIMIT) VERIFIED.clear();
+        VERIFIED.add(file);
     }
 
     /**
@@ -448,12 +494,13 @@ public class DownloadCache {
                     Files.copy(source, transfer.file, StandardCopyOption.REPLACE_EXISTING);
                     listener.received(size, size);
                 } else {
+                    transfer.digesting = sha256 != null;
                     fetch(uri, url, transfer, listener);
                 }
 
                 if (sha256 != null) {
                     listener.verifying();
-                    var actual = computeSha256(transfer.file);
+                    var actual = transfer.digestOfFile();
                     if (!sha256.equalsIgnoreCase(actual)) {
                         var spliced = transfer.spliced;
                         transfer.discard();
@@ -469,7 +516,13 @@ public class DownloadCache {
                     }
                 }
 
+                // A rename keeps the file key, last write and size (not the ctime): what was checked is what is cached
+                var checked = sha256 == null ? null : version(transfer.file);
                 Files.move(transfer.file, cached, StandardCopyOption.REPLACE_EXISTING);
+                if (checked != null) {
+                    var now = verified(cached, sha256);
+                    if (now != null && now.version().equals(checked)) remember(now);
+                }
                 done = true;
                 transfer.discardQuietly();
                 return cached;
@@ -635,6 +688,12 @@ public class DownloadCache {
         volatile boolean spliced;
         /** A failure to prepare the file for a new body, raised once {@code send} returns. */
         volatile IOException localFailure;
+        /** Whether the body is hashed as it arrives, which a download with a checksum wants. */
+        volatile boolean digesting;
+        /** The SHA-256 of the bytes written so far, when {@link #digesting}; null once unknown. */
+        volatile MessageDigest digest;
+        /** How many bytes {@link #digest} has taken. */
+        volatile long digested;
 
         Transfer(Path file, Path meta, String url) {
             this.file = file;
@@ -681,9 +740,27 @@ public class DownloadCache {
             }
         }
 
+        /** A digest for a body that starts the file afresh. */
+        void startingAfresh() {
+            digested = 0;
+            digest = digesting ? sha256() : null;
+        }
+
+        /**
+         * The file's SHA-256: the one taken as the body arrived when it took every byte now on disk,
+         * otherwise read from the file.
+         */
+        String digestOfFile() throws IOException {
+            var taken = digest;
+            digest = null;
+            if (taken != null && digested == Files.size(file)) return HexFormat.of().formatHex(taken.digest());
+            return computeSha256(file);
+        }
+
         void discard() throws IOException {
             partial = null;
             spliced = false;
+            digest = null;
             if (meta != null) Files.deleteIfExists(meta);
             Files.deleteIfExists(file);
         }
@@ -801,12 +878,15 @@ public class DownloadCache {
                             transfer.localFailure = e;
                             return cancelling(tmp);
                         }
+                        transfer.startingAfresh();
                         body.set(new CountingSubscriber<>(HttpResponse.BodySubscribers.ofFile(tmp,
                                 StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING),
                                 0, headers.firstValueAsLong("Content-Length").orElse(-1), listener,
-                                watchdog, bodyIdleTimeout));
+                                watchdog, bodyIdleTimeout, transfer));
                     } else if (info.statusCode() == 206 && asked != null && asked.continuedBy(headers, from)) {
                         transfer.spliced = true;
+                        // No digest of what is on disk: the file is hashed once it is complete
+                        transfer.digest = null;
                         body.set(new CountingSubscriber<>(HttpResponse.BodySubscribers.ofFile(tmp,
                                 StandardOpenOption.WRITE, StandardOpenOption.APPEND),
                                 from, asked.length(), listener, watchdog, bodyIdleTimeout));
@@ -987,10 +1067,19 @@ public class DownloadCache {
         private volatile long lastActivity = System.nanoTime();
         private volatile ScheduledFuture<?> check;
         private boolean ended;
+        /** The transfer whose digest the body is hashed into as it passes, or null. */
+        private final Transfer hashed;
 
         /** @param from the bytes already on disk, which a resumed body continues */
         CountingSubscriber(HttpResponse.BodySubscriber<T> delegate, long from, long total, Listener listener,
                 ScheduledExecutorService watchdog, Duration idle) {
+            this(delegate, from, total, listener, watchdog, idle, null);
+        }
+
+        /** As the other constructor, also hashing the body into {@code hashed}'s digest. */
+        CountingSubscriber(HttpResponse.BodySubscriber<T> delegate, long from, long total, Listener listener,
+                ScheduledExecutorService watchdog, Duration idle, Transfer hashed) {
+            this.hashed = hashed;
             this.watchdog = watchdog;
             this.idle = idle;
             this.delegate = delegate;
@@ -1037,6 +1126,16 @@ public class DownloadCache {
             if (ended) return;
             // Counted before the delegate consumes the buffers and leaves them with nothing remaining.
             for (var item : items) received += item.remaining();
+            var digest = hashed == null ? null : hashed.digest;
+            if (digest != null) {
+                // From duplicates, before the delegate writes the buffers themselves, in the same order
+                long taken = 0;
+                for (var item : items) {
+                    taken += item.remaining();
+                    digest.update(item.duplicate());
+                }
+                hashed.digested += taken;
+            }
             lastActivity = System.nanoTime();
             delegate.onNext(items);
             report(received);
@@ -1168,11 +1267,19 @@ public class DownloadCache {
         return digest + "-" + basename.substring(start);
     }
 
+    private static MessageDigest sha256() {
+        try {
+            return MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 not available", e);
+        }
+    }
+
     static String computeSha256(Path file) throws IOException {
         try {
             var digest = MessageDigest.getInstance("SHA-256");
             try (var is = Files.newInputStream(file)) {
-                var buf = new byte[8192];
+                var buf = new byte[HASH_BUFFER];
                 int n;
                 while ((n = is.read(buf)) != -1) {
                     digest.update(buf, 0, n);

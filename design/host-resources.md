@@ -327,6 +327,18 @@ So it applies to all definitions, trusted or not:
   It first gives each directory its owner's write, since an archive can unpack read-only directories.
   A download that waits for another reports how far that one has got (`Listener.anotherReceived`): about every 250 ms it reads the size of the partial file, and the length from its record, only when the record names its own URL.
   So a build that waits for a file fetched ahead, by this process or another, shows that download's progress instead of a bare wait.
+- **A file is hashed once per process while it stays the same.**
+  A download with a `sha256` fetched over HTTP(S) is hashed as its body arrives, so a fresh file is not read back to be checked.
+  A `file://` source is copied, then hashed from the copy.
+  A resumed download is hashed from disk once it is complete, since hashing the part already there would hold up the response while the server's body waits unread.
+  A cached file is hashed in full the first time a process asks for it, and the process then remembers it by real path, file key, last write, size, last status change (ctime) and checksum (`DownloadCache.Verified`).
+  A later request in the same process, such as the build's after `BackgroundDownloads` fetched the file ahead, finds it remembered and does not read it again.
+  A file whose key, last write, size or ctime changed is hashed again, and the process does not remember a file past its exit, so every isx run checks each file it uses at least once.
+  The ctime is there because no write can set it back, and the TUI and `isx mcp` run for days.
+  A copy that keeps times, or a restore, can put back the last write of a file rewritten at the same size, which the other fields alone would miss.
+  Where a file system does not give a file key or ctime, the process does not remember the file.
+  What this gives up: on a file system whose timestamps are as coarse as a kernel tick, a rewrite within the tick of the last change can keep the ctime and the last write.
+  If it also keeps the size, the process trusts the file until it exits.
 - **A cache name belongs to one URL** (#2418).
   It is the SHA-256 of the whole URL in hex, then the URL's last path segment, which people read and extraction takes the archive type from.
   A long segment keeps its end, cut so that the name and its record's suffix fit in 255 bytes.

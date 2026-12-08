@@ -9,6 +9,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import org.junit.jupiter.api.Timeout;
 
+import dev.incusspawn.util.Eventually;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -828,7 +829,7 @@ class DownloadCacheTest {
                     throw new java.io.UncheckedIOException(e);
                 }
             });
-            dev.incusspawn.util.Eventually.await("the first request", () -> requests.get() > 0);
+            Eventually.await("the first request", () -> requests.get() > 0);
             var second = new DownloadCache(cacheDir, uri -> false).downloadAllowingLocalFile(url, sha,
                     new DownloadCache.Listener() {
                         @Override
@@ -942,7 +943,7 @@ class DownloadCacheTest {
                     throw new java.io.UncheckedIOException(e);
                 }
             });
-            dev.incusspawn.util.Eventually.await("the first request", () -> requests.get() > 0);
+            Eventually.await("the first request", () -> requests.get() > 0);
             var second = new DownloadCache(cacheDir, uri -> false).downloadAllowingLocalFile(url, null,
                     new DownloadCache.Listener() {
                         @Override
@@ -1135,6 +1136,36 @@ class DownloadCacheTest {
         assertEquals(start, DownloadCache.processStart(pid).orElseThrow());
     }
 
+    @Test
+    void aCachedFileIsHashedOncePerProcessUntilItChanges(@TempDir Path cacheDir) throws Exception {
+        var url = "https://example.com/jdk.tar.gz";
+        var cached = Files.writeString(cacheDir.resolve(DownloadCache.cacheFilename(url)), "a JDK");
+        var sha256 = DownloadCache.computeSha256(cached);
+        var cache = new DownloadCache(cacheDir, uri -> false);
+
+        var first = new RecordingListener();
+        cache.download(url, sha256, first);
+        // A second instance, as a build's is beside the one that fetched ahead
+        var second = new RecordingListener();
+        new DownloadCache(cacheDir, uri -> false).download(url, sha256.toUpperCase(), second);
+        assertEquals(List.of("verifyingCached"), first.events);
+        assertEquals(List.of(), second.events, "verified already in this process, and unchanged since");
+
+        // Written again in place at the same size, its last write put back as a restore does: only
+        // its ctime tells, and it is hashed again, whatever it now holds. Written until the ctime moves,
+        // since a file system with coarse timestamps can give the rewrite the ctime the first write had.
+        var modified = Files.getLastModifiedTime(cached);
+        var changed = Files.getAttribute(cached, "unix:ctime");
+        Eventually.await("the rewrite moves the ctime", () -> {
+            Files.writeString(cached, "a JDK");
+            Files.setLastModifiedTime(cached, modified);
+            return !changed.equals(Files.getAttribute(cached, "unix:ctime"));
+        });
+        var rewritten = new RecordingListener();
+        cache.download(url, sha256, rewritten);
+        assertEquals(List.of("verifyingCached"), rewritten.events);
+    }
+
     /** Records what a download reported, in order. */
     private static final class RecordingListener implements DownloadCache.Listener {
         final List<String> events = new ArrayList<>();
@@ -1201,10 +1232,10 @@ class DownloadCacheTest {
             assertEquals(body.length, chunked.lastBytes);
             assertEquals(-1, chunked.lastTotal);
 
-            // The checksum matches the cached copy now: verified, never fetched.
+            // The checksum matches the copy this process fetched and hashed as it arrived: neither fetched nor read again.
             var hit = new RecordingListener();
             cache.downloadAllowingLocalFile(base + "/sized", sha256, hit);
-            assertEquals(List.of("verifyingCached"), hit.events);
+            assertEquals(List.of(), hit.events);
         } finally {
             server.stop(0);
         }
