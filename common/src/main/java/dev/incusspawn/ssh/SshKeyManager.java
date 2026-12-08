@@ -159,7 +159,7 @@ public final class SshKeyManager {
             if (!exited) {
                 // A slow ssh-keygen says nothing about the key either
                 process.destroyForcibly();
-                throw new IOException("ssh-keygen did not derive the public key within 10 seconds");
+                throw new IOException("ssh-keygen did not answer within 10 seconds");
             }
             var pubKey = new String(process.getInputStream().readAllBytes()).strip();
             if (process.exitValue() != 0 || pubKey.isEmpty()) return false;
@@ -175,8 +175,14 @@ public final class SshKeyManager {
             throw e;
         } catch (IOException e) {
             // Only ssh-keygen's answer about the key may delete it, never a failure around it
-            throw new RuntimeException("isx kept its SSH key " + Environment.sshKeyFile()
-                    + ", whose public key it could not write again: " + e.getMessage(), e);
+            var key = Environment.sshKeyFile();
+            var quoted = dev.incusspawn.incus.Container.shellQuote(key.toString());
+            throw new RuntimeException("isx kept its SSH key " + key
+                    + " but could not derive its public key: " + e.getMessage() + ". "
+                    + "A key with a passphrase is one cause. "
+                    + "Run ssh-keygen -y -f " + quoted + " > "
+                    + dev.incusspawn.incus.Container.shellQuote(Environment.sshPubKeyFile().toString())
+                    + " to write the public key yourself.", e);
         } finally {
             if (tmpPub != null) {
                 try { Files.deleteIfExists(tmpPub); } catch (IOException ignored) {}
