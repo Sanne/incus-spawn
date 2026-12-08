@@ -129,9 +129,12 @@ class RepoCloner {
      */
     static final String INCUS_MOUNTS_MASK = "isx-podman-mask";
 
-    /** Unmounts that mask when it is the topmost mount there, saying so, and does nothing otherwise. */
+    /**
+     * Unmounts that mask when it is the topmost mount there, printing {@code uncovered}; prints
+     * {@code absent} when the mask is not there, and fails when it is there but stays.
+     */
     static final String UNCOVER_STAGING_DIRECTORY = "if [ \"$(findmnt -n -o SOURCE --mountpoint /dev/.incus-mounts 2>/dev/null"
-            + " | tail -n 1)\" = " + INCUS_MOUNTS_MASK + " ]; then umount /dev/.incus-mounts && echo uncovered; fi";
+            + " | tail -n 1)\" = " + INCUS_MOUNTS_MASK + " ]; then umount /dev/.incus-mounts && echo uncovered; else echo absent; fi";
 
     /** Lays the mask again, as the podman tool's unit does at boot. */
     static final String COVER_STAGING_DIRECTORY = "mount -t tmpfs -o mode=0755,size=4k " + INCUS_MOUNTS_MASK + " /dev/.incus-mounts";
@@ -143,6 +146,11 @@ class RepoCloner {
      */
     static boolean passesStagingDirectory(MachineType machineType, java.util.List<String> deviceArgs) {
         return machineType == MachineType.CONTAINER && !deviceArgs.contains("shift=true");
+    }
+
+    /** Shifts a reference where the platform can: a test takes a Mac's unshifted references with it. */
+    void addShift(java.util.List<String> args, MachineType machineType) {
+        HostResourceSetup.addShiftIfSupported(args, machineType);
     }
 
     /** Attaches and detaches the host references of one {@link #cloneRepos} run. */
@@ -165,7 +173,7 @@ class RepoCloner {
      * added meanwhile makes Incus refuse it (#1234). Its retries are bounded, so a burst of
      * parallel attaches could otherwise fail a detach.
      */
-    private final class DeviceMounts implements ReferenceMounts {
+    final class DeviceMounts implements ReferenceMounts {
         private final Container container;
         private final RepoReference[] refs;
         private final MachineType machineType;
@@ -183,7 +191,7 @@ class RepoCloner {
         public RepoReference attach(int idx, RepoReference ref) {
             var refArgs = new java.util.ArrayList<>(java.util.List.of(
                     "source=" + ref.source(), "path=" + ref.containerPath(), "readonly=true"));
-            HostResourceSetup.addShiftIfSupported(refArgs, machineType);
+            addShift(refArgs, machineType);
             var staged = passesStagingDirectory(machineType, refArgs);
             while (true) {
                 slots.acquire();
@@ -192,11 +200,14 @@ class RepoCloner {
                         var uncovered = staged && uncoverStagingDirectory();
                         try {
                             incus.deviceAdd(container.name(), ref.deviceName(), "disk", refArgs.toArray(String[]::new));
-                        } finally {
-                            // The disk is in place once the add returns: a prime may run podman --privileged
-                            if (uncovered) container.sh(COVER_STAGING_DIRECTORY);
+                        } catch (Exception e) {
+                            if (uncovered) coverStagingDirectory();
+                            throw e;
                         }
+                        // Recorded before the mask goes back, so a failure there never leaves the disk unrecorded
                         attached.add(idx);
+                        // The disk is in place once the add returns: a prime may run podman --privileged
+                        if (uncovered) coverStagingDirectory();
                     }
                     return ref;
                 } catch (Exception e) {
@@ -220,10 +231,29 @@ class RepoCloner {
          */
         private boolean uncoverStagingDirectory() {
             if (unmasked) return false;
-            // A failure to lift shows in the attach that follows, which then clones from the network
-            var uncovered = container.sh(UNCOVER_STAGING_DIRECTORY).stdout().contains("uncovered");
-            if (!uncovered) unmasked = true;
-            return uncovered;
+            // A failure to lift shows in the attach that follows, which then clones from the network;
+            // only a build found without the mask stops asking, so one failed unmount spoils no later attach
+            var out = container.sh(UNCOVER_STAGING_DIRECTORY).stdout();
+            if (out.contains("absent")) unmasked = true;
+            return out.contains("uncovered");
+        }
+
+        /**
+         * Lays the mask again, saying so when it cannot: the reference stays attached either way,
+         * and the published template lays it at every boot, so only this build's rootful
+         * {@code podman --privileged} is affected.
+         */
+        private void coverStagingDirectory() {
+            String why;
+            try {
+                var result = container.sh(COVER_STAGING_DIRECTORY);
+                if (result.success()) return;
+                why = "exit " + result.exitCode() + (result.stderr().isBlank() ? "" : ": " + result.stderr().strip());
+            } catch (Exception e) {
+                why = e.getMessage();
+            }
+            BuildOutput.warn("The build could not hide /dev/.incus-mounts from Podman again (" + why + ").",
+                    "Rootful 'podman run --privileged' fails in this build; the template hides it again at every boot.");
         }
 
         public synchronized boolean detach(int idx) {

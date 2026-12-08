@@ -973,12 +973,12 @@ class HostSetup {
 
     /** Whether a first run asks about the restriction: on a host that has it on, with nobody's yes yet. */
     boolean asksAboutUserNamespaces() {
-        return userNamespacesRestricted() && !userNamespacesAllowedByIsx();
+        return asksAboutUserNamespaces(init.hostFile(USERNS_RESTRICTION), init.hostFile(USERNS_CONF));
     }
 
     /** On a first run under --no-sudo, which does not ask: where Podman fails in instances, which step asks. */
     private void pointAtNestedContainers() {
-        if (!init.firstRun || !userNamespacesRestricted() || userNamespacesAllowedByIsx()) return;
+        if (!init.firstRun || !asksAboutUserNamespaces()) return;
         BuildOutput.note("Podman and Docker inside " + init.machines() + " need '" + NESTED_CONTAINERS_COMMAND + "' first.");
     }
 
@@ -1008,15 +1008,19 @@ class HostSetup {
             return;
         }
         if (userNamespacesAllowedByIsx()) {
-            applyUserNamespaces();
+            // Under --no-sudo the root script applies it, from the proxy step's plan
+            if (!init.noSudo()) applyUserNamespaces();
             return;
         }
         if (prompts == null || init.noSudo()) {
+            // The machine-format summary's "skipped": its question was not asked for want of a terminal
+            if (prompts == null) init.skipped.add("podman");
             noteUserNamespacesByHand(init.noSudo() ? "'" + NESTED_CONTAINERS_COMMAND + "'"
                     : "'" + NESTED_CONTAINERS_COMMAND + "' at a terminal");
             return;
         }
         if (askToLiftUserNamespaces(prompts)) liftUserNamespaces();
+        else init.declined.add("podman");
     }
 
     /**

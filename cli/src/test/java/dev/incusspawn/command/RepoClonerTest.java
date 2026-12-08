@@ -1571,4 +1571,55 @@ class RepoClonerTest {
             assertTrue(podman.contains("'ExecStart=/usr/bin/" + RepoCloner.COVER_STAGING_DIRECTORY + "'"), podman);
         }
     }
+
+    private static final IncusClient.ExecResult UNCOVERED = new IncusClient.ExecResult(0, "uncovered\n", "");
+
+    /** A Mac's build: references go in unshifted, through the staging directory the podman mask hides (#3010). */
+    private static RepoCloner.DeviceMounts macBuild(IncusClient incus) {
+        var cloner = new RepoCloner(incus) {
+            @Override void addShift(List<String> args, MachineType machineType) { }
+        };
+        return cloner.new DeviceMounts(new Container(incus, "build"), new RepoCloner.RepoReference[] {reference(0), reference(1)},
+                MachineType.CONTAINER, 2);
+    }
+
+    private static RepoCloner.RepoReference reference(int idx) {
+        return new RepoCloner.RepoReference("ref-" + idx, "/home/agentuser/.isx-ref" + idx, "/host/repo" + idx, null);
+    }
+
+    private static IncusClient.ExecResult sh(IncusClient incus, String script) {
+        return incus.shellExec(eq("build"), eq("sh"), eq("-c"), eq(script));
+    }
+
+    /** The mask goes back after each attach; when it cannot, the build says so and the disk stays recorded, so it is detached. */
+    @Test
+    void aMaskThatCannotGoBackLeavesTheReferenceRecorded() {
+        var incus = mock(IncusClient.class);
+        when(sh(incus, RepoCloner.UNCOVER_STAGING_DIRECTORY)).thenReturn(UNCOVERED);
+        when(sh(incus, RepoCloner.COVER_STAGING_DIRECTORY)).thenReturn(new IncusClient.ExecResult(32, "", "mount: busy"));
+        var mounts = macBuild(incus);
+        var output = RecordingOutput.during(() -> assertTrue(mounts.attach(0, reference(0)).hasDevice()));
+        assertTrue(output.warnings().stream().anyMatch(w -> w.contains("exit 32: mount: busy")), output.warnings().toString());
+        assertTrue(mounts.detach(0));
+        verify(incus).deviceRemove("build", "ref-0");
+    }
+
+    /** Only a build found without the mask stops lifting it: one failed unmount does not send later references to the network. */
+    @Test
+    void onlyAnAbsentMaskStopsTheLift() {
+        var incus = mock(IncusClient.class);
+        when(sh(incus, RepoCloner.UNCOVER_STAGING_DIRECTORY)).thenReturn(new IncusClient.ExecResult(32, "", "umount: busy"))
+                .thenReturn(UNCOVERED);
+        when(sh(incus, RepoCloner.COVER_STAGING_DIRECTORY)).thenReturn(new IncusClient.ExecResult(0, "", ""));
+        var mounts = macBuild(incus);
+        RecordingOutput.during(() -> { mounts.attach(0, reference(0)); mounts.attach(1, reference(1)); });
+        verify(incus, times(2)).shellExec(eq("build"), eq("sh"), eq("-c"), eq(RepoCloner.UNCOVER_STAGING_DIRECTORY));
+        verify(incus, times(1)).shellExec(eq("build"), eq("sh"), eq("-c"), eq(RepoCloner.COVER_STAGING_DIRECTORY));
+
+        var absent = mock(IncusClient.class);
+        when(sh(absent, RepoCloner.UNCOVER_STAGING_DIRECTORY)).thenReturn(new IncusClient.ExecResult(0, "absent\n", ""));
+        var unmasked = macBuild(absent);
+        RecordingOutput.during(() -> { unmasked.attach(0, reference(0)); unmasked.attach(1, reference(1)); });
+        verify(absent, times(1)).shellExec(eq("build"), eq("sh"), eq("-c"), eq(RepoCloner.UNCOVER_STAGING_DIRECTORY));
+    }
 }

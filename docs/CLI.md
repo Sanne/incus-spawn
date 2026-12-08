@@ -96,7 +96,7 @@ Each of these runs one step alone and leaves the rest of the host as it is.
 `code-directories` adds the directories that hold your repositories.
 `mcp` approves the templates an agent on this host may use, as `isx mcp setup` does.
 
-`podman` lets Podman and Docker run inside instances on a host whose AppArmor restricts user namespaces, as Ubuntu's does.
+`podman`, on Linux, lets Podman and Docker run inside instances on a host whose AppArmor restricts user namespaces, as Ubuntu's does.
 It asks first, since lifting the restriction applies to every program on the host.
 
 The flags that answer a step, such as `--search-path`, work here too.

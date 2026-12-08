@@ -138,7 +138,7 @@ class InitPlanTest {
     @Test
     void thePlanListsTheStepsTheMacOsRunTakesInItsOrder(@TempDir Path root) throws Exception {
         var init = init(root);
-        RecordingOutput.during(() -> init.runSteps(init.macOsSetup(), init.finalSteps(init.macOsServicesStep(new AtomicBoolean()))));
+        RecordingOutput.during(() -> init.runSteps(init.macOsSetup(), init.finalSteps(init.macOsServicesStep(new AtomicBoolean()), true)));
         var run = new ArrayList<>(List.of("vm"));
         for (var id : init.begun) {
             if (id.equals("search-paths")) run.add("git-remote-helper");
@@ -358,12 +358,14 @@ class InitPlanTest {
         var enter = ScriptedPrompts.lines("");
         RecordingOutput.during(() -> init.host().offerUserNamespaces(enter));
         assertEquals(List.of(), init.ran, "Enter is No");
+        assertTrue(init.declined.contains("podman"), "the summary records the no");
         var said = String.join(" ", enter.conversation());
         assertTrue(said.contains("every program on the host"), "the question says it is the whole host's: " + said);
         for (var line : enter.conversation()) assertTrue(line.length() <= Lines.WIDTH, line);
 
         var output = RecordingOutput.during(() -> init.host().offerUserNamespaces(null));
         assertEquals(List.of(), init.ran, "nobody to ask");
+        assertTrue(init.skipped.contains("podman"), "the summary records the question it could not ask");
         assertTrue(output.lines().contains("sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0"), output.lines().toString());
 
         RecordingOutput.during(() -> init.host().offerUserNamespaces(ScriptedPrompts.lines("y")));
@@ -371,6 +373,21 @@ class InitPlanTest {
         assertTrue(init.ran.getFirst().startsWith(USERNS_INSTALL) && init.ran.getFirst().endsWith(" " + HostSetup.USERNS_CONF),
                 init.ran.toString());
         assertEquals(USERNS_APPLY, init.ran.getLast());
+    }
+
+    /** Under --no-sudo the step never runs sudo, a yes given before included: the root script applies it. */
+    @Test
+    void underNoSudoTheStepRunsNothingAsRoot(@TempDir Path root) throws Exception {
+        restriction(root, "1");
+        var init = init(root);
+        init.noSudo = true;
+        var conf = root.resolve(HostSetup.USERNS_CONF.substring(1));
+        Files.createDirectories(conf.getParent());
+        Files.writeString(conf, HostSetup.USERNS_CONTENT);
+        RecordingOutput.during(() -> init.host().offerUserNamespaces(ScriptedPrompts.lines("y")));
+        assertEquals(List.of(), init.ran);
+        assertEquals(List.of(USERNS_APPLY), init.host().planAgreedUserNamespaces().changes().stream().map(InitPlan.Change::command).toList(),
+                "the script's change");
     }
 
     /** A first run's yes, given with its questions, is lifted by the proxy step, which asks nothing itself. */
