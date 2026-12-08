@@ -202,10 +202,10 @@ class IncusInstanceBackendTest {
         // Kept for the overview, which shows it while the instance is stopped (#2752)
         var order = inOrder(incus);
         order.verify(incus).execProbe(org.mockito.ArgumentMatchers.eq("held"), org.mockito.ArgumentMatchers.anyInt(),
-                anyString(), anyString(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+                anyString(), anyString(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyInt());
         order.verify(incus).stop("held");
         order.verify(incus).execProbe(org.mockito.ArgumentMatchers.eq("mine"), org.mockito.ArgumentMatchers.anyInt(),
-                anyString(), anyString(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+                anyString(), anyString(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyInt());
         order.verify(incus).stop("mine");
         var kept = new dev.incusspawn.command.KeptReads(keptDir);
         org.junit.jupiter.api.Assertions.assertNotNull(kept.get("held", "2026-11-01T00:00:00Z"));
