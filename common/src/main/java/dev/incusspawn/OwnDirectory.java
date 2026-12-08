@@ -7,11 +7,11 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
-import java.nio.file.attribute.BasicFileAttributes;
-import java.nio.file.attribute.PosixFileAttributes;
+import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Arrays;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -100,48 +100,78 @@ public final class OwnDirectory {
     }
 
     /**
+     * What one look at a file without following a link said: which file it is, when its content
+     * last changed and when anything about it did, and its size. The change time ({@code ctime})
+     * is there because nobody can set it: {@code cp -p} or {@code rsync --inplace -t} put back an
+     * older file's content, size and mtime in the same inode, and only the change time moves.
+     *
+     * @param changed null where the file system has no {@code unix} view
+     */
+    public record FileFacts(Object fileKey, FileTime modified, FileTime changed, long size) {}
+
+    /**
+     * A file {@link #verifyOwnerOnly} accepted, and what it saw. Only that check makes one, so
+     * {@link #read} cannot be reached for a file nobody checked.
+     */
+    public static final class CheckedFile {
+        private final Path file;
+        private final FileFacts facts;
+        private final int maxBytes;
+
+        private CheckedFile(Path file, FileFacts facts, int maxBytes) {
+            this.file = file;
+            this.facts = facts;
+            this.maxBytes = maxBytes;
+        }
+
+        public FileFacts facts() {
+            return facts;
+        }
+
+        /** The file's content, read without following a link and refused past the check's size limit. */
+        public byte[] read() throws IOException {
+            try (var channel = Files.newByteChannel(file, Set.of(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS))) {
+                if (channel.size() > maxBytes) throw new NotOwn("is too large: more than " + maxBytes + " bytes");
+                var bytes = ByteBuffer.allocate((int) channel.size());
+                while (bytes.hasRemaining() && channel.read(bytes) >= 0) {
+                    // read it all
+                }
+                return Arrays.copyOf(bytes.array(), bytes.position());
+            }
+        }
+    }
+
+    /**
      * That {@code file} is a regular file of {@code uid}'s (null: any), judged on the path without
      * following a link and before anything opens it: opening a FIFO blocks until something writes
      * to it. Only a directory {@link #require} accepted keeps it from being swapped afterwards.
      */
     public static void requireOwnFile(Path file, Integer uid, String who) throws IOException {
-        if (Files.isSymbolicLink(file)) throw new NotOwn("is a link, not a regular file");
-        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw new NotOwn("is not a regular file");
-        if (uid != null && uidOf(file) != uid) {
-            throw new NotOwn("belongs to uid " + uidOf(file) + ", not to uid " + uid + ", whom " + who + " runs as (chown it)");
-        }
+        ownFile(file, uid, who);
     }
 
     /**
-     * Verifies that {@code file} is a regular file of {@code uid}'s, readable by its owner only,
-     * and of at most {@code maxBytes}, returning its {@link BasicFileAttributes} without following
-     * links or opening the file. Callers that cache parsed contents by {@code (fileKey, mtime, size)}
-     * run this before accepting a cache hit so permission widenings or symlink swaps still fail closed.
+     * {@link #requireOwnFile}, and that nobody but its owner can read or write {@code file} and it
+     * holds at most {@code maxBytes}: checked in one look at it, without opening it. What it
+     * returns reads the file.
      */
-    public static BasicFileAttributes verifyOwnerOnly(Path file, Integer uid, int maxBytes, String who) throws IOException {
-        var attrs = isPosix(file)
-                ? Files.readAttributes(file, PosixFileAttributes.class, LinkOption.NOFOLLOW_LINKS)
-                : Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-        if (attrs.isSymbolicLink()) throw new NotOwn("is a link, not a regular file");
-        if (!attrs.isRegularFile()) throw new NotOwn("is not a regular file");
-        if (uid != null && uidOf(file) != uid) {
-            throw new NotOwn("belongs to uid " + uidOf(file) + ", not to uid " + uid + ", whom " + who + " runs as (chown it)");
+    public static CheckedFile verifyOwnerOnly(Path file, Integer uid, int maxBytes, String who) throws IOException {
+        var attrs = ownFile(file, uid, who);
+        var mode = (Integer) attrs.get("mode");
+        boolean ownerOnly;
+        if (mode != null) {
+            ownerOnly = (mode & 0400) != 0 && (mode & 0177) == 0;
+        } else if (isPosix(file)) {
+            var permissions = Files.getPosixFilePermissions(file, LinkOption.NOFOLLOW_LINKS);
+            ownerOnly = permissions.contains(PosixFilePermission.OWNER_READ) && OWNER_ONLY_FILE.containsAll(permissions);
+        } else {
+            ownerOnly = true;
         }
-        if (attrs instanceof PosixFileAttributes posix) {
-            var permissions = posix.permissions();
-            boolean ownerRead = false;
-            for (var p : permissions) {
-                if (p == PosixFilePermission.OWNER_READ) ownerRead = true;
-                else if (!OWNER_ONLY_FILE.contains(p)) {
-                    throw new NotOwn("must be readable by its owner only (chmod 600 it)");
-                }
-            }
-            if (!ownerRead) {
-                throw new NotOwn("must be readable by its owner only (chmod 600 it)");
-            }
-        }
-        if (attrs.size() > maxBytes) throw new NotOwn("is too large: more than " + maxBytes + " bytes");
-        return attrs;
+        if (!ownerOnly) throw new NotOwn("must be readable by its owner only (chmod 600 it)");
+        long size = (Long) attrs.get("size");
+        if (size > maxBytes) throw new NotOwn("is too large: more than " + maxBytes + " bytes");
+        return new CheckedFile(file, new FileFacts(attrs.get("fileKey"), (FileTime) attrs.get("lastModifiedTime"),
+                (FileTime) attrs.get("ctime"), size), maxBytes);
     }
 
     /**
@@ -150,16 +180,32 @@ public final class OwnDirectory {
      * link. The one check every host secret isx keeps in a file goes through, so none drifts.
      */
     public static byte[] readOwnerOnly(Path file, Integer uid, int maxBytes, String who) throws IOException {
-        verifyOwnerOnly(file, uid, maxBytes, who);
-        try (var channel = Files.newByteChannel(file, Set.of(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS))) {
-            if (channel.size() > maxBytes) throw new NotOwn("is too large: more than " + maxBytes + " bytes");
-            var bytes = ByteBuffer.allocate((int) channel.size());
-            while (bytes.hasRemaining() && channel.read(bytes) >= 0) {
-                // read it all
-            }
-            return Arrays.copyOf(bytes.array(), bytes.position());
-        }
+        return verifyOwnerOnly(file, uid, maxBytes, who).read();
     }
+
+    /**
+     * The attributes {@link #requireOwnFile} and {@link #verifyOwnerOnly} judge, in one look at
+     * {@code file} without following a link, after checking it is a regular file of {@code uid}'s.
+     * Names are listed rather than {@code unix:*}, which would look up the owner's and group's names.
+     */
+    private static Map<String, Object> ownFile(Path file, Integer uid, String who) throws IOException {
+        var unix = file.getFileSystem().supportedFileAttributeViews().contains("unix");
+        var attrs = Files.readAttributes(file, unix ? UNIX_FILE_ATTRIBUTES : BASIC_FILE_ATTRIBUTES,
+                LinkOption.NOFOLLOW_LINKS);
+        if ((Boolean) attrs.get("isSymbolicLink")) throw new NotOwn("is a link, not a regular file");
+        if (!(Boolean) attrs.get("isRegularFile")) throw new NotOwn("is not a regular file");
+        if (uid != null) {
+            int owner = unix ? (Integer) attrs.get("uid") : uidOf(file);
+            if (owner != uid) {
+                throw new NotOwn("belongs to uid " + owner + ", not to uid " + uid + ", whom " + who + " runs as (chown it)");
+            }
+        }
+        return attrs;
+    }
+
+    private static final String UNIX_FILE_ATTRIBUTES =
+            "unix:isSymbolicLink,isRegularFile,uid,mode,size,fileKey,lastModifiedTime,ctime";
+    private static final String BASIC_FILE_ATTRIBUTES = "basic:isSymbolicLink,isRegularFile,size,fileKey,lastModifiedTime";
 
     /** Whether {@code path}'s file system has POSIX permissions. */
     public static boolean isPosix(Path path) {

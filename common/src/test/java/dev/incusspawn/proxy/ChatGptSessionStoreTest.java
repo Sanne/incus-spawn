@@ -1,17 +1,26 @@
 package dev.incusspawn.proxy;
 
+import dev.incusspawn.util.Eventually;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.time.Instant;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ChatGptSessionStoreTest {
@@ -185,10 +194,10 @@ class ChatGptSessionStoreTest {
         Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-------"));
         assertNotNull(store.read("sso"));
 
-        // Wrong owner UID must be rejected by readVerified.
+        // Wrong owner UID must be rejected by verifyFile.
         var uid = dev.incusspawn.OwnDirectory.uidOf(file);
         org.junit.jupiter.api.Assertions.assertThrows(java.io.IOException.class,
-                () -> SessionStore.readVerified(root, accountDir, file, uid + 1));
+                () -> SessionStore.verifyFile(root, accountDir, file, uid + 1));
 
         // Symlinked session.json must be rejected without following.
         var target = Files.writeString(root.resolve("elsewhere.json"), "{}");
@@ -215,28 +224,72 @@ class ChatGptSessionStoreTest {
     }
 
     @Test
-    void readCachesUnchangedFileWhileRevalidatingPermissionsAndUpdates() throws Exception {
-        var store = new ChatGptSessionStore(() -> root);
+    void readKeepsTheDecodedSessionOnlyWhileItsFileIsUnchanged() throws Exception {
+        var store = settledStore();
         var created = store.create("cached", tokens("v1"));
 
         var first = store.read("cached");
-        var second = store.read("cached");
         assertEquals(created, first);
-        assertEquals(created, second);
-        assertEquals(1, store.parseCount.get(), "unchanged session.json should parse only once");
+        assertSame(first, store.read("cached"), "an unchanged session.json is not decoded again");
 
-        // External atomic replacement (e.g. another process refreshing) changes fileKey and invalidates cache.
+        // Another process's refresh renames a new file over it.
         var external = new ChatGptSessionStore(() -> root);
         assertEquals(SessionStore.Commit.COMMITTED, external.commit(created, tokens("v2")));
-        var updated = store.read("cached");
-        assertEquals("access-v2", updated.tokens().accessToken());
-        assertEquals(2, store.parseCount.get(), "replaced session.json must re-parse");
+        assertEquals("access-v2", store.read("cached").tokens().accessToken());
 
-        // Widening permissions on the cached file must still fail closed even though fileKey/mtime/size match.
+        // Widening the cached file's permissions still fails closed.
         var sessionFile = store.file("cached");
-        Files.setPosixFilePermissions(sessionFile,
-                java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--"));
-        org.junit.jupiter.api.Assertions.assertThrows(java.io.UncheckedIOException.class,
-                () -> store.read("cached"));
+        Files.setPosixFilePermissions(sessionFile, PosixFilePermissions.fromString("rw-r--r--"));
+        assertThrows(java.io.UncheckedIOException.class, () -> store.read("cached"));
+    }
+
+    @Test
+    void readDoesNotKeepASessionWhoseFileChangedJustNow() throws Exception {
+        var writer = new ChatGptSessionStore(() -> root);
+        writer.create("fresh", tokens("v1"));
+        var changed = ctime(writer.file("fresh"));
+        var store = new ChatGptSessionStore(() -> root, () -> changed.toInstant().plus(SessionStore.SETTLED));
+        var first = store.read("fresh");
+        assertNotSame(first, store.read("fresh"), "a file written within the timestamp tick is read again");
+    }
+
+    @Test
+    void readSeesAnInPlaceRewriteThatKeepsTheSizeAndPutsTheMtimeBack() throws Exception {
+        var store = settledStore();
+        store.create("cached", tokens("v1"));
+        var sessionFile = store.file("cached");
+        var older = Files.readAllBytes(sessionFile);
+
+        store.commit(store.read("cached"), tokens("v2"));
+        assertEquals("access-v2", store.read("cached").tokens().accessToken());
+        var cached = Files.readAttributes(sessionFile, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+
+        // The settle window is off in this store, so the rewrite must land in a later timestamp tick than the commit
+        var cachedChange = ctime(sessionFile);
+        var probe = root.resolve("tick-probe");
+        Eventually.await("a write's change time to pass the cached file's", () -> {
+            Files.writeString(probe, "tick");
+            return ctime(probe).compareTo(cachedChange) > 0;
+        });
+
+        // What `cp -p` or `rsync --inplace -t` of an older copy leaves: the cached file's inode, size and mtime
+        Files.write(sessionFile, older, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING);
+        Files.setLastModifiedTime(sessionFile, cached.lastModifiedTime());
+        var rewritten = Files.readAttributes(sessionFile, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        assertEquals(cached.fileKey(), rewritten.fileKey());
+        assertEquals(cached.size(), rewritten.size(), "the two sessions encode to the same length");
+        assertEquals(cached.lastModifiedTime(), rewritten.lastModifiedTime());
+
+        assertEquals("access-v1", store.read("cached").tokens().accessToken(),
+                "only the change time tells the rewrite apart, and it is read");
+    }
+
+    /** A store that keeps a decoded session at once, its settle window already past. */
+    private ChatGptSessionStore settledStore() {
+        return new ChatGptSessionStore(() -> root, () -> Instant.now().plus(SessionStore.SETTLED).plusSeconds(1));
+    }
+
+    private static FileTime ctime(Path file) throws java.io.IOException {
+        return (FileTime) Files.getAttribute(file, "unix:ctime", LinkOption.NOFOLLOW_LINKS);
     }
 }
