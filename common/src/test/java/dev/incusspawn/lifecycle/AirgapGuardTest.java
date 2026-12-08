@@ -46,7 +46,7 @@ class AirgapGuardTest {
         var request = new BranchFlow.Request(source, "dev-2", false, false, mode,
                 null, null, null, null, List.of(), false, Map.of());
         var original = BranchFlow.proxyHealthCheck;
-        BranchFlow.proxyHealthCheck = i -> true;
+        BranchFlow.proxyHealthCheck = (i, bridge) -> true;
         try {
             BranchFlow.create(daemon.client(), BranchFlow.preflight(daemon.client(), request, Map.of()));
         } finally {

@@ -1,11 +1,14 @@
 package dev.incusspawn.command;
 
+import io.hyperfoil.tools.jjq.value.JqObject;
+import io.hyperfoil.tools.jjq.value.JqString;
 import io.hyperfoil.tools.jjq.value.JqValue;
 import dev.incusspawn.Platform;
 import dev.incusspawn.config.Jjq;
 import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Output;
+import dev.incusspawn.incus.BridgeRead;
 import dev.incusspawn.incus.BridgeSubnetCheck;
 import dev.incusspawn.incus.FirewallDetector;
 import dev.incusspawn.incus.IncusClient;
@@ -135,13 +138,15 @@ public class InstancePrep {
         var networkMode = config.path(Metadata.NETWORK_MODE).asText("");
         var machineType = IncusClient.machineType(instance);
         if (!NetworkMode.AIRGAP.name().equals(networkMode)) {
-            if (!ProxyHealthCheck.checkOrWarn(incus)) {
+            // One read of the bridge for the health check, the subnet check and resolv.conf
+            var bridge = BridgeRead.of(incus);
+            if (!ProxyHealthCheck.checkOrWarn(incus, bridge)) {
                 // checkOrWarn printed why; the reason may be DNS or a stale gateway as well as a stop.
                 throw new Refused("the isx proxy is not ready to serve this instance; 'isx doctor' says why.", true);
             }
-            BridgeSubnetCheck.warnIfConflict(incus);
+            BridgeSubnetCheck.warnIfConflict(bridge);
             FirewallDetector.warnIfNotRunning();
-            instance = repairBeforeUse(incus, name, instance, machineType, new Notices(out, out::warnBanner));
+            instance = repairBeforeUse(incus, name, instance, machineType, new Notices(out, out::warnBanner), bridge);
         }
 
         boolean wasStopped = "Stopped".equalsIgnoreCase(instance.path("status").asText(""));
@@ -207,10 +212,16 @@ public class InstancePrep {
      */
     public static JqValue repairBeforeUse(IncusClient incus, String name, JqValue instance,
                                           MachineType machineType, Notices out) {
+        return repairBeforeUse(incus, name, instance, machineType, out, BridgeRead.of(incus));
+    }
+
+    /** @param bridge the flow's one read of the bridge, for resolv.conf's nameserver */
+    static JqValue repairBeforeUse(IncusClient incus, String name, JqValue instance,
+                                   MachineType machineType, Notices out, BridgeRead bridge) {
         boolean stopped = "Stopped".equalsIgnoreCase(instance.path("status").asText(""));
         boolean mutated = false;
         if (stopped) {
-            mutated = fixStaticIpMismatch(incus, name, instance, machineType, out);
+            mutated = fixStaticIpMismatch(incus, name, instance, machineType, out, bridge);
         }
         var postCa = fixCaMismatch(incus, name, instance, stopped, mutated, machineType, out);
         if (postCa != null) {
@@ -219,16 +230,18 @@ public class InstancePrep {
             mutated = false;
         }
         if (!stopped) {
-            fixResolvConfMismatch(incus, name, out);
+            fixResolvConfMismatch(incus, name, bridge, out);
         }
         return mutated ? incus.instanceMetadata(name) : instance;
     }
 
     private static boolean fixStaticIpMismatch(IncusClient incus, String name, JqValue instance,
-                                               MachineType machineType, Notices out) {
-        if (instance.path("config").path(Metadata.STATIC_IP).asText("").isEmpty()) return false;
+                                               MachineType machineType, Notices out, BridgeRead bridge) {
+        var storedIp = instance.path("config").path(Metadata.STATIC_IP).asText("");
+        if (storedIp.isEmpty()) return false;
         try {
-            if (InstanceNetwork.fixStaticIpIfNeeded(incus, name, out.output(), machineType)) {
+            // The listing's own STATIC_IP: no second read of the instance, nor of the bridge
+            if (InstanceNetwork.fixStaticIpIfNeeded(incus, name, storedIp, bridge, out.output(), machineType)) {
                 out.repaired().accept("Network address moved", name + " has an address on the bridge's current subnet now.");
                 return true;
             }
@@ -241,9 +254,13 @@ public class InstancePrep {
         return false;
     }
 
-    private static void fixResolvConfMismatch(IncusClient incus, String name, Notices out) {
+    private static void fixResolvConfMismatch(IncusClient incus, String name, BridgeRead bridge, Notices out) {
         try {
-            if (ProxyConfig.fixResolvConfIfNeeded(incus, name)) {
+            // The nameserver is the gateway of the flow's one bridge read, handed over as the
+            // gateway an instance records, so resolv.conf's check does not read the bridge again
+            var gateway = JqObject.EMPTY.with("config",
+                    JqObject.EMPTY.with(Metadata.STATIC_GATEWAY, JqString.of(ProxyConfig.resolveGatewayIp(bridge))));
+            if (ProxyConfig.fixResolvConfIfNeeded(incus, name, gateway)) {
                 out.repaired().accept("DNS settings updated", "/etc/resolv.conf in " + name + " names the bridge's DNS server now.");
             }
         } catch (Exception ignored) {

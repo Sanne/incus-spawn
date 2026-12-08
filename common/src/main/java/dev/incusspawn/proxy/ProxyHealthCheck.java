@@ -8,6 +8,7 @@ import io.hyperfoil.tools.jjq.value.JqValues;
 import dev.incusspawn.BuildInfo;
 import dev.incusspawn.Environment;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.BridgeRead;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -108,7 +109,20 @@ public final class ProxyHealthCheck {
     /** What refreshes an expired Claude OAuth token: the one Claude credential step. */
     public static final String OAUTH_AUTH_HINT = "isx account add " + dev.incusspawn.config.SpawnConfig.ClaudeConfig.NAMESPACE;
 
-    private record HealthResult(boolean healthy, boolean dnsConfigured) {}
+    /** What {@code /health} answered: the parsed answer when it was a 200, else null. */
+    private record HealthResult(boolean healthy, boolean dnsConfigured, ProxyInfo info) {
+        static final HealthResult NONE = new HealthResult(false, false, null);
+    }
+
+    /**
+     * A health check's outcome, with where the proxy answered and what it answered, so that
+     * {@link #checkOrWarn} judges drift from the same answer rather than asking again.
+     * {@code address} and {@code info} are null unless the proxy answered.
+     */
+    private record Health(ProxyStatus status, String address, ProxyInfo info) {}
+
+    /** The health port asked; only a test (common test-jar) points it elsewhere. */
+    static volatile int healthPort = ProxyConfig.DEFAULT_HEALTH_PORT;
 
     private ProxyHealthCheck() {}
 
@@ -153,8 +167,13 @@ public final class ProxyHealthCheck {
 
     /** The IP to query for health checks: localhost on macOS, bridge gateway on Linux. */
     public static String healthAddress(IncusClient incus) {
+        return healthAddress(BridgeRead.of(incus));
+    }
+
+    /** {@link #healthAddress(IncusClient)} from a flow's one read of the bridge. */
+    static String healthAddress(BridgeRead bridge) {
         return dev.incusspawn.Platform.isMacOS()
-                ? "127.0.0.1" : ProxyConfig.resolveGatewayIp(incus);
+                ? "127.0.0.1" : ProxyConfig.resolveGatewayIp(bridge);
     }
 
     /** {@link #healthAddress(IncusClient)} for a proxy that already knows its gateway. */
@@ -162,17 +181,21 @@ public final class ProxyHealthCheck {
         return dev.incusspawn.Platform.isMacOS() ? "127.0.0.1" : gatewayIp;
     }
 
-    private record CacheEntry(IncusClient client, ProxyStatus status, long timestamp) {}
+    private record CacheEntry(IncusClient client, Health health, long timestamp) {}
     private static volatile CacheEntry cache;
     private static final long CACHE_TTL_MS = 2000;
 
     public static ProxyStatus check(IncusClient incus) {
+        return health(incus, BridgeRead.of(incus)).status();
+    }
+
+    private static Health health(IncusClient incus, BridgeRead bridge) {
         var entry = cache;
         if (entry != null && entry.client == incus
                 && (System.currentTimeMillis() - entry.timestamp) < CACHE_TTL_MS) {
-            return entry.status;
+            return entry.health;
         }
-        var result = checkUncached(incus);
+        var result = checkUncached(incus, bridge);
         cache = new CacheEntry(incus, result, System.currentTimeMillis());
         return result;
     }
@@ -214,24 +237,25 @@ public final class ProxyHealthCheck {
         return false;
     }
 
-    private static ProxyStatus checkUncached(IncusClient incus) {
+    private static Health checkUncached(IncusClient incus, BridgeRead bridge) {
         if (dev.incusspawn.Platform.isMacOS()) {
             var result = checkHealth("127.0.0.1");
-            if (result.healthy()) {
-                return result.dnsConfigured() ? ProxyStatus.RUNNING : ProxyStatus.WAITING_FOR_DNS;
-            }
+            if (result.healthy()) return answered("127.0.0.1", result);
         }
-        var gatewayIp = ProxyConfig.resolveGatewayIp(incus);
+        var gatewayIp = ProxyConfig.resolveGatewayIp(bridge);
         var result = checkHealth(gatewayIp);
-        if (result.healthy()) {
-            return result.dnsConfigured() ? ProxyStatus.RUNNING : ProxyStatus.WAITING_FOR_DNS;
-        }
+        if (result.healthy()) return answered(gatewayIp, result);
         var dnsOverrides = ProxyConfig.getDnsOverrides(incus);
         if (!dnsOverrides.isEmpty() && dnsOverrides.contains("address=/")) {
-            return listensOnFormerGateway(dnsOverrides, gatewayIp)
-                    ? ProxyStatus.STALE_GATEWAY : ProxyStatus.STALE_DNS;
+            return new Health(listensOnFormerGateway(dnsOverrides, gatewayIp)
+                    ? ProxyStatus.STALE_GATEWAY : ProxyStatus.STALE_DNS, null, null);
         }
-        return ProxyStatus.NOT_RUNNING;
+        return new Health(ProxyStatus.NOT_RUNNING, null, null);
+    }
+
+    private static Health answered(String address, HealthResult result) {
+        return new Health(result.dnsConfigured() ? ProxyStatus.RUNNING : ProxyStatus.WAITING_FOR_DNS,
+                address, result.info());
     }
 
     /**
@@ -296,17 +320,17 @@ public final class ProxyHealthCheck {
 
     private static HealthResult checkHealth(String addr) {
         try {
-            var url = URI.create("http://" + addr + ":" + ProxyConfig.DEFAULT_HEALTH_PORT + "/health").toURL();
+            var url = URI.create("http://" + addr + ":" + healthPort + "/health").toURL();
             var conn = (HttpURLConnection) url.openConnection();
             conn.setConnectTimeout(500);
             conn.setReadTimeout(500);
             conn.setRequestMethod("GET");
-            if (conn.getResponseCode() != 200) return new HealthResult(false, false);
-            var body = new String(conn.getInputStream().readAllBytes());
+            if (conn.getResponseCode() != 200) return HealthResult.NONE;
+            var body = new String(conn.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
             var info = parseProxyInfo(body);
-            return new HealthResult(true, info.dnsConfigured());
+            return new HealthResult(true, info.dnsConfigured(), info);
         } catch (Exception e) {
-            return new HealthResult(false, false);
+            return HealthResult.NONE;
         }
     }
 
@@ -553,20 +577,30 @@ public final class ProxyHealthCheck {
     }
 
     public static boolean checkOrWarn(IncusClient incus) {
-        var status = check(incus);
+        return checkOrWarn(incus, BridgeRead.of(incus));
+    }
+
+    /**
+     * {@link #checkOrWarn(IncusClient)} from a flow's one read of the bridge, which the flow's
+     * other steps share. A proxy that answered at once is judged for drift from that answer;
+     * one that had to be waited for is asked again, since its answer changed.
+     */
+    public static boolean checkOrWarn(IncusClient incus, BridgeRead bridge) {
+        var health = health(incus, bridge);
+        var status = health.status();
         if (status == ProxyStatus.RUNNING) {
-            warnIfDrifted(incus);
+            warnIfDrifted(incus, health.address(), health.info());
             return true;
         }
         if (status == ProxyStatus.WAITING_FOR_DNS) {
-            if (waitForDns(incus)) { warnIfDrifted(incus); return true; }
+            if (waitForDns(bridge, BuildOutput.bound())) { warnIfDrifted(incus, bridge); return true; }
             warnRefusal(ProxyStatus.WAITING_FOR_DNS);
             return false;
         }
-        if (serviceRestartCanHelp(status) && tryAutoRestart(incus)) {
-            if (waitForDns(incus)) { warnIfDrifted(incus); return true; }
+        if (serviceRestartCanHelp(status) && tryAutoRestart(incus, bridge, BuildOutput.bound())) {
+            if (waitForDns(bridge, BuildOutput.bound())) { warnIfDrifted(incus, bridge); return true; }
         }
-        warnRefusal(check(incus));
+        warnRefusal(health(incus, bridge).status());
         return false;
     }
 
@@ -594,8 +628,12 @@ public final class ProxyHealthCheck {
      * warnings, and the refusal before init as an error.
      */
     public static boolean tryAutoRestart(IncusClient incus, Output out) {
+        return tryAutoRestart(incus, BridgeRead.of(incus), out);
+    }
+
+    private static boolean tryAutoRestart(IncusClient incus, BridgeRead bridge, Output out) {
         if (!ProxyService.isInstalled()) return false;
-        var addr = healthAddress(incus);
+        var addr = healthAddress(bridge);
         out.note("Proxy is not reachable, restarting service");
         // A restart refused until init runs has said why, and has nothing to wait for.
         var restarted = ProxyService.restartIfUnhealthy(addr, out);
@@ -639,7 +677,11 @@ public final class ProxyHealthCheck {
 
     /** Wait for the proxy's DNS overrides: progress as notes to {@code out}, a timeout as a warning. */
     public static boolean waitForDns(IncusClient incus, Output out) {
-        var addr = healthAddress(incus);
+        return waitForDns(BridgeRead.of(incus), out);
+    }
+
+    private static boolean waitForDns(BridgeRead bridge, Output out) {
+        var addr = healthAddress(bridge);
         var result = checkHealth(addr);
         if (result.healthy() && result.dnsConfigured()) return true;
         if (!result.healthy()) return false;
@@ -662,10 +704,10 @@ public final class ProxyHealthCheck {
         return false;
     }
 
-    static void warnIfDrifted(IncusClient incus) {
+    private static void warnIfDrifted(IncusClient incus, BridgeRead bridge) {
         String address;
         try {
-            address = healthAddress(incus);
+            address = healthAddress(bridge);
         } catch (Exception e) {
             return;
         }
@@ -685,8 +727,13 @@ public final class ProxyHealthCheck {
     }
 
     private static void warnIfDrifted(IncusClient incus, String address) {
+        warnIfDrifted(incus, address, null);
+    }
+
+    /** @param answered what the proxy at {@code address} has just answered, or null to ask it */
+    private static void warnIfDrifted(IncusClient incus, String address, ProxyInfo answered) {
         try {
-            var info = fetchProxyInfo(address);
+            var info = answered != null ? answered : fetchProxyInfo(address);
             var report = assessDrift(info);
             if (report.isEmpty()) return;
             // Asked silently: ProxyService.initComplete() reports an error, and the warning says what init does instead

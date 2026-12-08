@@ -158,7 +158,7 @@ class BranchFlowCredentialsTest {
     void preflightRefusesABranchWhoseAccountHasNoKey() throws Exception {
         // The CLI's path: the selection preflight stamps, --account included, is what is checked.
         var original = BranchFlow.proxyHealthCheck;
-        BranchFlow.proxyHealthCheck = incus -> true;
+        BranchFlow.proxyHealthCheck = (incus, bridge) -> true;
         try {
             var defs = defs("name: tpl-dev\ntools:\n  - pi: {provider: openai}\n");
             var request = new BranchFlow.Request("tpl-dev", "dev-2", false, false,
@@ -184,7 +184,7 @@ class BranchFlowCredentialsTest {
     private static BranchFlow.Preflight preflight(FakeIncusDaemon daemon, Map<String, ImageDef> defs,
                                                   List<String> overrides, BranchFlow.MissingAccounts ask) {
         var original = BranchFlow.proxyHealthCheck;
-        BranchFlow.proxyHealthCheck = incus -> true;
+        BranchFlow.proxyHealthCheck = (incus, bridge) -> true;
         try {
             var request = new BranchFlow.Request("tpl-dev", "dev-2", false, false,
                     dev.incusspawn.config.NetworkMode.FULL, null, null, null, null, overrides, false, Map.of());

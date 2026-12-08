@@ -93,7 +93,7 @@ class McpClientRegistrationStartTest {
         var request = new BranchFlow.Request(NAME, "copy", false, false, NetworkMode.PROXY_ONLY,
                 null, null, null, null, List.of(), true, Map.of(), mcpClient);
         var original = BranchFlow.proxyHealthCheck;
-        BranchFlow.proxyHealthCheck = i -> true;
+        BranchFlow.proxyHealthCheck = (i, bridge) -> true;
         try {
             BranchFlow.create(incus, BranchFlow.preflight(incus, request, Map.of()));
         } finally {

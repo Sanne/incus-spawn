@@ -12,6 +12,7 @@ import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.BridgeAddress;
+import dev.incusspawn.incus.BridgeRead;
 import dev.incusspawn.incus.BridgeSubnetCheck;
 import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.incus.FirewallDetector;
@@ -57,8 +58,11 @@ public final class BranchFlow {
     private BranchFlow() {}
 
 
-    /** Whether the proxy is up, warning if not; replaced by tests, which have no proxy. */
-    static java.util.function.Predicate<IncusClient> proxyHealthCheck = ProxyHealthCheck::checkOrWarn;
+    /**
+     * Whether the proxy is up, warning if not, from the branch's one read of the bridge; replaced
+     * by tests, which have no proxy.
+     */
+    static java.util.function.BiPredicate<IncusClient, BridgeRead> proxyHealthCheck = ProxyHealthCheck::checkOrWarn;
 
     /** The session's environment, which GUI passthrough reads; replaced by tests, so a branch can lack one anywhere. */
     static java.util.function.Supplier<Map<String, String>> environment = System::getenv;
@@ -350,14 +354,19 @@ public final class BranchFlow {
                             dev.incusspawn.config.SpawnConfig settings,
                             JqValue sourceInstance, String template, Defaults defaults,
                             IncusClient.NicDevice proxyOnlyNic, IncusClient.PoolUsage poolUsage,
-                            String subnetDiagnostic) {
+                            String subnetDiagnostic, BridgeRead bridge) {
         public Preflight(Request request, Map<String, ImageDef> defs,
                          Map<String, String> accounts, Map<String, AccountOrigin> accountOrigins,
                          dev.incusspawn.config.SpawnConfig settings,
                          JqValue sourceInstance, String template, Defaults defaults,
                          IncusClient.NicDevice proxyOnlyNic, IncusClient.PoolUsage poolUsage) {
             this(request, defs, accounts, accountOrigins, settings, sourceInstance, template, defaults,
-                    proxyOnlyNic, poolUsage, null);
+                    proxyOnlyNic, poolUsage, null, null);
+        }
+
+        /** The bridge as preflight read it, or a read of its own for one made without it. */
+        BridgeRead bridgeOf(IncusClient incus) {
+            return bridge != null ? bridge : BridgeRead.of(incus);
         }
     }
 
@@ -464,12 +473,15 @@ public final class BranchFlow {
         }
 
         String subnetDiagnostic = null;
+        // Read once when first asked, by the health check, the subnet check, the proxy-only ACL
+        // and the branch's configuration, so an airgapped branch reads nothing
+        var bridge = BridgeRead.of(incus);
         if (req.networkMode() != NetworkMode.AIRGAP) {
-            if (!proxyHealthCheck.test(incus)) {
+            if (!proxyHealthCheck.test(incus, bridge)) {
                 throw new BranchException("the isx proxy is not running; "
                         + "run 'isx doctor' to diagnose.", true);
             }
-            subnetDiagnostic = BridgeSubnetCheck.warnIfConflictDiagnostic(incus);
+            subnetDiagnostic = BridgeSubnetCheck.warnIfConflictDiagnostic(bridge);
             FirewallDetector.warnIfNotRunning();
             checkCaMismatch(incus, sourceInstance, req.source());
             credError = missingCredentials(config, accounts.inherited(), accounts.accounts(), defs,
@@ -507,7 +519,7 @@ public final class BranchFlow {
             try {
                 ProxyOnlyAcl.requireOneNic("'" + req.source() + "', the source of this proxy-only branch,", asBranched,
                         "Remove the device from it or its profile, or use full network or --airgap.");
-                ProxyOnlyAcl.ensure(incus, BridgeAddress.require(incus).gateway());
+                ProxyOnlyAcl.ensure(incus, bridge.require().gateway());
             } catch (ProxyOnlyAcl.NotEnforceableException e) {
                 throw new BranchException(e.getMessage());
             } catch (RuntimeException e) {
@@ -520,7 +532,7 @@ public final class BranchFlow {
         var defaults = defaultsFor(req.source(), sourceInstance, defs);
         return new Preflight(withMcpClient(req, defaults), defs, accounts.accounts(), accounts.origins(), config,
                 sourceInstance, accounts.inherited().template(), defaults, proxyOnlyNic, poolUsage,
-                subnetDiagnostic);
+                subnetDiagnostic, bridge);
     }
 
     /**
@@ -720,7 +732,7 @@ public final class BranchFlow {
         var machineType = defaults.machineType();
         InstanceLifecycle.configureBranch(incus, name, new InstanceLifecycle.BranchSettings(
                 cpu, memory, disk, networkMode, source, preflight.accounts(),
-                preflight.accountOrigins(), enableKvm, req.extraConfig(), req.start()));
+                preflight.accountOrigins(), enableKvm, req.extraConfig(), req.start()), preflight.bridgeOf(incus));
         announceAccountSelection(preflight.accounts());
         InstanceLifecycle.integrateWithHost(incus, name, InstanceType.INSTANCE, machineType,
                 preflight.settings(), preflight.defs());

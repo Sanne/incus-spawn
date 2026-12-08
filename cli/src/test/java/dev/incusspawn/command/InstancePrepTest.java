@@ -100,6 +100,7 @@ class InstancePrepTest {
                      org.mockito.Mockito.CALLS_REAL_METHODS)) {
             network.when(() -> dev.incusspawn.lifecycle.InstanceNetwork.fixStaticIpIfNeeded(
                     org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(NAME),
+                    org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(),
                     org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(moves);
             lifecycle.when(() -> dev.incusspawn.lifecycle.InstanceLifecycle.startForUse(
                     org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(NAME),
@@ -208,7 +209,8 @@ class InstancePrepTest {
                 org.mockito.ArgumentMatchers.anyMap());
         try (var health = org.mockito.Mockito.mockStatic(dev.incusspawn.proxy.ProxyHealthCheck.class,
                 org.mockito.Mockito.CALLS_REAL_METHODS)) {
-            health.when(() -> dev.incusspawn.proxy.ProxyHealthCheck.checkOrWarn(org.mockito.ArgumentMatchers.any()))
+            health.when(() -> dev.incusspawn.proxy.ProxyHealthCheck.checkOrWarn(org.mockito.ArgumentMatchers.any(),
+                            org.mockito.ArgumentMatchers.any()))
                     .thenReturn(true);
             InstancePrep.prepareWithInstance(incus, NAME, RecordingOutput.QUIET);
         }
@@ -220,15 +222,18 @@ class InstancePrepTest {
         assertEquals(1, daemon.execs().size(), () -> "resolv.conf's check alone: " + daemon.execs());
         assertEquals(List.of(NAME + " start"), daemon.stateActions());
         var instance = "/1.0/instances/" + NAME;
-        // The whole preparation, fewer an improvement: lower it. The read, the bridge subnet check
-        // (Linux only), the secret's hash, the start and its wait, the boot's read and stamp, then
-        // resolv.conf's bridge lookup and exec; each exec is its POST, a WebSocket per fd and its wait
+        // The whole preparation, fewer an improvement: lower it. The read, the one bridge read
+        // (the subnet check's on Linux, else resolv.conf's), the secret's hash, the start and its
+        // wait, the boot's read and stamp, then resolv.conf's exec; each exec is its POST, a
+        // WebSocket per fd and its wait
+        var bridge = "GET /1.0/networks/incusbr0";
         var expected = new ArrayList<>(List.of("GET " + instance));
-        if (dev.incusspawn.Platform.isLinux()) expected.add("GET /1.0/networks/incusbr0");
+        if (dev.incusspawn.Platform.isLinux()) expected.add(bridge);
         expected.addAll(List.of("PATCH " + instance,
                 "PUT " + instance + "/state", "GET /1.0/operations/op-1/wait?timeout=120",
-                "GET " + instance, "PATCH " + instance,
-                "GET /1.0/networks/incusbr0", "POST " + instance + "/exec", EXEC_WAIT + "<bounded>"));
+                "GET " + instance, "PATCH " + instance));
+        if (!dev.incusspawn.Platform.isLinux()) expected.add(bridge);
+        expected.addAll(List.of("POST " + instance + "/exec", EXEC_WAIT + "<bounded>"));
         // The read is bounded: its wait asks for what is left of its limit, rounded down, never the default 120 s
         var waits = requests.stream().filter(r -> r.startsWith(EXEC_WAIT)).toList();
         assertEquals(1, waits.size(), waits::toString);
@@ -239,6 +244,31 @@ class InstancePrepTest {
     }
 
     private static final String EXEC_WAIT = "GET /1.0/operations/exec-1/wait?timeout=";
+
+    /**
+     * {@code isx shell} into a running container with the real proxy health check: the health
+     * check, its drift check, the subnet check and resolv.conf each read the bridge, and the drift
+     * check asked {@code /health} a second time. One read of each answers them all.
+     */
+    @Test
+    void aShellReadsTheBridgeOnceAndAsksTheProxyOnce() throws Exception {
+        var config = IsolatedHome.seed(WITH_TOKEN);
+        var daemon = new FakeIncusDaemon().instance(NAME, "container", "Running", Map.of(
+                        Metadata.PARENT, "dev-template",
+                        Metadata.PROFILE, "dev-template",
+                        Metadata.ACCOUNT_IDENTITY_VERIFIED, "true",
+                        Metadata.accountIdentityKey("github"), new GhSetup().bakedAccountIdentity(config, "me")))
+                .ipFiltering(NAME, "true")
+                .network("incusbr0", Map.of("ipv4.address", "127.0.0.1/24"))
+                .execOutput("resolv.conf", "nameserver 127.0.0.1\n");
+        try (var health = dev.incusspawn.proxy.HealthEndpoint.serve()) {
+            InstancePrep.prepareWithInstance(daemon.client(), NAME, RecordingOutput.QUIET);
+            assertEquals(1, health.asked(), "the drift check judges the health check's own answer");
+        }
+
+        var bridgeReads = daemon.requests().stream().filter("GET /1.0/networks/incusbr0"::equals).count();
+        assertEquals(1, bridgeReads, () -> String.join("\n", daemon.requests()));
+    }
 
     private static InstancePrep.Notices notices(Output out) {
         return new InstancePrep.Notices(out, (title, detail) -> { });

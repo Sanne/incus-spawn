@@ -11,6 +11,7 @@ import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.git.AutoRemoteService;
 import dev.incusspawn.incus.BridgeAddress;
+import dev.incusspawn.incus.BridgeRead;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.ExecOutputTooLargeException;
 import dev.incusspawn.incus.ExecTimeLimitException;
@@ -103,12 +104,20 @@ public final class InstanceLifecycle {
      * device, the instance is read and the update built again ({@link IncusClient#retryWhileChanged}).
      */
     public static void configureBranch(IncusClient incus, String name, BranchSettings settings) {
+        configureBranch(incus, name, settings, BridgeRead.of(incus));
+    }
+
+    /**
+     * {@link #configureBranch(IncusClient, String, BranchSettings)} with the branch's one read of
+     * the bridge, which its preflight has usually made already for the proxy's health check.
+     */
+    public static void configureBranch(IncusClient incus, String name, BranchSettings settings, BridgeRead bridgeRead) {
         var mode = settings.networkMode();
         if (mode == NetworkMode.AIRGAP) BuildOutput.step("Enabling network airgap.");
         if (mode == NetworkMode.PROXY_ONLY) BuildOutput.step("Configuring proxy-only network.");
         // One read gives the gateway, the subnet to allocate from and the prefix to push; none of
         // it depends on the instance, so a retry does not read it again
-        var bridge = mode == NetworkMode.AIRGAP ? null : BridgeAddress.require(incus);
+        var bridge = mode == NetworkMode.AIRGAP ? null : bridgeRead.require();
         IncusClient.retryWhileChanged(() -> configureBranchOnce(incus, name, settings, bridge));
     }
 

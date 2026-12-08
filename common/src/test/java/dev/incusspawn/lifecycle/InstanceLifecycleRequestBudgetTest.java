@@ -207,7 +207,7 @@ class InstanceLifecycleRequestBudgetTest {
                 null, null, null, null, List.of(), true, Map.of());
         // A non-airgapped branch checks the host's proxy first; this host may not run one.
         var original = BranchFlow.proxyHealthCheck;
-        BranchFlow.proxyHealthCheck = i -> true;
+        BranchFlow.proxyHealthCheck = (i, bridge) -> true;
         try {
             var preflight = BranchFlow.preflight(incus, request, Map.of());
             BranchFlow.create(incus, preflight);
@@ -220,6 +220,27 @@ class InstanceLifecycleRequestBudgetTest {
         assertEquals(List.of("GET /1.0/instances/" + NAME, "PATCH /1.0/instances/" + NAME), afterStart,
                 () -> "the CA check must not read the instance again and resolv.conf runs inside setupRuntime:\n"
                         + String.join("\n", requests));
+    }
+
+    @Test
+    void aBranchReadsTheBridgeOnceAndAsksTheProxyOnce() throws Exception {
+        // The proxy's health check, its drift check, the subnet check and the branch's
+        // configuration each read the bridge (a proxy-only branch's ACL a fifth time), and the
+        // drift check asked /health again, where one of each answers them all. The health check
+        // is the real one, against a proxy answering on the bridge's address.
+        var daemon = new FakeIncusDaemon().container("dev-0", Map.of(Metadata.PROFILE, "tpl-dev"))
+                .network("incusbr0", Map.of("ipv4.address", "127.0.0.1/24"));
+        var incus = spy(daemon.client());
+        doReturn("").when(incus).pollUntilReadyOutput(eq(NAME), anyInt(), anyMap(), any(String[].class));
+        var request = new BranchFlow.Request("dev-0", NAME, false, false, NetworkMode.FULL,
+                null, null, null, null, List.of(), true, Map.of());
+        try (var health = dev.incusspawn.proxy.HealthEndpoint.serve()) {
+            BranchFlow.create(incus, BranchFlow.preflight(incus, request, Map.of()));
+            assertEquals(1, health.asked(), "the drift check judges the health check's own answer");
+        }
+
+        var bridgeReads = daemon.requests().stream().filter("GET /1.0/networks/incusbr0"::equals).count();
+        assertEquals(1, bridgeReads, () -> String.join("\n", daemon.requests()));
     }
 
     @Test
@@ -239,7 +260,7 @@ class InstanceLifecycleRequestBudgetTest {
                 null, null, null, null, List.of(), true, Map.of());
         // A non-airgapped branch checks the host's proxy first; this host may not run one.
         var original = BranchFlow.proxyHealthCheck;
-        BranchFlow.proxyHealthCheck = i -> true;
+        BranchFlow.proxyHealthCheck = (i, bridge) -> true;
         try {
             BranchFlow.create(incus, BranchFlow.preflight(incus, request, Map.of()));
         } finally {

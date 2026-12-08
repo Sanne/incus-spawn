@@ -156,6 +156,11 @@ A shorthand such as `10.1`, or an IPv4-mapped `::ffff:10.99.0.1`, parses as the 
 The override is also the bind address of the proxy listener; credential injection additionally requires a registered source address and its current namespace proof.
 The proxy serves the bridge gateway and nothing else, because that is where every `isx` command looks for it: health checks, auto-restart, `isx list`, doctor and the CLI's bridge DNS writers all resolve the address with `ProxyConfig.resolveGatewayIp()`, the bridge's gateway or, when the bridge cannot be read, the one `isx init` cached.
 A proxy anywhere else was reported down, restarted beside itself, and had its DNS block pointed back at the bridge (#933).
+On the shell and branch paths, one `BridgeRead` answers every step that needs the bridge: the health check, the subnet conflict check, resolv.conf, the proxy-only ACL and the branch's configuration.
+Each step read the bridge for itself before, four or five reads in one flow, and the drift check asked `/health` a second time where it now judges the health check's own answer.
+The read is made when a step first asks, so an airgapped flow does not read the bridge at all, and a failed read is thrown to every step that asks, as each step's own read would have failed.
+A bridge that moves while one flow runs is seen by the next flow, as it was when the reads were a second apart.
+The budgets keep the real health check (`InstanceLifecycleRequestBudgetTest`, `InstancePrepTest`).
 So on Linux, when Incus reports the bridge's address, the override must equal it (`BridgeAddress.read()`, never the cached one), and anything else is `EXIT_CONFIG`.
 The override's one use is the bridge's address when Incus cannot report it (#892).
 Then it must equal the gateway `isx init` cached, if there is one, else `EXIT_CONFIG`.

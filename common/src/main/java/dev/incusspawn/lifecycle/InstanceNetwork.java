@@ -4,6 +4,7 @@ import io.hyperfoil.tools.jjq.value.JqObject;
 import io.hyperfoil.tools.jjq.value.JqValue;
 import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.incus.BridgeAddress;
+import dev.incusspawn.incus.BridgeRead;
 import dev.incusspawn.incus.CidrUtils;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
@@ -597,9 +598,19 @@ public final class InstanceNetwork {
     public static boolean fixStaticIpIfNeeded(IncusClient incus, String name,
                                               Output output,
                                               MachineType machineType) {
-        var storedIp = incus.configGet(name, Metadata.STATIC_IP);
+        return fixStaticIpIfNeeded(incus, name, incus.configGet(name, Metadata.STATIC_IP), BridgeRead.of(incus),
+                output, machineType);
+    }
+
+    /**
+     * {@link #fixStaticIpIfNeeded(IncusClient, String, Output, MachineType)} for a caller that has
+     * read the instance's {@link Metadata#STATIC_IP} ({@code storedIp}) and holds its flow's one
+     * read of the bridge ({@code isx shell}'s preparation).
+     */
+    public static boolean fixStaticIpIfNeeded(IncusClient incus, String name, String storedIp, BridgeRead bridgeRead,
+                                              Output output, MachineType machineType) {
         if (storedIp.isEmpty()) return false;
-        var bridge = BridgeAddress.read(incus);
+        var bridge = bridgeRead.address();
         return bridge.isPresent() && fixStaticIp(incus, name, storedIp, bridge.get(), output, machineType);
     }
 

@@ -24,8 +24,7 @@ public record BridgeAddress(String gateway, CidrUtils.Cidr subnet) {
 
     /** The bridge's address; throws if it has none, since nothing can be addressed without it. */
     public static BridgeAddress require(IncusClient incus) {
-        return read(incus).orElseThrow(() ->
-                new IncusException("Bridge " + BRIDGE + " has no ipv4.address configured"));
+        return BridgeRead.of(incus).require();
     }
 
     /**

@@ -6,6 +6,7 @@ import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.vm.VmNetwork;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.BridgeAddress;
+import dev.incusspawn.incus.BridgeRead;
 import dev.incusspawn.incus.FirewalldCheck;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.Metadata;
@@ -116,9 +117,14 @@ public final class ProxyConfig {
     }
 
     public static String resolveGatewayIp(IncusClient incus) {
+        return resolveGatewayIp(BridgeRead.of(incus));
+    }
+
+    /** {@link #resolveGatewayIp(IncusClient)} from a flow's one read of the bridge. */
+    public static String resolveGatewayIp(BridgeRead read) {
         Optional<BridgeAddress> bridge;
         try {
-            bridge = BridgeAddress.read(incus);
+            bridge = read.address();
         } catch (RuntimeException e) {
             return cachedGatewayIp(e);
         }
