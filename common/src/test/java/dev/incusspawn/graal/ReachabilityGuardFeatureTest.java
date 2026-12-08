@@ -70,9 +70,9 @@ class ReachabilityGuardFeatureTest {
     }
 
     /**
-     * The CLI's ArC check names a class the native build never finds while the CLI stays CDI-free,
-     * so its name is checked here, where the tests' class path holds ArC: a renamed class would
-     * leave the check passing with ArC in the image.
+     * The CLI's ArC checks name classes the native build never finds while the CLI stays CDI-free,
+     * so their names are checked here, where the tests' class path holds ArC: a renamed class would
+     * leave its check passing with ArC in the image.
      */
     @Test
     void theCdiCheckNamesAClassArcHas() throws Exception {
