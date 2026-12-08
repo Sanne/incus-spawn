@@ -1152,6 +1152,8 @@ public class Tui {
             // The event log read off the UI thread may find more for the Work tab's search
             refilterIfStale();
             repaint |= tickLiveRefresh(tableState);
+            // An account change that ended while another dialog covered the details reads them again
+            refreshDetailAccountsIfStale();
             repaint |= applyDetailFiles();
             return repaint || pendingStatusMessage.get() != null
                     || (warningLog.hasUnannounced() && canAnnounceWarnings())
@@ -1472,6 +1474,8 @@ public class Tui {
             detailMcpScope = null;
             detailRegisteredWith = List.of();
             instanceDetail.filesRead = false;
+            // This read covers an account change that ended while the details were closed
+            detailAccountsStale.set(false);
             readDetailFiles(selected);
             mode = Mode.INSTANCE_DETAIL;
             return true;
@@ -3766,7 +3770,8 @@ public class Tui {
     }
 
     private void refreshDetailAccountsIfStale() {
-        if (detailAccountsStale.getAndSet(false) && mode == Mode.INSTANCE_DETAIL) {
+        // Kept while another dialog covers the details, so a refresh after it still re-reads them
+        if (mode == Mode.INSTANCE_DETAIL && detailAccountsStale.getAndSet(false)) {
             var selected = selectedEntry(instanceTableState);
             if (selected != null) readDetailFiles(selected);
         }

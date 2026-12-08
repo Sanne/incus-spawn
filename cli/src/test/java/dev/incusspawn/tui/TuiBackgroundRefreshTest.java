@@ -220,6 +220,37 @@ class TuiBackgroundRefreshTest {
     }
 
     /**
+     * An account change that ends while the edit dialog covers the details is shown once the
+     * person is back in them, without waiting for a refresh that may never come.
+     */
+    @Test
+    void anAccountChangeEndingUnderTheEditDialogShowsOnceBackInTheDetails() throws Exception {
+        var daemon = new FakeIncusDaemon().instance("ws", "container", "Stopped", branchWithGithub("work"));
+        var tui = openTui(daemon, new ArrayList<>(), false);
+        var reads = new ArrayList<Runnable>();
+        tui.detailFilesReader = reads::add;
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.TAB), runner);
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.F3), runner);
+        reads.removeFirst().run();
+        tui.handleEvent(TickEvent.of(1), runner);
+        assertEquals("work", shownGithubAccount(tui));
+
+        tui.handleEvent(KeyEvent.ofChar('p'), runner);
+        // The change's task ends while the edit dialog covers the details
+        daemon.instance("ws", "container", "Stopped", branchWithGithub("home"));
+        tui.detailAccountsStale.set(true);
+        tui.handleEvent(TickEvent.of(2), runner);
+        assertEquals(List.of(), reads, "nothing is read while the details are covered");
+
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.ESCAPE), runner);
+        tui.handleEvent(TickEvent.of(3), runner);
+        assertEquals(1, reads.size(), "back in the details, they are read again");
+        reads.removeFirst().run();
+        tui.handleEvent(TickEvent.of(4), runner);
+        assertEquals("home", shownGithubAccount(tui), "the details show the account the change set");
+    }
+
+    /**
      * A purpose or a name changed in the edit dialog changes nothing on disk, so the listing is
      * refreshed by the light path off the UI thread, never by a full reload on the keypress.
      */
