@@ -241,10 +241,12 @@ public class Tui {
      * What the details read for {@code instance}: {@code config} null when config.yaml could not
      * be read, {@code stamps} null when Incus could not be asked for the instance's own stamps,
      * {@code trusted} and {@code mcpTemplates} null for an instance that is no coordinator, or
-     * when the definitions or {@code mcp.yaml} could not be read. {@code registeredWith} is what
-     * the host integrations' record files name.
+     * when the definitions or {@code mcp.yaml} could not be read. {@code coordinator} is whether
+     * the listing showed a coordinator when the read began. {@code registeredWith} is what the host
+     * integrations' record files name.
      */
-    private record DetailFiles(long read, String instance, SpawnConfig config, Map<String, String> stamps,
+    private record DetailFiles(long read, String instance, boolean coordinator, SpawnConfig config,
+                               Map<String, String> stamps,
                                List<String> registeredWith,
                                Map<String, dev.incusspawn.config.ImageDef> trusted, List<String> mcpTemplates) {}
 
@@ -1469,6 +1471,7 @@ public class Tui {
             detailAccountUses = List.of();
             detailMcpScope = null;
             detailRegisteredWith = List.of();
+            instanceDetail.filesRead = false;
             readDetailFiles(selected);
             mode = Mode.INSTANCE_DETAIL;
             return true;
@@ -2870,7 +2873,7 @@ public class Tui {
                     trusted = null;
                 }
             }
-            var files = new DetailFiles(read, name, config, stamps, registeredWith, trusted, templates);
+            var files = new DetailFiles(read, name, coordinator, config, stamps, registeredWith, trusted, templates);
             // Each read runs on its own thread: an older one that ends later never replaces a newer one
             pendingDetailFiles.accumulateAndGet(files,
                     (held, now) -> held == null || now.read() > held.read() ? now : held);
@@ -2888,6 +2891,11 @@ public class Tui {
         detailAccountUses = accountUsesFor(selected, files.config(), files.stamps());
         detailMcpScope = mcpScopeFor(selected, files);
         detailRegisteredWith = files.registeredWith();
+        // A refresh since the read began shows a coordinator the read did not cover: read its files
+        // rather than call them unreadable, and leave MCP control out until then
+        boolean coordinatorNow = selected.mcpCaller() && selected.metadata() != null;
+        instanceDetail.filesRead = files.coordinator() || !coordinatorNow;
+        if (!instanceDetail.filesRead) readDetailFiles(selected);
         return true;
     }
 

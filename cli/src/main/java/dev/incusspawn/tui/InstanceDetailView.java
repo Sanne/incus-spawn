@@ -94,6 +94,8 @@ public final class InstanceDetailView {
      */
     /** How many sessions are being merged for the instance shown, or wait their turn; 0 for none. */
     int merging;
+    /** Whether the TUI's read of the details' files has landed: until then the MCP control row is left out, not called unreadable. */
+    boolean filesRead = true;
 
     void render(dev.tamboui.terminal.Frame frame, dev.tamboui.layout.Rect screen, InstanceInfo selected,
                 List<dev.incusspawn.config.AccountUsage.Use> detailAccountUses, List<String> registeredWith,
@@ -383,7 +385,7 @@ public final class InstanceDetailView {
         rows.add(new DetailRow("Purpose:", info.purpose() == null ? "-" : OutputFormat.oneLine(info.purpose())));
         // #1053: no column for it in the instance table, which has no width to spare.
         rows.addAll(mcpDetailRows(info.mcp()));
-        rows.addAll(mcpControlRows(info.mcpCaller(), mcpScope));
+        if (filesRead) rows.addAll(mcpControlRows(info.mcpCaller(), mcpScope));
         rows.addAll(ownerDetailRows(info.owner(), info.ownerId()));
         rows.addAll(registrationRows(registeredWith));
         // What it did on GitHub and in its agent sessions, each a section of its own (#2292)
