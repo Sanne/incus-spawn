@@ -882,6 +882,26 @@ class SshKeyManagerTest {
         assertFalse(SshKeyManager.exists(), "no key pair is written");
     }
 
+    /** A key a user linked in keeps its target's mode: isx changes only a key file of its own. */
+    @Test
+    void aLinkedPrivateKeyKeepsItsTargetsMode() throws IOException {
+        SshKeyManager.ensureKeyPairExists();
+        var keyFile = tempDir.resolve(".config/incus-spawn/ssh/id_ed25519");
+        var target = tempDir.resolve("elsewhere-key");
+        Files.move(keyFile, target);
+        Files.setPosixFilePermissions(target, PosixFilePermissions.fromString("rw-r-----"));
+        Files.createSymbolicLink(keyFile, target);
+        Files.delete(tempDir.resolve(".config/incus-spawn/ssh/id_ed25519.pub"));
+
+        try {
+            SshKeyManager.ensureKeyPairExists();
+        } catch (RuntimeException ignored) {
+            // What ssh-keygen makes of a group-readable key is not what this test is about
+        }
+
+        assertEquals("rw-r-----", PosixFilePermissions.toString(Files.getPosixFilePermissions(target)));
+    }
+
     @Test
     void concurrentEnsureKeyPairExistsGeneratesOneConsistentKeyPair() throws Exception {
         int threads = 8;
