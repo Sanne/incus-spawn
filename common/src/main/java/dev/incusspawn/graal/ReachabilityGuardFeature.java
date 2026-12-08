@@ -57,9 +57,13 @@ public class ReachabilityGuardFeature implements Feature {
     static final List<String> MACOS_FORBIDDEN_CLASSES = List.of(
             "dev.incusspawn.incus.BtrfsSysfs");
 
-    /** Classes that must stay out of the CLI binary on every OS. */
+    /**
+     * Classes that must stay out of the CLI binary on every OS. {@code Arc} is ArC's public entry,
+     * through which Quarkus starts the CDI container. The CLI does not depend on ArC, so the build
+     * reports it as not on the class path until a dependency brings ArC in, and then checks it.
+     */
     static final List<String> CLI_FORBIDDEN_CLASSES = List.of(
-            "io.quarkus.arc.impl.ArcContainerImpl");
+            "io.quarkus.arc.Arc");
 
     /** CLI/build-only classes in {@code common} that must stay out of the proxy binary on every OS. */
     static final List<String> PROXY_FORBIDDEN_CLASSES = List.of(
@@ -206,7 +210,11 @@ public class ReachabilityGuardFeature implements Feature {
             notFound(className, why, violations);
             return;
         }
-        if (clazz != null && access.isReachable(clazz)) {
+        if (clazz == null) {
+            notOnClassPath(className, why);
+            return;
+        }
+        if (access.isReachable(clazz)) {
             List<String> reachableMethods = new ArrayList<>();
             for (Method m : clazz.getDeclaredMethods()) {
                 if (access.isReachable(m)) {
@@ -230,8 +238,7 @@ public class ReachabilityGuardFeature implements Feature {
             return;
         }
         if (clazz == null) {
-            System.err.printf("[isx-reachability-guard]   ok  %s.%s(..) — class not loaded (%s)%n",
-                    target.className(), target.methodName(), why);
+            notOnClassPath(target.className() + "." + target.methodName() + "(..)", why);
             return;
         }
         List<Method> methods = findConcreteDeclaredMethods(clazz, target.methodName());
@@ -257,6 +264,14 @@ public class ReachabilityGuardFeature implements Feature {
      */
     static boolean isOwn(String className) {
         return className.startsWith("dev.incusspawn.");
+    }
+
+    /**
+     * A JDK or library class that the image's class path does not hold cannot be reached. The line
+     * says "not on the class path" rather than "unreachable", so a check that tests nothing shows.
+     */
+    private static void notOnClassPath(String what, String why) {
+        System.err.printf("[isx-reachability-guard]   ok  %s — not on the class path (%s)%n", what, why);
     }
 
     private static void notFound(String className, String why, List<String> violations) {

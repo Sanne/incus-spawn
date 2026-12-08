@@ -441,6 +441,8 @@ Only `-E<name>` widens it, and `NativeImageInitializationTest` rejects that.
 The guard keeps a backstop anyway — any builder variable that is a credential by name or shape must not appear in the heap — and names the variable while withholding the value, since build logs are often public.
 
 Second, `NativeImageInitializationTest` parses both modules' build arguments — each declared once, in its `resources-filtered/application.properties` — and fails in `mvn test` if one stops deferring a class, stops registering a guard, or passes an environment variable through with `-E`.
+It reads the initialization lists name by name, as GraalVM does: a name applies to that class and to a package's classes, so `dev.incusspawn.RuntimeConstantsOld` does not defer `RuntimeConstants`.
+An `--initialize-at-build-time` name that covers an isx class or package fails it too, since it would run that initializer in the builder.
 It also fails if a pom redefines the list.
 A platform's own arguments join it through placeholders a profile sets (`svm.target.name.args`, `macos.plist.args`), because a pom property overrides the file and a platform's private copy is exercised by no build on the other.
 The CLI's `macos-native` profile carried such a copy until #489, and it had drifted: macOS release builds kept `-R:MaxRAM=128m` after Linux moved to 512m.
@@ -455,6 +457,8 @@ tamboui's Windows terminal must stay out of the CLI on every OS.
 `PanamaBackend` constructs it only when tamboui's `PlatformConstants.isWindows()` is true.
 The CLI initializes `PlatformConstants` at build time, so the build folds that test to false and prunes the class.
 Nothing else keeps it out, so the guard names it.
+The CLI does not depend on ArC, so the build cannot find ArC's `Arc` class and reports it as not on the class path, distinct from a class it found unreachable.
+The check names that stable public class rather than an implementation class, so it still applies if a dependency ever brings ArC in.
 Code reached by mistake still works in the image, so nothing but this guard notices the size and startup work it adds.
 The list of what must be pruned lives in `ReachabilityGuardFeature` alone.
 

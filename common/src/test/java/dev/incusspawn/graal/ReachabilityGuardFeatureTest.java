@@ -65,7 +65,19 @@ class ReachabilityGuardFeatureTest {
         for (var name : ReachabilityGuardFeature.LINUX_FORBIDDEN_CLASSES) {
             assertTrue(ReachabilityGuardFeature.isOwn(name), name);
         }
-        assertFalse(ReachabilityGuardFeature.isOwn("io.quarkus.arc.impl.ArcContainerImpl"));
+        assertFalse(ReachabilityGuardFeature.isOwn("io.quarkus.arc.Arc"));
         assertFalse(ReachabilityGuardFeature.isOwn("java.net.http.HttpClient"));
+    }
+
+    /**
+     * The CLI's ArC check names a class the native build never finds while the CLI stays CDI-free,
+     * so its name is checked here, where the tests' class path holds ArC: a renamed class would
+     * leave the check passing with ArC in the image.
+     */
+    @Test
+    void theCdiCheckNamesAClassArcHas() throws Exception {
+        for (var className : ReachabilityGuardFeature.CLI_FORBIDDEN_CLASSES) {
+            assertNotNull(Class.forName(className, false, getClass().getClassLoader()), className);
+        }
     }
 }
