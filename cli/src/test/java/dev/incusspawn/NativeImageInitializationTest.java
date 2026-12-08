@@ -109,11 +109,17 @@ class NativeImageInitializationTest {
             for (var placeholder : PLATFORM_PLACEHOLDERS) {
                 var values = Pattern.compile("<" + Pattern.quote(placeholder) + ">([^<]*)</").matcher(text);
                 while (values.find()) {
-                    for (var argument : splitArguments(values.group(1))) {
+                    var arguments = splitArguments(values.group(1));
+                    for (var argument : arguments) {
                         assertFalse(argument.startsWith("-E") || argument.startsWith("--initialize-at-build-time"),
                                 argument + " in " + placeholder + " in " + pom + " would undo the list's"
                                         + " environment sanitizing or run-time initialization for that platform.");
                     }
+                    // A value defers nothing the list needs, but it must not defer Platform for
+                    // that platform's build alone.
+                    assertEquals(List.of(), initializationProblems(arguments, List.of()),
+                            placeholder + " in " + pom + " changes the initialization of isx's classes"
+                                    + " for that platform's build alone.");
                 }
             }
         }
