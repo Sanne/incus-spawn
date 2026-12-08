@@ -323,6 +323,9 @@ A frame pipelined with the upgrade request, which the Vert.x 4 proxy relayed, no
 RFC 6455 says a client must wait for the 101, and a test pins the refusal.
 A regression test covering each refused shape pins the behaviour.
 Keepalive pings are sent on both legs, and close codes are propagated.
+A side that reads slowly holds the other back (`MitmProxy.relayFrames`): when one leg's write queue is full, the proxy stops reading the other until it drains.
+Without that, a client that sends faster than upstream reads, or an upstream that streams to a client that stopped reading, would have the proxy queue every frame in its heap, which every instance shares.
+Frames pass in order, so a message split into continuation frames is held back with the rest, and pings, pongs and closes stay each leg's own.
 This is used by Codex CLI, which communicates with `api.openai.com` over WebSocket.
 
 **Intercepted domains:** Built-in: `api.anthropic.com`, `aiplatform.googleapis.com`, `registry-1.docker.io`, `auth.docker.io`, `ghcr.io`, `quay.io`, `repo.maven.apache.org`, `repo1.maven.org`, `plugins.gradle.org`, `services.gradle.org`, `registry.npmjs.org`.

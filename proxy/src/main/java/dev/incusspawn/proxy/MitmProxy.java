@@ -2232,20 +2232,8 @@ public class MitmProxy {
                 }
             });
 
-            clientWs.frameHandler(frame -> {
-                if ((frame.isText() || frame.isBinary() || frame.isContinuation())
-                        && !upstreamWs.isClosed()) {
-                    flow.addRequestBytes(frame.binaryData().length());
-                    upstreamWs.writeFrame(frame);
-                }
-            });
-            upstreamWs.frameHandler(frame -> {
-                if ((frame.isText() || frame.isBinary() || frame.isContinuation())
-                        && !clientWs.isClosed()) {
-                    flow.addResponseBytes(frame.binaryData().length());
-                    clientWs.writeFrame(frame);
-                }
-            });
+            relayFrames(clientWs, upstreamWs, flow::addRequestBytes);
+            relayFrames(upstreamWs, clientWs, flow::addResponseBytes);
 
             clientWs.closeHandler(v -> {
                 flow.end();
@@ -2298,6 +2286,27 @@ public class MitmProxy {
                 upstreamRefused.accept(rejected.getStatus());
             }
             if (!clientWs.isClosed()) clientWs.close((short) 1011, "Upstream connection failed");
+        });
+    }
+
+    /**
+     * Writes each data frame {@code from} reads to {@code to}, in order, fragments included, and
+     * pauses {@code from} while {@code to}'s write queue is full, until it drains: a side that
+     * reads slowly holds the other back, and the proxy never queues more than a write queue of
+     * frames for it. Pings, pongs and closes are each side's own and are not relayed.
+     */
+    static void relayFrames(io.vertx.core.http.WebSocketBase from, io.vertx.core.http.WebSocketBase to,
+                            java.util.function.LongConsumer counted) {
+        from.frameHandler(frame -> {
+            if ((frame.isText() || frame.isBinary() || frame.isContinuation()) && !to.isClosed()) {
+                counted.accept(frame.binaryData().length());
+                to.writeFrame(frame);
+                // Both throw once the socket is closed, and its close handler closes the other
+                if (!to.isClosed() && to.writeQueueFull()) {
+                    from.pause();
+                    to.drainHandler(v -> from.resume());
+                }
+            }
         });
     }
 
