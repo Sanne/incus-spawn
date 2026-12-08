@@ -84,7 +84,7 @@ class TrustBindingsTest {
         var incus = mock(IncusClient.class);
         var container = recordingContainer(incus);
 
-        GuestProvisioning.bindTrustStores(container);
+        new GuestProvisioning.TrustBinding(container).bindTrustStores();
 
         var script = writtenScripts(incus).getFirst();
         assertTrue(script.startsWith("sh -c set -e\n"), script);
@@ -206,7 +206,7 @@ class TrustBindingsTest {
         var incus = mock(IncusClient.class);
         var container = recordingContainer(incus);
 
-        GuestProvisioning.bindTrustStores(container);
+        new GuestProvisioning.TrustBinding(container).bindTrustStores();
 
         var all = String.join("\n", writtenScripts(incus));
         assertTrue(all.contains("cat > '/usr/local/bin/isx-trust'"), all);
@@ -222,7 +222,7 @@ class TrustBindingsTest {
         var incus = mock(IncusClient.class);
         var container = recordingContainer(incus);
 
-        GuestProvisioning.bindTrustStores(container);
+        new GuestProvisioning.TrustBinding(container).bindTrustStores();
 
         var all = String.join("\n", writtenScripts(incus));
         assertTrue(all.contains("cat > '/etc/systemd/system/isx-trust-system.path'"), all);
@@ -251,7 +251,7 @@ class TrustBindingsTest {
             int next = src.indexOf("\n    }\n", start);
             var body = src.substring(start, next < 0 ? src.length() : next);
             int clone = body.lastIndexOf("cloneRepos(container");
-            int bind = body.indexOf("bindTrustStores(container)");
+            int bind = body.indexOf("trust.bindTrustStores()");
             assertTrue(clone >= 0 && bind > clone, method + ": bindTrustStores must follow cloneRepos");
         }
     }
@@ -266,7 +266,7 @@ class TrustBindingsTest {
         for (var method : List.of("void buildFromParent(", "void buildFromScratch(")) {
             int start = src.indexOf(method);
             var body = src.substring(start, src.indexOf("\n    }\n", start));
-            int early = body.indexOf("bindInstalledRuntimes(container)");
+            int early = body.indexOf("trust.bindInstalledRuntimes()");
             assertTrue(early >= 0 && early < body.indexOf("cloneRepos(container"), method + ": bind before cloneRepos");
         }
     }
@@ -323,10 +323,76 @@ class TrustBindingsTest {
         var incus = mock(IncusClient.class);
         var container = recordingContainer(incus);
 
-        GuestProvisioning.bindTrustStores(container);
+        new GuestProvisioning.TrustBinding(container).bindTrustStores();
 
-        verify(incus).execInContainer(eq("test"), eq("agentuser"),
-                startsWith("/usr/local/bin/isx-trust '/home/agentuser/opt' '/home/agentuser/.jdks' "));
+        var all = String.join("\n", writtenScripts(incus));
+        assertTrue(all.contains("su - agentuser -c 'export PATH=/usr/local/sbin:/usr/local/bin:$PATH;"
+                + " /usr/local/bin/isx-trust '\"'\"'/home/agentuser/opt'\"'\"' '\"'\"'/home/agentuser/.jdks'\"'\"' "), all);
+        verify(incus, never()).execInContainer(any(), any(), any());
+    }
+
+    @Test
+    void aBuildWritesTheHelperOnceAndBindsInOneExecEachTime() {
+        // A layer with primes binds before them and the build binds again after them: two execs,
+        // where each was three (the helper's write, root's run, agentuser's run), and one write of
+        // the helper between them.
+        var incus = mock(IncusClient.class);
+        var container = recordingContainer(incus);
+        var trust = new GuestProvisioning.TrustBinding(container);
+
+        trust.bindInstalledRuntimes();
+        trust.bindInstalledRuntimes();
+        trust.bindTrustStores();
+
+        var scripts = writtenScripts(incus);
+        assertEquals(3, scripts.size(), String.join("\n---\n", scripts));
+        verify(incus, never()).execInContainer(any(), any(), any());
+        assertEquals(1, scripts.stream().filter(s -> s.contains("cat > '/usr/local/bin/isx-trust'")).count());
+        assertTrue(scripts.getFirst().contains("cat > '/usr/local/bin/isx-trust'"), "written before the first run");
+        assertTrue(scripts.stream().allMatch(s -> s.contains(GuestProvisioning.RUN_TRUST_HELPER)));
+    }
+
+    @Test
+    void theHelpersTwoRunsAreReportedApartFromOneExec(@TempDir Path tmp) throws Exception {
+        // The framing RUN_TRUST_HELPER prints, read back: root's on stdout, agentuser's on stderr.
+        var exec = new IncusClient.ExecResult(0, "0\nbound /opt/jdk", "1\nisx-trust: /etc/pki/x is missing or empty\nsecond line");
+        var results = GuestProvisioning.trustHelperResults(exec);
+        assertEquals(List.of(new IncusClient.ExecResult(0, "bound /opt/jdk", ""),
+                new IncusClient.ExecResult(1, "isx-trust: /etc/pki/x is missing or empty\nsecond line", "")), results);
+
+        // A template built before isx-trust: the shell's 127, as UpdateAllCommand expects
+        var missing = GuestProvisioning.trustHelperResults(new IncusClient.ExecResult(0, "127\nnot found", "127\nnot found"));
+        assertEquals(127, missing.getFirst().exitCode());
+
+        // An exec that did not run the script through is one failure, with what it said
+        var broken = GuestProvisioning.trustHelperResults(new IncusClient.ExecResult(-1, "", "websocket closed"));
+        assertEquals(List.of(new IncusClient.ExecResult(-1, "", "websocket closed")), broken);
+
+        // And the script itself prints that framing, run here in a real shell
+        // Here as this user: no agentuser to switch to
+        var script = GuestProvisioning.RUN_TRUST_HELPER.replace("/usr/local/bin/isx-trust", tmp.resolve("isx-trust").toString())
+                .replace("su - agentuser -c ", "sh -c ");
+        Files.writeString(tmp.resolve("isx-trust"), "#!/bin/sh\necho \"ran on $1\"\nexit 3\n");
+        tmp.resolve("isx-trust").toFile().setExecutable(true);
+        var run = new ProcessBuilder("sh", "-c", script).start();
+        run.getOutputStream().close();
+        var stdout = new String(run.getInputStream().readAllBytes());
+        var stderr = new String(run.getErrorStream().readAllBytes());
+        assertEquals(0, run.waitFor());
+        var parsed = GuestProvisioning.trustHelperResults(new IncusClient.ExecResult(0, stdout, stderr));
+        assertEquals(List.of(new IncusClient.ExecResult(3, "ran on /usr/lib/jvm", ""),
+                new IncusClient.ExecResult(3, "ran on /home/agentuser/opt", "")), parsed);
+    }
+
+    @Test
+    void buildFromParentBindsBeforePrimesOnlyWhenTheTemplateHasSome() throws Exception {
+        // buildFromScratch already asked; buildFromParent bound on every build, and every bind walks
+        // /usr/lib/jvm, /opt, /usr/local and agentuser's landing directories.
+        var src = Files.readString(Path.of("src/main/java/dev/incusspawn/command/BuildCommand.java"));
+        int start = src.indexOf("void buildFromParent(");
+        var body = src.substring(start, src.indexOf("\n    }\n", start));
+        var guard = body.indexOf("if (imageDef.getRepos().stream().anyMatch(ImageDef.RepoEntry::hasPrime)) {");
+        assertTrue(guard >= 0 && guard < body.indexOf("trust.bindInstalledRuntimes()"), body);
     }
 
     // --- the helper itself, run for real against fake JDK trees ---

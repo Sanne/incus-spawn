@@ -82,8 +82,6 @@ import static dev.incusspawn.command.GuestProvisioning.disableGuestSelinux;
 import static dev.incusspawn.command.GuestProvisioning.enablePackageRepos;
 import static dev.incusspawn.command.GuestProvisioning.expandHome;
 import static dev.incusspawn.command.GuestProvisioning.installAllPackages;
-import static dev.incusspawn.command.GuestProvisioning.bindInstalledRuntimes;
-import static dev.incusspawn.command.GuestProvisioning.bindTrustStores;
 import static dev.incusspawn.command.GuestProvisioning.maskServices;
 import static dev.incusspawn.command.GuestProvisioning.refreshInheritedTools;
 import static dev.incusspawn.command.GuestProvisioning.removePackages;
@@ -1797,8 +1795,11 @@ public class BuildCommand extends BaseCommand {
         // knows to write its git defaults.
         var identityStamps = settleIdentities(container, imageDef, defs, started.inheritedIdentities());
         verifyTools(container, toolResolution.effective());
+        var trust = new GuestProvisioning.TrustBinding(container);
         // Before the repos' primes, which may use a JDK this layer just installed.
-        bindInstalledRuntimes(container);
+        if (imageDef.getRepos().stream().anyMatch(ImageDef.RepoEntry::hasPrime)) {
+            trust.bindInstalledRuntimes();
+        }
         maskServices(container, imageDef);
         // Only this layer's tools: an ancestor's tool skills came in with the parent copy.
         installSkills(container, imageDef, defs, toolResolution.effective(),
@@ -1806,7 +1807,7 @@ public class BuildCommand extends BaseCommand {
         cloneRepos(container, imageDef, defs, machineType);
         // After the repos' prime commands, which may download a runtime (a Gradle toolchain into
         // ~/.gradle/jdks); the parent's path units do not settle in time before the stop.
-        bindTrustStores(container);
+        trust.bindTrustStores();
         updateClaudeJsonTrust(container, imageDef, defs);
         updateCodexTrust(container, imageDef, defs);
         updateAntigravityTrust(container, imageDef, defs);
@@ -2052,6 +2053,7 @@ public class BuildCommand extends BaseCommand {
 
         var allTools = new ArrayList<ResolvedTool>();
         var projectTools = SkillInstaller.ProjectTools.of(toolDefLoader);
+        var trust = new GuestProvisioning.TrustBinding(container);
         for (var layer : chain) {
             if (chain.size() > 1) {
                 BuildOutput.note("Applying layer: " + layer.getName());
@@ -2069,7 +2071,7 @@ public class BuildCommand extends BaseCommand {
             // Before the layer's primes, which may use a JDK its tools just installed, run
             // isx-trust themselves, or need it run again (RepoCloner.runPrime).
             if (layer.getRepos().stream().anyMatch(ImageDef.RepoEntry::hasPrime)) {
-                bindInstalledRuntimes(container);
+                trust.bindInstalledRuntimes();
             }
             cloneRepos(container, layer, defs, machineType);
         }
@@ -2083,7 +2085,7 @@ public class BuildCommand extends BaseCommand {
         McpServerRegistration.register(container, imageDef, defs, allTools);
         GuestProvisioning.setLoginRemotes(container, imageDef, defs, allTools);
         writeAgentContext(container, imageDef, defs, allTools, canonicalName);
-        bindTrustStores(container);
+        trust.bindTrustStores();
         if (machineType == MachineType.VM) {
             assertGuestSelinuxNotEnforcing(container);
         }

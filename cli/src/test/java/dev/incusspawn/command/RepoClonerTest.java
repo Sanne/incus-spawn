@@ -820,6 +820,9 @@ class RepoClonerTest {
     private static final String PKIX = "Exception in thread \"main\" javax.net.ssl.SSLHandshakeException:"
             + " (certificate_unknown) PKIX path building failed: unable to find valid certification path";
 
+    /** Both of the trust helper's runs succeeding, as {@link GuestProvisioning#RUN_TRUST_HELPER} frames them. */
+    private static final IncusClient.ExecResult TRUST_BOUND = new IncusClient.ExecResult(0, "0\n", "0\n");
+
     /** A container whose prime answers {@code primes} in turn; every other command succeeds. */
     private static List<String> primeAnswers(IncusClient incus, IncusClient.ExecResult... primes) {
         var calls = java.util.Collections.synchronizedList(new java.util.ArrayList<String>());
@@ -828,7 +831,7 @@ class RepoClonerTest {
             String[] command = java.util.Arrays.copyOfRange(inv.getArguments(), 1, inv.getArguments().length,
                     String[].class);
             calls.add("root: " + String.join(" ", command));
-            return OK;
+            return command.length == 3 && GuestProvisioning.RUN_TRUST_HELPER.equals(command[2]) ? TRUST_BOUND : OK;
         });
         when(incus.execInContainer(eq("test"), anyString(), anyString())).thenAnswer(inv -> {
             String script = inv.getArgument(2);
@@ -858,8 +861,8 @@ class RepoClonerTest {
         int first = calls.indexOf(prime);
         int second = calls.lastIndexOf(prime);
         var between = String.join("\n", calls.subList(first, second));
-        assertTrue(between.contains("root: /usr/local/bin/isx-trust /usr/lib/jvm /opt /usr/local"), between);
-        assertTrue(between.contains("agentuser: /usr/local/bin/isx-trust '/home/agentuser/opt' "), between);
+        // One exec binds root's landing directories and agentuser's
+        assertTrue(between.contains("root: sh -c " + GuestProvisioning.RUN_TRUST_HELPER), between);
         assertTrue(between.contains("'/home/agentuser/.local/share/mise/installs/java'"), between);
         // The build installed the helper before the primes; another prime may be running it.
         assertFalse(between.contains("cat > '/usr/local/bin/isx-trust'"), between);
@@ -926,7 +929,8 @@ class RepoClonerTest {
         var incus = guest();
         var container = new Container(incus, "test");
         when(incus.shellExec(anyString(), any(String[].class)))
-                .thenReturn(new IncusClient.ExecResult(127, "", "/usr/local/bin/isx-trust: not found"));
+                .thenReturn(new IncusClient.ExecResult(0, "127\nsh: /usr/local/bin/isx-trust: not found",
+                        "127\nenv: '/usr/local/bin/isx-trust': No such file or directory"));
         when(incus.execInContainer(eq("test"), anyString(), anyString())).thenAnswer(inv ->
                 ((String) inv.getArgument(2)).startsWith("cd ") ? new IncusClient.ExecResult(1, PKIX, "") : OK);
 
@@ -961,11 +965,10 @@ class RepoClonerTest {
         assertEquals(List.of(
                 "agentuser: cd '/home/agentuser/jbang' && mise install",
                 "agentuser: " + download,
-                "root: /usr/local/bin/isx-trust /usr/lib/jvm /opt /usr/local"),
+                "root: sh -c " + GuestProvisioning.RUN_TRUST_HELPER),
                 calls.subList(0, 3), String.join("\n", calls));
-        assertTrue(calls.get(3).startsWith("agentuser: /usr/local/bin/isx-trust '/home/agentuser/opt' "), calls.get(3));
         assertEquals(List.of("agentuser: " + download, "agentuser: cd '/home/agentuser/jbang' && echo after"),
-                calls.subList(4, calls.size()), String.join("\n", calls));
+                calls.subList(3, calls.size()), String.join("\n", calls));
     }
 
     @Test

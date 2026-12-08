@@ -53,7 +53,9 @@ class UpdateAllCommandTest {
             var args = inv.getArguments();
             // Matchers pass null while a stub is set up
             if (COPY.equals(args[0])) rootCommands.add(String.join(" ", java.util.Arrays.copyOfRange(args, 1, args.length, String[].class)));
-            return OK;
+            // Both of the trust helper's runs succeed, framed as the script prints them
+            return args.length == 4 && GuestProvisioning.RUN_TRUST_HELPER.equals(args[3])
+                    ? new IncusClient.ExecResult(0, "0\n", "0\n") : OK;
         }).when(incus).shellExec(anyString(), any(String[].class));
         doReturn(new IncusClient.ExecResult(1, "", "")).when(incus).shellExec(COPY, "which", "npm");
         doAnswer(inv -> {
@@ -798,8 +800,8 @@ class UpdateAllCommandTest {
 
         assertEquals(List.of("cd '/home/agentuser/app' && mise install", "cd '/home/agentuser/app' && ./gradlew dependencies"),
                 guestScripts.subList(1, 3), "after the git fetch script");
-        assertTrue(guestScripts.get(3).startsWith("/usr/local/bin/isx-trust "), "then the bind: " + guestScripts);
-        assertEquals(4, guestScripts.size(), guestScripts.toString());
+        assertEquals(3, guestScripts.size(), "the bind runs as root, both owners in one exec: " + guestScripts);
+        assertTrue(rootCommands.contains("sh -c " + GuestProvisioning.RUN_TRUST_HELPER), "then the bind: " + rootCommands);
         assertTrue(failedSteps(said).contains("Prime command failed for ~/app: ./gradlew dependencies"), failedSteps(said));
     }
 
@@ -832,7 +834,7 @@ class UpdateAllCommandTest {
         assertEquals(0, command.updateTemplates(incus, resolved));
 
         verify(incus, times(2)).execInContainer(COPY, "agentuser", prime);
-        assertTrue(rootCommands.contains("/usr/local/bin/isx-trust /usr/lib/jvm /opt /usr/local"),
+        assertTrue(rootCommands.contains("sh -c " + GuestProvisioning.RUN_TRUST_HELPER),
                 String.join("\n", rootCommands));
     }
 
@@ -847,17 +849,14 @@ class UpdateAllCommandTest {
 
         var stop = inOrder(incus);
         stop.verify(incus).execInContainer(COPY, "agentuser", "cd '/home/agentuser/app' && ./gradlew dependencies");
-        stop.verify(incus).shellExec(COPY, "/usr/local/bin/isx-trust", "/usr/lib/jvm", "/opt", "/usr/local");
-        stop.verify(incus).execInContainer(eq(COPY), eq("agentuser"),
-                startsWith("/usr/local/bin/isx-trust '/home/agentuser/opt' "));
+        stop.verify(incus).shellExec(COPY, "sh", "-c", GuestProvisioning.RUN_TRUST_HELPER);
         stop.verify(incus).stop(COPY);
     }
 
     @Test
     void aBindThatFailsAfterThePrimesWarnsWithoutFailingThem() {
         var incus = incus();
-        when(incus.shellExec(COPY, "/usr/local/bin/isx-trust", "/usr/lib/jvm", "/opt", "/usr/local"))
-                .thenThrow(new IncusException("exec failed"));
+        doThrow(new IncusException("exec failed")).when(incus).shellExec(COPY, "sh", "-c", GuestProvisioning.RUN_TRUST_HELPER);
         var command = new UpdateAllCommand();
         command.prime = true;
 
@@ -890,8 +889,8 @@ class UpdateAllCommandTest {
     void aFailedBindsWarningKeepsNoSecretItsRawOutputShows() {
         // The warning quotes what isx-trust printed last: scrubbed as printed and as shown (#1890)
         var incus = incus();
-        when(incus.shellExec(COPY, "/usr/local/bin/isx-trust", "/usr/lib/jvm", "/opt", "/usr/local"))
-                .thenReturn(new IncusClient.ExecResult(1, "", "binding\nfatal: https://u:hunter2\u0001secretpw@host/r/\n"));
+        doReturn(new IncusClient.ExecResult(0, "1\nbinding\nfatal: https://u:hunter2\u0001secretpw@host/r/", "0\n"))
+                .when(incus).shellExec(COPY, "sh", "-c", GuestProvisioning.RUN_TRUST_HELPER);
         var command = new UpdateAllCommand();
         command.prime = true;
 
@@ -906,8 +905,8 @@ class UpdateAllCommandTest {
     @Test
     void aTemplateBuiltBeforeTheHelperIsUpdatedWithoutAWarning() {
         var incus = incus();
-        when(incus.shellExec(COPY, "/usr/local/bin/isx-trust", "/usr/lib/jvm", "/opt", "/usr/local"))
-                .thenReturn(new IncusClient.ExecResult(127, "", "isx-trust: not found"));
+        doReturn(new IncusClient.ExecResult(0, "127\nisx-trust: not found", "127\nisx-trust: not found"))
+                .when(incus).shellExec(COPY, "sh", "-c", GuestProvisioning.RUN_TRUST_HELPER);
         var command = new UpdateAllCommand();
         command.prime = true;
 

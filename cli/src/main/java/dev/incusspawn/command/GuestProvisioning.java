@@ -558,28 +558,49 @@ public class GuestProvisioning {
     static final String TRUST_UNIT_DIR = "/etc/systemd/system";
 
     /**
-     * Installs the trust helper, the environment drop-in and the path units, then applies the
-     * file bindings to what the image already carries: a JDK under {@code /usr/lib/jvm} or
-     * {@code /opt} (GraalVM, labsjdk, ...) trusts the isx CA without {@code JAVA_TOOL_OPTIONS}.
-     * The home directories are bound as {@code agentuser}, who owns them.
+     * One build's binding of runtimes to the system trust store. It writes the helper once, however
+     * many times it binds, and each bind is one exec: the files it writes and the helper's two runs.
      */
-    static void bindTrustStores(Container container) {
-        // One exec for every file and the enable, where each was an exec of its own
-        container.sh(String.join("\n", "set -e", trustHelperScript(), trustEnvironmentDScript(),
-                        trustPathUnitsScript()))
-                .assertSuccess("Failed to install the isx-trust helper, its environment and its path units");
-        runTrustHelper(container);
-    }
+    static final class TrustBinding {
+        private final Container container;
+        private boolean helperInstalled;
 
-    /**
-     * Installs the helper and binds what is on disk now, nothing else. Each build layer runs it
-     * before its repos' prime commands, so a vendor JDK the layer's tools just installed
-     * already trusts the isx CA when a prime uses it; {@link #bindTrustStores} follows the
-     * primes, for what they download.
-     */
-    static void bindInstalledRuntimes(Container container) {
-        container.sh("set -e\n" + trustHelperScript()).assertSuccess("Failed to install " + TRUST_HELPER_PATH);
-        runTrustHelper(container);
+        TrustBinding(Container container) {
+            this.container = container;
+        }
+
+        /**
+         * Installs the helper and binds what is on disk now, nothing else. A build runs it before
+         * the prime commands of a layer that has some, so a vendor JDK the layer's tools just
+         * installed already trusts the isx CA when a prime uses it; {@link #bindTrustStores}
+         * follows the primes, for what they download.
+         */
+        void bindInstalledRuntimes() {
+            bind("Failed to install " + TRUST_HELPER_PATH);
+        }
+
+        /**
+         * Installs the helper, the environment drop-in and the path units, then applies the file
+         * bindings to what the image carries: a JDK under {@code /usr/lib/jvm} or {@code /opt}
+         * (GraalVM, labsjdk, ...) trusts the isx CA without {@code JAVA_TOOL_OPTIONS}. The home
+         * directories are bound as {@code agentuser}, who owns them.
+         */
+        void bindTrustStores() {
+            bind("Failed to install the isx-trust helper, its environment and its path units",
+                    trustEnvironmentDScript(), trustPathUnitsScript());
+        }
+
+        /** Writes the helper unless this build did, then {@code files}, then runs the helper; its result is not checked. */
+        private void bind(String failure, String... files) {
+            var script = new ArrayList<String>();
+            script.add("set -e");
+            if (!helperInstalled) script.add(trustHelperScript());
+            script.addAll(List.of(files));
+            script.add("set +e");
+            script.add(RUN_TRUST_HELPER);
+            container.sh(String.join("\n", script)).assertSuccess(failure);
+            helperInstalled = true;
+        }
     }
 
     /**
@@ -595,16 +616,50 @@ public class GuestProvisioning {
     }
 
     /**
-     * Runs the installed helper on the landing directories, root's and then agentuser's, and
-     * returns both results. A prime that failed on {@link #untrustedCertificate} runs it before
-     * its second try, for a runtime it downloaded and used at once (#1746).
+     * Runs the installed helper on the landing directories, root's and then agentuser's, in one
+     * exec, and returns both results. A prime that failed on {@link #untrustedCertificate} runs it
+     * before its second try, for a runtime it downloaded and used at once (#1746).
      */
     static List<IncusClient.ExecResult> runTrustHelper(Container container) {
-        var system = new ArrayList<>(List.of(TRUST_HELPER_PATH));
-        system.addAll(TRUST_SYSTEM_DIRS);
-        return java.util.stream.Stream.of(container.exec(system.toArray(String[]::new)),
-                container.shAsUser("agentuser", TRUST_HELPER_PATH + " "
-                        + String.join(" ", TRUST_HOME_DIRS.stream().map(Container::shellQuote).toList()))).toList();
+        return trustHelperResults(container.sh(RUN_TRUST_HELPER));
+    }
+
+    /**
+     * The helper's two runs, each result framed as its exit status, a line feed and its output:
+     * root's on stdout, agentuser's on stderr. agentuser's runs through {@code runuser} from its
+     * own home, with an empty environment, since the helper reads no variable a login would set.
+     */
+    static final String RUN_TRUST_HELPER = String.join("\n",
+            "out=$(" + TRUST_HELPER_PATH + " " + String.join(" ", TRUST_SYSTEM_DIRS)
+                    + " 2>&1); rc=$?",
+            "printf '%s\\n%s' \"$rc\" \"$out\"",
+            // agentuser's run is the login shell Container.shAsUser gives it, as when it was an exec of its own
+            "out=$(su - agentuser -c " + Container.shellQuote("export PATH=/usr/local/sbin:/usr/local/bin:$PATH; "
+                    + TRUST_HELPER_PATH + " " + String.join(" ", TRUST_HOME_DIRS.stream().map(Container::shellQuote).toList()))
+                    + " 2>&1); rc=$?",
+            "printf '%s\\n%s' \"$rc\" \"$out\" >&2");
+
+    /**
+     * Root's result and agentuser's from one exec of {@link #RUN_TRUST_HELPER}; the exec's own
+     * result alone, as a failure, when it did not run the script to its end.
+     */
+    static List<IncusClient.ExecResult> trustHelperResults(IncusClient.ExecResult exec) {
+        var root = framed(exec.stdout());
+        var home = framed(exec.stderr());
+        if (!exec.success() || root == null || home == null) {
+            return List.of(new IncusClient.ExecResult(exec.success() ? 1 : exec.exitCode(), exec.stdout(), exec.stderr()));
+        }
+        return List.of(root, home);
+    }
+
+    private static IncusClient.ExecResult framed(String output) {
+        var end = output.indexOf('\n');
+        if (end < 0) return null;
+        try {
+            return new IncusClient.ExecResult(Integer.parseInt(output.substring(0, end)), output.substring(end + 1), "");
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     private static final String TRUST_SYSTEM_PATH_UNIT = trustPathUnit(TRUST_SYSTEM_DIRS);
