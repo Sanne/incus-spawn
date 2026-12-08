@@ -203,14 +203,20 @@ class Upstream {
                 // (#2681); a frontend that routes by it would not find the mirror
                 .setForceSni(true)
                 .setKeepAliveTimeout(30)
-                .setConnectTimeout(UPSTREAM_CONNECT_TIMEOUT_MILLIS)
+                .setConnectTimeout(connectTimeoutMillis)
                 // Outlasts the MITM server's idle timeout: a stalled relay or wait for the cache is
                 // ended by clientSilenceBudgetSeconds instead (RelayWatchdog, CachingDownload). Not
                 // lowered for everything: an upload gets no bytes back for as long as it sends.
                 .setReadIdleTimeout(300);
         var upstreamTrust = upstreamTrust();
         if (upstreamTrust != null) clientOptions.setTrustOptions(upstreamTrust);
-        upstreamClient = vertx.createHttpClient(clientOptions, new PoolOptions().setHttp1MaxSize(20));
+        // One pool per resolved address and host, and a streamed model call holds its connection for as
+        // long as it streams: design/proxy.md "How many connections one host may have" says why this many
+        upstreamClient = vertx.httpClientBuilder()
+                .with(clientOptions)
+                .with(new PoolOptions().setHttp1MaxSize(http1PoolSize))
+                .withConnectHandler(this::countOpen)
+                .build();
 
         // Every cache hit waits on one of these: h2 (via ALPN) shares a connection.
         // No read-idle timeout: Netty's ticks from the connection's last read, so it would
@@ -378,7 +384,7 @@ class Upstream {
     Future<HttpClientRequest> requestWithAsyncDns(HttpClient client, RequestOptions options) {
         var host = options.getHost();
         // Cut to fit what a waiting client has left, a connect timeout says nothing about the domain
-        var cutShort = options.getConnectTimeout() > 0 && options.getConnectTimeout() < UPSTREAM_CONNECT_TIMEOUT_MILLIS;
+        var cutShort = options.getConnectTimeout() > 0 && options.getConnectTimeout() < connectTimeoutMillis;
         var override = upstreamOverrides.get(host);
         Future<HttpClientRequest> connected;
         if (override != null) {
@@ -389,7 +395,7 @@ class Upstream {
             connected = resolveHost(host).compose(ip -> {
                 options.setServer(SocketAddress.inetSocketAddress(options.getPort(), ip));
                 return client.request(options).onFailure(e -> {
-                    if (!(cutShort && isTimeout(e))) forgetAddress(host, ip);
+                    if (!(cutShort && isTimeout(e)) && !waitedForAFullPool(client, options, e)) forgetAddress(host, ip);
                 });
             });
         }
@@ -406,7 +412,7 @@ class Upstream {
                     if (status(resp) == 429) throttled(host, resp, sent);
                     else endBackoff(host, sent);
                 });
-            } else if (cutShort && isTimeout(ar.cause())) {
+            } else if (cutShort && isTimeout(ar.cause()) || waitedForAFullPool(client, options, ar.cause())) {
                 return;
             } else if (startBackoff(host, Duration.ofSeconds(UNREACHABLE_BACKOFF_SECONDS))) {
                 ProxyLog.warn("Cannot reach " + host + " (" + ar.cause().getMessage() + "); "
@@ -482,6 +488,56 @@ class Upstream {
 
     private static boolean isTimeout(Throwable e) {
         return e instanceof java.util.concurrent.TimeoutException || e instanceof io.netty.channel.ConnectTimeoutException;
+    }
+
+    /**
+     * The connections {@link #upstreamClient} holds open, per address and host: its pool's own key.
+     * An entry goes when its last connection closes, so this holds only what is open.
+     */
+    private final Map<String, java.util.concurrent.atomic.AtomicInteger> openConnections = new ConcurrentHashMap<>();
+    // When the last pool-wait warning was logged (System.nanoTime), so a burst logs once a minute
+    private final java.util.concurrent.atomic.AtomicLong lastPoolWarning = new java.util.concurrent.atomic.AtomicLong(System.nanoTime() - TimeUnit.MINUTES.toNanos(1));
+
+    private static String poolKey(String address, int port, String host) {
+        return address + ":" + port + "/" + host;
+    }
+
+    private static String addressOf(SocketAddress address) {
+        return address.hostAddress() != null ? address.hostAddress() : address.host();
+    }
+
+    private void countOpen(HttpConnection connection) {
+        if (!(connection instanceof io.vertx.core.http.impl.HttpClientConnection conn) || conn.authority() == null) return;
+        var remote = connection.remoteAddress();
+        var key = poolKey(addressOf(remote), remote.port(), conn.authority().host());
+        openConnections.computeIfAbsent(key, k -> new java.util.concurrent.atomic.AtomicInteger()).incrementAndGet();
+        connection.closeHandler(v -> openConnections.computeIfPresent(key, (k, open) -> open.decrementAndGet() > 0 ? open : null));
+    }
+
+    /** For tests: the connections {@link #upstreamClient} holds open to {@code host} at {@code address}. */
+    int openConnections(String address, int port, String host) {
+        var open = openConnections.get(poolKey(address, port, host));
+        return open == null ? 0 : open.get();
+    }
+
+    /**
+     * Whether {@code failure} is Vert.x giving up on a free connection while every one of the pool's
+     * to that address was open: the host answered each of them, so it is busy, not out of reach.
+     * Vert.x times the wait for a pooled connection with the request's connect timeout, and fails it
+     * with the same {@code TimeoutException} as a connect that hangs during its TLS handshake.
+     */
+    private boolean waitedForAFullPool(HttpClient client, RequestOptions options, Throwable failure) {
+        if (client != upstreamClient || !(failure instanceof java.util.concurrent.TimeoutException)) return false;
+        var server = options.getServer();
+        if (!(server instanceof SocketAddress address)) return false;
+        if (openConnections(addressOf(address), address.port(), options.getHost()) < http1PoolSize) return false;
+        long now = System.nanoTime();
+        long last = lastPoolWarning.get();
+        if (now - last >= TimeUnit.MINUTES.toNanos(1) && lastPoolWarning.compareAndSet(last, now)) {
+            ProxyLog.warn("All " + http1PoolSize + " connections to " + options.getHost()
+                    + " are in use; a request waited " + options.getConnectTimeout() + " ms for one and failed");
+        }
+        return true;
     }
 
     // JVM resolver is blocking (Quarkus use-async-dns=false); resolve on a worker thread.
@@ -561,6 +617,17 @@ class Upstream {
     }
 
     static final int UPSTREAM_CONNECT_TIMEOUT_MILLIS = 30_000;
+
+    // Overridable for tests, before createClients(): the upstream client's connect timeout, the
+    // longest a caller passes, so a shorter one was cut to fit a client's budget
+    int connectTimeoutMillis = UPSTREAM_CONNECT_TIMEOUT_MILLIS;
+
+    /**
+     * The most HTTP/1.1 connections {@link #upstreamClient} opens to one host at one address.
+     * Overridable for tests, before createClients().
+     */
+    static final int UPSTREAM_HTTP1_POOL_SIZE = 128;
+    int http1PoolSize = UPSTREAM_HTTP1_POOL_SIZE;
 
     static final long UNREACHABLE_BACKOFF_SECONDS = 30;
 
