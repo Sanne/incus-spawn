@@ -43,7 +43,7 @@ class RepoClonerHostSourceTest {
     }
 
     private BuildProgress.StepProgress copy(Path host, String pin) throws Exception {
-        var incus = mock(IncusClient.class);
+        var incus = RepoClonerTest.guest();
         when(incus.execInContainer(eq("test"), eq("agentuser"), anyString())).thenAnswer(inv -> {
             String script = inv.getArgument(2);
             scripts.add(script);
@@ -165,7 +165,7 @@ class RepoClonerHostSourceTest {
         var repo = new ImageDef.RepoEntry();
         repo.setHostSource(source().toString());
         def.setRepos(List.of(repo));
-        var incus = mock(IncusClient.class);
+        var incus = RepoClonerTest.guest();
         assertThrows(dev.incusspawn.incus.IncusException.class, () -> new RepoCloner(incus).cloneRepos(
                 new Container(incus, "test"), def, java.util.Map.of(), dev.incusspawn.incus.MachineType.CONTAINER));
         verifyNoInteractions(incus);
@@ -178,7 +178,7 @@ class RepoClonerHostSourceTest {
         var link = tmp.resolve("source-link");
         Files.createSymbolicLink(link, host);
         var guest = tmp.resolve("guest");
-        var incus = mock(IncusClient.class);
+        var incus = RepoClonerTest.guest();
         var deviceSource = new java.util.concurrent.atomic.AtomicReference<Path>();
         doAnswer(inv -> {
             String[] args = (String[]) inv.getRawArguments()[3];

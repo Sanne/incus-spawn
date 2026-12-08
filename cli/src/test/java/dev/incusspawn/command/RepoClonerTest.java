@@ -22,6 +22,17 @@ import static org.mockito.Mockito.*;
 
 class RepoClonerTest {
 
+    /**
+     * A build's instance as the tests mock it, found without the podman tool's mask: on a Mac
+     * every reference goes in unshifted and first asks the guest about the mask (#3010).
+     */
+    static IncusClient guest() {
+        var incus = mock(IncusClient.class);
+        when(incus.shellExec(anyString(), eq("sh"), eq("-c"), eq(RepoCloner.UNCOVER_STAGING_DIRECTORY)))
+                .thenReturn(new IncusClient.ExecResult(0, "absent\n", ""));
+        return incus;
+    }
+
     private static RepoCloner cloner(IncusClient incus) {
         var cloner = spy(new RepoCloner(incus));
         doReturn(null).when(cloner).planReference(any(), any());
@@ -52,7 +63,7 @@ class RepoClonerTest {
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
     void shallowClonesReportDepthAndTimingsOnEveryVerboseBuild(boolean reference) {
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         when(incus.execInContainer(eq("test"), anyString(), anyString())).thenReturn(OK);
         var cmd = cloner(incus).showTimings(true);
         var repo = new ImageDef.RepoEntry();
@@ -78,7 +89,7 @@ class RepoClonerTest {
 
     @Test
     void timingsAreNotShownByDefault() {
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         when(incus.execInContainer(eq("test"), anyString(), anyString())).thenReturn(OK);
         var cmd = cloner(incus);
         var repo = new ImageDef.RepoEntry();
@@ -94,7 +105,7 @@ class RepoClonerTest {
 
     @Test
     void deferredStagingCleanupIsNotedWithoutTimings() throws Exception {
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         when(incus.execInContainer(eq("test"), anyString(), anyString())).thenReturn(OK);
         var repo = new ImageDef.RepoEntry();
         repo.setUrl("https://github.com/owner/repo.git");
@@ -145,7 +156,7 @@ class RepoClonerTest {
 
     @Test
     void cloneReposRunsPrimeCommand() {
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         var container = new Container(incus, "test");
 
         // Clone (refspec widened in the same shell) and prime all run as captured exec as agentuser.
@@ -210,7 +221,7 @@ class RepoClonerTest {
 
     @Test
     void cloneReposRunsEachPrimeCommandInTurnAndStopsAtTheFirstFailure() {
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         var container = new Container(incus, "test");
         when(incus.execInContainer(eq("test"), anyString(), anyString())).thenReturn(OK);
         when(incus.execInContainer("test", "agentuser", "cd '/home/agentuser/app' && ./gradlew dependencies"))
@@ -238,7 +249,7 @@ class RepoClonerTest {
 
     @Test
     void cloneReposWithBranch() {
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         var container = new Container(incus, "test");
         when(incus.execInContainer(eq("test"), anyString(), anyString())).thenReturn(OK);
 
@@ -260,7 +271,7 @@ class RepoClonerTest {
 
     @Test
     void aShallowNetworkCloneKeepsItsNarrowRefspec() {
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         var container = new Container(incus, "test");
         when(incus.execInContainer(eq("test"), anyString(), anyString())).thenReturn(OK);
 
@@ -282,7 +293,7 @@ class RepoClonerTest {
 
     @Test
     void cloneReposSkipsPrimeWhenNotSet() {
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         var container = new Container(incus, "test");
 
         when(incus.execInContainer(eq("test"), anyString(), anyString())).thenReturn(OK);
@@ -305,7 +316,7 @@ class RepoClonerTest {
 
     @Test
     void cloneReposWithReferenceLocalClone() {
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         var container = new Container(incus, "test");
         when(incus.execInContainer(eq("test"), anyString(), anyString())).thenReturn(OK);
 
@@ -332,7 +343,7 @@ class RepoClonerTest {
 
     @Test
     void cloneReposWithReferenceFailsFallsBack() {
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         var container = new Container(incus, "test");
         // First call (local clone from reference) fails, rest succeed
         when(incus.execInContainer(eq("test"), anyString(), anyString()))
@@ -363,7 +374,7 @@ class RepoClonerTest {
 
     @Test
     void cloneReposWithReferenceAndBranchCheckout() {
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         var container = new Container(incus, "test");
         when(incus.execInContainer(eq("test"), anyString(), anyString())).thenReturn(OK);
 
@@ -389,7 +400,7 @@ class RepoClonerTest {
 
     @Test
     void cloneReposWithReferenceCheckoutFailsFallsBack() {
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         var container = new Container(incus, "test");
         when(incus.execInContainer(eq("test"), anyString(), anyString()))
                 .thenReturn(FAIL)  // copy/checkout/verification fails
@@ -420,7 +431,7 @@ class RepoClonerTest {
 
     @Test
     void cloneReposClonesMultipleReposInParallel() {
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         var container = new Container(incus, "test");
         when(incus.execInContainer(eq("test"), anyString(), anyString())).thenReturn(OK);
 
@@ -446,7 +457,7 @@ class RepoClonerTest {
 
     @Test
     void cloneReposPrimesEachRepoInItsOwnWorker() {
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         var container = new Container(incus, "test");
         when(incus.execInContainer(eq("test"), anyString(), anyString())).thenReturn(OK);
 
@@ -474,7 +485,7 @@ class RepoClonerTest {
 
     @Test
     void prepareOneSkipsPrimeWhenAnotherRepoAlreadyFailed() {
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         var container = new Container(incus, "test");
         when(incus.execInContainer(eq("test"), anyString(), anyString())).thenReturn(OK);
 
@@ -542,7 +553,7 @@ class RepoClonerTest {
     void failedCloneOverAnExistingDestinationLeavesItInPlace() throws Exception {
         // #1394: a checkout already at the destination (inherited from a parent, primed there) was
         // removed by the fallback's cleanup when the reference clone refused to write over it.
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         var container = new Container(incus, "test");
         when(incus.execInContainer(eq("test"), anyString(), anyString()))
                 .thenReturn(new IncusClient.ExecResult(RepoCloner.DESTINATION_EXISTS_EXIT, "",
@@ -581,7 +592,7 @@ class RepoClonerTest {
 
     @Test
     void cloneReposSkipsADestinationAnAncestorDeclared() {
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         var container = new Container(incus, "test");
         when(incus.execInContainer(eq("test"), anyString(), anyString())).thenReturn(OK);
 
@@ -608,7 +619,7 @@ class RepoClonerTest {
     @Test
     void aPathAloneRunsItsPrimeInTheInheritedCloneAndClonesNothing() {
         // #2828: the child's commands run in the parent's clone; the parent's prime does not run again.
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         var container = new Container(incus, "test");
         when(incus.execInContainer(eq("test"), anyString(), anyString())).thenReturn(OK);
 
@@ -638,7 +649,7 @@ class RepoClonerTest {
 
     @Test
     void failedPrimeCarriesStepOutputOnException() {
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         var container = new Container(incus, "test");
         when(incus.execInContainer(eq("test"), anyString(), anyString()))
                 .thenReturn(OK)  // clone
@@ -664,7 +675,7 @@ class RepoClonerTest {
     @Test
     void aFailedPrimeNamesItsStepAndCommand() {
         // #1742: the summary and the failure report said "prepare", not which prime command failed.
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         var container = new Container(incus, "test");
         primeAnswers(incus, OK, new IncusClient.ExecResult(1, "ERROR: JAVA_HOME is not set\nlocation of your Java installation.", ""));
 
@@ -686,7 +697,7 @@ class RepoClonerTest {
     @Test
     void aFailedPrimesCommandOutlastsTheReportsTrim() {
         // The report keeps the last 100 lines of a prime's output, and the command above them.
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         var container = new Container(incus, "test");
         var output = java.util.stream.IntStream.range(0, 150).mapToObj(i -> "line " + i)
                 .collect(java.util.stream.Collectors.joining("\n"));
@@ -704,7 +715,7 @@ class RepoClonerTest {
 
     @Test
     void aLongOrMultiLinePrimeIsShortenedOnTheFailureLineAndWholeInItsOutput() {
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         var container = new Container(incus, "test");
         primeAnswers(incus, new IncusClient.ExecResult(1, "no such task", ""));
 
@@ -725,7 +736,7 @@ class RepoClonerTest {
     @Test
     void aCarriageReturnInAPrimeCannotHideTheCommandThatRan() {
         // A terminal draws a carriage return's last frame alone: the command must not lose its start to one.
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         var container = new Container(incus, "test");
         primeAnswers(incus, new IncusClient.ExecResult(1, "ERR", ""));
 
@@ -741,7 +752,7 @@ class RepoClonerTest {
 
     @Test
     void aPrimeWhoseExecThrowsSaysItWasThePrime() {
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         var container = new Container(incus, "test");
         primeAnswers(incus, OK);
         when(incus.execInContainer(eq("test"), anyString(), anyString())).thenAnswer(invocation -> {
@@ -761,7 +772,7 @@ class RepoClonerTest {
 
     @Test
     void aPrimeThatDiesWithAnErrorNamesIt() {
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         var container = new Container(incus, "test");
         primeAnswers(incus, OK);
         when(incus.execInContainer(eq("test"), anyString(), anyString())).thenAnswer(invocation -> {
@@ -781,7 +792,7 @@ class RepoClonerTest {
 
     @Test
     void aWorkerThatDiesOutsideThePrimeNamesWhatKilledIt() {
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         var container = new Container(incus, "test");
         primeAnswers(incus, OK);
         // Nothing on the clone's path catches an Error: only the worker's own guard sees it.
@@ -831,7 +842,7 @@ class RepoClonerTest {
     void aPrimeThatDownloadsItsOwnJdkRunsAgainOnceThatJdkTrustsTheIsxCa() {
         // #1746: `mise x -- ./gradlew dependencies` downloads a JDK and uses it at once, before the
         // isx-trust path unit has bound it, so the Gradle wrapper's download fails PKIX.
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         var container = new Container(incus, "test");
         var calls = primeAnswers(incus, new IncusClient.ExecResult(1, PKIX, ""), OK);
 
@@ -858,7 +869,7 @@ class RepoClonerTest {
     void eachPrimeRunIsRecordedInTheBuildsCommandLog() {
         // #1742: the build's log keeps every prime command that ran, a retried one twice, and
         // none of isx's own commands around them (the clone, the trust bind)
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         var recorded = java.util.Collections.synchronizedList(new ArrayList<String>());
         var container = new Container(incus, "test", RecordingOutput.QUIET,
                 (step, command, result, took) -> recorded.add(step + " | " + command + " | " + result.exitCode()));
@@ -880,7 +891,7 @@ class RepoClonerTest {
 
     @Test
     void aBindThatThrowsKeepsWhyThePrimeFailed() {
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         var container = new Container(incus, "test");
         when(incus.shellExec(anyString(), any(String[].class))).thenThrow(new IncusException("exec failed"));
         when(incus.execInContainer(eq("test"), anyString(), anyString())).thenAnswer(inv ->
@@ -897,7 +908,7 @@ class RepoClonerTest {
     void aSecondPrimeRunsLabelIsScrubbedAsItsLogIs() {
         // update-all quotes the label with no StepProgress: a key the first run began and the
         // second continued is marked in the log, so it is in the label too
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         var container = new Container(incus, "test");
         var armour = "-----";
         primeAnswers(incus, new IncusClient.ExecResult(1, PKIX + "\n" + armour + "BEGIN PRIVATE KEY" + armour + "\nMIIEfirst", ""),
@@ -912,7 +923,7 @@ class RepoClonerTest {
     @Test
     void aTemplateWithoutTheHelperIsNotPrimedAgainAsIfItHadBound() {
         // isx update-all --prime on a template built before isx-trust existed.
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         var container = new Container(incus, "test");
         when(incus.shellExec(anyString(), any(String[].class)))
                 .thenReturn(new IncusClient.ExecResult(127, "", "/usr/local/bin/isx-trust: not found"));
@@ -931,7 +942,7 @@ class RepoClonerTest {
     void onlyTheListedPrimeCommandThatFailedUntrustedRunsAgain() {
         // A prime that is a list: the commands before the failing one succeeded and do not run
         // again; the bind and the second try are for the failing command, and the list goes on.
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         var container = new Container(incus, "test");
         var calls = primeAnswers(incus, OK);
         var download = "cd '/home/agentuser/jbang' && mise x -- ./gradlew dependencies";
@@ -959,7 +970,7 @@ class RepoClonerTest {
 
     @Test
     void aPrimeThatFailsForAnotherReasonRunsOnce() {
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         var container = new Container(incus, "test");
         var calls = primeAnswers(incus, new IncusClient.ExecResult(1, "npm ERR! peer dep missing", ""), OK);
 
@@ -976,7 +987,7 @@ class RepoClonerTest {
     @Test
     void aPrimeStillUntrustedAfterTheBindSaysToRunIsxTrustOnItsRuntime() {
         // A runtime unpacked outside the landing directories is not bound by a bare isx-trust.
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         var container = new Container(incus, "test");
         var calls = primeAnswers(incus, new IncusClient.ExecResult(1, PKIX, ""),
                 new IncusClient.ExecResult(1, "", "ssl.SSLCertVerificationError: CERTIFICATE_VERIFY_FAILED"));
@@ -999,7 +1010,7 @@ class RepoClonerTest {
     @Test
     void failedPrimeOutputCannotDriveTheTerminal() {
         // A prime is code the repository controls: what it prints is shown as text (#1588).
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         var container = new Container(incus, "test");
         when(incus.execInContainer(eq("test"), anyString(), anyString()))
                 .thenReturn(OK)  // clone
@@ -1029,7 +1040,7 @@ class RepoClonerTest {
     @Test
     void aRepositorysLabelCannotDriveTheTerminal() {
         // A template, project-local included, decides a repository's URL, and so its label (#1610).
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         var container = new Container(incus, "test");
         when(incus.execInContainer(eq("test"), anyString(), anyString()))
                 .thenReturn(OK)  // clone
@@ -1064,7 +1075,7 @@ class RepoClonerTest {
 
     @Test
     void aFailedCloneFromTheReferenceSaysWhyItClonedFromTheNetwork() {
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         var container = new Container(incus, "test");
         when(incus.execInContainer(eq("test"), anyString(), anyString()))
                 .thenReturn(new IncusClient.ExecResult(128, "",
@@ -1089,7 +1100,7 @@ class RepoClonerTest {
 
     @Test
     void cloneReposThrowsWhenCloneFails() {
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         var container = new Container(incus, "test");
         when(incus.execInContainer(eq("test"), anyString(), anyString()))
                 .thenReturn(new IncusClient.ExecResult(128, "", "fatal: repository not found"));
@@ -1158,7 +1169,7 @@ class RepoClonerTest {
 
     @Test
     void projectLocalTemplatesNeverMountHostCheckouts() {
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         var container = new Container(incus, "test");
         when(incus.execInContainer(eq("test"), anyString(), anyString())).thenReturn(OK);
         var repo = new ImageDef.RepoEntry();
@@ -1178,7 +1189,7 @@ class RepoClonerTest {
 
     @Test
     void preparedClonesPrimeWhileAnotherHostPreparationIsStillRunning() {
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         var accessChecks = new java.util.concurrent.atomic.AtomicInteger();
         var primed = new java.util.concurrent.CountDownLatch(1);
         var slowStarted = new java.util.concurrent.CountDownLatch(1);
@@ -1222,7 +1233,7 @@ class RepoClonerTest {
     /** A guest whose access check succeeds only if the host is reading the remote's refs meanwhile (#1934). */
     private static IncusClient guestCheckingAccess(java.util.concurrent.CountDownLatch hostReading,
                                                    java.util.concurrent.atomic.AtomicBoolean overlapped, boolean allowed) {
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         when(incus.execInContainer(eq("test"), anyString(), anyString())).thenAnswer(inv -> {
             String script = inv.getArgument(2);
             if (script.contains("ls-remote --symref")) {
@@ -1373,7 +1384,7 @@ class RepoClonerTest {
 
     @Test
     void aRepoPreparedWithoutItsHostCheckoutSaysWhyWithTheRepo() {
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         when(incus.execInContainer(eq("test"), anyString(), anyString())).thenReturn(OK);
         var cmd = cloner(incus);
         var repo = repo("https://example.invalid/releases.git", "~/releases", null);
@@ -1391,7 +1402,7 @@ class RepoClonerTest {
 
     @Test
     void noPrimeRunsWhileAHostReferenceIsMounted() {
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         var container = new Container(incus, "test");
         var mounted = new java.util.concurrent.atomic.AtomicInteger();
         var primesWhileMounted = new java.util.concurrent.atomic.AtomicInteger();
@@ -1441,7 +1452,7 @@ class RepoClonerTest {
 
     @Test
     void failedDetachFailsTheBuildInsteadOfPriming() {
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         var container = new Container(incus, "test");
         when(incus.execInContainer(eq("test"), anyString(), anyString())).thenReturn(OK);
         doThrow(new IncusException("busy")).when(incus).deviceRemove(eq("test"), anyString());
@@ -1462,7 +1473,7 @@ class RepoClonerTest {
 
     @Test
     void failedDetachDoesNotStrandAnAttachWaitingForASlot() {
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         var container = new Container(incus, "test");
         when(incus.execInContainer(eq("test"), anyString(), anyString())).thenReturn(OK);
         var stillPlugged = new java.util.concurrent.atomic.AtomicBoolean();
@@ -1497,7 +1508,7 @@ class RepoClonerTest {
      */
     @Test
     void aFailedPrimesLogIsOneWarning() {
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         var container = new Container(incus, "test");
         when(incus.execInContainer(eq("test"), anyString(), anyString()))
                 .thenReturn(OK)  // clone
@@ -1523,7 +1534,7 @@ class RepoClonerTest {
      */
     @Test
     void aFailedPrimesWarningShowsTheLastFrameAndTheCommandsStart() {
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         var container = new Container(incus, "test");
         var bar = new StringBuilder();
         for (int i = 0; i <= 100; i++) bar.append("\rReceiving objects: ").append(i).append('%');
@@ -1594,7 +1605,7 @@ class RepoClonerTest {
     /** The mask goes back after each attach; when it cannot, the build says so and the disk stays recorded, so it is detached. */
     @Test
     void aMaskThatCannotGoBackLeavesTheReferenceRecorded() {
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         when(sh(incus, RepoCloner.UNCOVER_STAGING_DIRECTORY)).thenReturn(UNCOVERED);
         when(sh(incus, RepoCloner.COVER_STAGING_DIRECTORY)).thenReturn(new IncusClient.ExecResult(32, "", "mount: busy"));
         var mounts = macBuild(incus);
@@ -1607,7 +1618,7 @@ class RepoClonerTest {
     /** Only a build found without the mask stops lifting it: one failed unmount does not send later references to the network. */
     @Test
     void onlyAnAbsentMaskStopsTheLift() {
-        var incus = mock(IncusClient.class);
+        var incus = guest();
         when(sh(incus, RepoCloner.UNCOVER_STAGING_DIRECTORY)).thenReturn(new IncusClient.ExecResult(32, "", "umount: busy"))
                 .thenReturn(UNCOVERED);
         when(sh(incus, RepoCloner.COVER_STAGING_DIRECTORY)).thenReturn(new IncusClient.ExecResult(0, "", ""));
