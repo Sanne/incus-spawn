@@ -451,6 +451,10 @@ It also tried to ban lazy property resolvers that GraalVM keeps in one shared ma
 The new guard asks only questions with a definite answer, after analysis, about methods and classes the build must have pruned.
 On Linux, the concrete `osNameValue()` must be unreachable, which proves `-Dsvm.targetName=Linux` removed the `uname()` call; macOS's override returns a constant.
 The rest are code of the other OS, and code of the other binary, such as CDI in `cli` or the interactive shell in `proxy`.
+tamboui's Windows terminal must stay out of the CLI on every OS.
+`PanamaBackend` constructs it only when tamboui's `PlatformConstants.isWindows()` is true.
+The CLI initializes `PlatformConstants` at build time, so the build folds that test to false and prunes the class.
+Nothing else keeps it out, so the guard names it.
 Code reached by mistake still works in the image, so nothing but this guard notices the size and startup work it adds.
 The list of what must be pruned lives in `ReachabilityGuardFeature` alone.
 
