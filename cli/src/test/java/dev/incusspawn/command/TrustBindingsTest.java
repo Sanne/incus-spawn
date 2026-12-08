@@ -5,6 +5,7 @@ import dev.incusspawn.config.EnvResolver;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.util.RecordingOutput;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -386,6 +387,30 @@ class TrustBindingsTest {
         var parsed = GuestProvisioning.trustHelperResults(new IncusClient.ExecResult(0, stdout, stderr));
         assertEquals(List.of(new IncusClient.ExecResult(3, "ran on /usr/lib/jvm", ""),
                 new IncusClient.ExecResult(3, "ran on /home/agentuser/opt", "")), parsed);
+    }
+
+    @Test
+    void aBindWhoseRunFailedWarnsAndTheBuildGoesOn() {
+        // The helper exits 0 when it binds nothing; a failed run is the shell around it failing,
+        // and a template whose JDK distrusts the isx CA should not ship without a word.
+        var incus = mock(IncusClient.class);
+        when(incus.shellExec(anyString(), any(String[].class)))
+                .thenReturn(new IncusClient.ExecResult(0, "\n0", "su: user agentuser does not exist\n1"));
+        var trust = new GuestProvisioning.TrustBinding(new Container(incus, "test"));
+
+        var said = RecordingOutput.during(trust::bindTrustStores);
+
+        var warned = said.events(RecordingOutput.Kind.WARN).stream()
+                .map(RecordingOutput.Event::msg).toList();
+        assertEquals(1, warned.size(), String.join("\n", warned));
+        assertTrue(warned.getFirst().contains("su: user agentuser does not exist"), warned.getFirst());
+
+        // Runs that passed say nothing, and neither does an exec that printed no frame at all
+        for (var passed : List.of(new IncusClient.ExecResult(0, "\n0", "\n0"), new IncusClient.ExecResult(0, "", ""))) {
+            when(incus.shellExec(anyString(), any(String[].class))).thenReturn(passed);
+            var quiet = RecordingOutput.during(trust::bindTrustStores);
+            assertTrue(quiet.events(RecordingOutput.Kind.WARN).isEmpty(), passed.toString());
+        }
     }
 
     private static ImageDef primed() throws Exception {
