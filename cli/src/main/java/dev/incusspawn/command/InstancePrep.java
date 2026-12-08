@@ -195,8 +195,9 @@ public class InstancePrep {
      * both make them (#907): a static IP from an old bridge, a stale CA (which starts a stopped
      * instance to push the new one, through {@link InstanceLifecycle#startForUse}, so the start
      * re-arms IP spoofing protection and falls back where the host cannot enforce it), then
-     * resolv.conf. The TUI runs this while it still owns the terminal, so it passes
-     * {@link Notices} that print nothing.
+     * resolv.conf: in its own exec, unless this start's readiness exec already wrote the bridge's
+     * gateway there, as a container's does. The TUI runs this while it still owns the terminal, so
+     * it passes {@link Notices} that print nothing.
      */
     public static void repairBeforeUse(IncusClient incus, String name, MachineType machineType, Notices out) {
         var instance = incus.instanceMetadata(name);
@@ -221,15 +222,15 @@ public class InstancePrep {
         if (stopped) {
             mutated = fixStaticIpMismatch(incus, name, instance, machineType, out, bridge);
         }
-        var postCa = fixCaMismatch(incus, name, instance, stopped, mutated, machineType, out);
+        var started = fixCaMismatch(incus, name, instance, stopped, mutated, machineType, out);
         boolean resolvConfSet = false;
-        if (postCa != null) {
-            instance = postCa;
+        if (started != null) {
+            instance = started.instance();
             stopped = false;
             mutated = false;
-            // A container's start wrote resolv.conf in its readiness exec, from the gateway it
-            // records; only one the bridge has since moved off needs the check below
-            resolvConfSet = machineType == MachineType.CONTAINER && recordsBridgeGateway(instance, bridge);
+            // This start's own readiness exec wrote resolv.conf; only a nameserver the bridge
+            // has since moved off, or none written, needs the check below
+            resolvConfSet = isBridgeGateway(started.nameserver(), bridge);
         }
         if (!stopped && !resolvConfSet) {
             fixResolvConfMismatch(incus, name, bridge, out);
@@ -237,12 +238,11 @@ public class InstancePrep {
         return mutated ? incus.instanceMetadata(name) : instance;
     }
 
-    /** Whether {@code instance}'s recorded gateway is the bridge's, from the flow's one read of it. */
-    private static boolean recordsBridgeGateway(JqValue instance, BridgeRead bridge) {
-        var recorded = instance.path("config").path(Metadata.STATIC_GATEWAY).asText("");
-        if (recorded.isEmpty()) return false;
+    /** Whether {@code gateway} is the bridge's, from the flow's one read of it; false for null. */
+    private static boolean isBridgeGateway(String gateway, BridgeRead bridge) {
+        if (gateway == null) return false;
         try {
-            return bridge.address().map(b -> b.gateway().equals(recorded)).orElse(false);
+            return bridge.address().map(b -> b.gateway().equals(gateway)).orElse(false);
         } catch (RuntimeException e) {
             return false;
         }
@@ -278,24 +278,25 @@ public class InstancePrep {
     }
 
     /** @param moved whether {@link #fixStaticIpMismatch} rewrote, or may have rewritten, the instance since {@code instance} was read */
-    private static JqValue fixCaMismatch(IncusClient incus, String container, JqValue instance,
-                                         boolean stopped, boolean moved, MachineType machineType, Notices out) {
+    private static InstanceLifecycle.UseStart fixCaMismatch(IncusClient incus, String container, JqValue instance,
+                                                            boolean stopped, boolean moved, MachineType machineType,
+                                                            Notices out) {
         // Ensure the container is running so we can push the cert
-        JqValue started = null;
+        InstanceLifecycle.UseStart started = null;
         if (stopped) {
             // A header, as ensureReady's start has: the start's own steps go under it
             out.output().header("Starting " + container, null);
             // A moved instance is started from a fresh read: the old one names the old address,
             // which the readiness wait would pin SSH to
-            started = moved ? InstanceLifecycle.startForUse(incus, container, machineType, out.output())
-                    : InstanceLifecycle.startForUse(incus, container, instance, machineType, out.output());
-            if (started == null) {
-                started = incus.instanceMetadata(container);
+            started = moved ? InstanceLifecycle.startForUseReporting(incus, container, machineType, out.output())
+                    : InstanceLifecycle.startForUseReporting(incus, container, instance, machineType, out.output());
+            if (started.instance() == null) {
+                started = new InstanceLifecycle.UseStart(incus.instanceMetadata(container), started.nameserver());
             }
         }
 
         // The start's own read of the instance, or the caller's read when already running
-        var current = started != null ? started : instance;
+        var current = started != null ? started.instance() : instance;
         if (CertificateAuthority.fixContainerCaIfNeeded(incus, container, current, out.output()::warn)) {
             out.repaired().accept("Proxy certificate updated", container + " trusts the proxy's current certificate now.");
         }
