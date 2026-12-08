@@ -3,9 +3,9 @@ package dev.incusspawn.incus;
 import dev.incusspawn.incus.IncusClient.ShellPrep;
 import dev.incusspawn.tool.ShellMenu;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.Subprocess;
 import dev.incusspawn.util.TerminalStreams;
 
-import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import java.util.function.LongSupplier;
@@ -319,32 +319,26 @@ final class InteractiveShell {
         return false;
     }
 
+    /** What a short host command printed, stripped, or null when it failed, did not end in time or printed too much. */
     private static String hostExecCapture(String... command) {
-        try {
-            var pb = new ProcessBuilder(command);
-            pb.redirectErrorStream(true);
-            var process = pb.start();
-            var output = new String(process.getInputStream().readAllBytes()).strip();
-            process.waitFor();
-            return process.exitValue() == 0 ? output : null;
-        } catch (IOException e) {
-            return null;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return null;
-        }
+        return Subprocess.probe(List.of(command)).run() instanceof Subprocess.Outcome.Exited e
+                && e.code() == 0 && !e.out().truncated() ? e.out().stdout().strip() : null;
     }
 
+    /** How long a host command run for its effect alone may take: tmux answers at once. */
+    private static final java.time.Duration QUIET_LIMIT = java.time.Duration.ofSeconds(5);
+
+    /**
+     * Runs a short host command for its effect alone: best-effort, and nothing of its output is read.
+     * An interrupt that came before it does not stop it, so a session's {@code finally} still puts
+     * tmux's window name and status bar back; the flag is set again after.
+     */
     private static void hostExecQuiet(String... command) {
+        boolean interrupted = Thread.interrupted();
         try {
-            var pb = new ProcessBuilder(command);
-            pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
-            pb.redirectError(ProcessBuilder.Redirect.DISCARD);
-            pb.start().waitFor();
-        } catch (IOException e) {
-            // best-effort
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+            Subprocess.command(List.of(command)).timeout(QUIET_LIMIT).noInput().discard().run();
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt();
         }
     }
 

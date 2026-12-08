@@ -8,6 +8,7 @@ import dev.incusspawn.incus.Container;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.HostLock;
 import dev.incusspawn.util.HostPath;
+import dev.incusspawn.util.Subprocess;
 
 import java.io.IOException;
 import java.nio.file.AccessDeniedException;
@@ -19,7 +20,6 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
 /**
@@ -34,6 +34,12 @@ public final class SshKeyManager {
     private static final String INCLUDE_PATH = "~/.config/incus-spawn/ssh/config";
     private static final String INCLUDE_LINE = "Include " + INCLUDE_PATH;
     private static final String CONFIG_HEADER = "# Auto-managed by incus-spawn -- do not edit\n";
+    /** How long ssh-keygen may take to generate a key pair. */
+    private static final java.time.Duration KEYGEN_LIMIT = java.time.Duration.ofSeconds(30);
+    /** How long ssh-keygen may take to derive a public key from the private one. */
+    private static final java.time.Duration DERIVE_LIMIT = java.time.Duration.ofSeconds(10);
+    /** The most of ssh-keygen's output kept: a public key, or an error of a few lines. */
+    private static final int KEYGEN_OUTPUT = 64 * 1024;
     private static final java.util.Set<java.nio.file.attribute.PosixFilePermission> DIR_PERMS =
             PosixFilePermissions.fromString("rwx------");
     private static final java.util.Set<java.nio.file.attribute.PosixFilePermission> PRIVATE_PERMS =
@@ -109,28 +115,23 @@ public final class SshKeyManager {
             try {
                 Files.setPosixFilePermissions(tmpDir, DIR_PERMS);
 
-                var pb = new ProcessBuilder(
-                        "ssh-keygen", "-t", "ed25519",
-                        "-f", tmpKey.toString(),
-                        "-N", "",
-                        "-C", "incus-spawn managed key");
-                pb.redirectErrorStream(true);
-                var process = pb.start();
-                boolean exited;
-                try {
-                    exited = process.waitFor(30, TimeUnit.SECONDS);
-                } catch (InterruptedException e) {
-                    // Left running, ssh-keygen could still write a key pair after this one gave up
-                    destroyAndWait(process);
-                    throw e;
-                }
-                if (!exited) {
-                    destroyAndWait(process);
-                    throw new RuntimeException("ssh-keygen timed out");
-                }
-                var output = new String(process.getInputStream().readAllBytes());
-                if (process.exitValue() != 0) {
-                    throw new RuntimeException("ssh-keygen failed: " + output);
+                // Stopped, tree and all, on a timeout or an interrupt: left running, ssh-keygen could
+                // still write a key pair after this one gave up
+                var outcome = Subprocess.command(List.of("ssh-keygen", "-t", "ed25519",
+                                "-f", tmpKey.toString(), "-N", "", "-C", "incus-spawn managed key"))
+                        .timeout(KEYGEN_LIMIT).noInput().merged(KEYGEN_OUTPUT).run();
+                var exited = switch (outcome) {
+                    case Subprocess.Outcome.Exited e -> e;
+                    case Subprocess.Outcome.Interrupted i -> {
+                        Thread.interrupted(); // the exception carries it now
+                        throw new InterruptedException();
+                    }
+                    case Subprocess.Outcome.TimedOut t -> throw new RuntimeException("ssh-keygen timed out");
+                    case Subprocess.Outcome.Cancelled c -> throw new RuntimeException("ssh-keygen was cancelled");
+                    case Subprocess.Outcome.FailedToStart f -> throw f.cause();
+                };
+                if (exited.code() != 0) {
+                    throw new RuntimeException("ssh-keygen failed: " + exited.out().stdout());
                 }
 
                 Files.setPosixFilePermissions(tmpKey, PRIVATE_PERMS);
@@ -159,35 +160,34 @@ public final class SshKeyManager {
      * @return true if successful
      */
     private static boolean derivePublicKey() throws InterruptedException {
-        // waitFor sees an interrupt only while ssh-keygen still runs, so one that came first is
-        // checked here: an interrupted caller starts no ssh-keygen (#3036)
+        // An interrupted caller starts no ssh-keygen (#3036): Subprocess sees an interrupt only once
+        // the process is started, and ssh-keygen may have answered by then, so one that came first is
+        // checked here
         if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
         Path tmpPub = null;
         boolean derived = false;
         try {
-            var pb = new ProcessBuilder(
-                    // -P '': ssh-keygen never asks a terminal for a passphrase, which isx just ruled out
-                    "ssh-keygen", "-y", "-P", "", "-f", Environment.sshKeyFile().toString());
-            pb.redirectErrorStream(true);
-            var process = pb.start();
-            boolean exited;
-            try {
-                exited = process.waitFor(10, TimeUnit.SECONDS);
-            } catch (InterruptedException e) {
+            // -P '': ssh-keygen never asks a terminal for a passphrase, which isx just ruled out
+            var outcome = Subprocess.command(List.of("ssh-keygen", "-y", "-P", "", "-f", Environment.sshKeyFile().toString()))
+                    .timeout(DERIVE_LIMIT).noInput().merged(KEYGEN_OUTPUT).run();
+            var exited = switch (outcome) {
+                case Subprocess.Outcome.Exited e -> e;
                 // An interrupt says nothing about the key: answering false would delete it
-                process.destroyForcibly();
-                throw e;
-            }
-            if (!exited) {
-                // A slow ssh-keygen says nothing about the key either; waited for, so a prompt it
-                // opened on the terminal is gone before isx reports
-                destroyAndWait(process);
-                throw new IOException("ssh-keygen did not answer within 10 seconds");
-            }
-            var pubKey = new String(process.getInputStream().readAllBytes()).strip();
+                case Subprocess.Outcome.Interrupted i -> {
+                    Thread.interrupted(); // the exception carries it now
+                    throw new InterruptedException();
+                }
+                // A slow ssh-keygen says nothing about the key either, nor one that did not start.
+                // Subprocess has stopped it and waited, so a prompt it opened is gone before isx reports.
+                case Subprocess.Outcome.TimedOut t ->
+                        throw new IOException("ssh-keygen did not answer within " + DERIVE_LIMIT.toSeconds() + " seconds");
+                case Subprocess.Outcome.Cancelled c -> throw new IOException("ssh-keygen was cancelled");
+                case Subprocess.Outcome.FailedToStart f -> throw f.cause();
+            };
+            var pubKey = exited.out().stdout().strip();
             // ssh-keygen says this of a passphrase hasPassphrase did not see, and of a key whose check
             // integers differ: only the person can tell which, so the key is kept for them to decide
-            if (process.exitValue() != 0 && pubKey.contains("incorrect passphrase")) {
+            if (exited.code() != 0 && pubKey.contains("incorrect passphrase")) {
                 var key = Environment.sshKeyFile();
                 var quoted = Container.shellQuote(key.toString());
                 throw new RuntimeException("isx kept its SSH key " + key
@@ -196,7 +196,10 @@ public final class SshKeyManager {
                         + "For a damaged key, run rm " + quoted + " so isx makes a new pair. "
                         + "Instances made before then refuse the new key.");
             }
-            if (process.exitValue() != 0 || pubKey.isEmpty()) return false;
+            if (exited.code() != 0) return false;
+            // An ssh-keygen that exited 0 read the key: no public key in what was read of its output
+            // (its pipe drained too late, say) says nothing against the key, so it is kept
+            if (pubKey.isEmpty()) throw new IOException("ssh-keygen read the key but printed no public key");
             derived = true;
 
             tmpPub = Files.createTempFile(Environment.sshDir(), ".id_ed25519.pub.", ".tmp");
@@ -880,19 +883,6 @@ public final class SshKeyManager {
                     && mode.contains(PosixFilePermission.OWNER_EXECUTE);
         } catch (IOException | UnsupportedOperationException unknown) {
             return false;
-        }
-    }
-
-    /** Kills ssh-keygen and waits for it, so it writes nothing after the staging is cleaned up. */
-    private static void destroyAndWait(Process process) {
-        process.destroyForcibly();
-        boolean interrupted = Thread.interrupted();
-        try {
-            process.waitFor(5, TimeUnit.SECONDS);
-        } catch (InterruptedException e) {
-            interrupted = true;
-        } finally {
-            if (interrupted) Thread.currentThread().interrupt();
         }
     }
 
