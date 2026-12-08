@@ -797,10 +797,7 @@ public class GuestProvisioning {
         var repos = chainRepos(imageDef, defs);
         if (repos.isEmpty()) return;
 
-        var checkResult = container.exec("test", "-f", CODEX_CONFIG_PATH);
-        if (!checkResult.success()) return;
-
-        var catResult = container.exec("cat", CODEX_CONFIG_PATH);
+        var catResult = container.readIfPresent(CODEX_CONFIG_PATH);
         if (!catResult.success()) return;
 
         var existing = catResult.stdout();
@@ -882,10 +879,8 @@ public class GuestProvisioning {
         var repos = chainRepos(imageDef, defs);
         if (repos.isEmpty()) return;
 
-        var checkResult = container.exec("test", "-f", CLAUDE_JSON_PATH);
-        if (!checkResult.success()) return;
-
-        var catResult = container.exec("cat", CLAUDE_JSON_PATH);
+        var catResult = container.readIfPresent(CLAUDE_JSON_PATH);
+        if (catResult.exitCode() == Container.ABSENT) return;
         if (!catResult.success()) {
             BuildOutput.warn("Claude Code may ask whether to trust the template's repositories:"
                     + " could not read " + CLAUDE_JSON_PATH);

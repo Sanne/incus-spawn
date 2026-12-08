@@ -731,6 +731,7 @@ It waits for what people need after template-level remotes, since remote names a
 
 Claude Code and Codex trust is restored for repositories from the whole template chain after all tool setup finishes, in both build paths.
 Reconfiguring either tool in a child layer rewrites its config, so trusting only that layer's repositories would lose the parent's pre-approvals.
+Each reads its config with one exec, `Container.readIfPresent`, which exits `Container.ABSENT` when nothing is there, so finding the file and reading it cost one guest round trip rather than two.
 
 Claude Code asks at launch whether to keep a lower autocompact default (#3052), unless its first run was less than an hour ago or `lowerAutoWindowAskedOf` in `~/.claude.json` lists the account or device.
 A build that runs `claude` (a `claude mcp add` of `McpServerRegistration` or a tool's `run_as_user`) makes the device ID and starts that hour, so every instance branched an hour later would ask on its first launch.

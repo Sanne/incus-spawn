@@ -110,6 +110,20 @@ public class Container {
         return incus.shellExec(name, "sh", "-c", script);
     }
 
+    /** The exit of {@link #readIfPresent} when nothing is at the path, which {@code cat} never returns. */
+    public static final int ABSENT = 100;
+
+    /** Reads what {@code $1} names: exit {@link #ABSENT} when nothing is there, else {@code cat}'s. */
+    public static final String READ_IF_PRESENT = "[ -e \"$1\" ] || exit " + ABSENT + "; exec cat -- \"$1\"";
+
+    /**
+     * A guest file's content, as root, or exit {@link #ABSENT} when there is none: one exec rather
+     * than a check and a read. The path is an argument, never written into the script.
+     */
+    public IncusClient.ExecResult readIfPresent(String path) {
+        return incus.shellExec(name, "sh", "-c", READ_IF_PRESENT, "sh", path);
+    }
+
     /** Run a command as root with inherited IO (visible output). Fails on non-zero exit. */
     public void runInteractive(String failureMessage, String... command) {
         int exitCode = incus.shellExecInteractive(name, command);

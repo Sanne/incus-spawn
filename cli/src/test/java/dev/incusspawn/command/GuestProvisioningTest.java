@@ -267,8 +267,7 @@ class GuestProvisioningTest {
                   }
                 }
                 """;
-        when(incus.shellExec(eq("test"), eq("test"), eq("-f"), anyString())).thenReturn(OK);
-        when(incus.shellExec(eq("test"), eq("cat"), anyString())).thenReturn(
+        when(incus.shellExec(eq("test"), eq("sh"), eq("-c"), eq(Container.READ_IF_PRESENT), eq("sh"), anyString())).thenReturn(
                 new IncusClient.ExecResult(0, existingJson, ""));
         // writeFile uses sh -c
         when(incus.shellExec(eq("test"), eq("sh"), eq("-c"), anyString())).thenReturn(OK);
@@ -320,8 +319,7 @@ class GuestProvisioningTest {
                   "projects": {}
                 ,"customApiKeyResponses":{"approved":["0123456789abcdef0123"],"rejected":[]}}
                 """;
-        when(incus.shellExec(eq("test"), eq("test"), eq("-f"), anyString())).thenReturn(OK);
-        when(incus.shellExec(eq("test"), eq("cat"), anyString())).thenReturn(
+        when(incus.shellExec(eq("test"), eq("sh"), eq("-c"), eq(Container.READ_IF_PRESENT), eq("sh"), anyString())).thenReturn(
                 new IncusClient.ExecResult(0, existingJson, ""));
         when(incus.shellExec(eq("test"), eq("sh"), eq("-c"), anyString())).thenReturn(OK);
         when(incus.shellExec(eq("test"), eq("chown"), anyString(), anyString(), anyString())).thenReturn(OK);
@@ -358,8 +356,7 @@ class GuestProvisioningTest {
     void updateClaudeJsonTrustLeavesAnUnreadableFileAlone(String existingJson) {
         var incus = mock(IncusClient.class);
         var container = new Container(incus, "test");
-        when(incus.shellExec(eq("test"), eq("test"), eq("-f"), anyString())).thenReturn(OK);
-        when(incus.shellExec(eq("test"), eq("cat"), anyString())).thenReturn(
+        when(incus.shellExec(eq("test"), eq("sh"), eq("-c"), eq(Container.READ_IF_PRESENT), eq("sh"), anyString())).thenReturn(
                 new IncusClient.ExecResult(0, existingJson, ""));
         when(incus.shellExec(eq("test"), eq("sh"), eq("-c"), anyString())).thenReturn(OK);
 
@@ -388,7 +385,7 @@ class GuestProvisioningTest {
         assertNotNull(rewrittenJson);
         assertFalse(rewrittenJson.contains("/home/agentuser/parent-repo"));
         clearInvocations(incus);
-        when(incus.shellExec("test", "cat", "/home/agentuser/.claude.json"))
+        when(incus.shellExec("test", "sh", "-c", Container.READ_IF_PRESENT, "sh", "/home/agentuser/.claude.json"))
                 .thenReturn(new IncusClient.ExecResult(0, rewrittenJson, ""));
 
         var parentRepo = new ImageDef.RepoEntry();
@@ -413,8 +410,7 @@ class GuestProvisioningTest {
     void updateClaudeJsonTrustSkipsWriteWhenAlreadyTrusted() {
         var incus = mock(IncusClient.class);
         var container = new Container(incus, "test");
-        when(incus.shellExec(eq("test"), eq("test"), eq("-f"), anyString())).thenReturn(OK);
-        when(incus.shellExec(eq("test"), eq("cat"), anyString())).thenReturn(new IncusClient.ExecResult(0, """
+        when(incus.shellExec(eq("test"), eq("sh"), eq("-c"), eq(Container.READ_IF_PRESENT), eq("sh"), anyString())).thenReturn(new IncusClient.ExecResult(0, """
                 {
                   "projects": {"/home/agentuser/repo": {"hasTrustDialogAccepted": true}},
                   "githubRepoPaths": {"owner/repo": ["/home/agentuser/repo"]}
@@ -451,7 +447,8 @@ class GuestProvisioningTest {
         var incus = mock(IncusClient.class);
         var container = new Container(incus, "test");
 
-        when(incus.shellExec(eq("test"), eq("test"), eq("-f"), anyString())).thenReturn(FAIL);
+        when(incus.shellExec(eq("test"), eq("sh"), eq("-c"), eq(Container.READ_IF_PRESENT), eq("sh"), anyString()))
+                .thenReturn(new IncusClient.ExecResult(Container.ABSENT, "", ""));
 
         var repo = new ImageDef.RepoEntry();
         repo.setUrl("https://github.com/owner/repo.git");
@@ -463,9 +460,9 @@ class GuestProvisioningTest {
 
         GuestProvisioning.updateClaudeJsonTrust(container, imageDef, Map.of());
 
-        // Should check for file but not attempt to read/write it
-        verify(incus).shellExec(eq("test"), eq("test"), eq("-f"), anyString());
-        verify(incus, never()).shellExec(eq("test"), eq("cat"), anyString());
+        // One exec finds there is no file, and nothing is written
+        verify(incus).shellExec(eq("test"), eq("sh"), eq("-c"), eq(Container.READ_IF_PRESENT), eq("sh"), anyString());
+        verifyNoMoreInteractions(incus);
     }
 
     // --- writeAgentContext ---
@@ -838,7 +835,7 @@ class GuestProvisioningTest {
         assertNotNull(rewrittenConfig);
         assertFalse(rewrittenConfig.contains("/home/agentuser/parent-repo"));
         clearInvocations(incus);
-        when(incus.shellExec("test", "cat", CodexSetup.CONFIG_PATH))
+        when(incus.shellExec("test", "sh", "-c", Container.READ_IF_PRESENT, "sh", CodexSetup.CONFIG_PATH))
                 .thenReturn(new IncusClient.ExecResult(0, rewrittenConfig, ""));
 
         var parentRepo = new ImageDef.RepoEntry();
@@ -868,7 +865,7 @@ class GuestProvisioningTest {
         assertEquals(childHasRepos, written.contains("[projects.\"/home/agentuser/child-repo\"]\ntrust_level = \"trusted\""));
         assertEquals(childHasRepos ? 1 : 0,
                 written.lines().filter(l -> l.equals("[projects.\"/home/agentuser/child-repo\"]")).count());
-        verify(incus).shellExec("test", "cat", CodexSetup.CONFIG_PATH);
+        verify(incus).shellExec("test", "sh", "-c", Container.READ_IF_PRESENT, "sh", CodexSetup.CONFIG_PATH);
     }
 
     @Test
@@ -902,8 +899,7 @@ class GuestProvisioningTest {
                 [projects."/home/agentuser"]
                 trust_level = "trusted"
                 """;
-        when(incus.shellExec(eq("test"), eq("test"), eq("-f"), anyString())).thenReturn(OK);
-        when(incus.shellExec(eq("test"), eq("cat"), anyString())).thenReturn(
+        when(incus.shellExec(eq("test"), eq("sh"), eq("-c"), eq(Container.READ_IF_PRESENT), eq("sh"), anyString())).thenReturn(
                 new IncusClient.ExecResult(0, existingConfig, ""));
         when(incus.shellExec(eq("test"), eq("sh"), eq("-c"), anyString())).thenReturn(OK);
         when(incus.shellExec(eq("test"), eq("chown"), anyString(), anyString(), anyString())).thenReturn(OK);
@@ -945,7 +941,8 @@ class GuestProvisioningTest {
         var incus = mock(IncusClient.class);
         var container = new Container(incus, "test");
 
-        when(incus.shellExec(eq("test"), eq("test"), eq("-f"), anyString())).thenReturn(FAIL);
+        when(incus.shellExec(eq("test"), eq("sh"), eq("-c"), eq(Container.READ_IF_PRESENT), eq("sh"), anyString()))
+                .thenReturn(new IncusClient.ExecResult(Container.ABSENT, "", ""));
 
         var repo = new ImageDef.RepoEntry();
         repo.setUrl("https://github.com/owner/repo.git");
@@ -957,8 +954,8 @@ class GuestProvisioningTest {
 
         GuestProvisioning.updateCodexTrust(container, imageDef, Map.of());
 
-        verify(incus).shellExec(eq("test"), eq("test"), eq("-f"), anyString());
-        verify(incus, never()).shellExec(eq("test"), eq("cat"), anyString());
+        verify(incus).shellExec(eq("test"), eq("sh"), eq("-c"), eq(Container.READ_IF_PRESENT), eq("sh"), anyString());
+        verifyNoMoreInteractions(incus);
     }
 
     @Test
@@ -975,8 +972,7 @@ class GuestProvisioningTest {
                 [projects."/home/agentuser/quarkus"]
                 trust_level = "trusted"
                 """;
-        when(incus.shellExec(eq("test"), eq("test"), eq("-f"), anyString())).thenReturn(OK);
-        when(incus.shellExec(eq("test"), eq("cat"), anyString())).thenReturn(
+        when(incus.shellExec(eq("test"), eq("sh"), eq("-c"), eq(Container.READ_IF_PRESENT), eq("sh"), anyString())).thenReturn(
                 new IncusClient.ExecResult(0, existingConfig, ""));
 
         var repo = new ImageDef.RepoEntry();
