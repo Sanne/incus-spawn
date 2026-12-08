@@ -36,8 +36,8 @@ class ExecRelayFramingTest {
         assertEquals(0, exit);
         var frames = daemon.execStdinFrames();
         assertEquals(stdin.length, frames.stream().mapToInt(Integer::intValue).sum(), "every byte is sent");
-        assertTrue(frames.size() <= 16,
-                () -> "1 MiB of stdin should take at most 16 frames, took " + frames.size() + " of " + frames.getFirst());
+        assertTrue(frames.size() <= 32,
+                () -> "1 MiB of stdin should take at most 32 frames, took " + frames.size() + " of " + frames.getFirst());
     }
 
     /** Counts the writes reaching the socket. */
@@ -75,10 +75,10 @@ class ExecRelayFramingTest {
     void frameBufferGrowthStopsAtTheLargestStdinFrame() throws IOException {
         var out = OutputStream.nullOutputStream();
         var data = new byte[IncusApi.STDIN_CHUNK + 1];
-        var buf = UnixSocketTransport.wsSendMasked(out, new byte[0], 0x2, data, 0, 20_000);
-        buf = UnixSocketTransport.wsSendMasked(out, buf, 0x2, data, 0, 30_000);
-        assertEquals(2 * (20_000 + 14), buf.length, "below the cap it doubles");
-        buf = UnixSocketTransport.wsSendMasked(out, buf, 0x2, data, 0, 60_000);
+        var buf = UnixSocketTransport.wsSendMasked(out, new byte[0], 0x2, data, 0, IncusApi.STDIN_CHUNK * 5 / 16);
+        buf = UnixSocketTransport.wsSendMasked(out, buf, 0x2, data, 0, IncusApi.STDIN_CHUNK * 7 / 16);
+        assertEquals(2 * (IncusApi.STDIN_CHUNK * 5 / 16 + 14), buf.length, "below the cap it doubles");
+        buf = UnixSocketTransport.wsSendMasked(out, buf, 0x2, data, 0, IncusApi.STDIN_CHUNK * 15 / 16);
         buf = UnixSocketTransport.wsSendMasked(out, buf, 0x2, data, 0, IncusApi.STDIN_CHUNK);
         assertEquals(IncusApi.STDIN_CHUNK + 14, buf.length, "doubling is capped at a full stdin frame");
         buf = UnixSocketTransport.wsSendMasked(out, buf, 0x2, data, 0, data.length);

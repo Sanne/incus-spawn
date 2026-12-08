@@ -100,7 +100,7 @@ A `KeepAliveConnection` keeps its one read-ahead for life, since bytes read past
   Never read a clean end of control as the shell's exit by itself: Incus ends a session that way, and a cut link ends the same way, so `commandFinished` asks the operation in one bounded `/wait` after fd "0" is closed (#2851).
   Only control is watched: fd "0"'s reader also blocks on the terminal.
 - **Bulk exec streams are framed large (#1643).**
-  Stdin goes in frames of up to `IncusApi.STDIN_CHUNK` (64 KiB), each masked a word at a time and written in one write (`wsSendMasked`), and frames are parsed from a read-ahead that grows from 4 to 64 KiB once a read fills it or a frame wants more.
+  Stdin goes in frames of up to `IncusApi.STDIN_CHUNK`, each masked a word at a time and written in one write (`wsSendMasked`), and frames are parsed from a read-ahead that grows from 4 to 64 KiB once a read fills it or a frame wants more.
   This is `isx ssh-proxy`'s scp throughput: `ExecRelayFramingTest` pins it, and design/macos-and-vms.md "A bulk exec stream is framed large and read ahead" has the figures.
 - **Long-lived event subscription.**
   `IncusApi.openEvents(types)` (public via `IncusClient.openLifecycleEvents()`, returning `IncusEventStream`) is the one WebSocket meant to stay open indefinitely (the TUI's `InstanceEventWatcher`).

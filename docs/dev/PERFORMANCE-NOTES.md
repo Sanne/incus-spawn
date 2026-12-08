@@ -484,6 +484,29 @@ On the Mac the branch is faster both ways: an upload took about a sixth less tim
 The upload slowdown seen on the nested Linux VM does not appear here, and putting `cat` in front of `sshd -i` changes nothing for uploads.
 Context switches are within a few percent between `nc` and `sshd -i`, so wakeups do not explain a difference on this host.
 
+### Frame and buffer sizes on a Mac (issue #3044, 2026-12-08)
+
+Measured on a Mac mini (Mac18,5, 12 cores, 16 GB, macOS 27.2.1) with Homebrew isx 0.6.1 and appliance 0.6.0 (2 vCPUs), in a Fedora 45 container from `tpl-minimal` with `sshd` added.
+Native CLI builds of `main` at `5bea7f9eb`, each with one size changed, served only as the `ProxyCommand`, against the Homebrew appliance and proxy.
+Each round sent 256 MiB up to `cat >/dev/null` and down from `head -c 268435456 /dev/zero`, the sizes in rotated order, ten rounds per sweep.
+Figures are ms, median (range); memory is the peak resident size of one `isx ssh-proxy` connection, from `/usr/bin/time -l`.
+
+| Upload frame (`STDIN_CHUNK`) | upload ms | download ms | ssh-proxy RSS MB |
+|---|---|---|---|
+| 8 KiB | 691 (669-1165) | 637 (558-810) | 53.5 |
+| 16 KiB | 695 (684-1107) | 593 (515-836) | 53.1 |
+| 32 KiB | 698 (686-1113) | 589 (544-758) | 53.3 |
+| 64 KiB | 725 (716-755) | 595 (544-861) | 52.9 |
+
+The three uploads over 1.1 s were all in the first round, a warm-up; in the other nine, 64 KiB was the slowest upload every time.
+Setting the download read-ahead (`READ_BUFFER`) to the same sizes as the frame, from 8 KiB to 1 MiB, moved downloads by no more than their spread from run to run.
+With both at 8 KiB, uploads took 688 ms (656-699) against 723 ms (714-731) at 64 KiB.
+`isx-vm`'s relay read (`Relay.chunk`) at 64 KiB, 256 KiB and 1 MiB, the appliance restarted with each, changed neither direction, and its peak RSS stayed between 24 and 26 MB.
+Across the three sweeps, uploads of 32 KiB frames or smaller were faster than 64 KiB in 47 of 49 paired rounds, by 20 to 30 ms, about 3%.
+`STDIN_CHUNK` is now 32 KiB, the fewest frames among the sizes that were equally fast; the other sizes stay as they were.
+The Linux path was not measured at 32 KiB; its gain from #1643 came from going up from 4 KiB frames.
+The full tables are in the handoff result on #3044.
+
 ### First release with profiles, v0.5.0-dev.1 (2026-10-25)
 
 Run 40229855170 on `Sanne/incus-spawn`, commit `c09f6dd9`, the first release built by the merged workflow.
