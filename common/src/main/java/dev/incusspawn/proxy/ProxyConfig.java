@@ -9,6 +9,7 @@ import dev.incusspawn.incus.BridgeAddress;
 import dev.incusspawn.incus.FirewalldCheck;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.Metadata;
+import dev.incusspawn.incus.ExecTimeLimitException;
 import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.incus.UfwCheck;
 
@@ -168,8 +169,9 @@ public final class ProxyConfig {
 
     /**
      * A running guest's resolv.conf, read within {@link #RESOLV_CONF_READ_LIMIT} and at most
-     * {@link #RESOLV_CONF_READ_BYTES} of it, throwing {@link IncusException}
-     * past either: root in the guest may have linked the file to an endless one, or to a FIFO.
+     * {@link #RESOLV_CONF_READ_BYTES} of it, throwing {@link IncusException} past either
+     * ({@link ExecTimeLimitException} past the time): root in the guest may have linked the file
+     * to an endless one, or put a FIFO in its place.
      */
     public static IncusClient.ExecResult readResolvConf(IncusClient incus, String name) {
         return incus.shellExecWithin(name, RESOLV_CONF_READ_LIMIT, RESOLV_CONF_READ_BYTES,
@@ -193,9 +195,16 @@ public final class ProxyConfig {
     public static boolean fixResolvConfIfNeeded(IncusClient incus, String name, JqValue instance) {
         var gateway = instance == null ? "" : instance.path("config").path(Metadata.STATIC_GATEWAY).asText("");
         var expected = resolvConfContent(gateway.isEmpty() ? resolveGatewayIp(incus) : gateway);
-        var result = readResolvConf(incus, name);
-        if (result.success() && result.stdout().contains(expected.strip())) return false;
-        var write = incus.shellExec(name, "sh", "-c",
+        try {
+            var result = readResolvConf(incus, name);
+            if (result.success() && result.stdout().contains(expected.strip())) return false;
+        } catch (ExecTimeLimitException hung) {
+            // A FIFO in its place never answers: replaced like any other wrong file. A read given
+            // up on is a guest that did not report even the kill: a write would only wait as long.
+            if (!hung.finished()) throw hung;
+        }
+        // Bounded too: a guest that answered the kill may still hang on the write
+        var write = incus.shellExecWithin(name, RESOLV_CONF_READ_LIMIT, RESOLV_CONF_READ_BYTES, "sh", "-c",
                 "rm -f /etc/resolv.conf; printf '%s' '" + expected + "' > /etc/resolv.conf");
         return write.success();
     }

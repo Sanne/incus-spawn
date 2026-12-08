@@ -92,9 +92,11 @@ That single fault surfaced in two directions and shaped several design choices:
   It takes no slot among the probes (`BOUNDED_EXECS`, below), as the capture it replaced took none, so a start never waits behind the overview's reads.
   A probe (`IncusClient.execProbe`) writes into its caller's buffer instead, so it hands on at most its own bound and fails past it the same way.
   The resolv.conf check, at start, at `isx shell` and in `isx doctor`, and the MCP client check after `isx branch --mcp-client` use `shellExecWithin`.
-  A read that fails either limit throws.
+  A resolv.conf read killed at its time limit, and reported finished, counts as a wrong file, so the check replaces it, within the same limit.
+  A FIFO in its place is how a read hangs, and `rm -f` removes it without reading it.
+  Any other failure throws.
   `isx branch` then fails, while a start or `isx shell` goes on and leaves the guest's resolv.conf as it is.
-  `isx doctor` reports the read as a warning, and so does the MCP client check.
+  `isx doctor` reports a failed read, a hung one included, as a warning, and so does the MCP client check.
   An interactive `isx shell` has no operation to wait on, and Incus never times one out, so a link that went silent with isx still running held the session, and the guest's shell, forever (#1996).
   Its control fd's keepalive therefore also watches for silence: Incus answers each ping with a pong, so once `EXEC_SILENCE_LIMIT_MS` (50 s) passes with nothing received, the link is gone.
   The check runs at each ping, so the cut comes up to one ping interval (15 s) later.
