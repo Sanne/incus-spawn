@@ -654,6 +654,14 @@ There is no upload size limit: a body passes as long as the host has disk for it
   A decoded name no package can have, such as `foo%2f..`, does not store an ETag, so decoding cannot point a write at the cache's root or another package's directory.
   Only a `GET` answered 200 or 304 stores it, so a publish or a 404 cannot replace the ETag a tarball was verified under.
 
+**A cache hit opens its copy on a worker** (`CachedFile`).
+Every cache serves a stored copy, whole or one range, through Vert.x's `sendFile`, on the event loop that every instance's connections share.
+Given a path, Vert.x 5's HTTP/1 response resolves it, opens it and reads its length on that thread, so a slow disk or a busy filesystem held up every instance's traffic for each hit.
+So a worker opens the copy, in the step that already checks it where there is one (a registry layer's lookup, a trusted Maven hit's file check).
+The open channel goes to `sendFile(FileChannel)`, which `CachedFile.send` closes once the send ends, since Vert.x leaves a channel it was handed open.
+What it gives up: that overload is marked `@Unstable` in Vert.x 5, so a Vert.x upgrade may change it, and a hit without a worker step of its own takes one more hop to a worker and back.
+The event loop still reads the open file's size and, under TLS, the bytes it sends.
+
 **Container image manifests** (#2306): Docker Hub counts a pull per manifest `GET`, never a `HEAD` and never a blob.
 Its limit is 100 pulls per 6 hours per IPv4 address or IPv6 /64 for anonymous pulls and 200 for a personal account, and a multi-arch image counts once per platform it fetches ([Docker's documentation](https://docs.docker.com/docker-hub/usage/pulls/), read 2026-11).
 A blob cache alone saves bandwidth but not one counted pull, and a throttled pull of a fully cached image still fails at its manifest.
@@ -732,9 +740,8 @@ Only an unreachable upstream serves an older one.
   Each repository carries its own tiers (`CachedRepository`, its `Revalidation`); the Plugin Portal's are zero, since authors delete versions there often enough, so its every hit is confirmed first.
   npm tarballs get the same tiers, keyed on the stored shasum's modification time (see "Proxy caching" above).
   `artifact-cache:` is read from the raw YAML value, so a mistyped section (`artifact-cache: 0`) is warned about and ignored instead of failing config.yaml, which would leave the proxy with no credentials.
-  The stored checksum goes out as `X-Checksum-SHA1` with bytes the proxy opens by path (Vert.x 5 added `sendFile(FileChannel)`, but it is marked unstable and HTTP/1-only).
-  So just before `sendFile` the path is checked to still be the file the checksum was read with, and a copy replaced meanwhile is confirmed first.
-  The window left is the few microseconds between that stat and the open, on the same thread.
+  The stored checksum goes out as `X-Checksum-SHA1` with bytes the proxy has already opened.
+  A worker opens the copy and then checks that the path is still the file the checksum was read with, so a copy replaced after the open has another file key and is confirmed first.
   The hit path reads the copy without the store's lock (commits hold it across an fsync), re-reading under it when the artifact changed between the reads.
   Why tiers: a warm build that asks for 1,500 artifacts one after another paid ~20 ms per `HEAD`, ~30 s against ~3.5 s with no confirmation (Maven's default depth-first collector cannot overlap them).
   What they give up: within `fresh`, a republished or withdrawn artifact is served until the window ends, and in the background tier it is served once more before the eviction.

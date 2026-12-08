@@ -630,7 +630,11 @@ final class ConfirmedCacheHandler {
         } else {
             resp.setStatusCode(200);
         }
-        resp.sendFile(copy.body().toString(), offset, length).onFailure(err -> {
+        long from = offset;
+        long bytes = length;
+        // Opened on a worker: Vert.x opens a path given to sendFile on the event loop (CachedFile)
+        CachedFile.open(vertx, copy.body())
+                .compose(channel -> CachedFile.send(resp, channel, from, bytes)).onFailure(err -> {
             ProxyLog.trace("Failed to serve a confirmed-cache copy: " + err.getMessage());
             if (resp.ended() || resp.closed()) return;
             if (resp.headWritten()) {
@@ -659,9 +663,9 @@ final class ConfirmedCacheHandler {
     }
 
     /**
-     * Whether {@code err} says the copy is gone. Only {@code NoSuchFileException} does: a
-     * {@code FileNotFoundException} is also what an unreadable file throws, so it goes through
-     * the {@code Files.exists} check, and an unreadable copy is a 500, not a silent fetch again.
+     * Whether {@code err} says the copy is gone. Only {@code NoSuchFileException} does: any other
+     * failure, an unreadable file's included, goes through the {@code Files.exists} check, and an
+     * unreadable copy is a 500, not a silent fetch again.
      */
     private static boolean isMissingFile(Throwable err) {
         for (var cur = err; cur != null; cur = cur.getCause()) {

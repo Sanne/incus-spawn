@@ -178,6 +178,53 @@ class ManifestCacheProxyTest {
         assertEquals(1, hits("HEAD", "latest", CALLER), "The cached tag was not confirmed");
     }
 
+    /**
+     * A cached manifest and a cached layer are opened on a worker, never on the event loop that
+     * every instance's connections share, and the proxy closes each file once it is sent.
+     */
+    @Test
+    void cachedManifestsAndLayersAreOpenedOffTheEventLoopAndClosed() throws Exception {
+        var body = latest.get(repository);
+        assertOk(pull("latest", CALLER), body);
+        awaitTagged(body);
+        var layer = "a layer of " + repository;
+        var layerDigest = digestOf(layer);
+        var layerFile = dev.incusspawn.Environment.registryCacheDir().resolve(layerDigest.replace(":", "-"));
+        Files.createDirectories(layerFile.getParent());
+        Files.writeString(layerFile, layer);
+
+        try (var opener = RecordingOpener.install()) {
+            var manifest = pull("latest", CALLER);
+            var blob = exchange(Buffer.buffer("GET /v2/" + repository + "/blobs/" + layerDigest
+                    + " HTTP/1.1\r\nHost: " + REGISTRY + "\r\nConnection: close\r\n\r\n"));
+
+            assertOk(manifest, body);
+            assertTrue(blob.startsWith("HTTP/1.1 200"), blob);
+            assertTrue(blob.contains("Docker-Content-Digest: " + layerDigest), blob);
+            assertTrue(blob.endsWith("\r\n\r\n" + layer), blob);
+            assertEquals(Set.of(ManifestCache.copy(digestOf(body)), layerFile),
+                    Set.copyOf(opener.opened.stream().map(RecordingOpener.Opened::file).toList()));
+            Eventually.await("each file opened off the event loop and closed after its send",
+                    opener::allOffTheEventLoopAndClosed);
+        }
+    }
+
+    /** A cached manifest that cannot be read is a 500, as before, and nothing is left open. */
+    @Test
+    void anUnreadableCachedManifestIsA500() throws Exception {
+        var body = latest.get(repository);
+        assertOk(pull("latest", CALLER), body);
+        awaitTagged(body);
+
+        try (var opener = RecordingOpener.install()) {
+            opener.failWith = new java.nio.file.AccessDeniedException("copy");
+            var answer = pull("latest", CALLER);
+
+            assertTrue(answer.startsWith("HTTP/1.1 500"), answer);
+            assertFalse(opener.opened.isEmpty(), "the copy was never opened");
+        }
+    }
+
     /** A digest is confirmed with a HEAD too, never fetched again. */
     @Test
     void cachedDigestIsConfirmedWithAHeadAndServedFromTheCopy() throws Exception {

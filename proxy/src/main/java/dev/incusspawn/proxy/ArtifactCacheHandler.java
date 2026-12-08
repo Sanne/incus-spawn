@@ -20,6 +20,7 @@ import io.vertx.core.http.RequestOptions;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -255,10 +256,10 @@ class ArtifactCacheHandler {
                 var imageRef = domain + "/" + imageName;
                 var cacheFile = registryCacheDir().resolve(digest.replace(":", "-"));
 
-                cachedFileSize(cacheFile).onSuccess(size -> {
-                    if (size >= 0) {
-                        recordRegistryHit(size);
-                        serveCachedFile(clientReq.response(), cacheFile, digest);
+                openCachedBlob(cacheFile).onSuccess(open -> {
+                    if (open != null) {
+                        recordRegistryHit(open.size());
+                        serveOpenFile(clientReq.response(), open.channel(), digest);
                     } else {
                         fetchCacheAndServe(clientReq, started, domain, cacheFile, imageRef,
                                 Verification.ofDigest(digest));
@@ -412,10 +413,12 @@ class ArtifactCacheHandler {
         resp.setStatusCode(200);
         resp.putHeader("Content-Type", type);
         resp.putHeader("Docker-Content-Digest", digest);
-        resp.sendFile(ManifestCache.copy(digest).toString()).onFailure(err -> {
-            ProxyLog.trace("Failed to serve cached manifest: " + err.getMessage());
-            if (!resp.ended() && !resp.closed()) upstream.sendError(resp, 500, "Cache read error");
-        });
+        CachedFile.open(vertx, ManifestCache.copy(digest))
+                .compose(channel -> CachedFile.send(resp, channel, 0, Long.MAX_VALUE))
+                .onFailure(err -> {
+                    ProxyLog.trace("Failed to serve cached manifest: " + err.getMessage());
+                    if (!resp.ended() && !resp.closed()) upstream.sendError(resp, 500, "Cache read error");
+                });
     }
 
     /**
@@ -553,29 +556,53 @@ class ArtifactCacheHandler {
         return due[0];
     }
 
-    private Future<Long> cachedFileSize(Path cacheFile) {
+    /** A cached file opened for serving, and its size when it was opened. */
+    private record OpenFile(FileChannel channel, long size) {}
+
+    /** The blob's copy opened for serving, or null when there is none: opened by the worker that looks for it. */
+    private Future<OpenFile> openCachedBlob(Path cacheFile) {
         return vertx.executeBlocking(() -> {
             var attrs = VerifiedArtifactStore.attributesOrNull(cacheFile);
-            return attrs != null && attrs.isRegularFile() ? attrs.size() : -1L;
+            if (attrs == null || !attrs.isRegularFile()) return null;
+            var channel = CachedFile.openHere(cacheFile);
+            try {
+                return new OpenFile(channel, channel.size());
+            } catch (IOException | RuntimeException e) {
+                CachedFile.closeQuietly(channel);
+                throw e;
+            }
         }, false);
     }
 
     /**
-     * Serve a cached file with a synthetic HTTP 200 response.
+     * Serve a cached file with a synthetic HTTP 200 response, opening it on a worker first.
      * If {@code digest} is non-null, includes a Docker-Content-Digest header (OCI blobs).
      */
     private void serveCachedFile(HttpServerResponse clientResp, Path cacheFile, String digest) {
+        CachedFile.open(vertx, cacheFile).onComplete(opened -> {
+            if (opened.succeeded()) {
+                serveOpenFile(clientResp, opened.result(), digest);
+            } else {
+                cacheReadFailed(clientResp, opened.cause());
+            }
+        });
+    }
+
+    /** {@link #serveCachedFile} for a file already opened; the send closes {@code channel}. */
+    private void serveOpenFile(HttpServerResponse clientResp, FileChannel channel, String digest) {
         clientResp.setStatusCode(200);
         clientResp.putHeader("Content-Type", "application/octet-stream");
         if (digest != null) {
             clientResp.putHeader("Docker-Content-Digest", digest);
         }
-        clientResp.sendFile(cacheFile.toString()).onFailure(err -> {
-            ProxyLog.trace("Failed to serve cached file: " + err.getMessage());
-            if (!clientResp.ended() && !clientResp.closed()) {
-                upstream.sendError(clientResp, 500, "Cache read error");
-            }
-        });
+        CachedFile.send(clientResp, channel, 0, Long.MAX_VALUE).onFailure(err -> cacheReadFailed(clientResp, err));
+    }
+
+    private void cacheReadFailed(HttpServerResponse clientResp, Throwable err) {
+        ProxyLog.trace("Failed to serve cached file: " + err.getMessage());
+        if (!clientResp.ended() && !clientResp.closed()) {
+            upstream.sendError(clientResp, 500, "Cache read error");
+        }
     }
 
     /**
@@ -2426,24 +2453,41 @@ class ArtifactCacheHandler {
     private void serveTrusted(HttpServerRequest clientReq, long started, String domain, Revalidation revalidation,
                               ArtifactTarget target, String ref, VerifiedArtifactStore.CachedCopy cached,
                               ArtifactCacheTiers.Tier tier) {
-        // The header must describe the bytes sendFile is about to open. Vert.x opens by
-        // path, so check the path is still the file the checksum was read with, here on
-        // the thread that opens it next (a stat; sendFile's own open blocks likewise).
-        // A copy replaced since goes through the confirm-first path instead.
-        if (!VerifiedArtifactStore.unchanged(target.artifact(), cached)) {
-            revalidateAndServe(clientReq, started, domain, revalidation, target, ref, cached.size());
-            return;
+        // The header must describe the bytes served. The worker opens the copy first and only
+        // then checks the path is still the file the checksum was read with: a copy replaced
+        // after the open has another file key, so the check fails rather than pass the old bytes
+        // under a header read for them. A copy replaced, or gone, goes through the confirm-first
+        // path instead.
+        vertx.executeBlocking(() -> openIfUnchanged(target.artifact(), cached), false).onComplete(opened -> {
+            if (opened.failed() || opened.result() == null) {
+                revalidateAndServe(clientReq, started, domain, revalidation, target, ref, cached.size());
+                return;
+            }
+            recordHit(tier == ArtifactCacheTiers.Tier.STALE
+                    ? ArtifactCacheStats.Hit.TRUSTED_CHECKING : ArtifactCacheStats.Hit.TRUSTED, cached.size());
+            if (revalidation.clientHeader() != null) {
+                var hex = target.checksum().hex(cached.checksum());
+                if (hex != null) clientReq.response().putHeader(revalidation.clientHeader(), hex);
+            }
+            serveOpenFile(clientReq.response(), opened.result(), null);
+            if (tier == ArtifactCacheTiers.Tier.STALE) {
+                confirmInBackground(domain, clientReq.path(), revalidation, target, ref);
+            }
+        });
+    }
+
+    /** The artifact opened, if it is still {@code cached}'s copy once open; else null. Run on a worker. */
+    private static FileChannel openIfUnchanged(Path artifact, VerifiedArtifactStore.CachedCopy cached) {
+        FileChannel channel;
+        try {
+            channel = CachedFile.openHere(artifact);
+        } catch (IOException e) {
+            // Gone or unreadable: not the copy the checksum describes
+            return null;
         }
-        recordHit(tier == ArtifactCacheTiers.Tier.STALE
-                ? ArtifactCacheStats.Hit.TRUSTED_CHECKING : ArtifactCacheStats.Hit.TRUSTED, cached.size());
-        if (revalidation.clientHeader() != null) {
-            var hex = target.checksum().hex(cached.checksum());
-            if (hex != null) clientReq.response().putHeader(revalidation.clientHeader(), hex);
-        }
-        serveCachedFile(clientReq.response(), target.artifact(), null);
-        if (tier == ArtifactCacheTiers.Tier.STALE) {
-            confirmInBackground(domain, clientReq.path(), revalidation, target, ref);
-        }
+        if (VerifiedArtifactStore.unchanged(artifact, cached)) return channel;
+        CachedFile.closeQuietly(channel);
+        return null;
     }
 
     // Per-hit counts, logged as one summary line at most every cacheStatsIntervalMs

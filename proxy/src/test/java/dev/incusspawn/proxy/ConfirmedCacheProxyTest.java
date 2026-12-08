@@ -470,6 +470,44 @@ class ConfirmedCacheProxyTest {
         assertTrue(received.stream().allMatch(r -> r.startsWith("304 ")), received.toString());
     }
 
+    /**
+     * A copy served whole or as a range is opened on a worker, never on the event loop that every
+     * instance's connections share, and the proxy closes it once it is sent.
+     */
+    @Test
+    void aCopyIsOpenedOffTheEventLoopAndClosed() throws Exception {
+        get(GOOD);
+        awaitCopy(content);
+
+        try (var opener = RecordingOpener.install()) {
+            var whole = get(GOOD);
+            var range = get(GOOD, Map.of("Range", "bytes=100-199"));
+
+            assertEquals(200, whole.status());
+            assertEquals(content, whole.body());
+            assertEquals(206, range.status());
+            assertEquals(content.substring(100, 200), range.body());
+            assertEquals(2, opener.opened.size(), opener.opened.toString());
+            Eventually.await("each copy opened off the event loop and closed after its send",
+                    opener::allOffTheEventLoopAndClosed);
+        }
+    }
+
+    /** A copy that cannot be read is a 500, never a fetch again, as before. */
+    @Test
+    void anUnreadableCopyIsA500() throws Exception {
+        get(GOOD);
+        awaitCopy(content);
+
+        try (var opener = RecordingOpener.install()) {
+            opener.failWith = new java.nio.file.AccessDeniedException("copy");
+            var answer = get(GOOD);
+
+            assertEquals(500, answer.status());
+            assertEquals(1, wholeBodies.get(), "an unreadable copy was fetched again");
+        }
+    }
+
     /** No stored bytes while upstream cannot be asked: the copy is only ever served on its 304. */
     @Test
     void nothingIsServedWhileUpstreamCannotBeAsked() throws Exception {
