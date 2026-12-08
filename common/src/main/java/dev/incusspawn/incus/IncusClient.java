@@ -337,7 +337,7 @@ public class IncusClient {
     // which on Fedora/RHEL defaults to PATH=/bin:/usr/bin (from login.defs).
     // The old incus CLI injected /usr/local/bin into PATH before su ran, so it
     // was inherited. With the REST API we must inject it into the script itself.
-    static final String LOGIN_PATH_PREFIX =
+    public static final String LOGIN_PATH_PREFIX =
             "export PATH=/usr/local/sbin:/usr/local/bin:$PATH; ";
 
     /**

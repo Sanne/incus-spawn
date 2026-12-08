@@ -25,7 +25,8 @@ Each build binds through one `GuestProvisioning.TrustBinding`: `bindInstalledRun
 A layer without prime commands skips the first bind, since `bindTrustStores` walks the same directories after it.
 The binding writes the helper once per build, and each bind is one exec.
 That exec writes the files, then runs the helper as root on the system directories and, through `su -`, as `agentuser` on the home ones (`RUN_TRUST_HELPER`).
-Each run's exit status and output are framed, root's on stdout and agentuser's on stderr, so a caller of `runTrustHelper` still gets the two results apart.
+Each run's output is followed by its exit status on the last line, root's on stdout and agentuser's on stderr, so a caller of `runTrustHelper` still gets the two results apart.
+A line a shell prints before the output stays part of that output, never a failed run.
 A prime that downloads a runtime and uses it in the same command (`mise x -- ./gradlew dependencies`) runs it before a path unit can bind it, so its first HTTPS call fails (#1746).
 A watch cannot close that race: the unit fires when the landing directory changes and settles over seconds, while the command uses the runtime as soon as it is unpacked.
 So a prime command whose output shows one of the symptoms the agent context names (`GuestProvisioning.UNTRUSTED_CERTIFICATE`) gets `runTrustHelper` and one more run, of that command alone when the prime is a list (the helper is installed before the primes, and rewriting it could cut short another prime running it); a second failure with a symptom names the causes left: a runtime outside the landing directories (`isx-trust <dir>`), a JVM daemon the first run started with its old store, or a server certificate no root signs.

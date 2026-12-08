@@ -1797,9 +1797,7 @@ public class BuildCommand extends BaseCommand {
         verifyTools(container, toolResolution.effective());
         var trust = new GuestProvisioning.TrustBinding(container);
         // Before the repos' primes, which may use a JDK this layer just installed.
-        if (imageDef.getRepos().stream().anyMatch(ImageDef.RepoEntry::hasPrime)) {
-            trust.bindInstalledRuntimes();
-        }
+        trust.bindInstalledRuntimes(imageDef);
         maskServices(container, imageDef);
         // Only this layer's tools: an ancestor's tool skills came in with the parent copy.
         installSkills(container, imageDef, defs, toolResolution.effective(),
@@ -2070,9 +2068,7 @@ public class BuildCommand extends BaseCommand {
             installSkills(container, layer, defs, toolResolution.effective(), projectTools);
             // Before the layer's primes, which may use a JDK its tools just installed, run
             // isx-trust themselves, or need it run again (RepoCloner.runPrime).
-            if (layer.getRepos().stream().anyMatch(ImageDef.RepoEntry::hasPrime)) {
-                trust.bindInstalledRuntimes();
-            }
+            trust.bindInstalledRuntimes(layer);
             cloneRepos(container, layer, defs, machineType);
         }
         updateClaudeJsonTrust(container, imageDef, defs);

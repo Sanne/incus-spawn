@@ -55,7 +55,7 @@ class UpdateAllCommandTest {
             if (COPY.equals(args[0])) rootCommands.add(String.join(" ", java.util.Arrays.copyOfRange(args, 1, args.length, String[].class)));
             // Both of the trust helper's runs succeed, framed as the script prints them
             return args.length == 4 && GuestProvisioning.RUN_TRUST_HELPER.equals(args[3])
-                    ? new IncusClient.ExecResult(0, "0\n", "0\n") : OK;
+                    ? new IncusClient.ExecResult(0, "\n0", "\n0") : OK;
         }).when(incus).shellExec(anyString(), any(String[].class));
         doReturn(new IncusClient.ExecResult(1, "", "")).when(incus).shellExec(COPY, "which", "npm");
         doAnswer(inv -> {
@@ -889,7 +889,7 @@ class UpdateAllCommandTest {
     void aFailedBindsWarningKeepsNoSecretItsRawOutputShows() {
         // The warning quotes what isx-trust printed last: scrubbed as printed and as shown (#1890)
         var incus = incus();
-        doReturn(new IncusClient.ExecResult(0, "1\nbinding\nfatal: https://u:hunter2\u0001secretpw@host/r/", "0\n"))
+        doReturn(new IncusClient.ExecResult(0, "binding\nfatal: https://u:hunter2\u0001secretpw@host/r/\n1", "\n0"))
                 .when(incus).shellExec(COPY, "sh", "-c", GuestProvisioning.RUN_TRUST_HELPER);
         var command = new UpdateAllCommand();
         command.prime = true;
@@ -905,7 +905,8 @@ class UpdateAllCommandTest {
     @Test
     void aTemplateBuiltBeforeTheHelperIsUpdatedWithoutAWarning() {
         var incus = incus();
-        doReturn(new IncusClient.ExecResult(0, "127\nisx-trust: not found", "127\nisx-trust: not found"))
+        doReturn(new IncusClient.ExecResult(0, "sh: line 1: /usr/local/bin/isx-trust: No such file or directory\n127",
+                "-bash: line 1: /usr/local/bin/isx-trust: No such file or directory\n127"))
                 .when(incus).shellExec(COPY, "sh", "-c", GuestProvisioning.RUN_TRUST_HELPER);
         var command = new UpdateAllCommand();
         command.prime = true;
