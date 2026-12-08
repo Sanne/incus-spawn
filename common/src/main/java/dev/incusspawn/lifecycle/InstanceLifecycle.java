@@ -809,9 +809,14 @@ public final class InstanceLifecycle {
         // networkd is up. First, so a slow secret delivery or MCP registration does not delay it.
         // An airgapped instance, container or VM, instead drops a static file it copied from its
         // source, which also mends one branched --no-start or by an isx before this
-        var addressScript = NetworkMode.isAirgapped(instance) ? InstanceNetwork.DROP_STATIC_ADDRESS + "\n"
-                : machineType == MachineType.CONTAINER ? InstanceNetwork.APPLY_STATIC_ADDRESS + "\n" : "";
-        var guestScript = addressScript
+        var airgapped = NetworkMode.isAirgapped(instance);
+        var applyAddress = machineType == MachineType.CONTAINER && !airgapped;
+        // resolv.conf's nameserver in the same exec, as a branch's setup script has it, so the shell
+        // that follows does not check it in an exec of its own (InstancePrep.repairBeforeUse)
+        var resolvConf = applyAddress ? RuntimeSetup.resolvConfFix(instance.path("config").path(Metadata.STATIC_GATEWAY).asText("")) : null;
+        var guestScript = (airgapped ? InstanceNetwork.DROP_STATIC_ADDRESS + "\n"
+                        : applyAddress ? InstanceNetwork.APPLY_STATIC_ADDRESS + "\n" : "")
+                + (resolvConf != null ? resolvConf + "\n" : "")
                 + GuestHostname.afterSecret(name, instance)
                 + (ssh ? RuntimeSetup.sshStartScript() : "");
         var answer = new String[1];

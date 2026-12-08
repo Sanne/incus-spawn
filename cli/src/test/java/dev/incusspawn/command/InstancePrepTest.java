@@ -246,6 +246,43 @@ class InstancePrepTest {
     private static final String EXEC_WAIT = "GET /1.0/operations/exec-1/wait?timeout=";
 
     /**
+     * {@code isx shell} into a stopped container with its gateway recorded: its start's readiness
+     * exec writes resolv.conf, so the shell does not check it again in an exec of its own, which
+     * cost a POST, three WebSockets and a wait after every start.
+     */
+    @Test
+    void aStartedContainersResolvConfIsSetByItsReadinessExec() throws Exception {
+        var config = IsolatedHome.seed(WITH_TOKEN);
+        var stamps = new java.util.HashMap<String, String>(Map.of(
+                Metadata.PARENT, "dev-template",
+                Metadata.PROFILE, "dev-template",
+                Metadata.STATIC_GATEWAY, "10.166.11.1",
+                Metadata.ACCOUNT_IDENTITY_VERIFIED, "true",
+                Metadata.accountIdentityKey("github"), new GhSetup().bakedAccountIdentity(config, "me")));
+        dev.incusspawn.proxy.InstanceSecret.stampInto(stamps);
+        var daemon = new FakeIncusDaemon().container(NAME, stamps).ipFiltering(NAME, "true").servesExecs();
+        var incus = org.mockito.Mockito.spy(daemon.client());
+        var guestScripts = new ArrayList<String>();
+        org.mockito.Mockito.doAnswer(invocation -> {
+            guestScripts.add(invocation.getArgument(2));
+            return "";
+        }).when(incus).waitForReady(org.mockito.ArgumentMatchers.eq(NAME),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.anyMap());
+        try (var health = org.mockito.Mockito.mockStatic(dev.incusspawn.proxy.ProxyHealthCheck.class,
+                org.mockito.Mockito.CALLS_REAL_METHODS)) {
+            health.when(() -> dev.incusspawn.proxy.ProxyHealthCheck.checkOrWarn(org.mockito.ArgumentMatchers.any(),
+                            org.mockito.ArgumentMatchers.any()))
+                    .thenReturn(true);
+            InstancePrep.prepareWithInstance(incus, NAME, RecordingOutput.QUIET);
+        }
+
+        assertEquals(1, guestScripts.size());
+        assertTrue(guestScripts.get(0).contains("nameserver %s\\n' '10.166.11.1'"), guestScripts.get(0));
+        assertEquals(List.of(), daemon.execs(), "the readiness exec set resolv.conf already");
+    }
+
+    /**
      * {@code isx shell} into a running container with the real proxy health check: the health
      * check, its drift check, the subnet check and resolv.conf each read the bridge, and the drift
      * check asked {@code /health} a second time. One read of each answers them all.
