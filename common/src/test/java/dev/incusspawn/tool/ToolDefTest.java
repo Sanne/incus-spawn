@@ -202,6 +202,21 @@ class ToolDefTest {
     }
 
     @Test
+    void parseActionMacosApp() throws Exception {
+        var yaml = """
+                name: gateway
+                actions:
+                  - id: gateway
+                    label: Open in Gateway
+                    type: url
+                    url: "jetbrains-gateway://connect"
+                    macos_app: com.jetbrains.gateway
+                """;
+        var def = ToolDef.loadFromStream(toStream(yaml));
+        assertEquals("com.jetbrains.gateway", def.getActions().getFirst().getMacosApp());
+    }
+
+    @Test
     void parseRequiresField() throws Exception {
         var yaml = """
                 name: idea-backend

@@ -7,7 +7,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PlatformTest {
 
@@ -39,5 +42,32 @@ class PlatformTest {
     @Test
     void thisJvmHasTheRoleOfTheKernelItRunsOn() {
         assertEquals(Files.exists(Path.of("/proc/sys/kernel/ostype")), Platform.isLinux());
+    }
+
+    @Test
+    void theFrontAppIsReadByItsWholeBundleId() {
+        assertEquals("com.jetbrains.gateway", Platform.bundleIdIn("\"CFBundleIdentifier\"=\"com.jetbrains.gateway\"\n"));
+        assertNull(Platform.bundleIdIn("\"CFBundleIdentifier\"=[ NULL ]\n"));
+    }
+
+    /** An attempt never takes the screen from an app the person switched to after the URL opened. */
+    @Test
+    void anAppIsBroughtForwardOnlyOverTheAppThatWasInFront() {
+        var gateway = "com.jetbrains.gateway";
+        var terminal = "com.apple.Terminal";
+        assertTrue(Platform.shouldBringForward(terminal, terminal, gateway));
+        assertFalse(Platform.shouldBringForward(terminal, gateway, gateway), "already in front");
+        assertFalse(Platform.shouldBringForward(terminal, "com.google.Chrome", gateway), "the person switched");
+        assertTrue(Platform.shouldBringForward(null, "com.google.Chrome", gateway), "no first reading to compare");
+        assertTrue(Platform.shouldBringForward(terminal, null, gateway), "unreadable now");
+    }
+
+    @Test
+    void aBundleIdNeverReadsAsAnOption() {
+        assertTrue(Platform.isMacBundleId("com.jetbrains.cwm.guest"));
+        assertFalse(Platform.isMacBundleId("-a"));
+        assertFalse(Platform.isMacBundleId("com.example app"));
+        assertFalse(Platform.isMacBundleId(""));
+        assertFalse(Platform.isMacBundleId(null));
     }
 }

@@ -8,6 +8,8 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
@@ -176,48 +178,94 @@ public final class Platform {
                 instanceof Subprocess.Outcome.Exited e && e.code() == 0;
     }
 
+    // The attempts still under way, so a command that exits right after the URL opened can wait for them.
+    private static final Set<Thread> ACTIVATING = ConcurrentHashMap.newKeySet();
+
     /**
      * {@link #bringMacAppToFront} a few times over the seconds after a URL was handed to the app,
      * without making the caller wait: the app shows its window some time after it got the URL,
-     * and one attempt made before then may leave that window behind. Stops at the first attempt
-     * that finds the app already in front, and ends with the isx process.
+     * and one attempt made before then may leave that window behind. The app in front is read
+     * once before the first attempt, and the attempts stop as soon as the app in front is the
+     * target or any app other than that first one, so a switch the person made is never undone.
+     * They end with the isx process; {@link #awaitMacAppsToFront} waits for them.
      */
     public static void bringMacAppToFrontSoon(String bundleId) {
         if (!isMacOS() || !isMacBundleId(bundleId)) {
             return;
         }
-        Thread.ofPlatform().daemon().name("isx-activate-app").start(() -> {
-            var waited = Duration.ZERO;
-            for (var at : ACTIVATE_AT) {
-                try {
-                    Thread.sleep(at.minus(waited));
-                } catch (InterruptedException e) {
-                    return;
+        var thread = Thread.ofPlatform().daemon().name("isx-activate-app").unstarted(() -> {
+            try {
+                var before = frontMacApp();
+                var waited = Duration.ZERO;
+                for (var at : ACTIVATE_AT) {
+                    try {
+                        Thread.sleep(at.minus(waited));
+                    } catch (InterruptedException e) {
+                        return;
+                    }
+                    waited = at;
+                    if (!shouldBringForward(before, frontMacApp(), bundleId)) {
+                        return;
+                    }
+                    bringMacAppToFront(bundleId);
                 }
-                waited = at;
-                // In front once is enough: a later attempt would take the screen back from
-                // whatever the person switched to since.
-                if (isMacAppInFront(bundleId)) {
-                    return;
-                }
-                bringMacAppToFront(bundleId);
+            } finally {
+                ACTIVATING.remove(Thread.currentThread());
             }
         });
+        ACTIVATING.add(thread);
+        thread.start();
     }
 
-    /** Whether the frontmost macOS app has this bundle identifier; false when that cannot be read. */
-    static boolean isMacAppInFront(String bundleId) {
+    /**
+     * Waits, up to {@code limit}, for the attempts {@link #bringMacAppToFrontSoon} started, for a
+     * command that would otherwise exit before they run, such as {@code isx run} without a terminal.
+     */
+    public static void awaitMacAppsToFront(Duration limit) {
+        var deadline = System.nanoTime() + limit.toNanos();
+        for (var thread : List.copyOf(ACTIVATING)) {
+            var left = deadline - System.nanoTime();
+            if (left <= 0) {
+                return;
+            }
+            try {
+                thread.join(Duration.ofNanos(left));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
+    /**
+     * Whether to bring {@code target} forward, given the bundle identifier of the app in front
+     * before the first attempt and now (null when it could not be read): not when the target is
+     * already in front, and not when the person switched to another app since. When either
+     * reading failed, the attempt is made.
+     */
+    static boolean shouldBringForward(String before, String now, String target) {
+        if (now == null) {
+            return true;
+        }
+        return !now.equals(target) && (before == null || now.equals(before));
+    }
+
+    /** The bundle identifier of the frontmost macOS app, or null when that cannot be read. */
+    private static String frontMacApp() {
         var front = lsappinfo(List.of("lsappinfo", "front"));
         if (front == null || front.isBlank()) {
-            return false;
+            return null;
         }
         var info = lsappinfo(List.of("lsappinfo", "info", "-only", "bundleid", front.strip()));
-        return info != null && namesBundleId(info, bundleId);
+        return info == null ? null : bundleIdIn(info);
     }
 
-    /** Whether {@code lsappinfo info -only bundleid} printed this identifier, as {@code "CFBundleIdentifier"="<id>"}. */
-    public static boolean namesBundleId(String lsappinfoOutput, String bundleId) {
-        return lsappinfoOutput.contains("=\"" + bundleId + "\"");
+    private static final Pattern LSAPPINFO_BUNDLE_ID = Pattern.compile("\"CFBundleIdentifier\"=\"([^\"]+)\"");
+
+    /** The identifier {@code lsappinfo info -only bundleid} printed, as {@code "CFBundleIdentifier"="<id>"}, or null. */
+    static String bundleIdIn(String lsappinfoOutput) {
+        var m = LSAPPINFO_BUNDLE_ID.matcher(lsappinfoOutput);
+        return m.find() ? m.group(1) : null;
     }
 
     private static String lsappinfo(List<String> command) {
