@@ -605,6 +605,15 @@ The pieces, and why each is the way it is:
   The `isx` is the one beside `isx-proxy`, else `~/.local/bin/isx`, else PATH.
   The child re-checks the stamp before serving.
   A request is answered as an event stream with a comment every 30 s, below the MITM server's 120 s idle timeout, because `exec` has no time limit.
+- *What waits for the process is bounded.*
+  The process reads its stdin one line at a time, and the proxy answers a notification 202 as soon as it is queued, so a guest posting faster than the process reads would grow the shared proxy's heap until every instance lost its proxy.
+  So a session holds at most `McpBridge.MAX_QUEUED` messages, and `MAX_QUEUED_BYTES` of them, that the process has not read, and at most `MAX_PENDING` requests waiting for answers.
+  A message past any of these bounds is answered 429, and nothing of it is queued.
+  Only a backlog the process has not read adds `Retry-After`, since a request waiting for its answer may hold its slot for as long as its tool runs.
+  A response, a `notifications/cancelled` or `notifications/initialized` may pass both bounds by `RESERVED_QUEUED` and `RESERVED_QUEUED_BYTES`, since a client never sends a refused cancel again.
+  A request frees its slot when its POST's connection closes or when the client cancels it, a cancelled POST ending with no response, so requests isx mcp never answers do not lock the session out.
+  429 rather than 503, because the backlog is the caller's own: its session alone has one process, and other instances are not slowed.
+  What it gives up: a coordinator that sends many large messages at once gets some of them refused, and must send them again.
 - *One process per instance.*
   A new `initialize` from an instance ends its previous process first (SIGTERM, then SIGKILL after 10 s) and only then starts the next.
   Two processes serving one instance session would each count only the instances in their own registry against `max-instances`: a coordinator could multiply its cap by opening connections.
