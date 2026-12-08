@@ -48,6 +48,7 @@ It comes last in the list, so the instrumented build's `-H:+ParseRuntimeOptions`
 A pom must never redefine `quarkus.native.additional-build-args` itself: a pom property overrides `application.properties`, so the copy would be the only list that platform builds with, and no build elsewhere exercises it.
 The CLI's `macos-native` profile had such a copy, and it drifted — macOS release builds kept `-R:MaxRAM=128m` after Linux moved to 512m, and ignored `-Dnative.optimization` (#489).
 `NativeImageInitializationTest` (in `cli`) parses both lists and asserts each defers the right classes, registers both guards *and* passes no `-E` environment variable to the builder.
+It reads each initialization list name by name, so a deferred class counts only when a name is that class or a package it is in, and it fails on an `--initialize-at-build-time` name that covers an isx class or package.
 It fails if any pom (root included) defines the list, if a list drops a placeholder it must carry, or if a placeholder value passes `-E` or `--initialize-at-build-time` — so drift fails `mvn test` rather than shipping.
 
 ## Build-time guards (`graal/`)
@@ -71,6 +72,7 @@ Registered via `--features=` in both modules' `application.properties`, comma-es
     `sun.nio.fs.UnixPath` stores bytes and materializes its `String` lazily, which is why `Path` is checked as well as `String`.
 - **`ReachabilityGuardFeature`** aborts the build when a method or class that must be pruned is reachable after analysis: the other OS's code, the other binary's, and on Linux the `uname()` behind `os.name`.
   Its list in the class is the only one; when a change makes something unreachable on purpose, add it there (design/native-image.md "Build-time initialization must not capture host paths").
+  A library or JDK class the build cannot find is reported as `not on the class path`, never as unreachable; name a library's stable public class, which `ReachabilityGuardFeatureTest` resolves on the test class path.
 - **`PlatformRoleFeature`** — aborts the build unless `Platform.isMacOS()` and `isLinux()` match the image's target OS (`org.graalvm.nativeimage.Platform`).
   The role decides whether the proxy keeps the Linux address check, so a Linux binary in macOS's role would drop it (#1800).
   It catches an `os.name` given to the builder and a `Platform` other than the one compiled from `common`, such as the macOS-role test build's.

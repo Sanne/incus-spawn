@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -62,19 +63,8 @@ class NativeImageInitializationTest {
             var path = declaration.getKey();
             var arguments = splitArguments(rawValue(path));
 
-            var runtimeInit = argument(arguments, "--initialize-at-run-time=", path);
-            for (var deferred : declaration.getValue()) {
-                assertTrue(runtimeInit.contains(deferred.getName()),
-                        deferred.getName() + " must be listed in --initialize-at-run-time in " + path
-                                + ": it resolves host paths in its static initializer, which GraalVM"
-                                + " would otherwise run (and constant-fold) at image build time."
-                                + " Found: " + runtimeInit);
-            }
-            // Deferred, Platform would read os.name when the binary runs, where -Dos.name sets it,
-            // and PlatformRoleFeature would check a role the binary does not keep (#1800).
-            assertFalse(List.of(runtimeInit.substring(runtimeInit.indexOf('=') + 1).split("[\\\\,]+")).contains(Platform.class.getName()),
-                    Platform.class.getName() + " must stay initialized at build time in " + path
-                            + ", so its platform role is fixed when the image is built. Found: " + runtimeInit);
+            var problems = initializationProblems(arguments, declaration.getValue());
+            assertTrue(problems.isEmpty(), path + ": " + String.join("\n", problems));
 
             var features = argument(arguments, "--features=", path);
             for (var guard : GUARDS) {
@@ -140,6 +130,95 @@ class NativeImageInitializationTest {
                         + " longer includes ${" + placeholder + "}, so the builds setting it silently lose it.");
             }
         }
+    }
+
+    /**
+     * The initialization lists are read as class and package names, one each. A name that only
+     * starts like a deferred class does not defer it, and no build-time name may cover an isx
+     * class: GraalVM would then run that initializer in the builder.
+     */
+    @Test
+    void theInitializationListsAreReadNameByName() {
+        var deferred = List.<Class<?>>of(Environment.class, RuntimeConstants.class);
+        var runTime = "--initialize-at-run-time=dev.incusspawn.Environment" + SEP + "dev.incusspawn.RuntimeConstants";
+        var fine = List.of(runTime + SEP + "dev.tamboui.tui",
+                "--initialize-at-build-time=dev.tamboui.backend.panama.unix.PlatformConstants");
+        assertEquals(List.of(), initializationProblems(fine, deferred));
+
+        var prefixOnly = List.of("--initialize-at-run-time=dev.incusspawn.Environment" + SEP + "dev.incusspawn.RuntimeConstantsOld");
+        assertEquals(1, initializationProblems(prefixOnly, deferred).size(),
+                "dev.incusspawn.RuntimeConstantsOld does not defer dev.incusspawn.RuntimeConstants");
+
+        for (var buildTime : List.of("=dev.incusspawn.RuntimeConstants", "=dev.incusspawn", "=dev",
+                "=dev.tamboui.tui" + SEP + "dev.incusspawn.proxy", "")) {
+            var arguments = new ArrayList<>(fine);
+            arguments.add("--initialize-at-build-time" + buildTime);
+            assertEquals(1, initializationProblems(arguments, deferred).size(),
+                    "--initialize-at-build-time" + buildTime + " covers an isx class");
+        }
+
+        var platformDeferred = List.of(runTime + SEP + Platform.class.getName());
+        assertEquals(1, initializationProblems(platformDeferred, deferred).size(),
+                Platform.class.getName() + " stays initialized at build time");
+    }
+
+    /** How a list's names are separated inside one argument as the properties file's text writes it: a comma escaped by two backslashes. */
+    private static final String SEP = "\\\\,";
+
+    private static final String OWN_PACKAGE = "dev.incusspawn";
+
+    /**
+     * What is wrong with a module's initialization arguments: a class of {@code deferred} that no
+     * {@code --initialize-at-run-time} name covers, {@link Platform} covered by one, or an
+     * {@code --initialize-at-build-time} name that covers an isx class.
+     */
+    static List<String> initializationProblems(List<String> arguments, List<Class<?>> deferred) {
+        var problems = new ArrayList<String>();
+        var runTime = names(arguments, "--initialize-at-run-time");
+        for (var clazz : deferred) {
+            if (runTime.stream().noneMatch(name -> covers(name, clazz.getName()))) {
+                problems.add(clazz.getName() + " must be listed in --initialize-at-run-time:"
+                        + " it resolves host paths in its static initializer, which GraalVM"
+                        + " would otherwise run (and constant-fold) at image build time. Found: " + runTime);
+            }
+        }
+        // Deferred, Platform would read os.name when the binary runs, where -Dos.name sets it,
+        // and PlatformRoleFeature would check a role the binary does not keep (#1800).
+        if (runTime.stream().anyMatch(name -> covers(name, Platform.class.getName()))) {
+            problems.add(Platform.class.getName() + " must stay initialized at build time, so its"
+                    + " platform role is fixed when the image is built. Found: " + runTime);
+        }
+        for (var name : names(arguments, "--initialize-at-build-time")) {
+            if (covers(name, OWN_PACKAGE) || name.startsWith(OWN_PACKAGE + ".")) {
+                problems.add("--initialize-at-build-time names " + (name.isEmpty() ? "every class" : name)
+                        + ", which covers isx's own classes and can override their run-time initialization."
+                        + " Name a class GraalVM must initialize at build time on its own, outside " + OWN_PACKAGE + ".");
+            }
+        }
+        return problems;
+    }
+
+    /**
+     * The class and package names that every {@code option=a\\,b} argument lists, one each. An
+     * option given without a value lists the empty name, which GraalVM applies to every class.
+     */
+    private static List<String> names(List<String> arguments, String option) {
+        var names = new ArrayList<String>();
+        for (var argument : arguments) {
+            if (argument.equals(option)) {
+                names.add("");
+            } else if (argument.startsWith(option + "=")) {
+                names.addAll(List.of(NAME_SEPARATOR.split(argument.substring(option.length() + 1))));
+            }
+        }
+        return names;
+    }
+
+    private static final Pattern NAME_SEPARATOR = Pattern.compile("[\\\\,]+");
+
+    /** Whether an initialization {@code name} applies to {@code className}: the class itself, or a package it is in; the empty name applies to every class. */
+    private static boolean covers(String name, String className) {
+        return name.isEmpty() || className.equals(name) || className.startsWith(name + ".");
     }
 
     /**
