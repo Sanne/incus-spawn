@@ -811,6 +811,15 @@ class InitTranscriptsTest {
         assertTrue(none.contains("│  - Coding agent   none for now"), none);
     }
 
+    /** The welcome lists only the questions the run asks: the Podman one where it is asked (#3010). */
+    @Test
+    void theWelcomeNamesThePodmanQuestionWhereTheRunAsksIt() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(LINUX_ROLE);
+        var asked = flowing(transcriptOf("34e-whole-run-linux-userns"));
+        assertTrue(asked.contains("1. A few questions about your preferred coding agent, its account, GitHub and Podman in instances."), asked);
+        assertFalse(flowing(transcriptOf("34d-whole-run-linux-build-warns")).contains("Podman in instances"));
+    }
+
     @Test
     void aGitHubAccountAnEarlierTemplateListsIsAskedInItsOwnStep() throws Exception {
         var text = transcriptOf("38-earlier-tpl-agent-lists-gh");
