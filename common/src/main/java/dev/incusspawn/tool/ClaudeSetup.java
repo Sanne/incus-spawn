@@ -8,6 +8,7 @@ import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.proxy.ProofToken;
 import dev.incusspawn.util.BuildOutput;
+import io.hyperfoil.tools.jjq.value.JqArray;
 import io.hyperfoil.tools.jjq.value.JqObject;
 import io.hyperfoil.tools.jjq.value.JqValue;
 import io.hyperfoil.tools.jjq.value.JqValues;
@@ -632,6 +633,42 @@ public class ClaudeSetup implements ToolSetup {
      */
     public static JqValue parseClaudeJson(String json) {
         return Jjq.parseForeign(LOGIN_APPROVAL.matcher(json).replaceFirst("}"), CLAUDE_JSON_PATH);
+    }
+
+    /** The key of {@code ~/.claude.json} that holds the device ID Claude Code made on its first run. */
+    private static final String DEVICE_ID = "userID";
+    /** The only form of {@link #DEVICE_ID} Claude Code uses; it replaces any other with a new ID. */
+    private static final Pattern DEVICE_ID_FORM = Pattern.compile("[0-9a-f]{64}");
+    /** The IDs Claude Code has shown its notice of a lower autocompact default to (#3052). */
+    private static final String AUTOCOMPACT_NOTICE_ASKED = "lowerAutoWindowAskedOf";
+
+    /**
+     * {@code ~/.claude.json} with the device ID in {@code userID} added to
+     * {@code lowerAutoWindowAskedOf}, so Claude Code does not ask about its lower autocompact
+     * default (#3052); {@code null} when there is no such ID or it is listed already.
+     * Why: design/templates.md, "Build Flow".
+     *
+     * @throws IllegalArgumentException when the file is not JSON, as {@link #parseClaudeJson}
+     */
+    public static String withAutocompactNoticeShown(String json) {
+        if (!(parseClaudeJson(json) instanceof JqObject root)) return null;
+        var device = root.getField(DEVICE_ID);
+        if (!device.isString() || !DEVICE_ID_FORM.matcher(device.asText()).matches()) return null;
+        var asked = root.getField(AUTOCOMPACT_NOTICE_ASKED);
+        var entries = JqArray.arrayBuilder();
+        if (asked.isArray()) {
+            for (var id : asked.asList()) {
+                if (id.isString() && id.asText().equals(device.asText())) return null;
+                entries.add(id);
+            }
+        } else if (!asked.isNull()) {
+            return null;
+        }
+        entries.add(device.asText());
+        var updated = JqObject.builder(root.keys().size() + 1);
+        root.forEach(updated::put);
+        updated.put(AUTOCOMPACT_NOTICE_ASKED, entries.build());
+        return JqValues.toPrettyJsonString(updated.build()) + "\n";
     }
 
     /**

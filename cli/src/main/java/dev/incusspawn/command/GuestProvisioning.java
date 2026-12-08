@@ -851,6 +851,31 @@ public class GuestProvisioning {
     }
 
     /**
+     * Marks Claude Code's notice of its lower autocompact default as shown to the device the
+     * build's runs of {@code claude} made (#3052, {@link ClaudeSetup#withAutocompactNoticeShown}).
+     * Runs after the build's last {@code claude}, {@link McpServerRegistration#register}'s; a
+     * template whose build never ran it has no device yet, and Claude Code's own first run marks it.
+     */
+    static void markClaudeAutocompactNoticeShown(Container container) {
+        var read = container.sh("[ ! -f " + CLAUDE_JSON_PATH + " ] || cat " + CLAUDE_JSON_PATH);
+        if (!read.success()) {
+            BuildOutput.warn("Claude Code may ask at launch whether to keep its new autocompact default:"
+                    + " could not read " + CLAUDE_JSON_PATH);
+            return;
+        }
+        if (read.stdout().isBlank()) return;
+        try {
+            var updated = ClaudeSetup.withAutocompactNoticeShown(read.stdout());
+            if (updated == null) return;
+            container.writeFile(CLAUDE_JSON_PATH, updated);
+            container.chown(CLAUDE_JSON_PATH, "agentuser:agentuser");
+        } catch (Exception e) {
+            BuildOutput.warn("Claude Code may ask at launch whether to keep its new autocompact default:"
+                    + " could not update " + CLAUDE_JSON_PATH, BaseCommand.failure(e));
+        }
+    }
+
+    /**
      * Update .claude.json to pre-trust cloned repo directories and register GitHub repo paths.
      */
     static void updateClaudeJsonTrust(Container container, ImageDef imageDef, Map<String, ImageDef> defs) {

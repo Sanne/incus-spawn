@@ -661,4 +661,38 @@ class ClaudeSetupTest {
         verify(incus, never()).shellExec(eq(CONTAINER), eq("sh"), eq("-c"),
                 eq(ClaudeSetup.isxStubCheck(ClaudeSetup.GCLOUD_STUB_PATH) + " && rm -f " + ClaudeSetup.GCLOUD_STUB_PATH));
     }
+
+    /**
+     * A build that ran {@code claude} (a {@code claude mcp add}) left a device ID and a first start
+     * that is more than an hour old once an instance branched from it starts. Claude Code then asks
+     * whether to keep its new autocompact default unless the device is listed as asked (#3052).
+     */
+    @Test
+    void theAutocompactNoticeIsMarkedShownToTheBuildsDevice() {
+        var device = "ab".repeat(32);
+        var built = """
+                {"userID": "%s", "firstStartTime": "2026-12-01T10:00:00Z", "mcpServers": {"srv": {}},
+                 "lowerAutoWindowAskedOf": ["another"]}
+                """.formatted(device);
+
+        var marked = JqValues.parseStrict(ClaudeSetup.withAutocompactNoticeShown(built));
+
+        assertEquals(List.of("another", device),
+                marked.path("lowerAutoWindowAskedOf").asList().stream().map(JqValue::asText).toList());
+        assertTrue(marked.path("mcpServers").path("srv").isObject(), "the rest of the file is kept");
+        assertNull(ClaudeSetup.withAutocompactNoticeShown(JqValues.toPrettyJsonString(marked)),
+                "a device already listed is not written again");
+    }
+
+    @Test
+    void withoutADeviceOrWithAnUnexpectedListNothingIsMarked() {
+        assertNull(ClaudeSetup.withAutocompactNoticeShown("{\"hasCompletedOnboarding\": true}"),
+                "Claude Code's own first run, within its hour, marks a device the build did not make");
+        var device = "ab".repeat(32);
+        assertNull(ClaudeSetup.withAutocompactNoticeShown(
+                "{\"userID\": \"" + device + "\", \"lowerAutoWindowAskedOf\": \"" + device + "\"}"));
+        assertNull(ClaudeSetup.withAutocompactNoticeShown("{\"userID\": \"abc123\"}"),
+                "an ID Claude Code would replace with a new one is not marked");
+        assertNull(ClaudeSetup.withAutocompactNoticeShown("[1]"));
+    }
 }
