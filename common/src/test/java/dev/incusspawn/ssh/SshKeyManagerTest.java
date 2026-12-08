@@ -87,6 +87,93 @@ class SshKeyManagerTest {
     }
 
     @Test
+    void aPrivateKeyWithAPassphraseIsKeptAndNamedInTheError() throws Exception {
+        SshKeyManager.ensureKeyPairExists();
+        var keyFile = tempDir.resolve(".config/incus-spawn/ssh/id_ed25519");
+        var pubFile = tempDir.resolve(".config/incus-spawn/ssh/id_ed25519.pub");
+        // A person adds a passphrase to the key every instance trusts, and the .pub goes missing
+        var added = new ProcessBuilder("ssh-keygen", "-p", "-P", "", "-N", "secret", "-f", keyFile.toString())
+                .redirectErrorStream(true).redirectInput(ProcessBuilder.Redirect.from(new java.io.File("/dev/null")))
+                .start();
+        added.getInputStream().readAllBytes();
+        assertEquals(0, added.waitFor(), "ssh-keygen -p");
+        var key = Files.readAllBytes(keyFile);
+        Files.delete(pubFile);
+
+        var e = assertThrows(RuntimeException.class, SshKeyManager::ensureKeyPairExists);
+        assertTrue(e.getMessage().contains(keyFile.toString()), e.getMessage());
+        // The backstop also gives ssh-keygen -p -N; only the check on the key file says this
+        assertTrue(e.getMessage().contains("has a passphrase, and isx cannot use"), e.getMessage());
+        assertFalse(e.getMessage().contains("damaged"), e.getMessage());
+        assertTrue(e.getMessage().contains("ssh-keygen -p -N"), e.getMessage());
+        assertArrayEquals(key, Files.readAllBytes(keyFile), "the key every instance trusts is kept");
+        assertFalse(Files.exists(pubFile));
+    }
+
+    @Test
+    void aKeyThatCannotBeReadIsNamedInTheError() throws IOException {
+        SshKeyManager.ensureKeyPairExists();
+        var keyFile = tempDir.resolve(".config/incus-spawn/ssh/id_ed25519");
+        var pubFile = tempDir.resolve(".config/incus-spawn/ssh/id_ed25519.pub");
+        // Readable by access(2), yet reading it fails
+        Files.delete(keyFile);
+        Files.createDirectory(keyFile);
+        Files.delete(pubFile);
+
+        var e = assertThrows(RuntimeException.class, SshKeyManager::ensureKeyPairExists);
+        assertTrue(e.getMessage().startsWith("isx could not read its SSH key " + keyFile), e.getMessage());
+        assertTrue(Files.isDirectory(keyFile));
+    }
+
+    @Test
+    void aKeyWhoseCheckIntegersDifferIsKeptWithBothWaysOut() throws Exception {
+        SshKeyManager.ensureKeyPairExists();
+        var keyFile = tempDir.resolve(".config/incus-spawn/ssh/id_ed25519");
+        var pubFile = tempDir.resolve(".config/incus-spawn/ssh/id_ed25519.pub");
+        // ssh-keygen calls this key's refusal an incorrect passphrase, though it has none
+        var lines = Files.readString(keyFile).strip().split("\n");
+        var body = String.join("", Arrays.copyOfRange(lines, 1, lines.length - 1));
+        var bytes = java.util.Base64.getMimeDecoder().decode(body);
+        var buffer = java.nio.ByteBuffer.wrap(bytes);
+        buffer.position("openssh-key-v1\0".length());
+        for (int i = 0; i < 3; i++) buffer.position(buffer.position() + 4 + buffer.getInt(buffer.position()));
+        buffer.getInt(); // number of keys
+        buffer.position(buffer.position() + 4 + buffer.getInt(buffer.position())); // public key
+        int checkInt = buffer.position() + 4; // past the private section's length
+        bytes[checkInt] ^= 1;
+        // The file's own first and last lines frame the key again, so no key header is written here
+        Files.writeString(keyFile, lines[0] + "\n"
+                + java.util.Base64.getMimeEncoder(70, "\n".getBytes()).encodeToString(bytes)
+                + "\n" + lines[lines.length - 1] + "\n");
+        var key = Files.readAllBytes(keyFile);
+        Files.delete(pubFile);
+
+        var e = assertThrows(RuntimeException.class, SshKeyManager::ensureKeyPairExists);
+        assertTrue(e.getMessage().contains("damaged"), e.getMessage());
+        assertTrue(e.getMessage().contains("ssh-keygen -p -N"), e.getMessage());
+        assertTrue(e.getMessage().contains("rm "), e.getMessage());
+        assertArrayEquals(key, Files.readAllBytes(keyFile), "the key is left for the person to decide");
+        assertFalse(Files.exists(pubFile));
+    }
+
+    @Test
+    void keysWithAndWithoutAPassphraseAreToldApart() throws Exception {
+        var dir = Files.createDirectories(tempDir.resolve("keys"));
+        for (var format : List.of("RFC4716", "PEM", "PKCS8")) {
+            for (var passphrase : List.of("", "secret")) {
+                var key = dir.resolve(format + (passphrase.isEmpty() ? "-plain" : "-protected"));
+                var made = new ProcessBuilder("ssh-keygen", "-q", "-t", "ecdsa", "-m", format,
+                        "-N", passphrase, "-f", key.toString()).redirectErrorStream(true).start();
+                made.getInputStream().readAllBytes();
+                assertEquals(0, made.waitFor(), "ssh-keygen " + key);
+                assertEquals(!passphrase.isEmpty(), SshKeyManager.hasPassphrase(Files.readString(key)), key.toString());
+            }
+        }
+        assertFalse(SshKeyManager.hasPassphrase("not a key"));
+        assertFalse(SshKeyManager.hasPassphrase("-----BEGIN OPENSSH PRIVATE KEY-----\n!!!\n-----END OPENSSH PRIVATE KEY-----\n"));
+    }
+
+    @Test
     void publicKeyContentReturnsKeyData() {
         SshKeyManager.ensureKeyPairExists();
         var content = SshKeyManager.publicKeyContent();

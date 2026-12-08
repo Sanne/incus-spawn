@@ -70,6 +70,23 @@ public final class SshKeyManager {
                             + "Every instance trusts that key, so isx keeps it rather than making a new one. "
                             + "Run sudo chown \"$USER\" " + quoted + " && chmod 600 " + quoted + " to make the key yours again.");
                 }
+                // ssh-keygen refuses a key with a passphrase just as a corrupt one when it cannot ask,
+                // so such a key (one a person protected) is kept, with what makes it usable
+                String keyText;
+                try {
+                    keyText = Files.readString(Environment.sshKeyFile(), java.nio.charset.StandardCharsets.ISO_8859_1);
+                } catch (IOException e) {
+                    throw new RuntimeException("isx could not read its SSH key " + Environment.sshKeyFile()
+                            + ": " + e.getMessage() + ". "
+                            + "Every instance trusts that key, so isx keeps it rather than making a new one.", e);
+                }
+                if (hasPassphrase(keyText)) {
+                    var key = Environment.sshKeyFile();
+                    var quoted = dev.incusspawn.incus.Container.shellQuote(key.toString());
+                    throw new RuntimeException("isx's SSH key " + key + " has a passphrase, and isx cannot use a key with one. "
+                            + "Every instance trusts that key, so isx keeps it rather than making a new one. "
+                            + "Run ssh-keygen -p -N '' -f " + quoted + " to remove the passphrase.");
+                }
                 // Private key exists but public key is missing — derive it rather than
                 // regenerating, because containers already have the old public key
                 if (derivePublicKey()) return;
@@ -146,7 +163,8 @@ public final class SshKeyManager {
         boolean derived = false;
         try {
             var pb = new ProcessBuilder(
-                    "ssh-keygen", "-y", "-f", Environment.sshKeyFile().toString());
+                    // -P '': ssh-keygen never asks a terminal for a passphrase, which isx just ruled out
+                    "ssh-keygen", "-y", "-P", "", "-f", Environment.sshKeyFile().toString());
             pb.redirectErrorStream(true);
             var process = pb.start();
             boolean exited;
@@ -163,6 +181,17 @@ public final class SshKeyManager {
                 throw new IOException("ssh-keygen did not answer within 10 seconds");
             }
             var pubKey = new String(process.getInputStream().readAllBytes()).strip();
+            // ssh-keygen says this of a passphrase hasPassphrase did not see, and of a key whose check
+            // integers differ: only the person can tell which, so the key is kept for them to decide
+            if (process.exitValue() != 0 && pubKey.contains("incorrect passphrase")) {
+                var key = Environment.sshKeyFile();
+                var quoted = dev.incusspawn.incus.Container.shellQuote(key.toString());
+                throw new RuntimeException("isx kept its SSH key " + key
+                        + ", which ssh-keygen says has a passphrase or is damaged. "
+                        + "Run ssh-keygen -p -N '' -f " + quoted + " to remove a passphrase. "
+                        + "For a damaged key, run rm " + quoted + " so isx makes a new pair. "
+                        + "Instances made before then refuse the new key.");
+            }
             if (process.exitValue() != 0 || pubKey.isEmpty()) return false;
             derived = true;
 
@@ -190,7 +219,6 @@ public final class SshKeyManager {
             var tmp = dev.incusspawn.incus.Container.shellQuote(Environment.sshPubKeyFile() + ".new");
             throw new RuntimeException("isx kept its SSH key " + key
                     + " but could not derive its public key: " + e.getMessage() + ". "
-                    + "A key with a passphrase is one cause. "
                     + "Run ssh-keygen -y -f " + quoted + " > " + tmp + " && mv " + tmp + " " + pub
                     + " to write the public key yourself.", e);
         } finally {
@@ -198,6 +226,49 @@ public final class SshKeyManager {
                 try { Files.deleteIfExists(tmpPub); } catch (IOException ignored) {}
             }
         }
+    }
+
+    private static final Pattern PEM_BLOCK = Pattern.compile(
+            "-----BEGIN ([A-Z0-9 ]+)-----\\R(.*?)-----END \\1-----", Pattern.DOTALL);
+
+    /**
+     * Whether a private key's text says it is encrypted, in each format ssh-keygen writes: OpenSSH's
+     * own (a cipher other than {@code none}), PKCS#8's {@code ENCRYPTED PRIVATE KEY}, and the
+     * traditional PEM's {@code Proc-Type: 4,ENCRYPTED}. Text that is none of them answers false.
+     */
+    static boolean hasPassphrase(String keyText) {
+        var block = PEM_BLOCK.matcher(keyText);
+        if (!block.find()) return false;
+        var type = block.group(1);
+        var body = block.group(2);
+        if (type.equals("ENCRYPTED PRIVATE KEY")) return true;
+        if (!type.equals("OPENSSH PRIVATE KEY")) return body.contains("Proc-Type: 4,ENCRYPTED");
+        byte[] bytes;
+        try {
+            bytes = java.util.Base64.getMimeDecoder().decode(body);
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+        // "openssh-key-v1\0", then the cipher name and the KDF name, each a uint32 length and its bytes
+        var magic = "openssh-key-v1\0".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        if (bytes.length < magic.length
+                || !java.util.Arrays.equals(bytes, 0, magic.length, magic, 0, magic.length)) return false;
+        var buffer = java.nio.ByteBuffer.wrap(bytes, magic.length, bytes.length - magic.length);
+        var cipher = sshString(buffer);
+        var kdf = sshString(buffer);
+        // A damaged cipher name alone is not a passphrase: ssh-keygen encrypts only with bcrypt's KDF,
+        // so a key that names no such KDF goes on to ssh-keygen, which can still call it damaged
+        return cipher != null && kdf != null && !cipher.equals("none") && kdf.equals("bcrypt");
+    }
+
+    /** The next length-prefixed string of an OpenSSH key, or null when the bytes cannot hold it. */
+    private static String sshString(java.nio.ByteBuffer buffer) {
+        if (buffer.remaining() < 4) return null;
+        int length = buffer.getInt();
+        if (length < 0 || length > buffer.remaining()) return null;
+        var text = new String(buffer.array(), buffer.position(), length, java.nio.charset.StandardCharsets.US_ASCII);
+        buffer.position(buffer.position() + length);
+        return text;
     }
 
     public static String publicKeyContent() {
