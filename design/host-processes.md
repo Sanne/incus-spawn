@@ -31,7 +31,7 @@ Whatever case other than `Exited` `run()` returns, the process and its descendan
 A child that a process which exited by itself left running in the background is no longer its descendant, and is not stopped.
 `OwnSession.stop` is the tree-kill isx shares (`SetupTokenCapture` still has its own): SIGTERM to the process and every descendant it lists, a short wait, then SIGKILL for what is left, then a bounded wait, through interrupts.
 Before the SIGKILL it lists the descendants of what is still alive again, so a command a shell started during the SIGTERM wait is stopped too.
-`SystemHostCommands` and `Subprocess` call it, where each once had its own.
+`Subprocess` calls it, where `SystemHostCommands` and `HostToolRunner` each once had their own.
 What a process writes once isx has begun stopping it is not kept, in `Output` or a caller's stream: it is what the stop made it print, such as macOS sh's `Terminated: 15` for a killed job (#2114), not what it said.
 The cut is made when the output is read, not when it was written, so what the process wrote just before the stop and isx had not read yet is missing too.
 After the process exits by itself, its output is still read for a short bound (`Subprocess.DRAIN`), so a daemon it left holding a pipe open does not hold the caller.
@@ -42,6 +42,7 @@ The compiler cannot reject a `new ProcessBuilder`, so `SubprocessGateTest` fails
 Every site that existed before `Subprocess` is listed there and moves to it by area, the unbounded `waitFor()` sites first; an entry that no longer starts a process fails the gate, so the list only shrinks.
 A site on the branch, start or shell path moves only with its cost traced by `bench/trace-branch.sh`, since `ownSession()` adds an exec.
 A process that hands a child the terminal, or one meant to outlive isx such as the VM launcher, stays exempt until `Subprocess` has an entry point for it.
+So does one meant to outlive the call: `Platform`'s desktop notification, and its URL opener, which some desktops keep running until the browser it opened exits.
 
 **What it gives up.**
 A daemon that double-forks, or a process forked after the descendants were listed, escapes the tree kill, as it did each implementation before; catching those needs a cgroup or a subreaper.

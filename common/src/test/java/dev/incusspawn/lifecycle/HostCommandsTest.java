@@ -49,30 +49,41 @@ class HostCommandsTest {
 
     /**
      * What a command prints while it is being killed is not what it said: on macOS the shell reports
-     * its killed child ({@code Killed: 9}) before it is killed too (#2070).
-     * The kill here waits until the command has printed that, so the moment cannot be missed.
+     * its killed child ({@code Killed: 9}) before it is killed too (#2070). {@code Subprocess} keeps
+     * nothing read once the stop began, which {@code SubprocessTest#whatTheStopMakesItPrintIsNotKept} holds.
      */
     @Test
-    void whatTheKillMakesItPrintIsNotReported(@TempDir Path dir) {
-        var printed = dir.resolve("printed");
-        var commands = new SystemHostCommands() {
-            @Override
-            void kill(Process process) {
-                try {
-                    dev.incusspawn.util.Eventually.holdsWithin(Duration.ofSeconds(10), () -> Files.exists(printed));
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                } catch (Exception e) {
-                    throw new AssertionError(e);
-                }
-                super.kill(process);
-            }
-        };
-        var result = commands.run(Duration.ofSeconds(1), List.of("sh", "-c",
-                "echo connecting to ws; sleep 1.5; echo 'Killed: 9'; touch '" + printed + "'; sleep 30"));
-        assertTrue(Files.exists(printed), "the command printed its line before the kill");
+    void aTimeoutReportsOnlyItsLastLineBeforeTheStop() {
+        var result = HostCommands.SYSTEM.run(Duration.ofSeconds(1), List.of("sh", "-c",
+                "echo first; echo connecting to ws; trap 'echo Killed: 9; exit 1' TERM; sleep 30 & wait"));
         assertEquals(-1, result.exit());
         assertEquals("connecting to ws\ntimed out after 1 seconds", result.output());
+    }
+
+    /** A listing too long to keep whole is a failure, never its tail parsed as the whole (herdr, Rex). */
+    @Test
+    void anOutputPastTheLimitIsAFailure() {
+        var result = HostCommands.SYSTEM.run(Duration.ofSeconds(30), List.of("sh", "-c",
+                "head -c " + (SystemHostCommands.OUTPUT_LIMIT + 1) + " /dev/zero | tr '\\0' x"));
+        assertEquals(-1, result.exit());
+        assertTrue(result.output().contains("more than isx reads"), result.output());
+    }
+
+    /** A limit under a second is said in milliseconds, never as "0 seconds". */
+    @Test
+    void aSubSecondLimitIsSaidInMilliseconds() {
+        var result = HostCommands.SYSTEM.run(Duration.ofMillis(300), List.of("sleep", "30"));
+        assertEquals(-1, result.exit());
+        assertEquals("timed out after 300 milliseconds", result.output());
+    }
+
+    /** A command that failed keeps its exit code and the tail of what it said, however long its log. */
+    @Test
+    void aFailureWithALongLogKeepsItsCode() {
+        var result = HostCommands.SYSTEM.run(Duration.ofSeconds(30), List.of("sh", "-c",
+                "head -c " + (SystemHostCommands.OUTPUT_LIMIT + 1) + " /dev/zero | tr '\\0' x; echo; echo the reason; exit 4"));
+        assertEquals(4, result.exit());
+        assertTrue(result.output().endsWith("the reason\n"), "keeps the tail");
     }
 
     /** It exits, but a child it started in the background still holds the output pipe open. */
