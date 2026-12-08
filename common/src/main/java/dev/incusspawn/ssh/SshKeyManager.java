@@ -61,6 +61,14 @@ public final class SshKeyManager {
             removeStaleStaging();
 
             if (Files.exists(Environment.sshKeyFile()) && !Files.exists(Environment.sshPubKeyFile())) {
+                // ssh-keygen fails on a key it cannot read just as on a corrupt one, so an unreadable
+                // key (say root's, left by a sudo isx) is kept: deleting it would cut every instance
+                if (!Files.isReadable(Environment.sshKeyFile())) {
+                    var key = Environment.sshKeyFile();
+                    throw new RuntimeException("isx cannot read its SSH key " + key + ". "
+                            + "Every instance trusts that key, so isx keeps it rather than making a new one. "
+                            + "Run sudo chown \"$USER\" '" + key + "' && chmod 600 '" + key + "' to make the key yours again.");
+                }
                 // Private key exists but public key is missing — derive it rather than
                 // regenerating, because containers already have the old public key
                 if (derivePublicKey()) return;

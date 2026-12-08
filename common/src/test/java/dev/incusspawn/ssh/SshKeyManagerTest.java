@@ -66,6 +66,27 @@ class SshKeyManagerTest {
     }
 
     @Test
+    void aPrivateKeyIsxCannotReadIsKeptAndNamedInTheError() throws IOException {
+        SshKeyManager.ensureKeyPairExists();
+        var keyFile = tempDir.resolve(".config/incus-spawn/ssh/id_ed25519");
+        var pubFile = tempDir.resolve(".config/incus-spawn/ssh/id_ed25519.pub");
+        var key = Files.readAllBytes(keyFile);
+        Files.delete(pubFile);
+        Files.setPosixFilePermissions(keyFile, PosixFilePermissions.fromString("---------"));
+        try {
+            // Root, or any process with CAP_DAC_OVERRIDE, reads a mode 0000 file anyway
+            org.junit.jupiter.api.Assumptions.assumeFalse(Files.isReadable(keyFile));
+            var e = assertThrows(RuntimeException.class, SshKeyManager::ensureKeyPairExists);
+            assertTrue(e.getMessage().contains(keyFile.toString()), e.getMessage());
+            assertTrue(e.getMessage().contains("chown"), e.getMessage());
+        } finally {
+            Files.setPosixFilePermissions(keyFile, PosixFilePermissions.fromString("rw-------"));
+        }
+        assertArrayEquals(key, Files.readAllBytes(keyFile), "the key every instance trusts is kept");
+        assertFalse(Files.exists(pubFile));
+    }
+
+    @Test
     void publicKeyContentReturnsKeyData() {
         SshKeyManager.ensureKeyPairExists();
         var content = SshKeyManager.publicKeyContent();

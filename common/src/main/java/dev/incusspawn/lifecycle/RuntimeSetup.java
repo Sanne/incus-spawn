@@ -150,7 +150,7 @@ public final class RuntimeSetup {
         // ownership, terminfo, and tool readiness — all in one exec call.
         // Each additional exec round trip blocks for seconds due to
         // seccomp_notify lock contention during container startup.
-        var sshKeys = prefetched.hasSshKeys() ? sshKeysToInject() : List.<String>of();
+        var sshKeys = prefetched.hasSshKeys() ? sshKeysToInject(out) : List.<String>of();
         var setupScript = buildSetupScript(prefetched, prefetched.buildSourceJson(), networkMode, sshKeys, secret != null,
                 GuestHostname.script(name, prefetched.instance()));
         out.stepStart("Waiting for the instance to start");
@@ -283,13 +283,16 @@ public final class RuntimeSetup {
      * first use) plus the user's own default key, if any. Host-side only; empty, with a
      * notice, when there is none.
      */
-    static List<String> sshKeysToInject() {
+    static List<String> sshKeysToInject(Output out) {
         // Ensure managed key infrastructure exists (creates lazily for pre-existing installs)
         try {
             if (!SshKeyManager.exists()) {
                 SshKeyManager.ensureKeyPairExists();
             }
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            // Said, not swallowed: an unreadable key's error names the chown that fixes it (#3053)
+            out.warn("The instance will not accept isx's SSH key", e.getMessage());
+        }
 
         var keys = acceptedKeys();
         if (keys.isEmpty()) {
