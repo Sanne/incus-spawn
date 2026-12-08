@@ -1758,7 +1758,7 @@ It shares no code path with interception, host routes or credentials: raw TCP, n
 It uses blocking sockets on virtual threads, two per connection, because a socket shut down for writing is what passes one side's end of stream on while the other direction still flows; Vert.x's `NetSocket` closes on the first end.
 A blocking write is the backpressure, and there is no idle timeout, since a model may think a long time between two tokens; keepalive drops a peer that is gone.
 Each direction waits in a read with a small buffer: once a read leaves nothing waiting on the socket, the next read gets the small buffer again (`HostPortRelay.nextBufferSize`, #3021).
-A read that fills the small buffer while more waits moves it straight to a large one, so a bulk transfer still reads in large chunks, at the same throughput on loopback (docs/dev/PERFORMANCE-NOTES.md "The exposed host ports' relay buffers").
+A read that fills the small buffer while more waits moves it straight to a large one, so a bulk transfer still reads in large chunks; its throughput was measured on the JVM, on loopback, with a sender faster than the relay (docs/dev/PERFORMANCE-NOTES.md "The exposed host ports' relay buffers").
 So a connection idle for hours holds two small buffers, whatever it carried before, rather than two large ones.
 What it gives up is one allocation of the large buffer each time a burst follows an empty socket, and a query of the socket's waiting bytes after every read.
 A sender slower than the relay, such as a guest uploading through the macOS VM's NAT, empties the socket often and pays the allocation for each burst; only a sender faster than the relay was measured, where the cost does not show.
