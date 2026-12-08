@@ -319,12 +319,14 @@ public final class TaskJoin {
 
     /**
      * The last few things a busy task's agent did, each one line safe to print: what
-     * {@code task_status} shows as {@code recent}, from one more exec.
+     * {@code task_status} shows as {@code recent}, from one more exec, bounded by
+     * {@link #READ_LIMIT} and run with no login profile, as {@link #read} is.
      */
     public static List<String> recent(IncusClient incus, String instance, Entry entry, int keep) {
-        var result = incus.execInContainer(instance, IncusInstanceBackend.AGENT_USER, TaskScripts.status(entry.id(), 4096));
-        if (result.exitCode() != 0) return List.of();
-        var summary = StreamJsonEvents.summarize(DelegateAgent.parse(entry.agent()), Tasks.parse(result.stdout()).output(), keep);
+        var out = new ByteArrayOutputStream();
+        if (probe(incus, instance, TaskScripts.status(entry.id(), 4096), out) != 0) return List.of();
+        var summary = StreamJsonEvents.summarize(DelegateAgent.parse(entry.agent()),
+                Tasks.parse(out.toString(StandardCharsets.UTF_8)).output(), keep);
         return summary.recent().stream().map(line -> OutputFormat.oneLine(line).strip()).toList();
     }
 

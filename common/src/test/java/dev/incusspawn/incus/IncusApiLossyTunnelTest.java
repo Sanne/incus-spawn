@@ -92,6 +92,56 @@ class IncusApiLossyTunnelTest {
     }
 
     @Test
+    @Timeout(30)
+    void aCaptureKeepsBothEndsOfOutputPastItsBoundAndNoMore() {
+        // A guest printing far more than isx reads: a cat of a file its root linked to a huge one
+        server.stdoutFiller = 2L * CapturedOutput.KEPT + 1024 * 1024;
+        server.stdout = "the end\n";
+        var result = exec(api());
+        assertEquals(0, result.exitCode());
+        assertTrue(result.stdout().length() <= 2 * CapturedOutput.KEPT + 100,
+                "held in bounded memory: " + result.stdout().length());
+        assertTrue(result.stdout().startsWith("xxxx"));
+        assertTrue(result.stdout().endsWith("x\nthe end\n") || result.stdout().endsWith("xthe end\n"),
+                "the end of the output is kept");
+        assertTrue(result.stdout().contains("\n[isx left out " + (1024 * 1024 + "the end\n".length())
+                + " bytes of this output]\n"), "and says how much was left out");
+    }
+
+    @Test
+    @Timeout(10)
+    void aBoundedCaptureOfEndlessOutputIsKilledAndFails() {
+        server.streamsForever = true;
+        server.diesOnSignal = true;
+        long start = System.nanoTime();
+        var e = assertThrows(IncusException.class, () -> api().execCaptureWithin("c1",
+                List.of("cat", "/etc/resolv.conf"), 0, 0, null, Map.of(), Duration.ofMillis(300), 4096));
+        long elapsedMs = (System.nanoTime() - start) / 1_000_000;
+        assertEquals(List.of(IncusApi.signalMessage(9)), server.controlMessages, "killed through the control fd");
+        assertTrue(e.getMessage().contains("killed"), e.getMessage());
+        assertTrue(elapsedMs < 2500, "the limit, rounded up to Incus's whole-second wait, then the kill: " + elapsedMs + "ms");
+    }
+
+    @Test
+    @Timeout(10)
+    void aBoundedCaptureOfMoreThanItsBoundFails() {
+        server.stdoutFiller = 4097;
+        var e = assertThrows(IncusException.class, () -> api().execCaptureWithin("c1",
+                List.of("cat", "/etc/resolv.conf"), 0, 0, null, Map.of(), Duration.ofSeconds(30), 4096));
+        assertEquals("A command isx ran in c1 printed more than 4096 bytes, more than isx reads from it", e.getMessage());
+    }
+
+    @Test
+    @Timeout(10)
+    void aBoundedCaptureWithinItsBoundIsAnswered() {
+        server.stdout = "nameserver 10.0.0.1\n";
+        server.stderr = "warn";
+        server.exitCode = 2;
+        assertEquals(new IncusClient.ExecResult(2, "nameserver 10.0.0.1\n", "warn"), api().execCaptureWithin("c1",
+                List.of("cat", "/etc/resolv.conf"), 0, 0, null, Map.of(), Duration.ofSeconds(30), 4096));
+    }
+
+    @Test
     @Timeout(10)
     void anOperationThatFailedHasNoExitCodeToReport() {
         // The command may never have run: a probe must not read that as a clean, empty answer.

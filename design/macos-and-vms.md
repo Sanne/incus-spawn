@@ -83,6 +83,13 @@ That single fault surfaced in two directions and shaped several design choices:
   The wait's long-polls shrink to it, the process is then sent SIGKILL over the control fd, and after a short grace the caller is released either way, since a killed process whose child still holds its output keeps the operation open.
   The kill goes out on every way the bounded wait can end before the command was reported finished -- a `/wait` that overran its slack (likely over the vsock tunnel), an operation lost, an interrupt -- so giving up on a bounded exec never leaves its command running unowned.
   (An unbounded one keeps its old behaviour: it waits, up to its four-hour ceiling.)
+  A captured exec holds what the guest printed in bounded memory, whatever the guest does (`CapturedOutput`).
+  Root in a guest can link a file isx reads to `/dev/zero`, and a capture that kept every byte ran isx out of memory, which in `isx mcp` ended every session at once.
+  So each stream keeps its first and last `CapturedOutput.KEPT` bytes and counts what lies between, with a line in the output saying how much was left out.
+  The cost is a build's command printing more than twice that: its failure report loses the middle, never the end where the error is.
+  A capture has no time limit of its own, since a build's commands run for as long as they need.
+  A read of a running guest whose answer isx waits on goes through `IncusClient.shellExecWithin` instead: it is killed at its limit, as a probe is, and fails once a stream carries more than its own small bound.
+  The resolv.conf check and the MCP client check after `isx branch --mcp-client` use it, and a read that fails either limit is reported as any failed read is.
   An interactive `isx shell` has no operation to wait on, and Incus never times one out, so a link that went silent with isx still running held the session, and the guest's shell, forever (#1996).
   Its control fd's keepalive therefore also watches for silence: Incus answers each ping with a pong, so once `EXEC_SILENCE_LIMIT_MS` (50 s) passes with nothing received, the link is gone.
   The check runs at each ping, so the cut comes up to one ping interval (15 s) later.

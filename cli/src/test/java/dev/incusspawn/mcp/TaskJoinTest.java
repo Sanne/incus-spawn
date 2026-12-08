@@ -20,6 +20,19 @@ class TaskJoinTest {
     }
 
     @Test
+    void whatABusyTaskDidLatelyIsReadAsAgentuserWithNoLoginProfile() {
+        var daemon = new dev.incusspawn.incus.FakeIncusDaemon().instance("box", "container", "Running", java.util.Map.of())
+                .execOutput("events_bytes", "run=1\nkind=agent\nstate=running\nstderr_marker=---stderr-1\n---\n"
+                        + "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"one\"}]}}\n"
+                        + "\n---stderr-1\n");
+        var entry = new TaskJoin.Entry("t1-abcd", "claude", "running", null, "", "sess-1", "/home/agentuser");
+        assertEquals(List.of("said: one"), TaskJoin.recent(daemon.client(), "box", entry, 5));
+        var command = daemon.execs().getFirst().command();
+        // A probe: sh as agentuser's uid under a time limit, never su -, which runs the guest's profile
+        assertEquals(List.of("sh", "-c"), command.subList(0, 2), command.toString());
+    }
+
+    @Test
     void noTaskJoinsNothing() {
         assertInstanceOf(TaskJoin.Outcome.None.class, TaskJoin.resolve(TaskJoin.parse(""), null));
         assertInstanceOf(TaskJoin.Outcome.NotFound.class, TaskJoin.resolve(TaskJoin.parse(""), "t1-abcd"));
