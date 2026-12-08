@@ -89,7 +89,11 @@ That single fault surfaced in two directions and shaped several design choices:
   The cost is a build's command printing more than twice that: its failure report loses the middle, never the end where the error is.
   A capture has no time limit of its own, since a build's commands run for as long as they need.
   A read of a running guest whose answer isx waits on goes through `IncusClient.shellExecWithin` instead: it is killed at its limit, as a probe is, and fails once a stream carries more than its own small bound.
-  The resolv.conf check and the MCP client check after `isx branch --mcp-client` use it, and a read that fails either limit is reported as any failed read is.
+  A probe (`IncusClient.execProbe`) writes into its caller's buffer instead, so it hands on at most its own bound and fails past it the same way.
+  The resolv.conf check, at start, at `isx shell` and in `isx doctor`, and the MCP client check after `isx branch --mcp-client` use `shellExecWithin`.
+  A read that fails either limit throws.
+  `isx branch` then fails, while a start or `isx shell` goes on and leaves the guest's resolv.conf as it is.
+  `isx doctor` reports the read as a warning, and so does the MCP client check.
   An interactive `isx shell` has no operation to wait on, and Incus never times one out, so a link that went silent with isx still running held the session, and the guest's shell, forever (#1996).
   Its control fd's keepalive therefore also watches for silence: Incus answers each ping with a pong, so once `EXEC_SILENCE_LIMIT_MS` (50 s) passes with nothing received, the link is gone.
   The check runs at each ping, so the cut comes up to one ping interval (15 s) later.
