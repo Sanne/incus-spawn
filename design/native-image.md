@@ -227,7 +227,7 @@ The CLI downloads tool tarballs and VM images over HTTPS (`DownloadCache`, `Skil
 Measured directly on AES-256-GCM in a native image from this toolchain: **79 MB/s at `x86-64-v3` vs ~3100 MB/s at `haswell`** — a 39x difference.
 At 79 MB/s a 384 MB tool tarball costs ~4.9s of CPU on crypto alone, so any link faster than ~630 Mbit/s makes the CLI crypto-bound rather than network-bound.
 
-The CLI's build is tuned for size and startup (`-Os`, serial GC), which is why `-O3` was rejected there at +131% size.
+The CLI's unprofiled build is tuned for size and startup (`-Os`, serial GC), which is why unprofiled `-O3` was rejected there at +131% size.
 `-march=haswell` costs neither: the binary is **byte-identical** (32,115,704 B either way) and startup is ~11% *faster* (median 3489 vs 3924 us over three interleaved rounds of 40 runs).
 The startup gain is unexplained; `haswell` adds CLMUL over `x86-64-v3` alongside AES, which backs the CRC32 intrinsic, but that is a hypothesis.
 
