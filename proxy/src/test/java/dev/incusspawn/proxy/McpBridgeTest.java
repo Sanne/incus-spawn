@@ -13,8 +13,10 @@ import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpClient;
 import io.vertx.core.http.HttpClientOptions;
 import io.vertx.core.http.HttpMethod;
+import io.vertx.core.http.PoolOptions;
 import io.vertx.core.http.RequestOptions;
 import io.vertx.core.net.SocketAddress;
+import dev.incusspawn.util.Eventually;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -23,6 +25,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -57,8 +60,16 @@ class McpBridgeTest {
     static Path pids;
     static volatile String listing;
     static InstanceRegistry registry;
+    /** When set, the next session's start waits for {@code release} after counting down {@code entered}. */
+    static volatile StartGate startGate;
 
-    /** Answers each request with {@code {"method":..., "instance":...}}; "notify" also notifies. */
+    record StartGate(java.util.concurrent.CountDownLatch entered, java.util.concurrent.CountDownLatch release) {}
+
+    /**
+     * Answers each request with {@code {"method":..., "instance":...}}; "notify" also notifies.
+     * "stall" writes {@code <pids>.stall} before it stalls, and "ignore" is never answered, its id
+     * appended to {@code <pids>.ignored} once read.
+     */
     private static final String STAND_IN = """
             echo $$ >> "$2"
             while IFS= read -r line; do
@@ -68,6 +79,8 @@ class McpBridgeTest {
                 printf '{"jsonrpc":"2.0","method":"notifications/isx/task_changed","params":{"task_id":"t1"}}\\n'
               fi
               if [ "$method" = slow ]; then sleep 1; fi
+              if [ "$method" = stall ]; then : > "$2.stall"; sleep 20 & wait $!; fi
+              if [ "$method" = ignore ]; then echo "$id" >> "$2.ignored"; continue; fi
               if [ -n "$id" ]; then
                 printf '{"jsonrpc":"2.0","id":%s,"result":{"method":"%s","instance":"%s"}}\\n' "$id" "$method" "$1"
               fi
@@ -93,7 +106,18 @@ class McpBridgeTest {
             }
         });
         proxy.useInstanceRegistry(registry);
-        proxy.useMcpCommand(instance -> List.of("bash", script.toString(), instance, pids.toString()));
+        proxy.useMcpCommand(instance -> {
+            var gate = startGate;
+            if (gate != null) {
+                gate.entered().countDown();
+                try {
+                    gate.release().await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            return List.of("bash", script.toString(), instance, pids.toString());
+        });
         ContainerTls.startInBackground(proxy);
         port = proxy.mitmPort();
         clientVertx = Vertx.vertx();
@@ -117,6 +141,21 @@ class McpBridgeTest {
     void callerIsStamped() throws Exception {
         instance(true);
         Files.deleteIfExists(pids);
+        Files.deleteIfExists(stalled());
+        Files.deleteIfExists(ignored());
+    }
+
+    private static Path stalled() {
+        return Path.of(pids + ".stall");
+    }
+
+    private static Path ignored() {
+        return Path.of(pids + ".ignored");
+    }
+
+    /** How many "ignore" requests the stand-in has read. */
+    private static int ignoredCount() throws Exception {
+        return Files.exists(ignored()) ? Files.readAllLines(ignored()).size() : 0;
     }
 
     /** The instance at 127.0.0.1, this start's secret recorded, and the stamp if {@code caller}. */
@@ -282,6 +321,161 @@ class McpBridgeTest {
         var fast = post(session, "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/list\"}");
         assertEquals(8, fast.messages().getFirst().path("id").asInt(0));
         assertEquals(7, slow.get(10, TimeUnit.SECONDS).messages().getFirst().path("id").asInt(0));
+    }
+
+    @Test
+    void messagesTheProcessHasNotReadAreBoundedAndThePastAreRefusedToRetry() throws Exception {
+        var session = initialize();
+        // isx mcp busy with one request: it reads nothing more from its stdin meanwhile
+        onClient(() -> client.request(options(HttpMethod.POST, McpBridge.PATH, SECRET, session))
+                .compose(req -> req.send(Buffer.buffer("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"stall\"}"))));
+        Eventually.await("the stand-in stalls", () -> Files.exists(stalled()));
+        var mib = 1024 * 1024;
+        var notification = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/pad\",\"params\":{\"pad\":\""
+                + "x".repeat(mib) + "\"}}";
+        int accepted = 0;
+        Reply reply;
+        while ((reply = post(session, notification)).status() == 202) {
+            accepted++;
+            assertTrue(accepted <= McpBridge.MAX_QUEUED_BYTES / mib + 2,
+                    "the proxy holds no more for the process than its bound: " + accepted + " MiB accepted");
+        }
+        assertEquals(429, reply.status(), reply.body());
+        assertEquals(McpBridge.RETRY_AFTER_SECONDS, reply.headers().get("Retry-After"));
+        assertTrue(accepted >= McpBridge.MAX_QUEUED_BYTES / mib - 2, "up to its bound it takes them: " + accepted);
+        // A request with no room is refused the same way, and nothing waits on it
+        var request = post(session, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\",\"params\":{\"pad\":\""
+                + "x".repeat(mib) + "\"}}");
+        assertEquals(429, request.status(), request.body());
+        assertTrue(request.body().contains(McpBridge.UNREAD), request.body());
+        assertEquals(McpBridge.RETRY_AFTER_SECONDS, request.headers().get("Retry-After"));
+        // A cancellation still fits: a client never sends a refused one again
+        assertEquals(202, post(session, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\","
+                + "\"params\":{\"requestId\":2}}").status());
+    }
+
+    @Test
+    void aSessionWhoseClientLeftWhileItStartedIsEnded() throws Exception {
+        var gate = new StartGate(new java.util.concurrent.CountDownLatch(1), new java.util.concurrent.CountDownLatch(1));
+        startGate = gate;
+        var started = new CompletableFuture<McpBridge.Session>();
+        proxy.observeMcpSessions(started::complete);
+        try {
+            var connection = new CompletableFuture<io.vertx.core.http.HttpConnection>();
+            onClient(() -> client.request(options(HttpMethod.POST, McpBridge.PATH, SECRET, null)).compose(req -> {
+                connection.complete(req.connection());
+                return req.send(Buffer.buffer("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}"));
+            }));
+            assertTrue(gate.entered().await(10, TimeUnit.SECONDS), "the session starts");
+            var conn = connection.get(10, TimeUnit.SECONDS);
+            onClient(conn::close).toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+            // pause is the test: the proxy sees the connection end before the process has started
+            Thread.sleep(200);
+        } finally {
+            startGate = null;
+            gate.release().countDown();
+        }
+        // From the bridge, not the pid file: the process may be ended before the stand-in writes it.
+        try {
+            var process = started.get(10, TimeUnit.SECONDS).process;
+            Eventually.await("the process nobody can reach is ended", () -> !process.isAlive());
+        } finally {
+            proxy.observeMcpSessions(session -> {});
+        }
+    }
+
+    @Test
+    void aCancellationFitsPastTheCountOfUnreadMessages() throws Exception {
+        var session = initialize();
+        onClient(() -> client.request(options(HttpMethod.POST, McpBridge.PATH, SECRET, session))
+                .compose(req -> req.send(Buffer.buffer("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"stall\"}"))));
+        Eventually.await("the stand-in stalls", () -> Files.exists(stalled()));
+        // 1 KiB each, so the pipe to the process holds few of them and the byte bound none
+        var notification = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/pad\",\"params\":{\"pad\":\""
+                + "x".repeat(1024) + "\"}}";
+        int accepted = 0;
+        Reply reply;
+        while ((reply = post(session, notification)).status() == 202) {
+            accepted++;
+            assertTrue(accepted <= McpBridge.MAX_QUEUED + 128, "no more than the count bound: " + accepted);
+        }
+        assertEquals(429, reply.status(), reply.body());
+        assertEquals(202, post(session, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\","
+                + "\"params\":{\"requestId\":2}}").status());
+    }
+
+    @Test
+    void onlyAResponseCancellationOrInitializedIsReserved() {
+        assertTrue(McpBridge.isReserved(JqValues.parseStrict("{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{}}")));
+        assertTrue(McpBridge.isReserved(JqValues.parseStrict("{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{}}")));
+        assertTrue(McpBridge.isReserved(JqValues.parseStrict("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\"}")));
+        assertTrue(McpBridge.isReserved(JqValues.parseStrict("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}")));
+        assertFalse(McpBridge.isReserved(JqValues.parseStrict("{\"jsonrpc\":\"2.0\",\"id\":3}")),
+                "isx mcp drops a method-less message that is no response");
+        assertFalse(McpBridge.isReserved(JqValues.parseStrict("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/pad\"}")));
+    }
+
+    /**
+     * Sends {@link McpBridge#MAX_PENDING} requests isx mcp never answers, each on its own
+     * connection of {@code pool}, and returns their replies once the process has read them all.
+     */
+    private static List<Future<Reply>> unanswered(HttpClient pool, String session) throws Exception {
+        var replies = new ArrayList<Future<Reply>>();
+        for (int i = 0; i < McpBridge.MAX_PENDING; i++) {
+            var body = "{\"jsonrpc\":\"2.0\",\"id\":" + (100 + i) + ",\"method\":\"ignore\"}";
+            replies.add(onClient(() -> pool.request(options(HttpMethod.POST, McpBridge.PATH, SECRET, session))
+                    .compose(req -> req.send(Buffer.buffer(body)))
+                    .compose(resp -> resp.body().map(b -> new Reply(resp.statusCode(), resp.headers(), b.toString())))));
+        }
+        Eventually.await("isx mcp has read every request", java.time.Duration.ofSeconds(30),
+                () -> ignoredCount() == McpBridge.MAX_PENDING);
+        return replies;
+    }
+
+    private static HttpClient poolForEveryPending() {
+        return clientVertx.createHttpClient(new HttpClientOptions().setSsl(true).setTrustAll(true)
+                .setVerifyHost(false).setForceSni(true), new PoolOptions().setHttp1MaxSize(McpBridge.MAX_PENDING));
+    }
+
+    @Test
+    void cancelledRequestsFreeTheirSlots() throws Exception {
+        var session = initialize();
+        var pool = poolForEveryPending();
+        try {
+            var replies = unanswered(pool, session);
+            // isx mcp has read every message, so the refusal says what is full
+            var refused = post(session, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}");
+            assertEquals(429, refused.status(), refused.body());
+            assertTrue(refused.body().contains(McpBridge.WAITING), refused.body());
+            assertNull(refused.headers().get("Retry-After"), "a slot frees when an answer comes, not after a second");
+            for (int i = 0; i < McpBridge.MAX_PENDING; i++) {
+                assertEquals(202, post(session, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\","
+                        + "\"params\":{\"requestId\":" + (100 + i) + "}}").status());
+            }
+            for (var reply : replies) {
+                var ended = reply.toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+                assertEquals(List.of(), ended.messages(), "a cancelled request is ended with no response");
+            }
+            var after = post(session, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}");
+            assertEquals(200, after.status(), after.body());
+            assertEquals(2, after.messages().getFirst().path("id").asInt(0));
+        } finally {
+            pool.close().toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
+    void abandonedRequestsFreeTheirSlots() throws Exception {
+        var session = initialize();
+        var pool = poolForEveryPending();
+        unanswered(pool, session);
+        // The client goes away, closing every connection its requests waited on
+        pool.close().toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+        var after = Eventually.poll("a new request is answered", () -> {
+            var reply = post(session, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}");
+            return reply.status() == 200 ? reply : null;
+        });
+        assertEquals(2, after.messages().getFirst().path("id").asInt(0));
     }
 
     @Test

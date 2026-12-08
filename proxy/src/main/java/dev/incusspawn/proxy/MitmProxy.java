@@ -172,6 +172,16 @@ public class MitmProxy {
         this.mcpCommand = command;
     }
 
+    /** Tests only: handed each MCP session once its process has started. */
+    private java.util.function.Consumer<McpBridge.Session> mcpSessionStarted = session -> {};
+
+    /** Tests only: see each MCP session's process, which may end before it can say it started. */
+    void observeMcpSessions(java.util.function.Consumer<McpBridge.Session> observer) {
+        this.mcpSessionStarted = observer;
+        var bridge = mcpBridge;
+        if (bridge != null) bridge.sessionStarted = observer;
+    }
+
     /**
      * Everything derived from one read of the config: the default account's credentials and
      * routing, and what a pinned instance's request needs. Published whole, in one write, and
@@ -1114,6 +1124,7 @@ public class MitmProxy {
                 upstream.createClients();
                 if (mcpBridge == null) {
                     mcpBridge = new McpBridge(vertx, () -> instanceRegistry, mcpCommand);
+                    mcpBridge.sessionStarted = mcpSessionStarted;
                     mcpBridge.start();
                 }
             }
