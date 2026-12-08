@@ -99,6 +99,7 @@ Measurements, with the conditions they were taken under, are in [docs/dev/PERFOR
   - Java deserialization is not compiled in
   - Regular expressions are compiled once
   - Socket wakeups come from platform threads
+  - Log records never look up the host name
   - jjq rather than Jackson
   - Considered and deferred
 - [Host setup: the first run of `isx init`](design/init.md)

@@ -11,6 +11,8 @@ paths:
   - "proxy/pom.xml"
   - "install.sh"
   - "common/src/main/java/dev/incusspawn/util/VirtualThreadPollers.java"
+  - "common/src/main/java/dev/incusspawn/util/LogHostName.java"
+  - "scripts/native-log-check/**"
   - "cli/src/main/java/dev/incusspawn/IncusSpawn.java"
   - "proxy/src/main/java/dev/incusspawn/proxy/ProxyMain.java"
 ---
@@ -95,3 +97,10 @@ The JDK's `sun.nio.ch.Poller` reads it once, when the first virtual thread waits
 In mode 1 platform `Read-Poller` and `Write-Poller` threads unpark a waiting reader, without the virtual sub-pollers of the Linux default (design/native-image.md "Socket wakeups come from platform threads").
 In a native image a sub-poller started during `Poller`'s static initializer can lose its wakeup for good: the class-initialization wait parks through `LockSupport` and spends the permit the master poller's unpark set.
 `VirtualThreadPollersTest` checks the mode in a JVM of its own.
+
+## Log records never look up the host name (#3030)
+
+Each entry point calls `LogHostName.set()` before it starts any virtual thread, and a new entry point does too: first thing in `IncusSpawn.main`, and in `ProxyMain.run`, which Quarkus calls after starting on platform threads.
+Without it the first log record made on a virtual thread fails `HostName`'s initialization in a native image, and every record after it throws into the code that logged.
+`isx mcp` handles every tool call on a virtual thread (design/native-image.md "Log records never look up the host name").
+`build-native-cli` runs `scripts/native-log-check/native-log-check.sh`, which needs the failure without the call and its absence with it.
