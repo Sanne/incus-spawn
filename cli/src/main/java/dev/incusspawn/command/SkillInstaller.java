@@ -130,9 +130,14 @@ final class SkillInstaller {
                             if (http == null) http = newSkillHttpClient();
                             skills = fetchGitHubSkills(resolved, http, cache);
                         }
+                        // What the source's skills replace goes in one exec, before any of them is pushed
+                        if (!skills.isEmpty()) {
+                            var replaced = new ArrayList<String>(List.of("rm", "-rf", "--"));
+                            skills.keySet().forEach(name -> replaced.add(SKILLS_DIR + "/" + name));
+                            container.exec(replaced.toArray(String[]::new))
+                                    .assertSuccess("Failed to replace skills " + String.join(", ", skills.keySet()));
+                        }
                         for (var skill : skills.entrySet()) {
-                            container.exec("rm", "-rf", "--", SKILLS_DIR + "/" + skill.getKey())
-                                    .assertSuccess("Failed to replace skill " + skill.getKey());
                             container.filePushRecursive(skill.getValue().toString(), SKILLS_DIR);
                         }
                         BuildOutput.stepDone();

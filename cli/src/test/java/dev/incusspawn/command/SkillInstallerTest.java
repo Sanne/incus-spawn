@@ -282,6 +282,35 @@ class SkillInstallerTest {
         }
     }
 
+    /** A source's skills, a local catalog's here, are cleared by one rm before any of them is pushed. */
+    @Test
+    void aSourcesSkillsAreClearedInOneExecBeforeAnyIsPushed(@org.junit.jupiter.api.io.TempDir java.nio.file.Path catalog)
+            throws Exception {
+        for (var name : List.of("rgctl", "other")) {
+            var skill = java.nio.file.Files.createDirectories(catalog.resolve("skills/" + name));
+            java.nio.file.Files.writeString(skill.resolve("SKILL.md"), name);
+        }
+        var incus = execSucceeding();
+        var image = new ImageDef();
+        image.setName("tpl-x");
+        image.setSkills(new ImageDef.SkillsDef(null, List.of(catalog.toString())));
+
+        SkillInstaller.installSkills(new Container(incus, "b"), image, Map.of(), List.of(),
+                SkillInstaller.ProjectTools.NONE);
+
+        // One rm of both, and only then the pushes
+        var calls = mockingDetails(incus).getInvocations().stream()
+                .map(call -> java.util.Arrays.asList(call.getArguments())).toList();
+        var removes = calls.stream().filter(args -> args.size() > 1 && "rm".equals(args.get(1))).toList();
+        assertEquals(1, removes.size(), calls.toString());
+        assertEquals(java.util.Set.of("/home/agentuser/.agents/skills/rgctl", "/home/agentuser/.agents/skills/other"),
+                java.util.Set.copyOf(removes.getFirst().subList(4, removes.getFirst().size())));
+        int remove = calls.indexOf(removes.getFirst());
+        var pushes = calls.stream().filter(args -> args.size() == 3 && "/home/agentuser/.agents/skills".equals(args.get(2))).toList();
+        assertEquals(2, pushes.size(), calls.toString());
+        assertTrue(pushes.stream().allMatch(push -> calls.indexOf(push) > remove), calls.toString());
+    }
+
     @Test
     void oneSkillFromTwoDifferentPinsFailsTheBuild(@org.junit.jupiter.api.io.TempDir java.nio.file.Path cache)
             throws Exception {
