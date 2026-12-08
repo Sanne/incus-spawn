@@ -284,6 +284,18 @@ A VM it finds without its secret is given it under the lock without a second pro
 An instance without isx's parent stamp, which `isx shell` refuses, is never given a secret, so isx does not write anything into an instance it did not make.
 A plain `incus exec` bypasses isx entirely, and stays without its proofs until isx next prepares the box.
 
+**A guest cannot hold the shell's execs.**
+Root in an instance can replace `/bin/sh` or block what it runs, and the delivery and a VM's agent probe are execs that `isx shell`, `ssh` and every `isx mcp` tool call wait on.
+Cancelling an MCP call does not end such a wait, so one guest could hold a coordinator's call for good.
+So both run through `IncusClient.shellExecWithin`, which kills the command at its limit and gives up `IncusApi.KILL_GRACE_SECONDS` later, throwing `ExecTimeLimitException`.
+The delivery's limit, `InstanceLifecycle.DELIVERY_LIMIT`, is above the sum of the limits inside its script: two commands per agent in each MCP registration under `McpClientRegistration.AS_AGENT`'s `timeout`, the config reads under `CONFIG_READ_SECONDS`, and the bounded wait for `/run`.
+A delivery cut off there is a failed delivery: the hash moved first, so the proxy refuses the secret the guest held before, the boot stamp is unset, and the next shell tries again.
+The probe runs a few file tests, so its limit, `InstanceLifecycle.PROBE_LIMIT`, is the one the other reads of a running guest have (`TaskJoin`'s, the resolv.conf read).
+A probe cut off there, or one that prints more than `InstanceLifecycle.GUEST_OUTPUT_BYTES` (`ExecOutputTooLargeException`), is warned of, and the VM is left running.
+Its agent ran the command, so a restart, which `VmAgentRecovery` makes for an agent that does not answer, would end the guest's work because of one command the guest's root controls.
+What this gives up: such a VM keeps an unchecked secret until it is stopped and started through isx, which the warning names.
+The readiness probe of a start and a branch's setup script deliver a secret too, and have no limit of this kind.
+
 **Proof tokens: address and proof authorize credential injection (#1100, #1107).**
 A nested machine shares its parent's apparent source address after NAT, including user-mode networking.
 Every credential request therefore needs the current proof for that address and credential namespace before the proxy can inject the selected account.

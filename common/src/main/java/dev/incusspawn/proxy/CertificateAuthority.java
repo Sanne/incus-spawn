@@ -10,6 +10,7 @@ import dev.incusspawn.Platform;
 import dev.incusspawn.Warnings;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.Container;
+import dev.incusspawn.incus.ExecTimeLimitException;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.incus.InstanceNames;
@@ -558,10 +559,23 @@ public class CertificateAuthority {
         }
     }
 
-    /** Replaces the isx-managed anchors and blocklist entries in {@code container} with {@code trust}, in one exec. */
+    /**
+     * Replaces the isx-managed anchors and blocklist entries in {@code container} with {@code trust}, in one exec.
+     * A build's own: with no time limit, as every build command has.
+     */
     public static IncusClient.ExecResult installTrustAnchors(IncusClient incus, String container, TrustAnchors trust) {
         return incus.shellExec(container, "sh", "-c", buildReconcileScript(trust.files(), trust.blocklist()));
     }
+
+    /**
+     * How long the reconcile of a running instance's trusted CAs may run: a few file writes and
+     * one {@code update-ca-trust}, given ample room on a loaded VM, so only a guest that blocks
+     * what isx runs reaches it (design/proxy.md "Host CA propagation").
+     */
+    static final java.time.Duration RECONCILE_LIMIT = java.time.Duration.ofSeconds(60);
+
+    /** What the reconcile keeps of the guest's output: {@code update-ca-trust}'s warnings at most. */
+    static final int RECONCILE_OUTPUT_BYTES = 1024 * 1024;
 
     /** How an image's stored CA fingerprint relates to the CA on this host. */
     public enum CaStatus {
@@ -671,7 +685,9 @@ public class CertificateAuthority {
                 // after removing the old anchors is retried, even once the set changes back. Not
                 // empty, which would read as "built before stamps" and never be checked again.
                 incus.configSet(container, Metadata.CA_FINGERPRINT, trust.caFingerprint() + "+pending");
-                var result = installTrustAnchors(incus, container, trust);
+                // Bounded: the guest is in use, and its root may hold what the script runs
+                var result = incus.shellExecWithin(container, RECONCILE_LIMIT, RECONCILE_OUTPUT_BYTES,
+                        "sh", "-c", buildReconcileScript(trust.files(), trust.blocklist()));
                 if (result.exitCode() != 0) {
                     warn.accept(notUpdated(container, result.stderr(), "exit " + result.exitCode()));
                     return false;
@@ -679,6 +695,10 @@ public class CertificateAuthority {
                 incus.configSet(container, Metadata.CA_FINGERPRINT, stamp);
                 return true;
             }
+        } catch (ExecTimeLimitException e) {
+            // Killed: the stamp still reads pending, so the next use tries again
+            warn.accept(notUpdated(container, "the update did not finish within " + RECONCILE_LIMIT.toSeconds() + " s", ""));
+            return false;
         } catch (IncusException | HostLock.HostLockException e) {
             // Incus unreachable or the lock not acquired in time: the stamp still differs from the
             // set (or reads pending), so the next use tries again. Anything else, such as a CA that
@@ -706,7 +726,7 @@ public class CertificateAuthority {
     /**
      * Hold the right to change {@code container}'s trust anchors and their stamp, against every
      * isx process on this host: whatever installs a set and stamps it takes this first. Waits at
-     * most {@link HostLock#TIMEOUT}; a lock file that cannot be used at all (a home on NFS without
+     * most {@link #TRUST_LOCK_WAIT}; a lock file that cannot be used at all (a home on NFS without
      * lockd) degrades, with a warning once, to the in-process lock rather than to no repair. A name
      * no instance can have is held by nothing.
      *
@@ -715,8 +735,16 @@ public class CertificateAuthority {
     public static TrustLock lockTrust(String container) {
         if (!InstanceNames.isValid(container)) return () -> {};
         return HostLock.acquireOrDegrade(trustLockFile(container), "updating the trusted CAs in " + container,
-                ClientLog::debug, Warnings::warn)::close;
+                ClientLog::debug, Warnings::warn, TRUST_LOCK_WAIT)::close;
     }
+
+    /**
+     * How long {@link #lockTrust} waits: a holder may be inside a reconcile, which runs for up to
+     * {@link #RECONCILE_LIMIT} and is waited on {@link IncusClient#EXEC_KILL_GRACE} after its kill,
+     * on top of the usual stuck-holder margin ({@link HostLock#TIMEOUT}).
+     */
+    static final java.time.Duration TRUST_LOCK_WAIT =
+            HostLock.TIMEOUT.plus(RECONCILE_LIMIT).plus(IncusClient.EXEC_KILL_GRACE);
 
     /** One file per instance name, kept: deleting it would let two processes lock different files. */
     static Path trustLockFile(String container) {

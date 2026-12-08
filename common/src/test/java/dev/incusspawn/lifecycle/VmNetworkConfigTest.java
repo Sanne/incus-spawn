@@ -21,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -221,6 +222,9 @@ class VmNetworkConfigTest {
         var incus = mock(IncusClient.class);
         when(incus.instanceMetadata("vm")).thenReturn(instance);
         when(incus.shellExec(eq("vm"), any(String[].class)))
+                .thenReturn(new IncusClient.ExecResult(0, "ready\n", ""));
+        // The agent probe, under its time limit
+        when(incus.shellExecWithin(eq("vm"), any(java.time.Duration.class), anyInt(), any(String[].class)))
                 .thenReturn(new IncusClient.ExecResult(0, "ready\n", ""));
         when(incus.networkConfigGet("incusbr0", "ipv4.address")).thenReturn("10.166.11.1/24");
         return incus;

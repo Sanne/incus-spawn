@@ -142,6 +142,14 @@ public final class FakeIncusDaemon implements IncusTransport {
     private final List<Integer> execStdinFrames = new ArrayList<>();
     /** The secret of each served exec's stdin fd. */
     private final java.util.Set<String> execStdinSecrets = new java.util.HashSet<>();
+    /** Command-line needles of served execs that never end by themselves; see {@link #execHangs}. */
+    private final List<String> execHangs = new ArrayList<>();
+    /** The ids of served execs that run until killed, and of those killed so far. */
+    private final java.util.Set<String> hangingExecs = new java.util.HashSet<>();
+    private final java.util.Set<String> killedExecs = new java.util.HashSet<>();
+    /** Command-line needles of hanging execs that a kill does not end; see {@link #execOutlivesKill}. */
+    private final List<String> execOutlivesKill = new ArrayList<>();
+    private final java.util.Set<String> survivingExecs = new java.util.HashSet<>();
     private int nextExec = 1;
 
     public FakeIncusDaemon() {
@@ -602,6 +610,7 @@ public final class FakeIncusDaemon implements IncusTransport {
         var id = secret.substring(0, dash);
         var connected = execConnected.get(id);
         if (connected == null || !connected.add(secret.substring(dash + 1)) || connected.size() < 4) return;
+        if (hangingExecs.contains(id)) return; // its end is the kill's, reported to /wait
         // wait-for-websocket: the command runs once every fd is connected, then its operation ends
         var exit = execReturns.getOrDefault(id, 0);
         long run = execRunMillis;
@@ -682,6 +691,43 @@ public final class FakeIncusDaemon implements IncusTransport {
         return this;
     }
 
+    /**
+     * A served exec whose command line contains {@code needle} never ends by itself, as a command
+     * in a guest whose root blocks it: its operation's {@code /wait} long-polls and answers
+     * {@code Running} until the command is sent a signal on its control fd, and then ends.
+     */
+    public synchronized FakeIncusDaemon execHangs(String needle) {
+        servesExecs = true;
+        execHangs.add(needle);
+        return this;
+    }
+
+    /**
+     * {@link #execHangs}, and its operation is never reported ended, not even after the kill: as
+     * a command whose child the guest's root left holding its output.
+     */
+    public synchronized FakeIncusDaemon execOutlivesKill(String needle) {
+        execHangs(needle);
+        execOutlivesKill.add(needle);
+        return this;
+    }
+
+    private boolean execEnded(String id) {
+        return killedExecs.contains(id) && !survivingExecs.contains(id);
+    }
+
+    /** How many served execs were sent a signal on their control fd: killed. */
+    public synchronized int killedExecs() {
+        return killedExecs.size();
+    }
+
+    private synchronized void execSignalled(String id) {
+        if (hangingExecs.contains(id) && killedExecs.add(id)) {
+            execReturns.put(id, 137);
+            notifyAll();
+        }
+    }
+
     /** A served exec whose command line contains {@code needle} exits with {@code code}. */
     public synchronized FakeIncusDaemon execExit(String needle, int code) {
         servesExecs = true;
@@ -699,6 +745,17 @@ public final class FakeIncusDaemon implements IncusTransport {
         client.readyTimeouts(new IncusClient.ReadyTimeouts(java.time.Duration.ofMillis(20),
                 java.time.Duration.ofMillis(20), java.time.Duration.ofMillis(10), java.time.Duration.ofMillis(5),
                 java.time.Duration.ofMillis(5)));
+        return client;
+    }
+
+    /**
+     * A client whose time-limited root execs ({@link IncusClient#shellExecWithin}) are cut off
+     * after {@code cap} whatever limit their caller gave, so a test of a command that never ends
+     * ({@link #execHangs}) does not wait out the caller's real limit.
+     */
+    public synchronized IncusClient clientWithBoundedExecsCappedAt(java.time.Duration cap) {
+        var client = client();
+        client.capBoundedExecs(cap);
         return client;
     }
 
@@ -897,7 +954,8 @@ public final class FakeIncusDaemon implements IncusTransport {
         var secret = wsPath.contains(marker) ? wsPath.substring(wsPath.indexOf(marker) + marker.length()) : null;
         if (!servesExecs || secret == null) throw new IOException("FakeIncusDaemon does not serve WebSockets");
         fdConnected(secret);
-        return new ExecSocket(execStdout.getOrDefault(secret, new byte[0]), execStdinSecrets.contains(secret));
+        var control = secret.endsWith("-control") ? secret.substring(0, secret.length() - "-control".length()) : null;
+        return new ExecSocket(execStdout.getOrDefault(secret, new byte[0]), execStdinSecrets.contains(secret), control);
     }
 
     private synchronized void stdinFrame(byte[] data, int offset, int length) {
@@ -941,6 +999,8 @@ public final class FakeIncusDaemon implements IncusTransport {
         execConnected.put(id, new java.util.HashSet<>());
         execExits.entrySet().stream().filter(e -> commandLine.contains(e.getKey())).findFirst()
                 .ifPresent(e -> execReturns.put(id, e.getValue()));
+        if (execHangs.stream().anyMatch(commandLine::contains)) hangingExecs.add(id);
+        if (execOutlivesKill.stream().anyMatch(commandLine::contains)) survivingExecs.add(id);
         return async(id, JqObject.ofEntries("id", id, "metadata", JqObject.of("fds", fds)));
     }
 
@@ -948,10 +1008,12 @@ public final class FakeIncusDaemon implements IncusTransport {
     private final class ExecSocket implements WsConnection {
         private byte[] pending;
         private final boolean stdin; // fd "0": a control message on another fd is no stdin frame
+        private final String controlOf; // the exec's id, on its control fd; else null
 
-        ExecSocket(byte[] data, boolean stdin) {
+        ExecSocket(byte[] data, boolean stdin, String controlOf) {
             pending = data.length > 0 ? data : null;
             this.stdin = stdin;
+            this.controlOf = controlOf;
         }
 
         @Override
@@ -964,7 +1026,11 @@ public final class FakeIncusDaemon implements IncusTransport {
         @Override public byte[] readMessage() { return readPayload(); }
         @Override public long millisSinceLastReceived() { return 0; }
         @Override public synchronized boolean hasUnread() { return pending != null; }
-        @Override public void sendData(byte[] data, int offset, int length) { if (stdin) stdinFrame(data, offset, length); }
+        @Override public void sendData(byte[] data, int offset, int length) {
+            if (stdin) stdinFrame(data, offset, length);
+            // A message on control: the only one isx sends a running command is a signal
+            else if (controlOf != null) execSignalled(controlOf);
+        }
         @Override public void sendPing() {}
         @Override public void sendClose() {}
         @Override public void close() {}
@@ -1042,6 +1108,20 @@ public final class FakeIncusDaemon implements IncusTransport {
             var id = path.substring("/1.0/operations/".length()).split("[/?]", 2)[0];
             var failure = failedOperations.get(id);
             if (failure != null) return sync(JqObject.ofEntries("status", "Failure", "err", failure));
+            if (hangingExecs.contains(id) && !execEnded(id)) {
+                // A long-poll: until the timeout it names, or until the command is killed
+                var at = path.indexOf("timeout=");
+                var timeout = at < 0 ? 0 : Long.parseLong(path.substring(at + "timeout=".length()).split("&", 2)[0]);
+                long until = System.nanoTime() + java.time.Duration.ofSeconds(timeout).toNanos();
+                try {
+                    while (!execEnded(id) && System.nanoTime() - until < 0) {
+                        wait(Math.max(1, (until - System.nanoTime()) / 1_000_000));
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                if (!execEnded(id)) return sync(JqObject.of("status", "Running"));
+            }
             var status = operationStatuses.poll();
             var result = operationResults.get(id);
             if (result != null) {

@@ -1,0 +1,139 @@
+package dev.incusspawn.lifecycle;
+
+import dev.incusspawn.incus.FakeIncusDaemon;
+import dev.incusspawn.incus.MachineType;
+import dev.incusspawn.incus.Metadata;
+import dev.incusspawn.proxy.InstanceSecret;
+import dev.incusspawn.util.RecordingOutput;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * A running guest whose root blocks what isx runs, say by replacing {@code /bin/sh}, cannot hold
+ * the shell path, or {@code isx mcp} on every session's behalf: the exec that gives a boot its
+ * secret and the VM's agent probe are killed at their limits, and each caller goes on as its
+ * failures already do. Each command here never ends until it is killed; the client cuts every
+ * limit to {@link #CAP}, so the test does not wait out the real one.
+ */
+@ExtendWith(TempHome.class)
+class GuestExecDeadlineTest {
+
+    private static final String NAME = "box";
+    private static final Duration CAP = Duration.ofMillis(300);
+    /** Far above the cap and the kill's grace, far below forever: a caller still waiting has no limit. */
+    private static final Duration HELD = Duration.ofSeconds(30);
+    private static final String STARTED = "2026-10-01T09:00:00.123456789Z";
+    private static final String REBOOTED = "2026-10-05T07:30:00.987654321Z";
+    /** A line only the delivery's script holds. */
+    private static final String DELIVERY = "isx_secret=$";
+
+    private static String config(FakeIncusDaemon daemon, String key) {
+        return daemon.instance(NAME).path("config").pathText(key, "");
+    }
+
+    @Test
+    void aDeliveryThatNeverEndsIsKilledAndTriedAgainAtTheNextShell() {
+        // A container rebooted outside isx: the shell gives its boot a new secret
+        var config = new HashMap<String, String>();
+        config.put(Metadata.INSTANCE_SECRET_SHA256, InstanceSecret.sha256(InstanceSecret.generate()));
+        config.put(Metadata.INSTANCE_SECRET_BOOT, InstanceLifecycle.secretBootStamp(STARTED));
+        var daemon = new FakeIncusDaemon().instance(NAME, "container", "Running", config)
+                .lastUsedAt(NAME, REBOOTED).execHangs(DELIVERY);
+        var previous = config(daemon, Metadata.INSTANCE_SECRET_SHA256);
+        var said = new ArrayList<String>();
+
+        assertTimeoutPreemptively(HELD, () -> InstanceLifecycle.ensureReady(daemon.clientWithBoundedExecsCappedAt(CAP),
+                NAME, daemon.instance(NAME), MachineType.CONTAINER, RecordingOutput.into(said)));
+
+        assertEquals(1, daemon.killedExecs(), "the guest's command is killed, never left running");
+        assertEquals(1, said.size(), said::toString);
+        assertTrue(said.getFirst().contains("Could not connect " + NAME + " to the host's accounts for this start")
+                && said.getFirst().contains("did not finish within " + InstanceLifecycle.DELIVERY_LIMIT.toSeconds() + " s"),
+                said.getFirst());
+        assertFalse(previous.equals(config(daemon, Metadata.INSTANCE_SECRET_SHA256)),
+                "the hash moved first, so the secret the guest held before is refused");
+        assertEquals("", config(daemon, Metadata.INSTANCE_SECRET_BOOT), "unrecorded, so the next shell tries again");
+    }
+
+    @Test
+    void aVmProbeThatNeverEndsIsWarnedOfAndRestartsNothing() {
+        var daemon = new FakeIncusDaemon().instance(NAME, "virtual-machine", "Running",
+                Map.of(Metadata.INSTANCE_SECRET_SHA256, InstanceSecret.sha256(InstanceSecret.generate())))
+                .execHangs(InstanceSecret.GUEST_CHECK);
+        var previous = config(daemon, Metadata.INSTANCE_SECRET_SHA256);
+        var said = new ArrayList<String>();
+
+        assertTimeoutPreemptively(HELD, () -> InstanceLifecycle.ensureReady(daemon.clientWithBoundedExecsCappedAt(CAP),
+                NAME, daemon.instance(NAME), MachineType.VM, RecordingOutput.into(said)));
+
+        assertEquals(1, daemon.killedExecs());
+        assertEquals(1, said.size(), said::toString);
+        assertTrue(said.getFirst().startsWith(InstanceLifecycle.probeInconclusive(NAME, "did not finish within " + InstanceLifecycle.PROBE_LIMIT.toSeconds() + " s")), said.getFirst());
+        assertEquals(List.of(), daemon.stateActions(), "its agent ran the probe: a restart would end the guest's work for nothing");
+        assertEquals(1, daemon.execs().size(), "and no delivery follows into a guest that did not answer");
+        assertEquals(previous, config(daemon, Metadata.INSTANCE_SECRET_SHA256));
+    }
+
+    @Test
+    void aVmProbeGivenUpOnAfterItsKillIsWarnedOfAndRestartsNothing() {
+        // A child the guest's root left holding the output keeps the operation open past the kill
+        var daemon = new FakeIncusDaemon().instance(NAME, "virtual-machine", "Running",
+                Map.of(Metadata.INSTANCE_SECRET_SHA256, InstanceSecret.sha256(InstanceSecret.generate())))
+                .execOutlivesKill(InstanceSecret.GUEST_CHECK);
+        var said = new ArrayList<String>();
+
+        assertTimeoutPreemptively(HELD, () -> InstanceLifecycle.ensureReady(daemon.clientWithBoundedExecsCappedAt(CAP),
+                NAME, daemon.instance(NAME), MachineType.VM, RecordingOutput.into(said)));
+
+        assertEquals(1, daemon.killedExecs());
+        assertEquals(1, said.size(), said::toString);
+        assertTrue(said.getFirst().startsWith(InstanceLifecycle.probeInconclusive(NAME, "did not finish within " + InstanceLifecycle.PROBE_LIMIT.toSeconds() + " s")), said.getFirst());
+        assertEquals(List.of(), daemon.stateActions(), "its agent ran the probe: a restart would end the guest's work for nothing");
+        assertEquals(1, daemon.execs().size(), "and no delivery follows");
+    }
+
+    @Test
+    void aVmProbeThatPrintsWithoutEndIsWarnedOfAndRestartsNothing() {
+        // Root in the guest controls what the probe prints: that is no reason to restart the VM
+        var daemon = new FakeIncusDaemon().instance(NAME, "virtual-machine", "Running",
+                Map.of(Metadata.INSTANCE_SECRET_SHA256, InstanceSecret.sha256(InstanceSecret.generate())))
+                .execOutput(InstanceSecret.GUEST_CHECK, "y\n".repeat(InstanceLifecycle.GUEST_OUTPUT_BYTES));
+        var said = new ArrayList<String>();
+
+        assertTimeoutPreemptively(HELD, () -> InstanceLifecycle.ensureReady(daemon.client(),
+                NAME, daemon.instance(NAME), MachineType.VM, RecordingOutput.into(said)));
+
+        assertEquals(1, said.size(), said::toString);
+        assertTrue(said.getFirst().startsWith(InstanceLifecycle.probeInconclusive(NAME, "printed more than isx reads from it")),
+                said.getFirst());
+        assertEquals(List.of(), daemon.stateActions(), "its agent ran the probe: a restart would end the guest's work for nothing");
+        assertEquals(1, daemon.execs().size(), "and no delivery follows");
+    }
+
+    @Test
+    void isxMcpsCheckOfAVmWhoseProbeNeverEndsSaysItHoldsNoSecret() {
+        var daemon = new FakeIncusDaemon().instance(NAME, "virtual-machine", "Running",
+                Map.of(Metadata.INSTANCE_SECRET_SHA256, InstanceSecret.sha256(InstanceSecret.generate())))
+                .execHangs(InstanceSecret.GUEST_CHECK);
+        var said = new ArrayList<String>();
+
+        var holds = assertTimeoutPreemptively(HELD, () -> InstanceLifecycle.giveSecretIfMissing(
+                daemon.clientWithBoundedExecsCappedAt(CAP), NAME, daemon.instance(NAME), RecordingOutput.into(said)));
+
+        assertFalse(holds);
+        assertEquals(1, said.size(), said::toString);
+        assertTrue(said.getFirst().startsWith(InstanceLifecycle.probeInconclusive(NAME, "did not finish within " + InstanceLifecycle.PROBE_LIMIT.toSeconds() + " s")), said.getFirst());
+        assertEquals(List.of(), daemon.stateActions());
+    }
+}

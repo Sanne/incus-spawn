@@ -273,7 +273,8 @@ class ExecCommandTest {
             Map<String, String> env = call.getArgument(1);
             if (env.containsKey(InstanceSecret.DELIVERY_ENV)) delivered.add(call.getArgument(0));
             return new IncusClient.ExecResult(0, "", "");
-        }).when(incus).shellExec(any(String.class), anyMap(), any(String[].class));
+        }).when(incus).shellExecWithin(any(String.class), anyMap(), any(java.time.Duration.class),
+                org.mockito.ArgumentMatchers.anyInt(), any(String[].class));
 
         for (var name : List.of("box", "other")) {
             var exit = new int[1];

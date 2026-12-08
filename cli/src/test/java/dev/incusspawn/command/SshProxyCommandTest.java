@@ -26,6 +26,7 @@ import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -393,7 +394,7 @@ class SshProxyCommandTest {
             Map<String, String> env = call.getArgument(1);
             if (env.containsKey(InstanceSecret.DELIVERY_ENV)) delivered.add(env.get(InstanceSecret.DELIVERY_ENV));
             return new IncusClient.ExecResult(0, "", "");
-        }).when(incus).shellExec(eq(name), anyMap(), any(String[].class));
+        }).when(incus).shellExecWithin(eq(name), anyMap(), any(java.time.Duration.class), anyInt(), any(String[].class));
         return delivered;
     }
 
@@ -436,7 +437,7 @@ class SshProxyCommandTest {
         doAnswer(call -> {
             probes.incrementAndGet();
             return new IncusClient.ExecResult(0, "", "");
-        }).when(incus).shellExec(eq("vm"), any(String[].class));
+        }).when(incus).shellExecWithin(eq("vm"), any(java.time.Duration.class), anyInt(), any(String[].class));
         var command = new SshProxyCommand();
         command.instance = "vm";
 
@@ -444,7 +445,7 @@ class SshProxyCommandTest {
         assertTrue(command.checkInstanceRunning(incus));
         assertEquals(1, probes.get());
         assertEquals(List.of("GET /1.0/instances/vm"), daemon.requests(), "no rotation for a guest that holds it");
-        verify(incus, never()).shellExec(eq("vm"), anyMap(), any(String[].class));
+        verify(incus, never()).shellExecWithin(eq("vm"), anyMap(), any(java.time.Duration.class), anyInt(), any(String[].class));
     }
 
     /** A VM Incus restored without its secret is asked once, then given it: never a second probe. */
@@ -459,7 +460,7 @@ class SshProxyCommandTest {
         doAnswer(call -> {
             probes.incrementAndGet();
             return new IncusClient.ExecResult(0, InstanceSecret.MISSING + "\n", "");
-        }).when(incus).shellExec(eq("vm"), any(String[].class));
+        }).when(incus).shellExecWithin(eq("vm"), any(java.time.Duration.class), anyInt(), any(String[].class));
         var delivered = recordDeliveries(incus, "vm");
         var command = new SshProxyCommand();
         command.instance = "vm";
@@ -482,7 +483,7 @@ class SshProxyCommandTest {
         daemon.clearRequests();
         assertTrue(command.checkInstanceRunning(incus));
         assertEquals(List.of("GET /1.0/instances/foreign"), daemon.requests(), "no rotation written");
-        verify(incus, never()).shellExec(eq("foreign"), anyMap(), any(String[].class));
+        verify(incus, never()).shellExecWithin(eq("foreign"), anyMap(), any(java.time.Duration.class), anyInt(), any(String[].class));
     }
 
     /** A delivery that fails is warned on the command's output, and the connection goes ahead. */
@@ -494,7 +495,7 @@ class SshProxyCommandTest {
                 .lastUsedAt("box", "2026-11-03T16:33:00Z");
         var incus = spy(daemon.client());
         doReturn(new IncusClient.ExecResult(1, "", "no /run/isx"))
-                .when(incus).shellExec(eq("box"), anyMap(), any(String[].class));
+                .when(incus).shellExecWithin(eq("box"), anyMap(), any(java.time.Duration.class), anyInt(), any(String[].class));
         var recorded = new RecordingOutput();
         var command = new SshProxyCommand() {
             @Override dev.incusspawn.util.Output secretOutput() { return recorded; }
