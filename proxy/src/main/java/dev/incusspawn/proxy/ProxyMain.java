@@ -8,6 +8,7 @@ import dev.incusspawn.incus.BridgeAddress;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Output;
+import dev.incusspawn.util.LogHostName;
 import dev.incusspawn.util.VirtualThreadPollers;
 import dev.incusspawn.vm.VmNetwork;
 import io.quarkus.arc.Arc;
@@ -33,6 +34,8 @@ public class ProxyMain implements QuarkusApplication {
     public int run(String... args) {
         // Before any virtual thread waits on a socket: the poller mode is read once (#2129)
         VirtualThreadPollers.usePlatformThreads();
+        // Before the MCP bridge or a relay logs on a virtual thread: a native image cannot look the name up there (#3030)
+        LogHostName.set();
         int port = ProxyConfig.DEFAULT_MITM_PORT;
         int healthPort = ProxyConfig.DEFAULT_HEALTH_PORT;
         String gatewayIpOption = null;
