@@ -101,8 +101,8 @@
                 {"type": "null"},
                 {
                   "type": "object",
-                  "description": "The tool's parameters, each its own.",
-                  "additionalProperties": {"type": ["string", "number", "boolean"]}
+                  "description": "The tool's parameters, each its own. A template changes only the parameters it writes, and null resets one to the tool's default.",
+                  "additionalProperties": {"type": ["string", "number", "boolean", "null"]}
                 }
               ]
             }

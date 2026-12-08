@@ -496,6 +496,20 @@ class CredentialCheckTest {
         assertTrue(result.contains("Anthropic API key"), result);
     }
 
+    /**
+     * The provider is the one the chain folds to, as the build folds it (#2934): a child that
+     * changes only Pi's effort keeps its parent's OpenAI provider, so it needs an OpenAI key.
+     */
+    @Test
+    void aChildChangingOnlyPisEffortNeedsTheParentsProvidersAccount() throws Exception {
+        var parent = ImageDef.parseYaml(piTemplate("openai"));
+        var child = ImageDef.parseYaml("name: tpl-child\nparent: tpl-pi\ntools:\n  - pi: {effort: high}\n");
+        var all = tools();
+        assertEquals("Missing credentials: OpenAI API key. Run 'isx account add openai' to configure it.",
+                CredentialCheck.check(Jjq.spawnConfig("{}"), child, Map.of("tpl-pi", parent, "tpl-child", child),
+                        Map.of(), all, all));
+    }
+
     // Branch checks the definitions a template was built from, so editing it alone changes nothing
     private static final String PI_NOTE_TAIL = " To use another provider, set it in the template's tools,"
             + " run 'isx build' on the template and branch from it:"

@@ -402,6 +402,17 @@ public interface ToolSetup {
     }
 
     /**
+     * Parameters a template entry resets when it writes the key's parameter without them, each
+     * key mapped to the parameters that follow it (#2934): Pi's {@code model} follows its
+     * {@code provider}, so a child that changes the provider gets the new provider's default model,
+     * never the ancestor's model on another provider. Empty by default: an entry changes only
+     * what it writes ({@link ChainParameters}).
+     */
+    default java.util.Map<String, java.util.List<String>> followingParameters() {
+        return java.util.Map.of();
+    }
+
+    /**
      * Parameter definitions for this tool. Returns an empty map by default.
      * Tools can override this to declare parameters with validation rules.
      */

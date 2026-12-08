@@ -106,6 +106,25 @@ class ToolRefDeserializerTest {
         assertTrue(imageDef.getTools().get(0).getParams().isEmpty());
     }
 
+    /** A null parameter is kept as a reset to the tool's default, through a write and read again (#2934). */
+    @Test
+    void aNullParameterIsKeptAsAReset() throws Exception {
+        var imageDef = ImageDef.parseYaml("""
+            name: test-image
+            tools:
+              - claude: {model: null, effort: high}
+            """);
+
+        var params = imageDef.getTools().getFirst().getParams();
+        assertTrue(params.containsKey("model"));
+        assertNull(params.get("model"));
+        assertEquals("high", params.get("effort"));
+
+        var converter = new dev.incusspawn.tool.ToolRefListConverter();
+        var again = converter.fromJqValue(converter.toJqValue(imageDef.getTools())).getFirst().getParams();
+        assertEquals(params, again);
+    }
+
     @Test
     void testDeserializeMultipleKeysRejected() {
         var yaml = """

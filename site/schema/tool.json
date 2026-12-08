@@ -121,7 +121,7 @@
             "additionalProperties": {
               "oneOf": [
                 {"type": "null"},
-                {"type": "object", "additionalProperties": {"type": ["string", "number", "boolean"]}}
+                {"type": "object", "additionalProperties": {"type": ["string", "number", "boolean", "null"]}}
               ]
             }
           }

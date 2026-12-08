@@ -238,6 +238,131 @@ class BuildToolsTest {
     }
 
     /**
+     * The reproduction of #2934: a child changing {@code mode} of a parent's YAML tool keeps the
+     * {@code size} the parent set, which has no default, so the tool's steps never read it empty;
+     * a grandparent's value carries down past a parent that leaves it out the same way.
+     */
+    @Test
+    void aChildKeepsTheParentsValueOfADefaultlessReconfigurableParameter() throws Exception {
+        var tool = ToolDef.loadFromStream(new java.io.ByteArrayInputStream("""
+                name: sized
+                parameters:
+                  size: {type: string, reconfigurable: true}
+                  mode: {type: string, default: a, reconfigurable: true}
+                run_as_user:
+                  - echo ${param_size}-${param_mode} > ~/v
+                """.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        var loader = mock(ToolDefLoader.class);
+        when(loader.find("sized")).thenReturn(new YamlToolSetup(tool));
+        var gp = ImageDef.parseYaml("name: tpl-gp\ntools:\n  - sized: {size: \"4\"}\n");
+        var parent = ImageDef.parseYaml("name: tpl-parent\nparent: tpl-gp\ntools:\n  - sized: {mode: c}\n");
+        var child = ImageDef.parseYaml("name: tpl-child\nparent: tpl-parent\ntools:\n  - sized: {mode: b}\n");
+
+        var direct = BuildTools.collectEffectiveTools(parent, Map.of("tpl-gp", gp, "tpl-parent", parent),
+                loader, List.of()).effective().getFirst();
+        var past = BuildTools.collectEffectiveTools(child, Map.of("tpl-gp", gp, "tpl-parent", parent, "tpl-child", child),
+                loader, List.of()).effective().getFirst();
+
+        assertTrue(direct.reconfigureOnly());
+        assertEquals(Map.of("size", "4", "mode", "c"), direct.parameters());
+        assertEquals(Map.of("size", "4", "mode", "b"), past.parameters());
+    }
+
+    /** {@code sized}, a YAML tool with a defaultless {@code size} and a defaulted {@code mode}, and {@code needs-8} and {@code needs-b}, requiring it with one of them each. */
+    private static ToolDefLoader sizedTools() throws Exception {
+        var tool = ToolDef.loadFromStream(new java.io.ByteArrayInputStream("""
+                name: sized
+                parameters:
+                  size: {type: string, reconfigurable: true}
+                  mode: {type: string, default: a, reconfigurable: true}
+                """.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        var loader = mock(ToolDefLoader.class);
+        when(loader.find("sized")).thenReturn(new YamlToolSetup(tool));
+        when(loader.find("needs-8")).thenReturn(yamlToolRequiring("needs-8", new ToolDef.ToolRef("sized", Map.of("size", "8"))));
+        when(loader.find("needs-b")).thenReturn(yamlToolRequiring("needs-b", new ToolDef.ToolRef("sized", Map.of("mode", "b"))));
+        return loader;
+    }
+
+    /**
+     * One precedence per parameter (#2934), three layers deep: a grandparent lists {@code sized}
+     * with a mode, and a parent reaches it through a requires entry that writes a size. The parent
+     * set the size up, since no explicit entry writes one, and a child changing the mode keeps it.
+     */
+    @Test
+    void aRequiresEntrysParameterNoExplicitEntryWritesCarriesDownEveryLayer() throws Exception {
+        var loader = sizedTools();
+        var gp = ImageDef.parseYaml("name: tpl-gp\ntools:\n  - sized: {mode: c}\n");
+        var parent = ImageDef.parseYaml("name: tpl-parent\nparent: tpl-gp\ntools:\n  - needs-8\n");
+        var child = ImageDef.parseYaml("name: tpl-child\nparent: tpl-parent\ntools:\n  - sized: {mode: d}\n");
+        var defs = Map.of("tpl-gp", gp, "tpl-parent", parent, "tpl-child", child);
+
+        var parentSized = BuildTools.collectEffectiveTools(parent, defs, loader, List.of()).effective().stream()
+                .filter(t -> t.name().equals("sized")).findFirst().orElseThrow();
+        var childResult = BuildTools.collectEffectiveTools(child, defs, loader, List.of());
+
+        assertEquals(Map.of("size", "8", "mode", "c"), parentSized.parameters(), "the parent sets the size up");
+        assertEquals(Map.of("size", "8", "mode", "c"), childResult.ancestors().stream()
+                .filter(t -> t.name().equals("sized")).findFirst().orElseThrow().parameters());
+        assertEquals(Map.of("size", "8", "mode", "d"), childResult.effective().getFirst().parameters());
+    }
+
+    /** A requires entry reached through a Java tool's dependencies decides what it writes, as one reached through a YAML tool's does. */
+    @Test
+    void aRequiresEntryReachedThroughAJavaToolDecidesWhatItWrites() throws Exception {
+        var loader = sizedTools();
+        var javaTool = new ToolSetup() {
+            @Override public String name() { return "java-needs-8"; }
+            @Override public void install(Container container, java.util.Map<String, String> params) {}
+            @Override public List<String> requires() { return List.of("needs-8"); }
+        };
+        var mixed = ImageDef.parseYaml("name: tpl-mixed\ntools:\n  - java-needs-8\n  - sized: {mode: d}\n");
+
+        var sized = BuildTools.collectEffectiveTools(mixed, Map.of("tpl-mixed", mixed), loader, List.of(javaTool))
+                .effective().stream().filter(t -> t.name().equals("sized")).findFirst().orElseThrow();
+
+        assertEquals(Map.of("size", "8", "mode", "d"), sized.parameters());
+    }
+
+    /**
+     * A requires entry with parameters over an ancestor's requires entry is merged per parameter
+     * (#2934): the child's {@code mode} changes the mode alone, and the parent's size stays.
+     */
+    @Test
+    void aRequiresEntryOverAnAncestorsRequiresEntryChangesOnlyWhatItWrites() throws Exception {
+        var loader = sizedTools();
+        var parent = ImageDef.parseYaml("name: tpl-parent\ntools:\n  - needs-8\n");
+        var child = ImageDef.parseYaml("name: tpl-child\nparent: tpl-parent\ntools:\n  - needs-b\n");
+
+        var sized = BuildTools.collectEffectiveTools(child, Map.of("tpl-parent", parent, "tpl-child", child), loader, List.of())
+                .effective().stream().filter(t -> t.name().equals("sized")).findFirst().orElseThrow();
+
+        assertTrue(sized.reconfigureOnly());
+        assertEquals(Map.of("size", "8", "mode", "b"), sized.parameters());
+    }
+
+    /**
+     * In one template, an explicit entry and a requires entry each decide what they write: the
+     * explicit mode and the required size are merged, with nothing reported, and two requires
+     * entries writing different parameters do not conflict.
+     */
+    @Test
+    void entriesOfOneTemplateEachDecideWhatTheyWrite() throws Exception {
+        var loader = sizedTools();
+        var mixed = ImageDef.parseYaml("name: tpl-mixed\ntools:\n  - needs-8\n  - sized: {mode: d}\n");
+        var both = ImageDef.parseYaml("name: tpl-both\ntools:\n  - needs-8\n  - needs-b\n");
+
+        var recorded = RecordingOutput.during(() -> {
+            var sized = BuildTools.collectEffectiveTools(mixed, Map.of("tpl-mixed", mixed), loader, List.of())
+                    .effective().stream().filter(t -> t.name().equals("sized")).findFirst().orElseThrow();
+            assertEquals(Map.of("size", "8", "mode", "d"), sized.parameters());
+            var fromBoth = BuildTools.collectEffectiveTools(both, Map.of("tpl-both", both), loader, List.of())
+                    .effective().stream().filter(t -> t.name().equals("sized")).findFirst().orElseThrow();
+            assertEquals(Map.of("size", "8", "mode", "b"), fromBoth.parameters());
+        });
+        assertEquals(List.of(), recorded.warnings());
+    }
+
+    /**
      * The build source records what the build kept: a child listing a parent's tmux with
      * {@code auto_attach: true} bare keeps auto-attach, which a child cannot change, so its shell
      * still attaches rather than reading the default the child never wrote.
@@ -303,19 +428,82 @@ class BuildToolsTest {
     }
 
     /**
-     * A child listing Pi with only a model reconfigures it with that entry's parameters alone, the
-     * provider at its default: not merged with the parent's provider. What {@code list_templates}
-     * reports as Pi's and opencode's provider ({@code IncusInstanceBackend.delegateModel}) relies on it.
+     * A child's entry changes only what it writes, for a Java tool as for a YAML one (#2934): a
+     * child listing Pi with only a model keeps the parent's provider, and one changing only Claude's
+     * effort keeps the model and advisor model its parent chose.
      */
     @Test
-    void aChildsEntryReconfiguresWithItsOwnParametersOnly() throws Exception {
-        var parent = ImageDef.parseYaml("name: tpl-parent\ntools:\n  - pi: {provider: openai, model: gpt-x}\n");
-        var child = ImageDef.parseYaml("name: tpl-child\nparent: tpl-parent\ntools:\n  - pi: {model: zai-org/glm-5-3}\n");
+    void aChildsEntryChangesOnlyWhatItWrites() throws Exception {
+        var parent = ImageDef.parseYaml("name: tpl-parent\ntools:\n  - pi: {provider: openai, model: gpt-x}\n"
+                + "  - claude: {model: claude-sonnet-5-5, advisor-model: opus}\n");
+        var child = ImageDef.parseYaml("name: tpl-child\nparent: tpl-parent\ntools:\n  - pi: {model: zai-org/glm-5-3}\n"
+                + "  - claude: {effort: high}\n");
         var result = BuildTools.collectEffectiveTools(child, Map.of("tpl-parent", parent, "tpl-child", child),
-                mock(ToolDefLoader.class), List.of(new dev.incusspawn.tool.PiSetup()));
+                mock(ToolDefLoader.class), List.of(new dev.incusspawn.tool.PiSetup(), new dev.incusspawn.tool.ClaudeSetup()));
+
         var pi = result.effective().stream().filter(t -> t.name().equals("pi")).findFirst().orElseThrow();
-        assertEquals("anthropic", pi.parameters().get("provider"));
+        assertTrue(pi.reconfigureOnly());
+        assertEquals("openai", pi.parameters().get("provider"));
         assertEquals("zai-org/glm-5-3", pi.parameters().get("model"));
+        var claude = result.effective().stream().filter(t -> t.name().equals("claude")).findFirst().orElseThrow();
+        assertEquals("claude-sonnet-5-5", claude.parameters().get("model"));
+        assertEquals("opus", claude.parameters().get("advisor-model"));
+        assertEquals("high", claude.parameters().get("effort"));
+    }
+
+    /**
+     * Pi's model follows its provider (#2934): a child changing only the effort keeps the parent's
+     * provider and model together, and one changing the provider gets that provider's default
+     * model, never the parent's model on another provider.
+     */
+    @Test
+    void piKeepsItsModelWithItsProviderAndDropsItWhenTheProviderChanges() throws Exception {
+        var parent = ImageDef.parseYaml("name: tpl-parent\ntools:\n  - pi: {provider: openai, model: gpt-x}\n");
+        for (var entry : List.of("{effort: high}", "{provider: anthropic}")) {
+            var child = ImageDef.parseYaml("name: tpl-child\nparent: tpl-parent\ntools:\n  - pi: " + entry + "\n");
+            var pi = BuildTools.collectEffectiveTools(child, Map.of("tpl-parent", parent, "tpl-child", child),
+                    mock(ToolDefLoader.class), List.of(new dev.incusspawn.tool.PiSetup()))
+                    .effective().stream().filter(t -> t.name().equals("pi")).findFirst().orElseThrow();
+            if (entry.contains("effort")) {
+                assertEquals("openai", pi.parameters().get("provider"), entry);
+                assertEquals("gpt-x", pi.parameters().get("model"), entry);
+                assertEquals("high", pi.parameters().get("effort"), entry);
+            } else {
+                assertEquals("anthropic", pi.parameters().get("provider"), entry);
+                assertFalse(pi.parameters().containsKey("model"), entry + ": " + pi.parameters());
+            }
+        }
+    }
+
+    /**
+     * opencode's model, small model and effort follow its provider (#2934): a child changing only
+     * the provider gets the new provider's defaults for all three, so a parent's effort with no
+     * model does not fail the child's build off {@code anthropic}.
+     */
+    @Test
+    void opencodesModelsAndEffortFollowItsProvider() throws Exception {
+        var parent = ImageDef.parseYaml("name: tpl-parent\ntools:\n  - opencode: {model: claude-x, small-model: claude-y, effort: high}\n");
+        var child = ImageDef.parseYaml("name: tpl-child\nparent: tpl-parent\ntools:\n  - opencode: {provider: openai}\n");
+        var opencode = BuildTools.collectEffectiveTools(child, Map.of("tpl-parent", parent, "tpl-child", child),
+                mock(ToolDefLoader.class), List.of(new dev.incusspawn.tool.OpencodeSetup()))
+                .effective().stream().filter(t -> t.name().equals("opencode")).findFirst().orElseThrow();
+        assertEquals("openai", opencode.parameters().get("provider"));
+        for (var key : List.of("model", "small-model", "effort")) {
+            assertFalse(opencode.parameters().containsKey(key), key + ": " + opencode.parameters());
+        }
+    }
+
+    /** A written null resets a parameter to the tool's default, so a child can drop what an ancestor set (#2934). */
+    @Test
+    void aNullResetsAParameterToItsDefault() throws Exception {
+        var parent = ImageDef.parseYaml("name: tpl-parent\ntools:\n  - claude: {model: claude-sonnet-5-5, effort: high}\n");
+        var child = ImageDef.parseYaml("name: tpl-child\nparent: tpl-parent\ntools:\n  - claude: {model: null, effort: null}\n");
+        var claude = BuildTools.collectEffectiveTools(child, Map.of("tpl-parent", parent, "tpl-child", child),
+                mock(ToolDefLoader.class), List.of(new dev.incusspawn.tool.ClaudeSetup()))
+                .effective().stream().filter(t -> t.name().equals("claude")).findFirst().orElseThrow();
+        assertTrue(claude.reconfigureOnly());
+        assertFalse(claude.parameters().containsKey("model"), claude.parameters().toString());
+        assertFalse(claude.parameters().containsKey("effort"), claude.parameters().toString());
     }
 
     /** A tool with one parameter, {@code model}, defaulting to {@code stock}, reconfigurable or not. */
@@ -460,7 +648,8 @@ class BuildToolsTest {
 
     /**
      * A middle template that only implies the tool kept the grandparent's pin, so the grandchild
-     * compares against that pin, not the defaults the middle one resolved.
+     * compares against that pin, not the defaults the middle one resolved: a bare entry keeps it,
+     * and a reset to the default reconfigures it.
      */
     @Test
     void aMiddleTemplateThatOnlyImpliesAToolKeepsTheGrandparentsPinForTheChild() {
@@ -480,14 +669,25 @@ class BuildToolsTest {
         var defaults = new ImageDef();
         defaults.setName("tpl-c");
         defaults.setParent("tpl-p");
-        defaults.setTools(List.of(new ToolDef.ToolRef("sshd")));
+        var reset = new java.util.HashMap<String, String>();
+        reset.put("model", null);
+        defaults.setTools(List.of(new ToolDef.ToolRef("sshd", reset)));
         var defs = java.util.Map.of("tpl-g", grandparent, "tpl-p", parent, "tpl-c", defaults);
 
         var result = BuildTools.collectEffectiveTools(defaults, defs, toolDefLoader, List.of());
         var sshdAncestor = result.ancestors().stream().filter(t -> t.name().equals("sshd")).findFirst().orElseThrow();
         assertEquals(java.util.Map.of("model", "pinned"), sshdAncestor.parameters());
-        assertEquals(1, result.effective().size(), "the defaults the child asks for reconfigure the pin");
+        assertEquals(1, result.effective().size(), "the default the child resets to reconfigures the pin");
         assertTrue(result.effective().get(0).reconfigureOnly());
+        assertEquals(java.util.Map.of("model", "stock"), result.effective().get(0).parameters());
+
+        var bare = new ImageDef();
+        bare.setName("tpl-b");
+        bare.setParent("tpl-p");
+        bare.setTools(List.of(new ToolDef.ToolRef("sshd")));
+        var bareDefs = java.util.Map.of("tpl-g", grandparent, "tpl-p", parent, "tpl-b", bare);
+        assertTrue(BuildTools.collectEffectiveTools(bare, bareDefs, toolDefLoader, List.of()).effective().isEmpty(),
+                "a bare entry writes nothing, so the pin stays");
 
         var same = new ImageDef();
         same.setName("tpl-s");
@@ -522,7 +722,7 @@ class BuildToolsTest {
         }
     }
 
-    /** An explicit entry in the child still reconfigures it, even when a dependency also implies it. */
+    /** An explicit entry in the child still reconfigures it, even when a dependency also implies it: here a reset to the default. */
     @Test
     void anExplicitEntryBesideAnImpliedOneStillReconfiguresTheParentsTool() {
         var toolDefLoader = mock(ToolDefLoader.class);
@@ -536,7 +736,9 @@ class BuildToolsTest {
         var child = new ImageDef();
         child.setName("tpl-c");
         child.setParent("tpl-p");
-        child.setTools(List.of(new ToolDef.ToolRef("orca"), new ToolDef.ToolRef("sshd")));
+        var reset = new java.util.HashMap<String, String>();
+        reset.put("model", null);
+        child.setTools(List.of(new ToolDef.ToolRef("orca"), new ToolDef.ToolRef("sshd", reset)));
 
         var result = BuildTools.collectEffectiveTools(child, java.util.Map.of("tpl-p", parent, "tpl-c", child),
                 toolDefLoader, List.of());

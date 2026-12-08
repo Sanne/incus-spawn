@@ -235,21 +235,35 @@ class IncusInstanceBackendTest {
     }
 
     @Test
-    void aTemplatesDelegateModelIsTheNearestOneItsChainSets() throws Exception {
+    void aTemplatesDelegateModelIsTheOneItsChainFoldsTo() throws Exception {
         var base = dev.incusspawn.config.ImageDef.parseYaml("name: tpl-base\ntools:\n  - claude: {model: claude-sonnet-5-5}\n");
         var child = dev.incusspawn.config.ImageDef.parseYaml("name: tpl-child\nparent: tpl-base\ntools:\n  - claude: {model: claude-opus-5-5}\n");
         var plain = dev.incusspawn.config.ImageDef.parseYaml("name: tpl-plain\ntools:\n  - claude\n");
-        // A child re-listing the tool reconfigures it with its own parameters only.
+        // A child re-listing the tool changes only what it writes, and a null resets the model (#2934).
         var relisted = dev.incusspawn.config.ImageDef.parseYaml(
                 "name: tpl-relisted\nparent: tpl-base\ntools:\n  - claude: {attribution-commit: x}\n");
+        var reset = dev.incusspawn.config.ImageDef.parseYaml(
+                "name: tpl-reset\nparent: tpl-base\ntools:\n  - claude: {model: null}\n");
         var unlisted = dev.incusspawn.config.ImageDef.parseYaml("name: tpl-unlisted\nparent: tpl-base\n");
         var defs = java.util.Map.of("tpl-base", base, "tpl-child", child, "tpl-plain", plain,
-                "tpl-relisted", relisted, "tpl-unlisted", unlisted);
-        assertNull(IncusInstanceBackend.delegateModel(relisted, defs), "the build drops the parent's model");
+                "tpl-relisted", relisted, "tpl-unlisted", unlisted, "tpl-reset", reset);
+        org.junit.jupiter.api.Assertions.assertEquals("claude-sonnet-5-5", IncusInstanceBackend.delegateModel(relisted, defs),
+                "the build keeps the parent's model");
+        assertNull(IncusInstanceBackend.delegateModel(reset, defs), "reset: Claude Code's own default");
         org.junit.jupiter.api.Assertions.assertEquals("claude-sonnet-5-5", IncusInstanceBackend.delegateModel(unlisted, defs));
         org.junit.jupiter.api.Assertions.assertEquals("claude-opus-5-5", IncusInstanceBackend.delegateModel(child, defs));
         org.junit.jupiter.api.Assertions.assertEquals("claude-sonnet-5-5", IncusInstanceBackend.delegateModel(base, defs));
         assertNull(IncusInstanceBackend.delegateModel(plain, defs), "unset: Claude Code's own default");
+    }
+
+    /** The effort is folded as the model is: a child that changes only the model keeps its parent's effort (#2934). */
+    @Test
+    void aTemplatesDelegateEffortIsTheOneItsChainFoldsTo() throws Exception {
+        var base = dev.incusspawn.config.ImageDef.parseYaml("name: tpl-base\ntools:\n  - claude: {model: claude-sonnet-5-5, effort: high}\n");
+        var child = dev.incusspawn.config.ImageDef.parseYaml("name: tpl-child\nparent: tpl-base\ntools:\n  - claude: {model: claude-opus-5-5}\n");
+        var defs = java.util.Map.of("tpl-base", base, "tpl-child", child);
+        assertEquals("high", IncusInstanceBackend.delegateEffort(child, defs, "claude"));
+        assertEquals("claude-opus-5-5", IncusInstanceBackend.delegateModel(child, defs));
     }
 
     @Test
@@ -283,16 +297,21 @@ class IncusInstanceBackendTest {
     }
 
     @Test
-    void aChildListingTheAgentNamesItsOwnProvider() throws Exception {
-        // The build reconfigures the child with its own entry alone, the provider at its default
-        // (BuildToolsTest#aChildsEntryReconfiguresWithItsOwnParametersOnly), so that is what its settings name.
+    void aChildListingTheAgentNamesTheProviderItsChainFoldsTo() throws Exception {
+        // As the build folds the chain (BuildToolsTest#aChildsEntryChangesOnlyWhatItWrites): a child
+        // writing only the model keeps the parent's provider, and one writing only the provider
+        // drops the parent's model, which follows it.
         var parent = dev.incusspawn.config.ImageDef.parseYaml(
                 "name: tpl-parent\ntools:\n  - pi: {provider: gateway, model: a}\n  - opencode: {provider: gateway, model: a}\n");
         var child = dev.incusspawn.config.ImageDef.parseYaml("name: tpl-child\nparent: tpl-parent\ntools:\n"
                 + "  - pi: {model: zai-org/glm-5-3}\n  - opencode: {model: zai-org/glm-5-3}\n");
-        var defs = java.util.Map.of("tpl-parent", parent, "tpl-child", child);
-        assertEquals("anthropic/zai-org/glm-5-3", IncusInstanceBackend.delegateModel(child, defs, "pi"));
-        assertEquals("anthropic/zai-org/glm-5-3", IncusInstanceBackend.delegateModel(child, defs, "opencode"));
+        var moved = dev.incusspawn.config.ImageDef.parseYaml("name: tpl-moved\nparent: tpl-parent\ntools:\n"
+                + "  - pi: {provider: openai}\n  - opencode: {provider: openai}\n");
+        var defs = java.util.Map.of("tpl-parent", parent, "tpl-child", child, "tpl-moved", moved);
+        assertEquals("gateway/zai-org/glm-5-3", IncusInstanceBackend.delegateModel(child, defs, "pi"));
+        assertEquals("gateway/zai-org/glm-5-3", IncusInstanceBackend.delegateModel(child, defs, "opencode"));
+        assertNull(IncusInstanceBackend.delegateModel(moved, defs, "pi"));
+        assertNull(IncusInstanceBackend.delegateModel(moved, defs, "opencode"));
     }
 
     @Test

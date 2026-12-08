@@ -601,7 +601,7 @@ public class ImageDef extends DefinitionOrigin {
             if (!t.getParams().isEmpty()) {
                 t.getParams().entrySet().stream()
                     .sorted(java.util.Map.Entry.comparingByKey())
-                    .forEach(e -> sb.append(',').append(e.getKey()).append('=').append(e.getValue()));
+                    .forEach(e -> sb.append(',').append(e.getKey()).append(e.getValue() == null ? "" : "=" + e.getValue())); // a reset has no '='
             }
             sb.append('\n');
         }

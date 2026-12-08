@@ -50,8 +50,10 @@ A child template can set any of these parameters again without reinstalling Clau
 The build writes `effort` to `~/.claude/settings.json` under `modelSettings` for the selected model, the form `/effort` writes, so `/effort` can still change it in a session.
 
 `effort` needs `model`, because Claude Code keeps it per model, and a build with `effort` alone fails.
-A child template's entry replaces the parent's parameters and does not carry `effort` over, so a child that sets `model` again must set `effort` again too.
 `max` is not accepted, since Claude Code keeps it for a session only (`--effort max`).
+
+A child template's entry changes only the parameters it writes, so a child that sets `model` again keeps the parent's `effort`.
+To drop the parent's value, write the parameter as `null`, such as `effort: null`.
 
 ```yaml
 tools:
@@ -181,6 +183,8 @@ Your own extensions in `~/.pi/agent/extensions/` load as usual.
 | `model` | `claude-sonnet-5-5` for `anthropic`, otherwise Pi's own | The model Pi uses |
 | `effort` | Pi's own default | Thinking level: `off`, `minimal`, `low`, `medium`, `high` or `xhigh` |
 
+A child template that sets `provider` without `model` gets the new provider's default model, never the parent's model.
+
 The `openai` provider uses your OpenAI key, as shown below.
 A local model needs no credential, and a [proxy tool](TOOLS.md#proxy-credentials) keeps another gateway's key on the host.
 A model ID may hold a `/`, as a gateway names its models, such as `zai-org/glm-5-3`.
@@ -274,6 +278,8 @@ opencode shows no isx footer: it has no place for one.
 | `small-model` | opencode's own | The model for small tasks such as session titles; setting `model` does not change it |
 | `effort` | The model's own default | Reasoning effort: `none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`; needs `model`, except with `anthropic` |
 
+A child template that sets `provider` alone gets the new provider's defaults for `model`, `small-model` and `effort`, never the parent's.
+
 The `openai` provider uses your OpenAI key, as [Codex CLI](#codex-cli) does.
 The `google` provider is the Gemini API, and uses your Gemini key, as [Gemini CLI](#gemini-cli) does.
 A local model needs no credential, and a [proxy tool](TOOLS.md#proxy-credentials) keeps another gateway's key on the host.
@@ -336,7 +342,7 @@ The build removes that notice, including when a child template inherits Gemini, 
 | `effort` | The model's own default | Thinking level: `minimal`, `low`, `medium`, `high` or `xhigh`; needs `model` |
 
 A child template can set `model` and `effort` again without reinstalling the CLI.
-The child's own entry replaces the parent's, so a child that sets `effort` sets `model` beside it.
+The child's entry changes only the parameters it writes, so a child that sets only `effort` keeps the parent's `model`.
 
 The build writes `effort` to `~/.gemini/settings.json` as the thinking level of requests to that model.
 Which levels a model takes depends on the model, and the Gemini API refuses a request with one it does not.

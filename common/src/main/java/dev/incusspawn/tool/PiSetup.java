@@ -80,6 +80,12 @@ public class PiSetup implements ToolSetup {
         return Parameters.ALL;
     }
 
+    /** A model names one provider's model, so a child that changes the provider gets the new provider's default model (#2934). */
+    @Override
+    public java.util.Map<String, java.util.List<String>> followingParameters() {
+        return java.util.Map.of("provider", java.util.List.of("model"));
+    }
+
     private static final class Parameters {
         static final java.util.Map<String, ToolDef.ParameterDef> ALL = build();
 

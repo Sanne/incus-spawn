@@ -1909,15 +1909,9 @@ public class InitCommand extends BaseCommand {
         if (agent == null) return java.util.Set.of();
         var own = trusted.get(firstTemplateName());
         if (own == null) return agent.credentialNamespaces(agentParams);
-        // Leaf first, as a build resolves them: a child's params win over an ancestor's
-        Map<String, String> given = Map.of();
-        for (var layer : ImageDef.chain(own, trusted).reversed()) {
-            var ref = layer.getTools().stream().filter(t -> t.getName().equals(agent.name())).findFirst();
-            if (ref.isPresent()) {
-                given = ref.get().getParams();
-                break;
-            }
-        }
+        // Folded as a build folds them: each parameter the nearest entry writing it decides (#2934)
+        var tools = trustedToolLoader().allToolSetups();
+        var given = dev.incusspawn.tool.ChainParameters.chosen(own, trusted, agent, tools::get);
         return agent.credentialNamespaces(dev.incusspawn.tool.ParameterResolver.resolve(agent.parameters(), given).resolvedValues());
     }
 

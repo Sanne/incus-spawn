@@ -679,7 +679,7 @@ public class ToolDef extends FingerprintCache {
             if (!r.getParams().isEmpty()) {
                 r.getParams().entrySet().stream()
                     .sorted(Map.Entry.comparingByKey())
-                    .forEach(e -> sb.append(',').append(e.getKey()).append('=').append(e.getValue()));
+                    .forEach(e -> sb.append(',').append(e.getKey()).append(e.getValue() == null ? "" : "=" + e.getValue())); // a reset has no '='
             }
             sb.append('\n');
         }
