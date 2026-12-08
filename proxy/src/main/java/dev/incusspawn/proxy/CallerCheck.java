@@ -18,8 +18,9 @@ import java.util.function.Function;
 final class CallerCheck {
 
     /**
-     * How long a refused caller waits for a listing, on a worker thread: the registry reports a
-     * listing that runs longer than this as hung, so the two are one number (#1596).
+     * How long a refused caller waits for a listing, on a timer of its own while one shared worker
+     * job lists ({@link ListingWait}): the registry reports a listing that runs longer than this as
+     * hung, so the two are one number (#1596).
      */
     static final long REFRESH_WAIT_MILLIS = InstanceRegistry.LISTING_HUNG_AFTER_MS;
 
@@ -33,8 +34,10 @@ final class CallerCheck {
      * Within the throttle's interval the caller is asked again once it has passed, from a listing
      * that started after the refusal, not refused: a branch signals the proxy just before it
      * starts the instance, so the snapshot is that young when the instance first calls, and it
-     * predates the secret (#1800). Whatever {@code then} throws on that path, or a retry that
-     * failed, answers 502, as it would from the request handler.
+     * predates the secret (#1800). Whatever {@code then} or that second try throws on that path
+     * answers 502, as it would from the request handler. A listing that could not run at all
+     * (Vert.x closing) leaves the second try to the snapshot the proxy has, so the caller is
+     * most likely refused again.
      */
     static <T> void identify(Vertx vertx, HttpServerRequest req, InstanceRegistry registry,
                              Function<InstanceRegistry, T> identify, Consumer<T> then) {
@@ -80,14 +83,19 @@ final class CallerCheck {
 
     private static <T> void refreshAndRetry(Vertx vertx, InstanceRegistry registry, Function<InstanceRegistry, T> identify,
                                             Consumer<T> then, Consumer<RuntimeException> failed, long wanted) {
-        vertx.executeBlocking(() -> {
-            // Not refresh(): the request path schedules one for the same miss, which may be listing
-            // already, and from before the start that rotated the secret
-            registry.refreshFrom(wanted, REFRESH_WAIT_MILLIS);
-            return identify.apply(registry);
-        }, false).onComplete(ar -> {
-            if (ar.failed()) failed.accept(ar.cause() instanceof RuntimeException e ? e : new IllegalStateException(ar.cause()));
-            else answer(then, failed, ar.result());
+        // Not refresh(): the request path schedules one for the same miss, which may be listing
+        // already, and from before the start that rotated the secret. Shared, so a burst of refused
+        // callers while Incus hangs holds one worker, not one each
+        ListingWait.from(vertx, registry, wanted, REFRESH_WAIT_MILLIS).onComplete(ignored -> {
+            T again;
+            try {
+                again = identify.apply(registry);
+            } catch (Throwable e) {
+                // An Error too, as when this try ran in a blocking job: the request is still answered
+                failed.accept(e instanceof RuntimeException r ? r : new IllegalStateException(e));
+                return;
+            }
+            answer(then, failed, again);
         });
     }
 
