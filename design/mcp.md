@@ -788,6 +788,17 @@ A stamp on the instance was the first version: a copy carries it, it is gone onc
 A host half is built-in Java, never a definition's: a cloned repository's tool must not make isx run host commands, and an instance built from a project-local definition gets none, since such a tool may share a built-in's name.
 zmx's host-side socket sharing predates the seam and could move onto it.
 
+**herdr's core, hc: a second host half of the same tool, with no start on connect.**
+herdr's newer work is split in two: herdr-core, whose command is `hc`, a headless core that keeps SSH machines and runs terminals on them, and the herdr desktop app built on it.
+The `herdr` terminal app still ships beside them, and nothing upstream retires it, so the `herdr` tool installs both programs in the guest and has two host halves: `HerdrIntegration` when the host has `herdr`, `HcIntegration` when it has `hc`, each with its own records (`hc-machines`), since the two keep separate machines with their own ids.
+A host with both gets the instance in both.
+`HcIntegration` runs `hc machine add <name> --name <name> --install --json` and reads hc's last JSON line, its error included (checked against hc 0.1.23: no terminal needed, a second add answers `name_taken`, and `--install` copies nothing when the guest has `herdr-core`).
+Its target is the instance's own Host block, never the start alias: hc's core reconnects to a lost machine in the background with backoff (about 30 s when tried) and has no way to disable a machine, so the alias would start every stopped instance again soon after each stop, and nothing like `stoppingAll` could prevent it.
+What this gives up: hc shows the machine unreachable while the instance is stopped, and a person starts it with isx rather than from the herdr app.
+hc's machine id is the remote core's, which a copy of the instance's home shares, so a machine is isx's only with the recorded id and the instance's name as its target.
+A destroy removes it by the name hc lists now, since `hc machine rm` takes no id and the user may have renamed it.
+A first add that timed out after hc saved the machine answers `name_taken` on the retry; the listed machine of that name and target is then adopted, and any other machine of the name is the user's, recorded `-` and never touched.
+
 **Rex: the same host half, with no start on connect.**
 Rex's client keeps a list of hosts and reaches each one's server over SSH, so the `rex` tool takes the same seam (#2647).
 `RexIntegration` runs `rex hosts add <name> ssh://<name>` on the first start and `rex hosts remove` on destroy, when the host has `rex`, on Linux and macOS alike.

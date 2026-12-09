@@ -15,6 +15,8 @@ You need isx set up with `isx init`: the [Quick Start](../../README.md#quick-sta
 You also need herdr installed on your host, so that `herdr` is on your `PATH`.
 isx adds machines to herdr only when it finds it there.
 
+To use herdr's core, `hc`, or the herdr desktop app instead, see [Use herdr's core, hc, or the herdr app](#use-herdrs-core-hc-or-the-herdr-app).
+
 ## Make a template with herdr
 
 Create a template that adds the `herdr` tool to `tpl-agent`:
@@ -84,13 +86,22 @@ herdr's server in the machine does not run again until herdr opens the machine.
 Until then, `herdr machine status` reports the server stopped, and `herdr --machine agent-1` cannot reach it.
 Open the machine in herdr, and both work again.
 
+## Use herdr's core, hc, or the herdr app
+
+herdr's core is the `hc` command, and the herdr desktop app runs on it.
+If `hc` is on your `PATH`, isx also adds the machine to it on its first start and prints `Added agent-1 to hc`.
+Then `hc machine ls` lists `agent-1`, and the herdr app shows it.
+
+`hc` does not start a stopped machine: after `isx stop agent-1`, it shows the machine unreachable.
+After `isx start agent-1`, `hc` reconnects to it by itself.
+
 ## Clean up
 
 ```shell
 isx destroy agent-1
 ```
 
-isx removes the machine from herdr, as [herdr](../INTEGRATIONS.md#herdr) on the integrations page says.
+isx removes the machine from herdr and from `hc`, as [herdr](../INTEGRATIONS.md#herdr) on the integrations page says.
 
 ## Next steps
 

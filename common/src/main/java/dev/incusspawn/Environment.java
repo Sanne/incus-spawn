@@ -268,6 +268,15 @@ public final class Environment {
     }
 
     /**
+     * Where isx records, per instance, the machine it added for it to the host's herdr core,
+     * {@code hc} ({@code HcIntegration}): one file per instance name. Apart from
+     * {@link #herdrMachinesDir}, since the two programs keep separate machines with their own ids.
+     */
+    public static Path hcMachinesDir() {
+        return home().resolve(".local/state/incus-spawn/hc-machines");
+    }
+
+    /**
      * Where isx records, per instance, the host Rex host it added for it ({@code RexIntegration},
      * #2647): one file per instance name.
      */

@@ -1,12 +1,16 @@
 # yaml-language-server: $schema=https://isx.run/schema/tool.json
 name: herdr
-description: herdr 0.9.5 – terminal workspace manager for agents, reached from the host's herdr over SSH
+description: herdr 0.9.5 and herdr core (hc) 0.1.23 – terminals for agents, reached from the host's herdr, hc or herdr app over SSH
 requires:
   - sshd
 
-# Installed in the template, so the host's herdr finds it and never offers to install one over SSH.
-# The host half (registering each instance as a herdr machine) is built into isx: HerdrIntegration.
-# Checksums: the sha256 GitHub records for each asset of the v0.9.5 release (herdrdev/herdr).
+# Both installed in the template, so neither host program installs itself over SSH:
+# the host's herdr terminal app runs the guest's herdr, and hc (which the herdr desktop app runs on)
+# looks for herdr-core on the PATH of a non-interactive sh; hc is the name its installer links.
+# The host halves (adding each instance as a machine) are built into isx: HerdrIntegration, HcIntegration.
+# herdr checksums: the sha256 GitHub records for each asset of the v0.9.5 release (herdrdev/herdr).
+# hc checksums: the sha256 of each target in herdr's release manifest, https://releases.herdr.dev/core/latest.json
+# (version 0.1.23), each tarball downloaded and hashed again to match.
 downloads:
   - url: https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-x86_64
     sha256: 14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d
@@ -16,7 +20,17 @@ downloads:
     sha256: 17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c
     destination_file: /tmp/herdr-dl/herdr
     arch: aarch64
+  - url: https://releases.herdr.dev/core/0.1.23/herdr-core-linux-x86_64.tar.gz
+    sha256: c2779a183d8dae5183e08a3492b7fcb24e95d5da26386428365a884a9c02066d
+    extract: /tmp/hc-dl
+    arch: x86_64
+  - url: https://releases.herdr.dev/core/0.1.23/herdr-core-linux-aarch64.tar.gz
+    sha256: 7ea2d4a3ed1d5b8b93331f72666aabf6e219dc73c1791a84ab4ff4a6ef93483d
+    extract: /tmp/hc-dl
+    arch: aarch64
 run:
   - install -m 755 /tmp/herdr-dl/herdr /usr/local/bin/herdr
-  - rm -rf /tmp/herdr-dl
-verify: herdr --version
+  - install -m 755 /tmp/hc-dl/herdr-core /usr/local/bin/herdr-core
+  - ln -sf herdr-core /usr/local/bin/hc
+  - rm -rf /tmp/herdr-dl /tmp/hc-dl
+verify: herdr --version && hc --version

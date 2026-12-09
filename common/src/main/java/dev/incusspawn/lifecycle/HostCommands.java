@@ -4,7 +4,7 @@ import java.time.Duration;
 import java.util.List;
 
 /**
- * The host programs a {@link HostIntegration} runs, such as {@code herdr}: a seam, so tests record
+ * The host programs a {@link HostIntegration} runs, such as {@code hc}: a seam, so tests record
  * what would run rather than run it.
  */
 public interface HostCommands {
