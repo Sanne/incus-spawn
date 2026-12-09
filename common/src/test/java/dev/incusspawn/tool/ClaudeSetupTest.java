@@ -695,4 +695,110 @@ class ClaudeSetupTest {
                 "an ID Claude Code would replace with a new one is not marked");
         assertNull(ClaudeSetup.withAutocompactNoticeShown("[1]"));
     }
+
+    /**
+     * Runs {@link ClaudeSetup#linkSkillsScript} under a real {@code sh}, with the agent's home moved
+     * to {@code home}, a {@code chown} stub that fails, as a read-only mount does, on every path
+     * under {@code readOnly} and, given {@code -R}, on every directory holding it, and a
+     * {@code mountpoint} stub that answers yes for {@code mounts}. The stub records each path it
+     * is given in {@link #chownLog}, prefixed {@code -R } when recursive.
+     */
+    private static int runLinkSkills(Path home, Path bin, List<Path> mounts, Path readOnly) throws Exception {
+        java.nio.file.Files.createDirectories(bin);
+        var ro = Container.shellQuote(readOnly.toString());
+        java.nio.file.Files.writeString(bin.resolve("chown"), """
+                #!/bin/sh
+                r=
+                while [ "${1#-}" != "$1" ]; do [ "$1" = -R ] && r=1; shift; done
+                shift
+                for f in "$@"; do
+                  echo "${r:+-R }$f" >> %s
+                  case $f in %s|%s/*) exit 1 ;; esac
+                  if [ -n "$r" ]; then case %s in "$f"/*) exit 1 ;; esac; fi
+                done
+                """.formatted(Container.shellQuote(chownLog(bin).toString()), ro, ro, ro));
+        var mountpoint = new StringBuilder("#!/bin/sh\n[ \"$1\" = -q ] && shift\ncase $1 in\n");
+        for (var m : mounts) mountpoint.append("  ").append(Container.shellQuote(m.toString())).append(") exit 0 ;;\n");
+        mountpoint.append("esac\nexit 1\n");
+        java.nio.file.Files.writeString(bin.resolve("mountpoint"), mountpoint);
+        assertTrue(bin.resolve("chown").toFile().setExecutable(true));
+        assertTrue(bin.resolve("mountpoint").toFile().setExecutable(true));
+        var script = ClaudeSetup.linkSkillsScript().replace("/home/agentuser", home.toString());
+        var process = new ProcessBuilder("sh", "-c", script).redirectErrorStream(true)
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD);
+        process.environment().put("PATH", bin + ":" + System.getenv("PATH"));
+        var started = process.start();
+        if (!started.waitFor(30, java.util.concurrent.TimeUnit.SECONDS)) {
+            started.destroyForcibly();
+            fail("the skills link script did not finish within 30 s");
+        }
+        return started.exitValue();
+    }
+
+    /** Where {@link #runLinkSkills}'s {@code chown} stub records the paths it was given. */
+    private static Path chownLog(Path bin) {
+        return bin.resolveSibling("chown.log");
+    }
+
+    private static List<String> chowned(Path bin) throws IOException {
+        var log = chownLog(bin);
+        return java.nio.file.Files.exists(log) ? java.nio.file.Files.readAllLines(log) : List.of();
+    }
+
+    @Test
+    void skillsLinkSucceedsOverAReadOnlyAgentsMount() throws Exception {
+        var home = tempDir.resolve("home");
+        var agents = java.nio.file.Files.createDirectories(home.resolve(".agents/skills")).getParent();
+
+        assertEquals(0, runLinkSkills(home, tempDir.resolve("bin"), List.of(agents), agents));
+        assertEquals(agents.resolve("skills"),
+                java.nio.file.Files.readSymbolicLink(home.resolve(".claude/skills")));
+    }
+
+    @Test
+    void skillsLinkCreatesNothingInAReadOnlyAgentsMountWithoutSkills() throws Exception {
+        var home = tempDir.resolve("home");
+        var agents = java.nio.file.Files.createDirectories(home.resolve(".agents"));
+        java.nio.file.Files.writeString(agents.resolve("AGENTS.md"), "x");
+        assertTrue(agents.toFile().setWritable(false), "the mount is read-only");
+        try {
+            assertEquals(0, runLinkSkills(home, tempDir.resolve("bin"), List.of(agents), agents));
+            assertFalse(java.nio.file.Files.exists(agents.resolve("skills")), "nothing is created in the host's mount");
+            assertEquals(agents.resolve("skills"),
+                    java.nio.file.Files.readSymbolicLink(home.resolve(".claude/skills")));
+        } finally {
+            agents.toFile().setWritable(true);
+        }
+    }
+
+    @Test
+    void skillsLinkOwnsAgentsAroundAReadOnlySkillsMountBelowIt() throws Exception {
+        var home = tempDir.resolve("home");
+        var skills = java.nio.file.Files.createDirectories(home.resolve(".agents/skills"));
+        var bin = tempDir.resolve("bin");
+
+        assertEquals(0, runLinkSkills(home, bin, List.of(skills), skills));
+        var chowned = chowned(bin);
+        assertTrue(chowned.contains(skills.getParent().toString()), "the fallback owns .agents: " + chowned);
+        assertFalse(chowned.contains(skills.toString()), "the host's mount is not owned: " + chowned);
+    }
+
+    @Test
+    void skillsLinkCreatesAndOwnsSkillsInAWritableAgentsMount() throws Exception {
+        var home = tempDir.resolve("home");
+        var agents = java.nio.file.Files.createDirectories(home.resolve(".agents"));
+        var bin = tempDir.resolve("bin");
+
+        assertEquals(0, runLinkSkills(home, bin, List.of(agents), tempDir.resolve("nothing-read-only")));
+        assertTrue(java.nio.file.Files.isDirectory(agents.resolve("skills")), "an overlay mount gets its skills/");
+        assertEquals(List.of("-R " + agents), chowned(bin), "an overlay mount is owned by the agent");
+    }
+
+    @Test
+    void skillsLinkStillFailsWhenAgentsCannotBeOwnedOutsideAMount() throws Exception {
+        var home = tempDir.resolve("home");
+        var agents = java.nio.file.Files.createDirectories(home.resolve(".agents/skills")).getParent();
+
+        assertNotEquals(0, runLinkSkills(home, tempDir.resolve("bin"), List.of(), agents));
+    }
 }

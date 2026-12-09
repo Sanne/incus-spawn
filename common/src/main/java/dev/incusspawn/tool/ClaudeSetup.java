@@ -324,14 +324,28 @@ public class ClaudeSetup implements ToolSetup {
         c.writeFile(LOGIN_AUTH_PATH, LOGIN_AUTH_SCRIPT);
     }
 
-    private void linkSkillsDir(Container c) {
-        c.sh("mkdir -p /home/agentuser/.agents/skills /home/agentuser/.claude"
+    /**
+     * Points {@code ~/.claude/skills} at the skills directory every agent shares, in one exec.
+     * It creates {@code ~/.agents/skills} and owns {@code ~/.agents} to the agent; when
+     * {@code chown -R} fails because a host resource sits below it, it is owned again around the
+     * mounts ({@link Container#chownOutsideMounts}), as {@link Container#chown} does. Only when
+     * that fails too and {@code ~/.agents} is itself a mount point, a read-only host resource, is
+     * it left as the host made it; a writable one (an {@code overlay}) is created in and owned.
+     */
+    static String linkSkillsScript() {
+        return "mkdir -p /home/agentuser/.claude"
+                + " && { { mkdir -p /home/agentuser/.agents/skills"
+                + " && { chown -R agentuser:agentuser /home/agentuser/.agents 2>/dev/null || { "
+                + Container.chownOutsideMounts("/home/agentuser/.agents", "agentuser:agentuser") + "; }; }; }"
+                + " || mountpoint -q /home/agentuser/.agents; }"
                 // Replace a pre-existing .claude/skills directory (from builds before the shared path)
                 + " && if [ -d /home/agentuser/.claude/skills ] && [ ! -L /home/agentuser/.claude/skills ]; then"
                 + " rm -rf /home/agentuser/.claude/skills; fi"
-                + " && ln -sfn /home/agentuser/.agents/skills /home/agentuser/.claude/skills"
-                + " && chown -R agentuser:agentuser /home/agentuser/.agents")
-                .assertSuccess("Failed to link Claude skills directory");
+                + " && ln -sfn /home/agentuser/.agents/skills /home/agentuser/.claude/skills";
+    }
+
+    private static void linkSkillsDir(Container c) {
+        c.sh(linkSkillsScript()).assertSuccess("Failed to link Claude skills directory");
     }
 
     @Override
