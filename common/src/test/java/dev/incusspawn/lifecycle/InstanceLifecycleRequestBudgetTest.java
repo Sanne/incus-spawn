@@ -378,6 +378,18 @@ class InstanceLifecycleRequestBudgetTest {
     }
 
     @Test
+    void startingWithAGoneHostResourceAnEarlierStartRemovedReadsTheInstanceOnce(@TempDir Path dir) {
+        // An earlier start removed the device of a host resource no longer on the host: removing it
+        // again read the instance a second time to find it absent
+        var resources = HostResourceSetup.serialize(List.of(new ImageDef.HostResource(
+                dir.resolve("gone").toString(), "/home/agentuser/gone", "readonly")));
+        var daemon = new FakeIncusDaemon().container(NAME, Map.of(Metadata.HOST_RESOURCES, resources))
+                .ipFiltering(NAME, "true");
+        InstanceLifecycle.prepareForStart(daemon.client(), NAME, RecordingOutput.into(new java.util.ArrayList<>()));
+        assertBudget(1, daemon, "prepareForStart (a gone host resource whose device is already removed)");
+    }
+
+    @Test
     void checkingAHealthyStaticIpBeforeStart() {
         var daemon = new FakeIncusDaemon().container(NAME, Map.of(Metadata.STATIC_IP, "10.166.11.20"));
         InstanceNetwork.fixStaticIpIfNeeded(daemon.client(), NAME);

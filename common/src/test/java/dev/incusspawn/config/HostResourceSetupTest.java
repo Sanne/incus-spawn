@@ -311,6 +311,32 @@ class HostResourceSetupTest {
     }
 
     @Test
+    void removeStaleDevicesRemovesOnlyADeviceItsReadHolds(@TempDir Path dir) {
+        var gone = dir.resolve("gone").toString();
+        var json = HostResourceSetup.serialize(List.of(
+                new ImageDef.HostResource(gone, "/home/agentuser/gone", "readonly")));
+        var device = HostResourceSetup.deviceName("/home/agentuser/gone");
+        var config = io.hyperfoil.tools.jjq.value.JqObject.builder(1)
+                .put(dev.incusspawn.incus.Metadata.HOST_RESOURCES, json).build();
+        var held = io.hyperfoil.tools.jjq.value.JqObject.builder(2).put("config", config)
+                .put("devices", JqValues.parseStrict(
+                        "{\"" + device + "\":{\"type\":\"disk\"}}"))
+                .build();
+        var removed = io.hyperfoil.tools.jjq.value.JqObject.builder(1).put("config", config).build();
+
+        var incus = org.mockito.Mockito.mock(dev.incusspawn.incus.IncusClient.class);
+        var out = new dev.incusspawn.util.RecordingOutput();
+        HostResourceSetup.removeStaleDevices(incus, "i", held, out);
+        org.mockito.Mockito.verify(incus).devicesRemoveAll("i", List.of(device));
+
+        // An earlier start removed it: removing it again would read and write the instance for nothing
+        var again = org.mockito.Mockito.mock(dev.incusspawn.incus.IncusClient.class);
+        HostResourceSetup.removeStaleDevices(again, "i", removed, out);
+        org.mockito.Mockito.verifyNoInteractions(again);
+        assertEquals(2, out.warnings().size(), out.warnings()::toString);
+    }
+
+    @Test
     void hostPathOfDeviceSourceUndoesTheMacOsHomeTranslation() {
         assertEquals(Path.of("/home/me/inbox"),
                 HostResourceSetup.hostPathOfDeviceSource("/home/me/inbox", false, "/home/me"));
