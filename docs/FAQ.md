@@ -165,6 +165,27 @@ The source on the host looks like a complete project, but built on the host it m
 - **`readonly` and `overlay` host-resources** ([Host Resources](TEMPLATES.md#host-resources)): for sharing host files with the instance, which cannot change them on the host.
   `readonly` is a read-only bind mount; `overlay` gives the instance a writable view backed by an ephemeral layer, without modifying the host.
 
+### Why does Incus abort at start on Arch Linux?
+
+On an Arch host with sqlite 3.55 or newer, Incus stops while it opens its database, so `isx init` reports that Incus did not start.
+`journalctl -u incus` then shows `vfsWalWrite: Assertion 'frame != NULL' failed`.
+The cause is cowsql, the database library Incus uses, which does not work with SQLite 3.55 yet.
+
+Until Arch ships a cowsql or sqlite that works, go back to sqlite 3.54.1 from the Arch archive, then start Incus again.
+This package is for x86_64 Arch: Arch Linux ARM keeps its own archive, and the package does not install there.
+
+```shell
+sudo pacman -U https://archive.archlinux.org/packages/s/sqlite/sqlite-3.54.1-1-x86_64.pkg.tar.zst
+sudo systemctl restart incus
+```
+
+pacman checks the package's signature against your Arch keyring before it installs it.
+To keep the next `pacman -Syu` from upgrading sqlite again, add it to the `IgnorePkg` line in `/etc/pacman.conf`, as `IgnorePkg = sqlite`.
+pacman then skips sqlite and names it on every upgrade.
+
+Arch does not support a partial upgrade, so the hold can stop `pacman -Syu` once another package needs a newer sqlite.
+Remove sqlite from the `IgnorePkg` line once [the isx issue](https://github.com/Sanne/incus-spawn/issues/3115) says the fix reached Arch.
+
 ### Why did isx stop updating after I upgraded Ubuntu?
 
 Replace the old repository file with the one the [Quick Start](../README.md#quick-start) now writes, then update.

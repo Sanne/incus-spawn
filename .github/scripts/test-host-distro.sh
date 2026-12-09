@@ -61,6 +61,24 @@ wants_ufw() { [[ $1 == *-ufw ]]; }
 
 # --- prepare ---------------------------------------------------------------------------------
 
+# TEMPORARY pin, set 2026-12-09 (https://github.com/Sanne/incus-spawn/issues/3115): with Arch's
+# sqlite 3.55.0, Incus aborts at start (cowsql's vfsWalWrite: Assertion 'frame != NULL'), so
+# these legs would test only that. This holds the host at 3.54.1, the same workaround docs/FAQ.md
+# gives Arch users, and so the legs no longer show what a fresh Arch host gets today.
+# Remove it, this function's call and the FAQ entry "Why does Incus abort at start on Arch
+# Linux?" once cowsql works with SQLite 3.55 or Arch ships a cowsql or sqlite that does: then a
+# plain `pacman -Su` must pass these legs again. The upstream report to watch is
+# https://github.com/lxc/incus/issues/4622.
+ARCH_SQLITE_HELD=sqlite-3.54.1-1-x86_64.pkg.tar.zst
+hold_arch_sqlite() {
+    # pacman checks the package's signature (the .sig beside it) against the Arch keyring
+    sudo pacman -U --noconfirm "https://archive.archlinux.org/packages/s/sqlite/$ARCH_SQLITE_HELD"
+    # Held, so no later pacman, isx init's included, upgrades it again
+    sudo sed -i 's/^#\?IgnorePkg *=.*/IgnorePkg = sqlite/' /etc/pacman.conf
+    grep -qx 'IgnorePkg = sqlite' /etc/pacman.conf
+    pacman -Q sqlite
+}
+
 prepare() {
     local shape=$1
     case "$(distro)" in
@@ -69,6 +87,7 @@ prepare() {
             # The keyring first, or packages signed by a newer key are refused.
             sudo pacman -Sy --noconfirm --needed archlinux-keyring
             sudo pacman -Su --noconfirm
+            hold_arch_sqlite
             sudo pacman -S --noconfirm --needed jq
             if wants_ufw "$shape"; then
                 sudo pacman -S --noconfirm --needed ufw
