@@ -874,7 +874,7 @@ class GuestProvisioningTest {
         var container = new Container(incus, "test");
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
         var config = "model = \"m\"\n";
-        when(incus.shellExec("test", "cat", CodexSetup.CONFIG_PATH))
+        when(incus.shellExec("test", "sh", "-c", Container.READ_IF_PRESENT, "sh", CodexSetup.CONFIG_PATH))
                 .thenReturn(new IncusClient.ExecResult(0, config, ""));
         var repo = new ImageDef.RepoEntry();
         repo.setPath("~/say \"hi\"\\there");
@@ -886,6 +886,7 @@ class GuestProvisioningTest {
 
         var written = capturedWrite(incus, ".codex/config.toml");
         assertNotNull(written);
+        assertTrue(written.startsWith(config), "Preserve the existing Codex settings");
         // A TOML basic string: the quote and the backslash escaped, so the key stays one string
         assertTrue(written.contains("\n[projects.\"/home/agentuser/say \\\"hi\\\"\\\\there\"]\ntrust_level = \"trusted\""),
                 written);
