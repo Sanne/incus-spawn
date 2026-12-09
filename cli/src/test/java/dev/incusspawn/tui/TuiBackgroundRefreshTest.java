@@ -251,6 +251,34 @@ class TuiBackgroundRefreshTest {
     }
 
     /**
+     * A rename keeps the cursor on the instance it renamed once the light refresh lands, rather
+     * than taking the old name as deleted and moving to a neighbour.
+     */
+    @Test
+    void theSelectionFollowsARenameWhenTheRefreshLands() throws Exception {
+        Map<String, String> branch = Map.of(Metadata.TYPE, "branch", Metadata.PARENT, "tpl-minimal",
+                Metadata.PROFILE, "tpl-minimal");
+        var daemon = new FakeIncusDaemon()
+                .instance("aaa", "container", "Stopped", branch)
+                .instance("bbb", "container", "Stopped", branch);
+        var fetches = new ArrayList<Runnable>();
+        var tui = openTui(daemon, fetches, false);
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.TAB), runner);
+        assertEquals("aaa", tui.selectedInstance().name());
+
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.F6), runner);
+        for (int i = 0; i < 3; i++) tui.handleEvent(KeyEvent.ofKey(KeyCode.BACKSPACE), runner);
+        for (var c : "zzz".toCharArray()) tui.handleEvent(KeyEvent.ofChar(c), runner);
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.ENTER), runner);
+        assertTrue(daemon.client().exists("zzz"));
+
+        tui.handleEvent(TickEvent.of(1), runner);
+        fetches.removeFirst().run();
+        tui.handleEvent(TickEvent.of(2), runner);
+        assertEquals("zzz", tui.selectedInstance().name(), "the cursor follows the renamed instance");
+    }
+
+    /**
      * A purpose or a name changed in the edit dialog changes nothing on disk, so the listing is
      * refreshed by the light path off the UI thread, never by a full reload on the keypress.
      */
