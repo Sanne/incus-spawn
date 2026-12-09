@@ -260,9 +260,13 @@ public final class Platform {
         return info == null ? null : bundleIdIn(info);
     }
 
-    private static final Pattern LSAPPINFO_BUNDLE_ID = Pattern.compile("\"CFBundleIdentifier\"=\"([^\"]+)\"");
+    // Older macOS prints "CFBundleIdentifier"="<id>"; macOS 27.2 prints an info block with bundleID="<id>".
+    private static final Pattern LSAPPINFO_BUNDLE_ID = Pattern.compile("(?:\"CFBundleIdentifier\"|\\bbundleID)=\"([^\"]+)\"");
 
-    /** The identifier {@code lsappinfo info -only bundleid} printed, as {@code "CFBundleIdentifier"="<id>"}, or null. */
+    /**
+     * The identifier {@code lsappinfo info -only bundleid} printed, as {@code "CFBundleIdentifier"="<id>"}
+     * or {@code bundleID="<id>"}, or null.
+     */
     static String bundleIdIn(String lsappinfoOutput) {
         var m = LSAPPINFO_BUNDLE_ID.matcher(lsappinfoOutput);
         return m.find() ? m.group(1) : null;
