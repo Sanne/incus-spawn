@@ -574,7 +574,8 @@ public final class HostResourceSetup {
 
     /**
      * Removes disk devices whose host source path no longer exists, reading the host-resource list
-     * from an already-fetched instance and reporting each removed device to {@code out}.
+     * from an already-fetched instance and reporting each removed device to {@code out}. A device
+     * that read does not hold, one an earlier start removed, is not removed again.
      */
     public static void removeStaleDevices(IncusClient incus, String container,
                                           JqValue instanceMetadata, Output out) {
@@ -586,13 +587,13 @@ public final class HostResourceSetup {
             try {
                 verifyConfined(hr);
             } catch (HostPathOutsideProjectException e) {
-                incus.devicesRemoveAll(container, names.stale(hr, instanceMetadata));
+                removeHeldDevices(incus, container, instanceMetadata, names.stale(hr, instanceMetadata));
                 out.warn(e.getMessage(), container + " starts without it.");
                 continue;
             }
             var expandedSource = expandHostTilde(hr.getSource());
             if (!Files.exists(Path.of(expandedSource))) {
-                incus.devicesRemoveAll(container, names.stale(hr, instanceMetadata));
+                removeHeldDevices(incus, container, instanceMetadata, names.stale(hr, instanceMetadata));
                 out.warn("The host resource " + shown(hr.getSource()) + " is no longer on the host, so "
                         + container + " starts without it.",
                         "A branch made after it is back mounts it again.");

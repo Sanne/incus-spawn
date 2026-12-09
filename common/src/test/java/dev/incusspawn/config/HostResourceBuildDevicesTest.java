@@ -228,7 +228,8 @@ class HostResourceBuildDevicesTest {
         HostResourceSetup.removeStaleDevices(incus, "i", instance, new RecordingOutput());
         @SuppressWarnings("unchecked")
         ArgumentCaptor<java.util.Collection<String>> lists = ArgumentCaptor.forClass(java.util.Collection.class);
-        verify(incus, atLeastOnce()).devicesRemoveAll(eq("i"), lists.capture());
+        // None when the instance holds none of the names: removing one reads and writes it
+        verify(incus, atLeast(0)).devicesRemoveAll(eq("i"), lists.capture());
         return lists.getAllValues().stream().flatMap(java.util.Collection::stream).toList();
     }
 
