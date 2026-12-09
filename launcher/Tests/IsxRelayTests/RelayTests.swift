@@ -561,6 +561,71 @@ final class RelayTests: XCTestCase {
         XCTAssertEqual(openDescriptors(), before, "the async-dial relay kept descriptors open")
     }
 
+    // Accepts and dials hand their connections to the event loop from many threads at once, and
+    // only the hand-over that finds the loop's inbox empty wakes it: every connection is still
+    // served. The descriptors the relay closes are given out again, and a connection on a
+    // number a closed one had is served like any other: closing a client's descriptor is all
+    // that removes it from the loop's watch.
+    func testConnectionsHandedOverFromManyThreadsAtOnceAreAllServed() throws {
+        let queue = DispatchQueue(label: "isx-relay-concurrent-dial-test", attributes: .concurrent)
+        let rig = try Rig(asyncQueue: queue)
+        defer { rig.close() }
+        let before = openDescriptors()
+        let count = 96
+
+        let opening = Mutex([Int32](repeating: -1, count: count))
+        DispatchQueue.concurrentPerform(iterations: count) { index in
+            guard let client = try? rig.newClient() else { return }
+            _ = writeAll(client, [UInt8(index)])
+            opening.withLock { $0[index] = client }
+        }
+        let clients = opening.withLock { $0 }
+        XCTAssertFalse(clients.contains(-1), "a client could not connect")
+        // The relay dials in whatever order its threads run, so each client says which it is.
+        var guests = [Int32](repeating: -1, count: count)
+        for dialled in 0..<count {
+            let guest = try rig.guestEnd(dialled)
+            let index = Int(try XCTUnwrap(readSome(guest)?.first))
+            XCTAssertEqual(guests[index], -1)
+            guests[index] = guest
+        }
+        XCTAssertEqual(rig.relay.counts, Relay.Counts(held: count, total: count))
+        for index in 0..<count { XCTAssertTrue(writeAll(guests[index], [UInt8(index), 0xFF])) }
+        for index in 0..<count {
+            XCTAssertEqual(readExactly(clients[index], 2), [UInt8(index), 0xFF], "client \(index) got another's answer")
+        }
+
+        // Half end from the host's side and half from the guest's, all at once.
+        let ends = guests
+        DispatchQueue.concurrentPerform(iterations: count) { index in
+            close(index % 2 == 0 ? clients[index] : ends[index])
+        }
+        XCTAssertTrue(eventually { rig.relay.counts.held == 0 }, "held \(rig.relay.counts.held) after every connection ended")
+        for index in 0..<count {
+            close(index % 2 == 0 ? guests[index] : clients[index])
+        }
+        XCTAssertEqual(openDescriptors(), before, "the relay kept descriptors open")
+
+        for round in 0..<32 {
+            let client = try rig.newClient()
+            XCTAssertTrue(writeAll(client, [UInt8(round)]))
+            let guest = try rig.guestEnd(count + round)
+            XCTAssertEqual(readSome(guest), [UInt8(round)], "round \(round) did not reach the guest")
+            XCTAssertTrue(writeAll(guest, [UInt8(round)]))
+            XCTAssertEqual(readSome(client), [UInt8(round)], "round \(round) did not reach the client")
+            close(client)
+            XCTAssertTrue(seesTheEnd(guest, within: 1), "round \(round): the guest's end is still open")
+            close(guest)
+            XCTAssertTrue(eventually { rig.relay.counts.held == 0 }, "round \(round) is still held")
+        }
+
+        XCTAssertEqual(rig.relay.counts, Relay.Counts(held: 0, total: count + 32, refused: 0))
+        let guest = rig.guest.state.withLock { $0 }
+        XCTAssertEqual(guest.hangUps, count + 32, "every guest connection is hung up")
+        XCTAssertEqual(guest.strayHangUps, 0, "and only once")
+        XCTAssertEqual(openDescriptors(), before, "the relay kept descriptors open")
+    }
+
     // One event loop carries every connection, so a write to a client that stopped reading must
     // return at once. On macOS, where send(2) does not take MSG_DONTWAIT, it waited for room
     // unless the descriptor itself was non-blocking, and every other connection waited with it.

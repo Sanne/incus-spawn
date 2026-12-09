@@ -446,6 +446,23 @@ private final class Reactor: @unchecked Sendable {
         var stopped = false
     }
 
+    /// Hands `action` to the loop, or returns false when the loop has ended.
+    ///
+    /// Only the action that finds the inbox empty wakes the loop. The loop takes the inbox whole
+    /// under this lock, and it takes it again after every wait, before it waits once more. So
+    /// while the inbox holds anything, either the wake that its first action sent has not been
+    /// consumed yet, or the loop has consumed it and has still to take the inbox: either way
+    /// what is added now is taken without a wake of its own.
+    private func submit(_ action: Action) -> Bool {
+        inbox.withLock { inbox -> Bool in
+            guard !inbox.stopped else { return false }
+            let wasEmpty = inbox.items.isEmpty
+            inbox.items.append(action)
+            if wasEmpty { poller.wake() }
+            return true
+        }
+    }
+
     private let poller: Poller
     private let state: Relay.SharedState
     private let dialAsync: @Sendable (@escaping @Sendable (Int32) -> Void) -> Void
@@ -453,6 +470,9 @@ private final class Reactor: @unchecked Sendable {
     private let log: @Sendable (String) -> Void
     private let room: GuestRoom?
     private let inbox = Mutex(Inbox())
+    /// The loop's own array, swapped with the inbox's each pass, so taking what was handed over
+    /// allocates nothing once both have grown to the largest batch.
+    private var taken: [Action] = []
 
     #if canImport(Glibc)
     private var thread = pthread_t()
@@ -513,8 +533,9 @@ private final class Reactor: @unchecked Sendable {
             // still joined and its poller still closed below.
             guard !inbox.stopped else { return }
             inbox.stopped = true
+            let wasEmpty = inbox.items.isEmpty
             inbox.items.append(.stop)
-            poller.wake()
+            if wasEmpty { poller.wake() }
         }
         if threadStarted {
             #if canImport(Glibc)
@@ -531,12 +552,7 @@ private final class Reactor: @unchecked Sendable {
     @discardableResult
     func enqueueAccept(_ client: Int32) -> Bool {
         state.withLock { $0.counts.waiting += 1 }
-        let accepted = inbox.withLock { inbox -> Bool in
-            guard !inbox.stopped else { return false }
-            inbox.items.append(.accept(client))
-            poller.wake()
-            return true
-        }
+        let accepted = submit(.accept(client))
         if !accepted {
             close(client)
             state.withLock {
@@ -548,24 +564,14 @@ private final class Reactor: @unchecked Sendable {
     }
 
     private func enqueueRoomGrant(_ waiterID: UInt64) {
-        let accepted = inbox.withLock { inbox -> Bool in
-            guard !inbox.stopped else { return false }
-            inbox.items.append(.roomGranted(waiterID))
-            poller.wake()
-            return true
-        }
+        let accepted = submit(.roomGranted(waiterID))
         if !accepted {
             room?.give()
         }
     }
 
     private func enqueueDialCompleted(client: Int32, guest: Int32, hasRoom: Bool) {
-        let accepted = inbox.withLock { inbox -> Bool in
-            guard !inbox.stopped else { return false }
-            inbox.items.append(.dialCompleted(client: client, guest: guest, hasRoom: hasRoom))
-            poller.wake()
-            return true
-        }
+        let accepted = submit(.dialCompleted(client: client, guest: guest, hasRoom: hasRoom))
         if !accepted {
             close(client)
             if guest >= 0 {
@@ -591,12 +597,7 @@ private final class Reactor: @unchecked Sendable {
             return state.live.map { (client: $0.key, guest: $0.value) }
         }
         if !clients.isEmpty {
-            _ = inbox.withLock { inbox -> Bool in
-                guard !inbox.stopped else { return false }
-                inbox.items.append(.drop(clients))
-                poller.wake()
-                return true
-            }
+            _ = submit(.drop(clients))
         }
         return clients.count
     }
@@ -665,7 +666,7 @@ private final class Reactor: @unchecked Sendable {
             case .roomGranted(let waiterID):
                 if let client = waitingByID.removeValue(forKey: waiterID) {
                     waitingByFd.removeValue(forKey: client)
-                    poller.unwatchPeerClose(fd: client)
+                    // Closing it ends its peer-close watch.
                     close(client)
                     state.withLock {
                         $0.counts.waiting -= 1
@@ -686,18 +687,18 @@ private final class Reactor: @unchecked Sendable {
     }
 
     private func drainInbox() -> Bool {
-        let items: [Action] = inbox.withLock { inbox in
-            let pending = inbox.items
-            inbox.items.removeAll(keepingCapacity: true)
-            return pending
-        }
+        // `taken` is empty here, so the inbox is left an empty array with the capacity the
+        // previous pass used. `taken` is emptied only once nothing else refers to its buffer,
+        // so neither side allocates.
+        inbox.withLock { inbox in swap(&inbox.items, &self.taken) }
         // Handed over before `.stop`: refused, never dialled only to be hung up at once.
-        if items.contains(where: { if case .stop = $0 { true } else { false } }) {
-            refuse(items)
+        if taken.contains(where: { if case .stop = $0 { true } else { false } }) {
+            refuse(taken)
+            taken.removeAll()
             shutdownAll()
             return false
         }
-        for action in items {
+        for action in taken {
             switch action {
             case .accept(let client):
                 handleAccept(client)
@@ -712,10 +713,11 @@ private final class Reactor: @unchecked Sendable {
                     }
                 }
             case .stop:
-                shutdownAll()
-                return false
+                // Never reached: a batch holding `.stop` is refused above.
+                break
             }
         }
+        taken.removeAll(keepingCapacity: true)
         return true
     }
 
@@ -747,7 +749,7 @@ private final class Reactor: @unchecked Sendable {
     }
 
     private func cancelWaiting(fd: Int32, waiterID: UInt64) {
-        poller.unwatchPeerClose(fd: fd)
+        // Closing it below ends its peer-close watch.
         waitingByFd.removeValue(forKey: fd)
         waitingByID.removeValue(forKey: waiterID)
         close(fd)
@@ -900,22 +902,21 @@ private final class Reactor: @unchecked Sendable {
         if !conn.guestToClient.hasPending { wantGuest.insert(.read) }
         if conn.clientToGuest.hasPending { wantGuest.insert(.write) }
 
-        if wantClient != conn.clientWatch {
-            poller.update(fd: conn.client, from: conn.clientWatch, to: wantClient)
-            conn.clientWatch = wantClient
-        }
-        if wantGuest != conn.guestWatch {
-            poller.update(fd: conn.guest, from: conn.guestWatch, to: wantGuest)
-            conn.guestWatch = wantGuest
-        }
+        guard wantClient != conn.clientWatch || wantGuest != conn.guestWatch else { return }
+        // Under backpressure both sides change at once; on macOS that is one `kevent` call.
+        poller.update((fd: conn.client, old: conn.clientWatch, new: wantClient),
+                      (fd: conn.guest, old: conn.guestWatch, new: wantGuest))
+        conn.clientWatch = wantClient
+        conn.guestWatch = wantGuest
     }
 
     private func closeConnection(_ conn: Connection) {
         guard !conn.closed else { return }
         conn.closed = true
-        // Unregister both descriptors before closing or calling `hangUp`: on macOS `hangUp`
-        // closes the guest descriptor asynchronously on the main queue.
-        poller.update(fd: conn.client, from: conn.clientWatch, to: [])
+        // The guest's descriptor is unregistered before `hangUp`: on macOS `hangUp` closes it
+        // asynchronously on the main queue, and until then it would report its end on every
+        // wait. The client's is not: the relay alone holds it (accepted here, never duplicated),
+        // and closing it below removes it from epoll and kqueue alike.
         poller.update(fd: conn.guest, from: conn.guestWatch, to: [])
         conn.clientWatch = []
         conn.guestWatch = []
@@ -942,7 +943,7 @@ private final class Reactor: @unchecked Sendable {
             closeConnection(conn)
         }
         for (waiterID, client) in waitingByID {
-            poller.unwatchPeerClose(fd: client)
+            // Closing it ends its peer-close watch.
             close(client)
             state.withLock {
                 $0.counts.waiting -= 1
