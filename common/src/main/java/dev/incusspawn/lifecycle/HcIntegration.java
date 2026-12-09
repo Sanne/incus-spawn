@@ -39,6 +39,11 @@ import java.util.regex.Pattern;
  * have renamed it), never one the user added for a real host of the same name, and a destroy with
  * no record runs nothing. A destroy while hc is not on the {@code PATH} keeps the id in
  * {@code .orphaned/}, and a later start or destroy with hc removes it.
+ *
+ * <p>A copy of an instance hc reached, by {@code isx branch --from}, carries its core's id, and hc
+ * answers its add with {@code already_added}. When that id is the one isx recorded for the instance
+ * it was copied from, isx stops the copy's core and deletes its {@code core.json} over ssh, as hc's
+ * own hint says, and adds it again; any other machine hc matched is left alone.
  */
 public final class HcIntegration implements HostIntegration {
 
@@ -60,6 +65,11 @@ public final class HcIntegration implements HostIntegration {
     static final Duration ADD_TIMEOUT = Duration.ofSeconds(90);
     static final Duration QUICK = Duration.ofSeconds(10);
     private static final Pattern HC_ID = Pattern.compile("[0-9a-f]{32}");
+    /** An orphan's file: the machine's id and the instance's name, since copies share the id. */
+    private static final Pattern ORPHAN = Pattern.compile("([0-9a-f]{32})\\.(.+)");
+    /** The id of the guest's hc core, in its default session, which is the one isx adds. */
+    private static final Pattern CORE_ID = Pattern.compile("\"id\"\\s*:\\s*\"([0-9a-f]{32})\"");
+    static final String CORE_JSON = "${XDG_STATE_HOME:-$HOME/.local/state}/herdr-core/default/core.json";
 
     private final HostCommands host;
     private final Supplier<Path> records;
@@ -127,8 +137,18 @@ public final class HcIntegration implements HostIntegration {
         try (var lock = HostLock.acquire(records.get().resolve(".lock"), "adding " + shown + " to hc", out::step)) {
             if (done(name)) return;
             var retrying = RETRY.equals(firstLine(name));
-            var added = host.run(ADD_TIMEOUT, List.of(HC, "machine", "add", name, "--name", name, "--install", "--json"));
+            var added = add(name);
             var answer = lastJson(added.output());
+            if ("already_added".equals(errorKind(answer))) {
+                // A copy of an instance isx added answers with that instance's core id: its own core
+                // then gets a new id, as hc's hint says, and is added once more
+                var source = copiedFrom(name);
+                if (source != null && resetCopiedCore(name, source.id())) {
+                    out.step("Giving " + shown + " its own id in hc: it is a copy of " + OutputFormat.oneLine(source.name()) + ".");
+                    added = add(name);
+                    answer = lastJson(added.output());
+                }
+            }
             var id = added.ok() && answer != null ? answer.pathText("id", "") : "";
             if (HC_ID.matcher(id).matches()) {
                 record(name, id);
@@ -162,11 +182,73 @@ public final class HcIntegration implements HostIntegration {
                 record(name, RETRY);
                 return;
             }
-            out.warn("Could not add " + shown + " to hc: " + why,
-                    "Add it yourself: hc machine add " + shown + " --name " + shown);
+            out.warn("Could not add " + shown + " to hc: " + why, advice(answer, shown));
             record(name, NOT_ADDED);
         } catch (IOException | RuntimeException e) {
             out.warn("Could not add " + shown + " to hc: " + e.getMessage());
+        }
+    }
+
+    private HostCommands.Result add(String name) {
+        return host.run(ADD_TIMEOUT, List.of(HC, "machine", "add", name, "--name", name, "--install", "--json"));
+    }
+
+    /** A machine isx added for another instance: its name, which is also its target, and its id. */
+    record Source(String name, String id) {
+    }
+
+    /**
+     * The machine isx added for another instance whose core id the instance {@code name} carries, or
+     * null: its id is read in the guest, over the instance's own Host block, since hc's
+     * {@code already_added} does not name it. A machine the user added is never one.
+     */
+    private Source copiedFrom(String name) {
+        try {
+            var read = host.run(QUICK, ssh(name, "cat \"" + CORE_JSON + "\""));
+            var found = CORE_ID.matcher(read.output());
+            if (!read.ok() || !found.find()) return null;
+            var id = found.group(1);
+            return listed().stream()
+                    .map(m -> new Source(m.pathText("target", ""), m.pathText("id", "")))
+                    .filter(m -> id.equals(m.id()) && !m.name().equals(name) && id.equals(recordedIdOrNull(m.name())))
+                    .findFirst().orElse(null);
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Stop the copy's core and delete its {@code core.json}, as hc's {@code already_added} hint says,
+     * so the core makes itself a new id on its next start; its terminals are kept. Only while the
+     * file still holds {@code id}, the id of the machine isx added for the instance it was copied from.
+     */
+    private boolean resetCopiedCore(String name, String id) {
+        var script = "f=\"" + CORE_JSON + "\"; "
+                + "grep -Eq '\"id\"[[:space:]]*:[[:space:]]*\"" + id + "\"' \"$f\" || exit 3; "
+                + "if command -v hc >/dev/null 2>&1; then hc server stop >/dev/null || exit 4; fi; "
+                + "rm -f \"$f\"";
+        return host.run(QUICK, ssh(name, script)).ok();
+    }
+
+    /** {@code ssh <name> <script>}, never asking anything, so it fails rather than waits. */
+    private static List<String> ssh(String name, String script) {
+        return List.of("ssh", "-o", "BatchMode=yes", name, script);
+    }
+
+    /** What to do about an add that failed for good: hc's own hint for a copy, else the command. */
+    private static String advice(JqValue answer, String shown) {
+        var add = "hc machine add " + shown + " --name " + shown;
+        var hint = answer == null ? "" : answer.path("error").pathText("hint", "");
+        if ("already_added".equals(errorKind(answer)) && !hint.isEmpty())
+            return "hc says: " + OutputFormat.oneLine(hint) + ": " + add;
+        return "Add it yourself: " + add;
+    }
+
+    private String recordedIdOrNull(String name) {
+        try {
+            return recordedId(name);
+        } catch (RuntimeException e) {
+            return null;
         }
     }
 
@@ -186,9 +268,9 @@ public final class HcIntegration implements HostIntegration {
             if (id != null && !host.onPath(HC)) {
                 // Kept so a later isx with hc removes it, but not under the name: a new instance
                 // of that name must not be taken as already added (review of #1823)
-                var orphan = orphans().resolve(id);
+                var orphan = orphans().resolve(id + "." + name);
                 Files.createDirectories(orphan.getParent());
-                Files.writeString(orphan, name + "\n");
+                Files.writeString(orphan, "");
                 Files.deleteIfExists(record);
                 out.warn("Could not remove " + shown + " from hc: hc is not on the PATH.",
                         "Remove it yourself: hc machine rm " + shown);
@@ -223,9 +305,9 @@ public final class HcIntegration implements HostIntegration {
     }
 
     /**
-     * Machines isx added for instances destroyed while hc was not on the PATH, one file per machine
-     * id holding the instance's name. A dot name, which no instance can have, so it never shadows an
-     * instance's record.
+     * Machines isx added for instances destroyed while hc was not on the PATH, one empty file per
+     * machine named {@code <id>.<instance>}: a copy shares the id, so two destroyed copies keep two
+     * files. A dot name, which no instance can have, so it never shadows an instance's record.
      */
     private Path orphans() {
         return records.get().resolve(".orphaned");
@@ -236,12 +318,13 @@ public final class HcIntegration implements HostIntegration {
         var dir = orphans();
         if (!Files.isDirectory(dir)) return;
         try (var files = Files.list(dir)) {
-            var orphaned = files.filter(f -> HC_ID.matcher(f.getFileName().toString()).matches()).toList();
+            var orphaned = files.filter(f -> ORPHAN.matcher(f.getFileName().toString()).matches()).toList();
             if (orphaned.isEmpty()) return;
             var machines = listed();
             for (var orphan : orphaned) {
-                var target = Files.readString(orphan).strip();
-                var current = listedName(machines, orphan.getFileName().toString(), target);
+                var parts = ORPHAN.matcher(orphan.getFileName().toString());
+                if (!parts.matches()) continue;
+                var current = listedName(machines, parts.group(1), parts.group(2));
                 if (current != null && !host.run(QUICK, List.of(HC, "machine", "rm", current, "--json")).ok()) continue;
                 Files.deleteIfExists(orphan);
             }
@@ -293,7 +376,7 @@ public final class HcIntegration implements HostIntegration {
             try {
                 return Jjq.parseForeign(line, "hc --json");
             } catch (RuntimeException e) {
-                return null;
+                // Not hc's answer: an earlier line may be
             }
         }
         return null;

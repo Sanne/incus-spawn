@@ -792,12 +792,20 @@ zmx's host-side socket sharing predates the seam and could move onto it.
 herdr's newer work is split in two: herdr-core, whose command is `hc`, a headless core that keeps SSH machines and runs terminals on them, and the herdr desktop app built on it.
 The `herdr` terminal app still ships beside them, and nothing upstream retires it, so the `herdr` tool installs both programs in the guest and has two host halves: `HerdrIntegration` when the host has `herdr`, `HcIntegration` when it has `hc`, each with its own records (`hc-machines`), since the two keep separate machines with their own ids.
 A host with both gets the instance in both.
-`HcIntegration` runs `hc machine add <name> --name <name> --install --json` and reads hc's last JSON line, its error included (checked against hc 0.1.23: no terminal needed, a second add answers `name_taken`, and `--install` copies nothing when the guest has `herdr-core`).
-Its target is the instance's own Host block, never the start alias: hc's core reconnects to a lost machine in the background with backoff (about 30 s when tried) and has no way to disable a machine, so the alias would start every stopped instance again soon after each stop, and nothing like `stoppingAll` could prevent it.
+`HcIntegration` runs `hc machine add <name> --name <name> --install --json` and reads hc's last JSON line, its error included.
+This was checked against the hc that `tools/herdr.yaml` pins: no terminal is needed, a second add answers `name_taken`, and `--install` copies nothing when the guest has `herdr-core`.
+Its target is the instance's own Host block, never the start alias: hc's core reconnects to a lost machine in the background (docs/dev/PERFORMANCE-NOTES.md "hc reconnecting to a lost machine") and has no way to disable a machine.
+So the alias would start every stopped instance again soon after each stop, and nothing like `stoppingAll` could prevent it.
 What this gives up: hc shows the machine unreachable while the instance is stopped, and a person starts it with isx rather than from the herdr app.
 hc's machine id is the remote core's, which a copy of the instance's home shares, so a machine is isx's only with the recorded id and the instance's name as its target.
 A destroy removes it by the name hc lists now, since `hc machine rm` takes no id and the user may have renamed it.
 A first add that timed out after hc saved the machine answers `name_taken` on the retry; the listed machine of that name and target is then adopted, and any other machine of the name is the user's, recorded `-` and never touched.
+A copy made by `isx branch --from` or `create_instance(from_instance)` carries the core's id in its home, and hc answers its add with `already_added`.
+When the copy's id, read over ssh, is the one isx recorded for another instance's machine, isx stops the copy's core and deletes its `core.json`, as hc's own hint says, and adds it again.
+The core makes itself a new id and keeps its terminals, so the copy is a machine of its own.
+A core id isx did not record belongs to a machine the user added, so isx leaves the copy's core alone and passes on hc's hint.
+A template build never starts the core, so a branch of a template has no id to share.
+A destroy while hc is not on the PATH keeps `.orphaned/<id>.<name>`, one file per instance, since copies share the id.
 
 **Rex: the same host half, with no start on connect.**
 Rex's client keeps a list of hosts and reaches each one's server over SSH, so the `rex` tool takes the same seam (#2647).

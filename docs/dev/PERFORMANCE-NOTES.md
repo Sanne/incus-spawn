@@ -2237,3 +2237,9 @@ Reading it:
 - **An idle connection holds 8 KiB instead of 128 KiB.** That follows from the code, not a measurement: each of its two directions waits in a read with a 4 KiB buffer, whatever it carried before.
   A hundred idle connections hold 0.78 MiB of heap rather than 12.5 MiB.
 - The native binary was not measured; its copy loop is the same blocking read and write.
+
+## hc reconnecting to a lost machine (PR #3105)
+
+hc 0.1.23 reconnects to a machine whose core went away by itself, which is why `HcIntegration` never targets the start alias (design/mcp.md "herdr's core, hc").
+After `hc server stop` on a machine that stays reachable, hc had started the core again within about 1 s, twice in a row (2026-12-09, on Linux, a machine reached through `--via` with its own `HOME`).
+For a machine that could not be reached, the PR's own testing saw hc retry with backoff and reconnect about 30 s after the machine was back; this note did not reproduce that figure.
