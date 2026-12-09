@@ -439,6 +439,7 @@ class TrustBindingsTest {
         var warned = said.events(RecordingOutput.Kind.WARN).stream()
                 .map(RecordingOutput.Event::msg).toList();
         assertEquals(1, warned.size(), String.join("\n", warned));
+        assertTrue(warned.getFirst().contains("as agentuser on /home/agentuser/opt"), warned.getFirst());
         assertTrue(warned.getFirst().contains("su: user agentuser does not exist"), warned.getFirst());
 
         // Runs that passed say nothing, and neither does an exec that printed no frame at all
