@@ -105,6 +105,7 @@ Key jobs:
   Images are pinned in the matrix by dated URL and the publisher's SHA-256 and cached by that checksum; `HostDistroWorkflowTest` checks the pins, the cache key and the artifacts.
   To bump one, take the new URL and its sum from the publisher, never a log: Arch's dated directory under `https://geo.mirror.pkgbuild.com/images/` with its `.SHA256` file, and Ubuntu's `https://cloud-images.ubuntu.com/releases/noble/release-<date>/` with its `SHA256SUMS`.
   Arch's `pacman -Syu` brings the image current, so its pin ages well until the mirror drops the dated directory.
+  For now `prepare` then holds Arch's sqlite at the version `hold_arch_sqlite` names, since a newer one makes Incus abort at start (#3115); its comment says when to remove it.
   `test-instance.sh --core` skips GitHub's interception (no credential there) and stops after section 6b; sourcing `test-host-distro.sh` defines its functions without running a phase, which `TestHostDistroScriptTest` uses; `test-proxy-only.sh` takes `PROXY_ONLY_VM_TEMPLATE` (empty skips the VM) and `PROXY_ONLY_PROBE_URL`.
   Run inside an isx instance, `DISTRO_VM_TRUST=<its CA>` adds that instance's proxy CA to the guest's trust store.
 - **`fresh-daemon-init`**: verifies `isx init` on a daemon that has never been initialized
