@@ -185,12 +185,12 @@ for f in config.yaml ca.crt ca.key .init-complete; do
 done
 [ -e "$CONFIG_DIR/ca.key" ] || die "no isx CA in $REAL_CONFIG_DIR: run 'isx init' first"
 # Everything under the user's config and state but what other isx processes rewrite as they run:
-# the lock file 'isx proxy' takes, and the CLI's own log, the older files its rollover makes,
-# and API debug captures (a TUI or 'isx mcp' left running writes them). The proxy's logs stay
-# in: a test proxy that escaped its mount namespace would write them.
+# the lock file 'isx proxy' takes, the CLI's own log and isx mcp's audit log with the older files
+# and lock their rollover makes, and API debug captures (a TUI or 'isx mcp' left running writes
+# them). The proxy's logs stay in: a test proxy that escaped its mount namespace would write them.
 # One "<sha256>  <path>" line per file, so a failed check can name what differed.
 real_state() { find "$REAL_CONFIG_DIR" "$HOME/.local/state/incus-spawn" -name api-debug -prune \
-    -o -type f ! -name proxy.lock ! -name 'client.log*' -print0 \
+    -o -type f ! -name proxy.lock ! -name 'client.log*' ! -name 'mcp.log*' -print0 \
     | sort -z | xargs -0 sha256sum 2>/dev/null; }
 python3 - "$CONFIG_DIR/config.yaml" "$ACCOUNT" <<'PY' || die "could not add the chatgpt account to the test config"
 import sys, yaml
