@@ -4,6 +4,9 @@ import dev.incusspawn.Platform;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.MachineType;
+import dev.incusspawn.incus.Metadata;
+import dev.incusspawn.util.RecordingOutput;
+import io.hyperfoil.tools.jjq.value.JqObject;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -14,6 +17,7 @@ import org.mockito.MockedStatic;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -130,6 +134,102 @@ class HostResourceBuildDevicesTest {
                 eq("disk"), eq("source=" + onOverlay),
                 eq("path=/var/lib/incus-spawn/overlays/home/agentuser/ov/lower"), eq("readonly=true"));
         verify(incus, times(4)).deviceAdd(anyString(), anyString(), anyString(), any(String[].class));
+    }
+
+    /**
+     * Two container paths that differ only in punctuation have one readable device name, so the
+     * second device replaced the first or failed the attach, and one mount was lost (#3100). Each
+     * takes a name of its own, and a resource whose name no other one shares keeps its readable one.
+     */
+    @Test
+    void pathsThatDifferOnlyInPunctuationGetDevicesOfTheirOwn(@TempDir Path tmp) throws Exception {
+        var dotted = Files.createDirectories(tmp.resolve("dotted"));
+        var dashed = Files.createDirectories(tmp.resolve("dashed"));
+        var lower = Files.createDirectories(tmp.resolve("lower"));
+        var lo = Files.createDirectories(tmp.resolve("lo"));
+        var plain = Files.createDirectories(tmp.resolve("plain"));
+        var incus = mock(IncusClient.class);
+
+        HostResourceSetup.attachBuildDevices(incus, "b", List.of(
+                new ImageDef.HostResource(dotted.toString(), "/home/agentuser/a.b", "readonly"),
+                new ImageDef.HostResource(dashed.toString(), "/home/agentuser/a-b", "readonly"),
+                // an overlay's "-lo" device against a readonly path ending in "/lo"
+                new ImageDef.HostResource(lower.toString(), "/home/agentuser/x", "overlay"),
+                new ImageDef.HostResource(lo.toString(), "/home/agentuser/x/lo", "readonly"),
+                new ImageDef.HostResource(plain.toString(), "/home/agentuser/plain", "readonly")),
+                MachineType.CONTAINER);
+
+        var names = ArgumentCaptor.forClass(String.class);
+        var sources = ArgumentCaptor.forClass(String[].class);
+        verify(incus, times(5)).deviceAdd(eq("b"), names.capture(), eq("disk"), sources.capture());
+        assertEquals(5, Set.copyOf(names.getAllValues()).size(), names.getAllValues().toString());
+        names.getAllValues().forEach(name -> assertTrue(name.startsWith("hr-") && name.length() <= 64, name));
+        assertEquals(HostResourceSetup.deviceName("/home/agentuser/plain"), names.getAllValues().get(4));
+        for (var source : List.of(dotted, dashed, lower, lo, plain)) {
+            assertTrue(sources.getAllValues().stream().anyMatch(args -> List.of(args).contains("source=" + source)),
+                    source + " was not attached");
+        }
+    }
+
+    /**
+     * A branch of an instance made before #3100 holds the one device the clashing resources
+     * shared under their readable name: it goes with the others before each is attached again.
+     */
+    @Test
+    void aBranchRemovesTheSharedNameOfClashingResources(@TempDir Path tmp) throws Exception {
+        var dotted = Files.createDirectories(tmp.resolve("dotted"));
+        var dashed = Files.createDirectories(tmp.resolve("dashed"));
+        var resources = List.of(
+                new ImageDef.HostResource(dotted.toString(), "/home/agentuser/a.b", "readonly"),
+                new ImageDef.HostResource(dashed.toString(), "/home/agentuser/a-b", "readonly"));
+        var incus = mock(IncusClient.class);
+
+        HostResourceSetup.applyForInstance(incus, "i", resources, MachineType.CONTAINER);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<java.util.Collection<String>> removedLists = ArgumentCaptor.forClass(java.util.Collection.class);
+        verify(incus, times(2)).devicesRemoveAll(eq("i"), removedLists.capture());
+        var removed = removedLists.getAllValues().stream().flatMap(java.util.Collection::stream).toList();
+        assertTrue(removed.contains(HostResourceSetup.deviceName("/home/agentuser/a-b")), removed.toString());
+        var added = ArgumentCaptor.forClass(String.class);
+        verify(incus, times(2)).deviceAdd(eq("i"), added.capture(), eq("disk"), any(String[].class));
+        assertEquals(2, Set.copyOf(added.getAllValues()).size(), added.getAllValues().toString());
+        assertTrue(removed.containsAll(added.getAllValues()), removed.toString());
+    }
+
+    /**
+     * An instance made before #3100 holds one device under the shared readable name, sourced from
+     * the clashing resource attached last. When that source is gone, start removes it, or Incus
+     * refuses to start with a missing source; when the other one is gone, the device stays.
+     */
+    @Test
+    void startRemovesTheSharedNameOnlyForItsOwnSource(@TempDir Path tmp) throws Exception {
+        var dotted = tmp.resolve("dotted");
+        var dashed = Files.createDirectories(tmp.resolve("dashed"));
+        var readable = HostResourceSetup.deviceName("/home/agentuser/a-b");
+        var list = List.of(
+                new ImageDef.HostResource(dotted.toString(), "/home/agentuser/a.b", "readonly"),
+                new ImageDef.HostResource(dashed.toString(), "/home/agentuser/a-b", "readonly"));
+        var json = HostResourceSetup.serialize(list);
+
+        var held = staleRemoved(json, readable, dotted.toString());
+        assertTrue(held.contains(readable), held.toString());
+        var other = staleRemoved(json, readable, dashed.toString());
+        assertFalse(other.contains(readable), other.toString());
+    }
+
+    /** The device names the start removes, from an instance holding {@code device} sourced at {@code source}. */
+    private static List<String> staleRemoved(String hostResourcesJson, String device, String source) {
+        var instance = JqObject.builder(2)
+                .put("config", JqObject.builder(1).put(Metadata.HOST_RESOURCES, hostResourcesJson).build())
+                .put("devices", JqObject.builder(1).put(device, JqObject.builder(1).put("source", source).build()).build())
+                .build();
+        var incus = mock(IncusClient.class);
+        HostResourceSetup.removeStaleDevices(incus, "i", instance, new RecordingOutput());
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<java.util.Collection<String>> lists = ArgumentCaptor.forClass(java.util.Collection.class);
+        verify(incus, atLeastOnce()).devicesRemoveAll(eq("i"), lists.capture());
+        return lists.getAllValues().stream().flatMap(java.util.Collection::stream).toList();
     }
 
     @Test

@@ -148,11 +148,101 @@ public final class HostResourceSetup {
         return OVERLAY_BASE + containerPath;
     }
 
-    private static String deviceNameForMode(ImageDef.HostResource hr) {
+    /** The readable device name of a {@code readonly} or {@code overlay} resource, which may be shared. */
+    private static String readableName(ImageDef.HostResource hr) {
         var containerPath = resolveContainerPath(hr.getSource(), hr.getPath());
         return "overlay".equals(hr.getMode())
                 ? overlayDeviceName(containerPath)
                 : deviceName(containerPath);
+    }
+
+    /**
+     * The disk device name of each {@code readonly} and {@code overlay} resource of one list
+     * (#3100). The readable name turns every character but a letter or digit into {@code -}, so
+     * {@code a.b} and {@code a-b}, or an overlay's {@code x} and a mount at {@code x/lo}, share one.
+     * Those resources each take the readable name shortened and ended with a hash of their
+     * container path; every other one keeps its readable name, which existing instances hold.
+     * Names are given from the whole list, so attaching and removing a device must read the same list.
+     */
+    static final class HostDeviceNames {
+        private final Map<ImageDef.HostResource, String> names = new java.util.IdentityHashMap<>();
+        private final Map<ImageDef.HostResource, String> shared = new java.util.IdentityHashMap<>();
+
+        static HostDeviceNames of(List<ImageDef.HostResource> resources) {
+            var byReadable = new LinkedHashMap<String, List<ImageDef.HostResource>>();
+            for (var hr : resources) {
+                if ("copy".equals(hr.getMode())) continue;
+                byReadable.computeIfAbsent(readableName(hr), k -> new ArrayList<>()).add(hr);
+            }
+            var result = new HostDeviceNames();
+            var owner = new java.util.HashMap<String, String>();
+            byReadable.forEach((readable, group) -> {
+                var clash = group.stream().map(HostDeviceNames::containerPath).distinct().count() > 1;
+                for (var hr : group) {
+                    var path = containerPath(hr);
+                    var name = clash ? hashedName(hr) : readable;
+                    if (clash) result.shared.put(hr, readable);
+                    var other = owner.putIfAbsent(name, path);
+                    if (other != null && !other.equals(path)) {
+                        throw new IllegalStateException("The host resources mounted at " + shown(other) + " and "
+                                + shown(path) + " would share the device name " + name + ".\n"
+                                + "  Change the path of one of them in the template's definition.");
+                    }
+                    result.names.put(hr, name);
+                }
+            });
+            return result;
+        }
+
+        /** The device name of {@code hr}, which must be one of the list's {@code readonly} or {@code overlay} resources. */
+        String of(ImageDef.HostResource hr) {
+            return names.get(hr);
+        }
+
+        /**
+         * The names to remove before {@code hr} is attached again: its own, and the readable name it
+         * shares with another resource, which an instance made before #3100 holds for one of them.
+         */
+        List<String> held(ImageDef.HostResource hr) {
+            var readable = shared.get(hr);
+            return readable == null ? List.of(of(hr)) : List.of(of(hr), readable);
+        }
+
+        /**
+         * The names to remove from {@code instance} when {@code hr} is no longer mounted at start: its
+         * own, and the readable name it shares only when the device under it holds {@code hr}'s source,
+         * since an instance made before #3100 holds one device there for whichever clashing resource
+         * was attached last, and another resource's mount stays.
+         */
+        List<String> stale(ImageDef.HostResource hr, JqValue instance) {
+            var readable = shared.get(hr);
+            if (readable == null) return List.of(of(hr));
+            var source = translateForVm(expandHostTilde(hr.getSource()));
+            return source.equals(IncusClient.deviceSource(instance, readable))
+                    ? List.of(of(hr), readable) : List.of(of(hr));
+        }
+
+        private static String containerPath(ImageDef.HostResource hr) {
+            return resolveContainerPath(hr.getSource(), hr.getPath());
+        }
+
+        private static String hashedName(ImageDef.HostResource hr) {
+            var containerPath = containerPath(hr);
+            var suffix = "overlay".equals(hr.getMode()) ? "-lo" : "";
+            var hash = java.util.HexFormat.of().formatHex(sha256(containerPath), 0, 4);
+            var base = deviceName(containerPath);
+            var room = 64 - suffix.length() - 1 - hash.length();
+            return (base.length() > room ? base.substring(0, room) : base) + "-" + hash + suffix;
+        }
+
+        private static byte[] sha256(String text) {
+            try {
+                return java.security.MessageDigest.getInstance("SHA-256")
+                        .digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            } catch (java.security.NoSuchAlgorithmException e) {
+                throw new IllegalStateException(e);
+            }
+        }
     }
 
     public static List<ImageDef.HostResource> collectEffective(ImageDef imageDef, Map<String, ImageDef> defs) {
@@ -433,14 +523,15 @@ public final class HostResourceSetup {
      */
     public static void attachBuildDevices(IncusClient incus, String container,
                                           List<ImageDef.HostResource> resources, MachineType machineType) {
+        var names = HostDeviceNames.of(resources);
         for (var hr : resources) {
             verifyConfined(hr);
             if (!sourceExists(hr)) continue;
             switch (effectiveMode(hr, machineType)) {
-                case "readonly" -> addReadonlyDevice(incus, container, hr, machineType);
+                case "readonly" -> addReadonlyDevice(incus, container, hr, machineType, names.of(hr));
                 case "overlay" -> {
                     requireOverlaySupported(hr);
-                    addOverlayDevice(incus, container, hr, machineType);
+                    addOverlayDevice(incus, container, hr, machineType, names.of(hr));
                 }
                 default -> {}
             }
@@ -489,18 +580,19 @@ public final class HostResourceSetup {
                                           JqValue instanceMetadata, Output out) {
         var hrJson = instanceMetadata.getField("config").pathText(Metadata.HOST_RESOURCES, "");
         var resources = deserialize(hrJson, out);
+        var names = HostDeviceNames.of(resources);
         for (var hr : resources) {
             if ("copy".equals(hr.getMode())) continue;
             try {
                 verifyConfined(hr);
             } catch (HostPathOutsideProjectException e) {
-                removeExistingDevice(incus, container, deviceNameForMode(hr));
+                incus.devicesRemoveAll(container, names.stale(hr, instanceMetadata));
                 out.warn(e.getMessage(), container + " starts without it.");
                 continue;
             }
             var expandedSource = expandHostTilde(hr.getSource());
             if (!Files.exists(Path.of(expandedSource))) {
-                removeExistingDevice(incus, container, deviceNameForMode(hr));
+                incus.devicesRemoveAll(container, names.stale(hr, instanceMetadata));
                 out.warn("The host resource " + shown(hr.getSource()) + " is no longer on the host, so "
                         + container + " starts without it.",
                         "A branch made after it is back mounts it again.");
@@ -542,39 +634,37 @@ public final class HostResourceSetup {
     public static void applyForInstance(IncusClient incus, String container, List<ImageDef.HostResource> resources,
                                         MachineType machineType) {
         resources.forEach(HostResourceSetup::requireAllowedMountTarget);
+        var names = HostDeviceNames.of(resources);
         for (var hr : resources) {
             if (!"copy".equals(hr.getMode())) {
                 try {
                     verifyConfined(hr);
                 } catch (HostPathOutsideProjectException e) {
-                    removeExistingDevice(incus, container, deviceNameForMode(hr));
+                    incus.devicesRemoveAll(container, names.held(hr));
                     BuildOutput.warn(e.getMessage(), container + " is made without it.");
                     continue;
                 }
             }
             switch (effectiveMode(hr, machineType)) {
                 case "readonly" -> {
-                    removeExistingDevice(incus, container, deviceNameForMode(hr));
+                    incus.devicesRemoveAll(container, names.held(hr));
                     if (warnIfMissing(hr)) continue;
-                    addReadonlyDevice(incus, container, hr, machineType);
+                    addReadonlyDevice(incus, container, hr, machineType, names.of(hr));
                     noteReadonlyMounted(hr);
                 }
                 case "overlay" -> {
                     requireOverlaySupported(hr);
-                    removeExistingDevice(incus, container, deviceNameForMode(hr));
+                    incus.devicesRemoveAll(container, names.held(hr));
                     if (warnIfMissing(hr)) continue;
-                    addOverlayDevice(incus, container, hr, machineType);
+                    addOverlayDevice(incus, container, hr, machineType, names.of(hr));
                 }
                 case "copy" -> noteVmCopyFallback(hr); // already baked into the template
             }
         }
     }
 
-    private static void removeExistingDevice(IncusClient incus, String container, String devName) {
-        incus.deviceRemove(container, devName);
-    }
-
     public static void removeBuildDevices(IncusClient incus, String container, List<ImageDef.HostResource> resources) {
+        var names = HostDeviceNames.of(resources);
         for (var hr : resources) {
             if ("copy".equals(hr.getMode())) continue;
             try {
@@ -582,7 +672,7 @@ public final class HostResourceSetup {
                     var containerPath = resolveContainerPath(hr.getSource(), hr.getPath());
                     incus.shellExec(container, "umount", containerPath);
                 }
-                incus.deviceRemove(container, deviceNameForMode(hr));
+                incus.deviceRemove(container, names.of(hr));
             } catch (Exception e) {
                 BuildOutput.warn("Could not detach the host resource " + shown(hr.getSource()) + " from the build: "
                         + shown(e.getMessage()));
@@ -703,26 +793,26 @@ public final class HostResourceSetup {
     }
 
     private static void addReadonlyDevice(IncusClient incus, String container, ImageDef.HostResource hr,
-                                          MachineType machineType) {
+                                          MachineType machineType, String deviceName) {
         var containerPath = resolveContainerPath(hr.getSource(), hr.getPath());
         var args = new java.util.ArrayList<>(java.util.List.of(
                 "source=" + translateForVm(expandHostTilde(hr.getSource())),
                 "path=" + containerPath,
                 "readonly=true"));
         addShiftIfSupported(args, machineType, expandHostTilde(hr.getSource()));
-        incus.deviceAdd(container, deviceName(containerPath), "disk", args.toArray(String[]::new));
+        incus.deviceAdd(container, deviceName, "disk", args.toArray(String[]::new));
     }
 
     /** The overlay's read-only lower layer: pure device config, so it is attached before start. */
     private static void addOverlayDevice(IncusClient incus, String container, ImageDef.HostResource hr,
-                                         MachineType machineType) {
+                                         MachineType machineType, String deviceName) {
         var containerPath = resolveContainerPath(hr.getSource(), hr.getPath());
         var devArgs = new java.util.ArrayList<>(java.util.List.of(
                 "source=" + translateForVm(expandHostTilde(hr.getSource())),
                 "path=" + overlayDir(containerPath) + "/lower",
                 "readonly=true"));
         addShiftIfSupported(devArgs, machineType, expandHostTilde(hr.getSource()));
-        incus.deviceAdd(container, overlayDeviceName(containerPath), "disk",
+        incus.deviceAdd(container, deviceName, "disk",
                 devArgs.toArray(String[]::new));
     }
 
