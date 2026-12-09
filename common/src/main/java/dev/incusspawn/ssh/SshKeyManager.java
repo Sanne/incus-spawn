@@ -63,9 +63,17 @@ public final class SshKeyManager {
      * host-key pins there too, which isx then cannot write.
      */
     public static String unreadableKeyAdvice() {
+        return "Run " + String.join(" && ", unreadableKeyCommands()) + " to make isx's SSH files yours again.";
+    }
+
+    /**
+     * The commands of {@link #unreadableKeyAdvice()}, in order, for a frame too narrow for them
+     * joined: each fits a line of its own there.
+     */
+    public static List<String> unreadableKeyCommands() {
         var dir = Container.shellQuote(Environment.sshDir().toString());
         var key = Container.shellQuote(Environment.sshKeyFile().toString());
-        return "Run sudo chown -R \"$USER\" " + dir + " && chmod 600 " + key + " to make isx's SSH files yours again.";
+        return List.of("sudo chown -R \"$USER\" " + dir, "chmod 600 " + key);
     }
 
     /**

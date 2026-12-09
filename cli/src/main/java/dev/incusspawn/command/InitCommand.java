@@ -3839,7 +3839,16 @@ public class InitCommand extends BaseCommand {
     void setupSshKeyPair() {
         try {
             if (!SshKeyManager.exists()) SshKeyManager.ensureKeyPairExists();
-            if (SshKeyManager.ensureSshConfigInclude()) {
+            boolean included = SshKeyManager.ensureSshConfigInclude();
+            // A pair isx counts as present whose private key it cannot read, as a sudo isx leaves
+            // it: every 'ssh <instance>' fails, so init does not say SSH access is ready (#3075)
+            var unreadable = SshKeyManager.unreadableKey();
+            if (unreadable != null) {
+                // Within the step box: the prose wrapped, each command whole on a line of its own
+                BuildOutput.warn("'ssh <instance>' fails: isx cannot read its SSH key.",
+                        fitted("The key is " + unreadable + ". Run these to make isx's SSH files yours again:",
+                                SshKeyManager.unreadableKeyCommands().toArray(String[]::new)));
+            } else if (included) {
                 BuildOutput.ok("SSH access to " + machines() + " ready");
             } else {
                 BuildOutput.warn("'ssh <instance>' does not reach instances yet.",
