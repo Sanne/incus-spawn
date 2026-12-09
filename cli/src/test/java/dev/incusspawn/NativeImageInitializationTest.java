@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeSet;
 import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -41,10 +42,11 @@ class NativeImageInitializationTest {
 
     private static final List<Path> POMS = List.of(Path.of("../pom.xml"), Path.of("pom.xml"), Path.of("../proxy/pom.xml"));
 
-    /** Pom properties through which a platform adds its own arguments to its module's one list. */
-    private static final List<String> PLATFORM_PLACEHOLDERS =
-            List.of("svm.target.name.args", "macos.plist.args", "macos.min.args", "native.march.args", "native.optimization",
-                    "native.pgo.args", "proxy.native.heap.args");
+    /** Each module's one argument list, declared in its {@code resources-filtered/application.properties}. */
+    private static final List<Path> LISTS = List.of(Path.of("src/main/resources-filtered/application.properties"),
+            Path.of("../proxy/src/main/resources-filtered/application.properties"));
+
+    private static final Pattern PLACEHOLDER = Pattern.compile("\\$\\{([^}]+)}");
 
     private static final List<Class<?>> GUARDS =
             List.of(ReachabilityGuardFeature.class, BakedHostStateFeature.class, PlatformRoleFeature.class);
@@ -99,6 +101,38 @@ class NativeImageInitializationTest {
      */
     @Test
     void noPomRedefinesTheListAndPlatformArgumentsJoinIt() throws IOException {
+        // Every pom property a list splices in, read from the lists themselves, so a new one is checked
+        // without being named here.
+        var placeholders = new TreeSet<String>();
+        for (var list : LISTS) {
+            var names = PLACEHOLDER.matcher(rawValue(list));
+            while (names.find()) {
+                placeholders.add(names.group(1));
+            }
+        }
+        assertFalse(placeholders.isEmpty(), "No placeholders read from " + LISTS);
+
+        // A placeholder's value may itself splice in another property, which reaches the list as well.
+        var texts = new ArrayList<String>();
+        for (var pom : POMS) {
+            texts.add(Files.readString(pom));
+        }
+        var pending = new ArrayList<>(placeholders);
+        while (!pending.isEmpty()) {
+            var placeholder = pending.removeLast();
+            for (var text : texts) {
+                var values = Pattern.compile("<" + Pattern.quote(placeholder) + ">([^<]*)</").matcher(text);
+                while (values.find()) {
+                    var nested = PLACEHOLDER.matcher(values.group(1));
+                    while (nested.find()) {
+                        if (placeholders.add(nested.group(1))) {
+                            pending.add(nested.group(1));
+                        }
+                    }
+                }
+            }
+        }
+
         for (var pom : POMS) {
             var text = Files.readString(pom);
             assertFalse(Pattern.compile("<" + Pattern.quote(BUILD_ARGS_PROPERTY) + "[\\s/>]").matcher(text).find(),
@@ -106,7 +140,7 @@ class NativeImageInitializationTest {
                             + " for the builds it applies to. Add platform-specific arguments through a"
                             + " placeholder property the list includes instead.");
 
-            for (var placeholder : PLATFORM_PLACEHOLDERS) {
+            for (var placeholder : placeholders) {
                 var values = Pattern.compile("<" + Pattern.quote(placeholder) + ">([^<]*)</").matcher(text);
                 while (values.find()) {
                     var arguments = splitArguments(values.group(1));
