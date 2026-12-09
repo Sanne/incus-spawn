@@ -54,6 +54,32 @@ nic() {
 
 restricted_on_host() { [ "$(nic "$1")" = isx-proxy-only ]; }
 not_restricted() { [ -z "$(nic "$1")" ]; }
+
+# incus restart, bounded: a guest whose shutdown hangs fails in three minutes, not Incus's ten, and
+# first shows why (#3103). The exit trap deletes the instance, so a later failure dump cannot see it.
+# Three minutes outlasts systemd's default 90 s stop timeout of one unit, so a single stop job systemd
+# ends by itself still passes; units that time out one after another can still exceed it.
+# What each source shows: the jobs systemd still waits on and the guest's processes, when the guest
+# still answers, then Incus's view of the instance, liblxc's log and the guest's console with
+# systemd's shutdown messages.
+# Each source is bounded too, so the dump adds at most about a minute and a half.
+restart_or_dump() {
+    incus restart --timeout 180 "$1" && return 0
+    echo "=== $1 did not restart; what it shows ===" >&2
+    # The guest first: it goes on shutting down after the restart gave up, and may soon not answer
+    echo "--- systemctl list-jobs in $1 ---" >&2
+    timeout 20 bash "$HERE/guest-exec.sh" "$1" -- systemctl list-jobs --no-pager >&2 || true
+    echo "--- processes in $1 ---" >&2
+    timeout 20 bash "$HERE/guest-exec.sh" "$1" -- ps -eo pid,stat,wchan:24,args >&2 || true
+    echo "--- incus info $1 ---" >&2
+    timeout 15 incus info "$1" >&2 || true
+    echo "--- incus info --show-log $1 (liblxc) ---" >&2
+    timeout 15 incus info --show-log "$1" 2>&1 | tail -100 >&2 || true
+    echo "--- incus console --show-log $1 (the guest's console) ---" >&2
+    timeout 15 incus console --show-log "$1" 2>&1 | tail -200 >&2 || true
+    return 1
+}
+
 # A few tries: a branch that just took the address of one deleted moments before can wait on the
 # bridge's neighbour entry for the old one. A positive check may retry; the no-egress checks never do.
 reaches_internet() {
@@ -148,7 +174,7 @@ restricted "$STARTED" "after isx branch"
 check "after isx branch: root in the guest gains nothing from another address" no_egress_from_another_address "$STARTED"
 
 echo "=== After a restart isx did not make (#1311) ==="
-incus restart "$STARTED"
+restart_or_dump "$STARTED"
 wait_for_ipv4 "$STARTED"
 restricted "$STARTED" "after incus restart"
 

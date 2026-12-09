@@ -26,6 +26,9 @@ class GuestExecScriptTest {
     private static final Pattern RAW_EXEC = Pattern.compile("\\bincus exec\\b");
     private static final Pattern CURL_FAILS_IN_GUEST =
             Pattern.compile("(?ms)^curl_fails_in_guest\\(\\) \\{$.*?^}$");
+    private static final Pattern BOUNDED = Pattern.compile("(?m)^bounded \\d+s: (.*)$");
+    private static final Pattern RESTART_OR_DUMP =
+            Pattern.compile("(?ms)^restart_or_dump\\(\\) \\{$.*?^}$");
 
     @TempDir
     Path dir;
@@ -95,6 +98,54 @@ class GuestExecScriptTest {
             assertEquals(1, result.exitCode, "exit " + status + " passed as blocked egress:\n" + result.output);
             assertTrue(result.output.contains("curl in box exited " + status), result.output);
         }
+    }
+
+    @Test
+    void aRestartThatHangsFailsAndShowsTheGuest() throws Exception {
+        // #3103: a guest's shutdown hung, and the instance was deleted before anything showed why
+        var result = restartOrDump("""
+                #!/bin/bash
+                case "$1" in
+                    restart) [ "$2 $3" = "--timeout 180" ] || { echo "unbounded: $*" >&2; exit 2; }
+                             echo 'Error: Failed shutting down instance, status is "Running"' >&2; exit 1 ;;
+                    console) echo "console: A stop job is running for hung.service" ;;
+                    exec) echo "in guest: $*" ;;
+                    *) echo "ran: incus $*" ;;
+                esac
+                """);
+        assertEquals(1, result.exitCode, result.output);
+        assertTrue(result.output.contains("A stop job is running for hung.service"), result.output);
+        assertTrue(result.output.contains("in guest: exec box -- systemctl list-jobs"), result.output);
+        assertTrue(result.output.contains("ran: incus info --show-log box"), result.output);
+        assertTrue(result.output.contains("ran: incus info box"), result.output);
+        assertTrue(result.output.contains("in guest: exec box -- ps"), result.output);
+        // Each source of the dump is bounded, so a hung read cannot stretch the failure
+        for (var source : new String[] {"incus info box", "incus info --show-log box",
+                "incus console --show-log box", "guest-exec.sh box -- systemctl list-jobs",
+                "guest-exec.sh box -- ps"}) {
+            assertTrue(BOUNDED.matcher(result.output).results().anyMatch(m -> m.group(1).contains(source)),
+                    source + " ran without a bound:\n" + result.output);
+        }
+    }
+
+    @Test
+    void aRestartThatWorksShowsNothing() throws Exception {
+        var result = restartOrDump("#!/bin/bash\n[ \"$*\" = \"restart --timeout 180 box\" ] || { echo \"unexpected: $*\"; exit 2; }\n");
+        assertEquals(0, result.exitCode, result.output);
+        assertEquals("", result.output.strip());
+    }
+
+    /** test-proxy-only.sh's restart_or_dump of an instance named box, against the given incus. */
+    private Result restartOrDump(String incus) throws Exception {
+        var script = Files.readString(SCRIPTS.resolve("test-proxy-only.sh"));
+        var function = RESTART_OR_DUMP.matcher(script);
+        assertTrue(function.find(), "test-proxy-only.sh must define restart_or_dump");
+        // macOS has no timeout(1); the script runs only on Linux hosts, so a stand-in says which
+        // command it bounds and runs it
+        var bin = Files.createDirectories(dir.resolve("bin"));
+        Files.writeString(bin.resolve("timeout"), "#!/bin/bash\necho \"bounded $1s: ${*:2}\" >&2\nshift\nexec \"$@\"\n");
+        bin.resolve("timeout").toFile().setExecutable(true);
+        return run(incus, "HERE=\"" + SCRIPTS + "\"\n" + function.group() + "\nrestart_or_dump box");
     }
 
     /** test-proxy-only.sh's curl_fails_in_guest, against an incus whose exec exits with the status. */
