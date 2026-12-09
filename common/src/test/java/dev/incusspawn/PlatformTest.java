@@ -50,6 +50,20 @@ class PlatformTest {
         assertNull(Platform.bundleIdIn("\"CFBundleIdentifier\"=[ NULL ]\n"));
     }
 
+    /** macOS 27's lsappinfo prints a block with {@code bundleID="<id>"} for {@code -only bundleid}. */
+    @Test
+    void theFrontAppIsReadFromMacOs27Output() {
+        var front = """
+                [ NULL ]  ASN:0x0-0xaf5af5: (in front)\s
+                    bundleID="com.jetbrains.gateway"
+                    bundle path=[ NULL ]\s
+                    executable path=[ NULL ]\s
+                 !cgsConnection !signalled type=[ NULL ]  flavor=[ NULL ]  Version=[ NULL ]  Arch=!!none\s
+                """;
+        assertEquals("com.jetbrains.gateway", Platform.bundleIdIn(front));
+        assertNull(Platform.bundleIdIn(front.replace("\"com.jetbrains.gateway\"", "[ NULL ]")));
+    }
+
     /** An attempt never takes the screen from an app the person switched to after the URL opened. */
     @Test
     void anAppIsBroughtForwardOnlyOverTheAppThatWasInFront() {
