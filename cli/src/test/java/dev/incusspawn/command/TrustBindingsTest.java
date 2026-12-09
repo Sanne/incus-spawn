@@ -90,17 +90,19 @@ class TrustBindingsTest {
         var script = writtenScripts(incus).getFirst();
         assertTrue(script.startsWith("sh -c set -e\n"), script);
         Files.createDirectories(root.resolve("bin"));
-        Files.writeString(root.resolve("bin/systemctl"), "#!/bin/sh\necho \"$*\" > " + root.resolve("enabled") + "\n");
+        // systemctl enable says what it linked on stderr, agentuser's frame, unless --quiet
+        Files.writeString(root.resolve("bin/systemctl"), "#!/bin/sh\necho \"$*\" > " + root.resolve("enabled")
+                + "\ncase \"$1 $2\" in 'enable --quiet') ;; *) echo 'Created symlink /etc/x.path' >&2 ;; esac\n");
         root.resolve("bin/systemctl").toFile().setExecutable(true);
-        var run = new ProcessBuilder("sh", "-c", script.substring("sh -c ".length())
-                .replace("'/usr/", "'" + root + "/usr/").replace("'/etc/", "'" + root + "/etc/"))
-                .redirectErrorStream(true);
-        run.environment().put("PATH", root.resolve("bin") + ":" + System.getenv("PATH"));
-        var process = run.start();
-        process.getOutputStream().close();
-        var output = new String(process.getInputStream().readAllBytes());
-        process.waitFor();
-        assertEquals(0, process.exitValue(), output);
+        var guestScript = script.substring("sh -c ".length())
+                .replace("'/usr/", "'" + root + "/usr/").replace("'/etc/", "'" + root + "/etc/")
+                // Here as this user: no agentuser to switch to
+                .replace("su - agentuser -c ", "sh -c ");
+        var run = runScript(root, guestScript);
+        assertEquals(0, run.exitCode(), run.toString());
+        var frames = GuestProvisioning.trustHelperResults(run);
+        assertEquals(2, frames.size(), run.toString());
+        assertTrue(frames.stream().noneMatch(f -> f.stdout().contains("Created symlink")), frames.toString());
 
         var helper = root.resolve(GuestProvisioning.TRUST_HELPER_PATH.substring(1));
         assertTrue(Files.isExecutable(helper));
@@ -111,7 +113,41 @@ class TrustBindingsTest {
         for (var unit : List.of("system.path", "system.service", "home.path", "home.service")) {
             assertTrue(Files.exists(root.resolve("etc/systemd/system/isx-trust-" + unit)), unit);
         }
-        assertEquals("enable isx-trust-system.path isx-trust-home.path", Files.readString(root.resolve("enabled")).strip());
+        assertEquals("enable --quiet isx-trust-system.path isx-trust-home.path", Files.readString(root.resolve("enabled")).strip());
+    }
+
+    @Test
+    void aWriteThatFailsFailsTheBindWithWhatItSaid(@TempDir Path root) throws Exception {
+        var incus = mock(IncusClient.class);
+        new GuestProvisioning.TrustBinding(recordingContainer(incus)).bindTrustStores();
+        Files.createDirectories(root.resolve("bin"));
+        Files.writeString(root.resolve("bin/systemctl"), "#!/bin/sh\necho 'Failed to enable unit' >&2\nexit 1\n");
+        root.resolve("bin/systemctl").toFile().setExecutable(true);
+
+        var run = runScript(root, writtenScripts(incus).getFirst().substring("sh -c ".length())
+                .replace("'/usr/", "'" + root + "/usr/").replace("'/etc/", "'" + root + "/etc/"));
+
+        assertEquals(1, run.exitCode(), run.toString());
+        assertTrue(run.stderr().contains("Failed to enable unit"), run.toString());
+        assertEquals("", run.stdout(), "no helper ran after the failed write");
+    }
+
+    private static IncusClient.ExecResult runScript(Path root, String script) throws Exception {
+        var run = new ProcessBuilder("sh", "-c", script);
+        run.environment().put("PATH", root.resolve("bin") + ":" + System.getenv("PATH"));
+        var process = run.start();
+        process.getOutputStream().close();
+        var err = new java.io.ByteArrayOutputStream();
+        var drain = Thread.ofVirtual().start(() -> {
+            try {
+                process.getErrorStream().transferTo(err);
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        });
+        var out = new String(process.getInputStream().readAllBytes());
+        drain.join();
+        return new IncusClient.ExecResult(process.waitFor(), out, err.toString());
     }
 
     @Test
@@ -236,7 +272,7 @@ class TrustBindingsTest {
         assertTrue(all.contains("WantedBy=paths.target"), all);
         assertTrue(all.contains("Type=oneshot\nExecStart=/usr/local/bin/isx-trust --settle /usr/lib/jvm /opt /usr/local\n"), all);
         assertTrue(all.contains("Type=oneshot\nUser=agentuser\nExecStart=/usr/local/bin/isx-trust --settle /home/agentuser/opt "), all);
-        assertTrue(all.contains("systemctl enable isx-trust-system.path isx-trust-home.path"), all);
+        assertTrue(all.contains("systemctl enable --quiet isx-trust-system.path isx-trust-home.path"), all);
     }
 
     @Test
