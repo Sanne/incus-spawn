@@ -214,9 +214,10 @@ public final class McpClientRegistration {
     /**
      * Shell defining {@code isx_as_agent}: runs its arguments as the agent, never as root, since
      * the agent can replace anything in its home, {@code claude} included. A clean environment,
-     * no stdin, and a bound on how long it may take.
+     * no stdin, and a bound on how long it may take: killed a second after its {@code SIGTERM} when
+     * it ignores that, so the delivery's limit can count on the bound.
      */
-    static final String AS_AGENT = "isx_as_agent() { (cd " + AGENT_HOME + " && timeout 10 runuser -u agentuser -- env -i HOME="
+    static final String AS_AGENT = "isx_as_agent() { (cd " + AGENT_HOME + " && timeout -k 1 10 runuser -u agentuser -- env -i HOME="
             + AGENT_HOME + " PATH=" + String.join(":", AGENT_PATH) + " DISABLE_AUTOUPDATER=1 \"$@\")"
             + " </dev/null; }; ";
 
