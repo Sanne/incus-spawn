@@ -231,7 +231,7 @@ public final class SshKeyManager {
             var tmp = dev.incusspawn.incus.Container.shellQuote(Environment.sshPubKeyFile() + ".new");
             throw new RuntimeException("isx kept its SSH key " + key
                     + " but could not derive its public key: " + e.getMessage() + ". "
-                    + "Run ssh-keygen -y -f " + quoted + " > " + tmp + " && mv " + tmp + " " + pub
+                    + "Run ssh-keygen -y -f " + quoted + " > " + tmp + " && mv " + tmp + " " + pub + " || rm -f " + tmp
                     + " to write the public key yourself.", e);
         } finally {
             if (tmpPub != null) {
