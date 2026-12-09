@@ -284,8 +284,30 @@ class HostResourceSetupTest {
                 () -> HostResourceSetup.applyForInstance(incus, "b", List.of(
                         new ImageDef.HostResource(System.getProperty("java.io.tmpdir"), "/opt/ok", "readonly"),
                         new ImageDef.HostResource("~/src", "/etc/x", "overlay")),
-                        dev.incusspawn.incus.MachineType.CONTAINER));
+                        dev.incusspawn.incus.MachineType.CONTAINER, null));
         org.mockito.Mockito.verifyNoInteractions(incus);
+    }
+
+    @Test
+    void applyForInstanceRemovesOnlyADeviceItsReadHolds(@org.junit.jupiter.api.io.TempDir Path shared) {
+        var hr = new ImageDef.HostResource(shared.toString(), "/home/agentuser/shared", "readonly");
+        var device = HostResourceSetup.deviceName("/home/agentuser/shared");
+        var held = io.hyperfoil.tools.jjq.value.JqValues.parseStrict(
+                "{\"devices\":{\"" + device + "\":{\"type\":\"disk\"}}}");
+        var bare = io.hyperfoil.tools.jjq.value.JqValues.parseStrict("{\"devices\":{}}");
+
+        var incus = org.mockito.Mockito.mock(dev.incusspawn.incus.IncusClient.class);
+        HostResourceSetup.applyForInstance(incus, "b", List.of(hr), dev.incusspawn.incus.MachineType.CONTAINER, held);
+        org.mockito.Mockito.verify(incus).devicesRemoveAll("b", List.of(device));
+
+        // Removing a device the read does not hold would read the instance again for nothing
+        var fresh = org.mockito.Mockito.mock(dev.incusspawn.incus.IncusClient.class);
+        HostResourceSetup.applyForInstance(fresh, "b", List.of(hr), dev.incusspawn.incus.MachineType.CONTAINER, bare);
+        org.mockito.Mockito.verify(fresh, org.mockito.Mockito.never()).devicesRemoveAll(
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any());
+        org.mockito.Mockito.verify(fresh).deviceAdd(org.mockito.ArgumentMatchers.eq("b"),
+                org.mockito.ArgumentMatchers.eq(device), org.mockito.ArgumentMatchers.eq("disk"),
+                org.mockito.ArgumentMatchers.any(String[].class));
     }
 
     @Test

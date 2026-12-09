@@ -1492,7 +1492,7 @@ public final class InstanceLifecycle {
         var hostResources = HostResourceSetup.deserialize(hrJson);
         if (!hostResources.isEmpty()) {
             BuildOutput.step("Applying host resources.");
-            HostResourceSetup.applyForInstance(incus, name, hostResources, machineType);
+            HostResourceSetup.applyForInstance(incus, name, hostResources, machineType, instance);
         }
 
         if (instanceType == InstanceType.INSTANCE) {

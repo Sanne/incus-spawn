@@ -630,9 +630,12 @@ public final class HostResourceSetup {
      * Re-attach a template's host resources to a new branch, while it is still stopped. A mount
      * target that is no longer allowed ({@link #requireAllowedMountTarget}) fails the branch: the
      * template was built before the rule existed, and a rebuild reports how to fix it.
+     *
+     * <p>{@code instance} is a read of the branch made since its copy, or null: a device that read
+     * does not hold is not removed, since removing one reads the instance again to find it absent.
      */
     public static void applyForInstance(IncusClient incus, String container, List<ImageDef.HostResource> resources,
-                                        MachineType machineType) {
+                                        MachineType machineType, JqValue instance) {
         resources.forEach(HostResourceSetup::requireAllowedMountTarget);
         var names = HostDeviceNames.of(resources);
         for (var hr : resources) {
@@ -640,27 +643,40 @@ public final class HostResourceSetup {
                 try {
                     verifyConfined(hr);
                 } catch (HostPathOutsideProjectException e) {
-                    incus.devicesRemoveAll(container, names.held(hr));
+                    removeHeldDevices(incus, container, instance, names.held(hr));
                     BuildOutput.warn(e.getMessage(), container + " is made without it.");
                     continue;
                 }
             }
             switch (effectiveMode(hr, machineType)) {
                 case "readonly" -> {
-                    incus.devicesRemoveAll(container, names.held(hr));
+                    removeHeldDevices(incus, container, instance, names.held(hr));
                     if (warnIfMissing(hr)) continue;
                     addReadonlyDevice(incus, container, hr, machineType, names.of(hr));
                     noteReadonlyMounted(hr);
                 }
                 case "overlay" -> {
                     requireOverlaySupported(hr);
-                    incus.devicesRemoveAll(container, names.held(hr));
+                    removeHeldDevices(incus, container, instance, names.held(hr));
                     if (warnIfMissing(hr)) continue;
                     addOverlayDevice(incus, container, hr, machineType, names.of(hr));
                 }
                 case "copy" -> noteVmCopyFallback(hr); // already baked into the template
             }
         }
+    }
+
+    /**
+     * Removes those of {@code names} that {@code instance}, a read since anything else changed its
+     * devices, holds; with no read, all of them. Each removal reads and writes the instance, so a
+     * name the read does not hold is left alone.
+     */
+    private static void removeHeldDevices(IncusClient incus, String container, JqValue instance,
+                                          java.util.Collection<String> names) {
+        var held = names.stream()
+                .filter(name -> instance == null || !instance.path("devices").path(name).isMissingNode())
+                .toList();
+        if (!held.isEmpty()) incus.devicesRemoveAll(container, held);
     }
 
     public static void removeBuildDevices(IncusClient incus, String container, List<ImageDef.HostResource> resources) {

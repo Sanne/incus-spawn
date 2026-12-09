@@ -64,7 +64,7 @@ class HostResourceNotesTest {
         assertQuoted(notesOf(() -> HostResourceSetup.applyForBuild(incus, build,
                 List.of(hr), MachineType.CONTAINER)), "Mounted ");
         assertQuoted(notesOf(() -> HostResourceSetup.applyForInstance(incus, "i", List.of(hr),
-                MachineType.CONTAINER)), "Mounted ");
+                MachineType.CONTAINER, null)), "Mounted ");
     }
 
     @Test
@@ -88,7 +88,7 @@ class HostResourceNotesTest {
                     List.of(collect(mode)), MachineType.CONTAINER)), "The host resource ", " is not on the host");
         }
         assertQuoted(warningsOf(() -> HostResourceSetup.applyForInstance(incus, "i", List.of(collect("readonly")),
-                MachineType.CONTAINER)), "The host resource ", " is not on the host");
+                MachineType.CONTAINER, null)), "The host resource ", " is not on the host");
     }
 
     @Test
