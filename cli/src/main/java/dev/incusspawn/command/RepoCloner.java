@@ -993,9 +993,10 @@ class RepoCloner {
     /** The label of a command still failing on an untrusted certificate after isx-trust. */
     static final String STILL_UNTRUSTED = "still untrusted after isx-trust";
 
-    /** What is left once isx-trust bound the landing directories, added to the command's output. */
-    static final String UNTRUSTED_AFTER_BIND = "isx-trust bound the runtimes in its landing directories, and the"
-            + " command still met an untrusted certificate. A runtime elsewhere needs `isx-trust <dir>` in the"
+    /** What is left once isx-trust ran on the landing directories, added to the command's output. */
+    static final String UNTRUSTED_AFTER_BIND = "isx-trust ran on the runtimes in its landing directories, and the"
+            + " command still met an untrusted certificate. A runtime it could not bind there stays untrusted until"
+            + " the cause isx-trust names is fixed. A runtime elsewhere needs `isx-trust <dir>` in the"
             + " prime, before the command that uses it. A JVM daemon the first run started (Gradle, mvnd) keeps"
             + " its old store until it stops: run `./gradlew --stop` first. Otherwise the server's own"
             + " certificate is not trusted.";
