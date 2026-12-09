@@ -10,7 +10,7 @@ import java.util.List;
 
 /**
  * What isx does on the host for an instance whose template installs a given tool (#1720): the host
- * half of a tool, such as registering the instance with the host's herdr. The guest half is the
+ * half of a tool, such as registering the instance with the host's herdr or hc. The guest half is the
  * tool's own definition. This is the case of an orchestrator with no lifecycle hooks of its own,
  * which only knows a list of machines: isx tells it about the instances it should list.
  *
@@ -54,6 +54,14 @@ public interface HostIntegration {
     String shownName();
 
     /**
+     * How the instance details name what registered the instance: the {@link #tool}, unless two
+     * integrations share one, as herdr's two programs do.
+     */
+    default String registeredAs() {
+        return tool();
+    }
+
+    /**
      * After the instance was deleted, whatever its template: its config is gone. Never throws.
      * Returns whether it removed the instance from the tool, which the caller says once its own
      * live step has ended, as the first start said it added it; a warning goes to {@code out}.
@@ -82,6 +90,7 @@ public interface HostIntegration {
     /** The built-in host integrations; the directory is looked up per call, never at image build time. */
     List<HostIntegration> BUILT_IN = List.of(
             new HerdrIntegration(HostCommands.SYSTEM, dev.incusspawn.Environment::herdrMachinesDir),
+            new HcIntegration(HostCommands.SYSTEM, dev.incusspawn.Environment::hcMachinesDir),
             new RexIntegration(HostCommands.SYSTEM, dev.incusspawn.Environment::rexHostsDir));
 
     /** {@link #started} of every integration whose tool the instance's build installed. */
@@ -94,9 +103,9 @@ public interface HostIntegration {
         }
     }
 
-    /** The tools whose host integration registered {@code name}, in {@link #BUILT_IN} order. */
+    /** The {@link #registeredAs} names of the host integrations that registered {@code name}, in {@link #BUILT_IN} order. */
     static List<String> registeredWith(String name) {
-        return BUILT_IN.stream().filter(integration -> integration.registered(name)).map(HostIntegration::tool).toList();
+        return BUILT_IN.stream().filter(integration -> integration.registered(name)).map(HostIntegration::registeredAs).toList();
     }
 
     /** {@link #stopping} of every integration: what it recorded for the instance decides, not its build. */

@@ -34,7 +34,7 @@ isx works with each of these tools and recommends none over the others, so the t
 
 | Tool | What it gives you | Where to start |
 |------|-------------------|----------------|
-| herdr | Agents in terminal workspaces, with each instance added to herdr as a machine | [Use herdr with isx sandboxes](herdr.md) |
+| herdr | Agents in terminal workspaces, with each instance added to herdr and to its core, `hc`, as a machine | [Use herdr with isx sandboxes](herdr.md) |
 | Orca | Each Orca workspace in an instance, created and destroyed with it | [Run Orca workspaces in isx sandboxes](orca.md) |
 | Rex | A terminal multiplexer on your host that reaches a session in each instance | [Rex](../INTEGRATIONS.md#rex) |
 | tmux | Sessions inside the instance that outlive your terminal | [Sessions in tmux](../TOOLS.md#sessions-in-tmux) |

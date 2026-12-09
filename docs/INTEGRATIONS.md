@@ -36,6 +36,16 @@ Starting the instance with isx enables the machine again.
 So does enabling it in herdr, and herdr's connection then starts the instance.
 If the instance stops without isx, for example when its guest shuts down, the machine stays enabled and an open herdr starts the instance again.
 
+### herdr's core, hc
+
+herdr's core is the `hc` command, and the herdr desktop app shows what it runs.
+When the host has `hc`, isx adds each instance to it as a machine under the instance's name, and removes the machine on destroy.
+isx never removes or replaces a machine you added to `hc` yourself, even one with the instance's name.
+
+A stopped instance stays stopped, since `hc` reaches it through `ssh <name>`, which never starts one.
+`hc` reconnects to the instance by itself after you start it with isx.
+A host with both herdr and `hc` gets each instance in both.
+
 ## Rex
 
 [Rex](https://pkgs.superlogical.com/rex/) is a terminal multiplexer whose client lists hosts and reaches their sessions over SSH.

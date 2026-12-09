@@ -36,7 +36,7 @@ The last column links to what each one sets up in an instance.
 | `starship` | Starship cross-shell prompt with an isx indicator | [Shell prompt](#shell-prompt-starship) |
 | `tmux` | Terminal multiplexer with isx session integration | [tmux sessions](#sessions-in-tmux) |
 | `zmx` | zmx: session attach/detach for the terminal | [zmx sessions](#terminal-session-persistence-zmx) |
-| `herdr` | herdr terminal workspace manager, with each instance added to the host's herdr | [herdr](#agents-from-the-hosts-herdr) |
+| `herdr` | herdr terminal workspace manager and its core, `hc`, with each instance added to the host's herdr and `hc` | [herdr](#agents-from-the-hosts-herdr) |
 | `rex` | Rex terminal multiplexer, with each instance added to the host's Rex | [Rex](#rex-sessions-from-the-hosts-rex) |
 | `orca` | What the Orca agent orchestrator needs to run its server over SSH | [Orca](#orca-workspaces) |
 | `headroom` | Headroom context optimization for Claude Code | [Headroom](#context-optimization-headroom) |
@@ -692,7 +692,7 @@ To index a repository a parent template clones, see [More prime commands in a ch
 ### Agents from the host's herdr
 
 [herdr](https://herdr.dev) runs coding agents in terminal workspaces, on your machine or on SSH machines it lists.
-The `herdr` tool installs herdr in the template, so the host's herdr never offers to install it over SSH.
+The `herdr` tool installs herdr and herdr's core, the `hc` command, in the template, so neither host program installs itself over SSH.
 It also adds `sshd`, which herdr connects through.
 
 ```yaml
@@ -708,6 +708,12 @@ herdr then lists the instance by its name, and `herdr --machine <name> agent lis
 
 When isx stops the instance, it disables the machine in herdr, so herdr does not start it again.
 Its next start through isx enables it.
+
+When `hc` is installed on the host, isx adds each instance to `hc` as a machine the same way, and removes it on destroy.
+The herdr desktop app runs on `hc`, so it lists the instance too.
+
+`hc` does not start a stopped instance, and reconnects to it by itself after isx starts it.
+A host with both programs gets the instance in both.
 
 isx never adds an instance of a template built from project-local definitions.
 

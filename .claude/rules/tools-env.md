@@ -230,7 +230,7 @@ The path units watch the same two tables, so a new landing directory is one line
 
 # Host integrations
 
-A tool may have a host half: what isx does on the host for an instance whose build installed it (#1720), such as the `herdr` tool adding each instance to the host's herdr as an SSH machine.
+A tool may have a host half: what isx does on the host for an instance whose build installed it (#1720), such as the `herdr` tool adding each instance to the host's herdr and `hc` as an SSH machine.
 It is a `HostIntegration` (`common/lifecycle`), built-in Java only and listed in `HostIntegration.BUILT_IN`, never declared by a definition: a tool a cloned repository ships must not make isx run host commands.
 An instance whose build used a project-local definition, or whose lineage is untrusted, gets none (`HostIntegration.trusted`), since a project-local tool may share a built-in's name.
 `started` runs at the end of a branch's start (`BranchFlow.create`) and in `InstancePrep.readyForUse`, so every start for use reaches it; `done(name)` is asked first and must cost nothing once done.
@@ -243,6 +243,10 @@ herdr is asked only when `ssh <name>` reaches the instance through isx's SSH con
 `stopping` runs before every stop isx makes, under its mark (`HostIntegration.stoppingAll`, or `stopAll` around a bare stop: `StopCommand`, the TUI's `stopInBackground` and its stop before a rename, `IncusInstanceBackend.stop` and `stopIfHeldBy`), and `stopFailed` after one that failed while the instance still runs (#2041).
 herdr's disables the recorded machine and adds `disabled` as the record's third line, so herdr does not reconnect and start the instance again; `done` is then false, and the next start's `started` enables it once and drops the line.
 A new stop path calls the same hook, and its cost with nothing to do is one read of the record.
+hc's (`HcIntegration`, records in `Environment.hcMachinesDir()`) is the same tool's second host half, for herdr's core, `hc`, which the herdr desktop app runs on; it runs alone when the host has only `hc`, and beside herdr's when it has both, each with its own records and machine ids.
+It runs `hc machine add <name> --name <name> --install --json` and reads hc's last JSON line, since `HostCommands` merges stderr, where hc writes its errors; the record is the id hc reported, `-` (an untrusted build, a name the user's machine has, a second failed add) or `retry`.
+Its target is the instance's own Host block, never the start alias: hc's core reconnects to a lost machine by itself and cannot be told to leave one alone, so the alias would start every stopped instance again, and it has no `stopping`.
+hc's id is the remote core's, which a copy of the instance shares, so a machine is isx's only with the recorded id and the instance's name as its target; `destroyed` removes it by the name hc lists now, and without hc on the PATH the id moves to `.orphaned/<id>`, holding the instance's name, as herdr's does.
 Rex's (`RexIntegration`, #2647, records in `Environment.rexHostsDir()`) runs `rex hosts add <name> ssh://<name>` and records the id `rex hosts list --json` gives it, `-` or `retry`.
 Its endpoint is the instance's own Host block, never the start alias, since Rex cannot be told to leave a stopped instance alone, so it has no `stopping`.
 It runs `rex` only once `rex version` names Superlogical's Rex (`rex <version>` and an `api: revision` line), since Debian's and CPAN's `rex` is a Perl tool that loads `./Rexfile` as code, and always in `.cwd` under the records directory (`HostCommands.run(timeout, command, directory)`), never isx's own working directory.

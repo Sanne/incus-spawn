@@ -18,10 +18,11 @@ import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 /**
- * The host half of the {@code herdr} tool (#1720): an instance whose template installs herdr is
- * added to the host's herdr as an SSH machine on its first start, and removed when it is
+ * The {@code herdr} half of the {@code herdr} tool (#1720): an instance whose template installs herdr is
+ * added to the host's herdr terminal app as an SSH machine on its first start, and removed when it is
  * destroyed, so the user never runs {@code herdr machine add} and herdr never installs itself
- * over SSH (the tool did). Only when the host has {@code herdr} on its {@code PATH}.
+ * over SSH (the tool did). Only when the host has {@code herdr} on its {@code PATH};
+ * {@link HcIntegration} does the same for herdr's core, {@code hc}, which the herdr desktop app runs on.
  *
  * <p>The machine's SSH target is the instance's {@link SshKeyManager#startAlias}, whose Host block in
  * isx's managed SSH config starts a stopped instance (#2038): herdr keeps its machines across a stop
