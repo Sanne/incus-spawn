@@ -62,6 +62,10 @@ The overlay directory structure mirrors the container path directly under `/var/
 ```
 
 Incus disk device names are derived from the container path for readability (e.g. `hr-home-agentuser--m2-repository`).
+That name turns every character but a letter or digit into `-`, so two paths that differ only in punctuation, such as `a.b` and `a-b`, would share one device and lose a mount (#3100).
+Such resources each take the name shortened and ended with a hash of their container path (`HostResourceSetup.HostDeviceNames`).
+An older instance holds one device under the shared name: a branch removes it, and a start removes it when its own source is gone.
+Every other resource keeps its readable name, so existing templates and instances need no change, at the cost of a name that depends on the whole list.
 They are removed from stopped templates to avoid host-path dependencies and re-attached at branch time.
 
 ### Devices are attached before start
