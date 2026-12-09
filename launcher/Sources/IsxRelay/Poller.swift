@@ -79,6 +79,12 @@ final class Poller: @unchecked Sendable {
         _ = isx_epoll_ctl(epfd, op, fd, mask)
     }
 
+    /// Both sides of a connection: epoll takes one descriptor a call.
+    func update(_ first: (fd: Int32, old: Watch, new: Watch), _ second: (fd: Int32, old: Watch, new: Watch)) {
+        update(fd: first.fd, from: first.old, to: first.new)
+        update(fd: second.fd, from: second.old, to: second.new)
+    }
+
     func watchPeerClose(fd: Int32) {
         // Watching EPOLLRDHUP without EPOLLIN detects peer close even with unread bytes in the
         // receive buffer, without waking on unread data while the client waits for room.
@@ -105,8 +111,10 @@ final class Poller: @unchecked Sendable {
             let ev = events[index]
             let fd = ev.fd
             if fd == wakeFd {
+                // Not a semaphore eventfd: one read takes the whole count and resets it to zero,
+                // so a second read would only fail with EAGAIN.
                 var drained: UInt64 = 0
-                while Glibc.read(wakeFd, &drained, MemoryLayout<UInt64>.size) > 0 {}
+                _ = Glibc.read(wakeFd, &drained, MemoryLayout<UInt64>.size)
                 handle(.wakeup)
             } else {
                 let flags = ev.events
@@ -163,36 +171,46 @@ final class Poller: @unchecked Sendable {
     }
 
     func update(fd: Int32, from old: Watch, to new: Watch) {
-        guard old != new else { return }
-        var changes = (KEvent(), KEvent())
-        var count: Int32 = 0
-        if old.contains(.read) != new.contains(.read) {
-            let ev = KEvent(
-                ident: UInt(fd),
-                filter: Int16(EVFILT_READ),
-                flags: UInt16(new.contains(.read) ? EV_ADD : EV_DELETE),
-                fflags: 0,
-                data: 0,
-                udata: nil
-            )
-            changes.0 = ev
-            count += 1
-        }
-        if old.contains(.write) != new.contains(.write) {
-            let ev = KEvent(
-                ident: UInt(fd),
-                filter: Int16(EVFILT_WRITE),
-                flags: UInt16(new.contains(.write) ? EV_ADD : EV_DELETE),
-                fflags: 0,
-                data: 0,
-                udata: nil
-            )
-            if count == 0 { changes.0 = ev } else { changes.1 = ev }
-            count += 1
-        }
-        withUnsafePointer(to: &changes) { ptr in
-            ptr.withMemoryRebound(to: KEvent.self, capacity: 2) {
-                _ = keventCall(kq, $0, count, nil, 0, nil)
+        update((fd: fd, old: old, new: new), (fd: -1, old: [], new: []))
+    }
+
+    /// Both sides of a connection in one `kevent` call. Each change carries `EV_RECEIPT`, so a
+    /// change that fails is reported in a receipt of its own and the changes after it are still
+    /// applied, and the call returns the receipts without taking any pending event.
+    func update(_ first: (fd: Int32, old: Watch, new: Watch), _ second: (fd: Int32, old: Watch, new: Watch)) {
+        var changes = (KEvent(), KEvent(), KEvent(), KEvent())
+        var receipts = (KEvent(), KEvent(), KEvent(), KEvent())
+        var count = 0
+        withUnsafeMutablePointer(to: &changes) { changeTuple in
+            changeTuple.withMemoryRebound(to: KEvent.self, capacity: 4) { list in
+                func change(_ fd: Int32, _ filter: Int32, _ watched: Bool) {
+                    list[count] = KEvent(
+                        ident: UInt(fd),
+                        filter: Int16(filter),
+                        flags: UInt16((watched ? EV_ADD : EV_DELETE) | EV_RECEIPT),
+                        fflags: 0,
+                        data: 0,
+                        udata: nil
+                    )
+                    count += 1
+                }
+                func side(_ fd: Int32, _ old: Watch, _ new: Watch) {
+                    guard fd >= 0 else { return }
+                    if old.contains(.read) != new.contains(.read) {
+                        change(fd, Int32(EVFILT_READ), new.contains(.read))
+                    }
+                    if old.contains(.write) != new.contains(.write) {
+                        change(fd, Int32(EVFILT_WRITE), new.contains(.write))
+                    }
+                }
+                side(first.fd, first.old, first.new)
+                side(second.fd, second.old, second.new)
+                guard count > 0 else { return }
+                withUnsafeMutablePointer(to: &receipts) { receiptTuple in
+                    receiptTuple.withMemoryRebound(to: KEvent.self, capacity: 4) { out in
+                        _ = keventCall(kq, list, Int32(count), out, Int32(count), nil)
+                    }
+                }
             }
         }
     }

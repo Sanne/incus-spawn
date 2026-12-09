@@ -403,6 +403,11 @@ So the code that decides when a connection ends is the same in both places.
   A direction waits for its source to be readable or, while bytes it read are still unwritten, for its destination to be writable.
   When neither direction watches a descriptor, it is removed from `epoll` or `kqueue`.
   A side that closed is reported on every `epoll_wait` even with an empty event mask, so leaving it registered while its unwritten bytes wait would spin (`testWhatAHostSentBeforeClosingWaitsForAGuestThatReadsLate`).
+  When a connection ends, the guest's descriptor is removed before `hangUp`, because on a Mac `hangUp` closes it later, on the main queue.
+  The client's descriptor is removed by its `close()` alone: the relay accepted it and never duplicates it, and both `epoll` and `kqueue` drop a descriptor whose last copy is closed.
+- **Only the hand-over that finds the loop's inbox empty wakes the loop.**
+  The accept loop, a dial and a grant of room hand their connection to the loop through one inbox under a mutex, and the loop takes the inbox whole after every wait, before it waits again.
+  So while the inbox holds anything, a wake is still pending or the loop has yet to take the inbox, and a hand-over to a non-empty inbox needs no wake of its own (`testConnectionsHandedOverFromManyThreadsAtOnceAreAllServed`).
 - **Long-lived threads are never a Dispatch queue's.**
   Each accept loop and event loop runs on a pthread of its own, because a Dispatch queue's pool is bounded and long-lived waiters would starve other work.
   When no thread can be made for a synchronous dial, the connection is closed and counted as refused.
