@@ -3,7 +3,10 @@
 
 Used by CI integration tests to verify the MITM proxy injects credentials
 into upstream requests. Expects TLS cert/key paths as arguments.
-Listens on 0.0.0.0:443.
+Listens on 127.0.0.1:443, where /etc/hosts sends every name it answers. A
+wildcard bind failed with "Address already in use" on runners where something
+held port 443 on another of the host's addresses (#3096); a loopback bind does
+not meet it. If the bind still finds the port taken, its holders are printed.
 
 It also answers GitHub's /user and /user/emails, deriving the identity from the
 token the proxy injected: a bearer token of the form ``ghp-acct-<name>`` is
@@ -11,6 +14,7 @@ answered as the user ``<name>``. That is what lets a test assert an instance
 committed as the account it is pinned to, without any real GitHub credential --
 and unlike a real token, it can play two identities at once.
 """
+import errno
 import json
 import re
 import ssl
@@ -127,6 +131,14 @@ if __name__ == "__main__":
     subprocess.run(["git", "clone", "-q", "--bare", str(work), str(repo)], check=True)
     subprocess.run(["git", "--git-dir", str(repo), "update-server-info"], check=True)
     EchoHandler.private_repo = repo
-    server = HTTPServer(("0.0.0.0", 443), EchoHandler)
+    try:
+        server = HTTPServer(("127.0.0.1", 443), EchoHandler)
+    except OSError as e:
+        if e.errno == errno.EADDRINUSE:
+            try:
+                subprocess.run(["ss", "-Htanp", "sport = :443"], stdout=sys.stderr)
+            except OSError:
+                pass  # no ss: the EADDRINUSE below still says what failed
+        raise
     server.socket = ctx.wrap_socket(server.socket, server_side=True)
     server.serve_forever()
