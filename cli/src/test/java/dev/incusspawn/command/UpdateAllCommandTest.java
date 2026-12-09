@@ -903,6 +903,31 @@ class UpdateAllCommandTest {
     }
 
     @Test
+    void aRuntimeTheHelperLeftUnboundIsNamedNotBlamedOnThePrimes() {
+        // #3097: exit 3 is a runtime isx-trust could not bind, which the build may have left
+        var incus = incus();
+        doReturn(new IncusClient.ExecResult(0, GuestProvisioning.TRUST_UNBOUND_LINE
+                        + "could not link /opt/ro/lib/security/cacerts; run: sudo ln -sfn /s /opt/ro/lib/security/cacerts\n"
+                        + "isx-trust: 1 runtime(s) left unbound, the first: could not link /opt/ro/lib/security/cacerts\n"
+                        + GuestProvisioning.TRUST_LEFT_UNBOUND, "\n0"))
+                .when(incus).shellExec(COPY, "sh", "-c", GuestProvisioning.RUN_TRUST_HELPER);
+        var command = new UpdateAllCommand();
+        command.prime = true;
+
+        var said = RecordingOutput.during(() ->
+                assertEquals(0, command.updateTemplates(incus, primed("~/app", "./gradlew dependencies"))));
+
+        var warned = said.events(RecordingOutput.Kind.WARN).stream().map(RecordingOutput.Event::msg).toList();
+        assertEquals(1, warned.size(), String.join("\n", warned));
+        assertTrue(warned.getFirst().startsWith("isx-trust left a runtime unbound in "), warned.getFirst());
+        assertTrue(warned.getFirst().contains("could not link /opt/ro/lib/security/cacerts; run: sudo ln -sfn"), warned.getFirst());
+        assertFalse(warned.getFirst().contains("primes"), warned.getFirst());
+        // The template is what needs it bound, not a branch of it
+        var advice = String.join(" ", said.events(RecordingOutput.Kind.WARN).getFirst().details());
+        assertTrue(advice.contains("isx update-all --prime again or rebuild the template"), advice);
+    }
+
+    @Test
     void aTemplateBuiltBeforeTheHelperIsUpdatedWithoutAWarning() {
         var incus = incus();
         doReturn(new IncusClient.ExecResult(0, "sh: line 1: /usr/local/bin/isx-trust: No such file or directory\n127",

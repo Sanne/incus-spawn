@@ -427,7 +427,7 @@ class TrustBindingsTest {
 
     @Test
     void aBindWhoseRunFailedWarnsAndTheBuildGoesOn() {
-        // The helper exits 0 when it binds nothing; a failed run is the shell around it failing,
+        // A failed run that did not leave a runtime unbound is the shell around the helper failing,
         // and a template whose JDK distrusts the isx CA should not ship without a word.
         var incus = mock(IncusClient.class);
         when(incus.shellExec(anyString(), any(String[].class)))
@@ -442,12 +442,34 @@ class TrustBindingsTest {
         assertTrue(warned.getFirst().contains("as agentuser on /home/agentuser/opt"), warned.getFirst());
         assertTrue(warned.getFirst().contains("su: user agentuser does not exist"), warned.getFirst());
 
+        // A runtime the helper left unbound is named with why (#3097), once a build: it is still
+        // unbound at the build's later binds, where only a runtime not named yet is warned about
+        var first = GuestProvisioning.TRUST_UNBOUND_LINE + "could not link /opt/x/lib/security/cacerts\n";
+        var summary = "isx-trust: 1 runtime(s) left unbound, the first: could not link /opt/x/lib/security/cacerts\n";
+        when(incus.shellExec(anyString(), any(String[].class)))
+                .thenReturn(new IncusClient.ExecResult(0, first + summary + GuestProvisioning.TRUST_LEFT_UNBOUND, "\n0"));
+        var unbound = warnings(trust);
+        assertEquals(1, unbound.size(), String.join("\n", unbound));
+        assertEquals("isx-trust left a runtime unbound as root on /usr/lib/jvm, /opt, /usr/local:"
+                + " could not link /opt/x/lib/security/cacerts", unbound.getFirst());
+        assertTrue(warnings(trust).isEmpty());
+        when(incus.shellExec(anyString(), any(String[].class))).thenReturn(new IncusClient.ExecResult(0, first
+                + GuestProvisioning.TRUST_UNBOUND_LINE + "could not link /opt/y/lib/security/cacerts\n"
+                + summary.replace("1 runtime", "2 runtime") + GuestProvisioning.TRUST_LEFT_UNBOUND, "\n0"));
+        assertEquals(List.of("isx-trust left a runtime unbound as root on /usr/lib/jvm, /opt, /usr/local:"
+                + " could not link /opt/y/lib/security/cacerts"), warnings(trust));
+
         // Runs that passed say nothing, and neither does an exec that printed no frame at all
         for (var passed : List.of(new IncusClient.ExecResult(0, "\n0", "\n0"), new IncusClient.ExecResult(0, "", ""))) {
             when(incus.shellExec(anyString(), any(String[].class))).thenReturn(passed);
             var quiet = RecordingOutput.during(trust::bindTrustStores);
             assertTrue(quiet.events(RecordingOutput.Kind.WARN).isEmpty(), passed.toString());
         }
+    }
+
+    private static List<String> warnings(GuestProvisioning.TrustBinding trust) {
+        return RecordingOutput.during(trust::bindTrustStores).events(RecordingOutput.Kind.WARN).stream()
+                .map(RecordingOutput.Event::msg).toList();
     }
 
     private static ImageDef primed() throws Exception {
@@ -493,6 +515,10 @@ class TrustBindingsTest {
     }
 
     private static String run(Path script, Map<String, String> env, String... args) throws Exception {
+        return run(0, script, env, args);
+    }
+
+    private static String run(int status, Path script, Map<String, String> env, String... args) throws Exception {
         var cmd = new java.util.ArrayList<String>();
         cmd.add(script.toString());
         cmd.addAll(List.of(args));
@@ -500,7 +526,7 @@ class TrustBindingsTest {
         pb.environment().putAll(env);
         var p = pb.start();
         var out = new String(p.getInputStream().readAllBytes());
-        assertEquals(0, p.waitFor(), out);
+        assertEquals(status, p.waitFor(), out);
         return out;
     }
 
@@ -577,12 +603,52 @@ class TrustBindingsTest {
         var cacert = Files.writeString(Files.createDirectories(
                 tmp.resolve("v/lib/python3.14/site-packages/certifi")).resolve("cacert.pem"), "vendor");
 
-        var out = run(helper(tmp), Map.of("ISX_TRUST_JAVA_STORE", store.toString(),
+        var out = run(GuestProvisioning.TRUST_LEFT_UNBOUND, helper(tmp), Map.of("ISX_TRUST_JAVA_STORE", store.toString(),
                 "ISX_TRUST_PEM_BUNDLE", tmp.resolve("ca-bundle.crt").toString()), "v");
 
         assertFalse(Files.isSymbolicLink(cacert), out);
         assertEquals("vendor", Files.readString(cacert));
         assertTrue(out.contains("ca-bundle.crt is missing or empty"), out);
+    }
+
+    @Test
+    void helperExitsApartWhenItLeavesARuntimeUnboundAndNamesItLast(@TempDir Path tmp) throws Exception {
+        // #3097: a runtime the helper found and could not bind fails its run, so the build and
+        // update-all warn; the others it found are still bound, and nothing to bind passes.
+        var store = Files.writeString(tmp.resolve("system-cacerts"), "system");
+        var cacerts = Files.writeString(Files.createDirectories(tmp.resolve("opt/jdk/lib/security")).resolve("cacerts"), "vendor");
+        var cacert = Files.writeString(Files.createDirectories(
+                tmp.resolve("opt/py/lib/python3.14/site-packages/certifi")).resolve("cacert.pem"), "vendor");
+        var env = Map.of("ISX_TRUST_JAVA_STORE", store.toString(),
+                "ISX_TRUST_PEM_BUNDLE", tmp.resolve("ca-bundle.crt").toString());
+
+        // A later directory's bind still comes before the line, which counts the whole pass
+        var later = Files.writeString(Files.createDirectories(tmp.resolve("later/jdk/lib/security")).resolve("cacerts"), "vendor");
+
+        var out = run(GuestProvisioning.TRUST_LEFT_UNBOUND, helper(tmp), env, "opt", "later");
+
+        assertTrue(Files.isSymbolicLink(cacerts), out);
+        assertTrue(Files.isSymbolicLink(later), out);
+        assertFalse(Files.isSymbolicLink(cacert), out);
+        var last = out.strip().lines().reduce((a, b) -> b).orElse("");
+        assertTrue(last.contains("1 runtime(s) left unbound") && last.contains("opt/py/lib/python3.14/site-packages/certifi/cacert.pem"), out);
+        // isx reads which runtimes were left from their own lines
+        var left = GuestProvisioning.leftUnbound(new IncusClient.ExecResult(3, out, ""));
+        assertEquals(1, left.size(), out);
+        assertTrue(left.getFirst().endsWith("left opt/py/lib/python3.14/site-packages/certifi/cacert.pem as it is"), out);
+
+        // The same with --settle, which the path units run: the last pass decides
+        var pb = new ProcessBuilder(helper(tmp).toString(), "--settle", "opt").redirectErrorStream(true)
+                .directory(tmp.toFile());
+        pb.environment().putAll(env);
+        pb.environment().put("ISX_TRUST_SETTLE", "0");
+        var p = pb.start();
+        var settled = new String(p.getInputStream().readAllBytes());
+        assertEquals(GuestProvisioning.TRUST_LEFT_UNBOUND, p.waitFor(), settled);
+
+        Files.writeString(tmp.resolve("ca-bundle.crt"), "system pem");
+        run(helper(tmp), env, "opt");
+        assertTrue(Files.isSymbolicLink(cacert));
     }
 
     @Test

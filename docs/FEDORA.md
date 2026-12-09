@@ -94,6 +94,9 @@ Elsewhere, run `isx-trust` and repeat the command.
 `isx-trust` binds runtimes by hand, for a runtime a watch missed or a runtime outside the watched directories.
 You can run it again safely: it skips what is already bound, and it uses `sudo` only where it cannot write.
 
+When `isx-trust` leaves a runtime unbound, it says which runtime and why, and exits with a non-zero status.
+A watch's run that does so shows as a failed `isx-trust-system.service` or `isx-trust-home.service`.
+
 | Command | Binds |
 | --- | --- |
 | `isx-trust` | Every runtime in the watched directories above |

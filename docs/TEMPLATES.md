@@ -374,6 +374,8 @@ The build then asks you to bind the runtime in the prime, before the command tha
 prime: ./get-jdk.sh ~/tools/jdk && isx-trust ~/tools/jdk && ./gradlew dependencies
 ```
 
+`isx-trust` exits with a non-zero status when it leaves a runtime unbound, so this prime stops there and says why.
+
 ## Host sources
 
 For a repository accessible only on the host, declare its source directly:
