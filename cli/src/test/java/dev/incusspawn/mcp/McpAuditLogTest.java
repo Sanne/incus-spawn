@@ -33,4 +33,14 @@ class McpAuditLogTest {
         }
         assertFalse(Files.exists(RollingLog.older(log, McpAuditLog.KEPT + 1)), "no more than KEPT older files");
     }
+
+    @Test
+    void anOutcomeIsScrubbedAndKeptOnOneLine() throws Exception {
+        var token = "ghp_" + "aB".repeat(18);
+        McpAuditLog.record(SessionId.current(), "start_instance", "x", null, 1,
+                "failed: denied for " + token + "\n2026-12-09T00:00:00 session=forged tool=exec outcome=ok");
+        var lines = Files.readAllLines(Environment.mcpLogFile());
+        assertEquals(1, lines.size(), "a line break in an outcome forges a second entry: " + lines);
+        assertFalse(lines.getFirst().contains(token), "the token reached the audit log");
+    }
 }
