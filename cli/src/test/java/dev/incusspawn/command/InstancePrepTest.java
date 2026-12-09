@@ -228,10 +228,17 @@ class InstancePrepTest {
         expected.addAll(List.of("PATCH " + instance,
                 "PUT " + instance + "/state", "GET /1.0/operations/op-1/wait?timeout=120",
                 "GET " + instance, "PATCH " + instance,
-                "GET /1.0/networks/incusbr0", "POST " + instance + "/exec", "GET /1.0/operations/exec-1/wait?timeout=120"));
-        assertEquals(expected, requests.stream().filter(r -> !r.startsWith("WS ")).toList(),
+                "GET /1.0/networks/incusbr0", "POST " + instance + "/exec", EXEC_WAIT + "<bounded>"));
+        // The read is bounded: its wait asks for what is left of its limit, rounded down, never the default 120 s
+        var waits = requests.stream().filter(r -> r.startsWith(EXEC_WAIT)).toList();
+        assertEquals(1, waits.size(), waits::toString);
+        assertTrue(Integer.parseInt(waits.getFirst().substring(EXEC_WAIT.length())) < 120, waits::toString);
+        assertEquals(expected, requests.stream().filter(r -> !r.startsWith("WS "))
+                        .map(r -> r.startsWith(EXEC_WAIT) ? EXEC_WAIT + "<bounded>" : r).toList(),
                 () -> String.join("\n", requests));
     }
+
+    private static final String EXEC_WAIT = "GET /1.0/operations/exec-1/wait?timeout=";
 
     private static InstancePrep.Notices notices(Output out) {
         return new InstancePrep.Notices(out, (title, detail) -> { });
