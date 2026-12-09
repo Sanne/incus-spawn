@@ -395,7 +395,7 @@ class Upstream {
             connected = resolveHost(host).compose(ip -> {
                 options.setServer(SocketAddress.inetSocketAddress(options.getPort(), ip));
                 return client.request(options).onFailure(e -> {
-                    if (!(cutShort && isTimeout(e)) && !waitedForAFullPool(client, options, e)) forgetAddress(host, ip);
+                    if (!waitedForAFullPool(client, options, e) && !(cutShort && isTimeout(e))) forgetAddress(host, ip);
                 });
             });
         }
@@ -412,7 +412,7 @@ class Upstream {
                     if (status(resp) == 429) throttled(host, resp, sent);
                     else endBackoff(host, sent);
                 });
-            } else if (cutShort && isTimeout(ar.cause()) || waitedForAFullPool(client, options, ar.cause())) {
+            } else if (waitedForAFullPool(client, options, ar.cause()) || cutShort && isTimeout(ar.cause())) {
                 return;
             } else if (startBackoff(host, Duration.ofSeconds(UNREACHABLE_BACKOFF_SECONDS))) {
                 ProxyLog.warn("Cannot reach " + host + " (" + ar.cause().getMessage() + "); "
@@ -495,8 +495,10 @@ class Upstream {
      * An entry goes when its last connection closes, so this holds only what is open.
      */
     private final Map<String, java.util.concurrent.atomic.AtomicInteger> openConnections = new ConcurrentHashMap<>();
-    // When the last pool-wait warning was logged (System.nanoTime), so a burst logs once a minute
-    private final java.util.concurrent.atomic.AtomicLong lastPoolWarning = new java.util.concurrent.atomic.AtomicLong(System.nanoTime() - TimeUnit.MINUTES.toNanos(1));
+    /** How often at most the proxy logs that every connection of a pool was in use. */
+    static final long POOL_WARNING_INTERVAL_NANOS = TimeUnit.MINUTES.toNanos(1);
+    // When the last pool-wait warning was logged (System.nanoTime), so a burst logs once per interval
+    private final java.util.concurrent.atomic.AtomicLong lastPoolWarning = new java.util.concurrent.atomic.AtomicLong(System.nanoTime() - POOL_WARNING_INTERVAL_NANOS);
 
     private static String poolKey(String address, int port, String host) {
         return address + ":" + port + "/" + host;
@@ -510,7 +512,12 @@ class Upstream {
         if (!(connection instanceof io.vertx.core.http.impl.HttpClientConnection conn) || conn.authority() == null) return;
         var remote = connection.remoteAddress();
         var key = poolKey(addressOf(remote), remote.port(), conn.authority().host());
-        openConnections.computeIfAbsent(key, k -> new java.util.concurrent.atomic.AtomicInteger()).incrementAndGet();
+        // Counted inside the map's lock: a close on another event loop may remove the entry at any moment
+        openConnections.compute(key, (k, open) -> {
+            if (open == null) open = new java.util.concurrent.atomic.AtomicInteger();
+            open.incrementAndGet();
+            return open;
+        });
         connection.closeHandler(v -> openConnections.computeIfPresent(key, (k, open) -> open.decrementAndGet() > 0 ? open : null));
     }
 
@@ -533,7 +540,7 @@ class Upstream {
         if (openConnections(addressOf(address), address.port(), options.getHost()) < http1PoolSize) return false;
         long now = System.nanoTime();
         long last = lastPoolWarning.get();
-        if (now - last >= TimeUnit.MINUTES.toNanos(1) && lastPoolWarning.compareAndSet(last, now)) {
+        if (now - last >= POOL_WARNING_INTERVAL_NANOS && lastPoolWarning.compareAndSet(last, now)) {
             ProxyLog.warn("All " + http1PoolSize + " connections to " + options.getHost()
                     + " are in use; a request waited " + options.getConnectTimeout() + " ms for one and failed");
         }

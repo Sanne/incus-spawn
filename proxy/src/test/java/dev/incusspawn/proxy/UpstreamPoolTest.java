@@ -95,7 +95,7 @@ class UpstreamPoolTest {
             var held = req;
             vertx.runOnContext(v -> held.response().end());
         }
-        if (upstream.upstreamClient != null) await(upstream.upstreamClient.close());
+        for (var closing : upstream.closeClients().values()) await(closing);
     }
 
     private static <T> T await(Future<T> f) throws Exception {
