@@ -188,7 +188,8 @@ class HostResourceBuildDevicesTest {
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<java.util.Collection<String>> removedLists = ArgumentCaptor.forClass(java.util.Collection.class);
-        verify(incus, times(2)).devicesRemoveAll(eq("i"), removedLists.capture());
+        // One write removes them all, before either is attached
+        verify(incus).devicesRemoveAll(eq("i"), removedLists.capture());
         var removed = removedLists.getAllValues().stream().flatMap(java.util.Collection::stream).toList();
         assertTrue(removed.contains(HostResourceSetup.deviceName("/home/agentuser/a-b")), removed.toString());
         var added = ArgumentCaptor.forClass(String.class);
