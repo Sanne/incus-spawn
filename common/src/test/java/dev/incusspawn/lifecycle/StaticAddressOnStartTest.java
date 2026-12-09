@@ -136,6 +136,35 @@ class StaticAddressOnStartTest {
         assertEquals(0, sh(script), "a guest with no file is left as it is");
     }
 
+    /**
+     * The readiness exec's resolv.conf step, in a real shell: a FIFO in the file's place, which
+     * root in the guest may leave there, would hold every later start's readiness exec, which
+     * has no time limit, so its read gives up and the file is replaced. A right file is left alone.
+     */
+    @Test
+    void theResolvConfStepGivesUpOnAFifoAndReplacesIt(@TempDir Path dir) throws Exception {
+        // The step runs in a Linux guest, whose coreutils have timeout; a Mac host has none, and
+        // without it the step rewrites every file, a right one included
+        org.junit.jupiter.api.Assumptions.assumeTrue(sh("command -v timeout >/dev/null") == 0,
+                "this host has no timeout command, which the guest's step relies on");
+        var file = dir.resolve("resolv.conf");
+        var script = RuntimeSetup.resolvConfFix("10.166.11.1").replace("/etc/resolv.conf", file.toString());
+
+        Subprocess.command(List.of("mkfifo", file.toString())).timeout(Duration.ofSeconds(10)).noInput()
+                .capture(1024, 1024).run().orThrow(IllegalStateException::new);
+        assertEquals(0, sh(script), "a FIFO's read is cut short, then the file is written");
+        assertEquals("nameserver 10.166.11.1\n", Files.readString(file));
+
+        var right = "search lan\nnameserver 10.166.11.1\n";
+        Files.writeString(file, right);
+        assertEquals(0, sh(script));
+        assertEquals(right, Files.readString(file), "a file that names the gateway is left as it is");
+
+        Files.writeString(file, "nameserver 10.99.0.1\n");
+        assertEquals(0, sh(script));
+        assertEquals("nameserver 10.166.11.1\n", Files.readString(file));
+    }
+
     private static int sh(String script) throws Exception {
         // sh, as the readiness probe and the setup script run it
         return Subprocess.command(List.of("sh", "-c", script))

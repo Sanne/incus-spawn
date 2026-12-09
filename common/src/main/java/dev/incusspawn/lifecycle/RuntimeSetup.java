@@ -258,8 +258,14 @@ public final class RuntimeSetup {
         if (staticGateway == null || staticGateway.isBlank()) return null;
         try {
             var gw = java.net.InetAddress.ofLiteral(staticGateway.strip()).getHostAddress();
-            return "grep -qsxF 'nameserver " + gw + "' /etc/resolv.conf"
-                    + " || { rm -f /etc/resolv.conf; printf 'nameserver %s\\n' '" + gw + "' > /etc/resolv.conf; }";
+            // Bounded like ProxyConfig.readResolvConf: root in the guest may have put a FIFO or a
+            // link to an endless file there, and this runs in every start's readiness exec, which
+            // has no time limit of its own. A read cut short is rewritten like any wrong file, only
+            // once rm removed it, so a FIFO rm cannot remove (one bind-mounted there) is never
+            // opened for a write, which would block as long as the read.
+            return "timeout 5 head -c 4096 /etc/resolv.conf 2>/dev/null"
+                    + " | grep -qxF 'nameserver " + gw + "'"
+                    + " || { rm -f /etc/resolv.conf && printf 'nameserver %s\\n' '" + gw + "' > /etc/resolv.conf; }";
         } catch (IllegalArgumentException e) {
             return null;
         }
