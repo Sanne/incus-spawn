@@ -10,6 +10,7 @@
  *   5. No busy-spin CPU while waiting for a slow reader after the sender closed.
  *   6. 100 rounds of a target replying and closing while the peer continuously writes (no SIGPIPE).
  *   6b. A target that refuses writes (SHUT_RD) still gets its later answer to the peer.
+ *   6c. A reader taking 4 KiB at a time gets 16 MiB whole in each direction, then EOF, no fd leak.
  *   7. 64-connection burst with zero leaked descriptors in /proc/<pid>/fd.
  *   8. Idle-timeout reaping (--idle-timeout 2) and activity-based timer reset.
  *   9. Clean SIGTERM shutdown and --query returning 0 when stopped.
@@ -517,6 +518,67 @@ static void test_write_refusal_keeps_reverse_direction(void) {
     printf("  PASS: test_write_refusal_keeps_reverse_direction\n");
 }
 
+/*
+ * A reader that takes small pieces keeps the forwarder's pending buffer filling and draining,
+ * so every drain is followed by a read of the source in the same turn. Every byte must still
+ * arrive once and in order, in each direction, the writer's close must end the reader's side,
+ * and the closed connection must leave no descriptor behind.
+ */
+static void slow_read_whole(int writer, int reader, const uint8_t *data, uint8_t *got,
+                            size_t total, const char *dir) {
+    WriteJob job = { .fd = writer, .data = data, .len = total, .close_after = true };
+    pthread_t th;
+    CHECK(pthread_create(&th, NULL, writer_thread, &job) == 0, "pthread_create");
+    size_t n = 0;
+    while (n < total) {
+        size_t want = total - n < 4096 ? total - n : 4096;
+        ssize_t r = read_some(reader, got + n, want, 5000);
+        CHECK(r > 0, "%s: read stopped at %zu of %zu bytes", dir, n, total);
+        n += (size_t)r;
+    }
+    CHECK(memcmp(got, data, total) == 0, "%s: payload mismatch", dir);
+    CHECK(sees_eof(reader, 1000), "%s: expected EOF after the writer closed", dir);
+    pthread_join(th, NULL);
+    close(reader);
+}
+
+static void test_slow_reader_gets_every_byte_and_close(void) {
+    Rig rig;
+    rig_start(&rig, "60");
+    int fds_before = count_proc_fds(rig.pid);
+    CHECK(fds_before > 0, "count_proc_fds");
+
+    const size_t total = 16u << 20;
+    uint8_t *data = malloc(total);
+    uint8_t *got = malloc(total);
+    CHECK(data && got, "malloc");
+    uint32_t x = 2463534242u;
+    for (size_t i = 0; i < total; i++) {
+        x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+        data[i] = (uint8_t)x;
+    }
+
+    int client = connect_unix_path(rig.listen_sock);
+    int target = accept_timed(rig.target_lfd, 2000);
+    CHECK(client >= 0 && target >= 0, "connect");
+    slow_read_whole(target, client, data, got, total, "target to peer");
+    CHECK(wait_for_count(rig.status_sock, 1, 1000), "count back to 1");
+
+    client = connect_unix_path(rig.listen_sock);
+    target = accept_timed(rig.target_lfd, 2000);
+    CHECK(client >= 0 && target >= 0, "connect");
+    memset(got, 0, total);
+    slow_read_whole(client, target, data, got, total, "peer to target");
+    CHECK(wait_for_count(rig.status_sock, 1, 1000), "count back to 1");
+
+    int fds_after = count_proc_fds(rig.pid);
+    CHECK(fds_after == fds_before, "fd leak: before=%d after=%d", fds_before, fds_after);
+    free(data);
+    free(got);
+    rig_stop(&rig);
+    printf("  PASS: test_slow_reader_gets_every_byte_and_close (16 MiB each way)\n");
+}
+
 static void test_burst_and_no_fd_leak(void) {
     Rig rig;
     rig_start(&rig, "60");
@@ -608,8 +670,9 @@ int main(int argc, char **argv) {
     test_late_reader_no_busy_spin();
     test_answer_from_target_closing_while_peer_sends();
     test_write_refusal_keeps_reverse_direction();
+    test_slow_reader_gets_every_byte_and_close();
     test_burst_and_no_fd_leak();
     test_idle_timeout_and_activity_reset();
-    printf("All 8 isx-vsock-forwarder unit tests passed.\n");
+    printf("All 9 isx-vsock-forwarder unit tests passed.\n");
     return 0;
 }

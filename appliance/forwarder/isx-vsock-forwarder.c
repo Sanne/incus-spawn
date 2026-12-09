@@ -243,10 +243,6 @@ static void close_conn(Forwarder *fw, Conn *c) {
         return;
     }
     c->closed = true;
-    epoll_update(fw->epfd, c->peer_fd, c->peer_watch, 0);
-    epoll_update(fw->epfd, c->target_fd, c->target_watch, 0);
-    c->peer_watch = 0;
-    c->target_watch = 0;
 
     if ((size_t)c->peer_fd < fw->fd_cap) {
         fw->fd_table[c->peer_fd].kind = ENTRY_NONE;
@@ -257,8 +253,12 @@ static void close_conn(Forwarder *fw, Conn *c) {
         fw->fd_table[c->target_fd].conn = NULL;
     }
 
-    (void)shutdown(c->target_fd, SHUT_RDWR);
-    (void)shutdown(c->peer_fd, SHUT_RDWR);
+    /*
+     * close() alone ends both sockets and takes them out of epoll: this process never forks,
+     * dups or passes these descriptors on, and every socket is SOCK_CLOEXEC, so each close
+     * drops the last reference to its file description. An EPOLL_CTL_DEL or a shutdown()
+     * first would be two more system calls per socket that change nothing the peer sees.
+     */
     close(c->target_fd);
     close(c->peer_fd);
 
@@ -376,10 +376,30 @@ static void handle_conn_event(Forwarder *fw, Conn *c, int fd, uint32_t events,
     bool activity = false;
 
     if (writable) {
+        /*
+         * Once a pending buffer drains, read its source at once: waiting for epoll to report
+         * the source readable again costs an epoll_ctl to re-arm it and a whole epoll_wait
+         * round for each chunk that hits backpressure. pump_read reads at most
+         * MAX_CHUNKS_PER_TURN chunks and stops at the next backpressure, as from an event.
+         */
+        Way *drained = NULL;
+        int from_fd = -1;
+        int to_fd = -1;
         if (is_peer && way_has_pending(&c->target_to_peer)) {
             flush_pending(&c->target_to_peer, c->peer_fd, &activity);
+            drained = &c->target_to_peer;
+            from_fd = c->target_fd;
+            to_fd = c->peer_fd;
         } else if (!is_peer && way_has_pending(&c->peer_to_target)) {
             flush_pending(&c->peer_to_target, c->target_fd, &activity);
+            drained = &c->peer_to_target;
+            from_fd = c->peer_fd;
+            to_fd = c->target_fd;
+        }
+        if (drained && drained->taken && !way_has_pending(drained) &&
+                !pump_read(drained, from_fd, to_fd, scratch, &activity)) {
+            close_conn(fw, c);
+            return;
         }
     }
     if (readable) {
