@@ -52,7 +52,9 @@ import java.util.function.Supplier;
  * proxy's idle timeout; a notification or response is answered 202. A message is answered 429, and not queued, for
  * one of two reasons: its process has not read the ones before it ({@link #UNREAD}, with
  * {@code Retry-After}), or {@link #MAX_PENDING} requests wait for answers already ({@link #WAITING},
- * without one, since a slot frees only when an answer comes, its client leaves or it is cancelled). GET opens the stream for
+ * without one, since a slot frees only when an answer comes, its client leaves or it is cancelled). A request reusing
+ * the id of one still waiting is answered 409 ({@link #ID_IN_USE}), and a request whose client leaves is cancelled in
+ * {@code isx mcp} as the client would have cancelled it. GET opens the stream for
  * server notifications (one at a time; a new one replaces the old). DELETE ends the session.
  * An unknown or ended session is 404, which tells the client to {@code initialize} again.
  */
@@ -287,7 +289,7 @@ final class McpBridge {
                 }
                 req.response().putHeader(SESSION_HEADER, session.id);
                 var refusal = session.request(message.getField("id"), line, req.response(), true);
-                if (refusal != null) tooMany(req, refusal);
+                if (refusal != null) refuseRequest(req, refusal);
             });
             return;
         }
@@ -296,7 +298,7 @@ final class McpBridge {
             refuse(req, 404, "no such MCP session; initialize again");
         } else if (isRequest) {
             var refusal = session.request(message.getField("id"), line, req.response(), false);
-            if (refusal != null) tooMany(req, refusal);
+            if (refusal != null) refuseRequest(req, refusal);
         } else {
             var written = session.write(line, isReserved(message));
             // A client never sends a refused cancel again, so its request's slot is freed either way.
@@ -369,6 +371,19 @@ final class McpBridge {
     static final String UNREAD = "isx mcp has not yet read the messages sent before this one; send it again shortly";
     /** Why a request past {@link #MAX_PENDING} is refused, though isx mcp may have read every message. */
     static final String WAITING = "too many requests are waiting for answers from isx mcp; send it again once one is answered";
+
+    /**
+     * Why a request whose id is that of one still waiting is refused: its answer could reach only
+     * one of the two POSTs, and the other would wait unanswered outside {@link #MAX_PENDING}.
+     */
+    static final String ID_IN_USE = "a request with this id is still waiting for its answer from isx mcp;"
+            + " send it with an id of its own";
+
+    /** A request refused {@code why}: 409 for an id in use, else 429 ({@link #tooMany}). */
+    private static void refuseRequest(HttpServerRequest req, String why) {
+        if (ID_IN_USE.equals(why)) refuse(req, 409, why);
+        else tooMany(req, why);
+    }
 
     /**
      * A message the session has no room for, {@code why}. Only {@link #UNREAD} says when to send it
@@ -483,7 +498,9 @@ final class McpBridge {
         /**
          * Send request {@code line}, whose answer goes to {@code resp}; null once sent or answered.
          * Otherwise why it was refused, answering and queuing nothing: {@link #WAITING} when
-         * {@link #MAX_PENDING} requests wait already, {@link #UNREAD} when {@link #write} has no room.
+         * {@link #MAX_PENDING} requests wait already, {@link #UNREAD} when {@link #write} has no room,
+         * {@link #ID_IN_USE} when a request with the same id still waits.
+         * A request whose client leaves before its answer is cancelled in isx mcp, as its client would.
          * An {@code initialize} whose client leaves before it learns the session's id ends the session.
          */
         synchronized String request(JqValue id, String line, HttpServerResponse resp, boolean initialize) {
@@ -493,16 +510,25 @@ final class McpBridge {
             }
             // Gone already: its close handler would never run, so nothing would free the slot.
             if (resp.closed()) return null;
+            var key = id.toJsonString();
+            if (pending.containsKey(key)) return ID_IN_USE;
             if (pending.size() >= MAX_PENDING) return WAITING;
             if (!write(line, false)) return UNREAD;
             beginEventStream(resp);
-            var key = id.toJsonString();
             pending.put(key, new Pending(id, resp));
-            // A client that left frees its slot; isx mcp's answer then goes nowhere.
+            // A client that left frees its slot, and isx mcp is told, as the client would have
+            // told it: an exec nobody waits for must not run on.
             resp.closeHandler(v -> {
                 synchronized (Session.this) {
                     var waiting = pending.get(key);
-                    if (waiting != null && waiting.resp() == resp) pending.remove(key);
+                    if (waiting != null && waiting.resp() == resp) {
+                        pending.remove(key);
+                        // MCP never cancels an initialize; ending the session below ends it.
+                        if (!initialize && !ended && !write(cancellation(id), true)) {
+                            ProxyLog.warn("isx mcp for " + instance + " was not told that request " + shortId(key)
+                                    + " was abandoned: too many messages wait for it to read them");
+                        }
+                    }
                 }
                 // An initialize whose client left before the head, and with it the session's id,
                 // was written: nothing could use or end the process.
@@ -573,6 +599,21 @@ final class McpBridge {
             pending.clear();
             if (stream != null) send(stream, null, true);
             stream = null;
+        }
+
+        /** The guest's {@code key} as the host's log may show it: an id may be megabytes long. */
+        private static String shortId(String key) {
+            if (key.length() <= 40) return key;
+            int end = Character.isHighSurrogate(key.charAt(39)) ? 39 : 40;
+            return key.substring(0, end) + "... (" + key.length() + " chars)";
+        }
+
+        /** The {@code notifications/cancelled} a client sends for request {@code id}. */
+        private static String cancellation(JqValue id) {
+            var params = JqObject.builder(2).put("requestId", id)
+                    .put("reason", "the client closed the connection it waited on").build();
+            return JqObject.builder(3).put("jsonrpc", "2.0").put("method", "notifications/cancelled")
+                    .put("params", params).build().toJsonString();
         }
 
         private static String error(JqValue id, String message) {

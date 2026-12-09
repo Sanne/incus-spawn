@@ -68,7 +68,8 @@ class McpBridgeTest {
     /**
      * Answers each request with {@code {"method":..., "instance":...}}; "notify" also notifies.
      * "stall" writes {@code <pids>.stall} before it stalls, and "ignore" is never answered, its id
-     * appended to {@code <pids>.ignored} once read.
+     * appended to {@code <pids>.ignored} once read. A cancellation's request id is appended to
+     * {@code <pids>.cancelled}.
      */
     private static final String STAND_IN = """
             echo $$ >> "$2"
@@ -81,6 +82,9 @@ class McpBridgeTest {
               if [ "$method" = slow ]; then sleep 1; fi
               if [ "$method" = stall ]; then : > "$2.stall"; sleep 20 & wait $!; fi
               if [ "$method" = ignore ]; then echo "$id" >> "$2.ignored"; continue; fi
+              if [ "$method" = notifications/cancelled ]; then
+                printf '%s' "$line" | sed -n 's/.*"requestId":\\([0-9]*\\).*/\\1/p' >> "$2.cancelled"
+              fi
               if [ -n "$id" ]; then
                 printf '{"jsonrpc":"2.0","id":%s,"result":{"method":"%s","instance":"%s"}}\\n' "$id" "$method" "$1"
               fi
@@ -143,6 +147,16 @@ class McpBridgeTest {
         Files.deleteIfExists(pids);
         Files.deleteIfExists(stalled());
         Files.deleteIfExists(ignored());
+        Files.deleteIfExists(cancelledFile());
+    }
+
+    private static Path cancelledFile() {
+        return Path.of(pids + ".cancelled");
+    }
+
+    /** The request ids of the cancellations the stand-in has read. */
+    private static List<String> cancelledIds() throws Exception {
+        return Files.exists(cancelledFile()) ? Files.readAllLines(cancelledFile()) : List.of();
     }
 
     private static Path stalled() {
@@ -476,6 +490,58 @@ class McpBridgeTest {
             return reply.status() == 200 ? reply : null;
         });
         assertEquals(2, after.messages().getFirst().path("id").asInt(0));
+    }
+
+    @Test
+    void aRequestReusingTheIdOfOneStillWaitingIsRefused() throws Exception {
+        var session = initialize();
+        Future<Reply> first = onClient(() -> client.request(options(HttpMethod.POST, McpBridge.PATH, SECRET, session))
+                .compose(req -> req.send(Buffer.buffer("{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"ignore\"}")))
+                .compose(resp -> resp.body().map(b -> new Reply(resp.statusCode(), resp.headers(), b.toString()))));
+        Eventually.await("isx mcp has read the first request", () -> ignoredCount() == 1);
+        var again = post(session, "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/list\"}");
+        assertEquals(409, again.status(), again.body());
+        assertTrue(again.body().contains(McpBridge.ID_IN_USE), again.body());
+        assertFalse(first.isComplete(), "the first request still waits for its own answer");
+        // The first is still the one waiting under that id: cancelling it ends its POST.
+        assertEquals(202, post(session, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\","
+                + "\"params\":{\"requestId\":5}}").status());
+        assertEquals(List.of(), first.toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS).messages());
+    }
+
+    @Test
+    void aRequestWhoseClientLeftIsCancelledInIsxMcp() throws Exception {
+        var session = initialize();
+        var own = ownClient();
+        try {
+            onClient(() -> own.request(options(HttpMethod.POST, McpBridge.PATH, SECRET, session))
+                    .compose(req -> req.send(Buffer.buffer("{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"ignore\"}"))));
+            Eventually.await("isx mcp has read the request", () -> ignoredCount() == 1);
+        } finally {
+            own.close().toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+        }
+        Eventually.await("isx mcp is told the request is cancelled", () -> cancelledIds().contains("9"));
+        // A request answered before its client left is not cancelled.
+        var answered = ownClient();
+        try {
+            Future<Reply> reply = onClient(() -> answered.request(options(HttpMethod.POST, McpBridge.PATH, SECRET, session))
+                    .compose(req -> req.send(Buffer.buffer("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}")))
+                    .compose(resp -> resp.body().map(b -> new Reply(resp.statusCode(), resp.headers(), b.toString()))));
+            assertEquals(3, reply.toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS)
+                    .messages().getFirst().path("id").asInt(0));
+        } finally {
+            answered.close().toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+        }
+        // Read after any cancellation the close above could have caused, so none is missed.
+        assertEquals(2, post(session, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}")
+                .messages().getFirst().path("id").asInt(0));
+        assertEquals(List.of("9"), cancelledIds(), "once, and only for the request nobody answered");
+    }
+
+    /** A client of its own, whose connections close when it does. */
+    private static HttpClient ownClient() {
+        return clientVertx.createHttpClient(new HttpClientOptions().setSsl(true).setTrustAll(true)
+                .setVerifyHost(false).setForceSni(true));
     }
 
     @Test
