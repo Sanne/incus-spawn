@@ -184,7 +184,7 @@ class HostResourceBuildDevicesTest {
                 new ImageDef.HostResource(dashed.toString(), "/home/agentuser/a-b", "readonly"));
         var incus = mock(IncusClient.class);
 
-        HostResourceSetup.applyForInstance(incus, "i", resources, MachineType.CONTAINER);
+        HostResourceSetup.applyForInstance(incus, "i", resources, MachineType.CONTAINER, null);
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<java.util.Collection<String>> removedLists = ArgumentCaptor.forClass(java.util.Collection.class);

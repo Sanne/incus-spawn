@@ -8,6 +8,8 @@ import dev.incusspawn.Platform;
 import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.incus.ResourceLimits;
 import dev.incusspawn.incus.FakeIncusDaemon;
+import dev.incusspawn.config.HostResourceSetup;
+import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.Jjq;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
@@ -16,7 +18,9 @@ import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.proxy.CertificateAuthority;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -31,6 +35,7 @@ import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mockingDetails;
 import static org.mockito.Mockito.spy;
 
 /**
@@ -223,10 +228,13 @@ class InstanceLifecycleRequestBudgetTest {
     }
 
     @Test
-    void aBranchReadsItsCopyOnceBeforeItStarts() {
+    void aBranchReadsItsCopyOnceBeforeItStarts(@TempDir Path shared) {
         // configureBranch's read, which integration with the host takes too: it read the copy
         // again for its host resources, host repositories and build source
-        var daemon = new FakeIncusDaemon().container("dev-0", Map.of(Metadata.PROFILE, "tpl-dev"));
+        var resources = HostResourceSetup.serialize(List.of(
+                new ImageDef.HostResource(shared.toString(), "/home/agentuser/shared", "readonly")));
+        var daemon = new FakeIncusDaemon().container("dev-0",
+                Map.of(Metadata.PROFILE, "tpl-dev", Metadata.HOST_RESOURCES, resources));
         var incus = spy(daemon.client());
         doReturn("").when(incus).pollUntilReadyOutput(eq(NAME), anyInt(), anyMap(), any(String[].class));
         var request = new BranchFlow.Request("dev-0", NAME, false, false, NetworkMode.FULL,
@@ -239,12 +247,21 @@ class InstanceLifecycleRequestBudgetTest {
             BranchFlow.proxyHealthCheck = original;
         }
 
-        // Between the copy and the start: configureBranch's read and the start's prefetch
+        // Between the copy and the start: configureBranch's read and the start's prefetch. The copy
+        // holds no device for the resource, so none is removed, which would read the copy again
         var requests = daemon.requests();
         var beforeStart = requests.subList(requests.indexOf("POST /1.0/instances"),
                 requests.indexOf("PUT /1.0/instances/" + NAME + "/state"));
         assertEquals(2, beforeStart.stream().filter(("GET /1.0/instances/" + NAME)::equals).count(),
                 () -> String.join("\n", requests));
+        // and the host resource that read holds is still applied from it
+        var added = mockingDetails(incus).getInvocations().stream()
+                .filter(call -> call.getMethod().getName().equals("deviceAdd"))
+                .map(call -> Arrays.asList(call.getArguments()))
+                .toList();
+        assertEquals(1, added.size(), added::toString);
+        assertTrue(added.getFirst().containsAll(List.of("source=" + shared, "path=/home/agentuser/shared")),
+                added::toString);
     }
 
     @Test
