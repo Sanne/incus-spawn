@@ -5,15 +5,19 @@ import io.hyperfoil.tools.jjq.value.JqValue;
 import io.hyperfoil.tools.jjq.value.JqValues;
 import io.vertx.core.Vertx;
 import io.vertx.core.VertxOptions;
+import io.vertx.core.internal.VertxInternal;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 
 class CallerCheckTest {
 
@@ -48,6 +52,56 @@ class CallerCheckTest {
             assertEquals(1, listings.get(), "the callers share one listing");
         } finally {
             release.complete(null);
+            vertx.close().toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
+    void callersAnsweredByTheSharedListingGoOnOnTheirOwnEventLoop() throws Exception {
+        // One worker, held until every caller is refused, so all four want the same listing
+        var vertx = Vertx.vertx(new VertxOptions().setWorkerPoolSize(1).setEventLoopPoolSize(4));
+        var listings = new AtomicInteger();
+        var registry = new InstanceRegistry(new IncusClient() {
+            @Override public JqValue listJsonConfig() {
+                listings.incrementAndGet();
+                return JqValues.parse("[]");
+            }
+        });
+        var hold = new CompletableFuture<Void>();
+        try {
+            var held = new CompletableFuture<Void>();
+            vertx.executeBlocking(() -> {
+                held.complete(null);
+                return hold.join();
+            }, false);
+            held.get(3, TimeUnit.SECONDS);
+            var refused = new CountDownLatch(4);
+            var loops = new HashSet<Thread>();
+            var answers = new ArrayList<CompletableFuture<Thread[]>>();
+            for (int i = 0; i < 4; i++) {
+                var answer = new CompletableFuture<Thread[]>();
+                answers.add(answer);
+                // A context of its own, round robin over the loops, as each accepted connection gets
+                ((VertxInternal) vertx).createEventLoopContext().runOnContext(v -> {
+                    var own = Thread.currentThread();
+                    CallerCheck.identify(vertx, registry, r -> null,
+                            caller -> answer.complete(new Thread[] {own, Thread.currentThread()}),
+                            answer::completeExceptionally);
+                    refused.countDown();
+                });
+            }
+            assertEquals(true, refused.await(3, TimeUnit.SECONDS));
+            hold.complete(null);
+            for (var answer : answers) {
+                // Well inside the 5 s deadline, so the listing answered it, not its timer
+                var threads = answer.get(3, TimeUnit.SECONDS);
+                assertSame(threads[0], threads[1], "its route goes on on the loop it was refused on");
+                loops.add(threads[0]);
+            }
+            assertEquals(4, loops.size(), "each caller on a loop of its own");
+            assertEquals(1, listings.get(), "the callers share one listing");
+        } finally {
+            hold.complete(null);
             vertx.close().toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
         }
     }

@@ -1,5 +1,6 @@
 package dev.incusspawn.proxy;
 
+import io.vertx.core.Context;
 import io.vertx.core.Future;
 import io.vertx.core.Promise;
 import io.vertx.core.Vertx;
@@ -25,7 +26,34 @@ final class ListingWait {
      */
     private static final Map<InstanceRegistry, ListingWait> BY_REGISTRY = Collections.synchronizedMap(new WeakHashMap<>());
 
-    private record Waiter(long wanted, Promise<Void> promise) {}
+    /**
+     * A caller, with the context it was refused on: the job ends on the loop of whoever started it,
+     * so a waiter is answered back on its own, where its route's request lives. Its timer is
+     * cancelled when the job answers it first.
+     */
+    private static final class Waiter {
+        final long wanted;
+        final Vertx vertx;
+        final Context context;
+        final Promise<Void> promise = Promise.promise();
+        long timer;
+
+        Waiter(long wanted, Vertx vertx, Context context) {
+            this.wanted = wanted;
+            this.vertx = vertx;
+            this.context = context;
+        }
+
+        /**
+         * Goes on on its own context. Its timer is cancelled only when the listing answered it: a
+         * job that could not run means Vert.x may be closing, where either one may be dropped, so
+         * both stay armed and the first to run answers.
+         */
+        void answer(boolean listed) {
+            if (listed) vertx.cancelTimer(timer);
+            context.runOnContext(v -> promise.tryComplete());
+        }
+    }
 
     private final List<Waiter> waiting = new ArrayList<>();
     /** Whether a worker job is running or about to; guarded by {@link #waiting}. */
@@ -44,49 +72,59 @@ final class ListingWait {
     }
 
     private Future<Void> await(Vertx vertx, InstanceRegistry registry, long wanted, long timeoutMillis) {
-        var waiter = new Waiter(wanted, Promise.promise());
+        var waiter = new Waiter(wanted, vertx, vertx.getOrCreateContext());
+        // Set on the caller's own context, so the timer answers it there; set before the waiter is
+        // listed, so a job that answers it at once cancels it rather than leaving it to run out
+        waiter.timer = vertx.setTimer(timeoutMillis, id -> {
+            synchronized (waiting) {
+                waiting.remove(waiter);
+            }
+            waiter.promise.tryComplete();
+        });
         boolean start;
         synchronized (waiting) {
             waiting.add(waiter);
             start = !working;
             working = true;
         }
-        vertx.setTimer(timeoutMillis, id -> {
-            synchronized (waiting) {
-                waiting.remove(waiter);
-            }
-            waiter.promise().tryComplete();
-        });
         if (start) work(vertx, registry);
-        return waiter.promise().future();
+        return waiter.promise.future();
     }
 
-    /** One worker job, for the newest listing any caller waits for, then another if one still waits. */
+    /**
+     * One worker job, for the oldest listing any caller waits for, then another if one still waits:
+     * each caller is answered as soon as its own listing ends, never held for a later one.
+     */
     private void work(Vertx vertx, InstanceRegistry registry) {
-        long wanted = 0;
+        long wanted = Long.MAX_VALUE;
         synchronized (waiting) {
-            for (var waiter : waiting) wanted = Math.max(wanted, waiter.wanted());
-            if (wanted == 0) {
+            for (var waiter : waiting) wanted = Math.min(wanted, waiter.wanted);
+            if (wanted == Long.MAX_VALUE) {
                 working = false;
                 return;
             }
         }
-        var newest = wanted;
+        var oldest = wanted;
         vertx.executeBlocking(() -> {
-            registry.refreshFrom(newest, CallerCheck.REFRESH_WAIT_MILLIS);
+            registry.refreshFrom(oldest, CallerCheck.REFRESH_WAIT_MILLIS);
             return null;
-        }, false).onComplete(ignored -> {
+        }, false).onComplete(job -> {
             var answered = new ArrayList<Waiter>();
             synchronized (waiting) {
                 for (var it = waiting.iterator(); it.hasNext(); ) {
                     var waiter = it.next();
-                    if (registry.listedFrom(waiter.wanted())) {
+                    // A job that could not run (Vert.x closing, the pool refusing it) answers
+                    // everyone now: another would fail the same way, and a closing Vert.x may
+                    // never fire their timers
+                    if (job.failed() || registry.listedFrom(waiter.wanted)) {
                         answered.add(waiter);
                         it.remove();
                     }
                 }
+                if (job.failed()) working = false;
             }
-            for (var waiter : answered) waiter.promise().tryComplete();
+            for (var waiter : answered) waiter.answer(!job.failed());
+            if (job.failed()) return;
             // A caller refused while this job's listing ran wants a later one; one whose own timer
             // has not ended yet, while Incus still hangs, keeps this job's place for the next
             work(vertx, registry);

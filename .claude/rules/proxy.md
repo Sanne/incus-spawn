@@ -282,6 +282,7 @@ Key design:
   isx makes the config directory without group write whatever the umask, and never repairs an existing one (#2136).
   Every writer that may make it first, `HostLock` included, goes through `OwnDirectory.create`, which makes the missing parents the same way; a new writer there uses it too.
   A refused caller's retry goes through `ListingWait`: one listing started after the refusal answers every waiter, on one worker job per registry, so a burst of wrong secrets costs one listing and holds one worker; never give a refused request a blocking job of its own.
+  It answers each waiter on the event-loop context it was refused on, since the job ends on another request's loop and the route then touches its own request.
   The routes live in `ConfigState` (replaced whole on reload) and their names in the routing's intercepted domains, from `ToolProxyResolver.hostRoutes`, which `resolvedDomains` includes for the CLI's DNS writers.
   See design/proxy.md "Host routes".
 - **Exposed host ports are relayed raw (#2117).**
