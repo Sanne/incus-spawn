@@ -386,16 +386,26 @@ class Upstream {
         // Cut to fit what a waiting client has left, a connect timeout says nothing about the domain
         var cutShort = options.getConnectTimeout() > 0 && options.getConnectTimeout() < connectTimeoutMillis;
         var override = upstreamOverrides.get(host);
+        // Judged once, as the request fails: a connection closing between two readings would keep the
+        // address yet start the backoff
+        var busy = new java.util.concurrent.atomic.AtomicReference<Boolean>();
+        java.util.function.Predicate<Throwable> waitedForAFullPool = e -> {
+            if (busy.get() == null) busy.set(waitedForAFullPool(client, options, e));
+            return busy.get();
+        };
         Future<HttpClientRequest> connected;
         if (override != null) {
             // Host header and SNI still name the real host; only the connection moves
             options.setServer(override);
-            connected = client.request(options);
+            warnIfWaitingForAFullPool(client, options);
+            // The same full-pool judgement the resolve path makes; overrides exist only for ISX_BENCH_UPSTREAM and tests
+            connected = client.request(options).onFailure(waitedForAFullPool::test);
         } else {
             connected = resolveHost(host).compose(ip -> {
                 options.setServer(SocketAddress.inetSocketAddress(options.getPort(), ip));
+                warnIfWaitingForAFullPool(client, options);
                 return client.request(options).onFailure(e -> {
-                    if (!waitedForAFullPool(client, options, e) && !(cutShort && isTimeout(e))) forgetAddress(host, ip);
+                    if (!waitedForAFullPool.test(e) && !(cutShort && isTimeout(e))) forgetAddress(host, ip);
                 });
             });
         }
@@ -412,7 +422,7 @@ class Upstream {
                     if (status(resp) == 429) throttled(host, resp, sent);
                     else endBackoff(host, sent);
                 });
-            } else if (waitedForAFullPool(client, options, ar.cause()) || cutShort && isTimeout(ar.cause())) {
+            } else if (waitedForAFullPool.test(ar.cause()) || cutShort && isTimeout(ar.cause())) {
                 return;
             } else if (startBackoff(host, Duration.ofSeconds(UNREACHABLE_BACKOFF_SECONDS))) {
                 ProxyLog.warn("Cannot reach " + host + " (" + ar.cause().getMessage() + "); "
@@ -511,6 +521,8 @@ class Upstream {
     private void countOpen(HttpConnection connection) {
         if (!(connection instanceof io.vertx.core.http.impl.HttpClientConnection conn) || conn.authority() == null) return;
         var remote = connection.remoteAddress();
+        // A connection already closed has no address, and no close is left to take it off again
+        if (remote == null) return;
         var key = poolKey(addressOf(remote), remote.port(), conn.authority().host());
         // Counted inside the map's lock: a close on another event loop may remove the entry at any moment
         openConnections.compute(key, (k, open) -> {
@@ -534,17 +546,32 @@ class Upstream {
      * with the same {@code TimeoutException} as a connect that hangs during its TLS handshake.
      */
     private boolean waitedForAFullPool(HttpClient client, RequestOptions options, Throwable failure) {
-        if (client != upstreamClient || !(failure instanceof java.util.concurrent.TimeoutException)) return false;
-        var server = options.getServer();
-        if (!(server instanceof SocketAddress address)) return false;
-        if (openConnections(addressOf(address), address.port(), options.getHost()) < http1PoolSize) return false;
+        if (!(failure instanceof java.util.concurrent.TimeoutException) || !poolFull(client, options)) return false;
+        warnPoolFull("All " + http1PoolSize + " connections to " + options.getHost()
+                + " are in use; a request waited " + options.getConnectTimeout() + " ms for one and failed");
+        return true;
+    }
+
+    /**
+     * Logs when a request with no connect timeout, such as a model call, finds every connection of its
+     * pool open (some may be idle, kept alive): Vert.x never times out its wait, so the relay's 502 would otherwise have no cause in the log.
+     */
+    private void warnIfWaitingForAFullPool(HttpClient client, RequestOptions options) {
+        if (options.getConnectTimeout() > 0 || !poolFull(client, options)) return;
+        warnPoolFull("All " + http1PoolSize + " connections to " + options.getHost()
+                + " are open; a request with no connect timeout waits for one unless one is idle");
+    }
+
+    private boolean poolFull(HttpClient client, RequestOptions options) {
+        return client == upstreamClient && options.getServer() instanceof SocketAddress address
+                && openConnections(addressOf(address), address.port(), options.getHost()) >= http1PoolSize;
+    }
+
+    /** Logs {@code message}, at most once per {@link #POOL_WARNING_INTERVAL_NANOS} with any other pool warning. */
+    private void warnPoolFull(String message) {
         long now = System.nanoTime();
         long last = lastPoolWarning.get();
-        if (now - last >= POOL_WARNING_INTERVAL_NANOS && lastPoolWarning.compareAndSet(last, now)) {
-            ProxyLog.warn("All " + http1PoolSize + " connections to " + options.getHost()
-                    + " are in use; a request waited " + options.getConnectTimeout() + " ms for one and failed");
-        }
-        return true;
+        if (now - last >= POOL_WARNING_INTERVAL_NANOS && lastPoolWarning.compareAndSet(last, now)) ProxyLog.warn(message);
     }
 
     // JVM resolver is blocking (Quarkus use-async-dns=false); resolve on a worker thread.

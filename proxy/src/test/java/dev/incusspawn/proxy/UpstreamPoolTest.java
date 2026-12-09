@@ -108,7 +108,9 @@ class UpstreamPoolTest {
 
     /** Starts a streamed call and gives its response once the head has come. */
     private Future<HttpClientResponse> stream(RequestOptions options) {
-        return upstream.requestWithAsyncDns(options).compose(HttpClientRequest::send);
+        // The clients close with the streams still open: each would log its HttpClosedException unhandled
+        return upstream.requestWithAsyncDns(options).compose(HttpClientRequest::send)
+                .onSuccess(resp -> resp.exceptionHandler(ignored -> {}));
     }
 
     @Test
@@ -131,8 +133,9 @@ class UpstreamPoolTest {
         upstream.http1PoolSize = 2;
         upstream.connectTimeoutMillis = 500;
         upstream.createClients();
-        await(stream(options(port).setConnectTimeout(500)));
-        await(stream(options(port).setConnectTimeout(500)));
+        // No wait limit on the two that fill the pool: a cold TLS handshake may take longer than 500 ms
+        await(stream(options(port)));
+        await(stream(options(port)));
         assertEquals(1, lookups.get());
 
         var waited = stream(options(port).setConnectTimeout(500));
@@ -151,8 +154,8 @@ class UpstreamPoolTest {
         upstream.backoffDomains = java.util.Set.of(HOST);
         upstream.overrideUpstream(HOST, "127.0.0.1", port);
         upstream.createClients();
-        await(stream(options(443).setConnectTimeout(500)));
-        await(stream(options(443).setConnectTimeout(500)));
+        await(stream(options(443)));
+        await(stream(options(443)));
 
         assertThrows(Exception.class, () -> await(stream(options(443).setConnectTimeout(500))));
         assertEquals(Duration.ZERO, upstream.backoffLeft(HOST),
