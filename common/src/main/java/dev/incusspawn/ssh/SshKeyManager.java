@@ -168,8 +168,9 @@ public final class SshKeyManager {
         boolean derived = false;
         try {
             // -P '': ssh-keygen never asks a terminal for a passphrase, which isx just ruled out
+            // Stdout alone is the key: a warning on stderr must not end up in the public key file
             var outcome = Subprocess.command(List.of("ssh-keygen", "-y", "-P", "", "-f", Environment.sshKeyFile().toString()))
-                    .timeout(DERIVE_LIMIT).noInput().merged(KEYGEN_OUTPUT).run();
+                    .timeout(DERIVE_LIMIT).noInput().capture(KEYGEN_OUTPUT, KEYGEN_OUTPUT).run();
             var exited = switch (outcome) {
                 case Subprocess.Outcome.Exited e -> e;
                 // An interrupt says nothing about the key: answering false would delete it
@@ -187,7 +188,7 @@ public final class SshKeyManager {
             var pubKey = exited.out().stdout().strip();
             // ssh-keygen says this of a passphrase hasPassphrase did not see, and of a key whose check
             // integers differ: only the person can tell which, so the key is kept for them to decide
-            if (exited.code() != 0 && pubKey.contains("incorrect passphrase")) {
+            if (exited.code() != 0 && exited.out().stderr().contains("incorrect passphrase")) {
                 var key = Environment.sshKeyFile();
                 var quoted = Container.shellQuote(key.toString());
                 throw new RuntimeException("isx kept its SSH key " + key
