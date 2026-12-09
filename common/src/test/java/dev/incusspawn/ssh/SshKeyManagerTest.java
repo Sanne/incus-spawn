@@ -177,6 +177,7 @@ class SshKeyManagerTest {
     void aPublicKeyTheUsersOwnDirectoryRefusesIsAdvisedChmodAlone() throws IOException {
         SshKeyManager.ensureKeyPairExists();
         var sshDir = tempDir.resolve(".config/incus-spawn/ssh");
+        var original = Files.readString(sshDir.resolve("id_ed25519"));
         var pubFile = sshDir.resolve("id_ed25519.pub");
         Files.delete(pubFile);
         Files.setPosixFilePermissions(sshDir, PosixFilePermissions.fromString("r-x------"));
@@ -189,7 +190,7 @@ class SshKeyManagerTest {
         } finally {
             Files.setPosixFilePermissions(sshDir, PosixFilePermissions.fromString("rwx------"));
         }
-        assertTrue(Files.exists(sshDir.resolve("id_ed25519")), "the key every instance trusts is kept");
+        assertEquals(original, Files.readString(sshDir.resolve("id_ed25519")), "the key every instance trusts is kept");
     }
 
     @Test
