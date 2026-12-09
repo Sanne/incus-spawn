@@ -337,7 +337,7 @@ public class IncusClient {
     // which on Fedora/RHEL defaults to PATH=/bin:/usr/bin (from login.defs).
     // The old incus CLI injected /usr/local/bin into PATH before su ran, so it
     // was inherited. With the REST API we must inject it into the script itself.
-    public static final String LOGIN_PATH_PREFIX =
+    static final String LOGIN_PATH_PREFIX =
             "export PATH=/usr/local/sbin:/usr/local/bin:$PATH; ";
 
     /**
@@ -380,6 +380,14 @@ public class IncusClient {
     /** {@code script} run as {@code user} in a login shell, with isx's PATH. */
     private static List<String> loginCommand(String user, String script) {
         return List.of("su", "-", user, "-c", LOGIN_PATH_PREFIX + script);
+    }
+
+    /**
+     * The same login command as one shell command line, each word quoted, for a script that
+     * runs it among others as root (the trust helper's agentuser run).
+     */
+    public static String loginCommandLine(String user, String script) {
+        return String.join(" ", loginCommand(user, script).stream().map(Container::shellQuote).toList());
     }
 
     /**

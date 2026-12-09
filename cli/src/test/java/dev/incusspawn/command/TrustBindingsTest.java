@@ -97,7 +97,7 @@ class TrustBindingsTest {
         var guestScript = script.substring("sh -c ".length())
                 .replace("'/usr/", "'" + root + "/usr/").replace("'/etc/", "'" + root + "/etc/")
                 // Here as this user: no agentuser to switch to
-                .replace("su - agentuser -c ", "sh -c ");
+                .replace("'su' '-' 'agentuser' '-c' ", "sh -c ");
         var run = runScript(root, guestScript);
         assertEquals(0, run.exitCode(), run.toString());
         var frames = GuestProvisioning.trustHelperResults(run);
@@ -363,7 +363,7 @@ class TrustBindingsTest {
         new GuestProvisioning.TrustBinding(container).bindTrustStores();
 
         var all = String.join("\n", writtenScripts(incus));
-        assertTrue(all.contains("su - agentuser -c 'export PATH=/usr/local/sbin:/usr/local/bin:$PATH;"
+        assertTrue(all.contains("'su' '-' 'agentuser' '-c' 'export PATH=/usr/local/sbin:/usr/local/bin:$PATH;"
                 + " /usr/local/bin/isx-trust '\"'\"'/home/agentuser/opt'\"'\"' '\"'\"'/home/agentuser/.jdks'\"'\"' "), all);
         verify(incus, never()).execInContainer(any(), any(), any());
     }
@@ -412,7 +412,7 @@ class TrustBindingsTest {
         // And the script itself prints that framing, run here in a real shell
         // Here as this user: no agentuser to switch to
         var script = GuestProvisioning.RUN_TRUST_HELPER.replace("/usr/local/bin/isx-trust", tmp.resolve("isx-trust").toString())
-                .replace("su - agentuser -c ", "sh -c ");
+                .replace("'su' '-' 'agentuser' '-c' ", "sh -c ");
         Files.writeString(tmp.resolve("isx-trust"), "#!/bin/sh\necho \"ran on $1\"\nexit 3\n");
         tmp.resolve("isx-trust").toFile().setExecutable(true);
         var run = new ProcessBuilder("sh", "-c", script).start();

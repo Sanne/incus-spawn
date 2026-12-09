@@ -651,9 +651,8 @@ public class GuestProvisioning {
             "out=$(" + TRUST_HELPER_PATH + " " + String.join(" ", TRUST_SYSTEM_DIRS)
                     + " 2>&1); rc=$?",
             "printf '%s\\n%s' \"$out\" \"$rc\"",
-            // agentuser's run is the login shell Container.shAsUser gives it, as when it was an exec of its own
-            "out=$(su - agentuser -c " + Container.shellQuote(IncusClient.LOGIN_PATH_PREFIX
-                    + TRUST_HELPER_PATH + " " + String.join(" ", TRUST_HOME_DIRS.stream().map(Container::shellQuote).toList()))
+            "out=$(" + IncusClient.loginCommandLine("agentuser",
+                    TRUST_HELPER_PATH + " " + String.join(" ", TRUST_HOME_DIRS.stream().map(Container::shellQuote).toList()))
                     + " 2>&1); rc=$?",
             "printf '%s\\n%s' \"$out\" \"$rc\" >&2");
 
