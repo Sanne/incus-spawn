@@ -556,8 +556,20 @@ With both at 8 KiB, uploads took 688 ms (656-699) against 723 ms (714-731) at 64
 `isx-vm`'s relay read (`Relay.chunk`) at 64 KiB, 256 KiB and 1 MiB, the appliance restarted with each, changed neither direction, and its peak RSS stayed between 24 and 26 MB.
 Across the three sweeps, uploads of 32 KiB frames or smaller were faster than 64 KiB in 47 of 49 paired rounds, by 20 to 30 ms, about 3%.
 `STDIN_CHUNK` is now 32 KiB, the fewest frames among the sizes that were equally fast; the other sizes stay as they were.
-The Linux path was not measured at 32 KiB; its gain from #1643 came from going up from 4 KiB frames.
 The full tables are in the handoff result on #3044.
+
+On Linux, 32 KiB frames are not slower than 64 KiB, and uploads were faster.
+Measured 2026-12-09 in a KVM guest (8 vCPUs of an AMD Ryzen 9 9950X3D2, kernel 7.3.8) with Incus 6.23, in a Fedora 45 container (OpenSSH 10.6p1) from `tpl-minimal` with `sshd` added.
+Two native CLI builds of `main` at `a66ed5bb4` served only as the `ProxyCommand`: `main` as it is, and `main` with `STDIN_CHUNK` at 64 KiB.
+Ten rounds alternated the order, with the same 256 MiB each way as on the Mac.
+
+| Upload frame (`STDIN_CHUNK`) | upload ms | download ms |
+|---|---|---|
+| 32 KiB | 569 (540-593) | 683 (616-747) |
+| 64 KiB | 610 (536-709) | 666 (598-809) |
+
+32 KiB uploaded faster in 9 of 10 rounds, by 41 ms at the median, about 7%.
+Downloads, which `STDIN_CHUNK` does not carry, were faster at 32 KiB in 5 of 10 rounds.
 
 ## Git preparation of a very large repository: nixpkgs (issue #1980)
 
