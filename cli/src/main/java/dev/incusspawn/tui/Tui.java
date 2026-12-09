@@ -294,6 +294,9 @@ public class Tui {
     // Edit dialog state (#2621)
     /** The instance F6 or p edits, kept while the dialog is open and through the stop-first confirm. */
     private String renameSourceName;
+    /** A rename made here whose new name no listing shown yet holds: the selection follows it there. */
+    private record Renamed(String from, String to) {}
+    private Renamed renamedSinceListing;
     /** The edit dialog: its name and purpose; set when it opens, kept through the stop-first confirm. */
     private EditDialog edit;
     /** The purpose when the dialog opened, to skip a write that changes nothing. */
@@ -1981,6 +1984,7 @@ public class Tui {
         }
         if (editRenames()) {
             boolean renamed = rename(newName);
+            if (renamed) renamedSinceListing = new Renamed(renameSourceName, newName);
             // The details followed the old name, which is gone once the rename succeeded
             if (renamed && mode == Mode.INSTANCE_DETAIL) mode = Mode.BROWSE;
             if (purposeFailed != null) {
@@ -3780,7 +3784,8 @@ public class Tui {
     /**
      * Run a data reload while keeping both panels' selections on the same names. When the selected
      * instance disappeared, as a deleted one does, the cursor goes to its nearest neighbour still
-     * listed: the next one, or the previous one when it was the last (#2622).
+     * listed: the next one, or the previous one when it was the last (#2622). A rename made here
+     * is the exception: the cursor on the old name follows it to the new one.
      */
     private void preservingSelection(TableState tableState, Runnable reload) {
         var selectedInstance = selectedEntry(tableState);
@@ -3804,8 +3809,20 @@ public class Tui {
         }
 
         // Restore instance selection, else the nearest neighbour still listed: below it, then above
+        // A rename made here: the first listing that holds the new name takes the selection to it.
+        // Forgotten once the cursor is off the old name, so a name the listing never shows, deleted
+        // or hidden by a search, cannot move the cursor later
+        var renamed = renamedSinceListing;
+        if (renamed != null && (selectedInstanceName == null || !selectedInstanceName.equals(renamed.from()))) {
+            renamedSinceListing = null;
+            renamed = null;
+        }
         if (selectedInstanceName == null) {
             selectFirstDataRow(tableState);
+            return;
+        }
+        if (renamed != null && selectInstanceNamed(tableState, renamed.to())) {
+            renamedSinceListing = null;
             return;
         }
         if (selectInstanceNamed(tableState, selectedInstanceName)) return;

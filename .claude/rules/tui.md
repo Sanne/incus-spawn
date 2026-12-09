@@ -99,6 +99,7 @@ Ages still re-render (no Incus involved).
 A request is served by a **light refresh**, not `reloadData()`.
 `tickLiveRefresh()` (called from the `TickEvent` handler, debounced by `REFRESH_DEBOUNCE_MS`) starts `startLiveRefresh()`, which runs `collectEntries()` + `clearStalePendingOps()` + the pool-usage read on a virtual thread and parks a `LiveSnapshot`.
 The next tick applies it on the UI thread via `applyLiveInstances()` -> `mergeInstances()` / `applyDiskModel(false)` / `publishRows()`, with `preservingSelection()` keeping both panels on the same names.
+A rename made in the TUI is the one exception: the first listing holding the new name moves the cursor there (`renamedSinceListing`), never to a neighbour.
 The light path never re-reads YAML and never probes btrfs (`applyDiskModel(false)` re-applies the last full reload's in-memory backfill, `backfilledReferenced`, instead of probing) -- those stay on `reloadData()` (`r` and TUI re-entry).
 Refreshes a TUI task asks for (`needsRefresh`, `refreshAfterBackground()`) use the same off-thread light path even when `tui-live-refresh` is off, so `render()` never runs `reloadData()`.
 An action that changes no definition on disk, such as the edit dialog's rename or purpose, asks for one the same way rather than calling `refreshData()`, which runs `reloadData()` on the UI thread.
