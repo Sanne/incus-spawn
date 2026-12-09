@@ -195,6 +195,21 @@ class HcIntegrationTest {
         assertEquals(List.of(ADD), host.ran, "added once ssh reaches it");
     }
 
+    @Test
+    void anErrorBeforeHcRunsIsAWarningNeverAFailedStart() throws Exception {
+        var daemon = daemon("ws", Map.of(Metadata.BUILD_SOURCE, buildWith("herdr", false)));
+        var host = new FakeHost(true);
+        var unreadable = new HcIntegration(host, () -> records, (name, ip) -> {
+            throw new IllegalStateException("cannot read isx's SSH config");
+        });
+
+        var recorded = started(unreadable, daemon, "ws");
+
+        assertEquals(List.of(), host.ran, "hc is never asked");
+        assertFalse(Files.exists(records.resolve("ws")), "nothing recorded, so a later start tries again");
+        assertEquals(1, recorded.events(RecordingOutput.Kind.WARN).size(), "one warning, not a thrown error");
+    }
+
     /**
      * A failed add (a timeout, a refused connection) is tried once more, on the next start; a second
      * failure is one warning with the command, recorded as not added, and never tried again (Sanne's

@@ -119,71 +119,74 @@ public final class HcIntegration implements HostIntegration {
 
     @Override
     public void started(IncusClient incus, String name, JqValue instance, Output out) {
-        if (!host.onPath(HC)) return;
         var shown = OutputFormat.oneLine(name);
-        // Decided before any hc runs, so a start that adds nothing yet costs no host command
-        if (!HostIntegration.trusted(instance)) {
-            out.step("Not adding " + shown + " to hc: its template is project-local or untrusted.");
-            recordQuietly(name, NOT_ADDED, shown, out);
-            return;
-        }
-        // Nothing recorded, so a later start, once the Host block is in place, adds it
-        if (!reachable.test(name, instance.path("config").pathText(Metadata.STATIC_IP, ""))) {
-            out.step("Not adding " + shown + " to hc yet: ssh " + shown + " does not reach it through isx's SSH config.");
-            return;
-        }
-        removeOrphans(out);
-        // One first start at a time: a branch and an orchestrator's start must not both add it
-        try (var lock = HostLock.acquire(records.get().resolve(".lock"), "adding " + shown + " to hc", out::step)) {
-            if (done(name)) return;
-            var retrying = RETRY.equals(firstLine(name));
-            var added = add(name);
-            var answer = lastJson(added.output());
-            if ("already_added".equals(errorKind(answer))) {
-                // A copy of an instance isx added answers with that instance's core id: its own core
-                // then gets a new id, as hc's hint says, and is added once more
-                var source = copiedFrom(name);
-                if (source != null && resetCopiedCore(name, source.id())) {
-                    out.step("Giving " + shown + " its own id in hc: it is a copy of " + OutputFormat.oneLine(source.name()) + ".");
-                    added = add(name);
-                    answer = lastJson(added.output());
+        // Never throws: an error here is a warning, never a failed branch or start
+        try {
+            if (!host.onPath(HC)) return;
+            // Decided before any hc runs, so a start that adds nothing yet costs no host command
+            if (!HostIntegration.trusted(instance)) {
+                out.step("Not adding " + shown + " to hc: its template is project-local or untrusted.");
+                recordQuietly(name, NOT_ADDED, shown, out);
+                return;
+            }
+            // Nothing recorded, so a later start, once the Host block is in place, adds it
+            if (!reachable.test(name, instance.path("config").pathText(Metadata.STATIC_IP, ""))) {
+                out.step("Not adding " + shown + " to hc yet: ssh " + shown + " does not reach it through isx's SSH config.");
+                return;
+            }
+            removeOrphans(out);
+            // One first start at a time: a branch and an orchestrator's start must not both add it
+            try (var lock = HostLock.acquire(records.get().resolve(".lock"), "adding " + shown + " to hc", out::step)) {
+                if (done(name)) return;
+                var retrying = RETRY.equals(firstLine(name));
+                var added = add(name);
+                var answer = lastJson(added.output());
+                if ("already_added".equals(errorKind(answer))) {
+                    // A copy of an instance isx added answers with that instance's core id: its own core
+                    // then gets a new id, as hc's hint says, and is added once more
+                    var source = copiedFrom(name);
+                    if (source != null && resetCopiedCore(name, source.id())) {
+                        out.step("Giving " + shown + " its own id in hc: it is a copy of " + OutputFormat.oneLine(source.name()) + ".");
+                        added = add(name);
+                        answer = lastJson(added.output());
+                    }
                 }
-            }
-            var id = added.ok() && answer != null ? answer.pathText("id", "") : "";
-            if (HC_ID.matcher(id).matches()) {
-                record(name, id);
-                out.step("Added " + shown + " to hc.");
-                return;
-            }
-            if (added.ok()) {
-                // hc saved a machine but did not say which: never removed by isx, so said once
-                out.warn("Added " + shown + " to hc, but could not read the id hc gave it.",
-                        "isx does not remove it when the instance is destroyed: hc machine rm " + shown);
-                record(name, NOT_ADDED);
-                return;
-            }
-            if ("name_taken".equals(errorKind(answer))) {
-                // A first add that timed out after hc saved the machine: isx's own, at the instance's name
-                var earlier = retrying ? listedIdOrNull(name) : null;
-                if (earlier != null) {
-                    record(name, earlier);
+                var id = added.ok() && answer != null ? answer.pathText("id", "") : "";
+                if (HC_ID.matcher(id).matches()) {
+                    record(name, id);
                     out.step("Added " + shown + " to hc.");
                     return;
                 }
-                // The user's own machine of that name, which isx never replaces or removes
-                out.step("Not adding " + shown + " to hc: it already has a machine of that name.");
+                if (added.ok()) {
+                    // hc saved a machine but did not say which: never removed by isx, so said once
+                    out.warn("Added " + shown + " to hc, but could not read the id hc gave it.",
+                            "isx does not remove it when the instance is destroyed: hc machine rm " + shown);
+                    record(name, NOT_ADDED);
+                    return;
+                }
+                if ("name_taken".equals(errorKind(answer))) {
+                    // A first add that timed out after hc saved the machine: isx's own, at the instance's name
+                    var earlier = retrying ? listedIdOrNull(name) : null;
+                    if (earlier != null) {
+                        record(name, earlier);
+                        out.step("Added " + shown + " to hc.");
+                        return;
+                    }
+                    // The user's own machine of that name, which isx never replaces or removes
+                    out.step("Not adding " + shown + " to hc: it already has a machine of that name.");
+                    record(name, NOT_ADDED);
+                    return;
+                }
+                var why = failure(added, answer);
+                if (!retrying) {
+                    // Once more on the next start: the guest's sshd may not have been up yet
+                    out.step("Could not add " + shown + " to hc yet (" + why + "); isx tries again on its next start.");
+                    record(name, RETRY);
+                    return;
+                }
+                out.warn("Could not add " + shown + " to hc: " + why, advice(answer, shown));
                 record(name, NOT_ADDED);
-                return;
             }
-            var why = failure(added, answer);
-            if (!retrying) {
-                // Once more on the next start: the guest's sshd may not have been up yet
-                out.step("Could not add " + shown + " to hc yet (" + why + "); isx tries again on its next start.");
-                record(name, RETRY);
-                return;
-            }
-            out.warn("Could not add " + shown + " to hc: " + why, advice(answer, shown));
-            record(name, NOT_ADDED);
         } catch (IOException | RuntimeException e) {
             out.warn("Could not add " + shown + " to hc: " + e.getMessage());
         }
