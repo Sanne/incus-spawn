@@ -175,6 +175,8 @@ That single fault surfaced in two directions and shaped several design choices:
   `isx-vsock-forwarder` (`appliance/forwarder/`) serves every connection from one `epoll` loop, holds no buffer for an idle connection, and closes a connection idle past its backstop.
   It keeps socat's behaviour on the tunnel: the first EOF ends both sides once the bytes already read are written, and a refused write drops only that direction, so an answer the target sent first still arrives.
   It does not keep socat's half-second wait for the other direction after an EOF, so a client that half-closes loses its answer, as it already did at the launcher's relay.
+  When the bytes a slow reader held back are all written, it reads their source again in the same turn, rather than re-arming the source in `epoll` and waiting a whole `epoll_wait` round for each chunk.
+  It ends a connection with `close()` alone, with no `shutdown()` or `EPOLL_CTL_DEL` first: it never forks, dups or passes on a connection's descriptors, so the close drops the last reference, which ends the connection for the peer and takes the descriptor out of `epoll`.
   `build.sh` compiles it in the Incus build chroot and runs `appliance/forwarder/test-forwarder.c` against the binary before it enters the image.
   What it gives up: isx maintains a C daemon of its own on the only path to Incus on a Mac, and a bug in it drops every connection at once where a socat child dropped one.
   On a Mac it opens a connection about 35 µs faster than socat, so `isx overview` takes about 6 ms (8%) less and a burst of 50 `isx exec` about 25 ms (3%) less; on a connection already open the two are the same (docs/dev/PERFORMANCE-NOTES.md, "The guest's Incus forwarder", #3002).
