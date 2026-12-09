@@ -593,9 +593,11 @@ public class GuestProvisioning {
         }
 
         /**
-         * Writes the helper unless this build did, then {@code files}, then runs the helper. A run
-         * that fails warns and the build goes on, as {@code isx update-all} does after its primes:
-         * a JDK in the template may then not trust the isx CA.
+         * Writes the helper unless this build did, then {@code files}, then runs the helper. The
+         * writes print nothing unless one fails, which ends the exec and fails the build, so the
+         * helper's frames hold only its runs. A run that fails warns and the build goes on, as
+         * {@code isx update-all} does after its primes: a JDK in the template may then not trust the
+         * isx CA.
          */
         private void bind(String failure, String... files) {
             var script = new ArrayList<String>();
@@ -691,7 +693,8 @@ public class GuestProvisioning {
                 Container.writeFileScript(TRUST_UNIT_DIR + "/isx-trust-system.service", TRUST_SYSTEM_SERVICE_UNIT),
                 Container.writeFileScript(TRUST_UNIT_DIR + "/isx-trust-home.path", TRUST_HOME_PATH_UNIT),
                 Container.writeFileScript(TRUST_UNIT_DIR + "/isx-trust-home.service", TRUST_HOME_SERVICE_UNIT),
-                "systemctl enable isx-trust-system.path isx-trust-home.path");
+                // --quiet: its "Created symlink" lines go to stderr, agentuser's frame
+                "systemctl enable --quiet isx-trust-system.path isx-trust-home.path");
     }
 
     private static String trustPathUnit(List<String> dirs) {
