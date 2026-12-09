@@ -52,6 +52,8 @@ class HcIntegrationTest {
         final boolean hasHc;
         final List<String> ran = new ArrayList<>();
         final Map<String, Result> answers = new HashMap<>();
+        /** Answers given once each, in order, before {@link #answers}. */
+        final Map<String, java.util.ArrayDeque<Result>> once = new HashMap<>();
         /** Run after a remove succeeded, before isx deletes its record. */
         Runnable afterRemove = () -> {};
 
@@ -72,6 +74,9 @@ class HcIntegrationTest {
             var line = String.join(" ", command);
             ran.add(line);
             if (line.startsWith("hc machine rm")) afterRemove.run();
+            var next = once.entrySet().stream().filter(e -> line.startsWith(e.getKey()) && !e.getValue().isEmpty())
+                    .map(e -> e.getValue().poll()).findFirst();
+            if (next.isPresent()) return next.get();
             return answers.entrySet().stream().filter(e -> line.startsWith(e.getKey())).map(Map.Entry::getValue)
                     .findFirst().orElse(new Result(127, "not scripted: " + line));
         }
@@ -409,7 +414,7 @@ class HcIntegrationTest {
         Files.writeString(records.resolve("ws"), ID + "\n");
         var recorded = RecordingOutput.during(() -> herdr(host).destroyed("ws", BuildOutput.bound()));
         assertEquals(List.of(), host.ran);
-        assertEquals("ws", Files.readString(records.resolve(".orphaned").resolve(ID)).strip(), "kept, by its machine id");
+        assertTrue(Files.exists(records.resolve(".orphaned").resolve(ID + ".ws")), "kept, by its machine id and name");
         assertFalse(herdr(host).done("ws"), "not under the name: a new ws is added (review of #1823)");
         assertEquals(List.of(new RecordingOutput.Event(RecordingOutput.Kind.WARN,
                 "Could not remove ws from hc: hc is not on the PATH.", "Remove it yourself: hc machine rm ws")),
@@ -427,6 +432,100 @@ class HcIntegrationTest {
         assertEquals(List.of(), host.ran);
         assertFalse(Files.exists(records.resolve("ws")));
         assertFalse(Files.exists(records.resolve("ws2")));
+    }
+
+    private static final String COPY_ADD = "hc machine add ws-2 --name ws-2 --install --json";
+    private static final String READ_CORE = "ssh -o BatchMode=yes ws-2 cat";
+    private static final String RESET_CORE = "ssh -o BatchMode=yes ws-2 f=";
+
+    private static HostCommands.Result coreJson(String id) {
+        return new HostCommands.Result(0, "{\n  \"id\": \"" + id + "\",\n  \"name\": \"ws\",\n  \"machine_id\": \"m\"\n}\n");
+    }
+
+    private static HostCommands.Result alreadyAdded() {
+        return new HostCommands.Result(1, "{\"error\":{\"hint\":\"on the copy, stop hc and delete its core.json in hc's state folder, then add it again\","
+                + "\"kind\":\"already_added\",\"message\":\"ws-2 answers as ws's core: it looks like a copy of ws\"}}");
+    }
+
+    /**
+     * isx branch --from copies the instance's home, hc's core id included, so hc refuses the copy as
+     * already added. When that id is the one isx recorded for the instance it was copied from, the
+     * copy's core gets a new id, as hc's hint says, and the copy is added as a machine of its own.
+     */
+    @Test
+    void aCopyOfAnInstanceIsxAddedGetsItsOwnCoreIdAndIsAdded() throws Exception {
+        Files.writeString(records.resolve("ws"), ID + "\n");
+        var daemon = daemon("ws-2", Map.of(Metadata.BUILD_SOURCE, buildWith("herdr", false)));
+        var host = new FakeHost(true);
+        var own = "fedcba9876543210fedcba9876543210";
+        host.once.put("hc machine add", new java.util.ArrayDeque<>(List.of(alreadyAdded())));
+        host.answers.put("hc machine add", new HostCommands.Result(0, machine(own, "ws-2", "ws-2")));
+        host.answers.put(READ_CORE, coreJson(ID));
+        host.answers.put(RESET_CORE, new HostCommands.Result(0, ""));
+
+        var recorded = started(herdr(host), daemon, "ws-2");
+
+        assertEquals(List.of(COPY_ADD, READ_CORE, "hc machine ls --json", RESET_CORE, COPY_ADD),
+                host.ran.stream().map(l -> l.startsWith(READ_CORE) ? READ_CORE : l.startsWith(RESET_CORE) ? RESET_CORE : l).toList());
+        var reset = host.ran.get(3);
+        assertTrue(reset.contains("\"" + ID + "\"' \"$f\" || exit 3"), "only while the copy's core still holds that id: " + reset);
+        assertTrue(reset.contains("hc server stop"), reset);
+        assertEquals(List.of("Giving ws-2 its own id in hc: it is a copy of ws.", "Added ws-2 to hc."), steps(recorded));
+        assertEquals(own, recorded("ws-2"));
+        assertEquals(ID, recorded("ws"), "the instance copied from keeps its machine");
+    }
+
+    /**
+     * A core id that isx did not record for another instance is a machine the user added: isx does
+     * not touch the copy's core, and the warning passes on hc's hint.
+     */
+    @Test
+    void aCopyOfAMachineIsxDidNotAddIsLeftAloneWithHcsHint() throws Exception {
+        var daemon = daemon("ws-2", Map.of(Metadata.BUILD_SOURCE, buildWith("herdr", false)));
+        var host = new FakeHost(true);
+        host.answers.put("hc machine add", alreadyAdded());
+        host.answers.put("hc machine ls --json", listing(machine(USERS, "mine", "me@ws.example.com")));
+        host.answers.put(READ_CORE, coreJson(USERS));
+        var herdr = herdr(host);
+
+        started(herdr, daemon, "ws-2");
+        var second = started(herdr, daemon, "ws-2");
+
+        assertTrue(host.ran.stream().noneMatch(l -> l.startsWith(RESET_CORE)), host.ran.toString());
+        assertEquals(List.of(new RecordingOutput.Event(RecordingOutput.Kind.WARN,
+                "Could not add ws-2 to hc: ws-2 answers as ws's core: it looks like a copy of ws",
+                "hc says: on the copy, stop hc and delete its core.json in hc's state folder, then add it again: "
+                        + "hc machine add ws-2 --name ws-2")),
+                second.events(RecordingOutput.Kind.WARN));
+        assertEquals(HcIntegration.NOT_ADDED, recorded("ws-2"));
+    }
+
+    /** Copies share the machine id, so two destroyed without hc keep two records, and both are removed later. */
+    @Test
+    void copiesDestroyedWithoutHcAreEachRemovedLater() throws Exception {
+        Files.writeString(records.resolve("ws"), ID + "\n");
+        Files.writeString(records.resolve("ws-2"), ID + "\n");
+        RecordingOutput.during(() -> herdr(new FakeHost(false)).destroyed("ws", BuildOutput.bound()));
+        RecordingOutput.during(() -> herdr(new FakeHost(false)).destroyed("ws-2", BuildOutput.bound()));
+
+        var host = new FakeHost(true);
+        host.answers.put("hc machine ls --json", listing(machine(ID, "ws", "ws"), machine(ID, "ws-2", "ws-2")));
+        // Any later destroy with hc removes them; its own record holds no machine
+        Files.writeString(records.resolve("other"), HcIntegration.NOT_ADDED + "\n");
+        RecordingOutput.during(() -> herdr(host).destroyed("other", BuildOutput.bound()));
+
+        assertEquals(java.util.Set.of("hc machine rm ws --json", "hc machine rm ws-2 --json"),
+                java.util.Set.copyOf(host.ran.stream().filter(l -> l.startsWith("hc machine rm")).toList()));
+        try (var left = Files.list(records.resolve(".orphaned"))) {
+            assertEquals(List.of(), left.toList());
+        }
+    }
+
+    /** A later line that only looks like JSON does not hide hc's answer on an earlier one. */
+    @Test
+    void hcsAnswerIsReadPastALaterLineThatIsNotJson() {
+        var answer = HcIntegration.lastJson(machine(ID, "ws", "ws") + "\n{ not json\n");
+        assertEquals(ID, answer.pathText("id", ""));
     }
 
     @Test
@@ -452,7 +551,7 @@ class HcIntegrationTest {
         started(herdr(host), daemon, "ws");
 
         assertEquals(List.of("hc machine ls --json", "hc machine rm ws --json", ADD), host.ran);
-        assertFalse(Files.exists(records.resolve(".orphaned").resolve(ID)), "forgotten once removed");
+        assertFalse(Files.exists(records.resolve(".orphaned").resolve(ID + ".ws")), "forgotten once removed");
         assertEquals(next, recorded("ws"), "the new ws has its own machine");
     }
 
