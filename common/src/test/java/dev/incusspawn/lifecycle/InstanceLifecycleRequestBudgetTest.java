@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
@@ -387,6 +388,29 @@ class InstanceLifecycleRequestBudgetTest {
                 .ipFiltering(NAME, "true");
         InstanceLifecycle.prepareForStart(daemon.client(), NAME, RecordingOutput.into(new java.util.ArrayList<>()));
         assertBudget(1, daemon, "prepareForStart (a gone host resource whose device is already removed)");
+    }
+
+    @Test
+    void startingWithTwoGoneHostResourcesRemovesTheirDevicesInOneWrite(@TempDir Path dir) throws Exception {
+        // Each removal read and wrote the instance: two gone resources cost two of each
+        var first = Files.createDirectory(dir.resolve("first"));
+        var second = Files.createDirectory(dir.resolve("second"));
+        var resources = List.of(
+                new ImageDef.HostResource(first.toString(), "/home/agentuser/first", "readonly"),
+                new ImageDef.HostResource(second.toString(), "/home/agentuser/second", "readonly"));
+        var daemon = new FakeIncusDaemon().container(NAME,
+                        Map.of(Metadata.HOST_RESOURCES, HostResourceSetup.serialize(resources)))
+                .ipFiltering(NAME, "true");
+        HostResourceSetup.applyForInstance(daemon.client(), NAME, resources, MachineType.CONTAINER, null);
+        Files.delete(first);
+        Files.delete(second);
+        daemon.clearRequests();
+
+        InstanceLifecycle.prepareForStart(daemon.client(), NAME, RecordingOutput.into(new java.util.ArrayList<>()));
+        // The start's read, then the removal's own read and its write
+        assertBudget(3, daemon, "prepareForStart (two gone host resources)");
+        assertFalse(daemon.client().instanceMetadata(NAME).path("devices").toString().contains("hr-"),
+                () -> daemon.client().instanceMetadata(NAME).path("devices").toString());
     }
 
     @Test

@@ -18,6 +18,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -575,30 +576,36 @@ public final class HostResourceSetup {
     /**
      * Removes disk devices whose host source path no longer exists, reading the host-resource list
      * from an already-fetched instance and reporting each removed device to {@code out}. A device
-     * that read does not hold, one an earlier start removed, is not removed again.
+     * that read does not hold, one an earlier start removed, is not removed again, and the rest go
+     * in one write, since each removal is a read and a write of the instance.
      */
     public static void removeStaleDevices(IncusClient incus, String container,
                                           JqValue instanceMetadata, Output out) {
         var hrJson = instanceMetadata.getField("config").pathText(Metadata.HOST_RESOURCES, "");
         var resources = deserialize(hrJson, out);
         var names = HostDeviceNames.of(resources);
+        var stale = new LinkedHashSet<String>();
+        // Each says the instance starts without it, so it is said once the removal has been made
+        var warnings = new ArrayList<Runnable>();
         for (var hr : resources) {
             if ("copy".equals(hr.getMode())) continue;
             try {
                 verifyConfined(hr);
             } catch (HostPathOutsideProjectException e) {
-                removeHeldDevices(incus, container, instanceMetadata, names.stale(hr, instanceMetadata));
-                out.warn(e.getMessage(), container + " starts without it.");
+                stale.addAll(names.stale(hr, instanceMetadata));
+                warnings.add(() -> out.warn(e.getMessage(), container + " starts without it."));
                 continue;
             }
             var expandedSource = expandHostTilde(hr.getSource());
             if (!Files.exists(Path.of(expandedSource))) {
-                removeHeldDevices(incus, container, instanceMetadata, names.stale(hr, instanceMetadata));
-                out.warn("The host resource " + shown(hr.getSource()) + " is no longer on the host, so "
-                        + container + " starts without it.",
-                        "A branch made after it is back mounts it again.");
+                stale.addAll(names.stale(hr, instanceMetadata));
+                warnings.add(() -> out.warn("The host resource " + shown(hr.getSource())
+                                + " is no longer on the host, so " + container + " starts without it.",
+                        "A branch made after it is back mounts it again."));
             }
         }
+        removeHeldDevices(incus, container, instanceMetadata, stale);
+        warnings.forEach(Runnable::run);
     }
 
     /**
@@ -639,38 +646,47 @@ public final class HostResourceSetup {
                                         MachineType machineType, JqValue instance) {
         resources.forEach(HostResourceSetup::requireAllowedMountTarget);
         var names = HostDeviceNames.of(resources);
+        // Each device goes before it is attached again, all in one write: what follows the
+        // removal, attaching and reporting, runs after it in the resources' order
+        var replaced = new LinkedHashSet<String>();
+        var after = new ArrayList<Runnable>();
         for (var hr : resources) {
             if (!"copy".equals(hr.getMode())) {
                 try {
                     verifyConfined(hr);
                 } catch (HostPathOutsideProjectException e) {
-                    removeHeldDevices(incus, container, instance, names.held(hr));
-                    BuildOutput.warn(e.getMessage(), container + " is made without it.");
+                    replaced.addAll(names.held(hr));
+                    after.add(() -> BuildOutput.warn(e.getMessage(), container + " is made without it."));
                     continue;
                 }
             }
             switch (effectiveMode(hr, machineType)) {
                 case "readonly" -> {
-                    removeHeldDevices(incus, container, instance, names.held(hr));
-                    if (warnIfMissing(hr)) continue;
-                    addReadonlyDevice(incus, container, hr, machineType, names.of(hr));
-                    noteReadonlyMounted(hr);
+                    replaced.addAll(names.held(hr));
+                    after.add(() -> {
+                        if (warnIfMissing(hr)) return;
+                        addReadonlyDevice(incus, container, hr, machineType, names.of(hr));
+                        noteReadonlyMounted(hr);
+                    });
                 }
                 case "overlay" -> {
                     requireOverlaySupported(hr);
-                    removeHeldDevices(incus, container, instance, names.held(hr));
-                    if (warnIfMissing(hr)) continue;
-                    addOverlayDevice(incus, container, hr, machineType, names.of(hr));
+                    replaced.addAll(names.held(hr));
+                    after.add(() -> {
+                        if (warnIfMissing(hr)) return;
+                        addOverlayDevice(incus, container, hr, machineType, names.of(hr));
+                    });
                 }
-                case "copy" -> noteVmCopyFallback(hr); // already baked into the template
+                case "copy" -> after.add(() -> noteVmCopyFallback(hr)); // already baked into the template
             }
         }
+        removeHeldDevices(incus, container, instance, replaced);
+        after.forEach(Runnable::run);
     }
 
     /**
-     * Removes those of {@code names} that {@code instance}, a read since anything else changed its
-     * devices, holds; with no read, all of them. Each removal reads and writes the instance, so a
-     * name the read does not hold is left alone.
+     * Removes {@code names} in one write, leaving out those {@code instance} does not hold, which
+     * must be a read made since anything else changed the devices; with no read, all of them.
      */
     private static void removeHeldDevices(IncusClient incus, String container, JqValue instance,
                                           java.util.Collection<String> names) {

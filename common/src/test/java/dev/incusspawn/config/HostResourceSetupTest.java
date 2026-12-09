@@ -311,6 +311,34 @@ class HostResourceSetupTest {
     }
 
     @Test
+    void applyForInstanceRemovesEveryHeldDeviceInOneWriteBeforeAttachingThem(@TempDir Path dir) throws Exception {
+        var first = Files.createDirectory(dir.resolve("first"));
+        var second = Files.createDirectory(dir.resolve("second"));
+        var resources = List.of(
+                new ImageDef.HostResource(first.toString(), "/home/agentuser/first", "readonly"),
+                new ImageDef.HostResource(second.toString(), "/home/agentuser/second", "readonly"));
+        var firstDevice = HostResourceSetup.deviceName("/home/agentuser/first");
+        var secondDevice = HostResourceSetup.deviceName("/home/agentuser/second");
+        var held = JqValues.parseStrict("{\"devices\":{\"" + firstDevice + "\":{\"type\":\"disk\"},\""
+                + secondDevice + "\":{\"type\":\"disk\"}}}");
+
+        var incus = org.mockito.Mockito.mock(dev.incusspawn.incus.IncusClient.class);
+        HostResourceSetup.applyForInstance(incus, "b", resources, dev.incusspawn.incus.MachineType.CONTAINER, held);
+
+        // Each removal read and wrote the instance: one write removes both, then both are attached
+        var order = org.mockito.Mockito.inOrder(incus);
+        order.verify(incus).devicesRemoveAll("b", List.of(firstDevice, secondDevice));
+        order.verify(incus).deviceAdd(org.mockito.ArgumentMatchers.eq("b"),
+                org.mockito.ArgumentMatchers.eq(firstDevice), org.mockito.ArgumentMatchers.eq("disk"),
+                org.mockito.ArgumentMatchers.any(String[].class));
+        order.verify(incus).deviceAdd(org.mockito.ArgumentMatchers.eq("b"),
+                org.mockito.ArgumentMatchers.eq(secondDevice), org.mockito.ArgumentMatchers.eq("disk"),
+                org.mockito.ArgumentMatchers.any(String[].class));
+        org.mockito.Mockito.verify(incus).devicesRemoveAll(org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
     void removeStaleDevicesRemovesOnlyADeviceItsReadHolds(@TempDir Path dir) {
         var gone = dir.resolve("gone").toString();
         var json = HostResourceSetup.serialize(List.of(
