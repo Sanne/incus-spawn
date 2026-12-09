@@ -34,7 +34,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.stream.Stream;
 
 import static dev.incusspawn.tool.ClaudeSetup.CLAUDE_JSON_PATH;
 import static dev.incusspawn.command.BuildProgress.dnfCommand;
@@ -596,8 +595,8 @@ public class GuestProvisioning {
          * Writes the helper unless this build did, then {@code files}, then runs the helper. The
          * writes print nothing unless one fails, which ends the exec and fails the build, so the
          * helper's frames hold only its runs. A run that fails warns and the build goes on, as
-         * {@code isx update-all} does after its primes: a JDK in the template may then not trust the
-         * isx CA.
+         * {@code isx update-all} does after its primes: a JDK in the directories it walks may then
+         * not trust the isx CA.
          */
         private void bind(String failure, String... files) {
             var script = new ArrayList<String>();
@@ -609,11 +608,15 @@ public class GuestProvisioning {
             var exec = container.sh(String.join("\n", script)).assertSuccess(failure);
             helperInstalled = true;
             // Only a run whose frame says it failed: the exec succeeded, so the script ran through
-            Stream.of(framed(exec.stdout()), framed(exec.stderr()))
-                    .filter(r -> r != null && !r.success()).findFirst().ifPresent(r ->
-                            BuildOutput.warn("isx-trust failed (exit status " + r.exitCode() + "): "
-                                            + BuildProgress.lastNonEmptyLine(BuildProgress.combinedOutput(r)),
-                                    "Its JDKs may not trust the isx CA; run isx-trust in a branch."));
+            warnIfFailed(framed(exec.stdout()), "as root on " + String.join(", ", TRUST_SYSTEM_DIRS));
+            warnIfFailed(framed(exec.stderr()), "as agentuser on " + String.join(", ", TRUST_HOME_DIRS));
+        }
+
+        private static void warnIfFailed(IncusClient.ExecResult run, String where) {
+            if (run == null || run.success()) return;
+            BuildOutput.warn("isx-trust failed " + where + " (exit status " + run.exitCode() + "): "
+                            + BuildProgress.lastNonEmptyLine(BuildProgress.combinedOutput(run)),
+                    "A JDK there may not trust the isx CA; run sudo isx-trust in a branch.");
         }
     }
 
