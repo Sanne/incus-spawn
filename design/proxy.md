@@ -1521,12 +1521,13 @@ A model call sets no connect timeout, so it waits until the relay's silence budg
 The pool holds `Upstream.UPSTREAM_HTTP1_POOL_SIZE` connections per address and host, far above the concurrent calls a host's agents make to one API.
 The limit still bounds what a runaway client can open, since each upstream connection also holds a client connection, two file descriptors in all.
 isx sets no descriptor limit of its own, so a host that fills the pool needs the proxy's limit above twice its size.
-On Linux the native proxy raises its soft limit to the hard one as it starts, measured from a soft limit of 256; on macOS, whose launchd default soft limit is below twice the pool, that was not checked.
+The native image raises its soft limit to the hard one as it starts, on macOS to at most `OPEN_MAX` (GraalVM's `PosixNativeLibrarySupport.initializeBuiltinLibraries`), so launchd's default soft limit does not cap the native proxy.
 An idle connection closes after the keep-alive timeout, so the larger pool costs nothing while it is not used.
 A cache download sets a connect timeout, and Vert.x bounds the wait for a pooled connection with it too.
 A wait that times out while every connection of the pool is open is not taken as the host being out of reach (`Upstream.waitedForAFullPool`), since the host answered each of those connections.
 It keeps the address and starts no backoff, where a connect failure drops the address and, on a cached repository's domain, starts the backoff ("Maven/Gradle cache integrity", its *Offline* item).
-The proxy logs that every connection was in use at most once per `Upstream.POOL_WARNING_INTERVAL_NANOS`.
+Given up: a cached repository that accepts connections and then stalls until every one of them is taken starts no backoff, so its cached copies are not served unconfirmed while it does.
+The proxy logs that every connection was in use at most once per `Upstream.POOL_WARNING_INTERVAL_NANOS`, both when such a wait times out and when a request with no connect timeout, a model call, finds every connection open (`Upstream.warnIfWaitingForAFullPool`).
 `Upstream` counts the open connections per address and host itself (`withConnectHandler`), since Vert.x fails the wait with the same `TimeoutException` as a TLS handshake that hangs.
 
 ## Upstream rate limits are counted per domain (#2303)
