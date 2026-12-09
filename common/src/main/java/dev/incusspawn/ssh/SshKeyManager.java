@@ -4,11 +4,13 @@ import dev.incusspawn.Environment;
 import dev.incusspawn.OwnDirectory;
 import dev.incusspawn.Warnings;
 import dev.incusspawn.incus.CidrUtils;
+import dev.incusspawn.incus.Container;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.HostLock;
 import dev.incusspawn.util.HostPath;
 
 import java.io.IOException;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -65,7 +67,7 @@ public final class SshKeyManager {
                 // key (say root's, left by a sudo isx) is kept: deleting it would cut every instance
                 if (!Files.isReadable(Environment.sshKeyFile())) {
                     var key = Environment.sshKeyFile();
-                    var quoted = dev.incusspawn.incus.Container.shellQuote(key.toString());
+                    var quoted = Container.shellQuote(key.toString());
                     throw new RuntimeException("isx cannot read its SSH key " + key + ". "
                             + "Every instance trusts that key, so isx keeps it rather than making a new one. "
                             + "Run sudo chown \"$USER\" " + quoted + " && chmod 600 " + quoted + " to make the key yours again.");
@@ -82,7 +84,7 @@ public final class SshKeyManager {
                 }
                 if (hasPassphrase(keyText)) {
                     var key = Environment.sshKeyFile();
-                    var quoted = dev.incusspawn.incus.Container.shellQuote(key.toString());
+                    var quoted = Container.shellQuote(key.toString());
                     throw new RuntimeException("isx's SSH key " + key + " has a passphrase, and isx cannot use a key with one. "
                             + "Every instance trusts that key, so isx keeps it rather than making a new one. "
                             + "Run ssh-keygen -p -N '' -f " + quoted + " to remove the passphrase.");
@@ -186,7 +188,7 @@ public final class SshKeyManager {
             // integers differ: only the person can tell which, so the key is kept for them to decide
             if (process.exitValue() != 0 && pubKey.contains("incorrect passphrase")) {
                 var key = Environment.sshKeyFile();
-                var quoted = dev.incusspawn.incus.Container.shellQuote(key.toString());
+                var quoted = Container.shellQuote(key.toString());
                 throw new RuntimeException("isx kept its SSH key " + key
                         + ", which ssh-keygen says has a passphrase or is damaged. "
                         + "Run ssh-keygen -p -N '' -f " + quoted + " to remove a passphrase. "
@@ -208,11 +210,11 @@ public final class SshKeyManager {
         } catch (IOException e) {
             // Only ssh-keygen's answer about the key may delete it, never a failure around it
             var key = Environment.sshKeyFile();
-            if (derived && e instanceof java.nio.file.AccessDeniedException) {
+            if (derived && e instanceof AccessDeniedException) {
                 // The .pub is missing on this path, so what refused is the directory, by its owner or its
                 // mode; the exception's own message is only the temporary file's path
                 var dir = Environment.sshDir();
-                var quotedDir = dev.incusspawn.incus.Container.shellQuote(dir.toString());
+                var quotedDir = Container.shellQuote(dir.toString());
                 String owner;
                 try { owner = Files.getOwner(dir).getName(); } catch (IOException unknown) { owner = "another user"; }
                 throw new RuntimeException("isx kept its SSH key " + key + " but could not write its public key: "
@@ -225,11 +227,11 @@ public final class SshKeyManager {
                 throw new RuntimeException("isx kept its SSH key " + key + " but could not write its public key to "
                         + Environment.sshPubKeyFile() + ": " + e.getMessage() + ".", e);
             }
-            var quoted = dev.incusspawn.incus.Container.shellQuote(key.toString());
+            var quoted = Container.shellQuote(key.toString());
             // The shell creates a redirect's file before ssh-keygen runs, and an empty .pub would count
             // as present, so the advice writes beside it and moves it into place only on success
-            var pub = dev.incusspawn.incus.Container.shellQuote(Environment.sshPubKeyFile().toString());
-            var tmp = dev.incusspawn.incus.Container.shellQuote(Environment.sshPubKeyFile() + ".new");
+            var pub = Container.shellQuote(Environment.sshPubKeyFile().toString());
+            var tmp = Container.shellQuote(Environment.sshPubKeyFile() + ".new");
             throw new RuntimeException("isx kept its SSH key " + key
                     + " but could not derive its public key: " + e.getMessage() + ". "
                     + "Run ssh-keygen -y -f " + quoted + " > " + tmp + " && mv " + tmp + " " + pub + " || rm -f " + tmp
