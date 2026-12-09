@@ -196,11 +196,18 @@ class GuestExecScriptTest {
         var builder = new ProcessBuilder("bash", "--norc", "--noprofile", "-c",
                 "set -euo pipefail; source \"$1\"; PATH=\"$2:$PATH\"; " + commands,
                 "test", SCRIPTS.resolve("guest-exec.sh").toString(), bin.toString())
-                .redirectErrorStream(true);
+                .redirectErrorStream(true)
+                // To a file, so a script that hangs cannot hold the read past the bound below
+                .redirectOutput(dir.resolve("output").toFile());
         builder.environment().put("GUEST_EXEC_PAUSES", "0 0 0");
         var process = builder.start();
-        var output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        assertTrue(process.waitFor(30, TimeUnit.SECONDS), "the script hung:\n" + output);
+        boolean exited = process.waitFor(30, TimeUnit.SECONDS);
+        if (!exited) {
+            process.descendants().forEach(ProcessHandle::destroyForcibly);
+            process.destroyForcibly();
+        }
+        var output = new String(Files.readAllBytes(dir.resolve("output")), StandardCharsets.UTF_8);
+        assertTrue(exited, "the script hung:\n" + output);
         return new Result(process.exitValue(), output);
     }
 
