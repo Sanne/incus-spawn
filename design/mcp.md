@@ -615,6 +615,11 @@ The pieces, and why each is the way it is:
   A request frees its slot when its POST's connection closes or when the client cancels it, a cancelled POST ending with no response, so requests isx mcp never answers do not lock the session out.
   429 rather than 503, because the backlog is the caller's own: its session alone has one process, and other instances are not slowed.
   What it gives up: a coordinator that sends many large messages at once gets some of them refused, and must send them again.
+- *An abandoned or duplicate request is never left waiting.*
+  A POST whose connection closes is cancelled in `isx mcp` with the `notifications/cancelled` its client would have sent, so an `exec` nobody waits for does not keep running.
+  MCP's Streamable HTTP says a disconnection should not by itself cancel a request, so that a client can resume the stream; the bridge gives no event ids to resume from, so the answer could never reach anyone.
+  A request whose id is that of one still waiting is answered 409 and not sent, since the answer could reach only one of the two POSTs and the other would wait outside `MAX_PENDING`.
+  What it gives up: a coordinator whose connection drops during a long `exec` loses the command as well as its answer.
 - *One process per instance.*
   A new `initialize` from an instance ends its previous process first (SIGTERM, then SIGKILL after 10 s) and only then starts the next.
   Two processes serving one instance session would each count only the instances in their own registry against `max-instances`: a coordinator could multiply its cap by opening connections.
