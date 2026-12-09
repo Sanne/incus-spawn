@@ -176,8 +176,9 @@ public final class SshKeyManager {
                 throw e;
             }
             if (!exited) {
-                // A slow ssh-keygen says nothing about the key either
-                process.destroyForcibly();
+                // A slow ssh-keygen says nothing about the key either; waited for, so a prompt it
+                // opened on the terminal is gone before isx reports
+                destroyAndWait(process);
                 throw new IOException("ssh-keygen did not answer within 10 seconds");
             }
             var pubKey = new String(process.getInputStream().readAllBytes()).strip();
