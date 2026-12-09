@@ -207,8 +207,20 @@ public final class SshKeyManager {
         } catch (IOException e) {
             // Only ssh-keygen's answer about the key may delete it, never a failure around it
             var key = Environment.sshKeyFile();
+            if (derived && e instanceof java.nio.file.AccessDeniedException) {
+                // The .pub is missing on this path, so what refused is the directory, by its owner or its
+                // mode; the exception's own message is only the temporary file's path
+                var dir = Environment.sshDir();
+                var quotedDir = dev.incusspawn.incus.Container.shellQuote(dir.toString());
+                String owner;
+                try { owner = Files.getOwner(dir).getName(); } catch (IOException unknown) { owner = "another user"; }
+                throw new RuntimeException("isx kept its SSH key " + key + " but could not write its public key: "
+                        + "permission denied in " + dir + ", which " + owner + " owns. "
+                        + "Run sudo chown \"$USER\" " + quotedDir + " && chmod 700 " + quotedDir
+                        + " to make the directory yours again.", e);
+            }
             if (derived) {
-                // ssh-keygen answered: the key is fine, and the disk or the .pub's owner is not
+                // ssh-keygen answered: the key is fine, and the disk is not
                 throw new RuntimeException("isx kept its SSH key " + key + " but could not write its public key to "
                         + Environment.sshPubKeyFile() + ": " + e.getMessage() + ".", e);
             }
