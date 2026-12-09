@@ -445,7 +445,7 @@ It reads the initialization lists name by name, as GraalVM does: a name applies 
 An `--initialize-at-build-time` name that covers an isx class or package fails it too, since it would run that initializer in the builder.
 It also fails if a pom redefines the list.
 A platform's own arguments join it through placeholders a profile sets (`svm.target.name.args`, `macos.plist.args`), because a pom property overrides the file and a platform's private copy is exercised by no build on the other.
-A placeholder's value gets the same checks of its `--initialize-at-run-time` and `--initialize-at-build-time` names, so a profile cannot defer `Platform` or name an isx class at build time through those options for its platform alone.
+A placeholder's value, and the value of any property it splices in, may not hold `-E` or `--initialize-at-build-time` at all, and its `--initialize-at-run-time` names may not cover `Platform`, so a profile cannot change either for its platform alone.
 The test does not read `-H:ClassInitialization`, so a profile that defers a class through it still passes.
 The CLI's `macos-native` profile carried such a copy until #489, and it had drifted: macOS release builds kept `-R:MaxRAM=128m` after Linux moved to 512m.
 
