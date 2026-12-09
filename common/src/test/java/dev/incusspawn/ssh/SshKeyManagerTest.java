@@ -174,6 +174,25 @@ class SshKeyManagerTest {
     }
 
     @Test
+    void aPublicKeyTheUsersOwnDirectoryRefusesIsAdvisedChmodAlone() throws IOException {
+        SshKeyManager.ensureKeyPairExists();
+        var sshDir = tempDir.resolve(".config/incus-spawn/ssh");
+        var pubFile = sshDir.resolve("id_ed25519.pub");
+        Files.delete(pubFile);
+        Files.setPosixFilePermissions(sshDir, PosixFilePermissions.fromString("r-x------"));
+        try {
+            // Root, or any process with CAP_DAC_OVERRIDE, writes in a read-only directory anyway
+            org.junit.jupiter.api.Assumptions.assumeFalse(Files.isWritable(sshDir));
+            var e = assertThrows(RuntimeException.class, SshKeyManager::ensureKeyPairExists);
+            assertTrue(e.getMessage().contains("chmod 700"), e.getMessage());
+            assertFalse(e.getMessage().contains("sudo"), e.getMessage());
+        } finally {
+            Files.setPosixFilePermissions(sshDir, PosixFilePermissions.fromString("rwx------"));
+        }
+        assertTrue(Files.exists(sshDir.resolve("id_ed25519")), "the key every instance trusts is kept");
+    }
+
+    @Test
     void publicKeyContentReturnsKeyData() {
         SshKeyManager.ensureKeyPairExists();
         var content = SshKeyManager.publicKeyContent();

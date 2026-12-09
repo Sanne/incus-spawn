@@ -14,6 +14,7 @@ import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -216,9 +217,22 @@ public final class SshKeyManager {
                 var dir = Environment.sshDir();
                 var quotedDir = Container.shellQuote(dir.toString());
                 String owner;
-                try { owner = Files.getOwner(dir).getName(); } catch (IOException unknown) { owner = "another user"; }
+                try { owner = Files.getOwner(dir).getName(); } catch (IOException unknown) { owner = null; }
+                if (System.getProperty("user.name").equals(owner) && !ownerMayWriteIn(dir)) {
+                    // The directory is the person's own and its mode refused: no sudo is needed
+                    throw new RuntimeException("isx kept its SSH key " + key + " but could not write its public key: "
+                            + "permission denied in " + dir + ", which you own. "
+                            + "Run chmod 700 " + quotedDir + " to let isx write in it again.", e);
+                }
+                if (System.getProperty("user.name").equals(owner)) {
+                    // Its mode lets its owner write, so an ACL or a security policy refused: chmod cannot help
+                    throw new RuntimeException("isx kept its SSH key " + key + " but could not write its public key: "
+                            + "permission denied in " + dir + ", which you own and whose mode lets you write in it. "
+                            + "An ACL or a security policy such as SELinux refused the write.", e);
+                }
                 throw new RuntimeException("isx kept its SSH key " + key + " but could not write its public key: "
-                        + "permission denied in " + dir + ", which " + owner + " owns. "
+                        + "permission denied in " + dir
+                        + (owner != null ? ", which " + owner + " owns. " : ". ")
                         + "Run sudo chown \"$USER\" " + quotedDir + " && chmod 700 " + quotedDir
                         + " to make the directory yours again.", e);
             }
@@ -852,6 +866,20 @@ public final class SshKeyManager {
             } catch (IOException e) {
                 // Left for a later run; the new key is staged in a directory of its own
             }
+        }
+    }
+
+    /**
+     * Whether {@code dir}'s mode lets its owner make a file in it; false when the mode cannot be
+     * read, so that the chmod stays the advice.
+     */
+    private static boolean ownerMayWriteIn(Path dir) {
+        try {
+            var mode = Files.getPosixFilePermissions(dir);
+            return mode.contains(PosixFilePermission.OWNER_WRITE)
+                    && mode.contains(PosixFilePermission.OWNER_EXECUTE);
+        } catch (IOException | UnsupportedOperationException unknown) {
+            return false;
         }
     }
 
