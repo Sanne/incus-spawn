@@ -894,13 +894,15 @@ class SshKeyManagerTest {
         Files.createSymbolicLink(keyFile, target);
         Files.delete(tempDir.resolve(".config/incus-spawn/ssh/id_ed25519.pub"));
 
-        try {
-            SshKeyManager.ensureKeyPairExists();
-        } catch (RuntimeException ignored) {
-            // What ssh-keygen makes of a group-readable key is not what this test is about
-        }
+        var original = Files.readString(target);
+
+        // ssh-keygen refuses the group-readable target for its mode, which says nothing against the key
+        var e = assertThrows(RuntimeException.class, SshKeyManager::ensureKeyPairExists);
+        assertTrue(e.getMessage().contains("chmod 600"), e.getMessage());
 
         assertEquals("rw-r-----", PosixFilePermissions.toString(Files.getPosixFilePermissions(target)));
+        assertTrue(Files.isSymbolicLink(keyFile), "the link is kept");
+        assertEquals(original, Files.readString(keyFile), "the linked key is not replaced");
     }
 
     @Test

@@ -213,6 +213,15 @@ public final class SshKeyManager {
                         + "For a damaged key, run rm " + quoted + " so isx makes a new pair. "
                         + "Instances made before then refuse the new key.");
             }
+            // A key others can read is refused for its mode alone: one isx owns was made 0600 above, so
+            // this is a linked key whose target is too open, and its mode says nothing against the key
+            if (exited.code() != 0 && exited.out().stderr().contains("bad permissions")) {
+                var key = Environment.sshKeyFile();
+                var quoted = Container.shellQuote(key.toRealPath().toString());
+                throw new RuntimeException("isx kept its SSH key " + key
+                        + ", which ssh-keygen refuses because others can read it. "
+                        + "Run chmod 600 " + quoted + " to let isx use it again.");
+            }
             if (exited.code() != 0) return false;
             // An ssh-keygen that exited 0 read the key: no public key in what was read of its output
             // (its pipe drained too late, say) says nothing against the key, so it is kept
