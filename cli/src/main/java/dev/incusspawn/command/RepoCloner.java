@@ -987,6 +987,9 @@ class RepoCloner {
         }
     }
 
+    /** Exit status of a shell command that does not exist: no isx-trust in the template. */
+    static final int COMMAND_NOT_FOUND = 127;
+
     /** The label of a command still failing on an untrusted certificate after isx-trust. */
     static final String STILL_UNTRUSTED = "still untrusted after isx-trust";
 
@@ -1041,12 +1044,22 @@ class RepoCloner {
             return PrimeRun.failed(command, first, lastNonEmptyLine(first), false);
         }
         onRetry.run();
+        // A runtime the helper left unbound may not be the prime's: run it again all the same, and
+        // keep what the helper said for a second failure (#3097).
+        var leftUnbound = "";
         try {
-            var unbound = GuestProvisioning.runTrustHelper(container).stream().filter(r -> !r.success()).findFirst();
-            if (unbound.isPresent()) {
-                return PrimeRun.failed(command, first.strip() + "\n--- isx-trust ---\n" + combinedOutput(unbound.get()),
-                        "isx-trust failed (a template built before it has none: rebuild it)", true);
+            var runs = GuestProvisioning.runTrustHelper(container);
+            var failed = runs.stream()
+                    .filter(r -> !r.success() && r.exitCode() != GuestProvisioning.TRUST_LEFT_UNBOUND).findFirst();
+            if (failed.isPresent()) {
+                return PrimeRun.failed(command, first.strip() + "\n--- isx-trust ---\n" + combinedOutput(failed.get()),
+                        failed.get().exitCode() == COMMAND_NOT_FOUND
+                                ? "isx-trust is missing (a template built before it has none: rebuild it)"
+                                : "isx-trust failed", true);
             }
+            leftUnbound = runs.stream().filter(r -> r.exitCode() == GuestProvisioning.TRUST_LEFT_UNBOUND)
+                    .map(r -> "\n--- isx-trust left a runtime unbound ---\n" + combinedOutput(r).strip())
+                    .collect(java.util.stream.Collectors.joining());
         } catch (RuntimeException e) {
             return PrimeRun.failed(command, first, "isx-trust could not run: " + e.getMessage(), true);
         }
@@ -1058,7 +1071,7 @@ class RepoCloner {
         if (result.success()) return PrimeRun.OK;
         // Both runs: the second may fail for another reason, and the first says why it ran.
         var second = combinedOutput(result);
-        var both = first.strip() + "\n--- isx-trust ran; the prime's second run ---\n" + second;
+        var both = first.strip() + leftUnbound + "\n--- isx-trust ran; the prime's second run ---\n" + second;
         return GuestProvisioning.untrustedCertificate(second)
                 ? new PrimeRun(false, command, both.strip() + "\n--- isx ---\n" + UNTRUSTED_AFTER_BIND, STILL_UNTRUSTED, true, true)
                 // The label is the second run's last line, from the log it ends, scrubbed whole (#1893 review)

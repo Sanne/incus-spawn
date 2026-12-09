@@ -943,6 +943,28 @@ class RepoClonerTest {
     }
 
     @Test
+    void aRuntimeTheBindLeftUnboundDoesNotStopThePrimesSecondRun() {
+        // #3097: the helper exits apart when it leaves a runtime unbound; that runtime may not be
+        // the prime's, so the prime runs again, and a second failure shows what the helper said.
+        var incus = guest();
+        var container = new Container(incus, "test");
+        var unbound = "isx-trust: 1 runtime(s) left unbound, the first: could not link /opt/vendor/lib/security/cacerts";
+        when(incus.shellExec(anyString(), any(String[].class)))
+                .thenReturn(new IncusClient.ExecResult(0, unbound + "\n" + GuestProvisioning.TRUST_LEFT_UNBOUND, "\n0"));
+        var runs = new java.util.concurrent.atomic.AtomicInteger();
+        when(incus.execInContainer(eq("test"), anyString(), anyString())).thenAnswer(inv ->
+                ((String) inv.getArgument(2)).startsWith("cd ") ? new IncusClient.ExecResult(1, PKIX, "") : OK);
+        var prime = repo("https://github.com/owner/app.git", "~/app", "./fetch-deps");
+
+        var run = RepoCloner.runPrime(container, prime, runs::incrementAndGet);
+
+        assertFalse(run.success());
+        assertEquals(RepoCloner.STILL_UNTRUSTED, run.label());
+        assertTrue(run.output().contains(unbound), run.output());
+        verify(incus, times(2)).execInContainer("test", "agentuser", "cd '/home/agentuser/app' && ./fetch-deps");
+    }
+
+    @Test
     void onlyTheListedPrimeCommandThatFailedUntrustedRunsAgain() {
         // A prime that is a list: the commands before the failing one succeeded and do not run
         // again; the bind and the second try are for the failing command, and the list goes on.

@@ -312,20 +312,24 @@ public class UpdateAllCommand extends BaseCommand {
         return new PrimeResult(skipped, failed);
     }
 
-    /** Exit status of a shell command that does not exist: no isx-trust in the template. */
-    private static final int COMMAND_NOT_FOUND = 127;
-
     /**
      * A runtime a prime downloaded (a Gradle toolchain, a mise JDK) would keep its own roots in
      * every later branch: the path units do not settle before the stop. Bind it, as a build's
      * bindTrustStores does. A template built before isx-trust has no helper, and nothing to bind;
-     * a bind that fails otherwise warns rather than failing primes that passed.
+     * a bind that fails otherwise warns rather than failing primes that passed. A runtime the
+     * helper left unbound is named as such: the build may have left it, not the primes (#3097).
      */
     private static void bindDownloadedRuntimes(IncusClient incus, String name) {
         String why;
         try {
-            why = GuestProvisioning.runTrustHelper(new Container(incus, name)).stream()
-                    .filter(r -> !r.success() && r.exitCode() != COMMAND_NOT_FOUND)
+            var runs = GuestProvisioning.runTrustHelper(new Container(incus, name));
+            var unbound = runs.stream().filter(r -> r.exitCode() == GuestProvisioning.TRUST_LEFT_UNBOUND)
+                    .flatMap(r -> GuestProvisioning.leftUnbound(r).stream()).toList();
+            if (!unbound.isEmpty()) GuestProvisioning.warnLeftUnbound("in " + name, unbound,
+                    "run isx update-all --prime again or rebuild the template");
+            why = runs.stream()
+                    .filter(r -> !r.success() && r.exitCode() != RepoCloner.COMMAND_NOT_FOUND
+                            && r.exitCode() != GuestProvisioning.TRUST_LEFT_UNBOUND)
                     .map(r -> BuildProgress.lastNonEmptyLine(BuildProgress.combinedOutput(r)))
                     .findFirst().orElse(null);
         } catch (RuntimeException e) {

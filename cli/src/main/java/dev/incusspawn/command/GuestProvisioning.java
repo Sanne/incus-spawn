@@ -9,6 +9,7 @@ import dev.incusspawn.command.BuildTools.ToolResolution;
 import dev.incusspawn.config.AgentContextGenerator;
 import dev.incusspawn.config.EnvEntry;
 import dev.incusspawn.config.EnvResolver;
+import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;
@@ -442,6 +443,41 @@ public class GuestProvisioning {
     static final String TRUST_HELPER_PATH = "/usr/local/bin/isx-trust";
 
     /**
+     * The helper's exit status when it found a runtime it could not bind, after a last line naming
+     * it (#3097); a run that found nothing to bind exits 0. The helper's {@code UNBOUND} holds the
+     * same value, and {@code TrustBindingsTest} is what keeps the two alike.
+     */
+    static final int TRUST_LEFT_UNBOUND = 3;
+
+    /** How the helper starts the line for each runtime it left unbound, followed by why. */
+    static final String TRUST_UNBOUND_LINE = "isx-trust: unbound: ";
+
+    /**
+     * Why the helper left each runtime unbound, one entry per runtime, from a run that exited
+     * {@link #TRUST_LEFT_UNBOUND}; its last line when it named none.
+     */
+    static List<String> leftUnbound(IncusClient.ExecResult run) {
+        var output = BuildProgress.combinedOutput(run);
+        // Scrubbed as printed and as shown, as lastNonEmptyLine's is: these lines are the guest's
+        var shown = BuildOutput.guestText(SecretRedactor.scrubGuest(output));
+        var whys = shown.lines().map(String::strip).filter(l -> l.startsWith(TRUST_UNBOUND_LINE))
+                .map(l -> l.substring(TRUST_UNBOUND_LINE.length()).strip()).distinct().toList();
+        return whys.isEmpty() ? List.of(BuildProgress.lastNonEmptyLine(output)) : whys;
+    }
+
+    /**
+     * Warns that the helper left {@code runtimes} unbound {@code where}, each with why, and how to
+     * bind them in the template: {@code isx-trust} in a branch binds that branch alone.
+     */
+    static void warnLeftUnbound(String where, List<String> runtimes, String rebind) {
+        BuildOutput.warn((runtimes.size() == 1 ? "isx-trust left a runtime unbound "
+                        : "isx-trust left " + runtimes.size() + " runtimes unbound ")
+                        + where + ": " + String.join("; ", runtimes),
+                "A runtime left unbound does not trust the isx CA, so its HTTPS calls through the proxy fail."
+                        + " Fix the cause, then " + rebind + "; isx-trust in a branch binds that branch alone.");
+    }
+
+    /**
      * The system store as {@code update-ca-trust} extracts it, which every Fedora ships. Not
      * the {@code /etc/pki/tls/certs/ca-bundle.crt} compat link: ca-certificates dropped it, and a
      * variable naming a missing file fails every TLS call it touches (#713).
@@ -565,6 +601,8 @@ public class GuestProvisioning {
     static final class TrustBinding {
         private final Container container;
         private boolean helperInstalled;
+        /** The unbound runtimes this build named: one stays unbound at every later bind. */
+        private final java.util.Set<String> warned = new java.util.HashSet<>();
 
         TrustBinding(Container container) {
             this.container = container;
@@ -613,8 +651,13 @@ public class GuestProvisioning {
             warnIfFailed(framed(exec.stderr()), "as agentuser on " + String.join(", ", TRUST_HOME_DIRS));
         }
 
-        private static void warnIfFailed(IncusClient.ExecResult run, String where) {
+        private void warnIfFailed(IncusClient.ExecResult run, String where) {
             if (run == null || run.success()) return;
+            if (run.exitCode() == TRUST_LEFT_UNBOUND) {
+                var named = leftUnbound(run).stream().filter(why -> warned.add(where + why)).toList();
+                if (!named.isEmpty()) warnLeftUnbound(where, named, "build the template again");
+                return;
+            }
             BuildOutput.warn("isx-trust failed " + where + " (exit status " + run.exitCode() + "): "
                             + BuildProgress.lastNonEmptyLine(BuildProgress.combinedOutput(run)),
                     "A JDK there may not trust the isx CA; run sudo isx-trust in a branch.");

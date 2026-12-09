@@ -17,6 +17,10 @@
 #   isx-trust --settle DIR...     the same, repeated while a runtime that just landed may still be
 #                                 unpacking (run by the isx-trust-*.path units)
 #
+# Exits 3 when it left a runtime it found unbound (it could not link the file, or the system
+# store it links to is missing), after a last line naming how many and the first; 0 otherwise,
+# also when there was nothing to bind. With --settle, the last pass decides.
+#
 # ISX_TRUST_JAVA_STORE, ISX_TRUST_PEM_BUNDLE and ISX_TRUST_SETTLE (the pauses between passes,
 # in seconds) override the defaults (tests only).
 
@@ -39,7 +43,13 @@ home=/home/agentuser
 store_real=$(readlink -f "$store" 2>/dev/null)
 bundle_real=$(readlink -f "$bundle" 2>/dev/null)
 
+# A runtime left unbound: GuestProvisioning.TRUST_LEFT_UNBOUND (TrustBindingsTest holds the two
+# alike), never 1 (a shell around the helper failing) or 127 (no helper in the template).
+UNBOUND=3
+
 bind() {
+    # One reader for every directory's finds, so the count covers the whole pass and its line is
+    # the last the pass prints.
     for dir in "$@"; do
         [ -d "$dir" ] || continue
         # The names pruned here are the ones design/proxy.md says a pass skips, and why.
@@ -49,24 +59,34 @@ bind() {
                 -o -name .git -o -name __pycache__ \) -prune \
                 -o \( -name cacerts -path '*/lib/security/cacerts' \
                 -o -name cacert.pem \( -path '*/site-packages/certifi/cacert.pem' \
-                -o -path '*/site-packages/*/certifi/cacert.pem' \) \) -print 2>/dev/null | while IFS= read -r f; do
-            case "$f" in
-                */cacerts) target=$store; target_real=$store_real ;;
-                *) target=$bundle; target_real=$bundle_real ;;
-            esac
-            [ "$(readlink -f "$f" 2>/dev/null)" = "$target_real" ] && continue
-            # A link to a missing store would leave the runtime trusting nothing at all.
-            if [ ! -s "$target" ]; then
-                echo "isx-trust: $target is missing or empty; left $f as it is" >&2
-                continue
-            fi
-            if ln -sfn "$target" "$f" 2>/dev/null || sudo -n ln -sfn "$target" "$f" 2>/dev/null; then
-                echo "isx-trust: $f now trusts the system store (and the isx CA)"
-            else
-                echo "isx-trust: could not link $f; run: sudo ln -sfn $target $f" >&2
-            fi
-        done
+                -o -path '*/site-packages/*/certifi/cacert.pem' \) \) -print 2>/dev/null
+    done | (
+    left=0
+    first=
+    while IFS= read -r f; do
+        case "$f" in
+            */cacerts) target=$store; target_real=$store_real ;;
+            *) target=$bundle; target_real=$bundle_real ;;
+        esac
+        [ "$(readlink -f "$f" 2>/dev/null)" = "$target_real" ] && continue
+        # A link to a missing store would leave the runtime trusting nothing at all.
+        if [ ! -s "$target" ]; then
+            why="$target is missing or empty; left $f as it is"
+        elif ln -sfn "$target" "$f" 2>/dev/null || sudo -n ln -sfn "$target" "$f" 2>/dev/null; then
+            echo "isx-trust: $f now trusts the system store (and the isx CA)"
+            continue
+        else
+            why="could not link $f; run: sudo ln -sfn $target $f"
+        fi
+        # GuestProvisioning.TRUST_UNBOUND_LINE: isx reads which runtimes were left from these lines
+        echo "isx-trust: unbound: $why" >&2
+        left=$((left + 1))
+        [ -n "$first" ] || first=$why
     done
+    [ "$left" -eq 0 ] && exit 0
+    echo "isx-trust: $left runtime(s) left unbound, the first: $first" >&2
+    exit "$UNBOUND"
+    )
 }
 
 # What each landing directory holds now: an entry that appears while the settle passes run
@@ -76,7 +96,8 @@ entries() {
 }
 
 bind "$@"
-[ -n "$pauses" ] || exit 0
+status=$?
+[ -n "$pauses" ] || exit "$status"
 before=$(entries "$@")
 # At most five rounds (about five minutes): a tool that keeps churning a landing directory must
 # not keep a find running for ever. The agent context covers what lands after the last round.
@@ -86,9 +107,10 @@ while [ "$rounds" -lt 5 ]; do
     for pause in $pauses; do
         sleep "$pause"
         bind "$@"
+        status=$?
     done
     after=$(entries "$@")
     [ "$after" = "$before" ] && break
     before=$after
 done
-exit 0
+exit "$status"

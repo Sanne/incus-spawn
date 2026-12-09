@@ -27,7 +27,16 @@ The binding writes the helper once per build, and each bind is one exec.
 That exec writes the files, then runs the helper as root on the system directories and, through `su -`, as `agentuser` on the home ones (`RUN_TRUST_HELPER`).
 Each run's output is followed by its exit status on the last line, root's on stdout and agentuser's on stderr, so a caller of `runTrustHelper` still gets the two results apart.
 A line a shell prints before the output stays part of that output, never a failed run.
-A build's run that fails warns and the build goes on, as `isx update-all` does after its primes, since the helper itself exits 0 and a failure there is the shell around it.
+A build's run that fails warns and the build goes on, as `isx update-all` does after its primes.
+The helper exits 0 when it bound everything it found or found nothing, and exits apart (`GuestProvisioning.TRUST_LEFT_UNBOUND`) when it left a runtime unbound (#3097).
+That happens when it could not link the file, or the store it links to is missing.
+It prints one line per runtime it left (`GuestProvisioning.TRUST_UNBOUND_LINE`) with why, and a last line with how many.
+The build and `isx update-all` warn with those lines, so a template does not ship a JDK that distrusts the isx CA without a word.
+A build names each runtime once, though every later bind of the build finds it again.
+Every other failure is the shell around it, or a template built before the helper (`RepoCloner.COMMAND_NOT_FOUND`).
+A prime's retry is not stopped by a runtime left unbound, since that runtime may not be the prime's, and a second failure shows what the helper said.
+The path units' oneshot service fails on that exit, so the guest's `systemctl is-system-running` reads `degraded`.
+The service stays failed until one of its passes binds everything it finds, which a runtime that can never be bound does not allow; the path unit stays armed and starts the service again on the next change.
 A prime that downloads a runtime and uses it in the same command (`mise x -- ./gradlew dependencies`) runs it before a path unit can bind it, so its first HTTPS call fails (#1746).
 A watch cannot close that race: the unit fires when the landing directory changes and settles over seconds, while the command uses the runtime as soon as it is unpacked.
 So a prime command whose output shows one of the symptoms the agent context names (`GuestProvisioning.UNTRUSTED_CERTIFICATE`) gets `runTrustHelper` and one more run, of that command alone when the prime is a list (the helper is installed before the primes, and rewriting it could cut short another prime running it); a second failure with a symptom names the causes left: a runtime outside the landing directories (`isx-trust <dir>`), a JVM daemon the first run started with its old store, or a server certificate no root signs.
