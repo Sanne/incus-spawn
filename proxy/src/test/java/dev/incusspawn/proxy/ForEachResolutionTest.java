@@ -214,4 +214,33 @@ class ForEachResolutionTest {
                 List.of("develocity"), Map.of());
         assertEquals(List.of("develocity.servers"), missing.stream().map(ToolProxyResolver.MissingSecret::path).toList());
     }
+
+    /** The built-in Jira tool: each site's email and token go to that site alone, under {@code /rest}. */
+    @Test
+    void theBuiltInJiraToolSendsEachSitesEmailAndTokenToThatSiteAlone() throws Exception {
+        ToolSetup jira;
+        try (var in = getClass().getClassLoader().getResourceAsStream("tools/atlassian-jira.yaml")) {
+            jira = new YamlToolSetup(ToolDef.loadFromStream(in));
+        }
+        var config = new SpawnConfig();
+        config.setConfigByPath("atlassian-jira.servers.acme.host", "acme.atlassian.net");
+        config.setConfigByPath("atlassian-jira.servers.acme.email", "me@acme.example");
+        config.setConfigByPath("atlassian-jira.servers.acme.apiToken", "token-acme");
+        config.setConfigByPath("atlassian-jira.servers.oss.host", "oss.atlassian.net");
+        config.setConfigByPath("atlassian-jira.servers.oss.email", "me@oss.example");
+        config.setConfigByPath("atlassian-jira.servers.oss.apiToken", "token-oss");
+
+        var resolved = ToolProxyResolver.resolve(config, Map.of("atlassian-jira", jira));
+        assertEquals(Map.of("acme.atlassian.net", basic("me@acme.example", "token-acme"),
+                        "oss.atlassian.net", basic("me@oss.example", "token-oss")),
+                headersByDomain(resolved));
+        resolved.forEach(r -> assertEquals(java.util.Set.of("atlassian-jira"), r.namespaces()));
+        resolved.forEach(r -> assertEquals(List.of("/rest"), r.auth().getPaths()));
+        assertEquals(List.of(), new ProofCarriers(List.of(jira), resolved).warnings());
+    }
+
+    private static String basic(String user, String password) {
+        return "Basic " + java.util.Base64.getEncoder()
+                .encodeToString((user + ":" + password).getBytes(StandardCharsets.UTF_8));
+    }
 }
