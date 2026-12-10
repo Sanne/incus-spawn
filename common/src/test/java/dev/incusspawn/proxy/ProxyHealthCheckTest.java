@@ -24,6 +24,24 @@ import static org.mockito.Mockito.*;
 
 class ProxyHealthCheckTest {
 
+    @Test
+    void aCachedAnswerIsAskedAgainForDrift() throws Exception {
+        // The second check within 2 s takes the first one's status from the cache, but the proxy
+        // may have been replaced since, so its drift is judged from a new answer
+        var incus = new dev.incusspawn.incus.FakeIncusDaemon()
+                .network("incusbr0", java.util.Map.of("ipv4.address", "127.0.0.1/24")).client();
+        try (var health = HealthEndpoint.serve()) {
+            long started = System.nanoTime();
+            assertTrue(ProxyHealthCheck.checkOrWarn(incus));
+            assertEquals(1, health.asked(), "the first check judges drift from its own answer");
+            assertTrue(ProxyHealthCheck.checkOrWarn(incus));
+            // Past the cache's lifetime the second check asks anyway, and proves nothing
+            assumeTrue(System.nanoTime() - started < java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(1500),
+                    "both checks ran within the cache's lifetime");
+            assertEquals(2, health.asked(), "a cache hit asks the proxy again for drift");
+        }
+    }
+
     @Test void resetAcknowledgementRequiresBothTheGenerationAndVerifierState() throws Exception {
         var body = new java.util.concurrent.atomic.AtomicReference<>("{\"generation\":\"new\",\"verifierHash\":\"wrong\"}");
         var requests = new java.util.concurrent.atomic.AtomicInteger();

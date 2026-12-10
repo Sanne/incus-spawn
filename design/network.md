@@ -159,11 +159,6 @@ A shorthand such as `10.1`, or an IPv4-mapped `::ffff:10.99.0.1`, parses as the 
 The override is also the bind address of the proxy listener; credential injection additionally requires a registered source address and its current namespace proof.
 The proxy serves the bridge gateway and nothing else, because that is where every `isx` command looks for it: health checks, auto-restart, `isx list`, doctor and the CLI's bridge DNS writers all resolve the address with `ProxyConfig.resolveGatewayIp()`, the bridge's gateway or, when the bridge cannot be read, the one `isx init` cached.
 A proxy anywhere else was reported down, restarted beside itself, and had its DNS block pointed back at the bridge (#933).
-On the shell and branch paths, one `BridgeRead` answers every step that needs the bridge: the health check, the subnet conflict check, resolv.conf, the proxy-only ACL and the branch's configuration.
-Each step read the bridge for itself before, four or five reads in one flow, and the drift check asked `/health` a second time where it now judges the health check's own answer.
-The read is made when a step first asks, so an airgapped flow does not read the bridge at all, and a failed read is thrown to every step that asks, as each step's own read would have failed.
-A bridge that moves while one flow runs is seen by the next flow, as it was when the reads were a second apart.
-The budgets keep the real health check (`InstanceLifecycleRequestBudgetTest`, `InstancePrepTest`).
 So on Linux, when Incus reports the bridge's address, the override must equal it (`BridgeAddress.read()`, never the cached one), and anything else is `EXIT_CONFIG`.
 The override's one use is the bridge's address when Incus cannot report it (#892).
 Then it must equal the gateway `isx init` cached, if there is one, else `EXIT_CONFIG`.
@@ -179,6 +174,21 @@ So an override of `0.0.0.0` or a LAN address would let any host that obtained an
 On macOS the override must therefore be exactly the host's end of the VM link that `VmNetwork.discoverHostBridgeIp()` finds, and anything else is `EXIT_CONFIG`.
 When no VM bridge is found the override cannot be checked and the proxy stops as it would without one (#937).
 Refusing only wildcard and public addresses was the alternative, rejected because a private LAN address is just as reachable from other hosts.
+For `isx shell` and a branch, one `BridgeRead` answers every step that needs the bridge: the health check, the subnet conflict check, resolv.conf, the proxy-only ACL and the branch's configuration.
+Each step read the bridge for itself before, and the drift check asked `/health` a second time.
+The drift check now judges the health check's own answer, unless that answer came from the health check's short-lived cache (`CACHE_TTL_MS`).
+The TUI's shell still reads the bridge in each step.
+The read is made when a step first asks, so an airgapped flow does not read the bridge at all.
+Only a successful read is kept: after a failure the next step reads again, so a transient failure that the health check or the subnet check absorbs does not fail a branch's configuration after its copy.
+A bridge that moves while one flow runs is seen by the next flow.
+A branch whose bridge `isx doctor` moved after its preflight is given an address on the old subnet, which Incus refuses for a NIC on the managed bridge, so the branch fails after its copy.
+The move can land at any point from preflight's health check to the branch's configuration, a wait for the proxy or for a person to answer a missing-account prompt included.
+A read in the branch's configuration would catch it, at a request on every branch.
+On Linux `isx shell` gives up the same, since its subnet check reads the bridge before its wait for the proxy.
+A move during that wait leaves a running instance's resolv.conf naming the old gateway until the next shell.
+A stopped instance keeps its address on the old subnet, so Incus likely refuses its start, and the next shell moves the address.
+On macOS the flow's first bridge read comes after the wait.
+The budgets keep the real health check (`InstanceLifecycleRequestBudgetTest`, `InstancePrepTest`).
 The TUI's auto-heal and doctor's remediation rewrite the block from `ToolProxyResolver.resolvedDomains()`, which resolves across all accounts exactly as the proxy does: the default account's narrower set would drop a domain that only a named account can serve.
 Every CLI writer of the block (`isx init`'s DNS step, the macOS service install, the TUI's auto-heal and doctor's remediation) takes its set from `ProxyConfig.bridgeDnsDomains()`, the built-in domains plus that resolution.
 There is no writer that takes no domains, and an empty set is refused rather than read as the built-in ones (#1354).

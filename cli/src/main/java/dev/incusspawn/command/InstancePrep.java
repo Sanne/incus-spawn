@@ -1,7 +1,5 @@
 package dev.incusspawn.command;
 
-import io.hyperfoil.tools.jjq.value.JqObject;
-import io.hyperfoil.tools.jjq.value.JqString;
 import io.hyperfoil.tools.jjq.value.JqValue;
 import dev.incusspawn.Platform;
 import dev.incusspawn.config.Jjq;
@@ -271,11 +269,8 @@ public class InstancePrep {
 
     private static void fixResolvConfMismatch(IncusClient incus, String name, BridgeRead bridge, Notices out) {
         try {
-            // The nameserver is the gateway of the flow's one bridge read, handed over as the
-            // gateway an instance records, so resolv.conf's check does not read the bridge again
-            var gateway = JqObject.EMPTY.with("config",
-                    JqObject.EMPTY.with(Metadata.STATIC_GATEWAY, JqString.of(ProxyConfig.resolveGatewayIp(bridge))));
-            if (ProxyConfig.fixResolvConfIfNeeded(incus, name, gateway)) {
+            // The nameserver is the gateway of the flow's one bridge read
+            if (ProxyConfig.fixResolvConfIfNeeded(incus, name, ProxyConfig.resolveGatewayIp(bridge))) {
                 out.repaired().accept("DNS settings updated", "/etc/resolv.conf in " + name + " names the bridge's DNS server now.");
             }
         } catch (Exception ignored) {

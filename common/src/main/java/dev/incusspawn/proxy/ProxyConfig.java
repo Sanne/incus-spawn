@@ -188,7 +188,7 @@ public final class ProxyConfig {
      * @return true if resolv.conf was updated
      */
     public static boolean fixResolvConfIfNeeded(IncusClient incus, String name) {
-        return fixResolvConfIfNeeded(incus, name, null);
+        return fixResolvConfIfNeeded(incus, name, (JqValue) null);
     }
 
     /**
@@ -200,7 +200,15 @@ public final class ProxyConfig {
      */
     public static boolean fixResolvConfIfNeeded(IncusClient incus, String name, JqValue instance) {
         var gateway = instance == null ? "" : instance.path("config").path(Metadata.STATIC_GATEWAY).asText("");
-        var expected = resolvConfContent(gateway.isEmpty() ? resolveGatewayIp(incus) : gateway);
+        return fixResolvConfIfNeeded(incus, name, gateway.isEmpty() ? resolveGatewayIp(incus) : gateway);
+    }
+
+    /**
+     * {@link #fixResolvConfIfNeeded(IncusClient, String)}, naming {@code gateway} as the nameserver:
+     * the bridge's gateway from a read the caller has just made, so this does not read it again.
+     */
+    public static boolean fixResolvConfIfNeeded(IncusClient incus, String name, String gateway) {
+        var expected = resolvConfContent(gateway);
         try {
             var result = readResolvConf(incus, name);
             if (result.success() && result.stdout().contains(expected.strip())) return false;

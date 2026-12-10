@@ -117,9 +117,19 @@ public final class ProxyHealthCheck {
     /**
      * A health check's outcome, with where the proxy answered and what it answered, so that
      * {@link #checkOrWarn} judges drift from the same answer rather than asking again.
-     * {@code address} and {@code info} are null unless the proxy answered.
+     * {@code address} and {@code info} are null unless the proxy answered. {@code askedNow} is
+     * false for an answer from the 2 s cache, which another check may have asked of a proxy since
+     * replaced, so drift is judged from {@code info} only when this call asked.
      */
-    private record Health(ProxyStatus status, String address, ProxyInfo info) {}
+    private record Health(ProxyStatus status, String address, ProxyInfo info, boolean askedNow) {
+        Health(ProxyStatus status, String address, ProxyInfo info) {
+            this(status, address, info, true);
+        }
+
+        Health fromCache() {
+            return new Health(status, address, info, false);
+        }
+    }
 
     /** The health port asked; only a test (common test-jar) points it elsewhere. */
     static volatile int healthPort = ProxyConfig.DEFAULT_HEALTH_PORT;
@@ -140,7 +150,7 @@ public final class ProxyHealthCheck {
 
     /** Read-only confirmation after the CLI has persisted a reset and signalled the proxy. */
     public static boolean awaitCredentialProofs(String address, String instance, String generation, String verifierHash) {
-        return awaitCredentialProofs(address, ProxyConfig.DEFAULT_HEALTH_PORT, instance, generation, verifierHash, 5000);
+        return awaitCredentialProofs(address, healthPort, instance, generation, verifierHash, 5000);
     }
 
     static boolean awaitCredentialProofs(String address, int port, String instance, String generation,
@@ -193,7 +203,7 @@ public final class ProxyHealthCheck {
         var entry = cache;
         if (entry != null && entry.client == incus
                 && (System.currentTimeMillis() - entry.timestamp) < CACHE_TTL_MS) {
-            return entry.health;
+            return entry.health.fromCache();
         }
         var result = checkUncached(incus, bridge);
         cache = new CacheEntry(incus, result, System.currentTimeMillis());
@@ -335,7 +345,7 @@ public final class ProxyHealthCheck {
     }
 
     static boolean isHealthy(String gatewayIp) {
-        return isHealthy(gatewayIp, ProxyConfig.DEFAULT_HEALTH_PORT);
+        return isHealthy(gatewayIp, healthPort);
     }
 
     static boolean isHealthy(String gatewayIp, int port) {
@@ -356,7 +366,7 @@ public final class ProxyHealthCheck {
     }
 
     public static ProxyInfo fetchProxyInfo(String gatewayIp, int timeoutMs) {
-        return fetchProxyInfo(gatewayIp, ProxyConfig.DEFAULT_HEALTH_PORT, timeoutMs);
+        return fetchProxyInfo(gatewayIp, healthPort, timeoutMs);
     }
 
     /** {@link #fetchProxyInfo(String, int)} on a given health port: the proxy's own, when it may differ. */
@@ -582,14 +592,17 @@ public final class ProxyHealthCheck {
 
     /**
      * {@link #checkOrWarn(IncusClient)} from a flow's one read of the bridge, which the flow's
-     * other steps share. A proxy that answered at once is judged for drift from that answer;
-     * one that had to be waited for is asked again, since its answer changed.
+     * other steps share. A proxy that answered this call at once is judged for drift from that
+     * answer; one answered from the cache, or that had to be waited for, is asked again.
      */
     public static boolean checkOrWarn(IncusClient incus, BridgeRead bridge) {
         var health = health(incus, bridge);
         var status = health.status();
         if (status == ProxyStatus.RUNNING) {
-            warnIfDrifted(incus, health.address(), health.info());
+            // A cached answer may be an earlier proxy's, on an earlier bridge: then the drift
+            // check asks again, at the address this flow's read of the bridge gives
+            if (health.askedNow()) warnIfDrifted(incus, health.address(), health.info());
+            else warnIfDrifted(incus, bridge);
             return true;
         }
         if (status == ProxyStatus.WAITING_FOR_DNS) {
@@ -743,7 +756,11 @@ public final class ProxyHealthCheck {
             // Not a bare restart: the service files may still exec a binary from a previous
             // installation, and restarting that would leave the drift in place. Before init it
             // still runs, for the macOS halt of a plist whose binary is gone, and says nothing more.
-            if (warning.reinstalls()) ProxyService.reinstallIfChanged(incus, info, !initialized);
+            if (warning.reinstalls()) {
+                ProxyService.reinstallIfChanged(incus, info, !initialized);
+                // The cached answer is the old proxy's: the next check asks the restarted one
+                invalidateCache();
+            }
         } catch (Exception ignored) {}
     }
 
