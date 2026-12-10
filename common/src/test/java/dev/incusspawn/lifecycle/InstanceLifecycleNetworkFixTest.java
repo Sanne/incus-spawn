@@ -58,6 +58,30 @@ class InstanceLifecycleNetworkFixTest {
     }
 
     @Test
+    void anAddressAnotherIsxMovedSinceTheListingIsNotMovedAgain() {
+        // The shell's listing still shows the old address, but another isx repaired it while this
+        // flow waited for the proxy: the repair reads it again and takes no second address
+        var incus = mock(IncusClient.class);
+        when(incus.networkConfigGet("incusbr0", "ipv4.address")).thenReturn("172.21.0.1/24");
+        when(incus.configGet("test", Metadata.STATIC_IP)).thenReturn("172.21.0.7");
+
+        assertFalse(InstanceNetwork.fixStaticIpIfNeeded(incus, "test", "172.20.0.5",
+                dev.incusspawn.incus.BridgeRead.of(incus), dev.incusspawn.util.BuildOutput.bound(), MachineType.CONTAINER));
+        verify(incus, never()).deviceConfigSet(any(), any(), any(), any());
+        verify(incus, never()).configSetAll(any(), any());
+    }
+
+    @Test
+    void anAddressOnTheBridgeByTheListingIsNotReadAgain() {
+        var incus = mock(IncusClient.class);
+        when(incus.networkConfigGet("incusbr0", "ipv4.address")).thenReturn("172.21.0.1/24");
+
+        assertFalse(InstanceNetwork.fixStaticIpIfNeeded(incus, "test", "172.21.0.5",
+                dev.incusspawn.incus.BridgeRead.of(incus), dev.incusspawn.util.BuildOutput.bound(), MachineType.CONTAINER));
+        verify(incus, never()).configGet(any(), any());
+    }
+
+    @Test
     void fixStaticIpIfNeeded_proxyOnly_updatesProxyGateway() {
         var incus = mock(IncusClient.class);
         when(incus.configGet("test", Metadata.STATIC_IP)).thenReturn("172.20.0.5");

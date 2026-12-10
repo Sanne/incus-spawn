@@ -598,20 +598,26 @@ public final class InstanceNetwork {
     public static boolean fixStaticIpIfNeeded(IncusClient incus, String name,
                                               Output output,
                                               MachineType machineType) {
-        return fixStaticIpIfNeeded(incus, name, incus.configGet(name, Metadata.STATIC_IP), BridgeRead.of(incus),
-                output, machineType);
+        var storedIp = incus.configGet(name, Metadata.STATIC_IP);
+        if (storedIp.isEmpty()) return false;
+        var bridge = BridgeAddress.read(incus);
+        return bridge.isPresent() && fixStaticIp(incus, name, storedIp, bridge.get(), output, machineType);
     }
 
     /**
      * {@link #fixStaticIpIfNeeded(IncusClient, String, Output, MachineType)} for a caller that has
-     * read the instance's {@link Metadata#STATIC_IP} ({@code storedIp}) and holds its flow's one
-     * read of the bridge ({@code isx shell}'s preparation).
+     * read the instance's {@link Metadata#STATIC_IP} ({@code listedIp}) earlier in its flow and
+     * holds its flow's one read of the bridge ({@code isx shell}'s preparation). Only when the
+     * listed address is off the bridge's subnet is it read again: the flow may have waited for the
+     * proxy since its listing, while another isx moved the address, and repairing from the listing
+     * would take a second one.
      */
-    public static boolean fixStaticIpIfNeeded(IncusClient incus, String name, String storedIp, BridgeRead bridgeRead,
+    public static boolean fixStaticIpIfNeeded(IncusClient incus, String name, String listedIp, BridgeRead bridgeRead,
                                               Output output, MachineType machineType) {
-        if (storedIp.isEmpty()) return false;
+        if (listedIp.isEmpty()) return false;
         var bridge = bridgeRead.address();
-        return bridge.isPresent() && fixStaticIp(incus, name, storedIp, bridge.get(), output, machineType);
+        if (bridge.isEmpty() || CidrUtils.isInSubnet(listedIp, bridge.get().subnet())) return false;
+        return fixStaticIp(incus, name, incus.configGet(name, Metadata.STATIC_IP), bridge.get(), output, machineType);
     }
 
     private static boolean fixStaticIp(IncusClient incus, String name, String storedIp,

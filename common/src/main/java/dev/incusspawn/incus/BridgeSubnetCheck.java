@@ -133,17 +133,13 @@ public final class BridgeSubnetCheck {
         return result;
     }
 
-    public static boolean warnIfConflict(IncusClient incus) {
-        return warnIfConflictDiagnostic(incus) != null;
-    }
-
-    /** {@link #warnIfConflict(IncusClient)} from a flow's one read of the bridge. */
+    /** Warns of a bridge subnet conflict, from a flow's one read of the bridge; whether it did. */
     public static boolean warnIfConflict(BridgeRead bridge) {
         return warnIfConflictDiagnostic(bridge) != null;
     }
 
     /**
-     * As {@link #warnIfConflict(IncusClient)}, returning the diagnostic string (or null when there
+     * As {@link #warnIfConflict(BridgeRead)}, returning the diagnostic string (or null when there
      * is no conflict) so callers like {@code BranchFlow} can reuse it without re-probing.
      */
     public static String warnIfConflictDiagnostic(IncusClient incus) {

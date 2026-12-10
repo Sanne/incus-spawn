@@ -193,7 +193,7 @@ Addresses come only from `StaticIpAllocator.claim(incus, bridge, ip -> write)`, 
 A nested claim throws: the outer address is not written yet, so the inner one would get the same.
 `IncusClient.copy()` is the other half: the copy request drops `ipv4.address` from the source's own NICs and unsets `static-ip`/`static-gateway` (`CopyPlan.addressedNics`, from the source read `planCopy` already makes), since Incus accepts a copy whose NIC conflicts with another -- it only logs it -- and a branch of a branch would otherwise hold its source's address until `configureBranch`, or for good if that never runs.
 **Read the bridge once**: `BridgeAddress.read/require` gives gateway, subnet and prefix length from one request; a flow needing more than one of them passes the record along rather than calling `ProxyConfig.resolveGatewayIp` and `bridgePrefixLen` separately.
-The shell and branch paths hand one `BridgeRead` to every step that asks (design/network.md); a new step there takes it, never `BridgeAddress.read(incus)`.
+`isx shell` and a branch hand one `BridgeRead` to every step that asks (design/network.md); a new step there takes it, never `BridgeAddress.read(incus)`.
 Every isx of this user queues on this lock, so read everything that does not depend on the address before the claim.
 The listing fails closed; an unusable lock file does not: `HostLock.acquireOrDegrade` warns once and keeps only the in-process lock, since Incus's 409 still refuses the collision.
 **A bridge move redoes what names its address**: `isx doctor`'s bridge subnet remedy (`InitCommand.moveBridgeOff`, #1203) rewrites the cached gateway and the PREROUTING redirect on the running firewall (`HostSetup.followBridgeMove`), and leaves the proxy to follow by itself (#966).
