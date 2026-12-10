@@ -1,5 +1,6 @@
 package dev.incusspawn.proxy;
 
+import dev.incusspawn.util.Eventually;
 import dev.incusspawn.DerEncoder;
 import dev.incusspawn.Environment;
 import dev.incusspawn.config.SpawnConfig;
@@ -25,6 +26,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -597,6 +599,34 @@ class NpmCacheProxyTest {
 
         ArtifactCacheProxyTest.await("the removed version to be evicted", () -> !Files.exists(cached(path)));
         assertEquals(404, get(path, 10).status(), "the next request gets upstream's answer");
+    }
+
+    @Test
+    void aStaleTarballIsOpenedBeforeItsConfirmationCanEvictIt() throws Exception {
+        // The open waits out a confirmation that starts before it, as a busy worker pool would, so the copy is gone
+        // by then unless the serve holds it open before the confirmation is queued (#3109)
+        var path = cacheUnderEtag("raced", Duration.ofHours(3));
+        routes.clear();
+        var confirmations = proxy.artifactCache.backgroundConfirmations;
+        var recording = new RecordingOpener();
+        CachedFile.Opener waitsOutConfirmation = file -> {
+            try {
+                if (Eventually.holdsWithin(Duration.ofMillis(300), () -> !confirmations.isEmpty())) {
+                    ArtifactCacheProxyTest.await("the confirmation to end", confirmations::isEmpty);
+                }
+            } catch (Exception e) {
+                throw new IOException(e);
+            }
+            return recording.open(file);
+        };
+        CachedFile.opener = waitsOutConfirmation;
+        try {
+            assertEquals(new Response(200, "tarball of raced"), get(path, 10));
+        } finally {
+            CachedFile.opener = CachedFile.READ;
+        }
+        Eventually.await("the copy opened off the event loop and closed after its send", recording::allOffTheEventLoopAndClosed);
+        ArtifactCacheProxyTest.await("the removed version to be evicted", () -> !Files.exists(cached(path)));
     }
 
     @Test
