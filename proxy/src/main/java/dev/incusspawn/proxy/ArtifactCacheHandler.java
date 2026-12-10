@@ -22,6 +22,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Instant;
@@ -570,6 +571,17 @@ class ArtifactCacheHandler {
             } catch (IOException | RuntimeException e) {
                 CachedFile.closeQuietly(channel);
                 throw e;
+            }
+        }, false);
+    }
+
+    /** The file opened on a worker, or null when it is not there. */
+    private Future<FileChannel> openIfPresent(Path file) {
+        return vertx.executeBlocking(() -> {
+            try {
+                return CachedFile.openHere(file);
+            } catch (NoSuchFileException e) {
+                return null;
             }
         }, false);
     }
@@ -1761,11 +1773,21 @@ class ArtifactCacheHandler {
                 ProxyLog.warn("No npm digest for " + ref + "; relaying it uncached");
                 upstream.relayRequest(clientReq, domain, started);
             } else if (result.cacheHit()) {
-                recordNpmHit(result.size());
-                serveCachedFile(clientReq.response(), cacheFile, null);
-                if (result.confirmAgain()) {
-                    confirmNpmInBackground(domain, cacheFile, ref, packageName, version);
-                }
+                // Opened before its confirmation is queued, since that may evict it (#3109)
+                openIfPresent(cacheFile).onComplete(opened -> {
+                    if (opened.failed()) {
+                        cacheReadFailed(clientReq.response(), opened.cause());
+                    } else if (opened.result() == null) {
+                        // Evicted since it was settled: upstream answers
+                        upstream.relayRequest(clientReq, domain, started);
+                    } else {
+                        recordNpmHit(result.size());
+                        serveOpenFile(clientReq.response(), opened.result(), null);
+                        if (result.confirmAgain()) {
+                            confirmNpmInBackground(domain, cacheFile, ref, packageName, version);
+                        }
+                    }
+                });
             } else {
                 fetchCacheAndServe(clientReq, started, domain, cacheFile, ref,
                         Verification.ofNpmTarball(result.digest(), result.packageEtag(), result.lookedUp()));
