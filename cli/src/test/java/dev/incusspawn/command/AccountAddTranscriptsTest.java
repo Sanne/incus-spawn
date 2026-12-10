@@ -61,6 +61,9 @@ class AccountAddTranscriptsTest {
                 new ScriptedPrompts().line("1, 2", "4").secret("")));
         b.add(new Branch("10-atlassian", "atlassian, show the token setup and skip the token", "atlassian-mcp", null,
                 h -> { }, new ScriptedPrompts().line("user@example.com").secret("")));
+        b.add(new Branch("31-atlassian-jira", "atlassian-jira, one site with its email and token", "atlassian-jira", null,
+                h -> { }, new ScriptedPrompts().line("acme", "acme.atlassian.net", "user@example.com")
+                        .secret("ATATT3x" + "h".repeat(40)).line("")));
         b.add(new Branch("30-ghes", "ghes, an address and a token", "ghes", null, h -> { },
                 new ScriptedPrompts().line("github.acme.com").secret("ghp_" + "g".repeat(36))));
         var claudeKey = "claude:\n  accounts:\n    default:\n      apiKey: " + InitTranscriptsTest.API_KEY + "\n  default: default\n";
@@ -155,7 +158,7 @@ class AccountAddTranscriptsTest {
         assertTrue(text.contains("1. Claude Account\n         For Claude Code, Pi and opencode\n"), text);
         assertTrue(text.contains("2. GitHub Account\n         For Git, gh and GitHub Copilot CLI\n"), text);
         assertTrue(text.contains("4. OpenAI Account\n         For Codex CLI, Pi and opencode\n"), text);
-        assertTrue(text.contains("6. Gemini Account\n         For Gemini CLI, Antigravity CLI, Pi and opencode\n"), text);
+        assertTrue(text.contains("7. Gemini Account\n         For Gemini CLI, Antigravity CLI, Pi and opencode\n"), text);
         // One tool alone: its own description, as before
         assertTrue(text.contains("3. Bob Shell\n         IBM AI coding assistant\n"), text);
         var gemini = transcript(branches().stream().filter(b -> b.name().equals("08-gemini")).findFirst().orElseThrow());

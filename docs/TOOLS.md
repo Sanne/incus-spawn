@@ -22,6 +22,7 @@ The last column links to what each one sets up in an instance.
 | `codex` | Codex CLI: OpenAI coding assistant | [Codex CLI](AGENTS.md#codex-cli) |
 | `copilot` | GitHub Copilot CLI: AI coding assistant (shares `gh` token) | [GitHub Copilot CLI](AGENTS.md#github-copilot-cli) |
 | `atlassian-mcp` | Atlassian MCP server for Jira and Confluence | [Atlassian MCP](#atlassian-mcp) |
+| `atlassian-jira` | Jira REST API: an API token for each of your Atlassian sites | [Jira REST API](#jira-rest-api) |
 | `typesafe` | TypeSafe Jev: an API key for TypeSafe's decision model | [TypeSafe](#typesafe-jev-typesafe) |
 | `jasolo` | jasolo MCP server: the Java sources of dependencies, from the template's clones and `~/.m2` | [Java sources](#java-sources-of-dependencies-jasolo) |
 | `maven-3` | Apache Maven | [Maven](#maven-maven-3-and-mvnd) |
@@ -68,6 +69,29 @@ Find write scopes in [Atlassian's supported tools reference](https://support.atl
 Run `isx account add atlassian` on the host and enter the token owner's email and personal token.
 Give the agent the site URL to use as `cloudId`.
 If `getAccessibleAtlassianResources` succeeds but leaves out your site, check the token owner's app access on that site.
+
+## Jira REST API
+
+Add `atlassian-jira` to your template's `tools:` list to let your agent call the Jira REST API of your Atlassian sites.
+It works beside `atlassian-mcp`, which reaches Jira through Atlassian's MCP server.
+
+Create an [API token](https://id.atlassian.com/manage-profile/security/api-tokens) for your Atlassian account.
+Choose "Create API token" there, not "Create API token with scopes".
+A token with scopes works only through `api.atlassian.com`, so Jira refuses it at your site's address.
+Give this tool a token of its own: the one you made for `atlassian-mcp` is for the MCP server alone.
+
+Run `isx account add atlassian-jira` on the host.
+For each site it asks for a short name, the site's address without `https://`, such as `example.atlassian.net`, your account email and the token.
+You can add several sites, each with its own email and token.
+
+In the instance, the agent sends `$ATLASSIAN_JIRA_AUTH` where the token would go:
+
+```shell
+curl -H "Authorization: Bearer $ATLASSIAN_JIRA_AUTH" https://example.atlassian.net/rest/api/3/myself
+```
+
+The proxy replaces it with that site's email and token, for paths under `/rest` on a site you added.
+A request without the variable goes out as it is, so Jira treats it as not signed in.
 
 ## Custom Tools
 
@@ -283,7 +307,7 @@ env:
 
 A tool can register domains with the [MITM proxy](../README.md#credential-isolation), which adds the credentials as the requests leave the instance.
 This gives any HTTPS API authentication without a secret inside the instance.
-The built-in `claude`, `gh`, `gh-enterprise`, `bob`, `codex`, `copilot`, `gemini-cli`, `atlassian-mcp` and `typesafe` tools use this mechanism, and your own tools can declare the same.
+The built-in `claude`, `gh`, `gh-enterprise`, `bob`, `codex`, `copilot`, `gemini-cli`, `atlassian-mcp`, `atlassian-jira` and `typesafe` tools use this mechanism, and your own tools can declare the same.
 
 A `proxy:` block declares four keys.
 
