@@ -73,17 +73,21 @@ class McpBridgeTest {
      */
     private static final String STAND_IN = """
             echo $$ >> "$2"
+            id_re='.*"id":([0-9]+)'
+            method_re='.*"method":"([^"]*)"'
+            request_id_re='.*"requestId":([0-9]+)'
             while IFS= read -r line; do
-              id=$(printf '%s' "$line" | sed -n 's/.*"id":\\([0-9]*\\).*/\\1/p')
-              method=$(printf '%s' "$line" | sed -n 's/.*"method":"\\([^"]*\\)".*/\\1/p')
+              id=; method=
+              if [[ $line =~ $id_re ]]; then id=${BASH_REMATCH[1]}; fi
+              if [[ $line =~ $method_re ]]; then method=${BASH_REMATCH[1]}; fi
               if [ "$method" = notify ]; then
                 printf '{"jsonrpc":"2.0","method":"notifications/isx/task_changed","params":{"task_id":"t1"}}\\n'
               fi
               if [ "$method" = slow ]; then sleep 1; fi
               if [ "$method" = stall ]; then : > "$2.stall"; sleep 20 & wait $!; fi
               if [ "$method" = ignore ]; then echo "$id" >> "$2.ignored"; continue; fi
-              if [ "$method" = notifications/cancelled ]; then
-                printf '%s' "$line" | sed -n 's/.*"requestId":\\([0-9]*\\).*/\\1/p' >> "$2.cancelled"
+              if [ "$method" = notifications/cancelled ] && [[ $line =~ $request_id_re ]]; then
+                echo "${BASH_REMATCH[1]}" >> "$2.cancelled"
               fi
               if [ -n "$id" ]; then
                 printf '{"jsonrpc":"2.0","id":%s,"result":{"method":"%s","instance":"%s"}}\\n' "$id" "$method" "$1"
@@ -441,8 +445,17 @@ class McpBridgeTest {
                     .compose(req -> req.send(Buffer.buffer(body)))
                     .compose(resp -> resp.body().map(b -> new Reply(resp.statusCode(), resp.headers(), b.toString())))));
         }
+        // A recurrence says whether the stand-in was slow to read or the bridge ended some POSTs.
         Eventually.await("isx mcp has read every request", java.time.Duration.ofSeconds(30),
-                () -> ignoredCount() == McpBridge.MAX_PENDING);
+                () -> ignoredCount() == McpBridge.MAX_PENDING, () -> {
+                    try {
+                        return "read " + ignoredCount() + ", ended early "
+                                + replies.stream().filter(Future::isComplete).map(r -> r.succeeded()
+                                        ? String.valueOf(r.result().status()) : String.valueOf(r.cause())).toList();
+                    } catch (Exception e) {
+                        return e.toString();
+                    }
+                });
         return replies;
     }
 
