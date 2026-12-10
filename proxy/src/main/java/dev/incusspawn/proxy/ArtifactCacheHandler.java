@@ -22,7 +22,6 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
-import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Instant;
@@ -575,12 +574,12 @@ class ArtifactCacheHandler {
         }, false);
     }
 
-    /** The file opened on a worker, or null when it is not there. */
-    private Future<FileChannel> openIfPresent(Path file) {
+    /** The file opened on a worker, or null when it is gone or unreadable. */
+    private Future<FileChannel> openOrNull(Path file) {
         return vertx.executeBlocking(() -> {
             try {
                 return CachedFile.openHere(file);
-            } catch (NoSuchFileException e) {
+            } catch (IOException e) {
                 return null;
             }
         }, false);
@@ -1774,11 +1773,11 @@ class ArtifactCacheHandler {
                 upstream.relayRequest(clientReq, domain, started);
             } else if (result.cacheHit()) {
                 // Opened before its confirmation is queued, since that may evict it (#3109)
-                openIfPresent(cacheFile).onComplete(opened -> {
+                openOrNull(cacheFile).onComplete(opened -> {
                     if (opened.failed()) {
                         cacheReadFailed(clientReq.response(), opened.cause());
                     } else if (opened.result() == null) {
-                        // Evicted since it was settled: upstream answers
+                        // Evicted since it was settled, or unreadable: upstream answers
                         upstream.relayRequest(clientReq, domain, started);
                     } else {
                         recordNpmHit(result.size());

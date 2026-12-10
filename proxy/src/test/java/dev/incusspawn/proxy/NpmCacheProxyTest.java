@@ -602,6 +602,17 @@ class NpmCacheProxyTest {
     }
 
     @Test
+    void anUnreadableTarballIsFetchedFromTheRegistry() throws Exception {
+        var path = cacheUnderEtag("unreadable", Duration.ofMinutes(5));
+
+        try (var opener = RecordingOpener.install()) {
+            opener.failWith = new IOException("Permission denied");
+            assertEquals(new Response(200, "tarball of unreadable"), get(path, 10));
+        }
+        assertEquals(2, hits.get(path).get(), "the registry answers in place of the copy");
+    }
+
+    @Test
     void aStaleTarballIsOpenedBeforeItsConfirmationCanEvictIt() throws Exception {
         // The open waits out a confirmation that starts before it, as a busy worker pool would, so the copy is gone
         // by then unless the serve holds it open before the confirmation is queued (#3109)
