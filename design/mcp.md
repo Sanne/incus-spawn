@@ -660,6 +660,8 @@ The pieces, and why each is the way it is:
   `claude` lives in the agent's home, where the agent can replace it, so the script runs it as the agent and never as root; the marker is root's, so only the script decides what isx believes it registered.
   The registration is not the capability -- the proxy still checks address, secret and stamp -- so one left behind or added by hand cannot reach the MCP server.
   The secret rotates every start while the registration is written once, so the entry carries a `headersHelper` that reads `/run/isx/instance-secret` by its absolute path: a `claude -p` under a systemd unit never read the login profile that names it.
+  Codex registers the stdio bridge with `codex mcp add isx` so it can read the current header from the secret file on each request.
+  Its config check looks for the endpoint in the `mcp_servers.isx` table because a custom bridge may already use the same endpoint under another name.
   Pi gets the same treatment, beside Claude Code and independent of it, so a coordinator may run either.
   The script runs `pi mcp add isx` with the URL and an `X-Isx-Instance-Secret` header whose value is `!cat /run/isx/instance-secret`, which Pi runs on each connection, so it too reads the current secret.
   It has its own marker (`/var/lib/isx/mcp-client-registered-pi`, `PI_ENTRY_VERSION`) and config test (`~/.pi/agent/mcp.json`), so a template with only one of the two agents leaves the other's marker absent.

@@ -5,6 +5,7 @@ import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.tool.AntigravitySetup;
 import dev.incusspawn.tool.ClaudeSetup;
+import dev.incusspawn.tool.CodexSetup;
 import dev.incusspawn.tool.McpStdioBridge;
 import dev.incusspawn.tool.ToolDef;
 
@@ -12,7 +13,7 @@ import java.util.List;
 
 /**
  * Registers {@code isx mcp} in the agents of an instance branched with {@code --mcp-client},
- * Claude Code (#1182), Pi, opencode and Antigravity CLI (#2476), and takes it out of every other.
+ * Claude Code (#1182), Codex, Pi, opencode and Antigravity CLI (#2476), and takes it out of every other.
  *
  * <p>Reconciled from the {@link Metadata#MCP_CALLER} stamp on every isx start, by the exec that
  * already delivers the per-start secret ({@link InstanceSecret#GUEST_SCRIPT}): the host says
@@ -97,6 +98,16 @@ public final class McpClientRegistration {
      */
     static final String CONFIG_HAS_ENTRY = configHasEntry(CLAUDE_CONFIG);
 
+    private static final String CODEX_MARKER = MARKER_DIR + "/mcp-client-registered-codex";
+    private static final String CODEX_ADD = "codex mcp add " + SERVER_NAME + " -- node --use-openssl-ca "
+            + McpStdioBridge.PATH + " --url https://" + ProxyConfig.MCP_DOMAIN + "/mcp --header " + InstanceSecret.HEADER
+            + " --header-file " + InstanceSecret.GUEST_PATH;
+    private static final String CODEX_ENTRY_VERSION = ToolDef.sha256hex(CODEX_ADD).substring(0, 16);
+    // Inspect only the table written by codex mcp add: a custom server can point at the same endpoint.
+    private static final String CODEX_CONFIG_HAS_ENTRY = configMatches(CodexSetup.CONFIG_PATH,
+            "awk '/^\\[/{server=($0==\"[mcp_servers." + SERVER_NAME + "]\")} "
+            + "server && index($0,\"https://" + ProxyConfig.MCP_DOMAIN + "/mcp\") {found=1; exit} END{exit !found}'");
+
     /** {@link #CONFIG_HAS_ENTRY}'s test of Pi's config. */
     static final String PI_CONFIG_HAS_ENTRY = configHasEntry(PI_CONFIG);
 
@@ -110,12 +121,16 @@ public final class McpClientRegistration {
      * Shell test that some agent's config holds an entry for the endpoint, so the instance has
      * a client for it: what {@link McpClientCheck} reports.
      */
-    static final String ANY_CONFIG_HAS_ENTRY = "{ " + CONFIG_HAS_ENTRY + " || " + PI_CONFIG_HAS_ENTRY
+    static final String ANY_CONFIG_HAS_ENTRY = "{ " + CONFIG_HAS_ENTRY + " || " + CODEX_CONFIG_HAS_ENTRY + " || " + PI_CONFIG_HAS_ENTRY
             + " || " + OPENCODE_CONFIG_HAS_ENTRY + " || " + ANTIGRAVITY_CONFIG_HAS_ENTRY + "; }";
 
     private static String configHasEntry(String config) {
+        return configMatches(config, "grep -qF '" + ProxyConfig.MCP_DOMAIN + "/mcp\"'");
+    }
+
+    private static String configMatches(String config, String filter) {
         return "{ [ -f " + config + " ] && timeout -k 1 " + CONFIG_READ_SECONDS + " head -c "
-                + CONFIG_READ_BYTES + " " + config + " 2>/dev/null | grep -qF '" + ProxyConfig.MCP_DOMAIN + "/mcp\"'; }";
+                + CONFIG_READ_BYTES + " " + config + " 2>/dev/null | " + filter + "; }";
     }
 
     /**
@@ -249,6 +264,9 @@ public final class McpClientRegistration {
             + reconcile(onAgentPath("claude"), MARKER, ENTRY_VERSION, CONFIG_HAS_ENTRY, true,
                     "claude mcp remove --scope user " + SERVER_NAME,
                     "claude mcp add-json --scope user " + SERVER_NAME + " " + Container.shellQuote(SERVER_JSON))
+            + reconcile(onAgentPath("codex") + " && " + onAgentPath("node") + " && [ -f " + McpStdioBridge.PATH + " ]",
+                    CODEX_MARKER, CODEX_ENTRY_VERSION, CODEX_CONFIG_HAS_ENTRY, false,
+                    "codex mcp remove " + SERVER_NAME, CODEX_ADD)
             // pi mcp add replaces an entry of the same name, so only a copy removes it
             + reconcile(onAgentPath("pi"), PI_MARKER, PI_ENTRY_VERSION, PI_CONFIG_HAS_ENTRY, false,
                     "pi mcp remove " + SERVER_NAME,
