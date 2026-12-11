@@ -38,6 +38,8 @@ Modules: `common` (shared code), `cli` (the `isx` binary), `proxy` (the `isx-pro
 - Never print to stdout or stderr directly; all output goes through `BuildOutput` (`RawOutputGateTest`).
 - A regular expression is a `static final Pattern` (`PatternConstantGateTest`).
 - A host process starts through `Subprocess`, never a `ProcessBuilder` of its own (`SubprocessGateTest`).
+- isx writes its own host files through `HostFile` (`HostFileGateTest`).
+  Code that makes again a file others rely on must first prove it gone with `HostFile.isAbsent` or `readIfPresent`, never `Files.exists`.
 - A test waits through `Eventually`, never a loop of its own that sleeps (`PollingLoopGateTest`).
 - Never write a model ID in source; it is declared in `common/src/main/resources/models.yaml`.
 - Base-image and tool checksums are taken from the publisher, never from a build log or another PR.

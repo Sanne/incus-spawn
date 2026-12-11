@@ -25,7 +25,6 @@ class McpNoWritePathTest {
     /** Forbidden text, and the one file (if any) allowed to contain it. */
     private static final Map<String, Set<String>> FORBIDDEN = Map.ofEntries(
             Map.entry(".save(", Set.of()),
-            Map.entry("writeYaml", Set.of()),
             Map.entry("setConfigByPath", Set.of()),
             Map.entry("removeConfigPath", Set.of()),
             Map.entry("NamespaceAccounts", Set.of()),
@@ -40,6 +39,7 @@ class McpNoWritePathTest {
             Map.entry("Runtime.getRuntime().exec", Set.of()),
             Map.entry("filePush", Set.of()),
             Map.entry("Files.write", Set.of()),
+            Map.entry("HostFile.at(", Set.of()),
             // The audit log, which rolls over; the line is scrubbed of credentials first
             Map.entry("RollingLog", Set.of("McpAuditLog.java")),
             // The event log's task lines (#2428): host-side values and a name-hint-shaped activity, JSON-escaped
