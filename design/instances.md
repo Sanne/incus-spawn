@@ -231,6 +231,8 @@ QEMU rejects unknown device properties, so this needs QEMU 5.1 or later.
 
 **Capabilities**: `lxc.cap.drop =` (don't drop any — the container is the security boundary).
 
+**The root is mounted `noatime`** by a mount hook in the same `raw.lxc` (design/templates.md "A container's root is mounted `noatime`").
+
 **The podman tool masks `/dev/.incus-mounts` in rootful mode** (#3010).
 Incus mounts its staging directory for hot-plugged disks there, owned by the host's root (which maps to `nobody` inside the instance) with mode 0711, so the instance's root cannot list it.
 Rootful podman's `--privileged` (Testcontainers' Ryuk) opens every directory under `/dev`, and fails on that one: podman skips LXD's `.lxd-mounts` but not `.incus-mounts`.

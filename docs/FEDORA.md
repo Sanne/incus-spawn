@@ -37,6 +37,7 @@ Some come from isx at build time, some from the `tpl-minimal` template, and some
 | With GitHub Enterprise Server, a system Git credential helper for the server, and the server and github.com in gh's hosts | Plain Git presents the instance's proof token to the server its account names, and gh knows both hosts without a token stored for either | `/etc/gitconfig` and `~/.config/gh/hosts.yml`, written by the `gh-enterprise` tool |
 | With `git-identity` in `config.yaml`, a system Git identity | Agents with no GitHub account have a name to commit under; a GitHub account's identity in `~/.gitconfig` overrides it | `/etc/gitconfig`, written by the build |
 | `dnf history` lists `libeatmydata` installed by the build, though the package is gone | The build's package installs skip their disk flushes, and the build removes the library before it ends | build-time `dnf`, removed with `rpm -e` |
+| The root is mounted `noatime` | Reading a file in a branch does not write its metadata to the branch's disk | a VM's `/etc/fstab`, a container's `raw.lxc` mount hook, run by the host |
 | A VM's `dnf` refuses kernel packages | The VM boots the image's own kernel | `/etc/dnf/libdnf5.conf.d/isx-kernel.conf` |
 
 ## Trust
@@ -167,6 +168,21 @@ Files there survive restarts, count against disk instead of memory, and are remo
 Before a template is saved (`isx build`, `isx update-all`, `isx project create` and `update`), isx empties `/tmp` and `/var/tmp`, hidden files included.
 A base image pinned by an `isx update-base <tag>` from before this deviation keeps the tmpfs until `isx update-base <tag>` pins it again, or `isx update-base --latest` unpins it.
 A template that wants the tmpfs back can install a tool whose `run` is `systemctl unmask tmp.mount`.
+
+## The root is mounted `noatime`
+
+Reading a file in a branch does not write its metadata to the branch's disk.
+On stock Fedora's `relatime`, the first read of each file after a branch writes a new read time into the branch.
+A Maven build reads thousands of files, and a slow disk pays for each of those writes.
+
+A VM's `/etc/fstab` mounts its root `noatime`.
+A container's root is mounted by Incus, which mounts it `relatime` whatever the host's options are.
+So isx adds a mount hook to every container template's Incus `raw.lxc` setting.
+The host runs it at each start to remount the root `noatime` before the container's init, and installs nothing in the container.
+
+In exchange, the cleanup of `/var/tmp`, and of `/tmp` where a template keeps it on disk as `tpl-minimal` does, counts a file's age from its last change, not its last read.
+A container template that wants read times back needs a unit of its own that runs `mount -o remount,bind,relatime /` at each boot.
+A tool's `run` can write and enable that unit.
 
 ## The agent user
 
@@ -300,9 +316,6 @@ Kernel updates arrive with a new base image.
 
 The root filesystem is found by its GPT partition name (`PARTLABEL=isx-root`) and there is no `/boot/efi` mount: Linux never mounts the EFI partition.
 The image's `/etc/systemd/network/enp5s0.network` asks for DHCP on the first NIC; isx's static file, matched by MAC, takes precedence.
-
-The root is mounted `noatime`, so reading a file in a branch does not write its metadata to the branch's disk.
-In exchange, the cleanup of `/var/tmp`, and of `/tmp` where a template keeps it on disk as `tpl-minimal` does, counts a file's age from its last change, not its last read.
 
 A stock VM keeps the hostname `fedora`, since Incus sets the hostname of a container only.
 isx sets a VM's hostname to the instance's name every time it starts the VM or gives it new credentials after a reboot.

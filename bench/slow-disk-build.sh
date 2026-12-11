@@ -34,19 +34,21 @@
 #             (in a VM, the clone's time also covers the guest's own `sync`).
 #             This is the Git half of the question, which the build rows cannot answer.
 #   atime     with --atime, an offline Maven build of a Quarkus application in fresh branches of
-#             one prepared instance, with the branch's root mounted `relatime` (a container's
-#             default) and `noatime` (a VM's, since the base image's fstab sets it), switched by
-#             a bind remount inside the guest, which an unprivileged container may do (#2860).
+#             one prepared instance, with the branch's root mounted `relatime` (stock Fedora's,
+#             and how Incus mounts a container's root) and `noatime` (how isx mounts both kinds
+#             of root since #3026), switched by a bind remount inside the guest, which an
+#             unprivileged container may do.
 #             The prepared instance is an `isx branch` of the template that resolved the build's
 #             dependencies online and then dated every file under /root, /usr and /opt as read
 #             three days ago with `touch -a`, which also sets the file's ctime to now. `relatime`
 #             gives a new read time to a file whose read time is older than its mtime or ctime,
 #             or more than a day old, so every one of them is due one by its ctime alone, as an
 #             installed package's files are (rpm dates them as the build, their ctime is the
-#             install). A container boots `relatime` and a VM `noatime` (its fstab); the files a
-#             container's boot reads get their new read time before the build, so neither mode
-#             counts them or their writes, and a container `noatime` from boot would save those
-#             too. Each row is `isx branch` from it with --branch-cpu and
+#             install). The 2026-12 rows ran before #3026, when a container booted `relatime`:
+#             the files its boot read got their new read time before the build, so neither mode
+#             counted them or their writes. A container's root is now remounted `noatime` before
+#             its init runs (a VM's fstab mounts it so), so boot's reads get no read time either.
+#             Each row is `isx branch` from it with --branch-cpu and
 #             --branch-memory (a laptop's), the host's caches dropped (and the VM's own), then
 #             `mvn -o package` run by systemd-run (in a VM, followed by the guest's own `sync`),
 #             then `sync -f` on the pool. It records the
@@ -404,13 +406,13 @@ atime_rows() {   # $1 = disk, $2 = layout, $3 = type
             log="$OUT/$1-$2-$3-atime-$amode-$run.log"
             isx branch "$name" --from "$src" --cpu "$BRANCH_CPU" --memory "$BRANCH_MEMORY" --format plain >"$log" 2>&1 \
                 || { echo "Error: isx branch $name failed, see $log" >&2; return 1; }
+            # Once boot is done, so what boot reads is left out of both modes alike.
+            incus exec "$name" -- timeout 120 systemctl is-system-running --wait >/dev/null 2>&1 || true
             # Per mount, so it leaves the filesystem's own options alone.
             incus exec "$name" -- mount -o "remount,bind,$amode" /
             opts=$(incus exec "$name" -- findmnt -no OPTIONS /)
             [[ ",$opts," == *",$amode,"* ]] || die "$name's root is mounted $opts after asking for $amode"
-            # The build's own mark, once boot is done: the container booted `relatime`, so what boot
-            # read already has a new read time, and only what is read after this mark is counted.
-            incus exec "$name" -- timeout 120 systemctl is-system-running --wait >/dev/null 2>&1 || true
+            # The build's own mark: only what is read after it is counted.
             incus exec "$name" -- touch /root/atime-build
             [ "$3" = vm ] && incus exec "$name" -- sh -c 'sync && echo 3 > /proc/sys/vm/drop_caches'
             host_drop

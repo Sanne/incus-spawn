@@ -923,6 +923,35 @@ That row's runs spread widely, and the same disk with the pool on a loop file sa
 That row alone passed the bar of several seconds per build, and the same disk on a loop file did not repeat it, so `core.fsync=none` is not set for the build's clones.
 A template that clones several large repositories adds up their savings, and is the case to measure before revisiting this.
 
+## A container's root is mounted `noatime`
+
+A branch is a snapshot of its template, so with the root `relatime` the first read of each file after a branch writes a new read time into the branch (#2860).
+A VM's image mounts its root `noatime` in `/etc/fstab`, and isx asks for a container's root to be remounted the same way before its init runs.
+So both kinds of instance read alike where the host allows the remount (a refused one leaves the root `relatime`, see below).
+Incus mounts a container's root itself, idmapped and `relatime`, whatever options the host's pool has, so the host's `noatime` does not reach it.
+liblxc's idmapped mount clears the atime flags it cloned when none were asked for, which leaves `relatime`.
+On emulated slow disks the remount saved a branch's first build 5 to 10 MiB of pool writes, and no build time that the bench could measure (docs/dev/PERFORMANCE-NOTES.md "A branch's first reads under `relatime` and `noatime`, on emulated slow disks").
+
+The build's `raw.lxc` for a container holds a liblxc mount hook beside `lxc.cap.drop =` (`BuildCommand.CONTAINER_RAW_LXC`), written in the one write both build paths make before the first boot (#3026).
+The hook runs `mount -o remount,bind,noatime` on the root with the host's `sh` and `mount`, after liblxc mounted the root and before the guest's init starts.
+The bind remount changes only this mount's flags; a plain remount fails on the idmapped root.
+A branch gets the value from the copy, so the branch and start paths make no request for it, and it holds on every start, a host reboot that Incus restarts included.
+
+Why a hook and not a unit in the guest: systemd reads its own unit files before any unit runs, and those reads came to about 250 of the 359 files a boot reads.
+With the hook a boot gave no file a new read time and wrote 3.7 MiB to the pool, against 8.2 MiB with #3023's unit, as much as with no remount at all (docs/dev/PERFORMANCE-NOTES.md "A container's boot under a guest unit and a mount hook for `noatime`").
+The hook also leaves nothing in the guest, needs neither systemd nor a `mount` there, and cannot leave systemd `degraded`.
+A unit's remount is refused in a container of a nested Incus whose outer root is still `relatime`, which fails the unit; the hook's is refused too, and the start goes on.
+Two other forms were tried on a real Incus and rejected.
+An `lxc.hook.start` runs from the guest's files, and liblxc refuses the start unless its whole value names one program there, so it could only call a script isx writes into the guest.
+`lxc.rootfs.options = idmap=container,noatime` does work, since Incus loads `raw.lxc` after setting its own options, but it repeats Incus's `idmap=container`; a nested Incus that shifts its root instead then fails every start.
+
+What it gives up:
+- About 4 ms per container start, the host running `sh` and `mount` once.
+- A hook that fails would refuse the start, so it ends in `|| true`; a refused remount then leaves the root `relatime` and nothing reports it, which CI's real boots check.
+- `raw.lxc` is one value, so a second writer of it would drop the hook and the capability line together (`.claude/rules/incus.md`).
+- A file's read time no longer moves when the file is read; what that changes for a person, and how a template undoes it, are in docs/FEDORA.md "The root is mounted `noatime`".
+- It lives on the instance, so a container built before this change keeps `relatime` until its template is rebuilt with `isx build`: `isx update-all` and `isx project update` keep the `raw.lxc` the template had.
+
 ## A template with no definition here is never rebuilt
 
 A built template keeps living after its definition leaves scope: renaming its `name:`, deleting its file, or leaving the project that holds it (#2057).
