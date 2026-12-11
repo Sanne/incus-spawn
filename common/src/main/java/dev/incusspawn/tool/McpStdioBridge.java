@@ -7,11 +7,10 @@ import java.io.UncheckedIOException;
 import java.util.List;
 
 /**
- * The stdio-to-Streamable-HTTP bridge an agent that reads no variable and runs no header helper
- * in its MCP config is given (#2476): Antigravity CLI registers it as a stdio server, and it reads
- * the credential from its variable (as agy started it) or the instance's secret file (when it sends each request), so
- * no token is ever written into the agent's config. Node runs it ({@code AntigravitySetup}
- * installs {@code nodejs}); it is root's file in the guest, which the agent cannot rewrite.
+ * Codex and Antigravity CLI use this stdio-to-Streamable-HTTP bridge to read the coordinator's
+ * credential from the instance secret file on each request. Antigravity CLI also uses it for
+ * servers with a bearer token in an environment variable. The bridge runs under Node as the
+ * agent. Root owns the script in the guest.
  */
 public final class McpStdioBridge {
 

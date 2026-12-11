@@ -275,7 +275,7 @@ class McpClientRegistrationTest {
         assertEquals(serverJson(), Files.readString(home.resolve("registered")));
     }
 
-    /** Run {@link McpClientRegistration#CONFIG_HAS_ENTRY}, reading {@code read} where it tests {@code tested}. */
+    /** Run {@link McpClientRegistration#configHasEntry(String)}, reading {@code read} where it tests {@code tested}. */
     private boolean configHasEntry(Path tested, Path read) throws Exception {
         var test = McpClientRegistration.configHasEntry(McpClientRegistration.CLAUDE_CONFIG);
         var config = McpClientRegistration.CLAUDE_CONFIG;
@@ -649,11 +649,14 @@ class McpClientRegistrationTest {
         Files.writeString(config, custom);
         start("1");
         assertEquals(2, agentRuns().size(), "the custom server cannot mask a missing coordinator entry");
+        Files.writeString(config, custom + "[mcp_servers.isx]\nargs = [\"https://mcp.isx.internal/mcp2\"]\n");
+        start("1");
+        assertEquals(3, agentRuns().size(), "an endpoint with a matching prefix needs repair");
         start("0");
         assertTrue(agentRuns().getLast().endsWith("codex mcp remove isx"));
         assertEquals(custom, Files.readString(config));
         start("0");
-        assertEquals(3, agentRuns().size());
+        assertEquals(4, agentRuns().size());
     }
 
     @Test
