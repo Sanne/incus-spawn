@@ -90,7 +90,9 @@ Such a directory would have to be the one whose entries change, such as `images`
 **Host trust on macOS: the admin domain only.**
 On a Mac, a TLS-inspection CA is installed into the Keychain by MDM or `sudo security add-trusted-cert -d`, never into `/etc/ssl/cert.pem`, so without the Keychain the proxy and the native CLI fail with PKIX where Safari succeeds (#1467).
 `MacKeychainTrust` runs `/usr/bin/security` (by absolute path) for the admin domain's trust settings (`trust-settings-export -d`) and the certificates of the System and login keychains (`find-certificate -a -p`), and pairs them by SHA-1.
-The runs start together and share one 5 s deadline, so a hung `security` delays a proxy start or a download by 5 s at most; each took about 10 ms on a GitHub runner.
+The runs start together through `Subprocess` and share one deadline, `MacKeychainTrust.TIMEOUT`; each took about 10 ms on a GitHub runner.
+A run still going at the deadline, or when the read ends, is stopped with its tree and waited for, so none outlives the read.
+A `security` that exits on SIGTERM ends at once, while one that ignores it holds a proxy start or a download a few seconds longer, until `OwnSession.stop` kills it, bounded by `Subprocess.STOPPED_WITHIN`.
 The login keychain is read by a run of its own, so one a user-level process broke cannot fail the System keychain's read: whatever its failure, a timeout or output that does not parse included, it only loses the bodies stored there.
 The login keychain supplies certificate bodies only, since `add-trusted-cert -d` without `-k` stores the certificate there; what is trusted is decided by the admin domain alone.
 A body is bound to its admin record by SHA-1 and by the issuer and serial number the record carries, so a certificate planted in a keychain the user can write must match all three.

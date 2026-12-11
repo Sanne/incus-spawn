@@ -9,7 +9,6 @@ import javax.security.auth.x500.X500Principal;
 import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilderFactory;
 import java.io.ByteArrayInputStream;
-import java.io.File;
 import java.io.IOException;
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
@@ -19,6 +18,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.cert.CertificateEncodingException;
 import java.security.cert.X509Certificate;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
@@ -31,7 +31,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.Callable;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.regex.Pattern;
 
 import static java.util.stream.Collectors.toUnmodifiableSet;
@@ -107,8 +108,15 @@ public final class MacKeychainTrust {
     private static final String SECURITY = "/usr/bin/security";
     private static final String SYSTEM_KEYCHAIN = "/Library/Keychains/System.keychain";
     private static final String SYSTEM_ROOTS_KEYCHAIN = "/System/Library/Keychains/SystemRootCertificates.keychain";
-    /** All runs together: they run at once, so a hung {@code security} holds a proxy start or a download this long at most. */
-    private static final long TIMEOUT_SECONDS = 5;
+    /**
+     * All runs together: they run at once, and one still going this long after the read began is
+     * stopped. A {@code security} that exits on SIGTERM ends at once; one that ignores it holds a
+     * proxy start or a download a few seconds more, until {@link OwnSession#stop} kills it, and
+     * {@link Subprocess#STOPPED_WITHIN} at most.
+     */
+    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    /** What is kept of a run's stderr, for the error it reports; stdout goes to a file. */
+    private static final int STDERR_LIMIT = 64 * 1024;
     /** The trustList key for the settings of the default (system) roots as a whole, not a certificate. */
     private static final String DEFAULT_ROOTS_KEY = "kSecTrustSettingsDefaultRootCertSetting";
     private static final java.util.regex.Pattern SHA1_HEX = java.util.regex.Pattern.compile("[0-9A-Fa-f]{40}");
@@ -126,18 +134,15 @@ public final class MacKeychainTrust {
 
     /** Reads the admin domain's trust settings, the user domain's denies and the keychains' certificates. Never throws. */
     public static Trust read() {
-        var temps = new ArrayList<Path>();
-        var running = new ArrayList<Process>();
-        try {
-            // Started together, so the wait is the slowest one's, not the sum
-            var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIMEOUT_SECONDS);
+        // Started together, so the wait is the slowest one's, not the sum
+        try (var runs = new Runs()) {
             // The domains fail apart, from the start: one that cannot even be started keeps the other's denies
             Callable<String> user;
             try {
                 // A file the user alone can read: trust-settings-export takes no stdout. Without -d:
                 // the user's own domain, read for its denies alone
-                var userExport = temp(temps, "isx-user-trust-settings", ".plist");
-                var exportingUser = start(temps, running, deadline, SECURITY, "trust-settings-export", userExport.toString());
+                var userExport = runs.temp("isx-user-trust-settings", ".plist");
+                var exportingUser = runs.start("trust-settings-export", userExport.toString());
                 user = () -> exportOrNull(exportingUser, userExport);
             } catch (IOException e) {
                 user = () -> { throw e; };
@@ -152,11 +157,11 @@ public final class MacKeychainTrust {
             Running findingSystem = null;
             Running findingLogin = null;
             try {
-                findingSystem = start(temps, running, deadline, SECURITY, "find-certificate", "-a", "-p", SYSTEM_KEYCHAIN);
+                findingSystem = runs.start("find-certificate", "-a", "-p", SYSTEM_KEYCHAIN);
                 // A login keychain that cannot even be started only loses its bodies
                 findingLogin = Files.isRegularFile(login)
-                        ? startOrNull(temps, running, deadline, SECURITY, "find-certificate", "-a", "-p", login.toString()) : null;
-                admin = admin(temps, running, deadline, findingSystem, findingLogin);
+                        ? runs.startOrNull("find-certificate", "-a", "-p", login.toString()) : null;
+                admin = admin(runs, findingSystem, findingLogin);
             } catch (Exception e) {
                 admin = failed(e);
             }
@@ -165,31 +170,20 @@ public final class MacKeychainTrust {
             // Apple's roots, for the keys of those denied alone: Keychain Access lists them, so a user
             // marks one "Never Trust" there, and its cross-signed copy is what a server sends.
             // Read only now, with a deny to match, under the same deadline.
-            var bodies = new ArrayList<>(appleRoots(temps, running, deadline));
+            var bodies = new ArrayList<>(appleRoots(runs));
             // The keychains' are parsed again when an admin record needed them: only with a deny, a few milliseconds
             bodies.addAll(certificatesOrNone(findingSystem));
             bodies.addAll(certificatesOrNone(findingLogin));
             return trust.withDeniedKeys(bodies);
         } catch (Exception e) {
             return failed(e);
-        } finally {
-            // One that timed out was ended already; the other must not outlive the failure
-            running.forEach(Process::destroyForcibly);
-            for (var t : temps) {
-                try {
-                    Files.deleteIfExists(t);
-                } catch (IOException ignored) {
-                    // A leftover holds only public certificates and trust settings
-                }
-            }
         }
     }
 
     /** The admin domain's trust settings applied to the keychains' certificates. */
-    private static Trust admin(List<Path> temps, List<Process> running, long deadline,
-                               Running findingSystem, Running findingLogin) throws Exception {
-        var export = temp(temps, "isx-trust-settings", ".plist");
-        var exporting = start(temps, running, deadline, SECURITY, "trust-settings-export", "-d", export.toString());
+    private static Trust admin(Runs runs, Running findingSystem, Running findingLogin) throws Exception {
+        var export = runs.temp("isx-trust-settings", ".plist");
+        var exporting = runs.start("trust-settings-export", "-d", export.toString());
         var settings = exportOrNull(exporting, export);
         // With no admin trust settings at all, there is nothing to trust or deny
         if (settings == null) return Trust.NONE;
@@ -295,32 +289,13 @@ public final class MacKeychainTrust {
         return SystemTrust.certificates(new ByteArrayInputStream(pem.getBytes(StandardCharsets.US_ASCII)));
     }
 
-    private static Path temp(List<Path> temps, String prefix, String suffix) throws IOException {
-        var t = Files.createTempFile(prefix, suffix);
-        temps.add(t);
-        return t;
-    }
-
-    private record Run(int exit, String output) {}
-
-    private record Running(Process process, Path out, String name, long deadline) {
-        /** Waits until the deadline the runs share, so all of them together take {@link #TIMEOUT_SECONDS} at most. */
-        Run finish() throws IOException, InterruptedException {
-            if (!process.waitFor(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS)) {
-                process.destroyForcibly();
-                throw new IOException("security " + name + " timed out after " + TIMEOUT_SECONDS + "s");
-            }
-            return new Run(process.exitValue(), Files.readString(out, StandardCharsets.UTF_8));
-        }
-    }
-
     /**
      * Apple's roots, or none when they cannot be read, logged: a deny then matches the certificate it
      * names and no other copy of the CA, so a server sending a cross-signed one is trusted again.
      */
-    private static List<X509Certificate> appleRoots(List<Path> temps, List<Process> running, long deadline) {
+    private static List<X509Certificate> appleRoots(Runs runs) {
         try {
-            return certificatesOf(start(temps, running, deadline, SECURITY, "find-certificate", "-a", "-p", SYSTEM_ROOTS_KEYCHAIN));
+            return certificatesOf(runs.start("find-certificate", "-a", "-p", SYSTEM_ROOTS_KEYCHAIN));
         } catch (Exception e) {
             if (e instanceof InterruptedException) Thread.currentThread().interrupt();
             ClientLog.warn("Apple's root certificates not read, so a Keychain deny refuses only the certificate it names, "
@@ -329,25 +304,111 @@ public final class MacKeychainTrust {
         }
     }
 
-    /** {@link #start}, or null when the run cannot even be started: for a read that only ever adds bodies. */
-    private static Running startOrNull(List<Path> temps, List<Process> running, long deadline, String... command) {
-        try {
-            return start(temps, running, deadline, command);
-        } catch (IOException e) {
-            return null;
+    private record Run(int exit, String output) {}
+
+    /** A {@code security} run started by {@link Runs#start}, on a thread of its own. */
+    private record Running(CompletableFuture<Subprocess.Outcome> outcome, Path out, String name) {
+        /**
+         * Its exit and its output, stdout then stderr; throws when it timed out or could not start.
+         * Waits no longer than the deadline the runs share, which {@code Subprocess} holds.
+         */
+        Run finish() throws IOException, InterruptedException {
+            Subprocess.Outcome ended;
+            try {
+                ended = outcome.get();
+            } catch (ExecutionException e) {
+                throw new IOException("security " + name + ": " + e.getCause(), e.getCause());
+            }
+            return switch (ended) {
+                case Subprocess.Outcome.Exited exited ->
+                        new Run(exited.code(), Files.readString(out, StandardCharsets.UTF_8) + exited.out().stderr());
+                case Subprocess.Outcome.TimedOut t ->
+                        throw new IOException("security " + name + " timed out after " + TIMEOUT.toSeconds() + "s");
+                case Subprocess.Outcome.Cancelled c -> throw new IOException("security " + name + " was stopped");
+                case Subprocess.Outcome.Interrupted i -> throw new IOException("security " + name + " was interrupted");
+                case Subprocess.Outcome.FailedToStart f -> throw f.cause();
+            };
         }
     }
 
-    private static Running start(List<Path> temps, List<Process> running, long deadline, String... command) throws IOException {
-        // Output to a file, not a pipe: a hung command is then ended by the timeout, never by a blocked read
-        var out = temp(temps, "isx-security", ".out");
-        var process = new ProcessBuilder(command)
-                .redirectErrorStream(true)
-                .redirectOutput(out.toFile())
-                .redirectInput(ProcessBuilder.Redirect.from(new File("/dev/null")))
-                .start();
-        running.add(process);
-        return new Running(process, out, command[1], deadline);
+    /**
+     * The runs of one {@link #read}: they share one deadline and run at once, each on a virtual
+     * thread of its own, and closing stops whichever still run and removes their files.
+     */
+    private static final class Runs implements AutoCloseable {
+        private final long deadline = System.nanoTime() + TIMEOUT.toNanos();
+        private final CompletableFuture<Void> closing = new CompletableFuture<>();
+        private final List<Path> temps = new ArrayList<>();
+        private final List<Thread> threads = new ArrayList<>();
+
+        Path temp(String prefix, String suffix) throws IOException {
+            var t = Files.createTempFile(prefix, suffix);
+            temps.add(t);
+            return t;
+        }
+
+        /** {@link #start}, or null when its output file cannot be made: for a read that only ever adds bodies. */
+        Running startOrNull(String... args) {
+            try {
+                return start(args);
+            } catch (IOException e) {
+                return null;
+            }
+        }
+
+        /** Starts {@code security} with {@code args}, stopped at the shared deadline or when the runs close. */
+        Running start(String... args) throws IOException {
+            // Output to a file, not memory: a keychain's certificates have no size a buffer could be bounded by
+            var out = temp("isx-security", ".out");
+            var command = new ArrayList<String>();
+            command.add(SECURITY);
+            command.addAll(List.of(args));
+            var outcome = new CompletableFuture<Subprocess.Outcome>();
+            long left = deadline - System.nanoTime();
+            if (left <= 0) {
+                outcome.complete(new Subprocess.Outcome.TimedOut(TIMEOUT, null));
+            } else {
+                threads.add(Thread.ofVirtual().start(() -> {
+                    try {
+                        outcome.complete(Subprocess.command(command)
+                                .timeout(Duration.ofNanos(left))
+                                .noInput()
+                                .toFile(out, STDERR_LIMIT)
+                                .cancelOn(closing::thenRun)
+                                .run());
+                    } catch (Throwable t) {
+                        outcome.completeExceptionally(t);
+                    }
+                }));
+            }
+            return new Running(outcome, out, args[0]);
+        }
+
+        /** Stops the runs still going and waits, bounded, until they are gone, so none outlives the read. */
+        @Override
+        public void close() {
+            closing.complete(null);
+            long until = System.nanoTime() + Subprocess.STOPPED_WITHIN.toNanos();
+            boolean interrupted = false;
+            for (var thread : threads) {
+                while (true) {
+                    try {
+                        thread.join(Duration.ofNanos(Math.max(0, until - System.nanoTime())));
+                        break;
+                    } catch (InterruptedException e) {
+                        interrupted = true;
+                    }
+                }
+            }
+            if (interrupted) Thread.currentThread().interrupt();
+            for (var t : temps) {
+                try {
+                    Files.deleteIfExists(t);
+                } catch (IOException ignored) {
+                    // A leftover holds only public certificates and trust settings
+                }
+            }
+        }
     }
 
     /**

@@ -28,8 +28,6 @@ class SubprocessGateTest {
 
     private static final String HELPER = "common/src/main/java/dev/incusspawn/util/Subprocess.java";
 
-    /** Started before {@code Subprocess} existed; each moves to it by area, and leaves this list then. */
-    private static final String NOT_MOVED = "not moved to Subprocess yet (#2796 step 2)";
     /** Hands a child the terminal ({@code RawOutputGateTest.MAY_INHERIT_TERMINAL}), which {@code Subprocess} does not do yet. */
     private static final String TERMINAL = "hands a child the terminal, which Subprocess does not do yet (#2796 step 2)";
     /** Starts a process meant to outlive isx. */
@@ -50,7 +48,6 @@ class SubprocessGateTest {
             Map.entry("common/src/main/java/dev/incusspawn/Platform.java", LEFT_RUNNING),
             Map.entry("common/src/main/java/dev/incusspawn/incus/IncusApi.java", TERMINAL),
             Map.entry("common/src/main/java/dev/incusspawn/tool/YamlToolAction.java", TERMINAL),
-            Map.entry("common/src/main/java/dev/incusspawn/util/MacKeychainTrust.java", NOT_MOVED),
             Map.entry("common/src/main/java/dev/incusspawn/util/TerminalProgress.java", TERMINAL),
             Map.entry("common/src/main/java/dev/incusspawn/vm/VmManager.java", OUTLIVES_ISX),
             Map.entry("proxy/src/main/java/dev/incusspawn/proxy/McpBridge.java", TERMINAL));
