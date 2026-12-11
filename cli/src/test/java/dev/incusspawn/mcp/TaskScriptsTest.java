@@ -1573,7 +1573,8 @@ class TaskScriptsTest {
     void aPersonsPiIsFoundByTheDirectoryItWorksIn() throws Exception {
         var cwd = work.toRealPath().toString();
         // Pi replaces its command line with its title: nothing but "pi" is left to read.
-        var pb = new ProcessBuilder("bash", "-c", "exec -a pi bash -c ': > \"$HOME/pi-ready\"; while read -r line; do :; done'")
+        // setsid: in a session of its own, it has no terminal even when the test runs in one.
+        var pb = new ProcessBuilder("setsid", "bash", "-c", "exec -a pi bash -c ': > \"$HOME/pi-ready\"; while read -r line; do :; done'")
                 .directory(work.toFile());
         pb.environment().put("HOME", home.toString());
         pb.environment().remove(TaskScripts.TASK_ENV);
@@ -1581,7 +1582,8 @@ class TaskScriptsTest {
         try {
             Eventually.holdsWithin(Duration.ofSeconds(5), () -> !(!Files.exists(home.resolve("pi-ready"))));
             var who = Presence.parse(sh(Presence.script(""), "").lines().toList());
-            assertFalse(who.attended(), "with no terminal it is no one's, for orphan cleanup");
+            // Its own pid, not attended(): the probe reads the whole host, where any terminal counts.
+            assertFalse(who.onTerminal(person.pid()), "with no terminal it is no one's, for orphan cleanup");
             assertEquals(person.pid(), who.holderOf(DelegateAgent.PI, "any-session", cwd));
             assertNull(who.holderOf(DelegateAgent.CLAUDE, null, cwd), "a Pi in the directory cannot resume a Claude conversation");
             assertNull(who.holderOf(DelegateAgent.PI, "any-session", "/elsewhere"));
