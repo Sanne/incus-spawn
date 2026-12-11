@@ -181,6 +181,7 @@ public class CodexSetup implements ToolSetup {
 
     @Override
     public void refreshInherited(Container c) {
+        McpStdioBridge.install(c);
         c.writeFile(LOGIN_AUTH_PATH, LOGIN_AUTH_SCRIPT);
         c.writeFile(LOGIN_FOOTER_PATH, LOGIN_FOOTER_SCRIPT);
     }
@@ -222,8 +223,7 @@ public class CodexSetup implements ToolSetup {
         c.writeFile(CONFIG_PATH, configToml);
         c.writeFile(AUTH_PATH, authJson);
         c.chown("/home/agentuser/.codex", "agentuser:agentuser");
-        c.writeFile(LOGIN_AUTH_PATH, LOGIN_AUTH_SCRIPT);
-        c.writeFile(LOGIN_FOOTER_PATH, LOGIN_FOOTER_SCRIPT);
+        refreshInherited(c);
         BuildOutput.stepDone();
     }
 

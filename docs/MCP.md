@@ -311,10 +311,12 @@ The box is not offered while the network is Airgapped.
 Such a coordinator cannot control any template until its template lists templates under `control-over`, and isx warns of that with a link to the steps above.
 
 Once the instance has started, isx checks the connection to the `isx mcp` server from inside the instance.
-It says whether the server was reached, with its version and tool count, or why not, and whether the instance's Claude Code, Pi, opencode or Antigravity CLI has the server registered.
+It says whether the server was reached, with its version and tool count, or why not, and whether the instance's Claude Code, Codex, Pi, opencode or Antigravity CLI has the server registered.
 
-If the template has the `claude`, `pi`, `opencode` or `antigravity` tool, there is nothing to set up.
-Every isx start registers the server in each of them the instance has, where `claude mcp list`, `pi mcp list` or `opencode mcp list` shows it as `isx`.
+If the template has the `claude`, `codex`, `pi`, `opencode` or `antigravity` tool, there is nothing to set up.
+Every isx start registers the server in each of them the instance has, where `claude mcp list`, `codex mcp list`, `pi mcp list` or `opencode mcp list` shows it as `isx`.
+
+For Codex, rebuild older templates to install the MCP bridge.
 
 Antigravity CLI shows it as the `isx` entry of `~/.gemini/config/mcp_config.json`.
 
