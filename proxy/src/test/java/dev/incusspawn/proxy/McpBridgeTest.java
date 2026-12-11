@@ -491,6 +491,20 @@ class McpBridgeTest {
     }
 
     @Test
+    void aRequestOfIsxMcpDroppedBeforeAnyStreamIsAnsweredToItWithAnError() throws Exception {
+        var session = initialize();
+        assertEquals(200, post(session, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ask\"}").status());
+        // No GET stream: each "notify" keeps one notification, and the ask is the oldest
+        for (int i = 0; i < McpBridge.MAX_BUFFERED; i++) {
+            assertEquals(200, post(session, "{\"jsonrpc\":\"2.0\",\"id\":" + (10 + i) + ",\"method\":\"notify\"}").status());
+        }
+        Eventually.await("isx mcp is told its request was dropped", () -> Files.exists(answersFile()));
+        var answer = JqValues.parseStrict(Files.readAllLines(answersFile()).getFirst());
+        assertEquals("s1", answer.pathText("id", ""));
+        assertFalse(answer.path("error").isNull(), answer.toJsonString());
+    }
+
+    @Test
     void onlyACancellationOrInitializedIsReserved() {
         assertTrue(McpBridge.isReserved(JqValues.parseStrict("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\"}")));
         assertTrue(McpBridge.isReserved(JqValues.parseStrict("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}")));
