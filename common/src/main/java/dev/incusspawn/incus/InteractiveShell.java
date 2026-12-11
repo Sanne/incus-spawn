@@ -394,13 +394,36 @@ final class InteractiveShell {
         return capture("infocmp", "-x", term);
     }
 
+    /**
+     * How long each guest command of {@link #propagateTerminfo} may take before it is killed and
+     * the shell goes on without the entry: root in the guest can block what it runs.
+     * {@code infocmp} and {@code tic} each read or write one small file.
+     */
+    static final java.time.Duration TERMINFO_LIMIT = java.time.Duration.ofSeconds(10);
+    /** What a terminfo check keeps of the guest's output: one entry is a few KB. */
+    private static final int TERMINFO_OUTPUT_BYTES = 64 * 1024;
+
     private void propagateTerminfo(String container, String term) {
+        propagateTerminfo(incus, container, term);
+    }
+
+    /**
+     * Install the host's terminfo entry for {@code term} in the guest when it lacks one. Best
+     * effort: a guest command that fails, runs past {@link #TERMINFO_LIMIT} or prints too much
+     * leaves the guest without it, and the shell opens all the same. An exec Incus cannot run at
+     * all, such as one to a VM whose agent is down, still throws: the shell could not open either.
+     */
+    static void propagateTerminfo(IncusClient incus, String container, String term) {
         if (term == null || term.isEmpty() || isStockTerm(term)) return;
-        var check = incus.shellExec(container, "infocmp", term);
-        if (check.exitCode() == 0) return;
-        String terminfo = hostTerminfo(term);
-        if (terminfo == null) return;
-        incus.shellExec(container, "sh", "-c",
-                "cat <<'TERMINFO_EOF' | tic -x -\n" + terminfo + "\nTERMINFO_EOF");
+        try {
+            var check = incus.shellExecWithin(container, TERMINFO_LIMIT, TERMINFO_OUTPUT_BYTES, "infocmp", term);
+            if (check.exitCode() == 0) return;
+            String terminfo = hostTerminfo(term);
+            if (terminfo == null) return;
+            incus.shellExecWithin(container, TERMINFO_LIMIT, TERMINFO_OUTPUT_BYTES, "sh", "-c",
+                    "cat <<'TERMINFO_EOF' | tic -x -\n" + terminfo + "\nTERMINFO_EOF");
+        } catch (ExecTimeLimitException | ExecOutputTooLargeException guestHeldIt) {
+            // The exec started and did not finish within the limit, or printed more than isx reads: its shell works without the entry
+        }
     }
 }

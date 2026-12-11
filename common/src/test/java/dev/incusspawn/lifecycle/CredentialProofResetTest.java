@@ -35,7 +35,7 @@ class CredentialProofResetTest {
             assertFalse(env.containsKey(InstanceSecret.DELIVERY_ENV));
             assertNotNull(env.get(CredentialProof.DELIVERY_ENV));
             return new IncusClient.ExecResult(0, "", "");
-        }).when(incus).shellExec(eq("box"), anyMap(), any(String[].class));
+        }).when(incus).shellExecWithin(eq("box"), anyMap(), any(java.time.Duration.class), anyInt(), any(String[].class));
         CredentialProofReset.reset(incus, "box", (name, generation, hash) -> {
             var stored = daemon.instance("box").path("config");
             assertEquals(stored.path(Metadata.INSTANCE_PROOF_ID).asText(), generation);
@@ -46,7 +46,7 @@ class CredentialProofResetTest {
             return true;
         });
         assertEquals(old.path(Metadata.INSTANCE_SECRET_SHA256), daemon.instance("box").path("config").path(Metadata.INSTANCE_SECRET_SHA256));
-        verify(incus).shellExec(eq("box"), anyMap(), any(String[].class));
+        verify(incus).shellExecWithin(eq("box"), anyMap(), any(java.time.Duration.class), anyInt(), any(String[].class));
     }
 
     @Test void aMissingInstanceIsNamedAsMissing() {
@@ -71,7 +71,7 @@ class CredentialProofResetTest {
         var daemon = instance("Running");
         var oldId = daemon.instance("box").path("config").path(Metadata.INSTANCE_PROOF_ID).asText();
         var incus = spy(daemon.client());
-        doReturn(new IncusClient.ExecResult(1, "", "")).when(incus).shellExec(eq("box"), anyMap(), any(String[].class));
+        doReturn(new IncusClient.ExecResult(1, "", "")).when(incus).shellExecWithin(eq("box"), anyMap(), any(java.time.Duration.class), anyInt(), any(String[].class));
         var error = assertThrows(IllegalStateException.class, () -> CredentialProofReset.reset(incus, "box", (n, g, h) -> true));
         assertTrue(error.getMessage().contains("Previous proofs were revoked"));
         assertNotEquals(oldId, daemon.instance("box").path("config").path(Metadata.INSTANCE_PROOF_ID).asText());
@@ -94,7 +94,7 @@ class CredentialProofResetTest {
             var generation = daemon.instance("box").path("config").path(Metadata.INSTANCE_PROOF_ID).asText();
             incus.configSet("box", Metadata.INSTANCE_SECRET_BOOT, InstanceLifecycle.secretBootStamp(boot, generation));
         }
-        doReturn(new IncusClient.ExecResult(0, "", "")).when(incus).shellExec(eq("box"), anyMap(), any(String[].class));
+        doReturn(new IncusClient.ExecResult(0, "", "")).when(incus).shellExecWithin(eq("box"), anyMap(), any(java.time.Duration.class), anyInt(), any(String[].class));
         CredentialProofReset.reset(incus, "box", (n, g, h) -> true);
         var config = daemon.instance("box").path("config");
         assertEquals(delivered ? InstanceLifecycle.secretBootStamp(boot, config.path(Metadata.INSTANCE_PROOF_ID).asText()) : "",

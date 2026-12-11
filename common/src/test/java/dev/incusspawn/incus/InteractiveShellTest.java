@@ -163,4 +163,16 @@ class InteractiveShellTest {
         var shellCmd = IncusClient.ShellPrep.fromPrefetched(null, "claude", null, null, true, "tpl-agent");
         assertTrue(InteractiveShell.clearsScreen(shellCmd));
     }
+
+    @Test
+    void aTerminfoCheckThatNeverEndsIsKilledAndTheShellGoesOn() {
+        // Root in the guest can block what isx runs there: the shell opens without the entry
+        var daemon = new FakeIncusDaemon().container("box", Map.of()).execHangs("infocmp");
+
+        assertTimeoutPreemptively(java.time.Duration.ofSeconds(30), () -> InteractiveShell.propagateTerminfo(
+                daemon.clientWithBoundedExecsCappedAt(java.time.Duration.ofMillis(300)), "box", "isx-test-term"));
+
+        assertEquals(1, daemon.killedExecs(), "the guest's command is killed, never left running");
+        assertEquals(1, daemon.execs().size(), "and nothing is installed after it");
+    }
 }

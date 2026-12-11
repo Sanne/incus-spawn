@@ -383,6 +383,7 @@ Every copy clears the generation, complete verifier stamp and boot-delivery stam
 It polls the host-only, read-only `/credential-proofs` endpoint for both that generation and the expected verifier fingerprint.
 An unavailable or old proxy, a failed listing, or a timeout cannot acknowledge completed revocation.
 A running guest then receives its new proofs without changing its MCP secret; failed guest delivery leaves preparation pending.
+That delivery is killed at `CredentialProofReset.DELIVERY_LIMIT`, since root in the guest can block it, and one cut off fails the command as any failed delivery does.
 Stopped instances receive their new proofs on their next start.
 Existing authorized requests and WebSockets continue.
 Branch, start, restart, VM recovery and recovery after an uninitiated reboot use the same declarations as guest delivery.

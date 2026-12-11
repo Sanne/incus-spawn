@@ -16,14 +16,16 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * A running guest whose root blocks what isx runs, say by replacing {@code /bin/sh}, cannot hold
  * the shell path, or {@code isx mcp} on every session's behalf: the exec that gives a boot its
- * secret and the VM's agent probe are killed at their limits, and each caller goes on as its
- * failures already do. Each command here never ends until it is killed; the client cuts every
+ * secret, the VM's agent probe, {@code isx account reset-proofs}' delivery and a VM's
+ * {@code networkctl reload} after its pending network file are killed at their limits, and each
+ * caller goes on as its failures already do. Each command here never ends until it is killed; the client cuts every
  * limit to {@link #CAP}, so the test does not wait out the real one.
  */
 @ExtendWith(TempHome.class)
@@ -154,5 +156,38 @@ class GuestExecDeadlineTest {
         assertEquals(1, said.size(), said::toString);
         assertTrue(said.getFirst().startsWith(InstanceLifecycle.probeInconclusive(NAME, "did not finish within " + InstanceLifecycle.PROBE_LIMIT.toSeconds() + " s")), said.getFirst());
         assertEquals(List.of(), daemon.stateActions());
+    }
+
+    @Test
+    void aProofResetWhoseDeliveryNeverEndsIsKilledAndReportedFailed() {
+        var config = new HashMap<String, String>();
+        InstanceSecret.stampInto(config);
+        config.put(Metadata.TYPE, Metadata.TYPE_CLONE);
+        // A line only the reset's script holds
+        var daemon = new FakeIncusDaemon().instance(NAME, "container", "Running", config).execHangs("isx_proofs=$");
+
+        var failed = assertTimeoutPreemptively(HELD, () -> assertThrows(IllegalStateException.class,
+                () -> CredentialProofReset.reset(daemon.clientWithBoundedExecsCappedAt(CAP), NAME, (n, g, h) -> true)));
+
+        assertTrue(failed.getMessage().startsWith("Previous proofs were revoked, but delivery failed"), failed.getMessage());
+        assertEquals(1, daemon.killedExecs(), "the guest's command is killed, never left running");
+        assertEquals("", config(daemon, Metadata.INSTANCE_SECRET_BOOT), "unrecorded, so the next shell delivers them");
+    }
+
+    @Test
+    void aNetworkReloadThatNeverEndsIsKilledAndLeftOwed() {
+        var daemon = new FakeIncusDaemon().instance(NAME, "virtual-machine", "Running",
+                Map.of(Metadata.STATIC_IP, "10.166.11.2", Metadata.STATIC_GATEWAY, "10.166.11.1",
+                        "volatile.eth0.hwaddr", "10:66:6a:3c:9e:01", Metadata.NETWORK_PUSH_PENDING, "true"))
+                .execHangs("networkctl");
+        var said = new ArrayList<String>();
+
+        assertTimeoutPreemptively(HELD, () -> InstanceNetwork.pushDeferredNetworkConfig(
+                daemon.clientWithBoundedExecsCappedAt(CAP), NAME, daemon.instance(NAME), 24, RecordingOutput.into(said)));
+
+        assertEquals(1, daemon.killedExecs(), "the guest's command is killed, never left running");
+        assertEquals(List.of("Could not apply the new network settings in " + NAME + ".\n"
+                + "Restart it, or the next 'isx shell " + NAME + "' tries again."), said);
+        assertEquals("true", config(daemon, Metadata.NETWORK_PUSH_PENDING), "still owed, so the next shell tries again");
     }
 }

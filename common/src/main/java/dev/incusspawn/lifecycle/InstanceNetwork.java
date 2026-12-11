@@ -400,10 +400,20 @@ public final class InstanceNetwork {
         }
     }
 
-    /** Whether a command runs and succeeds in a running instance; Incus refuses exec when its agent is down. */
+    /**
+     * How long a command {@link #execSucceeds} runs may take before it is killed and counts as
+     * failed: above {@code networkctl}'s own 25 s D-Bus timeout, so only a guest whose root
+     * blocks the command reaches it.
+     */
+    static final Duration EXEC_LIMIT = Duration.ofSeconds(30);
+
+    /**
+     * Whether a command runs and succeeds in a running instance, within {@link #EXEC_LIMIT};
+     * Incus refuses exec when its agent is down.
+     */
     private static boolean execSucceeds(IncusClient incus, String name, String... command) {
         try {
-            return incus.shellExec(name, command).success();
+            return incus.shellExecWithin(name, EXEC_LIMIT, InstanceLifecycle.GUEST_OUTPUT_BYTES, command).success();
         } catch (RuntimeException agentDown) {
             return false;
         }

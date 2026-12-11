@@ -1,0 +1,34 @@
+package dev.incusspawn.command;
+
+import dev.incusspawn.incus.FakeIncusDaemon;
+import org.junit.jupiter.api.Test;
+
+import java.time.Duration;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
+
+/**
+ * Root in a running instance can block what {@code isx doctor} runs there: a check that never
+ * ends is killed at its limit and reported, so one guest cannot hold the whole report.
+ */
+class DoctorGuestChecksTest {
+
+    /** Far above the cap and the kill's grace, far below the limits isx gives these checks. */
+    private static final Duration HELD = Duration.ofSeconds(30);
+
+    @Test
+    void aDnsCheckThatNeverEndsIsKilledAndReported() {
+        var daemon = new FakeIncusDaemon().container("box", Map.of()).execHangs("getent hosts");
+
+        var findings = assertTimeoutPreemptively(HELD, () -> DoctorCommand.checkSingleInstance(
+                daemon.clientWithBoundedExecsCappedAt(Duration.ofMillis(300)), "box", "10.166.11.1"));
+
+        assertEquals(1, daemon.killedExecs(), "the guest's command is killed, never left running");
+        var dns = findings.stream().filter(f -> f.label().equals("box: DNS interception")).toList();
+        assertEquals(1, dns.size(), findings::toString);
+        assertEquals(DoctorCommand.Status.WARN, dns.getFirst().status());
+        assertEquals("(did not finish within " + DoctorCommand.DNS_CHECK_LIMIT.toSeconds() + " s)", dns.getFirst().detail());
+    }
+}
