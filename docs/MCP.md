@@ -316,8 +316,6 @@ It says whether the server was reached, with its version and tool count, or why 
 If the template has the `claude`, `codex`, `pi`, `opencode` or `antigravity` tool, there is nothing to set up.
 Every isx start registers the server in each of them the instance has, where `claude mcp list`, `codex mcp list`, `pi mcp list` or `opencode mcp list` shows it as `isx`.
 
-For Codex, rebuild older templates to install the MCP bridge.
-
 Antigravity CLI shows it as the `isx` entry of `~/.gemini/config/mcp_config.json`.
 
 Interactive sessions, and `claude -p`, `pi -p`, `opencode run` or a delegated `agy` under a systemd unit, all have the tools.

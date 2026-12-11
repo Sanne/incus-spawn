@@ -44,6 +44,7 @@ public final class McpClientRegistration {
     private static final String MARKER_DIR = "/var/lib/isx";
     /** Root's record that isx registered the server in this rootfs's Claude Code: {@link #ENTRY_VERSION}, of the entry it registered. */
     static final String MARKER = MARKER_DIR + "/mcp-client-registered";
+    private static final String CODEX_MARKER = MARKER_DIR + "/mcp-client-registered-codex";
     /** The same record for Pi: {@link #PI_ENTRY_VERSION}. */
     static final String PI_MARKER = MARKER_DIR + "/mcp-client-registered-pi";
     /** The same record for opencode: {@link #OPENCODE_ENTRY_VERSION}. */
@@ -86,52 +87,33 @@ public final class McpClientRegistration {
     static final String ENTRY_VERSION = ToolDef.sha256hex("user " + SERVER_NAME + " " + SERVER_JSON).substring(0, 16);
 
     /**
-     * Shell test that Claude Code's own user config holds an entry for the endpoint: what Claude
-     * Code loads, which the marker alone cannot vouch for once the agent or a rewrite of the file
-     * has removed it. Read as a file, never through {@code claude mcp get}, which connects to the
-     * server.
+     * Checks the agent's config for the endpoint. Reading the file lets start detect a removed
+     * entry without launching an MCP client or connecting to the server.
      *
      * <p>The file is the agent's, read by root in an exec with no time limit of its own, so the
      * read is bounded in both time and size: the agent may put a FIFO there (after the regular
      * file test as easily as before it), a link to a device, or a sparse file of any size. A
      * read cut short answers "no entry", which costs a re-registration, never a hang.
      */
-    static final String CONFIG_HAS_ENTRY = configHasEntry(CLAUDE_CONFIG);
+    static String configHasEntry(String config) {
+        // A custom Codex server can use the same endpoint. Look within the table codex mcp add writes.
+        var filter = config.equals(CodexSetup.CONFIG_PATH)
+                ? "awk '/^\\[/{managed=($0==\"[mcp_servers." + SERVER_NAME + "]\")} "
+                    + "managed && index($0,\"https://" + ProxyConfig.MCP_DOMAIN + "/mcp\") {found=1; exit} END{exit !found}'"
+                : "grep -qF '" + ProxyConfig.MCP_DOMAIN + "/mcp\"'";
+        return "{ [ -f " + config + " ] && timeout -k 1 " + CONFIG_READ_SECONDS + " head -c "
+                + CONFIG_READ_BYTES + " " + config + " 2>/dev/null | " + filter + "; }";
+    }
 
-    private static final String CODEX_MARKER = MARKER_DIR + "/mcp-client-registered-codex";
+    /** The same per-config checks used by start, combined for the branch diagnostic. */
+    static final String ANY_CONFIG_HAS_ENTRY = "{ " + String.join(" || ", List.of(
+            CLAUDE_CONFIG, CodexSetup.CONFIG_PATH, PI_CONFIG, OPENCODE_CONFIG, ANTIGRAVITY_CONFIG)
+            .stream().map(McpClientRegistration::configHasEntry).toList()) + "; }";
+
     private static final String CODEX_ADD = "codex mcp add " + SERVER_NAME + " -- node --use-openssl-ca "
             + McpStdioBridge.PATH + " --url https://" + ProxyConfig.MCP_DOMAIN + "/mcp --header " + InstanceSecret.HEADER
             + " --header-file " + InstanceSecret.GUEST_PATH;
     private static final String CODEX_ENTRY_VERSION = ToolDef.sha256hex(CODEX_ADD).substring(0, 16);
-    // Inspect only the table written by codex mcp add: a custom server can point at the same endpoint.
-    private static final String CODEX_CONFIG_HAS_ENTRY = configMatches(CodexSetup.CONFIG_PATH,
-            "awk '/^\\[/{server=($0==\"[mcp_servers." + SERVER_NAME + "]\")} "
-            + "server && index($0,\"https://" + ProxyConfig.MCP_DOMAIN + "/mcp\") {found=1; exit} END{exit !found}'");
-
-    /** {@link #CONFIG_HAS_ENTRY}'s test of Pi's config. */
-    static final String PI_CONFIG_HAS_ENTRY = configHasEntry(PI_CONFIG);
-
-    /** {@link #CONFIG_HAS_ENTRY}'s test of opencode's config. */
-    static final String OPENCODE_CONFIG_HAS_ENTRY = configHasEntry(OPENCODE_CONFIG);
-
-    /** {@link #CONFIG_HAS_ENTRY}'s test of Antigravity CLI's config. */
-    static final String ANTIGRAVITY_CONFIG_HAS_ENTRY = configHasEntry(ANTIGRAVITY_CONFIG);
-
-    /**
-     * Shell test that some agent's config holds an entry for the endpoint, so the instance has
-     * a client for it: what {@link McpClientCheck} reports.
-     */
-    static final String ANY_CONFIG_HAS_ENTRY = "{ " + CONFIG_HAS_ENTRY + " || " + CODEX_CONFIG_HAS_ENTRY + " || " + PI_CONFIG_HAS_ENTRY
-            + " || " + OPENCODE_CONFIG_HAS_ENTRY + " || " + ANTIGRAVITY_CONFIG_HAS_ENTRY + "; }";
-
-    private static String configHasEntry(String config) {
-        return configMatches(config, "grep -qF '" + ProxyConfig.MCP_DOMAIN + "/mcp\"'");
-    }
-
-    private static String configMatches(String config, String filter) {
-        return "{ [ -f " + config + " ] && timeout -k 1 " + CONFIG_READ_SECONDS + " head -c "
-                + CONFIG_READ_BYTES + " " + config + " 2>/dev/null | " + filter + "; }";
-    }
 
     /**
      * The value of Pi's header: Pi runs a value that starts with {@code !} as a command, per
@@ -261,25 +243,25 @@ public final class McpClientRegistration {
      */
     static final String GUEST_SCRIPT = "isx_mcp=$" + ENV + "; unset " + ENV + "; { " + AS_AGENT
             // Remove first either way: add-json refuses a name already there, as a hand-made one would be
-            + reconcile(onAgentPath("claude"), MARKER, ENTRY_VERSION, CONFIG_HAS_ENTRY, true,
+            + reconcile(onAgentPath("claude"), MARKER, ENTRY_VERSION, CLAUDE_CONFIG, true,
                     "claude mcp remove --scope user " + SERVER_NAME,
                     "claude mcp add-json --scope user " + SERVER_NAME + " " + Container.shellQuote(SERVER_JSON))
             + reconcile(onAgentPath("codex") + " && " + onAgentPath("node") + " && [ -f " + McpStdioBridge.PATH + " ]",
-                    CODEX_MARKER, CODEX_ENTRY_VERSION, CODEX_CONFIG_HAS_ENTRY, false,
+                    CODEX_MARKER, CODEX_ENTRY_VERSION, CodexSetup.CONFIG_PATH, false,
                     "codex mcp remove " + SERVER_NAME, CODEX_ADD)
             // pi mcp add replaces an entry of the same name, so only a copy removes it
-            + reconcile(onAgentPath("pi"), PI_MARKER, PI_ENTRY_VERSION, PI_CONFIG_HAS_ENTRY, false,
+            + reconcile(onAgentPath("pi"), PI_MARKER, PI_ENTRY_VERSION, PI_CONFIG, false,
                     "pi mcp remove " + SERVER_NAME,
                     "pi mcp add " + SERVER_NAME + " "
                             + String.join(" ", PI_ADD_ARGS.stream().map(Container::shellQuote).toList()))
             // Set in place, so it is never removed first either; the edit is Node's, which opencode's own
             // binary does not need, so an instance without it is left to try again rather than run a missing command
-            + reconcile(onAgentPath("opencode") + " && " + onAgentPath("node"), OPENCODE_MARKER, OPENCODE_ENTRY_VERSION, OPENCODE_CONFIG_HAS_ENTRY, false,
+            + reconcile(onAgentPath("opencode") + " && " + onAgentPath("node"), OPENCODE_MARKER, OPENCODE_ENTRY_VERSION, OPENCODE_CONFIG, false,
                     "node -e " + Container.shellQuote(OPENCODE_EDIT) + " remove",
                     "node -e " + Container.shellQuote(OPENCODE_EDIT) + " add")
             // The same edit of agy's config; the bridge is root's file from the build, and an image without it waits for a rebuild
             + reconcile(onAgentPath("agy") + " && " + onAgentPath("node") + " && [ -f " + McpStdioBridge.PATH + " ]",
-                    ANTIGRAVITY_MARKER, ANTIGRAVITY_ENTRY_VERSION, ANTIGRAVITY_CONFIG_HAS_ENTRY, false,
+                    ANTIGRAVITY_MARKER, ANTIGRAVITY_ENTRY_VERSION, ANTIGRAVITY_CONFIG, false,
                     "node -e " + Container.shellQuote(ANTIGRAVITY_EDIT) + " remove",
                     "node -e " + Container.shellQuote(ANTIGRAVITY_EDIT) + " add")
             + "} >/dev/null 2>&1; unset isx_mcp isx_have; true";
@@ -291,10 +273,10 @@ public final class McpClientRegistration {
      * {@code isx_as_agent}, only when {@code present}, root's test that what they run is on the
      * agent's PATH ({@link #onAgentPath}), holds.
      */
-    private static String reconcile(String present, String marker, String version, String hasEntry,
+    private static String reconcile(String present, String marker, String version, String config,
                                     boolean removeFirst, String remove, String add) {
         return "if [ \"$isx_mcp\" = 1 ]; then isx_have=; [ -e " + marker + " ] && read -r isx_have < " + marker + "; "
-                + "{ [ \"$isx_have\" = " + version + " ] && " + hasEntry + "; } || { " + present
+                + "{ [ \"$isx_have\" = " + version + " ] && " + configHasEntry(config) + "; } || { " + present
                 + " && { " + (removeFirst ? "isx_as_agent " + remove + "; " : "") + "isx_as_agent " + add
                 + " && install -d -m 755 " + MARKER_DIR + " && printf '%s\\n' " + version + " > " + marker + "; }; }; "
                 + "else [ -e " + marker + " ] && " + present
