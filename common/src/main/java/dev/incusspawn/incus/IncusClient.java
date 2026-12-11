@@ -916,6 +916,11 @@ public class IncusClient {
         return InteractiveShell.isStockTerm(term);
     }
 
+    /** {@link InteractiveShell#hostTerminfo}: the host's terminfo source for {@code term}, or null. */
+    public static String hostTerminfo(String term) {
+        return InteractiveShell.hostTerminfo(term);
+    }
+
     public void interactiveShell(String container, String user, ShellPrep prep, ShellMenu menu) {
         new InteractiveShell(this).interactiveShell(container, user, prep, menu);
     }
