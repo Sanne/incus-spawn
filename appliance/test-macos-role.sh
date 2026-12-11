@@ -47,7 +47,10 @@ set -uo pipefail
 #   BOOT_DEADLINE      seconds to wait for ISX READY (default 120).
 #   VSOCK_BRIDGE       path of isx-vsock-bridge (launcher/, #2031), to bridge the vsock ports with
 #                      the relay isx-vm ships. Default: socat.
-#   KEEP_LOGS          directory to copy the console, proxy and build logs into.
+#   KEEP_LOGS          directory to copy the console, proxy, DNS and build logs and the build
+#                      failure reports into.
+#   STALL_AFTER        seconds into the tpl-macos-role build at which the guest's state is written
+#                      to stall-tpl-macos-role.log, and again as many seconds later (default 120).
 #   HOLD               when set, waits before cleaning up until the file it names is removed,
 #                      so the instances, the VM and the proxy can be looked at.
 #
@@ -143,10 +146,14 @@ keep_logs() {
     # The relay writes what it holds to bridge.log when asked.
     if [ -n "${VSOCK_BRIDGE:-}" ]; then pkill -USR1 -u "$RUN_AS" -f "^$VSOCK_BRIDGE " 2>/dev/null && sleep 0.5; fi
     cp "$WORK"/*.log "$STATE"/proxy.log "$KEEP_LOGS"/ 2>/dev/null
+    # isx's own report of a failed build, which the build log names but cannot show
+    cp -r "$STATE"/build-failures "$KEEP_LOGS"/ 2>/dev/null
     chmod -R a+r "$KEEP_LOGS" 2>/dev/null
 }
 
 cleanup() {
+    # The build's watch, when a signal ended the run while it watched
+    [ -n "${WATCH:-}" ] && kill "$WATCH" 2>/dev/null
     keep_logs
     for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null; done
     # QEMU and the proxy run as RUN_AS, under runuser: end what they started too.
@@ -219,7 +226,8 @@ nat_rules -I
 dnsmasq --keep-in-foreground --interface="$TAP" --bind-interfaces --except-interface=lo \
     --dhcp-range="$NET_PREFIX.10,$NET_PREFIX.20,1h" --dhcp-option=option:router,"$HOST_IP" \
     --dhcp-option=option:dns-server,"$HOST_IP" --no-hosts \
-    --dhcp-leasefile="$WORK/leases" --pid-file="$WORK/dnsmasq.pid" 2>"$WORK/dnsmasq.log" &
+    --dhcp-leasefile="$WORK/leases" --pid-file="$WORK/dnsmasq.pid" 2>"$WORK/dnsmasq.log" \
+    --log-queries --log-facility="$WORK/dns-queries.log" &
 PIDS+=($!)
 
 # The upstream's CA, which only the stand-in Keychain trusts: not isx's CA, not in any bundle.
@@ -390,12 +398,40 @@ check 'listening' "isx-proxy listens on the VM network's host address"
 
 echo
 echo "-- A template build that runs gh is served the template's account --"
+# This build usually takes under 20 s, yet has stalled for the whole of isx()'s 600 s, and a killed
+# dnf leaves no output behind (#3085). So a build still running at STALL_AFTER has its guest's
+# processes, sockets, DNS and dnf log written down, twice, to see what moved in between.
+# shellcheck disable=SC2016 # it expands in the guest
+STALL_PROBE='echo "-- processes"
+ps -eo pid,ppid,etime,stat,wchan:24,args 2>/dev/null \
+    || for d in /proc/[0-9]*; do echo "${d#/proc/} $(tr "\0" " " < "$d/cmdline" 2>/dev/null)"; done
+echo "-- sockets"; ss -tunap 2>/dev/null || cat /proc/net/tcp /proc/net/tcp6 /proc/net/udp
+echo "-- resolv.conf"; cat /etc/resolv.conf
+echo "-- lookup"; timeout 10 getent ahosts mirrors.fedoraproject.org; echo "exit $?"
+echo "-- dnf cache, newest"
+find /var/cache/libdnf5 -type f -mmin -15 -printf "%TT %s %p\n" 2>/dev/null | sort | tail -n 40
+echo "-- dnf5.log"; tail -n 100 /var/log/dnf5.log'
+# A TERM ends it at once while it waits: the sleep runs in the background so the trap is not held
+# until it ends, and the trap ends the sleep too.
+watch_build() {
+    local n sleeper="" out="$WORK/stall-$1.log" after=${STALL_AFTER:-120}
+    trap 'kill "$sleeper" 2>/dev/null; exit 0' TERM
+    for n in 1 2; do
+        sleep "$after" & sleeper=$!
+        wait "$sleeper"
+        { echo "== $(date -u +%FT%TZ), $((n * after)) s into the build of $1 =="
+          incus_ exec "$1-rebuilding" -- sh -c "$STALL_PROBE"; } >> "$out" 2>&1
+    done
+}
 # A github.com outage outlasting isx's own download retries runs it again (#2042)
 require 'retry_download_outage isx build tpl-minimal --yes > "$WORK/build-minimal.log" 2>&1' "built tpl-minimal through the tunnel" "see build-minimal.log"
 # Its status is kept: the failure message's grep runs before require does.
+watch_build tpl-macos-role 2>/dev/null &
+WATCH=$!
 isx build tpl-macos-role --yes > "$WORK/build-gh.log" 2>&1
 # shellcheck disable=SC2034
 built=$?
+kill "$WATCH" 2>/dev/null; wait "$WATCH" 2>/dev/null; WATCH=""
 require '[ $built -eq 0 ]' "built tpl-macos-role, whose gh derives its identity through the proxy" \
     "$(grep -m1 -i 'fail' "$WORK/build-gh.log")"
 check 'grep -q "Credential accounts: github=tplacct" "$WORK/build-gh.log"' "the build used the template's account"
