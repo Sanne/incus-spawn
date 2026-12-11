@@ -2343,6 +2343,8 @@ Measured 2026-12-11 by the Mac runner, inside the VM isx starts on it (2 vCPUs o
 - **splice**: each direction moves data socket to pipe to socket with `splice`; the pipe's contents are the direction's pending data. Two pipes per connection, made on first use.
 
 The harness uses Unix sockets on both sides: vsock's own cost is left out, and splice from vsock is not exercised.
+Every forwarder was built with the container's gcc against glibc, while the appliance's is built against musl in its Alpine chroot.
+musl's malloc costs more than glibc's, so these numbers understate what the kept pending buffer saves by allocating less; the harness now builds against musl by default.
 `/proc/<pid>/schedstat` does not exist on the appliance's kernel, so the forwarder's CPU was read from `/proc/<pid>/task/*/sched` (`se.sum_exec_runtime`); this branch's harness reads either.
 Each cell is the median of five rounds, then their range.
 
@@ -2360,5 +2362,6 @@ Each cell is the median of five rounds, then their range.
 Reading it:
 
 - **The kept pending buffer and edge-triggered epoll change nothing measurable.** Every range overlaps `main`'s.
+  For the kept buffer that holds against glibc's malloc only; against musl's it was not measured.
 - **splice takes 60% less CPU on bulk transfers and 30 to 50% more on short connections.** The bulk saving is the copy into and out of the scratch buffer; the short-connection cost is the two pipes each connection makes and closes. Wall time does not move: the load generator shares the guest's two CPUs.
 - **What splice would save on the appliance's real path is not known.** There one side is vsock, which these sockets do not stand in for; and a connection to Incus's API is short far more often than it carries a GiB.

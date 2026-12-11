@@ -906,6 +906,7 @@ Worth revisiting if the launcher's CPU during large transfers becomes a complain
 
 Three variants of the forwarder's copy loop were measured against it, each passing its test suite, on Unix sockets inside the Mac's VM (docs/dev/PERFORMANCE-NOTES.md "The guest forwarder's copy loop").
 Keeping each direction's pending buffer for the connection's life, and edge-triggered epoll with each socket added once, changed nothing measurable, and edge triggering needs every read to go on to `EAGAIN`, which gives up the loop's cap of four chunks per turn; both are deferred for that.
+The variants were built against glibc, and the appliance's forwarder against musl, whose malloc costs more, so the kept buffer's saving may be understated; measuring it again built against musl is the step before revisiting it.
 `splice` took 60% less CPU on a 1 GiB transfer and 30 to 50% more on short connections, from the two pipes each connection needs, with no change in wall time.
 It is deferred because the appliance's connections are mostly short API calls, and what it saves with vsock on one side was not measured: the harness has Unix sockets on both.
 Worth revisiting if large transfers through the tunnel (file pushes, image transfers) become a bottleneck; the next step is the same comparison through the real vsock path, with `isx-vsock-bridge` under QEMU or the forwarder replaced in the Mac's appliance.
