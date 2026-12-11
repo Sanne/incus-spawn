@@ -674,9 +674,11 @@ final class McpBridge {
                         forget(waiting);
                         answer(waiting.resp(), withField((JqObject) message, "id", waiting.id()).toJsonString());
                     }
-                } else if (stream != null) {
+                } else if (stream != null && !stream.closed() && !stream.ended()) {
                     send(stream, event(line), false);
                 } else {
+                    // A stream closed before its close handler ran would drop the line unsent: kept for the next one.
+                    stream = null;
                     if (buffered.size() >= MAX_BUFFERED) dropOldest();
                     buffered.add(new Buffered(line, askId));
                 }
