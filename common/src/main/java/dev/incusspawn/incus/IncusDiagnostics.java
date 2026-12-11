@@ -26,18 +26,36 @@ public final class IncusDiagnostics {
     }
 
     /**
+     * How long each read below may take before it is killed and counts as failed. They run in
+     * whichever instance is running first, any user's box, whose root can block what isx runs
+     * there; each reads one small file or the kernel log's tail.
+     */
+    static final java.time.Duration READ_LIMIT = java.time.Duration.ofSeconds(10);
+    /** What a read keeps of the guest's output: a few lines each. */
+    private static final int READ_OUTPUT_BYTES = 64 * 1024;
+
+    /** The first running instance, which every read below runs in, or null when none runs. */
+    private String firstRunning() {
+        return incus.list().stream()
+                .filter(i -> "Running".equals(i.get("status")))
+                .map(i -> i.get("name"))
+                .findFirst().orElse(null);
+    }
+
+    /** {@code command} as root in {@code running}, within {@link #READ_LIMIT}, throwing past either bound. */
+    private IncusClient.ExecResult read(String running, String... command) {
+        return incus.shellExecWithin(running, READ_LIMIT, READ_OUTPUT_BYTES, command);
+    }
+
+    /**
      * Read memory stats from /proc/meminfo via container exec.
      * Returns [MemTotal, MemAvailable, SwapTotal, SwapFree] in kB, or null on failure.
      */
     private long[] getMemoryInfo() {
         try {
-            var instances = incus.list();
-            var running = instances.stream()
-                    .filter(i -> "Running".equals(i.get("status")))
-                    .map(i -> i.get("name"))
-                    .findFirst().orElse(null);
+            var running = firstRunning();
             if (running == null) return null;
-            var result = incus.shellExec(running, "sh", "-c",
+            var result = read(running, "sh", "-c",
                     "awk '/^(MemTotal|MemAvailable|SwapTotal|SwapFree):/ {print $1, $2}' /dev/.lxc/proc/meminfo 2>/dev/null || awk '/^(MemTotal|MemAvailable|SwapTotal|SwapFree):/ {print $1, $2}' /proc/meminfo");
             if (!result.success()) return null;
             long memTotal = 0, memAvail = 0, swapTotal = 0, swapFree = 0;
@@ -83,13 +101,9 @@ public final class IncusDiagnostics {
      */
     public String queryDmesgForContainer(String containerName) {
         try {
-            var instances = incus.list();
-            var running = instances.stream()
-                    .filter(i -> "Running".equals(i.get("status")))
-                    .map(i -> i.get("name"))
-                    .findFirst().orElse(null);
+            var running = firstRunning();
             if (running == null) return "";
-            var result = incus.shellExec(running, "sh", "-c",
+            var result = read(running, "sh", "-c",
                     "dmesg | grep 'lxc.payload." + containerName + "' | tail -10");
             return result.success() ? result.stdout().strip() : "";
         } catch (Exception e) {
@@ -103,14 +117,12 @@ public final class IncusDiagnostics {
      */
     public String getDmesgTail(int lines) {
         try {
-            var instances = incus.list();
-            var running = instances.stream()
-                    .filter(i -> "Running".equals(i.get("status")))
-                    .map(i -> i.get("name"))
-                    .findFirst().orElse(null);
+            var running = firstRunning();
             if (running == null) return "(no running container to query dmesg)";
-            var result = incus.shellExec(running, "sh", "-c", "dmesg | tail -" + lines);
+            var result = read(running, "sh", "-c", "dmesg | tail -" + lines);
             return result.success() ? result.stdout().strip() : "(dmesg query failed)";
+        } catch (ExecTimeLimitException e) {
+            return "(dmesg did not finish within " + READ_LIMIT.toSeconds() + " s)";
         } catch (Exception e) {
             return "(error querying dmesg: " + e.getMessage() + ")";
         }
@@ -123,13 +135,9 @@ public final class IncusDiagnostics {
      */
     public int getInotifyMaxInstances() {
         try {
-            var instances = incus.list();
-            var running = instances.stream()
-                    .filter(i -> "Running".equals(i.get("status")))
-                    .map(i -> i.get("name"))
-                    .findFirst().orElse(null);
+            var running = firstRunning();
             if (running == null) return -1;
-            var result = incus.shellExec(running, "cat", "/proc/sys/fs/inotify/max_user_instances");
+            var result = read(running, "cat", "/proc/sys/fs/inotify/max_user_instances");
             if (result.success()) {
                 return Integer.parseInt(result.stdout().strip());
             }
@@ -142,13 +150,9 @@ public final class IncusDiagnostics {
      */
     public String getSystemUptime() {
         try {
-            var instances = incus.list();
-            var running = instances.stream()
-                    .filter(i -> "Running".equals(i.get("status")))
-                    .map(i -> i.get("name"))
-                    .findFirst().orElse(null);
+            var running = firstRunning();
             if (running == null) return "(no running container)";
-            var result = incus.shellExec(running, "cat", "/proc/uptime");
+            var result = read(running, "cat", "/proc/uptime");
             if (!result.success()) return "(could not read uptime)";
             var parts = WHITESPACE.split(result.stdout().strip());
             if (parts.length == 0 || parts[0].isEmpty()) {
@@ -165,6 +169,8 @@ public final class IncusDiagnostics {
             } else {
                 return "%d minutes".formatted(minutes);
             }
+        } catch (ExecTimeLimitException e) {
+            return "(did not finish within " + READ_LIMIT.toSeconds() + " s)";
         } catch (Exception e) {
             return "(error: " + e.getMessage() + ")";
         }

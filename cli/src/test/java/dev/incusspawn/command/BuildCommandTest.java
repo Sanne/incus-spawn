@@ -2218,7 +2218,8 @@ class BuildCommandTest {
                 Map.of("name", "b", "status", "Running"),
                 Map.of("name", "c", "status", "Running"),
                 Map.of("name", "tpl-build", "status", "Stopped")));
-        when(incus.shellExec("a", "cat", "/proc/sys/fs/inotify/max_user_instances"))
+        when(incus.shellExecWithin(eq("a"), any(java.time.Duration.class), anyInt(),
+                eq("cat"), eq("/proc/sys/fs/inotify/max_user_instances")))
                 .thenReturn(new IncusClient.ExecResult(0, "80\n", ""));
         var cause = BuildCommand.diagnoseInotifyExhaustion(incus);
         assertTrue(cause.startsWith("the inotify instance limit is likely used up: 3 running instances and the failed build"
