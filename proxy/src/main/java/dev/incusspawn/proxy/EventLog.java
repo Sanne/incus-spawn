@@ -1,13 +1,13 @@
 package dev.incusspawn.proxy;
 
 import dev.incusspawn.Environment;
+import dev.incusspawn.util.RollingLog;
 import io.hyperfoil.tools.jjq.value.JqObject;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Instant;
@@ -308,22 +308,20 @@ final class EventLog implements AutoCloseable {
         size = 0;
         // The oldest file is folded into the aggregate before it goes (#2429); one that cannot be folded
         // stays and the file grows until the next rollover, but only MAX_FOLD_FAILURES times in a row:
-        // then it is deleted as before and its lines are counted as dropped, so the log stays bounded
-        if (Files.exists(older(KEPT))) {
+        // then it is deleted unfolded and its lines are counted as dropped, so the log stays bounded.
+        // A rollover retried after it failed halfway moves only the files below its gap, and keeps the oldest
+        RollingLog.shift(file, KEPT, oldest -> {
             try {
-                EventLogFold.fold(file, older(KEPT), Instant.now());
+                EventLogFold.fold(file, oldest, Instant.now());
                 foldFailures = 0;
             } catch (IOException | RuntimeException e) {
                 if (++foldFailures < MAX_FOLD_FAILURES) throw e instanceof IOException io ? io : new IOException(e);
                 foldFailures = 0;
-                dropped.addAndGet(lines(older(KEPT)));
+                dropped.addAndGet(lines(oldest));
+                // Gone before anything moves: one that survived a failed move would be folded next time, counted twice
+                Files.delete(oldest);
             }
-            Files.delete(older(KEPT));
-        }
-        for (int i = KEPT - 1; i >= 1; i--) {
-            if (Files.exists(older(i))) Files.move(older(i), older(i + 1), StandardCopyOption.REPLACE_EXISTING);
-        }
-        Files.move(file, older(1), StandardCopyOption.REPLACE_EXISTING);
+        });
     }
 
     /** The lines of a file, best effort: the count of what a failed fold lost. */
@@ -333,9 +331,5 @@ final class EventLog implements AutoCloseable {
         } catch (IOException | RuntimeException e) {
             return 1;
         }
-    }
-
-    private Path older(int n) {
-        return file.resolveSibling(file.getFileName() + "." + n);
     }
 }

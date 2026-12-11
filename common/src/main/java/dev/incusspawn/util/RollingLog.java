@@ -13,8 +13,8 @@ import java.time.Duration;
 
 /**
  * A text log that rolls over at a size: once the file reaches {@code maxBytes} it is renamed to
- * {@code <name>.1}, each older one moves up a number, and the one past {@code kept} is deleted,
- * so the log never holds much more than {@code (kept + 1) * maxBytes}.
+ * {@code <name>.1} and each older one moves up a number, the one at {@code kept} replaced by the one
+ * moving onto it, so the log never holds much more than {@code (kept + 1) * maxBytes}.
  * Several processes may append at once (each {@code isx mcp} session writes its own lines).
  * Only a rollover takes a lock, on the sibling {@code <name>.lock}, and rolls only if the file is
  * still full under it, so two processes that find it full together roll it once and lose no line.
@@ -72,7 +72,7 @@ public final class RollingLog {
         }
         try (lock) {
             // Another process may have rolled it since it was found full: its fresh file is not full
-            if (isFull(file, maxBytes)) roll(file, kept);
+            if (isFull(file, maxBytes)) shift(file, kept, oldest -> {});
         }
     }
 
@@ -84,12 +84,21 @@ public final class RollingLog {
         }
     }
 
+    /** What a caller does with the oldest file before {@link #shift} replaces it, such as keep its sums. */
+    @FunctionalInterface
+    public interface BeforeReplacing {
+        void accept(Path oldest) throws IOException;
+    }
+
     /**
-     * Each file replaces the one above it, so a file is removed only by the one moving onto it.
+     * Moves {@code file} to {@code <name>.1} and each older file up a number, the one at {@code kept}
+     * replaced, so a file is removed only by the one moving onto it.
      * Only the files below the lowest gap move: a rollover retried after it failed halfway finds
      * the gap it left, wherever it is, and removes nothing more.
+     * {@code beforeReplacing} is given the oldest file only when it is there and the shift is about
+     * to replace it; when it throws, nothing moves.
      */
-    private static void roll(Path file, int kept) throws IOException {
+    public static void shift(Path file, int kept, BeforeReplacing beforeReplacing) throws IOException {
         int top = kept;
         for (int n = 1; n < kept; n++) {
             if (!Files.exists(older(file, n))) {
@@ -97,6 +106,7 @@ public final class RollingLog {
                 break;
             }
         }
+        if (top == kept && Files.exists(older(file, kept))) beforeReplacing.accept(older(file, kept));
         for (int n = top - 1; n >= 1; n--) {
             moveIfThere(older(file, n), older(file, n + 1));
         }

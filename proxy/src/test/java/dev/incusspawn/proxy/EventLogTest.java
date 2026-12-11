@@ -84,6 +84,26 @@ class EventLogTest {
     }
 
     @Test
+    void aRolloverRetriedAfterItFailedHalfwayNeitherFoldsNorRemovesAnOlderFile() throws Exception {
+        // What a rollover leaves when it moved .3 to .4 and .2 to .3, then failed to move .1: a gap at .2
+        var file = dir.resolve("events.jsonl");
+        Files.writeString(file, "x".repeat(4000) + "\n");
+        Files.writeString(dir.resolve("events.jsonl.1"), "was-1\n");
+        Files.writeString(dir.resolve("events.jsonl.3"), "was-2\n");
+        Files.writeString(dir.resolve("events.jsonl.4"), "was-3\n");
+        try (var log = new EventLog(file, 4096)) {
+            log.modelCall(new EventLog.ModelCall(Instant.EPOCH, "w", "", "d", "m", 200, 1, 1, 1, 1, 1));
+            log.flush();
+        }
+        assertEquals("x".repeat(4000) + "\n", Files.readString(dir.resolve("events.jsonl.1")));
+        assertEquals("was-1\n", Files.readString(dir.resolve("events.jsonl.2")));
+        assertEquals("was-2\n", Files.readString(dir.resolve("events.jsonl.3")));
+        assertEquals("was-3\n", Files.readString(dir.resolve("events.jsonl.4")), "the retry folded or removed the oldest file");
+        assertFalse(Files.exists(dir.resolve("events.jsonl.sums")), "nothing was folded");
+        assertEquals(1, Files.readAllLines(file).size());
+    }
+
+    @Test
     void anUnusableDirectoryNeverThrowsAtTheCaller() throws Exception {
         var blocked = dir.resolve("file");
         Files.writeString(blocked, "x");

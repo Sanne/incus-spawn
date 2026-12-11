@@ -1,6 +1,7 @@
 package dev.incusspawn.proxy;
 
 import dev.incusspawn.Environment;
+import dev.incusspawn.util.RollingLog;
 import io.hyperfoil.tools.jjq.value.JqValue;
 import io.hyperfoil.tools.jjq.value.JqValues;
 
@@ -31,7 +32,7 @@ import java.util.SequencedSet;
  * incarnation, the listing's {@code created_at} (#1063), which survives a rename and differs for
  * a name branched again. A line the proxy wrote without one is matched by name alone.
  *
- * <p>The oldest file's lines are folded into a {@code .sums} aggregate before it is deleted
+ * <p>The oldest file's lines are folded into a {@code .sums} aggregate before it is replaced
  * ({@code EventLogFold}, #2429), which is read first, so the totals outlive the per-call lines.
  *
  * <p>The log is bounded by size, so what it says starts at its oldest line ({@link Log#since}),
@@ -163,7 +164,7 @@ public final class EventLogReader {
         InputStream sums = null;
         try {
             for (int i = KEPT; i >= 0; i--) {
-                var path = i == 0 ? file : file.resolveSibling(file.getFileName() + "." + i);
+                var path = i == 0 ? file : RollingLog.older(file, i);
                 try {
                     var in = Files.newInputStream(path);
                     if (i == 0) current = in;
@@ -333,7 +334,7 @@ public final class EventLogReader {
         /** The stamps of the sums and the older files, or null when one cannot be told apart from another. */
         private static List<Stamp> older(Path file) {
             var stamps = new java.util.ArrayList<Stamp>();
-            for (int i = KEPT; i >= 1; i--) stamps.add(stamp(file.resolveSibling(file.getFileName() + "." + i)));
+            for (int i = KEPT; i >= 1; i--) stamps.add(stamp(RollingLog.older(file, i)));
             stamps.add(stamp(EventLogFold.sumsOf(file)));
             return stamps.contains(null) ? null : stamps;
         }
