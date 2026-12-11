@@ -57,7 +57,7 @@ tools:
   - claude
 default-action: claude
 packages:
-  # Boot JDK: JDK 27 on Fedora 45
+  # Boot JDK
   - java-latest-openjdk-devel
   # Core build toolchain
   - gcc
@@ -118,9 +118,10 @@ workdir: ~/jdk
 
 The lines that are particular to the JDK:
 
-- `java-latest-openjdk-devel` and `JAVA_HOME`: the boot JDK, which must be the release before the one you build, or the same one.
-  On Fedora 45 it is JDK 27, which builds the mainline JDK 28.
-  The template builds on `tpl-minimal` rather than a Java template, so no older JDK is installed to confuse `configure`.
+- `java-latest-openjdk-devel` and `JAVA_HOME`: the boot JDK, which must be a release the JDK you build accepts.
+  `DEFAULT_ACCEPTABLE_BOOT_VERSIONS` in the JDK's `make/conf/version-numbers.conf` lists them.
+  If the feature release `java -version` prints is not among them, install a listed release, and point the template's `JAVA_HOME` and `configure`'s `--with-boot-jdk` at it.
+  Its parent, `tpl-minimal`, installs no other JDK.
 - The toolchain group: the compilers and tools the JDK build runs.
 - The client libraries: the headers for the desktop, sound, printing, image and colour libraries that `configure` checks for.
 - `capstone-devel` and `binutils-devel`: backends for hsdis, which shows the code the JIT compilers produce.
