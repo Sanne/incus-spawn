@@ -185,6 +185,23 @@ class InstanceRegistryTest {
         assertEquals(wanted + 1, registry.nextListing());
     }
 
+    /** A refresh queued before a listing that has since ended is answered by it, never lists again (#3156). */
+    @Test
+    void aRefreshUnlessListedSkipsWhenALaterListingEnded() {
+        var listings = new java.util.concurrent.atomic.AtomicInteger();
+        var registry = new InstanceRegistry(new dev.incusspawn.incus.IncusClient() {
+            @Override
+            public io.hyperfoil.tools.jjq.value.JqValue listJsonConfig() {
+                listings.incrementAndGet();
+                return io.hyperfoil.tools.jjq.value.JqValues.parse("[]");
+            }
+        });
+        var wanted = registry.nextListing();
+        assertTrue(registry.refreshUnlessListedFrom(wanted), "nothing listed since the mark");
+        assertFalse(registry.refreshUnlessListedFrom(wanted), "the listing after the mark answers it");
+        assertEquals(1, listings.get());
+    }
+
     @Test
     void resolvesACallerToItsInstanceAndIncarnationTogether() {
         var fail = new java.util.concurrent.atomic.AtomicBoolean();

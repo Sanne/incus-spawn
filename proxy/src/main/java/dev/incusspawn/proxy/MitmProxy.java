@@ -740,7 +740,10 @@ public class MitmProxy {
 
     private void scheduleRegistryRefresh(InstanceRegistry registry) {
         if (registryRefreshInFlight.compareAndSet(false, true)) {
-            vertx.executeBlocking(() -> { registry.refresh(); return null; }, false)
+            // A listing that started after this call and has ended is the refresh this call wants.
+            // The worker may run after a request's proof check already listed (#3156)
+            var wanted = registry.nextListing();
+            vertx.executeBlocking(() -> { registry.refreshUnlessListedFrom(wanted); return null; }, false)
                     .onComplete(r -> registryRefreshInFlight.set(false));
         }
     }

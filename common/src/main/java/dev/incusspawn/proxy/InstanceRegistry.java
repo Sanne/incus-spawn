@@ -669,6 +669,23 @@ public final class InstanceRegistry {
     }
 
     /**
+     * {@link #refresh} unless a listing numbered {@code wanted} or later has ended, listed or
+     * failed: that listing already answers the caller. Checked and claimed under the lock a
+     * listing ends under, so one cannot end between the check and the claim. <strong>Blocks</strong>
+     * while it lists; returns at once when one is under way.
+     *
+     * @return true if this call performed the refresh
+     */
+    public boolean refreshUnlessListedFrom(long wanted) {
+        long number;
+        synchronized (listed) {
+            if (listedThrough >= wanted) return false;
+            number = claim();
+        }
+        return number != 0 && list(number);
+    }
+
+    /**
      * {@link #refreshAfterNow} for a caller that took {@link #nextListing} earlier: a listing
      * numbered {@code wanted} or later answers it. <strong>Blocks</strong>, up to {@code timeoutMillis}.
      */
