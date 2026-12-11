@@ -57,7 +57,8 @@ packages:
   - java-25-openjdk-devel
 tools:
   - claude
-  - podman
+  - podman:
+      compose: true
 default-action: claude
 env:
   - name: JAVA_HOME
@@ -76,6 +77,7 @@ The lines that are particular to Hibernate:
 
 - `java-25-openjdk-devel` and `JAVA_HOME`: the Hibernate build requires JDK 25 or later.
 - `podman`: `./db.sh` starts PostgreSQL, MySQL and the other test databases as containers.
+  It runs them with Docker Compose, so `compose: true` installs `podman-compose` beside Podman ([podman's parameters](../TOOLS.md#containers-in-an-instance-podman)).
 - `agent_note`: a line for the agent's primer, which it reads in every session, so it tests a database's bug on that database rather than on H2 ([When to write a note](../AGENTS.md#when-to-write-a-note)).
 - `prime`: the build compiles `hibernate-core` and its tests once, so a machine starts with Gradle and the dependencies downloaded.
 
