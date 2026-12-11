@@ -631,6 +631,17 @@ final class McpBridge {
         }
 
         synchronized void openStream(HttpServerResponse resp) {
+            // Gone already: it must not end the client's working stream, nor take its place.
+            if (resp.closed() || resp.ended()) return;
+            if (ended) {
+                // Its process exited meanwhile, and nothing would end this stream: initialize again.
+                try {
+                    resp.setStatusCode(404).end("no such MCP session; initialize again");
+                } catch (IllegalStateException ignored) {
+                    // the client went away meanwhile
+                }
+                return;
+            }
             if (stream != null) send(stream, null, true);
             stream = resp;
             beginEventStream(resp);
