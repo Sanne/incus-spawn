@@ -3,6 +3,8 @@ package dev.incusspawn.util;
 import dev.incusspawn.Warnings;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
@@ -36,16 +38,28 @@ public final class RollingLog {
         // append, so no channel below sees it, and restored after
         boolean interrupted = Thread.interrupted();
         try {
-            Files.createDirectories(file.getParent());
-            try {
-                rollIfFull(file, maxBytes, kept);
-            } catch (IOException e) {
-                // A rollover that fails must not cost the line: write it to the full file, one line over
-                Warnings.warn("Could not roll over " + file + ", appending without rolling: " + e.getMessage());
-            }
+            // A check first: createDirectories on a directory that is there fails a mkdir and throws inside
+            if (!Files.isDirectory(file.getParent())) Files.createDirectories(file.getParent());
             // getBytes replaces what UTF-8 cannot encode (a lone surrogate), where writeString would throw and lose the line
-            Files.write(file, (line + System.lineSeparator()).getBytes(StandardCharsets.UTF_8),
-                    StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+            var bytes = ByteBuffer.wrap((line + System.lineSeparator()).getBytes(StandardCharsets.UTF_8));
+            // The size is read from the open channel, with no second stat of the path. The channel is
+            // never kept between lines: once another process rolls the file, it would write into <name>.1
+            var channel = openForAppend(file);
+            try {
+                if (channel.size() >= maxBytes) {
+                    channel.close();
+                    try {
+                        rollUnlessRolled(file, maxBytes, kept);
+                    } catch (IOException e) {
+                        // A rollover that fails must not cost the line: write it to the full file, one line over
+                        Warnings.warn("Could not roll over " + file + ", appending without rolling: " + e.getMessage());
+                    }
+                    channel = openForAppend(file);
+                }
+                while (bytes.hasRemaining()) channel.write(bytes);
+            } finally {
+                channel.close();
+            }
         } finally {
             if (interrupted) Thread.currentThread().interrupt();
         }
@@ -56,8 +70,8 @@ public final class RollingLog {
         return file.resolveSibling(file.getFileName() + "." + n);
     }
 
-    private static void rollIfFull(Path file, long maxBytes, int kept) throws IOException {
-        if (isFull(file, maxBytes)) rollUnlessRolled(file, maxBytes, kept);
+    private static FileChannel openForAppend(Path file) throws IOException {
+        return FileChannel.open(file, StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.APPEND);
     }
 
     /** Roll {@code file}, found full, unless another process holds the lock or has rolled it since. */
