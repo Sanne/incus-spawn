@@ -277,7 +277,7 @@ class McpClientRegistrationTest {
 
     /** Run {@link McpClientRegistration#CONFIG_HAS_ENTRY}, reading {@code read} where it tests {@code tested}. */
     private boolean configHasEntry(Path tested, Path read) throws Exception {
-        var test = McpClientRegistration.CONFIG_HAS_ENTRY;
+        var test = McpClientRegistration.configHasEntry(McpClientRegistration.CLAUDE_CONFIG);
         var config = McpClientRegistration.CLAUDE_CONFIG;
         var at = test.indexOf(config);
         var script = test.substring(0, at) + tested + test.substring(at + config.length()).replace(config, read.toString());
