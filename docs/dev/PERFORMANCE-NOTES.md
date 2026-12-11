@@ -2335,33 +2335,34 @@ Reading it:
 
 ## The guest forwarder's copy loop: a kept pending buffer, edge-triggered epoll, splice (issue #3113)
 
-Measured 2026-12-11 by the Mac runner, inside the VM isx starts on it (2 vCPUs of a Mac18,5, guest kernel 7.3.8, appliance 0.6.3), in an Incus container (Fedora 45, gcc 16.2.1) branched from `tpl-minimal`; the guest's load average was 0.2.
-`bench/forwarder-copy.sh --rounds=5` at this branch (`debc2073a`), on `main`'s forwarder and three variants of it, each passing `appliance/forwarder/test-forwarder.c` in full:
+Measured 2026-12-11 by the Mac runner, inside the VM isx starts on it (2 vCPUs of a Mac18,5, guest kernel 7.3.8, appliance 0.6.3), in an Incus container (Fedora 45) branched from `tpl-minimal`; the guest's load average was 0.3.
+`bench/forwarder-copy.sh --rounds=5` at this branch, on `main`'s forwarder and three variants of it, each built against musl with `musl-gcc` 1.2.6, as the appliance's forwarder is, and each passing `appliance/forwarder/test-forwarder.c` in full built that way:
 
 - **pending**: a direction keeps its 64 KiB pending buffer from the first time a write would block until the connection ends, rather than allocating and freeing one each time.
-- **et**: each connection's two sockets are added to epoll once, edge-triggered, and never modified; a read goes on to `EAGAIN` or end of file, since a short read no longer means the next readiness is reported (stopping there lost the end of file of a target that closed while its last data waited).
-- **splice**: each direction moves data socket to pipe to socket with `splice`; the pipe's contents are the direction's pending data. Two pipes per connection, made on first use.
+- **et**: each connection's two sockets are added to epoll once, edge-triggered, and never modified.
+  A read goes on to `EAGAIN` or end of file, since a short read no longer means the next readiness is reported: stopping there lost the end of file of a target that closed while its last data waited.
+- **splice**: each direction moves data socket to pipe to socket with `splice`, and the pipe's contents are the direction's pending data.
+  Two pipes per connection, made on first use.
 
 The harness uses Unix sockets on both sides: vsock's own cost is left out, and splice from vsock is not exercised.
-Every forwarder was built with the container's gcc against glibc, while the appliance's is built against musl in its Alpine chroot.
-musl's malloc costs more than glibc's, so these numbers understate what the kept pending buffer saves by allocating less; the harness now builds against musl by default.
-`/proc/<pid>/schedstat` does not exist on the appliance's kernel, so the forwarder's CPU was read from `/proc/<pid>/task/*/sched` (`se.sum_exec_runtime`); this branch's harness reads either.
+`/proc/<pid>/schedstat` does not exist on the appliance's kernel, so the forwarder's CPU was read from `/proc/<pid>/task/*/sched` (`se.sum_exec_runtime`); the harness reads either.
 Each cell is the median of five rounds, then their range.
 
 | | `main` | pending | et | splice |
 |---|---|---|---|---|
-| 1 GiB download, wall ms | 115 (96-115) | 115 (106-117) | 116 (110-120) | 104 (70-116) |
-| forwarder CPU, ms | 78.8 (67.1-86.0) | 79.5 (77.8-88.0) | 80.0 (68.6-90.7) | 30.9 (27.4-31.6) |
-| 1 GiB upload, wall ms | 106 (92-111) | 103 (99-115) | 116 (109-122) | 92 (66-116) |
-| forwarder CPU, ms | 74.8 (66.9-85.6) | 86.2 (66.9-87.2) | 84.4 (70.4-89.2) | 29.4 (27.3-31.2) |
-| 2000 short connections one at a time, wall ms | 59 (46-69) | 64 (58-82) | 64 (46-76) | 58 (49-79) |
-| forwarder CPU, ms | 16.0 (12.2-18.7) | 16.0 (15.6-22.4) | 17.2 (12.5-20.2) | 23.8 (15.8-27.6) |
-| 2000 short connections, 32 at a time, wall ms | 21 (16-22) | 19 (16-21) | 20 (16-22) | 25 (19-25) |
-| forwarder CPU, ms | 11.7 (10.8-11.9) | 11.0 (10.6-11.7) | 12.4 (10.4-13.0) | 14.7 (14.5-15.8) |
+| 1 GiB download, wall ms | 117 (112-127) | 117 (104-118) | 123 (118-128) | 74 (70-101) |
+| forwarder CPU, ms | 80.6 (73.7-90.5) | 82.7 (76.9-87.6) | 87.4 (79.5-98.8) | 28.2 (27.5-30.3) |
+| 1 GiB upload, wall ms | 123 (108-124) | 112 (102-117) | 118 (107-125) | 68 (64-118) |
+| forwarder CPU, ms | 87.0 (67.9-89.6) | 75.9 (73.0-87.2) | 92.5 (67.6-97.2) | 28.9 (27.3-31.9) |
+| 2000 short connections one at a time, wall ms | 62 (53-73) | 61 (54-62) | 61 (45-74) | 66 (49-73) |
+| forwarder CPU, ms | 16.5 (16.5-23.4) | 16.8 (16.3-23.3) | 16.7 (12.8-23.8) | 21.4 (16.3-23.0) |
+| 2000 short connections, 32 at a time, wall ms | 16 (15-18) | 20 (16-20) | 19 (15-22) | 23 (21-25) |
+| forwarder CPU, ms | 11.0 (10.0-11.7) | 10.9 (10.0-12.7) | 12.3 (10.0-13.1) | 15.5 (13.7-16.3) |
 
+The same comparison built against glibc (gcc 16.2.1) the same day gave the same picture: pending and et within `main`'s ranges, splice at 31 against 79 ms of CPU for a GiB downloaded and 24 against 16 ms for 2000 short connections one at a time.
 Reading it:
 
-- **The kept pending buffer and edge-triggered epoll change nothing measurable.** Every range overlaps `main`'s.
-  For the kept buffer that holds against glibc's malloc only; against musl's it was not measured.
-- **splice takes 60% less CPU on bulk transfers and 30 to 50% more on short connections.** The bulk saving is the copy into and out of the scratch buffer; the short-connection cost is the two pipes each connection makes and closes. Wall time does not move: the load generator shares the guest's two CPUs.
-- **What splice would save on the appliance's real path is not known.** There one side is vsock, which these sockets do not stand in for; and a connection to Incus's API is short far more often than it carries a GiB.
+- **The kept pending buffer and edge-triggered epoll change nothing measurable.** Every range overlaps `main`'s, against musl's malloc as against glibc's.
+- **splice takes about 65% less CPU on bulk transfers and 30 to 40% more on short connections.** The bulk saving is the copy into and out of the scratch buffer, and the short-connection cost is the two pipes each connection makes and closes.
+  Its bulk wall time also falls here, from about 120 to 70 ms, though the ranges reach 100 and 118 ms: the load generator shares the guest's two CPUs.
+- **What splice would save on the appliance's real path is not known.** There one side is vsock, which these sockets do not stand in for, and a connection to Incus's API is short far more often than it carries a GiB.
