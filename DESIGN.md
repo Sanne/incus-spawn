@@ -123,6 +123,7 @@ Measurements, with the conditions they were taken under, are in [docs/dev/PERFOR
   - A repo's remotes
   - Build Flow
   - Guest flushes in a template build
+  - A container's root is mounted `noatime`
   - A template with no definition here is never rebuilt
   - Agent Context File
   - Which base image an instance runs

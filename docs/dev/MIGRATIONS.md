@@ -443,6 +443,35 @@ That instance still lacks `/etc/profile.d/isx-zz-antigravity.sh`, so after a pro
 `incus config get <template> user.incus-spawn.account-identity.gemini` prints `google` or `api-key`.
 In a new instance on a Google account, `~/.gemini/antigravity-cli/settings.json` has no `modelProvider`, and `/etc/profile.d/isx-zz-antigravity.sh` exists.
 
+## Container templates built before the noatime mount hook
+
+### Why it matters
+
+Since issue 3026, `isx build` gives every container template a mount hook in its `raw.lxc` that remounts the root `noatime` before the container's init runs.
+The setting lives on the template, so a template built before that keeps a `relatime` root, and so does every branch of it.
+Its branches then write a new read time into their disk for each file they read first, which is what the hook saves.
+Nothing breaks: such a template behaves as every container did before.
+
+### How to tell
+
+```shell
+incus config get <template> raw.lxc       # no lxc.hook.mount line means built before the hook
+incus exec <instance> -- findmnt -no OPTIONS /   # relatime rather than noatime in a branch of it
+```
+
+VM templates are not affected: their fstab mounts the root `noatime`, and they have no `raw.lxc`.
+
+### What to change
+
+Rebuild each such template with `isx build <template>`, or all of them with `isx build --out-of-sync`, which rebuilds every template an older isx built.
+`isx update-all` and `isx project update` do not add the hook: they keep the `raw.lxc` the template had (issue 3150).
+An existing instance keeps its own `raw.lxc`; branch it again from the rebuilt template to get the hook.
+
+### How to verify
+
+`incus config get <template> raw.lxc` prints `lxc.cap.drop =` and an `lxc.hook.mount` line.
+In a new branch, `findmnt -no OPTIONS /` shows `noatime`.
+
 ## A Linux CI runner whose template took GraalVM from incus-spawn-templates
 
 Since issue 2730, `tpl-isx-ci-linux` takes isx's built-in `graalvm` tool, GraalVM Community Edition.

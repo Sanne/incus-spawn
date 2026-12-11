@@ -1172,6 +1172,31 @@ Medians of 5 runs; the total is the build plus `sync -f` on the pool, in seconds
 
 `noatime`'s writes split into two groups: 3 MiB in some runs and 7 to 9 MiB in others, in a container on both disks, which the median hides.
 
+## A container's boot under a guest unit and a mount hook for `noatime` (issue #3026)
+
+**A liblxc mount hook that remounts a container's root `noatime` before its init leaves none of the files its boot reads with a new read time, and halves the pool writes of that boot.**
+- **The guest unit of #3023 left about 250 of the 359 files a boot read with a new read time.**
+  187 of them were in `/usr/lib/systemd` and 9 in `/etc/systemd/system`: the unit files systemd loads before any unit runs, so no unit in the guest can avoid them.
+- **With the unit, the boot wrote as much as with no remount at all.**
+  The pool's device took a median of 7.7 MiB with no remount, 8.2 MiB with the unit and 3.7 MiB with the hook.
+- **The hook cost about 4 ms per start.**
+  From `incus start` to the first `incus exec true` that answered, the median was 193 ms without it and 197 ms with it (40 alternating runs each; p25 189 and 194, p75 198 and 204).
+  That is the host running `sh` and `mount` once.
+
+Medians of 7 runs in alternating order; the range is the lowest and highest run:
+
+| root | files read anew | written during boot (MiB) |
+|---|---|---|
+| `relatime`, no remount | 359 (359-359) | 7.7 (7.4-8.2) |
+| the unit of #3023 | 248 (244-256) | 8.2 (7.5-8.5) |
+| the mount hook | 0 (0-0) | 3.7 (3.6-4.0) |
+
+Each run copied a stopped instance of `tpl-minimal` whose files under `/root`, `/usr`, `/etc` and `/opt` were dated as read three days ago, with a mark set, as `bench/slow-disk-build.sh --atime` prepares them.
+It started the copy, waited for `systemctl is-system-running` to say `running`, ran `sync -f` on the pool and read the pool device's written bytes from `/proc/diskstats`.
+The files were counted from the host with the script's `find -anewer` over the mark.
+Measured on 2026-12-11 on a Fedora 45 KVM guest (8 vCPUs, 15 GiB, kernel 7.3.8, Incus 6.23, liblxc 7.0.0), the pool btrfs on a loop file mounted `noatime` as `isx init` makes it.
+The unit's template was built from #3023's head (90e233dff), the others from `main` (fe61976a7) with the hook set on the instance's `raw.lxc`.
+
 ## Branch setup: the static address (issue #801)
 
 A branch's setup script used to wait for systemd-networkd to configure the static address isx had already written into `/etc/systemd/network/10-eth0.network`.

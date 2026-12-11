@@ -1,7 +1,7 @@
 #!/bin/bash
 # Functional integration tests for incus-spawn instances.
 # Exercises end-to-end behavior, one numbered section each: proxy interception,
-# git, sudo, systemd, /tmp on disk, DNS, login shell, agent context, npm, TLS
+# git, sudo, systemd, /tmp on disk, a noatime root, DNS, login shell, agent context, npm, TLS
 # certificates, trust variables and tool proxy credentials.
 #
 # Usage: incus file push test-instance.sh <instance>/tmp/
@@ -220,6 +220,14 @@ echo ""
 echo "[4b] /tmp on disk"
 assert_eq "tmp.mount is masked" "masked" systemctl is-enabled tmp.mount
 assert "/tmp is not a tmpfs" bash -c '[ "$(findmnt -n -o FSTYPE --target /tmp)" != tmpfs ]'
+echo ""
+
+# A VM's fstab mounts its root noatime, and a container's raw.lxc mount hook remounts it so
+# before init (#2860, #3026): a read in a branch does not write a new read time. Nothing in the
+# guest does it, so no unit of isx's for it can fail or leave systemd degraded.
+echo "[4c] Root mounted noatime"
+assert "/ is mounted noatime" bash -c 'case ",$(findmnt -n -o OPTIONS /)," in *,noatime,*) ;; *) exit 1 ;; esac'
+assert "no unit in the guest mounts it" bash -c '[ ! -e /etc/systemd/system/isx-root-noatime.service ]'
 echo ""
 
 # --- 5. DNS interception ---
