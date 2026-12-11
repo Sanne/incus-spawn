@@ -621,6 +621,34 @@ class BuildCommandTest {
         });
     }
 
+    /** The exit hook that keeps an interrupted build takes its host resources off first, as the build's own failure does. */
+    @Test
+    void theExitHookTakesHostResourcesOffTheBuildItKeeps(@TempDir Path tmp) {
+        InitCommandTest.withHome(tmp, () -> {
+            var incus = mock(IncusClient.class);
+            when(incus.instanceMetadataOrThrow("tpl-minimal-rebuilding")).thenReturn(instance("container", Map.of()));
+            when(incus.scanSubvolumes()).thenReturn(Optional.empty());
+            when(incus.supportsVirtualMachines()).thenReturn(Optional.of(true));
+            var cmd = spy(new BuildCommand());
+            cmd.incus = incus;
+            cmd.yes = true;
+            doAnswer(invocation -> {
+                cmd.reportInterruptedBuild();
+                throw new BuildCommand.BuildFailedException("tpl-minimal");
+            }).when(cmd).buildInto(any(), any(), anyString());
+            var imageDef = new ImageDef();
+            imageDef.setName("tpl-minimal");
+            imageDef.setHostResources(List.of(new ImageDef.HostResource("~/a", "/opt/a", "readonly")));
+
+            assertThrows(BuildCommand.BuildFailedException.class,
+                    () -> cmd.buildSingleImage(imageDef, Map.of("tpl-minimal", imageDef)));
+
+            var order = inOrder(incus);
+            order.verify(incus).deviceRemove(eq("tpl-minimal-rebuilding"), startsWith("hr-"));
+            order.verify(incus).rename(eq("tpl-minimal-rebuilding"), anyString());
+        });
+    }
+
     /**
      * The build's thread failed first and is keeping its build when the exit hook runs on its own
      * thread: the hook stays silent and waits for it, so the exit does not cut the keeping short (#3137).
