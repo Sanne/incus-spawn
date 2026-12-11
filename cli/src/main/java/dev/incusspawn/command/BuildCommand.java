@@ -270,7 +270,7 @@ public class BuildCommand extends BaseCommand {
             if (!build.failure().awaitOtherOwner(FAILURE_HANDLING_WAIT)) {
                 // The build's thread may have renamed it part way, so both names are given
                 var name = shown(build.canonicalName());
-                BuildOutput.warn("isx exited before it finished keeping the failed build of " + name + ".",
+                BuildOutput.warn("isx is exiting before it has finished keeping the failed build of " + name + ".",
                         "It may be left as " + shown(build.tempName()) + " or as " + name + "-failed-build: 'isx list' shows which,"
                                 + " and 'isx destroy <name>' deletes it.");
             }
@@ -1080,11 +1080,21 @@ public class BuildCommand extends BaseCommand {
             buildDone(canonicalName);
         } catch (Exception e) {
             BuildOutput.abandonStep();
-            // Before the failure, so the failure stays the last thing the build says; not at all
-            // after the exit hook's report, which already closed the log
-            if (!build.failure().claimedElsewhere()) endBuildLog();
+            // Claimed first: when the exit hook owns the failure, its report stands and closed the log
+            boolean owns = build.failure().claim();
             activeBuild = build.failedBy(e);
-            failBuild(activeBuild, "Build failed for " + shown(canonicalName) + ": " + e.getMessage(), e);
+            if (owns) {
+                try {
+                    // Before the failure, so the failure stays the last thing the build says
+                    endBuildLog();
+                } finally {
+                    // Whatever the log does, the failure is handled and the exit hook stops waiting
+                    handleFailure(activeBuild, "Build failed for " + shown(canonicalName) + ": " + e.getMessage(), e);
+                }
+            } else {
+                // The exit hook is keeping it: the next target must not start under its report
+                build.failure().awaitOtherOwner(FAILURE_HANDLING_WAIT);
+            }
             activeBuild = null;
             throw new BuildFailedException(canonicalName);
         }
@@ -1324,7 +1334,11 @@ public class BuildCommand extends BaseCommand {
      */
     private void failBuild(ActiveBuild build, String errorLine, Exception cause) {
         // Handled once: the path that claims it second stays silent (#3137)
-        if (!build.failure().claim()) return;
+        if (build.failure().claim()) handleFailure(build, errorLine, cause);
+    }
+
+    /** {@link #failBuild} for a failure this thread has claimed. */
+    private void handleFailure(ActiveBuild build, String errorLine, Exception cause) {
         try {
             if (!reportBuildFailure(build.tempName(), build.canonicalName(), errorLine, cause)) return;
             build.removeDevices().run();
