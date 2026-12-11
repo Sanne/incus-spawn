@@ -4,6 +4,12 @@ Maintainer notes on changes an existing host needs by hand, because `isx init` o
 Each section says how to tell whether a host is affected, what to change, and how to verify it.
 This page is not published; once a migration is common enough for users, it moves to `docs/`.
 
+## Codex coordinators built without the MCP bridge
+
+Codex coordinator registration requires `/usr/local/lib/isx/mcp-bridge.cjs` in the instance.
+If an older template lacks that file, rebuild the template with the updated isx and branch a fresh coordinator.
+Run `codex mcp list` in the coordinator to verify the `isx` entry.
+
 ## The CoW pool is a loop file on a btrfs host
 
 ### Why it matters

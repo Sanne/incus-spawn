@@ -99,7 +99,7 @@ public final class McpClientRegistration {
         // A custom Codex server can use the same endpoint. Look within the table codex mcp add writes.
         var filter = config.equals(CodexSetup.CONFIG_PATH)
                 ? "awk '/^\\[/{managed=($0==\"[mcp_servers." + SERVER_NAME + "]\")} "
-                    + "managed && index($0,\"https://" + ProxyConfig.MCP_DOMAIN + "/mcp\") {found=1; exit} END{exit !found}'"
+                    + "managed && index($0,\"https://" + ProxyConfig.MCP_DOMAIN + "/mcp\\\"\") {found=1; exit} END{exit !found}'"
                 : "grep -qF '" + ProxyConfig.MCP_DOMAIN + "/mcp\"'";
         return "{ [ -f " + config + " ] && timeout -k 1 " + CONFIG_READ_SECONDS + " head -c "
                 + CONFIG_READ_BYTES + " " + config + " 2>/dev/null | " + filter + "; }";

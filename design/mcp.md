@@ -649,7 +649,7 @@ The pieces, and why each is the way it is:
   Each mismatch is said by one function, naming the list, file and key to change, wherever it surfaces: `isx branch` and the TUI branch, a refusal and `list_templates`' `scope_note`, the session log, `isx doctor`, and the TUI's instance details; `isx list` shows only `mcp_client`, since it loads no definitions.
   `coordinator:` is an object so per-caller limits can join it later as keys that only narrow `mcp.yaml`'s global values, the same intersection.
   It is deliberately apart from #1720's `drivers:`: that names host programs already running as the user with the full CLI, a guard rail on `isx destroy`; this restricts guests the proxy identified, a security boundary, and merging them would give `isx mcp` a reason to read `config.yaml`.
-- *How its Claude Code, Pi, opencode or Antigravity CLI finds the server: registered from the stamp on every start (#1182).*
+- *How its Claude Code, Codex, Pi, opencode or Antigravity CLI finds the server: registered from the stamp on every start (#1182).*
   Branching with `--mcp-client` is the only per-instance act.
   The exec that delivers each start's secret (`InstanceSecret.GUEST_SCRIPT`, root in the guest) also gets `ISX_MCP_CLIENT` (`InstanceSecret.guestEnv(secret, mcpCaller)`), which every start path reads from the instance it already holds, so it costs no request.
   `McpClientRegistration` compares it with a root-owned marker in the rootfs (`/var/lib/isx/mcp-client-registered`, holding a digest of the entry it registered, `ENTRY_VERSION`, so an isx that changes the entry re-registers existing coordinators on their next start), and checks that Claude Code's own config still holds the entry (`configHasEntry`, so an entry the agent removed comes back; root reads that agent-owned file through `timeout -k 1 2 head -c 16MiB`, since the agent may swap in a FIFO or a vast sparse file and the readiness exec has no time limit of its own -- a read cut short answers "no entry", which costs a re-registration, never a hang).
@@ -661,6 +661,7 @@ The pieces, and why each is the way it is:
   The registration is not the capability -- the proxy still checks address, secret and stamp -- so one left behind or added by hand cannot reach the MCP server.
   The secret rotates every start while the registration is written once, so the entry carries a `headersHelper` that reads `/run/isx/instance-secret` by its absolute path: a `claude -p` under a systemd unit never read the login profile that names it.
   Codex registers the stdio bridge with `codex mcp add isx` so it can read the current header from the secret file on each request.
+  Its marker is `/var/lib/isx/mcp-client-registered-codex`.
   Its config check looks for the endpoint in the `mcp_servers.isx` table because a custom bridge may already use the same endpoint under another name.
   Pi gets the same treatment, beside Claude Code and independent of it, so a coordinator may run either.
   The script runs `pi mcp add isx` with the URL and an `X-Isx-Instance-Secret` header whose value is `!cat /run/isx/instance-secret`, which Pi runs on each connection, so it too reads the current secret.
