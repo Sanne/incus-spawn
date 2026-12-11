@@ -586,20 +586,9 @@ class ArtifactCacheHandler {
     }
 
     /**
-     * Serve a cached file with a synthetic HTTP 200 response, opening it on a worker first.
+     * Serve a file already opened with a synthetic HTTP 200 response; the send closes {@code channel}.
      * If {@code digest} is non-null, includes a Docker-Content-Digest header (OCI blobs).
      */
-    private void serveCachedFile(HttpServerResponse clientResp, Path cacheFile, String digest) {
-        CachedFile.open(vertx, cacheFile).onComplete(opened -> {
-            if (opened.succeeded()) {
-                serveOpenFile(clientResp, opened.result(), digest);
-            } else {
-                cacheReadFailed(clientResp, opened.cause());
-            }
-        });
-    }
-
-    /** {@link #serveCachedFile} for a file already opened; the send closes {@code channel}. */
     private void serveOpenFile(HttpServerResponse clientResp, FileChannel channel, String digest) {
         clientResp.setStatusCode(200);
         clientResp.putHeader("Content-Type", "application/octet-stream");
@@ -2693,17 +2682,28 @@ class ArtifactCacheHandler {
                 // Never served on a past confirmation, however unreachable upstream is: it answers for itself
                 download(clientReq, started, domain, revalidation, target, ref);
             } else if (confirmed.outcome() == null) {
-                upstream.throttles.servedUnconfirmed(domain, confirmed.answer().status());
-                recordHit(ArtifactCacheStats.Hit.UNCONFIRMED, size);
-                serveCachedFile(clientReq.response(), target.artifact(), null);
+                // Upstream did not answer for the artifact, so a copy gone meanwhile is a miss as any
+                // other: its mirror first, and upstream even in a backoff, which asked it nothing
+                serveSettled(clientReq, target, ref,
+                        () -> downloadMissing(clientReq, started, domain, revalidation, target, ref), channel -> {
+                    upstream.throttles.servedUnconfirmed(domain, confirmed.answer().status());
+                    recordHit(ArtifactCacheStats.Hit.UNCONFIRMED, size);
+                    serveOpenFile(clientReq.response(), channel, null);
+                });
             } else if (confirmed.outcome() == VerifiedArtifactStore.Outcome.SUPERSEDED) {
                 // Confirmed after this probe, which a slow answer can predate (#1542); the answer's
                 // checksum may describe other bytes, so none goes out with the copy
-                recordHit(ArtifactCacheStats.Hit.CONFIRMED, size);
-                serveCachedFile(clientReq.response(), target.artifact(), null);
+                serveSettled(clientReq, target, ref,
+                        () -> download(clientReq, started, domain, revalidation, target, ref), channel -> {
+                    recordHit(ArtifactCacheStats.Hit.CONFIRMED, size);
+                    serveOpenFile(clientReq.response(), channel, null);
+                });
             } else if (confirmed.outcome() == VerifiedArtifactStore.Outcome.MATCHED) {
-                recordHit(ArtifactCacheStats.Hit.CONFIRMED, size);
-                serveConfirmed(clientReq, target.artifact(), revalidation, confirmed.answer());
+                serveSettled(clientReq, target, ref,
+                        () -> download(clientReq, started, domain, revalidation, target, ref), channel -> {
+                    recordHit(ArtifactCacheStats.Hit.CONFIRMED, size);
+                    serveConfirmed(clientReq, channel, revalidation, confirmed.answer());
+                });
             } else {
                 // Changed, withdrawn, or not confirmed (a 403, a disagreeing sidecar): let upstream answer
                 logEviction(confirmed.outcome(), ref, target.checksum(), confirmed.answer());
@@ -2716,20 +2716,57 @@ class ArtifactCacheHandler {
     }
 
     /**
-     * Serve a copy upstream has just confirmed. Where upstream itself sends a
+     * Open a copy this request has settled, on a worker, and hand it to {@code serve}. Another
+     * request's confirmation may evict the copy once it is settled, and an open file stays
+     * readable after that, but a copy gone before its open is a miss that upstream answers,
+     * never a {@code 500} (#3126; {@link #serveTrusted} opens first instead). A copy that is
+     * there but cannot be read is still a {@code 500}.
+     */
+    private void serveSettled(HttpServerRequest clientReq, ArtifactTarget target, String ref, Runnable gone,
+                              Consumer<FileChannel> serve) {
+        vertx.executeBlocking(() -> {
+            try {
+                return CachedFile.openHere(target.artifact());
+            } catch (java.nio.file.NoSuchFileException e) {
+                return null;
+            }
+        }, false).onComplete(opened -> {
+            if (opened.failed()) {
+                cacheReadFailed(clientReq.response(), opened.cause());
+            } else if (opened.result() == null) {
+                // A client gone meanwhile needs no download
+                if (clientReq.response().closed()) return;
+                ProxyLog.trace("Cached copy of " + ref + " gone before it was opened; downloading it");
+                gone.run();
+            } else {
+                var channel = opened.result();
+                try {
+                    serve.accept(channel);
+                } catch (RuntimeException e) {
+                    // A response already written throws before the send, which alone closes the channel; so
+                    // each serve ends with the send, and counts its hit before it
+                    CachedFile.closeQuietly(channel);
+                    cacheReadFailed(clientReq.response(), e);
+                }
+            }
+        });
+    }
+
+    /**
+     * Serve a copy upstream has just confirmed, already opened. Where upstream itself sends a
      * checksum header, the fresh value is passed on, so the client checks these
      * bytes against upstream (and Maven skips its own {@code .sha1} request).
      * Never send one from the store for a copy whose confirmation is not trusted:
      * that would turn the client's check against upstream into a check against our
      * own cache (see {@link #serveTrusted} for the copies it is trusted for).
      */
-    private void serveConfirmed(HttpServerRequest clientReq, Path artifact,
+    private void serveConfirmed(HttpServerRequest clientReq, FileChannel channel,
                                 Revalidation revalidation, SidecarAnswer answer) {
         if (revalidation.clientHeader() != null) {
             var hex = revalidation.headerChecksum().hex(answer.body());
             if (hex != null) clientReq.response().putHeader(revalidation.clientHeader(), hex);
         }
-        serveCachedFile(clientReq.response(), artifact, null);
+        serveOpenFile(clientReq.response(), channel, null);
     }
 
     // Host-copy imports probing upstream, by artifact, so overlapping misses share one (#1567)
@@ -2766,8 +2803,11 @@ class ArtifactCacheHandler {
             // Downloading would only wait out the same failed connection
             upstream.sendError(clientReq.response(), 502, "Upstream unreachable");
         } else if (imported.importedSize() >= 0) {
-            recordHit(ArtifactCacheStats.Hit.HOST_COPY, imported.importedSize());
-            serveConfirmed(clientReq, target.artifact(), revalidation, answer);
+            serveSettled(clientReq, target, ref,
+                    () -> download(clientReq, started, domain, revalidation, target, ref), channel -> {
+                recordHit(ArtifactCacheStats.Hit.HOST_COPY, imported.importedSize());
+                serveConfirmed(clientReq, channel, revalidation, answer);
+            });
         } else if (answer.unreachable()) {
             // Unreachable, throttled or failing, upstream said nothing about the artifact: its mirror may serve it
             downloadMissing(clientReq, started, domain, revalidation, target, ref);

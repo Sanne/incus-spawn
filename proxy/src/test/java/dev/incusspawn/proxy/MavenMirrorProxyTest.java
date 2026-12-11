@@ -317,6 +317,29 @@ class MavenMirrorProxyTest {
     }
 
     @Test
+    void aCopyEvictedWhileTheRepositoryThrottlesIsFetchedFromTheMirror() throws Exception {
+        // Upstream said nothing about the artifact, so a copy gone before its open is a miss for the mirror (#3126)
+        centralThrottles = true;
+        mirrorHolds.put(MIRRORED, CONTENT);
+        assertEquals(new Answer(200, CONTENT), get());
+        awaitCopy(CONTENT);
+        atMirror.clear();
+        proxy.artifactCache.cacheStats.drain();
+
+        var evicted = ArtifactCacheProxyTest.evictBeforeItsFirstOpen(copy());
+        try {
+            assertEquals(new Answer(200, CONTENT), get());
+        } finally {
+            CachedFile.opener = CachedFile.READ;
+        }
+        assertTrue(evicted.get(), "the copy was settled unconfirmed, then evicted before its open");
+        assertEquals(List.of("HEAD " + JAR), atCentral, "only the confirmation reached Central");
+        assertEquals(List.of("GET " + MIRRORED + ".sha1", "GET " + MIRRORED), atMirror);
+        assertNull(proxy.artifactCache.cacheStats.drain(), "an evicted copy is a download, not a cache hit");
+        awaitCopy(CONTENT);
+    }
+
+    @Test
     void aFailingMirrorIsNotAskedAgainForAWhile() throws Exception {
         mirrorFails = true;
         centralHolds.put(JAR, CONTENT);

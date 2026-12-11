@@ -1239,6 +1239,80 @@ class ArtifactCacheProxyTest {
         assertTrue(proxy.artifactCache.cacheStats.drain().contains("(1 confirmed first)"));
     }
 
+    @Test
+    void aCopyEvictedAfterItsConfirmationIsFetchedAgain() throws Exception {
+        // Another request's confirmation may evict the copy between this one's confirmation and its open (#3126)
+        cacheJar(PORTAL, PLUGIN_JAR, "p1");
+        var copy = cached(PORTAL, PLUGIN_JAR);
+        proxy.artifactCache.cacheStats.drain();
+        var evicted = evictBeforeItsFirstOpen(copy);
+        try {
+            hits.clear();
+            var hit = get(PORTAL, PLUGIN_JAR);
+            assertEquals("200 p1", hit.status() + " " + hit.text());
+        } finally {
+            CachedFile.opener = CachedFile.READ;
+        }
+        assertTrue(evicted.get(), "the copy was confirmed, then evicted before its open");
+        assertEquals(1, hitsOn(PORTAL, PLUGIN_JAR), "upstream serves it in place of the copy");
+        assertNull(proxy.artifactCache.cacheStats.drain(), "an evicted copy is a download, not a cache hit");
+        awaitFile(copy, "p1");
+    }
+
+    @Test
+    void aHostCopyEvictedAfterItsImportIsFetchedAgain() throws Exception {
+        publishJar(CENTRAL, JAR, "v1");
+        var m2 = Environment.m2Repository().resolve("org/example/lib/1.0/lib-1.0.jar");
+        Files.createDirectories(m2.getParent());
+        Files.writeString(m2, "v1");
+        proxy.artifactCache.cacheStats.drain();
+        var evicted = evictBeforeItsFirstOpen(cached(CENTRAL, JAR));
+        try {
+            hits.clear();
+            var hit = get(CENTRAL, JAR);
+            assertEquals("200 v1", hit.status() + " " + hit.text());
+        } finally {
+            CachedFile.opener = CachedFile.READ;
+        }
+        assertTrue(evicted.get(), "the copy was imported, then evicted before its open");
+        assertEquals(1, hitsOn(CENTRAL, JAR), "upstream serves it in place of the imported copy");
+        assertNull(proxy.artifactCache.cacheStats.drain(), "an evicted copy is a download, not a cache hit");
+    }
+
+    @Test
+    void aCopyEvictedDuringABackoffIsFetchedLikeAColdMiss() throws Exception {
+        // In a backoff the confirmation asks upstream nothing, so a copy gone at its open must be asked for as a miss is
+        var stored = cacheJar(CENTRAL, JAR, "v1");
+        confirmedAgo(stored, Duration.ofDays(8));
+        offline();
+        get(CENTRAL, JAR + ".sha1");
+        online(CENTRAL);
+        assertTrue(proxy.artifactCache.inBackoff(CENTRAL), "a refused connect starts the backoff");
+        proxy.artifactCache.cacheStats.drain();
+
+        var evicted = evictBeforeItsFirstOpen(cached(CENTRAL, JAR));
+        try {
+            hits.clear();
+            var hit = get(CENTRAL, JAR);
+            assertEquals("200 v1", hit.status() + " " + hit.text());
+        } finally {
+            CachedFile.opener = CachedFile.READ;
+        }
+        assertTrue(evicted.get(), "the copy was settled unconfirmed, then evicted before its open");
+        assertEquals(1, hitsOn(CENTRAL, JAR), "upstream serves it, backoff or not");
+        assertNull(proxy.artifactCache.cacheStats.drain(), "an evicted copy is a download, not a cache hit");
+    }
+
+    /** Has the proxy's opener delete {@code copy} just before its first open, as a concurrent eviction would. */
+    static java.util.concurrent.atomic.AtomicBoolean evictBeforeItsFirstOpen(Path copy) {
+        var evicted = new java.util.concurrent.atomic.AtomicBoolean();
+        CachedFile.opener = file -> {
+            if (file.equals(copy) && evicted.compareAndSet(false, true)) Files.delete(file);
+            return CachedFile.READ.open(file);
+        };
+        return evicted;
+    }
+
     /** Cache the Gradle distribution under the default tiers; returns its stored checksum. */
     static Path cacheDist() throws Exception {
         proxy.artifactCache.artifactCacheTiers = ArtifactCacheTiers.DEFAULT;
