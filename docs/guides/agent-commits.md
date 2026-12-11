@@ -48,12 +48,16 @@ git fetch fix-login
 git branch -r --list 'fix-login/*'
 ```
 
-The agent may commit on a branch of its own rather than the one it found.
-Compare the branch it used with yours, here `fix-login/fix-login`:
+The agent usually commits on the branch it found, but it may create a branch of its own.
+The list shows each branch the machine holds, as `fix-login/<branch>`.
+A line `fix-login/HEAD -> fix-login/<branch>` is not a branch: it points at the branch checked out in the machine when you first fetched, usually the one the agent used.
+
+When the list shows several branches, `git log --oneline HEAD..fix-login/<branch>` shows which of them hold commits you do not have.
+Compare the agent's branch with yours, putting `fix-login/<branch>` in place of `fix-login/main` in these commands:
 
 ```shell
-git log --oneline HEAD..fix-login/fix-login
-git diff HEAD...fix-login/fix-login
+git log --oneline HEAD..fix-login/main
+git diff HEAD...fix-login/main
 ```
 
 The commits you fetched cannot change any more, whatever the agent does next.
@@ -61,10 +65,10 @@ A later fetch brings what the agent committed since.
 
 ## Take what you want
 
-Take every commit with a merge, or pick single ones:
+Take every commit with a merge, or pick single ones, again with the branch the list showed:
 
 ```shell
-git merge fix-login/fix-login
+git merge fix-login/main
 git cherry-pick <commit>
 ```
 
