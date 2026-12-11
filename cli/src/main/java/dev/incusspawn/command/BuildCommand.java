@@ -188,15 +188,16 @@ public class BuildCommand extends BaseCommand {
     private volatile boolean savedFailureSummary;
     private volatile boolean savedHostReport;
 
+    /** A running build; {@code removeDevices} takes its host resources off before it is kept, whoever fails it. */
     record ActiveBuild(String tempName, String canonicalName, MachineType machineType, Exception cause,
-                       FailureHandling failure) {
-        ActiveBuild(String tempName, String canonicalName, MachineType machineType) {
-            this(tempName, canonicalName, machineType, null, new FailureHandling());
+                       FailureHandling failure, Runnable removeDevices) {
+        ActiveBuild(String tempName, String canonicalName, MachineType machineType, Runnable removeDevices) {
+            this(tempName, canonicalName, machineType, null, new FailureHandling(), removeDevices);
         }
 
         /** The same build, failed by {@code e}: its failure is still handled once. */
         ActiveBuild failedBy(Exception e) {
-            return new ActiveBuild(tempName, canonicalName, machineType, e, failure);
+            return new ActiveBuild(tempName, canonicalName, machineType, e, failure, removeDevices);
         }
     }
 
@@ -264,7 +265,7 @@ public class BuildCommand extends BaseCommand {
             // Read once: the hook's thread races the next template's build resetting it
             var log = buildLog;
             if (log != null) log.close();
-            failBuild(build, "Build interrupted for " + shown(build.canonicalName()), build.cause(), () -> {});
+            failBuild(build, "Build interrupted for " + shown(build.canonicalName()), build.cause());
             // The build's thread got there first: its report stands, and the exit waits for it
             if (!build.failure().awaitOtherOwner(FAILURE_HANDLING_WAIT)) {
                 // The build's thread may have renamed it part way, so both names are given
@@ -1048,7 +1049,12 @@ public class BuildCommand extends BaseCommand {
         if ((leftover || !poolJudged) && reportPoolTooFull(incus, canonicalName)) {
             throw new BuildFailedException(canonicalName);
         }
-        var build = new ActiveBuild(tempName, canonicalName, effectiveMachineType(imageDef));
+        var build = new ActiveBuild(tempName, canonicalName, effectiveMachineType(imageDef), () -> {
+            try {
+                var failedHostResources = HostResourceSetup.collectEffective(imageDef, defs);
+                HostResourceSetup.removeBuildDevices(incus, tempName, failedHostResources);
+            } catch (Exception ignored) {}
+        });
         activeBuild = build;
         buildLog = BuildLog.open(canonicalName, verbose);
 
@@ -1078,12 +1084,7 @@ public class BuildCommand extends BaseCommand {
             // after the exit hook's report, which already closed the log
             if (!build.failure().claimedElsewhere()) endBuildLog();
             activeBuild = build.failedBy(e);
-            failBuild(activeBuild, "Build failed for " + shown(canonicalName) + ": " + e.getMessage(), e, () -> {
-                try {
-                    var failedHostResources = HostResourceSetup.collectEffective(imageDef, defs);
-                    HostResourceSetup.removeBuildDevices(incus, tempName, failedHostResources);
-                } catch (Exception ignored) {}
-            });
+            failBuild(activeBuild, "Build failed for " + shown(canonicalName) + ": " + e.getMessage(), e);
             activeBuild = null;
             throw new BuildFailedException(canonicalName);
         }
@@ -1317,20 +1318,16 @@ public class BuildCommand extends BaseCommand {
 
     /**
      * Report a failed build and keep its container for inspection, removing what
-     * {@code removeDevices} removes first. A build that failed before its container existed (the
+     * the build's {@code removeDevices} removes first. A build that failed before its container existed (the
      * base image's download, say) has nothing to inspect: its report is the error and where it was
      * saved, without a promotion that fails and asks for a manual cleanup of nothing (#1439).
      */
-    private void failBuild(ActiveBuild build, String errorLine, Runnable removeDevices) {
-        failBuild(build, errorLine, null, removeDevices);
-    }
-
-    private void failBuild(ActiveBuild build, String errorLine, Exception cause, Runnable removeDevices) {
+    private void failBuild(ActiveBuild build, String errorLine, Exception cause) {
         // Handled once: the path that claims it second stays silent (#3137)
         if (!build.failure().claim()) return;
         try {
             if (!reportBuildFailure(build.tempName(), build.canonicalName(), errorLine, cause)) return;
-            removeDevices.run();
+            build.removeDevices().run();
             promoteToFailedInstance(build.tempName(), build.canonicalName(), build.machineType());
         } finally {
             build.failure().done();
