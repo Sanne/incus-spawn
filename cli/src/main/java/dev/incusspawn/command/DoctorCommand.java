@@ -16,6 +16,7 @@ import dev.incusspawn.config.YamlErrors;
 import dev.incusspawn.incus.BridgeAddress;
 import dev.incusspawn.incus.BridgeSubnetCheck;
 import dev.incusspawn.incus.BtrfsUsage;
+import dev.incusspawn.incus.ExecTimeLimitException;
 import dev.incusspawn.incus.FirewalldCheck;
 import dev.incusspawn.incus.UfwCheck;
 import dev.incusspawn.incus.IncusClient;
@@ -2843,7 +2844,16 @@ public class DoctorCommand extends BaseCommand {
         return findings;
     }
 
-    private List<Finding> checkSingleInstance(IncusClient incus, String name, String gatewayIp) {
+    /**
+     * How long the DNS interception check may run in a guest before it is killed and reported:
+     * root in the guest can block what it runs. Above {@code getent hosts}' worst case with a
+     * resolver that does not answer: an IPv6 lookup, then an IPv4 one, each the default 5 s twice.
+     */
+    static final java.time.Duration DNS_CHECK_LIMIT = java.time.Duration.ofSeconds(25);
+    /** What the check keeps of the guest's output: an address, or nothing. */
+    private static final int CHECK_OUTPUT_BYTES = 4096;
+
+    static List<Finding> checkSingleInstance(IncusClient incus, String name, String gatewayIp) {
         var findings = new ArrayList<Finding>();
         var prefix = name + ": ";
 
@@ -2872,7 +2882,7 @@ public class DoctorCommand extends BaseCommand {
         var probeDomain = ProxyConfig.ANTHROPIC_DOMAINS.iterator().next();
         if (!gatewayIp.isEmpty()) {
             try {
-                var result = incus.shellExec(name, "sh", "-c",
+                var result = incus.shellExecWithin(name, DNS_CHECK_LIMIT, CHECK_OUTPUT_BYTES, "sh", "-c",
                         "getent hosts " + probeDomain + " 2>/dev/null | awk '{print $1}'");
                 if (result.success() && result.stdout().strip().equals(gatewayIp)) {
                     findings.add(Finding.ok(prefix + "DNS interception", probeDomain + " -> gateway"));
@@ -2883,6 +2893,9 @@ public class DoctorCommand extends BaseCommand {
                 } else {
                     findings.add(Finding.warn(prefix + "DNS interception", "(getent failed)", null));
                 }
+            } catch (ExecTimeLimitException e) {
+                findings.add(Finding.warn(prefix + "DNS interception",
+                        "(did not finish within " + DNS_CHECK_LIMIT.toSeconds() + " s)", null));
             } catch (Exception e) {
                 findings.add(Finding.warn(prefix + "DNS interception", "(exec failed)", null));
             }

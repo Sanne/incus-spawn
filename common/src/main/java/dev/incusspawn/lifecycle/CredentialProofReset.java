@@ -15,6 +15,13 @@ import java.util.LinkedHashMap;
 public final class CredentialProofReset {
     private CredentialProofReset() {}
 
+    /**
+     * How long the delivery to a running instance may take before it is killed and counts as
+     * failed: root in the guest can block what it runs. The script writes a few small files and
+     * installs the Git helper, so this is ample.
+     */
+    static final java.time.Duration DELIVERY_LIMIT = java.time.Duration.ofSeconds(30);
+
     @FunctionalInterface
     public interface Confirmation {
         boolean await(String instance, String generation, String verifierHash);
@@ -51,8 +58,8 @@ public final class CredentialProofReset {
             if ("Running".equalsIgnoreCase(instance.pathText("status", ""))) {
                 IncusClient.ExecResult result;
                 try {
-                    result = incus.shellExec(name, InstanceSecret.proofEnv(seed, placeholders),
-                            "sh", "-c", InstanceSecret.RESET_PROOFS_SCRIPT);
+                    result = incus.shellExecWithin(name, InstanceSecret.proofEnv(seed, placeholders),
+                            DELIVERY_LIMIT, InstanceLifecycle.GUEST_OUTPUT_BYTES, "sh", "-c", InstanceSecret.RESET_PROOFS_SCRIPT);
                 } catch (RuntimeException e) {
                     throw deliveryFailed(name, e);
                 }

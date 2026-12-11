@@ -98,6 +98,11 @@ That single fault surfaced in two directions and shaped several design choices:
   `isx branch` then fails, while a start or `isx shell` goes on and leaves the guest's resolv.conf as it is.
   `isx doctor` reports a failed read, a hung one included, as a warning, and so does the MCP client check.
   Three root scripts in a running guest use `shellExecWithin` too: the secret's delivery, which takes the secret in its environment, a VM's agent probe (design/accounts.md "A guest cannot hold the shell's execs") and the CA reconcile (design/proxy.md "Host CA propagation").
+  So do these root commands isx waits on in a running guest, each under a limit of its own above what its command needs.
+  The terminfo check and install before an interactive `isx shell` (`InteractiveShell.TERMINFO_LIMIT`) are best effort: one cut off leaves the guest without the entry, and the shell opens.
+  A VM's `networkctl reload` after its pending network file is pushed (`InstanceNetwork.EXEC_LIMIT`) counts as failed when cut off, so the push stays owed and is warned of.
+  `isx doctor`'s DNS interception check (`DoctorCommand.DNS_CHECK_LIMIT`) reports one cut off as a warning.
+  `isx account reset-proofs`' delivery has its own limit too (design/accounts.md "Proof tokens: address and proof authorize credential injection (#1100, #1107)").
   An interactive `isx shell` has no operation to wait on, and Incus never times one out, so a link that went silent with isx still running held the session, and the guest's shell, forever (#1996).
   Its control fd's keepalive therefore also watches for silence: Incus answers each ping with a pong, so once `EXEC_SILENCE_LIMIT_MS` (50 s) passes with nothing received, the link is gone.
   The check runs at each ping, so the cut comes up to one ping interval (15 s) later.

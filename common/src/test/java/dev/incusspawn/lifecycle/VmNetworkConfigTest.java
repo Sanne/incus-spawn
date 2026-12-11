@@ -134,7 +134,7 @@ class VmNetworkConfigTest {
         InstanceLifecycle.ensureReady(incus, "vm", incus.instanceMetadata("vm"), MachineType.VM, RecordingOutput.QUIET);
 
         verify(incus).filePushContent(anyString(), eq("vm"), eq(FILE), eq("0"), eq("0"), eq("0644"));
-        verify(incus).shellExec("vm", "networkctl", "reload");
+        verify(incus).shellExecWithin("vm", InstanceNetwork.EXEC_LIMIT, InstanceLifecycle.GUEST_OUTPUT_BYTES, "networkctl", "reload");
         verify(incus).configUnset("vm", Metadata.NETWORK_PUSH_PENDING);
         verify(incus, never()).start(anyString());
     }
