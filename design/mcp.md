@@ -696,7 +696,7 @@ Out of scope: gating outward actions such as pushes at the proxy (the complement
 
 **The audit log rolls over at a size.**
 `mcp.log` gets one line per tool call, and a coordinator that polls runs for months, so a file that only grew would fill the host's disk.
-`McpAuditLog` appends through `RollingLog` (`common` `util/`): at `MAX_FILE_BYTES` the file becomes `mcp.log.1`, each older one moves up a number, and the one past `KEPT` is deleted.
+`McpAuditLog` appends through `RollingLog` (`common` `util/`): at `MAX_FILE_BYTES` the file becomes `mcp.log.1`, each older one moves up a number, and the one at `KEPT` is replaced by the one moving onto it.
 Several `isx mcp` processes append to it at once, so a rollover takes a `HostLock` on `mcp.log.lock` and rolls only if the file is still full under it.
 Without that, two processes that found the file full together would each roll it, and the second would move the fresh file over the full one the first had just rolled, losing the newest older file.
 With it, no line is lost.
@@ -706,6 +706,8 @@ A caller that finds the lock held does not wait for it: the holder is rolling th
 So a process stuck while holding the lock costs no call a wait, at the cost of a file that grows past its size until that process ends.
 A rollover that fails, on a file it cannot move, warns and appends to the full file the same way, keeping its line.
 Each file replaces the one above it, so a rollover that failed halfway and is retried by the next call finds the gap it left and removes no older file.
+Each line opens the file for append, reads its size from that open file and closes it after writing.
+A file kept open between lines would cost fewer calls, but once another process rolled the file it would write into `mcp.log.1`.
 
 ## Agents driving isx over MCP
 

@@ -26,7 +26,7 @@ import java.util.TreeMap;
 
 /**
  * The aggregate the event log keeps beside it (#2429): what {@code EventLog} folds an oldest file into
- * before it deletes that file, so the per-call detail goes and the sums stay.
+ * before that file is replaced, so the per-call detail goes and the sums stay.
  *
  * <p>The aggregate is a JSON-lines file of its own, {@code <log>.sums}. A {@code model} line is summed by
  * UTC day, instance, incarnation, task run, model and status into a {@code model_sum} line (calls, the
@@ -35,9 +35,9 @@ import java.util.TreeMap;
  * the instance and task lines of a later isx, is few and says what ties an instance to its work, so it is
  * kept as written. Keys are ids, never labels: what a purpose or a task is called is read at read time.
  *
- * <p>A fold writes a temporary file and renames it over the aggregate, and only then does the caller delete
+ * <p>A fold writes a temporary file and renames it over the aggregate, and only then does the caller replace
  * the folded file, so a failure loses nothing. A {@code folded} marker holds the SHA-256 of each file
- * folded, so a file that survived a crash between the rename and its deletion is not summed twice.
+ * folded, so a file that survived a crash between the rename and its replacement is not summed twice.
  * Rows older than {@link #RETAIN_DAYS} are dropped, as the aggregate otherwise grows by days times instances.
  */
 final class EventLogFold {
