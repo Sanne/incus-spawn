@@ -219,8 +219,8 @@ final class McpBridge {
         if (session == null) {
             refuse(req, 404, "no such MCP session; initialize again");
         } else if (method == HttpMethod.GET) {
-            session.openStream(req.response());
-            req.resume();
+            if (session.openStream(req.response())) req.resume();
+            else refuse(req, 404, "no such MCP session; initialize again");
         } else if (method == HttpMethod.DELETE) {
             end(session);
             req.resume();
@@ -630,18 +630,14 @@ final class McpBridge {
             }
         }
 
-        synchronized void openStream(HttpServerResponse resp) {
+        /**
+         * Make {@code resp} the session's stream; false, opening nothing, when the session has ended,
+         * since its process exited meanwhile and nothing would end the stream.
+         */
+        synchronized boolean openStream(HttpServerResponse resp) {
+            if (ended) return false;
             // Gone already: it must not end the client's working stream, nor take its place.
-            if (resp.closed() || resp.ended()) return;
-            if (ended) {
-                // Its process exited meanwhile, and nothing would end this stream: initialize again.
-                try {
-                    resp.setStatusCode(404).end("no such MCP session; initialize again");
-                } catch (IllegalStateException ignored) {
-                    // the client went away meanwhile
-                }
-                return;
-            }
+            if (resp.closed() || resp.ended()) return true;
             if (stream != null) send(stream, null, true);
             stream = resp;
             beginEventStream(resp);
@@ -653,6 +649,7 @@ final class McpBridge {
             send(resp, ": " + instance + "\n\n", false);
             // A stream that closed already would drop each line unsent: what is left stays kept for the next one.
             while (!buffered.isEmpty() && !resp.closed() && !resp.ended()) send(resp, event(buffered.poll().line()), false);
+            return true;
         }
 
         private void fromChild(String line) {
