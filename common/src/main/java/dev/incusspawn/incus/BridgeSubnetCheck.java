@@ -2,8 +2,9 @@ package dev.incusspawn.incus;
 
 import dev.incusspawn.Platform;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.Subprocess;
 
-import java.io.IOException;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
 import java.util.regex.Pattern;
@@ -26,23 +27,26 @@ public final class BridgeSubnetCheck {
         return CANDIDATE_SUBNETS.getFirst() + " to " + CANDIDATE_SUBNETS.getLast();
     }
 
+    /** How long {@code ip route} may take: it reads the kernel's tables and answers at once. */
+    static final Duration ROUTES_LIMIT = Duration.ofSeconds(5);
+    /** The most of its stdout read, some 40,000 routes: a listing cut short is no listing. */
+    static final int ROUTES_OUTPUT = 4 * 1024 * 1024;
+    /** The most of its stderr kept, which is never read. */
+    private static final int ROUTES_ERRORS = 4 * 1024;
+
+    /**
+     * The host's routes, every table, one line each; none when {@code ip route} failed, did not answer
+     * within {@link #ROUTES_LIMIT}, or printed more than {@link #ROUTES_OUTPUT}. Its stderr is not a route.
+     */
     public static List<String> getHostRoutes() {
-        try {
-            var pb = new ProcessBuilder("ip", "route", "show", "table", "all");
-            pb.redirectErrorStream(true);
-            var process = pb.start();
-            var output = new String(process.getInputStream().readAllBytes()).strip();
-            process.waitFor();
-            if (process.exitValue() != 0 || output.isEmpty()) {
-                return List.of();
-            }
-            return Arrays.asList(output.split("\n"));
-        } catch (IOException e) {
-            return List.of();
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+        if (!(Subprocess.command(List.of("ip", "route", "show", "table", "all"))
+                .timeout(ROUTES_LIMIT).noInput().capture(ROUTES_OUTPUT, ROUTES_ERRORS).run()
+                instanceof Subprocess.Outcome.Exited exited)
+                || exited.code() != 0 || exited.out().stdoutBytes() > ROUTES_OUTPUT) {
             return List.of();
         }
+        var output = exited.out().stdout().strip();
+        return output.isEmpty() ? List.of() : Arrays.asList(output.split("\n"));
     }
 
     public static String findConflictingRoute(String bridgeCidr, List<String> routeLines) {
