@@ -605,7 +605,7 @@ The pieces, and why each is the way it is:
   The MCP server lives in the CLI, which the proxy (a separate binary, the only one with Vert.x) cannot run in process; moving it would move most of `cli` into `common`.
   So `McpBridge` speaks MCP's Streamable HTTP and runs `isx mcp --caller-instance <name>` per session, bridging each POSTed message to a line on its stdin and each line back to the POST that asked.
   It matches an answer by the id the bridge gave the request, and answers the POST under the client's own id.
-  Anything else (notifications) goes to the GET stream.
+  Anything else (notifications, and `isx mcp`'s own requests to the client) goes to the GET stream.
   While no stream is open, at most `MAX_BUFFERED` of these lines are kept for one, the oldest dropped first; a request of `isx mcp` dropped this way is answered to it with an error, so its tool call does not wait forever.
   The `isx` is the one beside `isx-proxy`, else `~/.local/bin/isx`, else PATH.
   The child re-checks the stamp before serving.
