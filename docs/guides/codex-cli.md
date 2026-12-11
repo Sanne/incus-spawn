@@ -71,7 +71,8 @@ Codex's footer reads `Running unconstrained in isx`, followed by the isx version
 That is the name of its permission profile, which gives it full access to the machine's files and network.
 
 Codex answering your first message shows that the proxy signed its requests.
-On the host, `isx proxy activity` lists `fix-login` with the model calls it made.
+On the host, `isx proxy activity` lists `fix-login` with the requests it made.
+Its model call columns stay at 0 for Codex, as [its fields](../CLI.md#isx-proxy-activity-fields) explain.
 Inside the machine, no variable or file holds your credential: [Credential Isolation](../../README.md#credential-isolation) says what it holds in its place.
 
 ## Take the work back
