@@ -20,6 +20,7 @@ import java.security.cert.X509Certificate;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.util.Base64;
 import java.util.Date;
+import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
@@ -61,6 +62,26 @@ public class CertStore {
     private final CertificateAuthority ca;
     private final Path dir;
     private final ConcurrentHashMap<String, CertEntry> memory = new ConcurrentHashMap<>();
+
+    /**
+     * A lock per leaf file name for every store in this process: a config reload makes a new
+     * store while the old one still mints, and one's removal of leftovers must not take the other's
+     * copy mid-write. Keyed by {@link #fileName}, so {@code *.foo.com} and a literal
+     * {@code _wildcard.foo.com}, which share files, share the lock too. It guards this process's
+     * writes only: isx runs one proxy, and a second one on the same {@code certs/} could remove a
+     * copy mid-write, which fails that save with a warning while the leaf is served from memory.
+     * Striped, so the locks stay a fixed number however many names a long-running proxy mints: two
+     * names on one stripe only wait for each other.
+     */
+    private static final Object[] PERSISTING = new Object[64];
+
+    static {
+        java.util.Arrays.setAll(PERSISTING, i -> new Object());
+    }
+
+    private static Object persisting(String fileName) {
+        return PERSISTING[Math.floorMod(fileName.hashCode(), PERSISTING.length)];
+    }
 
     public CertStore(CertificateAuthority ca) {
         this.ca = ca;
@@ -196,9 +217,20 @@ public class CertStore {
             }
             var certPem = DerEncoder.toPem("CERTIFICATE", entry.cert().getEncoded());
             var keyPem = DerEncoder.toPem("PRIVATE KEY", entry.key().getEncoded());
-            // Unsynced: this runs inside a handshake, and a leaf lost to a power loss is minted again.
-            HostFile.at(certFile).remadeWhenLost().followingLinks().ownerOnly().replace(certPem);
-            HostFile.at(keyFile).remadeWhenLost().followingLinks().ownerOnly().replace(keyPem);
+            synchronized (persisting(fileName(domain))) {
+                // A crash's leftover copies hold a private key: gone before the write, best effort.
+                // The file name's lock is held, so no write of this process is under way.
+                for (var file : List.of(certFile, keyFile)) {
+                    try {
+                        HostFile.removeLeftovers(file);
+                    } catch (IOException leftover) {
+                        // tried again at the next mint
+                    }
+                }
+                // Unsynced: this runs inside a handshake, and a leaf lost to a power loss is minted again.
+                HostFile.at(certFile).remadeWhenLost().notFollowingLinks().ownerOnly().replace(certPem);
+                HostFile.at(keyFile).remadeWhenLost().notFollowingLinks().ownerOnly().replace(keyPem);
+            }
         } catch (Exception e) {
             // Best-effort: an in-memory cert still serves this run; it just won't
             // have a stable notBefore across restarts until persistence succeeds.
