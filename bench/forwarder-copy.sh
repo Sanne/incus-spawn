@@ -6,8 +6,12 @@ set -uo pipefail
 #
 #   bench/forwarder-copy.sh [--rounds=5] [--bytes=1073741824] [--shorts=2000] <forwarder.c>...
 #
-# Each source is compiled as appliance/build.sh compiles it and run in its --listen-unix mode, in
-# front of bench/forwarder-load.c's server, so the loop is measured with no VM and no vsock.
+# Each source is compiled with appliance/build.sh's flags against musl, the libc the appliance's
+# forwarder is built with in its Alpine chroot, and run in its --listen-unix mode in front of
+# bench/forwarder-load.c's server, so the loop is measured with no VM and no vsock. musl's malloc
+# costs more than glibc's, so a glibc build understates what fewer allocations save: on a glibc
+# host the sources are built with musl-gcc (Fedora's musl-gcc, Debian's musl-tools), given only the
+# host's kernel headers. FWD_CC=<compiler> builds them with another, and the summary names it.
 # Each round runs every source in turn, in rotating order, through four phases:
 #
 #   download   the target sends --bytes through the forwarder to one client
@@ -16,7 +20,10 @@ set -uo pipefail
 #   short32    --shorts connections, 32 at a time
 #
 # and records, for each phase, the client's wall time and the forwarder's CPU time (user plus
-# system, from /proc/<pid>/schedstat, in microseconds). Prints each source's median and range per phase.
+# system, from /proc/<pid>/task/*/schedstat or, without it, sched, in microseconds). Only
+# threads still running when a phase ends are counted, so a variant must keep its threads for the
+# whole run. A forwarder that exits during a phase fails the run. Prints each source's median
+# and range per phase.
 #
 # Unix sockets on both sides is not what the appliance runs: vsock's own cost is left out, and
 # splice cannot be tried here from a vsock socket. The numbers are timings: run it on an idle
@@ -35,7 +42,13 @@ for arg in "$@"; do
         *) SOURCES+=("$arg") ;;
     esac
 done
-[ "${#SOURCES[@]}" -gt 0 ] || { sed -n '4,23p' "$0" >&2; exit 2; }
+[ "${#SOURCES[@]}" -gt 0 ] || { sed -n '4,30p' "$0" >&2; exit 2; }
+for value in "$ROUNDS" "$BYTES" "$SHORTS"; do
+    [[ "$value" =~ ^[1-9][0-9]*$ ]] || {
+        echo "forwarder-copy.sh: --rounds, --bytes and --shorts take a positive integer, not '$value'" >&2
+        exit 2
+    }
+done
 for tool in gcc awk; do
     command -v "$tool" >/dev/null || { echo "forwarder-copy.sh needs $tool" >&2; exit 2; }
 done
@@ -52,15 +65,40 @@ cleanup() {
 }
 trap cleanup EXIT
 
+FWD_FLAGS=()
+if [ -n "${FWD_CC:-}" ]; then
+    :
+elif [[ "$(gcc -dumpmachine)" == *musl* ]]; then
+    FWD_CC=gcc
+elif command -v musl-gcc >/dev/null; then
+    FWD_CC=musl-gcc
+else
+    echo "forwarder-copy.sh needs musl-gcc (dnf install musl-gcc, apt install musl-tools), the libc the" >&2
+    echo "appliance's forwarder is built with; FWD_CC=gcc measures a glibc build instead" >&2
+    exit 2
+fi
+if [ "$(basename "$FWD_CC")" = musl-gcc ]; then
+    # musl-gcc searches musl's headers alone; the forwarder also needs the kernel's (vm_sockets.h),
+    # which Alpine's linux-headers give its gcc. Only those directories are added, never glibc's.
+    mkdir "$WORK/kernel-headers"
+    for dir in linux asm asm-generic; do
+        for candidate in "/usr/include/$dir" "/usr/include/$(gcc -dumpmachine)/$dir"; do
+            if [ -d "$candidate" ]; then ln -s "$candidate" "$WORK/kernel-headers/$dir"; break; fi
+        done
+    done
+    FWD_FLAGS=(-idirafter "$WORK/kernel-headers")
+fi
+
 gcc -O2 -std=c11 -Wall -Wextra -Werror -pthread -o "$WORK/load" "$HERE/forwarder-load.c" || exit 2
 for i in "${!SOURCES[@]}"; do
-    gcc -O2 -std=c11 -Wall -Wextra -Werror -o "$WORK/fwd-$i" "${SOURCES[$i]}" || exit 2
+    "$FWD_CC" -O2 -std=c11 -Wall -Wextra -Werror ${FWD_FLAGS[@]+"${FWD_FLAGS[@]}"} -o "$WORK/fwd-$i" "${SOURCES[$i]}" \
+        || exit 2
 done
 
 cpu_us() {
     # The first field of schedstat is the time a thread ran on a CPU, in nanoseconds, user and
     # system alike; /proc/<pid>/stat counts in clock ticks, too coarse for a phase of milliseconds.
-    # Every thread's is summed, so a variant that copies on threads of its own is counted whole.
+    # Every running thread's is summed; a thread that exited takes its time with it.
     # A kernel without CONFIG_SCHEDSTATS, the appliance's among them, has no schedstat; its
     # /proc/<pid>/task/*/sched (CONFIG_SCHED_DEBUG) gives the same time as se.sum_exec_runtime,
     # in milliseconds to the nanosecond.
@@ -110,6 +148,10 @@ for round in $(seq "$ROUNDS"); do
                 echo "forwarder-copy.sh: $phase failed through ${SOURCES[$i]}" >&2
                 exit 1
             fi
+            if ! kill -0 "$FWD" 2>/dev/null; then
+                echo "forwarder-copy.sh: ${SOURCES[$i]} exited during $phase" >&2
+                exit 1
+            fi
             echo "$i $phase $wall $(( $(cpu_us "$FWD") - before ))" >> "$WORK/values"
         done
         kill "$FWD"
@@ -122,7 +164,7 @@ median_range() {
     sort -n | awk '{ v[NR] = $1 } END { printf "%d (%d-%d)", (v[int((NR + 1) / 2)] + v[int(NR / 2) + 1]) / 2, v[1], v[NR] }'
 }
 
-echo "rounds=$ROUNDS bytes=$BYTES shorts=$SHORTS cpus=$(nproc) load=$(cut -d' ' -f1-3 /proc/loadavg)"
+echo "forwarder cc=$FWD_CC rounds=$ROUNDS bytes=$BYTES shorts=$SHORTS cpus=$(nproc) load=$(cut -d' ' -f1-3 /proc/loadavg)"
 printf '%-8s  %-22s  %-22s  %s\n' phase "wall ms" "forwarder cpu us" source
 for phase in "${PHASES[@]}"; do
     for i in "${!SOURCES[@]}"; do

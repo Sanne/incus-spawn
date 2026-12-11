@@ -718,8 +718,11 @@ build. Run it on an otherwise idle Mac, on mains power.
 ## The Guest Forwarder's Copy Loop (`forwarder-copy.sh`)
 
 Measures `appliance/forwarder/isx-vsock-forwarder.c` and variants of it side by side (#3113), with
-no VM: each source is compiled as `appliance/build.sh` compiles it and run in its `--listen-unix`
-mode in front of `forwarder-load.c`'s server. Each round runs every source in rotating order through
+no VM: each source is compiled with `appliance/build.sh`'s flags against musl, as the appliance's
+forwarder is, and run in its `--listen-unix` mode in front of `forwarder-load.c`'s server. musl's
+malloc costs more than glibc's, so on a glibc host it needs `musl-gcc` (Fedora's `musl-gcc`,
+Debian's `musl-tools`); `FWD_CC=gcc` measures a glibc build instead, which understates what fewer
+allocations save. Each round runs every source in rotating order through
 a 1 GiB download, a 1 GiB upload and 2000 short echo connections, one at a time and 32 at a time,
 and records the client's wall time and the forwarder's CPU time.
 

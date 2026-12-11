@@ -5,7 +5,7 @@
  *   forwarder-load upload <path> <bytes>           send <bytes> through, wait for the target's ack
  *   forwarder-load download <path> <bytes>         receive <bytes> the target sends, until EOF
  *   forwarder-load short <path> <count> <parallel> <count> connections of one 64-byte echo each
- *   forwarder-load ready <path>                    exit 0 once a connection is accepted, silently
+ *   forwarder-load ready <path>                    exit 0 once the server listens (a connect succeeds), silently
  *
  * Each client prints its wall time in milliseconds on stdout and exits 0 only when every byte
  * arrived. The server serves each connection on its own thread; a connection opens with one
@@ -142,7 +142,12 @@ static int serve(const char *path) {
     for (;;) {
         int fd = accept4(lfd, NULL, NULL, SOCK_CLOEXEC);
         if (fd < 0) {
-            if (errno == EINTR || errno == ECONNABORTED || errno == EMFILE) continue;
+            if (errno == EINTR || errno == ECONNABORTED) continue;
+            if (errno == EMFILE || errno == ENFILE) {
+                /* Wait for descriptors to free up rather than spin on a core the forwarder needs. */
+                nanosleep(&(struct timespec){0, 10 * 1000 * 1000}, NULL);
+                continue;
+            }
             perror("forwarder-load: accept");
             return 2;
         }
