@@ -3344,6 +3344,42 @@ class BuildCommandTest {
                 "Some templates failed to build: tpl-a, tpl-b")), recorded.events());
     }
 
+    /** A VM build sets no {@code raw.lxc}: its root's {@code noatime} comes from its fstab (#3026). */
+    @Test
+    void aVmBuildSetsNoRawLxc(@TempDir Path tmp) {
+        InitCommandTest.withHome(tmp, () -> {
+            var daemon = new FakeIncusDaemon()
+                    .pool("default", "btrfs")
+                    .network("incusbr0", Map.of("ipv4.address", "10.1.2.1/24"))
+                    .servesExecs();
+            var configAtStart = new AtomicReference<io.hyperfoil.tools.jjq.value.JqValue>();
+            var cmd = new BuildCommand() {
+                @Override dev.incusspawn.baseimage.BaseImageReleases baseImageReleases(String imageUrl) { return null; }
+
+                @Override dev.incusspawn.lifecycle.BuildAccounts.Started startBuild(String buildName, ImageDef def, Map<String, ImageDef> defs) {
+                    configAtStart.set(daemon.instance(buildName));
+                    throw new IllegalStateException("stop at the first start");
+                }
+            };
+            cmd.incus = daemon.client();
+            cmd.yes = true;
+            cmd.toolDefLoader = new dev.incusspawn.tool.ToolDefLoader();
+
+            var def = trusted("tpl-vm-test");
+            def.setType("vm");
+            def.setImage("images:fedora/44");
+
+            var recorded = RecordingOutput.during(() -> assertThrows(RuntimeException.class,
+                    () -> cmd.buildSingleImage(def, Map.of("tpl-vm-test", def))));
+
+            var atStart = configAtStart.get();
+            assertNotNull(atStart, () -> "startBuild should have been called: " + recorded.events());
+            // The VM path's own settings, which a container build never makes
+            assertEquals("false", atStart.path("config").path("security.secureboot").asText(), atStart.toString());
+            assertFalse(atStart.path("config").has("raw.lxc"), atStart.toString());
+        });
+    }
+
     /**
      * A container build from scratch sets its security config and {@code /dev/net/tun} before the
      * first start so Incus idmaps the rootfs once and never stops and restarts mid-build.
@@ -3393,7 +3429,7 @@ class BuildCommandTest {
             assertEquals(dev.incusspawn.config.HostResourceSetup.RAW_IDMAP, config.path("raw.idmap").asText());
             assertEquals("165536", config.path("security.idmap.size").asText());
             assertEquals("true", config.path("security.nesting").asText());
-            assertEquals("lxc.cap.drop =", config.path("raw.lxc").asText());
+            assertEquals(BuildCommand.CONTAINER_RAW_LXC, config.path("raw.lxc").asText());
             if (Platform.isLinux()) {
                 assertEquals("true", config.path("security.syscalls.intercept.setxattr").asText());
             }
