@@ -85,7 +85,8 @@ git fetch fix-login
 git branch -r --list 'fix-login/*'
 ```
 
-Compare the branch the agent used with yours, here `fix-login/main`, then take what you like with `git cherry-pick` or `git merge`:
+Compare the branch the agent used with yours, here `fix-login/main`, then take what you like with `git cherry-pick` or `git merge`.
+[Fetch and review](agent-commits.md#fetch-and-review) says how to tell which branch the agent used:
 
 ```shell
 git diff HEAD...fix-login/main
