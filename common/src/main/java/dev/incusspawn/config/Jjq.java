@@ -111,14 +111,9 @@ public final class Jjq {
         return YAML.writeValueAsString(config);
     }
 
-    /** Write a config file straight from the tree: no intermediate String. */
-    public static void writeYaml(java.nio.file.Path file, Object config) throws IOException {
-        YAML.writeValue(file, config);
-    }
-
-    /** As {@link #writeYaml(java.nio.file.Path, Object)}, opening with the schema modeline editors read. */
-    public static void writeYaml(java.nio.file.Path file, Object config, SchemaModeline modeline) throws IOException {
-        java.nio.file.Files.writeString(file, modeline.line() + "\n" + YAML.writeValueAsString(config));
+    /** As {@link #toYaml(Object)}, opening with the schema modeline editors read. */
+    public static String toYaml(Object config, SchemaModeline modeline) {
+        return modeline.line() + "\n" + YAML.writeValueAsString(config);
     }
 
     /**

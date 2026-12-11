@@ -1110,10 +1110,10 @@ User-defined tool YAMLs with proxy entries appear in the menu automatically.
 
 **Configuration**: `~/.config/incus-spawn/config.yaml` (owner-only permissions, `chmod 600`).
 CA key and certificate at `~/.config/incus-spawn/ca.key` and `~/.config/incus-spawn/ca.crt`.
-These files, `mcp.yaml` and `base-image-pin.yaml` are replaced whole (`OwnerOnlyFile.replace`): the temporary file is synced before the rename and its directory after it.
+These files, `mcp.yaml` and `base-image-pin.yaml` are replaced whole and durably through `HostFile` (design/host-files.md "Host files go through HostFile").
 Without the syncs a power loss soon after `isx account add` could leave the rename on disk but not the data, so an empty `config.yaml` and every account gone.
 A directory sync fails the save unless the file system does not sync directories (EINVAL), so a failing disk does not read as a durable save; under a locale that translates that error, such a file system fails the save too.
-The proxy's leaf certificates and keys skip both syncs (`OwnerOnlyFile.replaceUnsynced`): they are written inside a TLS handshake, and a leaf a power loss empties is minted again on its next use, so the syncs would add latency and protect nothing.
+The proxy's leaf certificates and keys skip both syncs (`remadeWhenLost()`): they are written inside a TLS handshake, and a leaf a power loss empties is minted again on its next use, so the syncs would add latency and protect nothing.
 Vertex AI users must have `gcloud` installed on the host and `gcloud auth login` completed — the proxy and `isx init` both shell out to `gcloud auth print-access-token`, which reads the gcloud user credential, not application-default credentials.
 
 ### Codex ChatGPT sessions stay on the host (#1332, experimental)

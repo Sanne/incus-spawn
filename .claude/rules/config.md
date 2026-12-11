@@ -1,6 +1,7 @@
 ---
 paths:
   - "common/src/main/java/dev/incusspawn/config/**"
+  - "common/src/main/java/dev/incusspawn/util/HostFile.java"
   - "common/src/main/java/dev/incusspawn/lifecycle/**"
   - "common/src/main/resources/images/**"
 ---
@@ -12,10 +13,12 @@ paths:
   `load()` itself warns of such a file through `Warnings`, once per output, so a caller never adds a warning of its own (#2848).
   A search path with neither `images/` nor `tools/`, or one that does not exist, is warned of by `SearchPaths.problems` whenever templates load, and `isx doctor` lists it.
   Code that changes and saves the file reads it with `SpawnConfig.loadToChange(again)`, which stops with `YamlErrors.friendly` before anything is asked and leaves the file as it is.
-- A file holding secrets (`config.yaml`, `mcp.yaml`, the CA's `ca.key`, the proxy's leaf keys under `certs/`) is written through `OwnerOnlyFile.replace`, never in place: a `0600` temporary file renamed over the link's target, so no reader sees half a file and no other user sees a byte.
-  The temporary file is synced before the rename and its directory after it; only a file its reader makes again when it is lost, such as the proxy's leaf certificates, may skip that through `OwnerOnlyFile.replaceUnsynced` (design/proxy.md "Configuration").
+- A file holding secrets (`config.yaml`, `mcp.yaml`, the CA's `ca.key`) is written through `HostFile.at(file).durable().followingLinks().ownerOnly().replace(...)`, never in place.
+  Only a file its reader makes again when it is lost may take `remadeWhenLost()` instead of `durable()` (design/host-files.md).
+  The proxy's leaf certificates and keys under `certs/` are such files, and take `remadeWhenLost().notFollowingLinks().ownerOnly()`: `CertStore` refuses a link in `certs/` instead of writing through it.
   `base-image-pin.yaml` holds no secret but is written the same way, since a truncated pin does not parse.
-  `CertStore` refuses a link in `certs/` instead of writing through it.
+- Before making again a file others rely on (the CA, the SSH key, a host route secret, `config.yaml`), hold proof it is gone: `HostFile.isAbsent` or `readIfPresent` answering empty, or a read that succeeded and showed it broken; never `!Files.exists`, which also answers false when it cannot tell.
+  Throw or warn with the `HostFile.Failure` as it is, never with advice worded by hand (design/host-files.md).
 - `ImageDef.loadAll()`: discovers all image definitions across resolution layers
 - `ToolDefLoader`: discovers tools across resolution layers
 - A key added to `ImageDef`, `ToolDef`, `McpConfig`, `SpawnConfig`, one of their entries or the `KEYS` of a raw `config.yaml` or `mcp.yaml` section needs a property, with a description, in its schema under `site/schema/` (`template.json`, `tool.json`, `mcp.json`, `config.json`), which editors read: `EditorSchemasTest` fails without it (design/templates.md "A schema for editors").

@@ -1,7 +1,7 @@
 package dev.incusspawn.config;
 
 import dev.incusspawn.Environment;
-import dev.incusspawn.OwnerOnlyFile;
+import dev.incusspawn.util.HostFile;
 import io.hyperfoil.tools.jjq.mapper.JqAnySetter;
 import io.hyperfoil.tools.jjq.mapper.JqConverter;
 import io.hyperfoil.tools.jjq.mapper.JqInclude;
@@ -388,9 +388,10 @@ public class McpConfig extends McpUndeclaredKeys {
         try {
             // Owner-only from the first byte, and swapped in whole: a session reading it meanwhile
             // sees the old policy or the new one, never an empty or half-written file.
-            OwnerOnlyFile.replace(file, ".mcp-", temp -> Jjq.writeYaml(temp, this, SchemaModeline.MCP));
+            HostFile.at(file).durable().followingLinks().ownerOnly().replace(Jjq.toYaml(this, SchemaModeline.MCP));
         } catch (IOException e) {
-            throw new RuntimeException("Failed to save " + file + ": " + e.getMessage(), e);
+            // A HostFile.Failure already names the file and what fixes it
+            throw new RuntimeException(e instanceof HostFile.Failure ? e.getMessage() : "Failed to save " + file + ": " + e.getMessage(), e);
         }
     }
 
