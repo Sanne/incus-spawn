@@ -102,6 +102,11 @@ That single fault surfaced in two directions and shaped several design choices:
   The terminfo check and install before an interactive `isx shell` (`InteractiveShell.TERMINFO_LIMIT`) are best effort: one cut off leaves the guest without the entry, and the shell opens.
   A VM's `networkctl reload` after its pending network file is pushed (`InstanceNetwork.EXEC_LIMIT`) counts as failed when cut off, so the push stays owed and is warned of.
   `isx doctor`'s DNS interception and TLS checks (`DoctorCommand.DNS_CHECK_LIMIT`, `TLS_CHECK_LIMIT`) report one cut off as a warning.
+  The diagnostics `isx doctor`, `isx vm status` and a failed build's report read in the first running instance, its memory, uptime, inotify limit and kernel log, are bounded too (`IncusDiagnostics.READ_LIMIT`).
+  An uptime or kernel log read cut off in `isx vm status` says it did not finish within that limit.
+  A kernel log read cut off in a failed build's report counts as not read, and the report leaves the kernel log out.
+  An inotify read cut off counts as not read: `isx doctor` says it could not read the limit, and a failed build's report leaves inotify out of its causes.
+  A memory read cut off falls back to what `/1.0/resources` reports, which has no swap, and a failed build's report then leaves memory out.
   `isx account reset-proofs`' delivery has its own limit too (design/accounts.md "Proof tokens: address and proof authorize credential injection (#1100, #1107)").
   An interactive `isx shell` has no operation to wait on, and Incus never times one out, so a link that went silent with isx still running held the session, and the guest's shell, forever (#1996).
   Its control fd's keepalive therefore also watches for silence: Incus answers each ping with a pong, so once `EXEC_SILENCE_LIMIT_MS` (50 s) passes with nothing received, the link is gone.
