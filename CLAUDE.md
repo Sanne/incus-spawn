@@ -494,6 +494,12 @@ Both native builds pass `-H:AbortOnMethodReachable=java.io.ObjectInputStream.rea
 Its staged builder makes the time limit, the input and the output each a choice, its sealed `Outcome` has an exit code only when the process exited, and it stops the whole tree whenever the process does not exit by itself, through `OwnSession.stop`.
 `SubprocessGateTest` fails a `ProcessBuilder` or `Runtime.exec` anywhere else; a file that cannot move yet is in its `EXEMPT` with why (design/host-processes.md).
 
+**isx writes and reads its own host files through `HostFile`** (#3114).
+Its staged builder makes durability, links, mode and replace-or-create each a choice, and every failure names the file and the command that fixes it.
+A read answers empty only when the file is absent, and code that makes again a file others rely on must hold that proof first.
+`HostFileGateTest` fails a write through `Files.write*`, an output stream or writer, `createLink` or `ATOMIC_MOVE` anywhere else, though not yet one through `FileChannel.open`, `Files.newByteChannel` or `Files.copy`.
+A file that cannot move yet is in its `EXEMPT` with why (design/host-files.md).
+
 **A test waits through `Eventually`, never a loop of its own that sleeps** (#2686).
 A loop whose pause is the test says so with a `// pause is the test:` comment on the pause's line.
 `PollingLoopGateTest` enforces it in the test sources of every module (design/testing.md "Waiting for another thread or process").
