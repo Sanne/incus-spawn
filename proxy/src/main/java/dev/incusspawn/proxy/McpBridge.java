@@ -640,7 +640,8 @@ final class McpBridge {
                 }
             });
             send(resp, ": " + instance + "\n\n", false);
-            while (!buffered.isEmpty()) send(resp, event(buffered.poll().line()), false);
+            // A stream that closed already would drop each line unsent: what is left stays kept for the next one.
+            while (!buffered.isEmpty() && !resp.closed() && !resp.ended()) send(resp, event(buffered.poll().line()), false);
         }
 
         private void fromChild(String line) {
