@@ -2603,10 +2603,29 @@ public class BuildCommand extends BaseCommand {
     }
 
     /**
+     * The liblxc hook that mounts a container's root {@code noatime} on every start (#3026).
+     * Incus mounts the root idmapped and {@code relatime}, whatever options the pool has; this
+     * bind remount, run before the guest's init, changes only that mount's atime flag. It runs the
+     * host's {@code sh} and {@code mount}, and {@code || true} keeps a refused remount from
+     * refusing the start, which a failing hook would do: the root then stays {@code relatime}.
+     * liblxc runs it as {@code sh -c "exec <value>"}, so the escaped {@code $} leaves the path to
+     * the inner shell, which reads it from the environment and never parses it as code.
+     */
+    static final String ROOT_NOATIME_HOOK =
+            "lxc.hook.mount = /bin/sh -c \"mount -o remount,bind,noatime \\\"\\$LXC_ROOTFS_MOUNT\\\" || true\"";
+
+    /**
+     * Every container template's {@code raw.lxc}, one key per line: no capability dropped
+     * (design/instances.md) and {@link #ROOT_NOATIME_HOOK}. Incus takes the value whole, so a
+     * second write of {@code raw.lxc} anywhere would replace both.
+     */
+    static final String CONTAINER_RAW_LXC = String.join("\n", "lxc.cap.drop =", ROOT_NOATIME_HOOK);
+
+    /**
      * Container-only security settings applied before a build starts: UID mapping (when building
-     * from scratch, before a parent copy carries it), nesting, capability retention, and setxattr
-     * interception on Linux. Sent in one PATCH before the first boot so Incus applies the idmap
-     * once and never restarts the build container.
+     * from scratch, before a parent copy carries it), nesting, capability retention, the
+     * {@code noatime} root, and setxattr interception on Linux. Sent in one PATCH before the first
+     * boot so Incus applies the idmap once and never restarts the build container.
      */
     static Map<String, Object> containerSecurityConfig(boolean includeRawIdmap) {
         var config = new LinkedHashMap<String, Object>();
@@ -2618,7 +2637,7 @@ public class BuildCommand extends BaseCommand {
         if (Platform.isLinux()) {
             config.put("security.syscalls.intercept.setxattr", "true");
         }
-        config.put("raw.lxc", "lxc.cap.drop =");
+        config.put("raw.lxc", CONTAINER_RAW_LXC);
         return config;
     }
 
