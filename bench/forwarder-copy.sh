@@ -53,6 +53,10 @@ for tool in gcc awk; do
     command -v "$tool" >/dev/null || { echo "forwarder-copy.sh needs $tool" >&2; exit 2; }
 done
 
+[ -r /proc/self/schedstat ] || [ -r /proc/self/sched ] || {
+    echo "forwarder-copy.sh needs /proc/<pid>/schedstat or /proc/<pid>/sched to read the forwarder's CPU" >&2
+    exit 2
+}
 HERE="$(cd "$(dirname "$0")" && pwd)"
 WORK="$(mktemp -d)"
 SERVER=""
