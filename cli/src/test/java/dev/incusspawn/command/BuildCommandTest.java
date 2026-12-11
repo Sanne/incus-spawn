@@ -36,6 +36,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
@@ -618,6 +620,48 @@ class BuildCommandTest {
             verify(incus, times(1)).rename(eq("tpl-minimal-rebuilding"), anyString());
             var log = assertDoesNotThrow(() -> Files.readString(Environment.buildFailureLogFile("tpl-minimal")));
             assertTrue(log.contains("Build interrupted"), log);
+        });
+    }
+
+    /**
+     * The exit hook claimed the failure and is still keeping the build when the build's thread
+     * fails: the thread waits for it, so a batch's next template does not start under its report.
+     */
+    @Test
+    void theBuildsThreadWaitsForTheExitHookKeepingItsFailure(@TempDir Path tmp) {
+        InitCommandTest.withHome(tmp, () -> {
+            var incus = mock(IncusClient.class);
+            when(incus.instanceMetadataOrThrow("tpl-minimal-rebuilding")).thenReturn(instance("container", Map.of()));
+            when(incus.scanSubvolumes()).thenReturn(Optional.empty());
+            when(incus.supportsVirtualMachines()).thenReturn(Optional.of(true));
+            var cmd = spy(new BuildCommand());
+            cmd.incus = incus;
+            cmd.yes = true;
+            var hookKeeping = new CountDownLatch(1);
+            var hookKept = new AtomicBoolean();
+            doAnswer(invocation -> {
+                hookKeeping.countDown();
+                // pause is the test: the build's thread must not return while the hook keeps the build
+                Thread.sleep(300);
+                hookKept.set(true);
+                return null;
+            }).when(incus).rename(eq("tpl-minimal-rebuilding"), anyString());
+            var hook = new Thread(cmd::reportInterruptedBuild);
+            doAnswer(invocation -> {
+                hook.start();
+                assertTrue(hookKeeping.await(10, TimeUnit.SECONDS));
+                throw new IncusException("Failed to install packages");
+            }).when(cmd).buildInto(any(), any(), anyString());
+            var imageDef = new ImageDef();
+            imageDef.setName("tpl-minimal");
+
+            var out = bothStreams(() -> assertThrows(BuildCommand.BuildFailedException.class,
+                    () -> cmd.buildSingleImage(imageDef, Map.of("tpl-minimal", imageDef))));
+            boolean keptBeforeReturn = hookKept.get();
+            assertDoesNotThrow(() -> hook.join(Duration.ofSeconds(10)));
+
+            assertTrue(keptBeforeReturn, "the build's thread returned while the exit hook was keeping its failure");
+            assertFalse(out.contains("Build failed for"), out);
         });
     }
 

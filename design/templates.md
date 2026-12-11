@@ -875,7 +875,9 @@ While a build instance exists and isx is at a terminal, `BuildInterrupt` takes t
 So an interrupt still ends the process with a failure report, and outside a build, at a prompt before it starts and off a terminal, Ctrl+C acts at once.
 An interrupt can fail the build twice at once, since the build's own exec fails too.
 So the first of the hook and the build's thread to claim the failure reports it and keeps the instance, and the other says nothing (`BuildCommand.FailureHandling`, #3137).
-The hook waits up to `FAILURE_HANDLING_WAIT` for a failure the build's thread claimed, so the exit does not cut its keeping short; a wedged Incus cannot hold the exit longer, and the hook then warns that the build may be left under either name.
+The hook waits up to `FAILURE_HANDLING_WAIT` for a failure the build's thread claimed, so the exit does not cut its keeping short.
+A wedged Incus cannot hold the exit longer, and the hook then warns that the build may be left under either name.
+The build's thread likewise waits for a failure the hook claimed, so a run of several templates does not start the next one while the hook still reports and keeps this one.
 Git preparing a repository runs in a session of its own (`GitProcess`, #1425), out of the terminal's process group, so the first Ctrl+C does not reach it either.
 So do the `tar`, `unzip` and `chmod` that tool setup runs on the host (`YamlToolSetup`).
 Out of that group, the Ctrl+C that does end isx no longer stops them, so `OwnSession.start` has a shutdown hook stop them and their helpers, SIGTERM then SIGKILL, as `GitProcess` does after a stall, in one bounded pass (a process even SIGKILL cannot end, on a hung mount, must not hold the exit), and stops at once one that a still-running build thread starts meanwhile; a SIGKILL of isx leaves them to finish alone.
