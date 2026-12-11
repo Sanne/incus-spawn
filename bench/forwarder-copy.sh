@@ -36,7 +36,9 @@ for arg in "$@"; do
     esac
 done
 [ "${#SOURCES[@]}" -gt 0 ] || { sed -n '4,23p' "$0" >&2; exit 2; }
-command -v gcc >/dev/null || { echo "forwarder-copy.sh needs gcc" >&2; exit 2; }
+for tool in gcc awk; do
+    command -v "$tool" >/dev/null || { echo "forwarder-copy.sh needs $tool" >&2; exit 2; }
+done
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 WORK="$(mktemp -d)"
@@ -59,7 +61,14 @@ cpu_us() {
     # The first field of schedstat is the time a thread ran on a CPU, in nanoseconds, user and
     # system alike; /proc/<pid>/stat counts in clock ticks, too coarse for a phase of milliseconds.
     # Every thread's is summed, so a variant that copies on threads of its own is counted whole.
-    awk '{ ns += $1 } END { printf "%d\n", ns / 1000 }' /proc/"$1"/task/*/schedstat
+    # A kernel without CONFIG_SCHEDSTATS, the appliance's among them, has no schedstat; its
+    # /proc/<pid>/task/*/sched (CONFIG_SCHED_DEBUG) gives the same time as se.sum_exec_runtime,
+    # in milliseconds to the nanosecond.
+    if [ -r "/proc/$1/schedstat" ]; then
+        awk '{ ns += $1 } END { printf "%d\n", ns / 1000 }' /proc/"$1"/task/*/schedstat
+    else
+        awk '$1 == "se.sum_exec_runtime" { ms += $3 } END { printf "%d\n", ms * 1000 }' /proc/"$1"/task/*/sched
+    fi
 }
 
 wait_for_socket() {
