@@ -1,6 +1,7 @@
 package dev.incusspawn.command;
 
 import dev.incusspawn.BuildInfo;
+import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.proxy.ProxyConfig;
 import dev.incusspawn.proxy.ProxyHealthCheck.ProxyInfo;
@@ -16,6 +17,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -116,5 +118,28 @@ class StatusCommandOutputTest {
         assertEquals(List.of(
                 new RecordingOutput.Event(RecordingOutput.Kind.RESULT, "VM not running"),
                 new RecordingOutput.Event(RecordingOutput.Kind.ERROR, "Incus not reachable: no socket")), recorded.events());
+    }
+
+    /**
+     * The kernel log and uptime {@code isx vm status} shows are what a running instance's root
+     * printed, so they are shown as text that cannot drive the terminal (#3159).
+     */
+    @Test
+    void vmStatusShowsGuestTextThatCannotDriveTheTerminal() {
+        var daemon = new FakeIncusDaemon()
+                .instance("box", "container", "Running", Map.of())
+                .execOutput("dmesg", "\033]0;owned\007\033[2Jkernel line\nprogress\rsecond line\n")
+                .execOutput("/proc/uptime", "\033[2J3600.5 7200.1\n");
+        var recorded = new RecordingOutput();
+        assertEquals(0, VmCommand.Status.report("VM running", daemon.client(), recorded));
+        var shown = String.join("\n", recorded.resultLines());
+        assertFalse(shown.contains("\033"), shown);
+        assertFalse(shown.contains("\007"), shown);
+        assertTrue(recorded.resultLines().contains("  kernel line"), shown);
+        assertTrue(recorded.resultLines().contains("  second line"), "a carriage return keeps the indent: " + shown);
+        var uptime = recorded.resultLines().stream().filter(l -> l.startsWith("Uptime: ")).toList();
+        assertEquals(1, uptime.size(), shown);
+        // The escape makes the uptime unparseable: its error text quotes the guest's, shown cleaned
+        assertTrue(uptime.getFirst().startsWith("Uptime: (error: ") && uptime.getFirst().contains("\"3600.5\""), shown);
     }
 }

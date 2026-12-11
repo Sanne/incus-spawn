@@ -151,7 +151,10 @@ public class VmCommand extends BaseCommand {
             return CommandResult.valueOf(report(VmManager.status(), RuntimeServices.incus(), BuildOutput.bound()));
         }
 
-        /** Report the VM's status and Incus's diagnostics as results; 1, with the reason an error, when Incus is unreachable. */
+        /**
+         * Report the VM's status and Incus's diagnostics as results, the diagnostics as guest text;
+         * 1, with the reason an error, when Incus is unreachable.
+         */
         static int report(String vmStatus, IncusClient incus, Output output) {
             var out = output.results();
             out.println(vmStatus);
@@ -162,7 +165,8 @@ public class VmCommand extends BaseCommand {
             }
             var pool = incus.findCowPool();
             out.println();
-            out.println(new IncusDiagnostics(incus).getSystemDiagnostics(pool));
+            // The kernel log and uptime are what a running instance's root printed (#3159)
+            out.println(BuildOutput.guestText(new IncusDiagnostics(incus).getSystemDiagnostics(pool)));
             out.println("(full VM log at " + Environment.vmLogFile() + ")");
             return exitCode(connError);
         }
