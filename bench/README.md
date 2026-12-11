@@ -715,6 +715,21 @@ where its median is a tenth worse and the ranges do not overlap. Raw values and 
 `~/.cache/incus-spawn/launcher-compare/<time>/`. It changes the Mac's VM and leaves it under the new
 build. Run it on an otherwise idle Mac, on mains power.
 
+## The Guest Forwarder's Copy Loop (`forwarder-copy.sh`)
+
+Measures `appliance/forwarder/isx-vsock-forwarder.c` and variants of it side by side (#3113), with
+no VM: each source is compiled as `appliance/build.sh` compiles it and run in its `--listen-unix`
+mode in front of `forwarder-load.c`'s server. Each round runs every source in rotating order through
+a 1 GiB download, a 1 GiB upload and 2000 short echo connections, one at a time and 32 at a time,
+and records the client's wall time and the forwarder's CPU time.
+
+```shell
+bench/forwarder-copy.sh --rounds=5 appliance/forwarder/isx-vsock-forwarder.c /tmp/variant.c
+```
+
+Unix sockets on both sides leave vsock's own cost out, and splice from a vsock socket cannot be
+tried this way. Run it on an idle machine; on a shared one the wall times vary by a factor of two.
+
 ## File Layout
 
 ```
@@ -728,6 +743,8 @@ bench/
   vm-disk-bus.sh          # A VM root disk's bus and cache mode, measured in the guest
   vm-disk-cache.sh        # A VM disk's io.cache per context: /tmp, branches, a build, a template
   slow-disk-build.sh      # Whole template builds on emulated slow disks, with and without guest flushes
+  forwarder-copy.sh       # The guest forwarder's copy loop and variants of it, over Unix sockets
+  forwarder-load.c        # Its load: the target server and the bulk and short-connection clients
   isxbench.py             # Shared helper: run a command to a usable shell prompt or a screen
   proxy-health.hf.yaml    # Constant-rate profile (--load=constant, default)
   proxy-saturate.hf.yaml  # Closed-loop /health ladder (--load=saturate)
