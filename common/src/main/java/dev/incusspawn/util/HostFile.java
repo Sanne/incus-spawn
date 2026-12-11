@@ -522,7 +522,7 @@ public final class HostFile {
                 var temp = written(target, content);
                 try {
                     Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-                    if (durable) forceDirectory(target.getParent());
+                    if (durable) forceDirectory(target.getParent().toRealPath());
                 } finally {
                     Files.deleteIfExists(temp);
                 }
@@ -556,7 +556,7 @@ public final class HostFile {
                 } finally {
                     Files.deleteIfExists(temp);
                 }
-                if (durable) forceDirectory(target.getParent());
+                if (durable) forceDirectory(target.getParent().toRealPath());
                 return true;
             } catch (IOException e) {
                 throw failure("write", target, e);
