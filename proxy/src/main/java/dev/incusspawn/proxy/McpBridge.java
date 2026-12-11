@@ -62,7 +62,7 @@ import java.util.function.Supplier;
  * reaches a later one that reuses its id (#3107). A response to a request of {@code isx mcp} that finds no
  * room is answered 429 ({@link #RESPONSE_REFUSED}), and {@code isx mcp} is sent an error for its request in its place,
  * since no client sends a response again. GET opens the stream for
- * server notifications (one at a time; a new one replaces the old). DELETE ends the session.
+ * server notifications and {@code isx mcp}'s own requests to the client (one at a time; a new one replaces the old). DELETE ends the session.
  * An unknown or ended session is 404, which tells the client to {@code initialize} again.
  */
 final class McpBridge {
