@@ -603,7 +603,8 @@ The pieces, and why each is the way it is:
   More than one `Host` or secret header is a 400, as for a host route, so the secret checked is the only one the request carries.
 - *What serves it: a host `isx mcp` per instance.*
   The MCP server lives in the CLI, which the proxy (a separate binary, the only one with Vert.x) cannot run in process; moving it would move most of `cli` into `common`.
-  So `McpBridge` speaks MCP's Streamable HTTP and runs `isx mcp --caller-instance <name>` per session, bridging each POSTed message to a line on its stdin and each line back to the POST that asked, by JSON-RPC id.
+  So `McpBridge` speaks MCP's Streamable HTTP and runs `isx mcp --caller-instance <name>` per session, bridging each POSTed message to a line on its stdin and each line back to the POST that asked.
+  It matches an answer by the id the bridge gave the request, and answers the POST under the client's own id.
   Anything else (notifications) goes to the GET stream.
   The `isx` is the one beside `isx-proxy`, else `~/.local/bin/isx`, else PATH.
   The child re-checks the stamp before serving.
@@ -611,9 +612,11 @@ The pieces, and why each is the way it is:
 - *What waits for the process is bounded.*
   The process reads its stdin one line at a time, and the proxy answers a notification 202 as soon as it is queued, so a guest posting faster than the process reads would grow the shared proxy's heap until every instance lost its proxy.
   So a session holds at most `McpBridge.MAX_QUEUED` messages, and `MAX_QUEUED_BYTES` of them, that the process has not read, and at most `MAX_PENDING` requests waiting for answers.
-  A message past any of these bounds is answered 429, and nothing of it is queued.
+  A message past any of these bounds is answered 429, and nothing of it is queued, except a `notifications/cancelled`.
   Only a backlog the process has not read adds `Retry-After`, since a request waiting for its answer may hold its slot for as long as its tool runs.
-  A response, a `notifications/cancelled` or `notifications/initialized` may pass both bounds by `RESERVED_QUEUED` and `RESERVED_QUEUED_BYTES`, since a client never sends a refused cancel again.
+  A response, a `notifications/cancelled` or `notifications/initialized` may pass both bounds by `RESERVED_QUEUED` and `RESERVED_QUEUED_BYTES`, since each frees what waits rather than adding to it.
+  A `notifications/cancelled` is always answered 202 and frees its request's slot, since sent again it would find no request waiting.
+  One the reserve has no room for is logged and never reaches `isx mcp`, so that request's tool runs on until it ends.
   A request frees its slot when its POST's connection closes or when the client cancels it, a cancelled POST ending with no response, so requests isx mcp never answers do not lock the session out.
   429 rather than 503, because the backlog is the caller's own: its session alone has one process, and other instances are not slowed.
   What it gives up: a coordinator that sends many large messages at once gets some of them refused, and must send them again.
@@ -622,6 +625,14 @@ The pieces, and why each is the way it is:
   MCP's Streamable HTTP says a disconnection should not by itself cancel a request, so that a client can resume the stream; the bridge gives no event ids to resume from, so the answer could never reach anyone.
   A request whose id is that of one still waiting is answered 409 and not sent, since the answer could reach only one of the two POSTs and the other would wait outside `MAX_PENDING`.
   What it gives up: a coordinator whose connection drops during a long `exec` loses the command as well as its answer.
+- *An answer reaches only the request it was written for* (#3107).
+  The bridge forgets a request as soon as its POST is abandoned or cancelled, while `isx mcp` may already have written that request's answer.
+  A client request reaches `isx mcp` under a new id of the bridge's own, and its answer goes back under the client's id.
+  So when the client reuses an id, the old answer finds no request waiting for it and is dropped.
+  Keeping the client's id reserved instead would not work, since `isx mcp` never answers a request it cancelled.
+  The client's `notifications/cancelled` is passed on under the bridge's id, and only while its request still waits.
+  The ids of the requests `isx mcp` sends the client are not rewritten.
+  What it gives up: the ids in `isx mcp`'s own log are not the ones the client sent.
 - *One process per instance.*
   A new `initialize` from an instance ends its previous process first (SIGTERM, then SIGKILL after 10 s) and only then starts the next.
   Two processes serving one instance session would each count only the instances in their own registry against `max-instances`: a coordinator could multiply its cap by opening connections.

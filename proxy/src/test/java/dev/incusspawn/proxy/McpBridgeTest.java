@@ -69,13 +69,15 @@ class McpBridgeTest {
      * Answers each request with {@code {"method":..., "instance":...}}; "notify" also notifies.
      * "stall" writes {@code <pids>.stall} before it stalls, and "ignore" is never answered, its id
      * appended to {@code <pids>.ignored} once read. A cancellation's request id is appended to
-     * {@code <pids>.cancelled}.
+     * {@code <pids>.cancelled}. "hold" is not answered until the next "late" is read, which answers
+     * the held one first; its id is appended to {@code <pids>.ignored} too.
      */
     private static final String STAND_IN = """
             echo $$ >> "$2"
             id_re='.*"id":([0-9]+)'
             method_re='.*"method":"([^"]*)"'
             request_id_re='.*"requestId":([0-9]+)'
+            held=
             while IFS= read -r line; do
               id=; method=
               if [[ $line =~ $id_re ]]; then id=${BASH_REMATCH[1]}; fi
@@ -86,6 +88,11 @@ class McpBridgeTest {
               if [ "$method" = slow ]; then sleep 1; fi
               if [ "$method" = stall ]; then : > "$2.stall"; sleep 20 & wait $!; fi
               if [ "$method" = ignore ]; then echo "$id" >> "$2.ignored"; continue; fi
+              if [ "$method" = hold ]; then held=$id; echo "$id" >> "$2.ignored"; continue; fi
+              if [ "$method" = late ] && [ -n "$held" ]; then
+                printf '{"jsonrpc":"2.0","id":%s,"result":{"method":"hold","instance":"%s"}}\n' "$held" "$1"
+                held=
+              fi
               if [ "$method" = notifications/cancelled ] && [[ $line =~ $request_id_re ]]; then
                 echo "${BASH_REMATCH[1]}" >> "$2.cancelled"
               fi
@@ -533,7 +540,9 @@ class McpBridgeTest {
         } finally {
             own.close().toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
         }
-        Eventually.await("isx mcp is told the request is cancelled", () -> cancelledIds().contains("9"));
+        // Under the id isx mcp read the request with, which is the bridge's own
+        var readAs = Files.readAllLines(ignored()).getFirst();
+        Eventually.await("isx mcp is told the request is cancelled", () -> cancelledIds().contains(readAs));
         // A request answered before its client left is not cancelled.
         var answered = ownClient();
         try {
@@ -548,7 +557,42 @@ class McpBridgeTest {
         // Read after any cancellation the close above could have caused, so none is missed.
         assertEquals(2, post(session, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}")
                 .messages().getFirst().path("id").asInt(0));
-        assertEquals(List.of("9"), cancelledIds(), "once, and only for the request nobody answered");
+        assertEquals(List.of(readAs), cancelledIds(), "once, and only for the request nobody answered");
+    }
+
+    @Test
+    void anAnswerToAnAbandonedRequestNeverReachesALaterOneReusingItsId() throws Exception {
+        var session = initialize();
+        var own = ownClient();
+        try {
+            onClient(() -> own.request(options(HttpMethod.POST, McpBridge.PATH, SECRET, session))
+                    .compose(req -> req.send(Buffer.buffer("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"hold\"}"))));
+            Eventually.await("isx mcp has read the request", () -> ignoredCount() == 1);
+        } finally {
+            own.close().toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+        }
+        Eventually.await("isx mcp is told the request is cancelled", () -> !cancelledIds().isEmpty());
+        // isx mcp answers the abandoned request only once it has read this one, which reuses its id
+        var reply = post(session, "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"late\"}");
+        assertEquals(200, reply.status(), reply.body());
+        var answer = reply.messages().getFirst();
+        assertEquals("late", answer.path("result").pathText("method", ""), reply.body());
+        assertEquals(7, answer.path("id").asInt(0), "the answer carries the client's id");
+        // An id isx mcp never sees still comes back as the client sent it
+        var named = post(session, "{\"jsonrpc\":\"2.0\",\"id\":\"seven\",\"method\":\"tools/list\"}");
+        assertEquals("\"seven\"", named.messages().getFirst().path("id").toJsonString(), named.body());
+    }
+
+    @Test
+    void aCancellationOfARequestThatNoLongerWaitsIsNotPassedOn() throws Exception {
+        var session = initialize();
+        assertEquals(200, post(session, "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/list\"}").status());
+        // Answered already: its id could be one isx mcp was sent for another request
+        assertEquals(202, post(session, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\","
+                + "\"params\":{\"requestId\":1}}").status());
+        // Read after the cancellation would have been, so it is not missed
+        assertEquals(200, post(session, "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/list\"}").status());
+        assertEquals(List.of(), cancelledIds());
     }
 
     /** A client of its own, whose connections close when it does. */

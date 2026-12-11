@@ -1,6 +1,7 @@
 package dev.incusspawn.proxy;
 
 import dev.incusspawn.config.Jjq;
+import io.hyperfoil.tools.jjq.value.JqNumber;
 import io.hyperfoil.tools.jjq.value.JqObject;
 import io.hyperfoil.tools.jjq.value.JqValue;
 import io.hyperfoil.tools.jjq.value.JqValues;
@@ -54,7 +55,9 @@ import java.util.function.Supplier;
  * {@code Retry-After}), or {@link #MAX_PENDING} requests wait for answers already ({@link #WAITING},
  * without one, since a slot frees only when an answer comes, its client leaves or it is cancelled). A request reusing
  * the id of one still waiting is answered 409 ({@link #ID_IN_USE}), and a request whose client leaves is cancelled in
- * {@code isx mcp} as the client would have cancelled it. GET opens the stream for
+ * {@code isx mcp} as the client would have cancelled it. Each request reaches {@code isx mcp} under an id of the
+ * bridge's own, and its answer goes back under the client's, so an answer to an abandoned or cancelled request never
+ * reaches a later one that reuses its id (#3107). GET opens the stream for
  * server notifications (one at a time; a new one replaces the old). DELETE ends the session.
  * An unknown or ended session is 404, which tells the client to {@code initialize} again.
  */
@@ -288,7 +291,7 @@ final class McpBridge {
                     return;
                 }
                 req.response().putHeader(SESSION_HEADER, session.id);
-                var refusal = session.request(message.getField("id"), line, req.response(), true);
+                var refusal = session.request((JqObject) message, req.response(), true);
                 if (refusal != null) refuseRequest(req, refusal);
             });
             return;
@@ -297,15 +300,13 @@ final class McpBridge {
         if (session == null) {
             refuse(req, 404, "no such MCP session; initialize again");
         } else if (isRequest) {
-            var refusal = session.request(message.getField("id"), line, req.response(), false);
+            var refusal = session.request((JqObject) message, req.response(), false);
             if (refusal != null) refuseRequest(req, refusal);
         } else {
-            var written = session.write(line, isReserved(message));
-            // A client never sends a refused cancel again, so its request's slot is freed either way.
-            if ("notifications/cancelled".equals(message.pathText("method", ""))) {
-                session.cancelled(message.path("params").path("requestId"));
-            }
-            if (written) req.response().setStatusCode(202).end();
+            var cancel = "notifications/cancelled".equals(message.pathText("method", ""));
+            // Accepted even when isx mcp could not be told: sent again, it would find no request waiting.
+            if (cancel) session.cancelled((JqObject) message);
+            if (cancel || session.write(line, isReserved(message))) req.response().setStatusCode(202).end();
             else tooMany(req, UNREAD);
         }
     }
@@ -425,8 +426,18 @@ final class McpBridge {
         return "event: message\ndata: " + message + "\n\n";
     }
 
-    /** A request waiting for its response. */
-    private record Pending(JqValue id, HttpServerResponse resp) {}
+    /**
+     * A request waiting for its response: the client's {@code id}, {@code key} its JSON text, and
+     * {@code bridgeId}, the one isx mcp was sent.
+     */
+    private record Pending(JqValue id, String key, long bridgeId, HttpServerResponse resp) {}
+
+    /** {@code message} with its field {@code name} set to {@code value}, its other fields as they were. */
+    private static JqObject withField(JqObject message, String name, JqValue value) {
+        var copy = JqObject.builder(message.size());
+        message.forEach((k, v) -> copy.put(k, k.equals(name) ? value : v));
+        return copy.build();
+    }
 
     /** One instance's session: its {@code isx mcp} process and the exchanges waiting on it. */
     final class Session {
@@ -436,8 +447,12 @@ final class McpBridge {
         private final LinkedBlockingQueue<byte[]> toChild = new LinkedBlockingQueue<>();
         /** The bytes in {@link #toChild}, under the session's lock. */
         private long queuedBytes;
-        /** By the JSON text of the request's id. */
+        /** By the JSON text of the client's id for the request. */
         private final Map<String, Pending> pending = new HashMap<>();
+        /** The JSON text of the client's id of each request in {@link #pending}, by the id isx mcp was sent. */
+        private final Map<Long, String> clientIds = new HashMap<>();
+        /** The last id isx mcp was sent in place of a client's: each request gets a new one. */
+        private long lastBridgeId;
         private final ArrayDeque<String> buffered = new ArrayDeque<>();
         private HttpServerResponse stream;
         private boolean ended;
@@ -500,10 +515,14 @@ final class McpBridge {
          * Otherwise why it was refused, answering and queuing nothing: {@link #WAITING} when
          * {@link #MAX_PENDING} requests wait already, {@link #UNREAD} when {@link #write} has no room,
          * {@link #ID_IN_USE} when a request with the same id still waits.
+         * isx mcp is sent the request under a new id of the bridge's own, never the client's: an
+         * answer isx mcp wrote for an earlier request with the client's id then finds no request
+         * waiting for it, rather than the later one (#3107).
          * A request whose client leaves before its answer is cancelled in isx mcp, as its client would.
          * An {@code initialize} whose client leaves before it learns the session's id ends the session.
          */
-        synchronized String request(JqValue id, String line, HttpServerResponse resp, boolean initialize) {
+        synchronized String request(JqObject message, HttpServerResponse resp, boolean initialize) {
+            var id = message.getField("id");
             if (ended) {
                 answer(resp, error(id, "isx mcp has ended; initialize again"));
                 return null;
@@ -513,18 +532,21 @@ final class McpBridge {
             var key = id.toJsonString();
             if (pending.containsKey(key)) return ID_IN_USE;
             if (pending.size() >= MAX_PENDING) return WAITING;
-            if (!write(line, false)) return UNREAD;
+            var bridgeId = lastBridgeId + 1;
+            if (!write(withField(message, "id", JqNumber.of(bridgeId)).toJsonString(), false)) return UNREAD;
+            lastBridgeId = bridgeId;
             beginEventStream(resp);
-            pending.put(key, new Pending(id, resp));
+            var waiting = new Pending(id, key, bridgeId, resp);
+            pending.put(key, waiting);
+            clientIds.put(bridgeId, key);
             // A client that left frees its slot, and isx mcp is told, as the client would have
             // told it: an exec nobody waits for must not run on.
             resp.closeHandler(v -> {
                 synchronized (Session.this) {
-                    var waiting = pending.get(key);
-                    if (waiting != null && waiting.resp() == resp) {
-                        pending.remove(key);
+                    if (pending.get(key) == waiting) {
+                        forget(waiting);
                         // MCP never cancels an initialize; ending the session below ends it.
-                        if (!initialize && !ended && !write(cancellation(id), true)) {
+                        if (!initialize && !ended && !write(cancellation(bridgeId), true)) {
                             ProxyLog.warn("isx mcp for " + instance + " was not told that request " + shortId(key)
                                     + " was abandoned: too many messages wait for it to read them");
                         }
@@ -537,14 +559,32 @@ final class McpBridge {
             return null;
         }
 
+        /** {@code waiting} no longer waits: its answer, should one come, goes nowhere. */
+        private void forget(Pending waiting) {
+            pending.remove(waiting.key());
+            clientIds.remove(waiting.bridgeId());
+        }
+
         /**
-         * The client cancelled request {@code id}: isx mcp may never answer it, so its slot is
-         * freed and its POST ended now, with no response, as MCP has a cancelled request end.
+         * The client's {@code notifications/cancelled}. isx mcp may never answer a cancelled
+         * request, so its slot is freed and its POST ended now, with no response, as MCP has a
+         * cancelled request end, and freed even when isx mcp could not be told: the cancel is
+         * accepted either way, since sent again it would find no request waiting. isx mcp is told
+         * under the id it was sent the request with. A cancellation of a request that no longer
+         * waits is not passed on: the client's id could be one isx mcp was sent for another request.
          */
-        synchronized void cancelled(JqValue id) {
-            if (id.isNull()) return;
-            var waiting = pending.remove(id.toJsonString());
-            if (waiting != null) send(waiting.resp(), null, true);
+        synchronized void cancelled(JqObject message) {
+            var params = message.path("params");
+            var requestId = params.path("requestId");
+            var waiting = requestId.isNull() ? null : pending.get(requestId.toJsonString());
+            if (waiting == null || !(params instanceof JqObject paramsObj)) return;
+            forget(waiting);
+            send(waiting.resp(), null, true);
+            if (!write(withField(message, "params",
+                    withField(paramsObj, "requestId", JqNumber.of(waiting.bridgeId()))).toJsonString(), true)) {
+                ProxyLog.warn("isx mcp for " + instance + " was not told that request " + shortId(waiting.key())
+                        + " was cancelled: too many messages wait for it to read them");
+            }
         }
 
         synchronized void openStream(HttpServerResponse resp) {
@@ -572,9 +612,15 @@ final class McpBridge {
             var response = !(message instanceof JqObject obj && obj.keys().contains("method")) && isResponse(message);
             synchronized (this) {
                 if (response) {
-                    // Its asker may have left; a response never goes to the stream.
-                    var waiting = pending.remove(message.getField("id").toJsonString());
-                    if (waiting != null) answer(waiting.resp(), line);
+                    // Its asker may have left; a response never goes to the stream. It goes back
+                    // under the id its client sent.
+                    var bridgeId = message.getField("id");
+                    var key = bridgeId instanceof JqNumber n && n.isIntegral() ? clientIds.get(n.longValue()) : null;
+                    var waiting = key == null ? null : pending.get(key);
+                    if (waiting != null) {
+                        forget(waiting);
+                        answer(waiting.resp(), withField((JqObject) message, "id", waiting.id()).toJsonString());
+                    }
                 } else if (stream != null) {
                     send(stream, event(line), false);
                 } else {
@@ -597,6 +643,7 @@ final class McpBridge {
             ProxyLog.info("MCP session for " + instance + " ended (isx mcp exit " + process.exitValue() + ")");
             pending.values().forEach(p -> answer(p.resp(), error(p.id(), "isx mcp ended before answering; initialize again")));
             pending.clear();
+            clientIds.clear();
             if (stream != null) send(stream, null, true);
             stream = null;
         }
@@ -609,7 +656,7 @@ final class McpBridge {
         }
 
         /** The {@code notifications/cancelled} a client sends for request {@code id}. */
-        private static String cancellation(JqValue id) {
+        private static String cancellation(long id) {
             var params = JqObject.builder(2).put("requestId", id)
                     .put("reason", "the client closed the connection it waited on").build();
             return JqObject.builder(3).put("jsonrpc", "2.0").put("method", "notifications/cancelled")
