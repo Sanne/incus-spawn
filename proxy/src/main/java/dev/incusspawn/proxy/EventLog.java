@@ -316,10 +316,12 @@ final class EventLog implements AutoCloseable {
                 foldFailures = 0;
             } catch (IOException | RuntimeException e) {
                 if (++foldFailures < MAX_FOLD_FAILURES) throw e instanceof IOException io ? io : new IOException(e);
-                foldFailures = 0;
-                dropped.addAndGet(lines(oldest));
-                // Gone before anything moves: one that survived a failed move would be folded next time, counted twice
+                // Gone before anything moves: one that survived a failed move would be folded next time, counted twice.
+                // Counted only once it is gone, so a delete that fails does not count the same lines again later
+                long lost = lines(oldest);
                 Files.delete(oldest);
+                foldFailures = 0;
+                dropped.addAndGet(lost);
             }
         });
     }
