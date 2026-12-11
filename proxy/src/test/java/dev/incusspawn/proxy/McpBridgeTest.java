@@ -67,10 +67,12 @@ class McpBridgeTest {
 
     /**
      * Answers each request with {@code {"method":..., "instance":...}}; "notify" also notifies.
-     * "stall" writes {@code <pids>.stall} before it stalls, and "ignore" is never answered, its id
+     * "stall" writes the pid of its {@code sleep} to {@code <pids>.stall} before it stalls, and "ignore" is never answered, its id
      * appended to {@code <pids>.ignored} once read. A cancellation's request id is appended to
      * {@code <pids>.cancelled}. "hold" is not answered until the next "late" is read, which answers
      * the held one first; its id is appended to {@code <pids>.ignored} too.
+     * "ask" sends the client the request {@code "s1"}, as sampling or
+     * elicitation would, and every answer it reads to that request is appended to {@code <pids>.answers}.
      */
     private static final String STAND_IN = """
             echo $$ >> "$2"
@@ -86,7 +88,11 @@ class McpBridgeTest {
                 printf '{"jsonrpc":"2.0","method":"notifications/isx/task_changed","params":{"task_id":"t1"}}\\n'
               fi
               if [ "$method" = slow ]; then sleep 1; fi
-              if [ "$method" = stall ]; then : > "$2.stall"; sleep 20 & wait $!; fi
+              if [ -z "$method" ] && [[ $line == *'"id":"s1"'* ]]; then echo "$line" >> "$2.answers"; continue; fi
+              if [ "$method" = ask ]; then
+                printf '{"jsonrpc":"2.0","id":"s1","method":"elicitation/create","params":{}}\\n'
+              fi
+              if [ "$method" = stall ]; then sleep 20 & echo $! > "$2.stall"; wait $!; fi
               if [ "$method" = ignore ]; then echo "$id" >> "$2.ignored"; continue; fi
               if [ "$method" = hold ]; then held=$id; echo "$id" >> "$2.ignored"; continue; fi
               if [ "$method" = late ] && [ -n "$held" ]; then
@@ -159,6 +165,11 @@ class McpBridgeTest {
         Files.deleteIfExists(stalled());
         Files.deleteIfExists(ignored());
         Files.deleteIfExists(cancelledFile());
+        Files.deleteIfExists(answersFile());
+    }
+
+    private static Path answersFile() {
+        return Path.of(pids + ".answers");
     }
 
     private static Path cancelledFile() {
@@ -430,13 +441,63 @@ class McpBridgeTest {
     }
 
     @Test
-    void onlyAResponseCancellationOrInitializedIsReserved() {
-        assertTrue(McpBridge.isReserved(JqValues.parseStrict("{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{}}")));
-        assertTrue(McpBridge.isReserved(JqValues.parseStrict("{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{}}")));
+    void aResponseRefusedForWantOfRoomIsAnsweredToIsxMcpWithAnError() throws Exception {
+        var session = initialize();
+        assertEquals(200, post(session, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ask\"}").status());
+        onClient(() -> client.request(options(HttpMethod.POST, McpBridge.PATH, SECRET, session))
+                .compose(req -> req.send(Buffer.buffer("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"stall\"}"))));
+        Eventually.await("the stand-in stalls", () -> Files.exists(stalled()) && !Files.readString(stalled()).isBlank());
+        // Fill the backlog, then its reserve, with messages the process has not read
+        var notification = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/pad\",\"params\":{\"pad\":\""
+                + "x".repeat(1024) + "\"}}";
+        int accepted = 0;
+        while (post(session, notification).status() == 202) {
+            assertTrue(++accepted <= McpBridge.MAX_QUEUED + 128, "no more than the count bound: " + accepted);
+        }
+        // A cancel is always accepted now, and queued only for a request that waits; initialized takes the reserve
+        int reserved = 0;
+        while (post(session, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}").status() == 202) {
+            assertTrue(++reserved <= McpBridge.RESERVED_QUEUED + 1, "no more than the reserve: " + reserved);
+        }
+        var refused = post(session, "{\"jsonrpc\":\"2.0\",\"id\":\"s1\",\"result\":{\"action\":\"accept\"}}");
+        assertEquals(429, refused.status(), refused.body());
+        assertTrue(refused.body().contains(McpBridge.RESPONSE_REFUSED), refused.body());
+        ProcessHandle.of(Long.parseLong(Files.readString(stalled()).strip())).ifPresent(ProcessHandle::destroy);
+        Eventually.await("isx mcp is told its request failed", java.time.Duration.ofSeconds(30),
+                () -> Files.exists(answersFile()));
+        var answers = Files.readAllLines(answersFile());
+        assertEquals(1, answers.size(), "one answer: " + answers);
+        var answer = JqValues.parseStrict(answers.getFirst());
+        assertEquals("s1", answer.pathText("id", ""));
+        assertFalse(answer.path("error").isNull(), answers.getFirst());
+        assertNull(refused.headers().get("Retry-After"), "sending it again would not help");
+        // Sent again, it is no longer awaited: accepted and dropped, so a request after it finds one answer still
+        assertEquals(202, post(session, "{\"jsonrpc\":\"2.0\",\"id\":\"s1\",\"result\":{}}").status());
+        assertEquals(200, post(session, "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"ping\"}").status());
+        assertEquals(answers, Files.readAllLines(answersFile()));
+    }
+
+    @Test
+    void aResponseToARequestOfIsxMcpIsDeliveredAndAnyOtherIsDropped() throws Exception {
+        var session = initialize();
+        assertEquals(202, post(session, "{\"jsonrpc\":\"2.0\",\"id\":\"s1\",\"result\":{\"unasked\":true}}").status());
+        assertEquals(200, post(session, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ask\"}").status());
+        assertEquals(202, post(session, "{\"jsonrpc\":\"2.0\",\"id\":\"s1\",\"result\":{\"action\":\"accept\"}}").status());
+        Eventually.await("the response reaches isx mcp", () -> Files.exists(answersFile()));
+        // A request after it is read after it, so once answered nothing more is coming
+        assertEquals(200, post(session, "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"ping\"}").status());
+        assertEquals(List.of("{\"jsonrpc\":\"2.0\",\"id\":\"s1\",\"result\":{\"action\":\"accept\"}}"),
+                Files.readAllLines(answersFile()));
+    }
+
+    @Test
+    void onlyACancellationOrInitializedIsReserved() {
         assertTrue(McpBridge.isReserved(JqValues.parseStrict("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\"}")));
         assertTrue(McpBridge.isReserved(JqValues.parseStrict("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}")));
         assertFalse(McpBridge.isReserved(JqValues.parseStrict("{\"jsonrpc\":\"2.0\",\"id\":3}")),
                 "isx mcp drops a method-less message that is no response");
+        assertFalse(McpBridge.isReserved(JqValues.parseStrict("{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{}}")),
+                "a response is reserved only when isx mcp asked for it (Session.respond)");
         assertFalse(McpBridge.isReserved(JqValues.parseStrict("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/pad\"}")));
     }
 

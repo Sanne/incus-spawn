@@ -617,6 +617,10 @@ The pieces, and why each is the way it is:
   A response, a `notifications/cancelled` or `notifications/initialized` may pass both bounds by `RESERVED_QUEUED` and `RESERVED_QUEUED_BYTES`, since each frees what waits rather than adding to it.
   A `notifications/cancelled` is always answered 202 and frees its request's slot, since sent again it would find no request waiting.
   One the reserve has no room for is logged and never reaches `isx mcp`, so that request's tool runs on until it ends.
+  Only a response to a request `isx mcp` sent counts as a response, since the bridge records the ids of those; any other is answered 202 and dropped, as `isx mcp` would drop it.
+  A response that does not fit even the reserve is answered 429 (`RESPONSE_REFUSED`), and `isx mcp` is sent an error for its request in its place, past the bounds, so its tool call does not wait forever (#3102).
+  That error is as small as the id `isx mcp` wrote and each request is answered once, so what passes the bounds is no more than `isx mcp` asked.
+  What it gives up: the client's answer is lost, and the tool call that asked fails instead of retrying it.
   A request frees its slot when its POST's connection closes or when the client cancels it, a cancelled POST ending with no response, so requests isx mcp never answers do not lock the session out.
   429 rather than 503, because the backlog is the caller's own: its session alone has one process, and other instances are not slowed.
   What it gives up: a coordinator that sends many large messages at once gets some of them refused, and must send them again.
