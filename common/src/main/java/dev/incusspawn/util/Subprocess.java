@@ -42,6 +42,8 @@ public final class Subprocess {
 
     /** How long the output is still read after the process is gone, for what a daemon it left holds open. */
     static final Duration DRAIN = Duration.ofSeconds(2);
+    /** The longest {@link Ready#run} goes on once the process is to be stopped: the tree's stop, then the drain. */
+    static final Duration STOPPED_WITHIN = OwnSession.STOP_BOUND.plus(DRAIN);
     /** {@link #probe}'s time limit. */
     static final Duration PROBE_LIMIT = Duration.ofSeconds(5);
     /** {@link #probe}'s output limit. */

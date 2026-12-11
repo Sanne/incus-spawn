@@ -3,6 +3,7 @@ package dev.incusspawn.util;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -29,6 +30,8 @@ public final class OwnSession {
     private static final String HELD = "ISX_HELD_";
     private static final long TERM_MILLIS = 2_000;
     private static final long REAP_MILLIS = 5_000;
+    /** The longest {@link #stop} waits, past which it returns with what is left still running. */
+    static final Duration STOP_BOUND = Duration.ofMillis(TERM_MILLIS + REAP_MILLIS);
 
     /** What {@link #start} started and is still running: stopped when isx exits. */
     private static final Set<Process> RUNNING = ConcurrentHashMap.newKeySet();
