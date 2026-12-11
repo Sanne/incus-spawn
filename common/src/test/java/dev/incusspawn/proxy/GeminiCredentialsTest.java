@@ -45,7 +45,10 @@ class GeminiCredentialsTest {
         assertEquals(DOMAIN, selected.getFirst().domain());
         assertEquals("x-goog-api-key", selected.getFirst().headerName());
         assertEquals("gemini-test-work", selected.getFirst().computeHeaderValue());
-        assertEquals(Set.of(DOMAIN), ToolProxyResolver.resolvedDomains(reloaded));
+        var resolved = new java.util.HashSet<>(ToolProxyResolver.resolvedDomains(reloaded));
+        // The well-known Maven repositories' hosts are intercepted on every host
+        dev.incusspawn.config.MavenRepositories.WELL_KNOWN.forEach(e -> resolved.remove(e.domain()));
+        assertEquals(Set.of(DOMAIN), resolved);
         assertThrows(AccountResolver.UnknownAccountException.class,
                 () -> ToolProxyResolver.resolve(reloaded, TOOLS, Map.of("gemini", "removed")));
     }

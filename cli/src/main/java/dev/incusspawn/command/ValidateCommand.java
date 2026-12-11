@@ -173,8 +173,8 @@ public class ValidateCommand extends BaseCommand {
         ToolProxyResolver.hostRoutes(config, acrossAccounts, problems::add);
         config.exposedHostPorts().ports(problems::add);
         // The proxy's two passes: each entry's own shape, then against what the tools inject and isx caches
-        var repositories = config.mavenRepositories().entries(
-                ToolProxyResolver.repositoryDomainsTaken(ToolProxyResolver.handlerDomains(config.tree())), problems::add);
+        var repositories = config.mavenRepositories().cached(
+                ToolProxyResolver.repositoryDomainsTaken(config, acrossAccounts), problems::add);
         var mirrors = config.mavenMirrors().entries(problems::add);
         CachedRepositoryRules.check(repositories, mirrors, acrossAccounts, problems::add);
         config.confirmedCache().maxSize(problems::add);

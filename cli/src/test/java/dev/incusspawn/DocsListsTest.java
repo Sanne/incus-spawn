@@ -31,6 +31,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class DocsListsTest {
 
     private static final Path ROOT = Path.of("..");
+    private static final java.util.regex.Pattern CODE_URL = java.util.regex.Pattern.compile("`(https://[^`]+)`");
 
     @Test
     void everyCommandIsInTheReadmeTableAndTheCliReference() throws IOException {
@@ -83,6 +84,17 @@ class DocsListsTest {
             if (!table.contains("`" + tool.name() + "`")) missing.add(tool.name() + " (" + proxy.getConfigNamespace() + ")");
         }
         assertEquals(List.of(), missing, "credentialed tools not named in the README's credential table");
+    }
+
+    @Test
+    void theWellKnownMavenRepositoriesAreTheOnesTheConfigurationPageLists() throws IOException {
+        var list = section(Files.readString(ROOT.resolve("docs/CONFIGURATION.md")), "these well-known public repositories");
+        var listed = new TreeSet<String>();
+        var url = CODE_URL.matcher(list);
+        while (url.find()) listed.add(url.group(1));
+        var cached = new TreeSet<String>();
+        dev.incusspawn.config.MavenRepositories.WELL_KNOWN.forEach(e -> cached.add(e.url()));
+        assertEquals(cached, listed, "the Configuration page's list of the Maven repositories isx caches by default");
     }
 
     /** The names of the top-level commands of both platforms' top commands. */

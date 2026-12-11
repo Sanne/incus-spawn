@@ -492,7 +492,7 @@ Proxy caches, from instance traffic:
 - **Container image manifests**: from the same registries, so pulling a cached image does not count against Docker Hub's pull limit.
   The proxy confirms each one with a `HEAD` request carrying your token, which Docker Hub does not count as a pull.
   When the registry throttles or is down, the proxy serves a public tag at its last known version.
-- **Maven and Gradle artifacts**: release JARs, POMs and plugins from Maven Central, the Gradle plugin portal and the [repositories you declare](#more-maven-repositories).
+- **Maven and Gradle artifacts**: release JARs, POMs and plugins from Maven Central, the Gradle plugin portal, the [well-known repositories](#more-maven-repositories) and the repositories you declare.
   The proxy checks each against the upstream checksum, and checks it with upstream again as it ages.
   When the repository is unreachable, the proxy serves cached artifacts unconfirmed, so builds keep working offline.
 - **Gradle distributions**: verified against the `.sha256` file upstream publishes beside the distribution, and re-confirmed against it the same way.
@@ -570,13 +570,31 @@ Sonatype names such traffic that bypasses the cache as the usual cause of a limi
 
 ### More Maven repositories
 
+The proxy also caches these well-known public repositories, with no setup:
+
+- Google's Maven repository, at `https://dl.google.com/dl/android/maven2/`, where Gradle's `google()` points
+- Red Hat's, at `https://maven.repository.redhat.com/ga/` and `https://maven.repository.redhat.com/earlyaccess/all/`
+- Shibboleth's releases, at `https://build.shibboleth.net/maven/releases/`
+- Confluent's, at `https://packages.confluent.io/maven/`
+- Atlassian's, at `https://maven.artifacts.atlassian.com/`
+- Spring's milestones, at `https://repo.spring.io/milestone/`
+
+The proxy treats each as an entry below with `confirm: sidecar` and `replaces-releases: false`, so it confirms every hit with upstream first.
+
+To change how one of them is cached, declare it yourself, for example with a longer `fresh` and `max-stale`.
+An entry isx keeps replaces all of the defaults for its host.
+An entry isx ignores with a warning, such as a mistyped one, leaves them in place.
+
+The proxy intercepts all traffic of your instances to these hosts, the whole of `dl.google.com` included.
+So a tool that pins one of their certificates stops working there.
+
 The proxy caches artifacts from other Maven repositories once you declare them in `config.yaml`.
-Your builds then get the same cache and rate limit handling for Google's Maven repository, JitPack, Clojars or your company's repository manager.
+Your builds then get the same cache and rate limit handling for Clojars or your company's repository manager.
 Only `config.yaml` can declare one, never a template, since the cache serves every instance on the host.
 
 ```yaml
 maven-repositories:
-  - url: https://maven.google.com/
+  - url: https://repo.clojars.org/
     access: public
     confirm: sidecar           # or checksum-header, or etag-sha1
     replaces-releases: false
@@ -633,8 +651,8 @@ maven-mirrors:
     mirror: https://maven-central.storage-download.googleapis.com/maven2/
 ```
 
-`repository` names a repository the proxy caches: one of Maven Central's two names, the Gradle plugin portal, or a public repository you declared above.
-Central's two names are separate repositories, so a mirror for both needs two entries.
+`repository` names a repository the proxy caches: one of Maven Central's two names, the Gradle plugin portal, a well-known one or a public one you declared.
+Central's two names are separate repositories, so mirroring both needs two entries.
 Only `config.yaml` can name a mirror, never a template.
 A private repository, or one that replaces releases, cannot take a mirror.
 

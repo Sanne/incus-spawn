@@ -1781,8 +1781,8 @@ public class DoctorCommand extends BaseCommand {
         var mirrors = config.mavenMirrors().entries(ignored -> {});
         if (mirrors.isEmpty()) return List.of();
         var acrossAccounts = ToolProxyResolver.resolveAcrossAccounts(config, ToolProxyResolver.proxyToolSetups(config));
-        var repositories = config.mavenRepositories().entries(
-                ToolProxyResolver.repositoryDomainsTaken(ToolProxyResolver.handlerDomains(config.tree())), ignored -> {});
+        var repositories = config.mavenRepositories().cached(
+                ToolProxyResolver.repositoryDomainsTaken(config, acrossAccounts), ignored -> {});
         return dev.incusspawn.proxy.CachedRepositoryRules.usedMirrors(repositories, mirrors, acrossAccounts, ignored -> {});
     }
 

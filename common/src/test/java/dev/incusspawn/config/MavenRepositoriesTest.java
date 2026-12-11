@@ -125,8 +125,53 @@ class MavenRepositoriesTest {
     }
 
     @Test
-    void theDomainsAreThoseOfTheEntriesKept() {
-        var raw = List.of(entry(), entry("url", "https://maven.google.com/other/"), entry("access", "secret"));
-        assertEquals(Set.of("maven.google.com"), MavenRepositories.of(raw).domains(MavenRepositories.builtInTaken()));
+    void theDomainsAreThoseOfTheRepositoriesCached() {
+        var raw = List.of(entry("url", "https://maven.example.com/"), entry("url", "https://maven.example.com/other/"),
+                entry("url", "https://bad.example.com/", "access", "secret"));
+        var expected = new java.util.HashSet<>(Set.of("maven.example.com"));
+        MavenRepositories.WELL_KNOWN.forEach(e -> expected.add(e.domain()));
+        assertEquals(expected, MavenRepositories.of(raw).domains(MavenRepositories.builtInTaken()));
+    }
+
+    private List<String> cachedUrls(Object raw, Set<String> taken) {
+        return MavenRepositories.of(raw).cached(taken, warnings::add).stream().map(MavenRepositories.Entry::url).toList();
+    }
+
+    private static final List<String> WELL_KNOWN_URLS = MavenRepositories.WELL_KNOWN.stream()
+            .map(MavenRepositories.Entry::url).toList();
+
+    @Test
+    void theWellKnownRepositoriesAreCachedWithNothingInConfigYaml() {
+        assertEquals(WELL_KNOWN_URLS, cachedUrls(null, MavenRepositories.builtInTaken()));
+        assertEquals(List.of(), warnings);
+        assertTrue(WELL_KNOWN_URLS.contains("https://maven.repository.redhat.com/ga/"));
+        for (var e : MavenRepositories.WELL_KNOWN) {
+            assertTrue(e.wellKnown() && !e.isPrivate() && !e.replacesReleases(), e.toString());
+            assertEquals(MavenRepositories.Confirm.SIDECAR, e.confirm(), e.toString());
+            assertEquals(Duration.ZERO, e.fresh(), "every hit confirmed first, as a declared entry's");
+            assertEquals(Duration.ZERO, e.maxStale(), e.toString());
+        }
+    }
+
+    @Test
+    void anEntryOnAWellKnownHostReplacesEveryDefaultOnThatHost() {
+        var urls = cachedUrls(List.of(entry("url", "https://maven.repository.redhat.com/ga/", "fresh", "2h")),
+                MavenRepositories.builtInTaken());
+        assertEquals(List.of(), warnings, "a well-known host is not taken");
+        assertEquals("https://maven.repository.redhat.com/ga/", urls.getFirst());
+        assertFalse(urls.contains("https://maven.repository.redhat.com/earlyaccess/all/"),
+                "the user's entries are the only ones kept for that host");
+        assertEquals(WELL_KNOWN_URLS.size() - 1, urls.size());
+        var kept = MavenRepositories.of(List.of(entry("url", "https://maven.repository.redhat.com/ga/", "fresh", "2h")))
+                .cached(MavenRepositories.builtInTaken(), warnings::add).getFirst();
+        assertFalse(kept.wellKnown());
+        assertEquals(Duration.ofHours(2), kept.fresh(), "the user's tiers, not the default's");
+    }
+
+    @Test
+    void aWellKnownRepositoryOnATakenHostIsDroppedSilently() {
+        var urls = cachedUrls(null, Set.of("dl.google.com"));
+        assertFalse(urls.contains("https://dl.google.com/dl/android/maven2/"));
+        assertEquals(List.of(), warnings);
     }
 }

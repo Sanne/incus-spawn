@@ -689,8 +689,8 @@ public class MitmProxy {
                 ToolProxyResolver.handlerDomains(config, acrossAccounts));
         artifactCache.artifactCacheTiers = ArtifactCacheTiers.configured(config);
         artifactCache.useRepositories(CachedRepository.withMirrors(CachedRepository.withConfigured(
-                config.mavenRepositories().entries(ToolProxyResolver.repositoryDomainsTaken(
-                        ToolProxyResolver.handlerDomains(tree)), ProxyLog::warn),
+                config.mavenRepositories().cached(ToolProxyResolver.repositoryDomainsTaken(config, acrossAccounts),
+                        ProxyLog::warn),
                 acrossAccounts, ProxyLog::warn), config.mavenMirrors().entries(ProxyLog::warn), ProxyLog::warn));
         confirmedCache.useConfig(ToolProxyResolver.servedConfirmedCacheDomains(config, acrossAccounts, ProxyLog::warn),
                 config.confirmedCache().maxSize(ProxyLog::warn));

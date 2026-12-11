@@ -19,11 +19,11 @@ import java.util.regex.Pattern;
 /**
  * {@code maven-repositories:} in config.yaml (#2312): Maven repositories, beyond the four isx
  * caches itself, whose artifacts the proxy caches, each with what the proxy cannot find out about
- * it by itself.
+ * it by itself. {@link #WELL_KNOWN} are cached the same way unless an entry names their host.
  *
  * <pre>
  * maven-repositories:
- *   - url: https://maven.google.com/
+ *   - url: https://repo.clojars.org/
  *     access: public
  *     confirm: sidecar              # or checksum-header, or etag-sha1
  *     replaces-releases: false
@@ -81,9 +81,15 @@ public final class MavenRepositories {
      * @param fresh            served with no check for this long after a confirmation
      * @param maxStale         until then, served at once and confirmed again in the background
      * @param credentials      the config namespace whose credential the proxy injects, or null for a public repository
+     * @param wellKnown        one of {@link #WELL_KNOWN}, which isx caches unless config.yaml declares its host
      */
     public record Entry(String domain, String pathPrefix, Confirm confirm, boolean replacesReleases,
-                        Duration fresh, Duration maxStale, String credentials) {
+                        Duration fresh, Duration maxStale, String credentials, boolean wellKnown) {
+
+        public Entry(String domain, String pathPrefix, Confirm confirm, boolean replacesReleases,
+                     Duration fresh, Duration maxStale, String credentials) {
+            this(domain, pathPrefix, confirm, replacesReleases, fresh, maxStale, credentials, false);
+        }
 
         public boolean isPrivate() {
             return credentials != null;
@@ -97,6 +103,29 @@ public final class MavenRepositories {
     /** Until a confirmation is trusted for longer, every hit is confirmed with upstream first. */
     public static final Duration DEFAULT_FRESH = Duration.ZERO;
     public static final Duration DEFAULT_MAX_STALE = Duration.ZERO;
+
+    /**
+     * Well-known public repositories the proxy caches as if config.yaml declared them (#3152), so
+     * a team's builds against them are cached without every member declaring them. Each publishes
+     * an artifact and its {@code .sha1} together and never replaces a release, as checked against
+     * each one's answers, so each is confirmed by its sidecar, with the cautious tiers of a declared
+     * entry. A host config.yaml declares any repository on takes over from these: the user's
+     * entries for it are the only ones kept, so a user can change how one is cached. Why these and
+     * not others: design/proxy.md "Well-known repositories are declared by isx".
+     */
+    public static final List<Entry> WELL_KNOWN = List.of(
+            // Google's Maven repository, where Gradle's google() points; maven.google.com only redirects here
+            wellKnown("dl.google.com", "/dl/android/maven2/"),
+            wellKnown("maven.repository.redhat.com", "/ga/"),
+            wellKnown("maven.repository.redhat.com", "/earlyaccess/all/"),
+            wellKnown("build.shibboleth.net", "/maven/releases/"),
+            wellKnown("packages.confluent.io", "/maven/"),
+            wellKnown("maven.artifacts.atlassian.com", "/"),
+            wellKnown("repo.spring.io", "/milestone/"));
+
+    private static Entry wellKnown(String domain, String pathPrefix) {
+        return new Entry(domain, pathPrefix, Confirm.SIDECAR, false, DEFAULT_FRESH, DEFAULT_MAX_STALE, null, true);
+    }
 
     private static final Set<String> KEYS = Set.of("url", "access", "credentials", "confirm",
             "replaces-releases", "fresh", "max-stale");
@@ -150,10 +179,32 @@ public final class MavenRepositories {
         return List.copyOf(entries);
     }
 
-    /** The domains of the entries that pass every check: the proxy intercepts them. */
-    public Set<String> domains(Set<String> taken) {
+    /**
+     * The repositories the proxy caches beside its built-in four: {@link #entries}, then each of
+     * {@link #WELL_KNOWN} on a host that no entry kept names and that {@code taken} does not hold.
+     */
+    public List<Entry> cached(Set<String> taken, Consumer<String> warn) {
+        var declared = entries(taken, warn);
+        var hosts = new HashSet<String>();
+        declared.forEach(e -> hosts.add(e.domain()));
+        var all = new ArrayList<>(declared);
+        for (var entry : WELL_KNOWN) {
+            if (!hosts.contains(entry.domain()) && !taken.contains(entry.domain())) all.add(entry);
+        }
+        return List.copyOf(all);
+    }
+
+    /** The domains of the entries config.yaml declares that pass every check, without {@link #WELL_KNOWN}. */
+    public Set<String> declaredDomains(Set<String> taken) {
         var domains = new LinkedHashSet<String>();
         entries(taken, warning -> {}).forEach(e -> domains.add(e.domain()));
+        return Set.copyOf(domains);
+    }
+
+    /** The domains of the repositories {@link #cached}: the proxy intercepts them. */
+    public Set<String> domains(Set<String> taken) {
+        var domains = new LinkedHashSet<String>();
+        cached(taken, warning -> {}).forEach(e -> domains.add(e.domain()));
         return Set.copyOf(domains);
     }
 
