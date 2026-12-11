@@ -19,8 +19,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -57,7 +59,9 @@ import java.util.function.Supplier;
  * the id of one still waiting is answered 409 ({@link #ID_IN_USE}), and a request whose client leaves is cancelled in
  * {@code isx mcp} as the client would have cancelled it. Each request reaches {@code isx mcp} under an id of the
  * bridge's own, and its answer goes back under the client's, so an answer to an abandoned or cancelled request never
- * reaches a later one that reuses its id (#3107). GET opens the stream for
+ * reaches a later one that reuses its id (#3107). A response to a request of {@code isx mcp} that finds no
+ * room is answered 429 ({@link #RESPONSE_REFUSED}), and {@code isx mcp} is sent an error for its request in its place,
+ * since no client sends a response again. GET opens the stream for
  * server notifications (one at a time; a new one replaces the old). DELETE ends the session.
  * An unknown or ended session is 404, which tells the client to {@code initialize} again.
  */
@@ -79,8 +83,8 @@ final class McpBridge {
     static final long MAX_QUEUED_BYTES = 4L * MAX_BODY_BYTES;
     /**
      * Bytes past {@link #MAX_QUEUED_BYTES} a cancellation, {@code notifications/initialized} or a
-     * response to isx mcp may still take: a client never sends a refused cancel again, and each
-     * frees what waits rather than adding to it.
+     * response to a request of isx mcp may still take: a client never sends a refused cancel or
+     * response again, and each frees what waits rather than adding to it.
      */
     static final long RESERVED_QUEUED_BYTES = 64 * 1024;
     /** Messages waiting for the process to read them, however small. */
@@ -302,6 +306,9 @@ final class McpBridge {
         } else if (isRequest) {
             var refusal = session.request((JqObject) message, req.response(), false);
             if (refusal != null) refuseRequest(req, refusal);
+        } else if (message.path("method").isNull() && isResponse(message)) {
+            if (session.respond(message.getField("id"), line)) req.response().setStatusCode(202).end();
+            else refuse(req, 429, RESPONSE_REFUSED);
         } else {
             var cancel = "notifications/cancelled".equals(message.pathText("method", ""));
             // Accepted even when isx mcp could not be told: sent again, it would find no request waiting.
@@ -352,12 +359,10 @@ final class McpBridge {
     }
 
     /**
-     * A message that may use {@link #RESERVED_QUEUED} and {@link #RESERVED_QUEUED_BYTES}: a response
-     * (an id with a result or an error, the only method-less message isx mcp reads), a cancellation
-     * or initialized.
+     * A notification that may use {@link #RESERVED_QUEUED} and {@link #RESERVED_QUEUED_BYTES}: a
+     * cancellation or initialized. A response to a request of isx mcp may too ({@link Session#respond}).
      */
     static boolean isReserved(JqValue message) {
-        if (message.path("method").isNull()) return isResponse(message);
         var name = message.pathText("method", "");
         return "notifications/cancelled".equals(name) || "notifications/initialized".equals(name);
     }
@@ -370,6 +375,12 @@ final class McpBridge {
 
     /** Why a message past {@link #MAX_QUEUED} or {@link #MAX_QUEUED_BYTES} is refused. */
     static final String UNREAD = "isx mcp has not yet read the messages sent before this one; send it again shortly";
+    /**
+     * Why a response to a request of isx mcp is refused: neither the backlog nor its reserve has room.
+     * isx mcp is answered with an error in its place, since no client sends a response again.
+     */
+    static final String RESPONSE_REFUSED = "isx mcp has not yet read the messages sent before this response,"
+            + " so it was not sent; isx mcp was told its request failed";
     /** Why a request past {@link #MAX_PENDING} is refused, though isx mcp may have read every message. */
     static final String WAITING = "too many requests are waiting for answers from isx mcp; send it again once one is answered";
 
@@ -453,6 +464,11 @@ final class McpBridge {
         private final Map<Long, String> clientIds = new HashMap<>();
         /** The last id isx mcp was sent in place of a client's: each request gets a new one. */
         private long lastBridgeId;
+        /**
+         * The requests isx mcp sent the client and has had no response to, by the JSON text of their
+         * id: each is answered once, with the client's response or with an error in its place.
+         */
+        private final Set<String> asked = new HashSet<>();
         private final ArrayDeque<String> buffered = new ArrayDeque<>();
         private HttpServerResponse stream;
         private boolean ended;
@@ -505,9 +521,33 @@ final class McpBridge {
             if (toChild.size() >= count || (queuedBytes > 0 && queuedBytes + bytes.length > bound)) {
                 return false;
             }
+            enqueue(bytes);
+            return true;
+        }
+
+        private void enqueue(byte[] bytes) {
             queuedBytes += bytes.length;
             toChild.add(bytes);
-            return true;
+        }
+
+        /**
+         * The client's response {@code line} to request {@code id}; false when it was refused for want
+         * of room. A response to a request isx mcp sent goes in the reserve ({@link #write}), and when
+         * that has no room isx mcp is sent an error for the request in its place, past every bound:
+         * no client sends a response again, so isx mcp would otherwise wait for it forever. That error
+         * is as small as the id isx mcp wrote, and each request gets one answer, so what passes the
+         * bounds is no more than isx mcp asked. A response to anything else is accepted and dropped:
+         * isx mcp reads no response it did not ask for.
+         */
+        synchronized boolean respond(JqValue id, String line) {
+            var key = id.toJsonString();
+            if (ended || !asked.remove(key)) return true;
+            if (write(line, true)) return true;
+            enqueue((error(id, "the client's response was refused by the isx proxy: isx mcp had not yet read"
+                    + " the messages sent before it") + "\n").getBytes(StandardCharsets.UTF_8));
+            ProxyLog.warn("The response of " + instance + "'s client to isx mcp's request " + shortId(key)
+                    + " was refused: too many messages wait for isx mcp to read them; isx mcp was sent an error");
+            return false;
         }
 
         /**
@@ -609,8 +649,16 @@ final class McpBridge {
                 ProxyLog.warn("isx mcp for " + instance + " wrote a line that is not JSON; dropped");
                 return;
             }
-            var response = !(message instanceof JqObject obj && obj.keys().contains("method")) && isResponse(message);
+            var isMethod = message instanceof JqObject obj && obj.keys().contains("method");
+            var response = !isMethod && isResponse(message);
             synchronized (this) {
+                if (isMethod && message instanceof JqObject ask && ask.keys().contains("id")) {
+                    asked.add(ask.getField("id").toJsonString());
+                } else if ("notifications/cancelled".equals(message.pathText("method", ""))) {
+                    // isx mcp gave up its own request: it reads no answer to it, and none is kept for it
+                    var requestId = message.path("params").path("requestId");
+                    if (!requestId.isNull()) asked.remove(requestId.toJsonString());
+                }
                 if (response) {
                     // Its asker may have left; a response never goes to the stream. It goes back
                     // under the id its client sent.
