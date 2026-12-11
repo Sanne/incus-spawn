@@ -1,6 +1,7 @@
 package dev.incusspawn.incus;
 
 import dev.incusspawn.config.Jjq;
+import dev.incusspawn.util.BuildOutput;
 import java.util.ArrayList;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -203,6 +204,9 @@ public final class IncusDiagnostics {
      * Get comprehensive system diagnostics suitable for 'isx vm status'.
      * Returns a formatted multi-line status report including CPU, memory, disk,
      * containers, kernel log, and uptime.
+     * The kernel log is already shown as {@link BuildOutput#guestText}, but the uptime and the
+     * error texts quote what a running instance printed raw: a caller shows the whole report
+     * through {@code guestText} (#3159).
      */
     public String getSystemDiagnostics(String poolName) {
         var sb = new StringBuilder();
@@ -315,7 +319,8 @@ public final class IncusDiagnostics {
         if (dmesg.isEmpty()) {
             sb.append("  (no output)\n");
         } else {
-            for (var line : dmesg.split("\n")) {
+            // Shown before indenting, so a carriage return in a line cannot drop its indent
+            for (var line : BuildOutput.guestText(dmesg).split("\n")) {
                 sb.append("  ").append(line).append("\n");
             }
         }
