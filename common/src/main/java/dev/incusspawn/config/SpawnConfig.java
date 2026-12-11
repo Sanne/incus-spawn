@@ -17,7 +17,7 @@ import java.nio.file.Path;
 import java.util.Map;
 import dev.incusspawn.ClientLog;
 import dev.incusspawn.Environment;
-import dev.incusspawn.OwnerOnlyFile;
+import dev.incusspawn.util.HostFile;
 
 /**
  * Global incus-spawn configuration stored in ~/.config/incus-spawn/config.yaml
@@ -1084,9 +1084,10 @@ public class SpawnConfig extends UnreadableFile {
             var configFile = file();
             // Owner-only from the first byte (config contains tokens) and swapped in whole,
             // so concurrent CLI/TUI/proxy readers never see a truncated file.
-            OwnerOnlyFile.replace(configFile, ".config-", file -> Jjq.writeYaml(file, this, SchemaModeline.CONFIG));
+            HostFile.at(configFile).durable().followingLinks().ownerOnly().replace(Jjq.toYaml(this, SchemaModeline.CONFIG));
         } catch (IOException e) {
-            throw new RuntimeException("Failed to save config: " + e.getMessage(), e);
+            // A HostFile.Failure already names the file and what fixes it
+            throw new RuntimeException(e instanceof HostFile.Failure ? e.getMessage() : "Failed to save config: " + e.getMessage(), e);
         }
     }
 }

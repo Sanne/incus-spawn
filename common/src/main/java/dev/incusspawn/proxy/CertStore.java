@@ -1,7 +1,7 @@
 package dev.incusspawn.proxy;
 
 import dev.incusspawn.OwnDirectory;
-import dev.incusspawn.OwnerOnlyFile;
+import dev.incusspawn.util.HostFile;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.DerEncoder;
 import dev.incusspawn.config.SpawnConfig;
@@ -197,8 +197,8 @@ public class CertStore {
             var certPem = DerEncoder.toPem("CERTIFICATE", entry.cert().getEncoded());
             var keyPem = DerEncoder.toPem("PRIVATE KEY", entry.key().getEncoded());
             // Unsynced: this runs inside a handshake, and a leaf lost to a power loss is minted again.
-            OwnerOnlyFile.replaceUnsynced(certFile, ".isx-cert-", tmp -> Files.writeString(tmp, certPem));
-            OwnerOnlyFile.replaceUnsynced(keyFile, ".isx-key-", tmp -> Files.writeString(tmp, keyPem));
+            HostFile.at(certFile).remadeWhenLost().followingLinks().ownerOnly().replace(certPem);
+            HostFile.at(keyFile).remadeWhenLost().followingLinks().ownerOnly().replace(keyPem);
         } catch (Exception e) {
             // Best-effort: an in-memory cert still serves this run; it just won't
             // have a stable notBefore across restarts until persistence succeeds.

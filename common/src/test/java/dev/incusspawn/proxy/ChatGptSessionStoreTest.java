@@ -37,6 +37,38 @@ class ChatGptSessionStoreTest {
     }
 
     @Test
+    void aSaveThatFailsSaysWhatHostFileSaysWithNoClassNameInFront() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeFalse("root".equals(System.getProperty("user.name")),
+                "root is refused nothing by a mode");
+        var store = store();
+        store.create("sso", tokens("a"));
+        var dir = store.file("sso").getParent();
+        // The account's directory refuses the save's temporary copy
+        Files.setPosixFilePermissions(dir, java.nio.file.attribute.PosixFilePermissions.fromString("r-x------"));
+        try {
+            var failed = assertThrows(java.io.UncheckedIOException.class, () -> store.create("sso", tokens("b")));
+            assertTrue(failed.getMessage().startsWith("isx could not write "), failed.getMessage());
+        } finally {
+            Files.setPosixFilePermissions(dir, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+        }
+    }
+
+    @Test
+    void aCopyACrashLeftBesideTheSessionIsRemovedBySavingOrRemovingIt() throws Exception {
+        var store = store();
+        store.create("sso", tokens("a"));
+        var file = store.file("sso");
+        var left = Files.writeString(file.resolveSibling(".session.json.123.tmp"), "tokens");
+        store.create("sso", tokens("b"));
+        assertFalse(Files.exists(left), "a save removes it");
+        Files.writeString(left, "tokens");
+        var earlier = Files.writeString(file.resolveSibling("session.json.tmp"), "tokens");
+        store.remove("sso");
+        assertFalse(Files.exists(left), "removing the session removes it");
+        assertFalse(Files.exists(earlier), "and the copy an earlier isx named");
+    }
+
+    @Test
     void aSessionIsReadBackAndKeptFromOtherUsers() throws Exception {
         var store = store();
         var created = store.create("sso", tokens("a"));

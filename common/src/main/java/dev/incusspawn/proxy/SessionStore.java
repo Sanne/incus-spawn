@@ -1,7 +1,7 @@
 package dev.incusspawn.proxy;
 
 import dev.incusspawn.OwnDirectory;
-import dev.incusspawn.OwnerOnlyFile;
+import dev.incusspawn.util.HostFile;
 import io.hyperfoil.tools.jjq.value.JqNumber;
 import io.hyperfoil.tools.jjq.value.JqObject;
 import io.hyperfoil.tools.jjq.value.JqString;
@@ -10,16 +10,13 @@ import io.hyperfoil.tools.jjq.value.JqValues;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
@@ -219,6 +216,12 @@ public abstract class SessionStore<T> {
             readCache.remove(file);
             try {
                 Files.deleteIfExists(file);
+                // Best effort: the session is gone, and a leftover is tried again by the next save
+                try {
+                    removeTemporaries(file);
+                } catch (IOException leftover) {
+                    // kept until then
+                }
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
             }
@@ -250,6 +253,12 @@ public abstract class SessionStore<T> {
             readCache.remove(fromFile);
             try {
                 Files.deleteIfExists(fromFile);
+                // Best effort: the session is gone, and a leftover is tried again by the next save
+                try {
+                    removeTemporaries(fromFile);
+                } catch (IOException leftover) {
+                    // kept until then
+                }
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
             }
@@ -317,28 +326,37 @@ public abstract class SessionStore<T> {
     }
 
     /**
-     * Replaces {@code file} with {@code content}: a 0600 temporary file, synced, renamed over it,
-     * and the directory synced, so a crash leaves either the old file or the new one. Its
-     * directory exists: {@link #locked} made it.
+     * Replaces {@code file} with {@code content}, owner-only and durably, so a crash leaves either
+     * the old file or the new one. Its directory exists: {@link #locked} made it, and a link at the
+     * name is replaced rather than followed.
      */
     private static void writeAtomically(Path file, String content) {
-        var dir = file.getParent();
-        var temp = dir.resolve(file.getFileName() + ".tmp");
         try {
-            Files.deleteIfExists(temp);
-            var created = OwnDirectory.isPosix(dir)
-                    ? Files.createFile(temp, PosixFilePermissions.asFileAttribute(OwnDirectory.OWNER_ONLY_FILE))
-                    : Files.createFile(temp);
-            try (var channel = FileChannel.open(created, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
-                var bytes = ByteBuffer.wrap(content.getBytes(StandardCharsets.UTF_8));
-                while (bytes.hasRemaining()) channel.write(bytes);
-                channel.force(true);
+            try {
+                removeTemporaries(file);
+            } catch (IOException leftover) {
+                // Best effort: a leftover that cannot go must not stop the save, and the next one tries again
             }
-            Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            OwnerOnlyFile.forceDirectory(dir);
+            HostFile.at(file).durable().notFollowingLinks().ownerOnly().replace(content);
+        } catch (HostFile.Failure e) {
+            // Its message names the file and the fix; the class name in front of it helps nobody
+            throw new UncheckedIOException(e.getMessage(), e);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+    }
+
+    /**
+     * The temporary copies of {@code file} a save cut off by a crash left beside it, each holding
+     * the session's tokens. Called holding the account's lock, so no save of this account is under
+     * way; never through a link, which a pattern listing does not follow into.
+     */
+    private static void removeTemporaries(Path file) throws IOException {
+        var dir = file.getParent();
+        if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) return;
+        // The one name an earlier isx gave its temporary copy
+        Files.deleteIfExists(dir.resolve(file.getFileName() + ".tmp"));
+        HostFile.removeLeftovers(file);
     }
 
     /** Runs {@code action} holding {@code account}'s lock, in this process and on the file. */

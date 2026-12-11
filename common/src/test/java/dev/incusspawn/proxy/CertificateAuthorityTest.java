@@ -215,7 +215,7 @@ class CertificateAuthorityTest {
         assertNotEquals(before, after, "a new key file is renamed over the old one, never written in place");
         assertEquals("rw-------", java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(key)));
         try (var left = Files.list(dir)) {
-            assertEquals(List.of(), left.filter(p -> p.getFileName().toString().startsWith(".isx-ca-")).toList(),
+            assertEquals(List.of(), left.filter(p -> p.getFileName().toString().endsWith(".tmp")).toList(),
                     "no temporary file is left behind");
         }
     }

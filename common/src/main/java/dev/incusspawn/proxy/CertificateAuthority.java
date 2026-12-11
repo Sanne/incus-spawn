@@ -5,7 +5,7 @@ import io.hyperfoil.tools.jjq.value.JqValue;
 import dev.incusspawn.ClientLog;
 import dev.incusspawn.Environment;
 import dev.incusspawn.OwnDirectory;
-import dev.incusspawn.OwnerOnlyFile;
+import dev.incusspawn.util.HostFile;
 import dev.incusspawn.Platform;
 import dev.incusspawn.Warnings;
 import dev.incusspawn.config.SpawnConfig;
@@ -832,7 +832,7 @@ public class CertificateAuthority {
 
     /** Write {@code content} to {@code path} via a 0600 temp file, so readers never see a partial file or wider mode. */
     private static void writeAtomically(Path path, String content) throws IOException {
-        OwnerOnlyFile.replace(path, ".isx-ca-", tmp -> Files.writeString(tmp, content));
+        HostFile.at(path).durable().followingLinks().ownerOnly().replace(content);
     }
 
     /**

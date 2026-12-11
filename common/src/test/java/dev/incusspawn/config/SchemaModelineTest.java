@@ -47,7 +47,7 @@ class SchemaModelineTest {
         var file = dir.resolve("config.yaml");
         var config = new SpawnConfig();
         config.setFeatures(java.util.List.of("some-feature"));
-        Jjq.writeYaml(file, config, SchemaModeline.CONFIG);
+        Files.writeString(file, Jjq.toYaml(config, SchemaModeline.CONFIG));
         assertEquals(SchemaModeline.CONFIG.line(), Files.readAllLines(file).getFirst());
         assertEquals(java.util.List.of("some-feature"), Jjq.spawnConfig(file).getFeatures());
     }

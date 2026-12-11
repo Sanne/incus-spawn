@@ -1,0 +1,60 @@
+# Host files
+
+How isx writes and reads its own files on the host, so that a crash never leaves a file half written and a file isx cannot read is never replaced.
+
+## Host files go through HostFile
+
+The same mistake kept coming back, one file at a time (#3114).
+A power loss right after `isx account add` could leave `config.yaml` empty, because the temporary file and the rename were never synced (#3061).
+An SSH key that `sudo isx` left owned by root could not be read, isx took that for a broken key and made a new pair, and every instance then refused SSH (#3053, #3055).
+The write was not whole and durable in the first case, and in the second a failed read was taken as proof that the file was broken.
+`HostFile` (`common/util`) makes both halves one API, and a gate keeps new code on it, as `Subprocess` does for host processes (design/host-processes.md).
+
+**The choices that matter are stages.**
+`HostFile.at(file)` returns the first of four stages, so leaving one out does not compile and a reviewer sees each choice where the call is.
+The first says how long the file must last.
+`durable()` syncs the temporary file before the rename and the directory after it, so a power loss leaves the old file or the new one.
+`remadeWhenLost()` skips both syncs, only for a file whose reader makes it again, such as a proxy leaf certificate written inside a TLS handshake.
+The second says what a link at the name means.
+`followingLinks()` writes the end of the chain, so a dotfiles-managed `config.yaml` stays a link, and makes missing directories.
+`notFollowingLinks()` never follows one and makes no directory, for a directory isx does not trust, such as a project's `.incus-spawn/`.
+The third is the mode: `ownerOnly()` (0600), `readable()` (0644) or `executable()` (0755).
+The temporary file is named after the target, with a digest of its name in place of its end when the name is too long to take a temporary file's ending, so any name of up to 255 bytes, the most Linux and macOS file systems take, can be written.
+`HostFile.removeLeftovers` finds a crash's temporary files by that literal name, never by a pattern built from it, so it never deletes another file's.
+The temporary file is created 0600 and widened to the chosen mode before a byte is written, so the umask never narrows it and no reader ever sees a wider mode than the caller chose.
+The last says how the file lands: `replace` renames over what is there, and `createOnce` links the file into place with `link(2)`, which never replaces, so the first of two writers wins.
+The content is a string, bytes or a stream `HostFile` opens, never a path the caller writes to, so the gate can tell a write through the API from one beside it.
+
+**A read never takes unreadable for missing.**
+`readIfPresent` answers empty only on `NoSuchFileException`, and `isAbsent` is true only then; every other failure is thrown.
+A directory on the path that is a link to a missing target fails too, rather than reading as absence.
+A link whose target is missing is an error too: its target is a file the person keeps elsewhere, such as in a dotfiles checkout not there yet.
+`Files.exists` answers false when it cannot tell, so it is not proof that a file is gone.
+Code that makes again a file others rely on, such as the CA, the SSH key or a host route secret, must hold that proof first, or a read that succeeded and showed the content broken.
+The CA, SSH key and host route secret paths do not yet: they still test `Files.exists`, and move onto `HostFile` in the later steps of #3114.
+Where another program does the read, such as `ssh-keygen`, `requireReadable` checks with `access(2)` first, since that program's failure would not say why.
+Where Java reads, its `AccessDeniedException` already answers, and a check beforehand is a race that also says yes under root.
+
+**Every failure says what to do.**
+A failure is a `HostFile.Failure`, whose message names the file, says what refused in the person's terms, and gives the command that fixes it, shell-quoted.
+The advice is derived once, from the exception and the owner and mode of whatever refused: the file when it is there and named, else its directory.
+Another user owns it: `sudo chown "$USER" '<path>' && chmod u+rw '<path>'` (`u+rwx` for a directory).
+That command is offered only for a path inside the home, compared by real path: a link can lead to `/root` or another user's home, which are never this user's to take over, so there the owner is named and no command is offered.
+This user owns it and its mode refuses: `chmod` alone.
+The mode allows it: an ACL or a security policy such as SELinux refused, and no command is offered.
+A full or read-only file system and an input/output error are named as such, with no command, since none fixes them from isx.
+The `chmod` adds the owner's bits and removes none, so the advice never widens or narrows a mode the person chose.
+A caller whose path cannot stop the command, such as the start path, warns with the same message through its `Output` rather than swallowing it.
+
+**A gate keeps new code on it.**
+`HostFileGateTest` fails a `Files.writeString`, `Files.write`, `Files.newOutputStream`, `Files.newBufferedWriter`, `Files.createLink`, `ATOMIC_MOVE`, `FileOutputStream`, `FileWriter`, `RandomAccessFile`, or a `PrintWriter` or `PrintStream` given a file anywhere but in `HostFile` and the files its `EXEMPT` map names, each with why.
+Every site that existed before `HostFile` is listed there under the group of #3114 it belongs to and moves to the API by area; an entry that no longer writes a file fails the gate, so the list only shrinks.
+Large or streamed caches stay exempt, since they are verified on read and a sync would cost throughput, and so do append-only logs and staging directories published whole by a rename.
+Root-owned host files, such as firewalld's `direct.xml`, are written by sudo and cannot go through the Java API.
+
+**What it gives up.**
+A `durable()` write waits for two syncs, which is why a file its reader makes again may skip them.
+The advice matches the C library's English messages for a full or read-only file system; under a locale that translates them, the message is shown as it is, with no command.
+The gate reads source text, so a write through a helper of another library is not seen, and review still has to catch it.
+For the same reason it sees a `PrintWriter` or `PrintStream` write a file only when its first argument is a literal name, a `new File` or a `toFile()`, since one built on a stream looks the same.
+It does not match `FileChannel.open`, `Files.newByteChannel` or `Files.copy` yet, which some files still write with.
