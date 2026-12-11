@@ -93,6 +93,15 @@ class HostFileTest {
     }
 
     @Test
+    void aDurableWriteThroughALinkedDirectorySyncsItsTarget() throws Exception {
+        Files.createDirectories(dir.resolve("dotfiles").resolve("isx"));
+        var linked = Files.createSymbolicLink(dir.resolve("incus-spawn"), Path.of("dotfiles", "isx"));
+        HostFile.at(linked.resolve("config.yaml")).durable().followingLinks().ownerOnly().replace("x");
+        assertEquals("x", Files.readString(dir.resolve("dotfiles").resolve("isx").resolve("config.yaml")));
+        assertTrue(HostFile.at(linked.resolve("route.secret")).durable().followingLinks().ownerOnly().createOnce("s"));
+    }
+
+    @Test
     void notFollowingALinkReplacesTheLinkAndLeavesItsTargetAlone() throws Exception {
         var outside = dir.resolve("outside");
         Files.writeString(outside, "theirs");
