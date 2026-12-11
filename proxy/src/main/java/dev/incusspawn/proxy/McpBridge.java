@@ -437,6 +437,9 @@ final class McpBridge {
         return "event: message\ndata: " + message + "\n\n";
     }
 
+    /** A line of isx mcp kept for a stream not yet opened, and the id it asks the client to answer, if any. */
+    private record Buffered(String line, JqValue askId) {}
+
     /**
      * A request waiting for its response: the client's {@code id}, {@code key} its JSON text, and
      * {@code bridgeId}, the one isx mcp was sent.
@@ -469,7 +472,7 @@ final class McpBridge {
          * id: each is answered once, with the client's response or with an error in its place.
          */
         private final Set<String> asked = new HashSet<>();
-        private final ArrayDeque<String> buffered = new ArrayDeque<>();
+        private final ArrayDeque<Buffered> buffered = new ArrayDeque<>();
         private HttpServerResponse stream;
         private boolean ended;
         private Thread stdinPump;
@@ -637,7 +640,7 @@ final class McpBridge {
                 }
             });
             send(resp, ": " + instance + "\n\n", false);
-            while (!buffered.isEmpty()) send(resp, event(buffered.poll()), false);
+            while (!buffered.isEmpty()) send(resp, event(buffered.poll().line()), false);
         }
 
         private void fromChild(String line) {
@@ -652,8 +655,10 @@ final class McpBridge {
             var isMethod = message instanceof JqObject obj && obj.keys().contains("method");
             var response = !isMethod && isResponse(message);
             synchronized (this) {
+                JqValue askId = null;
                 if (isMethod && message instanceof JqObject ask && ask.keys().contains("id")) {
-                    asked.add(ask.getField("id").toJsonString());
+                    askId = ask.getField("id");
+                    asked.add(askId.toJsonString());
                 } else if ("notifications/cancelled".equals(message.pathText("method", ""))) {
                     // isx mcp gave up its own request: it reads no answer to it, and none is kept for it
                     var requestId = message.path("params").path("requestId");
@@ -672,9 +677,21 @@ final class McpBridge {
                 } else if (stream != null) {
                     send(stream, event(line), false);
                 } else {
-                    if (buffered.size() >= MAX_BUFFERED) buffered.poll();
-                    buffered.add(line);
+                    if (buffered.size() >= MAX_BUFFERED) dropOldest();
+                    buffered.add(new Buffered(line, askId));
                 }
+            }
+        }
+
+        /**
+         * Drop the oldest message kept for a stream not yet opened. A request among them would never
+         * be answered, so isx mcp is sent an error for it, as for a response refused ({@link #respond}).
+         */
+        private void dropOldest() {
+            var dropped = buffered.poll();
+            if (dropped.askId() != null && asked.remove(dropped.askId().toJsonString())) {
+                enqueue((error(dropped.askId(), "the isx proxy dropped this request: the client had not opened"
+                        + " its stream, and newer messages took its place") + "\n").getBytes(StandardCharsets.UTF_8));
             }
         }
 
