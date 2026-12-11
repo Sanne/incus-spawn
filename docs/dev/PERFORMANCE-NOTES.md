@@ -2303,3 +2303,62 @@ Reading it:
 - **Parsing a larger array in place is slower.** A first version of the PR blanked the array's unused tail with spaces and parsed the whole array, so the fill wrote the tail once and `Utf8.validate`, the NUL check and the parse each read it again.
   The PR's review measured that version against the copy, with jjq 0.2.4: 200 B in a 1 KiB array took 0.4 µs against 0.2 µs, 2 MiB and one byte in 4 MiB took 1,050 µs against 776 µs, and 3 MiB in 4 MiB took 1,195 µs against 1,134 µs.
 - A JIT-compiled JVM is not the native image the proxy ships, so these say how much less work the parse does, not what a model call gains.
+
+## The Mac relay's Unix-socket buffers (issue #3113)
+
+Measured 2026-12-11 by the Mac runner (Mac18,5, 16 GiB, macOS 27.2.1), on mains power, load average about 2, in the VM isx starts (2 vCPUs, 6.4 GiB, appliance 0.6.3).
+`isx` was Homebrew's 0.6.3 (`3b65b464c`); beside it ran an `isx-vm` built with `launcher/build-isx-vm.sh` from this branch (`debc2073a`), in three builds that differ in one place: each socket the relay accepts on the Mac's side gets `SO_SNDBUF` and `SO_RCVBUF` left unset (macOS's `net.local.stream.sendspace` and `recvspace`, 8 KiB), or set to 64 KiB, or to 256 KiB.
+None of the three is committed.
+Five rounds, the order of the three builds rotating each round; each build restarts the VM, and the launcher the VM runs was checked to be that build.
+Per build and round: four 1 GiB transfers each way through `vm.incus.sock` with `curl`, a `GET` and a `POST` of `/1.0/instances/<i>/files` on one Incus container (Fedora 45) branched from `tpl-minimal`, the first transfer of each round dropped as a warm-up; then `appliance/measure-tunnel.sh` with `RUNS=0 BURSTS="" HELD=192 ROOM=192`.
+The relay's CPU is the launcher process's CPU time across each transfer (`ps -o cputime`, 10 ms resolution).
+Its system calls were not counted: `dtruss` needs root, which the runner does not have.
+Each cell is the median of 15 transfers, then their range; the memory rows are the median of 5 rounds.
+
+| | 8 KiB (default) | 64 KiB | 256 KiB |
+|---|---|---|---|
+| download, MiB/s | 603 (564-627) | 621 (522-645) | 619 (571-649) |
+| upload, MiB/s | 467 (458-484) | 474 (454-493) | 468 (457-495) |
+| launcher CPU per GiB downloaded, ms | 480 (470-500) | 420 (410-430) | 420 (420-430) |
+| launcher CPU per GiB uploaded, ms | 730 (720-740) | 720 (710-730) | 730 (710-740) |
+| launcher resident memory, idle after the transfers, MB | 24.2 | 24.2 | 24.2 |
+| added by 192 connections held, MB | 0.21 | 0.21 | 0.16 |
+
+Every round accepted all 192 connections, and the tunnel never wedged.
+Reading it:
+
+- **Throughput does not move.** The ranges overlap; the guest's side and the framework's vsock set the pace, not the relay's sockets.
+- **A larger buffer saves the launcher about 60 ms of CPU per GiB downloaded (12%), and nothing uploaded.** Downloading, the relay writes to the Mac's socket, and 8 KiB of room means a write for every 8 KiB of each 64 KiB chunk it reads; uploading, its reads are bounded by the same 8 KiB, and that costs nothing measurable beside the framework's side.
+  64 KiB gets all of it; 256 KiB adds nothing.
+- **The backpressure buffer needs no change.** The relay allocates a direction's pending buffer only when a write would block and frees it when it drains; the launcher's memory is the same at every buffer size, and 192 held connections add 0.2 MB.
+  A larger socket buffer moves memory into the kernel instead: up to twice its size per connection when both directions are full, which the launcher's resident memory does not show and which was not measured.
+
+## The guest forwarder's copy loop: a kept pending buffer, edge-triggered epoll, splice (issue #3113)
+
+Measured 2026-12-11 by the Mac runner, inside the VM isx starts on it (2 vCPUs of a Mac18,5, guest kernel 7.3.8, appliance 0.6.3), in an Incus container (Fedora 45, gcc 16.2.1) branched from `tpl-minimal`; the guest's load average was 0.2.
+`bench/forwarder-copy.sh --rounds=5` at this branch (`debc2073a`), on `main`'s forwarder and three variants of it, each passing `appliance/forwarder/test-forwarder.c` in full:
+
+- **pending**: a direction keeps its 64 KiB pending buffer from the first time a write would block until the connection ends, rather than allocating and freeing one each time.
+- **et**: each connection's two sockets are added to epoll once, edge-triggered, and never modified; a read goes on to `EAGAIN` or end of file, since a short read no longer means the next readiness is reported (stopping there lost the end of file of a target that closed while its last data waited).
+- **splice**: each direction moves data socket to pipe to socket with `splice`; the pipe's contents are the direction's pending data. Two pipes per connection, made on first use.
+
+The harness uses Unix sockets on both sides: vsock's own cost is left out, and splice from vsock is not exercised.
+`/proc/<pid>/schedstat` does not exist on the appliance's kernel, so the forwarder's CPU was read from `/proc/<pid>/task/*/sched` (`se.sum_exec_runtime`); this branch's harness reads either.
+Each cell is the median of five rounds, then their range.
+
+| | `main` | pending | et | splice |
+|---|---|---|---|---|
+| 1 GiB download, wall ms | 115 (96-115) | 115 (106-117) | 116 (110-120) | 104 (70-116) |
+| forwarder CPU, ms | 78.8 (67.1-86.0) | 79.5 (77.8-88.0) | 80.0 (68.6-90.7) | 30.9 (27.4-31.6) |
+| 1 GiB upload, wall ms | 106 (92-111) | 103 (99-115) | 116 (109-122) | 92 (66-116) |
+| forwarder CPU, ms | 74.8 (66.9-85.6) | 86.2 (66.9-87.2) | 84.4 (70.4-89.2) | 29.4 (27.3-31.2) |
+| 2000 short connections one at a time, wall ms | 59 (46-69) | 64 (58-82) | 64 (46-76) | 58 (49-79) |
+| forwarder CPU, ms | 16.0 (12.2-18.7) | 16.0 (15.6-22.4) | 17.2 (12.5-20.2) | 23.8 (15.8-27.6) |
+| 2000 short connections, 32 at a time, wall ms | 21 (16-22) | 19 (16-21) | 20 (16-22) | 25 (19-25) |
+| forwarder CPU, ms | 11.7 (10.8-11.9) | 11.0 (10.6-11.7) | 12.4 (10.4-13.0) | 14.7 (14.5-15.8) |
+
+Reading it:
+
+- **The kept pending buffer and edge-triggered epoll change nothing measurable.** Every range overlaps `main`'s.
+- **splice takes 60% less CPU on bulk transfers and 30 to 50% more on short connections.** The bulk saving is the copy into and out of the scratch buffer; the short-connection cost is the two pipes each connection makes and closes. Wall time does not move: the load generator shares the guest's two CPUs.
+- **What splice would save on the appliance's real path is not known.** There one side is vsock, which these sockets do not stand in for; and a connection to Incus's API is short far more often than it carries a GiB.

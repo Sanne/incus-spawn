@@ -893,3 +893,19 @@ Three places where `writeback` or `unsafe` might still pay were measured, and no
   #2198 settled that VMs keep the mode Incus picks; a build drops its package installs' flushes inside the guest instead (design/templates.md "Guest flushes in a template build").
 
 NVMe is worth measuring again on bare metal or on ZFS, which #810 did not cover.
+
+### Larger buffers on the launcher relay's Mac-side sockets (#3113)
+
+The relay leaves `SO_SNDBUF` and `SO_RCVBUF` of the Unix sockets it accepts at macOS's default, 8 KiB.
+Measured at 64 and 256 KiB, a 1 GiB transfer through `vm.incus.sock` runs as fast as at 8 KiB both ways; 64 KiB saves the launcher about 60 ms of CPU per GiB downloaded and nothing uploaded, and 256 KiB adds nothing to that (docs/dev/PERFORMANCE-NOTES.md "The Mac relay's Unix-socket buffers").
+It is deferred because no user would notice 60 ms of a background process's CPU per GiB, while each socket could then hold up to eight times as much in the kernel.
+The relay's own backpressure buffer stays as it is: allocated only while a write would block, its memory does not change with the socket buffers, and 192 held connections add 0.2 MB.
+Worth revisiting if the launcher's CPU during large transfers becomes a complaint, or if the framework's side gets fast enough that the relay sets the pace.
+
+### Other copy loops for the guest forwarder (#3113)
+
+Three variants of the forwarder's copy loop were measured against it, each passing its test suite, on Unix sockets inside the Mac's VM (docs/dev/PERFORMANCE-NOTES.md "The guest forwarder's copy loop").
+Keeping each direction's pending buffer for the connection's life, and edge-triggered epoll with each socket added once, changed nothing measurable, and edge triggering needs every read to go on to `EAGAIN`, which gives up the loop's cap of four chunks per turn; both are deferred for that.
+`splice` took 60% less CPU on a 1 GiB transfer and 30 to 50% more on short connections, from the two pipes each connection needs, with no change in wall time.
+It is deferred because the appliance's connections are mostly short API calls, and what it saves with vsock on one side was not measured: the harness has Unix sockets on both.
+Worth revisiting if large transfers through the tunnel (file pushes, image transfers) become a bottleneck; the next step is the same comparison through the real vsock path, with `isx-vsock-bridge` under QEMU or the forwarder replaced in the Mac's appliance.
