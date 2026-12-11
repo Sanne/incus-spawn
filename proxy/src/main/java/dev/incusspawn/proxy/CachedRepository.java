@@ -116,6 +116,7 @@ record CachedRepository(String domain, String pathPrefix, Layout layout, Revalid
                                                  java.util.function.Consumer<String> warn) {
         var all = new ArrayList<>(BUILT_IN);
         for (var entry : entries) {
+            if (CachedRepositoryRules.yields(entry, toolProxies)) continue;
             var refusal = CachedRepositoryRules.repositoryRefusal(entry, toolProxies);
             if (refusal != null) {
                 warn.accept(refusal);

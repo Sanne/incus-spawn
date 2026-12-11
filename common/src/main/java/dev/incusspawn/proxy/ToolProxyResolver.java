@@ -350,9 +350,9 @@ public final class ToolProxyResolver {
 
     /**
      * Every domain a built-in handler serves under {@code config}: {@link #handlerDomains(JqValue)}'s,
-     * and those of the Maven repositories {@code maven-repositories:} declares for caching (#2312),
-     * which may claim none of isx's own. The one place the proxy and {@link #resolvedDomains} take
-     * them from, so a configured repository is intercepted, its certificate minted and its name in
+     * and those of the Maven repositories it caches beyond its built-in four ({@code maven-repositories:}
+     * and the well-known ones, #2312, #3152), which may claim none of isx's own. The one place the
+     * proxy and {@link #resolvedDomains} take them from, so a configured repository is intercepted, its certificate minted and its name in
      * the bridge DNS block, on a reload too. With them, the {@code confirmed-cache:} domains the
      * proxy serves ({@link #servedConfirmedCacheDomains}, against {@code acrossAccounts}), so a
      * domain it ignores is not intercepted either.
@@ -360,8 +360,8 @@ public final class ToolProxyResolver {
     public static Set<String> handlerDomains(SpawnConfig config, Collection<ResolvedToolProxy> acrossAccounts) {
         var tree = config.tree();
         var builtIn = handlerDomains(tree);
-        var repositories = config.mavenRepositories().domains(repositoryDomainsTaken(builtIn));
         var confirmed = servedConfirmedCacheDomains(config, acrossAccounts, warning -> {});
+        var repositories = config.mavenRepositories().domains(repositoryDomainsTaken(builtIn, confirmed));
         if (repositories.isEmpty() && confirmed.isEmpty()) return builtIn;
         var all = new java.util.HashSet<>(builtIn);
         all.addAll(repositories);
@@ -377,8 +377,33 @@ public final class ToolProxyResolver {
     public static List<String> confirmedCacheDomains(SpawnConfig config, Consumer<String> warn) {
         var repositoryTaken = repositoryDomainsTaken(handlerDomains(config.tree()));
         var taken = new java.util.HashSet<>(repositoryTaken);
-        taken.addAll(config.mavenRepositories().domains(repositoryTaken));
+        taken.addAll(config.mavenRepositories().declaredDomains(repositoryTaken));
         return config.confirmedCache().domains(taken, warn);
+    }
+
+    /**
+     * The domains a Maven repository may not claim under {@code config}: {@link #repositoryDomainsTaken(Set)}'s,
+     * and each well-known repository's host that a {@code confirmed-cache:} domain the proxy serves
+     * overlaps (#3152). Those step aside, so a {@code confirmed-cache:} entry written before isx
+     * cached them keeps working; a declared repository's host is never among them, since
+     * {@code confirmed-cache:} may not claim one.
+     */
+    public static Set<String> repositoryDomainsTaken(SpawnConfig config, Collection<ResolvedToolProxy> acrossAccounts) {
+        return repositoryDomainsTaken(handlerDomains(config.tree()),
+                servedConfirmedCacheDomains(config, acrossAccounts, warning -> {}));
+    }
+
+    /** As above, from {@code config}'s {@code handlerDomains} and the {@code confirmed-cache:} domains the proxy serves. */
+    private static Set<String> repositoryDomainsTaken(Set<String> handlerDomains, List<String> confirmed) {
+        var taken = repositoryDomainsTaken(handlerDomains);
+        if (confirmed.isEmpty()) return taken;
+        var all = new java.util.HashSet<>(taken);
+        for (var entry : dev.incusspawn.config.MavenRepositories.WELL_KNOWN) {
+            if (confirmed.stream().anyMatch(domain -> dev.incusspawn.config.ConfirmedCache.overlap(domain, entry.domain()))) {
+                all.add(entry.domain());
+            }
+        }
+        return Set.copyOf(all);
     }
 
     /**

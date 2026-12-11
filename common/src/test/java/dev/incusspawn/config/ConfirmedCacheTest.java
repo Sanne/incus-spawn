@@ -67,6 +67,21 @@ class ConfirmedCacheTest {
     }
 
     @Test
+    void aWellKnownMavenRepositoryStepsAsideForAConfirmedCacheDomain() throws Exception {
+        var config = Jjq.spawnConfig("""
+                confirmed-cache:
+                  domains: ["*.google.com"]
+                """);
+        assertEquals(List.of("*.google.com"), ToolProxyResolver.servedConfirmedCacheDomains(config, List.of(), warnings::add));
+        assertEquals(List.of(), warnings, "written before isx cached Google's Maven repository, it keeps working");
+        var cached = config.mavenRepositories().cached(ToolProxyResolver.repositoryDomainsTaken(config, List.of()), warnings::add)
+                .stream().map(MavenRepositories.Entry::domain).toList();
+        assertFalse(cached.contains("dl.google.com"), cached.toString());
+        assertTrue(cached.contains("build.shibboleth.net"), cached.toString());
+        assertEquals(List.of(), warnings);
+    }
+
+    @Test
     void anUnreadableSectionCachesNothing() throws Exception {
         assertEquals(List.of(), domains("confirmed-cache: [x.example.com]", Set.of()));
         assertEquals(List.of(), domains("confirmed-cache: {domain: [x.example.com]}", Set.of()));

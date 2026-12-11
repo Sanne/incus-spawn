@@ -72,7 +72,10 @@ class ArtifactCacheProxyTest {
     /** A repository config.yaml declares (#2312), not one isx caches by itself. */
     static final String DECLARED = "maven.example.com";
     static final String DECLARED_JAR = "/repo/org/example/lib/1.0/lib-1.0.jar";
-    static final List<String> REPOSITORY_HOSTS = List.of(CENTRAL, PORTAL, GRADLE, GRADLE_DOWNLOADS, DECLARED);
+    /** A repository isx caches by default (#3152), as config.yaml declares one. */
+    static final String WELL_KNOWN = "build.shibboleth.net";
+    static final String WELL_KNOWN_JAR = "/maven/releases/org/example/lib/1.0/lib-1.0.jar";
+    static final List<String> REPOSITORY_HOSTS = List.of(CENTRAL, PORTAL, GRADLE, GRADLE_DOWNLOADS, DECLARED, WELL_KNOWN);
     static final String JAR = "/maven2/org/example/lib/1.0/lib-1.0.jar";
     static final String PLUGIN_JAR = "/m2/org/example/plugin/1.0/plugin-1.0.jar";
     static final String DIST = "/distributions/gradle-9.0-bin.zip";
@@ -796,6 +799,21 @@ class ArtifactCacheProxyTest {
         assertEquals("v1", hit.text());
         assertEquals(1, headsOn(DECLARED, DECLARED_JAR), "its tiers default to 0, so the hit is confirmed first");
         assertEquals(0, hitsOn(DECLARED, DECLARED_JAR), "served from the cache");
+    }
+
+    @Test
+    void aWellKnownRepositoryIsCachedWithNothingInConfigYaml() throws Exception {
+        Files.writeString(tempHome.resolve(".config/incus-spawn/config.yaml"), "");
+        proxy.reload();
+        proxy.artifactCache.artifactCacheTiers = ArtifactCacheTiers.CONFIRM_EVERY_HIT;
+        publish(WELL_KNOWN, WELL_KNOWN_JAR, "v1", "SHA-1", ".sha1");
+        assertEquals("v1", get(WELL_KNOWN, WELL_KNOWN_JAR).text());
+        awaitStoredJar(WELL_KNOWN, WELL_KNOWN_JAR, "v1");
+
+        hits.clear();
+        assertEquals("v1", get(WELL_KNOWN, WELL_KNOWN_JAR).text());
+        assertEquals(0, hitsOn(WELL_KNOWN, WELL_KNOWN_JAR), "served from the cache");
+        assertEquals(1, hitsOn(WELL_KNOWN, WELL_KNOWN_JAR + ".sha1"), "confirmed by its sidecar first, as a declared entry's tiers say");
     }
 
     @Test

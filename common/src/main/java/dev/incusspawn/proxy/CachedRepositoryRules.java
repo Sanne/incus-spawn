@@ -52,6 +52,14 @@ public final class CachedRepositoryRules {
         return null;
     }
 
+    /**
+     * Whether {@code entry} is a well-known repository (#3152) on a host a tool injects a credential
+     * at: it steps aside for the tool, uncached, with no warning, since config.yaml never named it.
+     */
+    public static boolean yields(MavenRepositories.Entry entry, Collection<ResolvedToolProxy> toolProxies) {
+        return entry.wellKnown() && toolProxies.stream().anyMatch(tp -> covers(tp.domain(), entry.domain()));
+    }
+
     /** The index in {@code repositories} of the one {@code entry} mirrors, or -1. */
     public static int indexOf(MavenMirrors.Entry entry, List<Cached> repositories) {
         var url = entry.repository();
@@ -73,7 +81,7 @@ public final class CachedRepositoryRules {
         var url = entry.repository();
         var index = indexOf(entry, repositories);
         var refusal = index < 0 ? "isx caches no repository at " + url
-                + " (the built-in ones, or one maven-repositories: declares)"
+                + " (the built-in ones, a well-known one, or one maven-repositories: declares)"
                 : repositories.get(index).isPrivate() ? "a private repository's credential never goes to another host"
                 : repositories.get(index).servesOnlyConfirmed()
                 ? "a repository that replaces releases is confirmed before every serve, so a mirror cannot stand in for it"
@@ -102,6 +110,7 @@ public final class CachedRepositoryRules {
                                                        Collection<ResolvedToolProxy> toolProxies, Consumer<String> warn) {
         var cached = new ArrayList<>(BUILT_IN);
         for (var entry : repositories) {
+            if (yields(entry, toolProxies)) continue;
             var refusal = repositoryRefusal(entry, toolProxies);
             if (refusal != null) warn.accept(refusal);
             else cached.add(cached(entry));

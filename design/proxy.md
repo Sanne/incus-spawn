@@ -343,7 +343,7 @@ Without that, a client that sends faster than upstream reads, or an upstream tha
 Frames pass in order, so a message split into continuation frames is held back with the rest, and pings, pongs and closes stay each leg's own.
 This is used by Codex CLI, which communicates with `api.openai.com` over WebSocket.
 
-**Intercepted domains:** Built-in: `api.anthropic.com`, `aiplatform.googleapis.com`, `registry-1.docker.io`, `auth.docker.io`, `ghcr.io`, `quay.io`, `repo.maven.apache.org`, `repo1.maven.org`, `plugins.gradle.org`, `services.gradle.org`, `registry.npmjs.org`.
+**Intercepted domains:** Built-in: `api.anthropic.com`, `aiplatform.googleapis.com`, `registry-1.docker.io`, `auth.docker.io`, `ghcr.io`, `quay.io`, `repo.maven.apache.org`, `repo1.maven.org`, `plugins.gradle.org`, `services.gradle.org`, `registry.npmjs.org`, and the hosts of the well-known Maven repositories (`MavenRepositories.WELL_KNOWN`) that config.yaml does not replace.
 Tool-contributed (via YAML `proxy:` entries): `github.com`, `api.github.com`, `raw.githubusercontent.com`, `objects.githubusercontent.com`, `codeload.github.com`, `uploads.github.com`, `api.openai.com`, `bob.ibm.com` (and all `*.bob.ibm.com` subdomains).
 User-defined tools can add additional domains.
 
@@ -960,6 +960,16 @@ The defaults make a repository described too cautiously slow, never wrong.
 Only config.yaml declares one: a template, and above all a project-local definition, cannot, since it would decide what every other instance on the host is served.
 An entry is dropped with a warning naming why, never failing config.yaml: a field that could loosen a protection is required, a domain isx intercepts for something else (built in, `.internal`, ChatGPT's) is refused, and so is a public entry on a domain a tool injects a credential at, whose cache would take the domain's requests from that injection.
 Its domain joins the intercepted ones through `ToolProxyResolver.handlerDomains(SpawnConfig, Collection)`, the seam the proxy and the CLI's bridge DNS writers share, so a reload mints its certificate and writes its DNS override.
+**Well-known repositories are declared by isx** (#3152).
+Declaring the same public repositories host by host spread the same knowledge across every member of a team.
+So isx adds a list of well-known public ones (`MavenRepositories.WELL_KNOWN`) as entries of `maven-repositories:`, through the same checks and the same cache.
+Each was checked to publish an artifact and its `.sha1` together and never to replace a release, so each is confirmed by sidecar, with a declared entry's default tiers (`MavenRepositories.DEFAULT_FRESH`, `DEFAULT_MAX_STALE`).
+They are not added to the built-in four, whose domains no entry may claim.
+An entry in config.yaml on one of their hosts replaces every default on that host, so a user can change how one is cached, and a config.yaml that declared one before keeps working.
+JitPack is left out, since it builds a version on demand and may build it again with other bytes, and so is repo.spring.io's release repository, which needs a login.
+`maven.google.com` is left out too: it answers every artifact path with a redirect to `dl.google.com`, whose path is listed, so its entry would only intercept one more host.
+What it gives up: every instance's traffic to these hosts is intercepted, the whole of `dl.google.com` included, though only its Maven path is cached.
+They step aside, with no warning, wherever something the user set takes their host: a `confirmed-cache:` domain that overlaps it (`ToolProxyResolver.repositoryDomainsTaken(SpawnConfig, Collection)`), or a tool that injects a credential there (`CachedRepositoryRules.yields`).
 **Private repositories** (#2312).
 A company's repository manager is where most of the demand is, so `access: private` is served too, without loosening what makes the shared cache safe.
 The guest holds a proof, never the repository's credential: a private entry names the namespace whose tool injects at its domain, and the proxy drops it when none does.
@@ -983,7 +993,7 @@ A nested isx's `inherit` namespace is not cached here, since the real credential
 A cold build needs every artifact once, and a repository that rate-limits the host (Central does) would fail it, however the cache confirms what it already holds.
 config.yaml's `maven-mirrors:` (`MavenMirrors`) names, for a cached Maven repository, a mirror of it that the proxy asks first for an artifact the cache does not hold (`ArtifactCacheHandler.downloadMissing`).
 Sanne's decision on the issue: off by default and host config only, used in place of the repository, the repository still asked when the mirror does not have the artifact, logged but not warned about, and not tied to Central's names.
-So the repository is named by its URL, any cached one: Central's two names (each a repository of its own, listed apart), the Plugin Portal, or a public one `maven-repositories:` declares.
+So the repository is named by its URL, any cached one: Central's two names (each a repository of its own, listed apart), the Plugin Portal, a well-known one (`MavenRepositories.WELL_KNOWN`), or a public one `maven-repositories:` declares.
 The repository is asked when the mirror answers anything but a `200`, cannot be reached or fails mid-request, so a mirror never makes a build worse than none.
 Each of the mirror's two requests waits at most half of what the client has left, counted against its silence budget and Gradle's 30 s read timeout alike (`mirrorWaitMillis`), so a mirror that hangs leaves the repository at least a quarter of it.
 A mirror that failed, hung or answered `429` or a `5xx` is not asked again for 30 seconds (`mirrorBackoffs`).
