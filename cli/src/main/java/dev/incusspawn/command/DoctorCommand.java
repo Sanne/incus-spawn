@@ -2850,7 +2850,9 @@ public class DoctorCommand extends BaseCommand {
      * resolver that does not answer: an IPv6 lookup, then an IPv4 one, each the default 5 s twice.
      */
     static final java.time.Duration DNS_CHECK_LIMIT = java.time.Duration.ofSeconds(25);
-    /** What the check keeps of the guest's output: an address, or nothing. */
+    /** How long the TLS check may run in a guest: above its own {@code curl --max-time 5}. */
+    static final java.time.Duration TLS_CHECK_LIMIT = java.time.Duration.ofSeconds(15);
+    /** What either check keeps of the guest's output: an address, or nothing. */
     private static final int CHECK_OUTPUT_BYTES = 4096;
 
     static List<Finding> checkSingleInstance(IncusClient incus, String name, String gatewayIp) {
@@ -2903,7 +2905,7 @@ public class DoctorCommand extends BaseCommand {
 
         // Check TLS handshake through proxy (end-to-end probe)
         try {
-            var result = incus.shellExec(name,
+            var result = incus.shellExecWithin(name, TLS_CHECK_LIMIT, CHECK_OUTPUT_BYTES,
                     "curl", "-sf", "--max-time", "5", "-o", "/dev/null",
                     "https://" + probeDomain);
             if (result.success()) {
@@ -2912,6 +2914,9 @@ public class DoctorCommand extends BaseCommand {
                 findings.add(Finding.warn(prefix + "TLS proxy handshake",
                         "(failed with exit " + result.exitCode() + ": the instance may not trust the CA, or the proxy may not have answered)", null));
             }
+        } catch (ExecTimeLimitException e) {
+            findings.add(Finding.warn(prefix + "TLS proxy handshake",
+                    "(did not finish within " + TLS_CHECK_LIMIT.toSeconds() + " s)", null));
         } catch (Exception e) {
             findings.add(Finding.warn(prefix + "TLS proxy handshake", "(exec failed)", null));
         }

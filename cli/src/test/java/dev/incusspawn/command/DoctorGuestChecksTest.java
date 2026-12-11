@@ -31,4 +31,18 @@ class DoctorGuestChecksTest {
         assertEquals(DoctorCommand.Status.WARN, dns.getFirst().status());
         assertEquals("(did not finish within " + DoctorCommand.DNS_CHECK_LIMIT.toSeconds() + " s)", dns.getFirst().detail());
     }
+
+    @Test
+    void aTlsCheckThatNeverEndsIsKilledAndReported() {
+        // curl's own --max-time is the guest's to honour: root there can replace curl
+        var daemon = new FakeIncusDaemon().container("box", Map.of()).execHangs("curl");
+
+        var findings = assertTimeoutPreemptively(HELD, () -> DoctorCommand.checkSingleInstance(
+                daemon.clientWithBoundedExecsCappedAt(Duration.ofMillis(300)), "box", "10.166.11.1"));
+
+        assertEquals(1, daemon.killedExecs(), "the guest's command is killed, never left running");
+        var tls = findings.stream().filter(f -> f.label().equals("box: TLS proxy handshake")).toList();
+        assertEquals(1, tls.size(), findings::toString);
+        assertEquals("(did not finish within " + DoctorCommand.TLS_CHECK_LIMIT.toSeconds() + " s)", tls.getFirst().detail());
+    }
 }
