@@ -58,6 +58,21 @@ class CertStoreTest {
     }
 
     @Test
+    void aCopyACrashLeftOfALeafIsRemovedWhenTheLeafIsSaved() throws Exception {
+        var ca = CertificateAuthority.loadOrCreate();
+        var certs = SpawnConfig.configDir().resolve("certs");
+        new CertStore(ca).get("example.com");
+        var key = Files.writeString(certs.resolve(".example.com.key.123.tmp"), "private key");
+        var cert = Files.writeString(certs.resolve(".example.com.crt.456.tmp"), "certificate");
+        var other = Files.writeString(certs.resolve(".example.org.key.789.tmp"), "another leaf's");
+        Files.delete(certs.resolve("example.com.crt"));
+        new CertStore(ca).get("example.com");
+        assertFalse(Files.exists(key), "the key's copy goes");
+        assertFalse(Files.exists(cert), "the certificate's copy goes");
+        assertTrue(Files.exists(other), "another leaf's copy stays");
+    }
+
+    @Test
     void reuseKeepsSameCertAndNotBefore() {
         var ca = CertificateAuthority.loadOrCreate();
 
