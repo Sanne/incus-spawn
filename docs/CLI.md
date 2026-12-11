@@ -1510,7 +1510,7 @@ One record per instance the proxy knows, by name, then one whose `instance` is `
 |-------|---------|
 | `counting_since` | Subtract two reads only when both carry the same value |
 | `requests`, `in_flight`, `last_activity_at`, `request_bytes`, `response_bytes` | All traffic, model calls included. `in_flight` counts an open WebSocket too; the byte fields are body bytes, counted as each request ends |
-| `model_requests`, `model_in_flight`, `last_model_request_at`, `last_model_response_at`, `input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens` | Model calls alone |
+| `model_requests`, `model_in_flight`, `last_model_request_at`, `last_model_response_at`, `input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens` | Model calls to `api.anthropic.com` alone, those the proxy moves to Vertex AI included. Calls to another provider, such as Codex's to OpenAI or Pi's Gemini calls on Vertex AI, count only in the row above |
 | `identified_by_proof` | The instance's proof or secret alone named the instance, not its address; `null` on the unattributed record |
 | `refused_proofs` | Proofs the proxy checked that did not match any proof isx gave an instance |
 | `refused_address_misses` | Requests from an address that no instance has, whose proofs the proxy never checked |
