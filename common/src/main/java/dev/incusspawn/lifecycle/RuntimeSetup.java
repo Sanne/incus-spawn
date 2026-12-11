@@ -17,12 +17,10 @@ import dev.incusspawn.ssh.SshKeyManager;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Output;
 import dev.incusspawn.util.OutputFormat;
-import dev.incusspawn.util.Subprocess;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
@@ -90,27 +88,11 @@ public final class RuntimeSetup {
         var subnetDiag = hasSubnetDiag
                 ? prefetchedSubnetDiagnostic
                 : (System.getenv("TMUX") != null ? BridgeSubnetCheck.detectConflictDiagnostic(incus) : null);
-        var terminfo = captureHostTerminfo();
+        var terminfo = IncusClient.hostTerminfo(System.getenv("TERM"));
         return new RuntimeConfig(buildSourceJson, hasSshKeys, workdir, shellCommand,
                 subnetDiag, terminfo, config.getOrDefault(Metadata.STATIC_IP, ""),
                 config.getOrDefault(Metadata.STATIC_GATEWAY, ""),
                 Metadata.templateOf(config), instance);
-    }
-
-    /** How long {@code infocmp} may take: it reads one file and answers at once. */
-    private static final Duration TERMINFO_LIMIT = Duration.ofSeconds(5);
-    /** The most of its output read: a terminfo description is a few KiB, and one cut short is none. */
-    private static final int TERMINFO_OUTPUT = 64 * 1024;
-
-    private static String captureHostTerminfo() {
-        var term = System.getenv("TERM");
-        if (term == null || term.isEmpty() || IncusClient.isStockTerm(term)) return null;
-        if (!(Subprocess.command(List.of("infocmp", "-x", term)).timeout(TERMINFO_LIMIT).noInput().merged(TERMINFO_OUTPUT).run()
-                instanceof Subprocess.Outcome.Exited exited) || exited.code() != 0 || exited.out().stdoutBytes() > TERMINFO_OUTPUT) {
-            return null;
-        }
-        var output = exited.out().stdout().strip();
-        return output.isEmpty() ? null : output;
     }
 
     /**

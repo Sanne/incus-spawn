@@ -331,20 +331,28 @@ final class InteractiveShell {
 
     /**
      * What a short host command printed on stdout, stripped, or null when it failed, did not end in
-     * time or printed too much. Stderr is left out: a warning {@code infocmp -x} prints there is not
-     * terminfo source, and the guest's {@code tic} would read it as such. An interrupt that came
-     * before it does not stop it, as for {@link #hostExecQuiet}: otherwise the window name read before
-     * a rename would be missing, and the rename never undone. The flag is set again after.
+     * time or printed too much. An interrupt that came before it does not stop it, as for
+     * {@link #hostExecQuiet}: otherwise the window name read before a rename would be missing, and the
+     * rename never undone. The flag is set again after.
      */
     private static String hostExecCapture(String... command) {
         boolean interrupted = Thread.interrupted();
         try {
-            return Subprocess.command(List.of(command)).timeout(CAPTURE_LIMIT).noInput().capture(CAPTURE_OUTPUT, CAPTURE_ERRORS)
-                    .run() instanceof Subprocess.Outcome.Exited e
-                    && e.code() == 0 && e.out().stdoutBytes() <= CAPTURE_OUTPUT ? e.out().stdout().strip() : null;
+            return capture(command);
         } finally {
             if (interrupted) Thread.currentThread().interrupt();
         }
+    }
+
+    /**
+     * What a short host command printed on stdout, stripped, or null when it failed, did not end in
+     * time, printed too much or was interrupted. Stderr is left out: a warning {@code infocmp -x}
+     * prints there is not terminfo source, and the guest's {@code tic} would read it as such.
+     */
+    static String capture(String... command) {
+        return Subprocess.command(List.of(command)).timeout(CAPTURE_LIMIT).noInput().capture(CAPTURE_OUTPUT, CAPTURE_ERRORS)
+                .run() instanceof Subprocess.Outcome.Exited e
+                && e.code() == 0 && e.out().stdoutBytes() <= CAPTURE_OUTPUT ? e.out().stdout().strip() : null;
     }
 
     /** How long a host command run for its effect alone may take: tmux answers at once. */
@@ -377,11 +385,20 @@ final class InteractiveShell {
         return term != null && STOCK_TERMS.contains(term);
     }
 
+    /**
+     * The host's description of {@code term} as {@code infocmp -x} prints it on stdout, the source a
+     * guest's {@code tic} compiles, or null when the host has none, for a stock term too.
+     */
+    static String hostTerminfo(String term) {
+        if (term == null || term.isEmpty() || isStockTerm(term)) return null;
+        return capture("infocmp", "-x", term);
+    }
+
     private void propagateTerminfo(String container, String term) {
         if (term == null || term.isEmpty() || isStockTerm(term)) return;
         var check = incus.shellExec(container, "infocmp", term);
         if (check.exitCode() == 0) return;
-        String terminfo = hostExecCapture("infocmp", "-x", term);
+        String terminfo = hostTerminfo(term);
         if (terminfo == null) return;
         incus.shellExec(container, "sh", "-c",
                 "cat <<'TERMINFO_EOF' | tic -x -\n" + terminfo + "\nTERMINFO_EOF");

@@ -37,6 +37,14 @@ class InteractiveShellTest {
     }
 
     @Test
+    void aHostCommandsWarningIsNotPartOfWhatItPrinted() {
+        // infocmp -x warns on stderr; merged into its stdout, the warning reached the guest's tic as terminfo source
+        assertEquals("tmux-direct|tmux with direct colors,",
+                InteractiveShell.capture("sh", "-c", "echo 'warning: unknown capability' >&2; echo 'tmux-direct|tmux with direct colors,'"));
+        assertNull(InteractiveShell.hostTerminfo("xterm-256color"), "a stock term needs no terminfo from the host");
+    }
+
+    @Test
     void geminiActionPreservesTheLegacyLoginGuardWhenZmxExecutesIt() throws Exception {
         var binary = bin.resolve("gemini");
         Files.writeString(binary, "#!/bin/sh\necho 'Gemini binary launched'\nexit 42\n");
