@@ -56,6 +56,7 @@ import org.aesh.command.option.Option;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -66,6 +67,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -184,11 +188,60 @@ public class BuildCommand extends BaseCommand {
     private volatile boolean savedFailureSummary;
     private volatile boolean savedHostReport;
 
-    record ActiveBuild(String tempName, String canonicalName, MachineType machineType, Exception cause) {
+    record ActiveBuild(String tempName, String canonicalName, MachineType machineType, Exception cause,
+                       FailureHandling failure) {
         ActiveBuild(String tempName, String canonicalName, MachineType machineType) {
-            this(tempName, canonicalName, machineType, null);
+            this(tempName, canonicalName, machineType, null, new FailureHandling());
+        }
+
+        /** The same build, failed by {@code e}: its failure is still handled once. */
+        ActiveBuild failedBy(Exception e) {
+            return new ActiveBuild(tempName, canonicalName, machineType, e, failure);
         }
     }
+
+    /**
+     * Who reports and keeps a failed build: the first of the build's thread and the exit hook to
+     * claim it (#3137). A SIGTERM mid-build fails the build both ways at once, and two handlers
+     * racing to keep one instance told the person contradictory things.
+     */
+    static final class FailureHandling {
+        private final AtomicReference<Thread> owner = new AtomicReference<>();
+        private final CountDownLatch handled = new CountDownLatch(1);
+
+        /** Whether the calling thread now owns the failure; false when another path does, or it already does. */
+        boolean claim() {
+            return owner.compareAndSet(null, Thread.currentThread());
+        }
+
+        /** Whether another thread already owns the failure. */
+        boolean claimedElsewhere() {
+            var current = owner.get();
+            return current != null && current != Thread.currentThread();
+        }
+
+        void done() {
+            handled.countDown();
+        }
+
+        /**
+         * Waits for another thread's handling to end, so the exit does not cut the keeping of the
+         * failed build short; at most {@code limit}, since a wedged Incus must not hold the exit.
+         * False when the other thread had not finished by then.
+         */
+        boolean awaitOtherOwner(Duration limit) {
+            if (!claimedElsewhere()) return true;
+            try {
+                return handled.await(limit.toMillis(), TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+    }
+
+    /** How long the exit hook waits for the build's thread to finish keeping its failed build. */
+    static final Duration FAILURE_HANDLING_WAIT = Duration.ofSeconds(30);
     private volatile ActiveBuild activeBuild;
 
     /** Templates whose build failed in this invocation, so a later target built on them is skipped. */
@@ -212,6 +265,14 @@ public class BuildCommand extends BaseCommand {
             var log = buildLog;
             if (log != null) log.close();
             failBuild(build, "Build interrupted for " + shown(build.canonicalName()), build.cause(), () -> {});
+            // The build's thread got there first: its report stands, and the exit waits for it
+            if (!build.failure().awaitOtherOwner(FAILURE_HANDLING_WAIT)) {
+                // The build's thread may have renamed it part way, so both names are given
+                var name = shown(build.canonicalName());
+                BuildOutput.warn("isx exited before it finished keeping the failed build of " + name + ".",
+                        "It may be left as " + shown(build.tempName()) + " or as " + name + "-failed-build: 'isx list' shows which,"
+                                + " and 'isx destroy <name>' deletes it.");
+            }
         }
     }
 
@@ -1013,9 +1074,10 @@ public class BuildCommand extends BaseCommand {
             buildDone(canonicalName);
         } catch (Exception e) {
             BuildOutput.abandonStep();
-            // Before the failure, so the failure stays the last thing the build says
-            endBuildLog();
-            activeBuild = new ActiveBuild(build.tempName(), build.canonicalName(), build.machineType(), e);
+            // Before the failure, so the failure stays the last thing the build says; not at all
+            // after the exit hook's report, which already closed the log
+            if (!build.failure().claimedElsewhere()) endBuildLog();
+            activeBuild = build.failedBy(e);
             failBuild(activeBuild, "Build failed for " + shown(canonicalName) + ": " + e.getMessage(), e, () -> {
                 try {
                     var failedHostResources = HostResourceSetup.collectEffective(imageDef, defs);
@@ -1264,9 +1326,15 @@ public class BuildCommand extends BaseCommand {
     }
 
     private void failBuild(ActiveBuild build, String errorLine, Exception cause, Runnable removeDevices) {
-        if (!reportBuildFailure(build.tempName(), build.canonicalName(), errorLine, cause)) return;
-        removeDevices.run();
-        promoteToFailedInstance(build.tempName(), build.canonicalName(), build.machineType());
+        // Handled once: the path that claims it second stays silent (#3137)
+        if (!build.failure().claim()) return;
+        try {
+            if (!reportBuildFailure(build.tempName(), build.canonicalName(), errorLine, cause)) return;
+            removeDevices.run();
+            promoteToFailedInstance(build.tempName(), build.canonicalName(), build.machineType());
+        } finally {
+            build.failure().done();
+        }
     }
 
     /**

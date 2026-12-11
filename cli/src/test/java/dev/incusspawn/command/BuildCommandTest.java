@@ -29,6 +29,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -587,8 +588,82 @@ class BuildCommandTest {
         });
     }
 
+    /**
+     * SIGTERM mid-build fails it both ways: the exit hook reports it, then the build's own exec
+     * fails. The hook claimed it, so the build's thread neither reports it again nor keeps it a
+     * second time (#3137).
+     */
     @Test
-    void interruptDuringPromotionKeepsStepOutput(@TempDir Path tmp) {
+    void anInterruptedBuildIsFailedOnceWhenItsThreadFailsAfterTheHook(@TempDir Path tmp) {
+        InitCommandTest.withHome(tmp, () -> {
+            var incus = mock(IncusClient.class);
+            when(incus.instanceMetadataOrThrow("tpl-minimal-rebuilding")).thenReturn(instance("container", Map.of()));
+            when(incus.scanSubvolumes()).thenReturn(Optional.empty());
+            when(incus.supportsVirtualMachines()).thenReturn(Optional.of(true));
+            var cmd = spy(new BuildCommand());
+            cmd.incus = incus;
+            cmd.yes = true;
+            doAnswer(invocation -> {
+                cmd.reportInterruptedBuild();
+                throw new IncusException("Failed to install packages");
+            }).when(cmd).buildInto(any(), any(), anyString());
+            var imageDef = new ImageDef();
+            imageDef.setName("tpl-minimal");
+
+            var out = bothStreams(() -> assertThrows(BuildCommand.BuildFailedException.class,
+                    () -> cmd.buildSingleImage(imageDef, Map.of("tpl-minimal", imageDef))));
+
+            assertTrue(out.contains("Build interrupted for tpl-minimal"), out);
+            assertFalse(out.contains("Build failed for"), out);
+            verify(incus, times(1)).rename(eq("tpl-minimal-rebuilding"), anyString());
+            var log = assertDoesNotThrow(() -> Files.readString(Environment.buildFailureLogFile("tpl-minimal")));
+            assertTrue(log.contains("Build interrupted"), log);
+        });
+    }
+
+    /**
+     * The build's thread failed first and is keeping its build when the exit hook runs on its own
+     * thread: the hook stays silent and waits for it, so the exit does not cut the keeping short (#3137).
+     */
+    @Test
+    void theExitHookWaitsSilentlyForTheBuildsOwnFailureHandling(@TempDir Path tmp) {
+        InitCommandTest.withHome(tmp, () -> {
+            var incus = mock(IncusClient.class);
+            when(incus.instanceMetadataOrThrow("tpl-minimal-rebuilding")).thenReturn(instance("container", Map.of()));
+            when(incus.scanSubvolumes()).thenReturn(Optional.empty());
+            when(incus.supportsVirtualMachines()).thenReturn(Optional.of(true));
+            var cmd = spy(new BuildCommand());
+            cmd.incus = incus;
+            cmd.yes = true;
+            doThrow(new IncusException("Failed to install packages")).when(cmd).buildInto(any(), any(), anyString());
+            var hook = new AtomicReference<Thread>();
+            var hookDoneDuringKeep = new AtomicBoolean(true);
+            doAnswer(invocation -> {
+                if (hook.get() != null) return null;
+                var thread = new Thread(cmd::reportInterruptedBuild);
+                hook.set(thread);
+                thread.start();
+                thread.join(Duration.ofMillis(300));
+                hookDoneDuringKeep.set(!thread.isAlive());
+                return null;
+            }).when(incus).rename(eq("tpl-minimal-rebuilding"), anyString());
+            var imageDef = new ImageDef();
+            imageDef.setName("tpl-minimal");
+
+            var out = bothStreams(() -> assertThrows(BuildCommand.BuildFailedException.class,
+                    () -> cmd.buildSingleImage(imageDef, Map.of("tpl-minimal", imageDef))));
+            assertDoesNotThrow(() -> hook.get().join(Duration.ofSeconds(10)));
+
+            assertFalse(hookDoneDuringKeep.get(), "the hook returned while the build was still keeping its failure");
+            assertFalse(hook.get().isAlive(), "the hook still waits after the build's failure was handled");
+            assertTrue(out.contains("Build failed for tpl-minimal"), out);
+            assertFalse(out.contains("Build interrupted"), out);
+            verify(incus, times(1)).rename(eq("tpl-minimal-rebuilding"), anyString());
+        });
+    }
+
+    @Test
+    void interruptDuringPromotionKeepsTheBuildsOwnReport(@TempDir Path tmp) {
         InitCommandTest.withHome(tmp, () -> {
             var incus = mock(IncusClient.class);
             when(incus.instanceMetadataOrThrow("tpl-minimal-rebuilding")).thenReturn(instance("container", Map.of()));
@@ -618,8 +693,9 @@ class BuildCommandTest {
 
             var log = Environment.buildFailureLogFile("tpl-minimal");
             var content = assertDoesNotThrow(() -> Files.readString(log));
-            assertTrue(content.contains("Build interrupted"),
-                    "host log should contain the interrupted-build message");
+            // The build's own failure owns the report: the hook leaves it as it is (#3137)
+            assertTrue(content.contains("Build failed for tpl-minimal: prime failed"), content);
+            assertFalse(content.contains("Build interrupted"), content);
             assertTrue(content.contains("npm ERR! could not resolve"),
                     "host log should still contain step output from the original failure");
         });
