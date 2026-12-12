@@ -402,14 +402,94 @@ class VerifiedArtifactStoreTest {
     }
 
     @Test
-    void aReplacedArtifactIsNoLongerTheCachedCopy() throws Exception {
+    void theJudgedCopyIsOpenedForAServe() throws Exception {
         var artifact = cached(JAR);
         var copy = VerifiedArtifactStore.cachedCopy(artifact, Sidecar.SHA1, null);
-        assertTrue(VerifiedArtifactStore.unchanged(artifact, copy));
+        var opened = VerifiedArtifactStore.openForServe(artifact, copy.state());
+        var open = assertInstanceOf(VerifiedArtifactStore.Opened.Copy.class, opened);
+        try (var channel = open.channel()) {
+            assertEquals(copy.state(), open.state());
+            assertEquals(JAR.length, channel.size());
+        }
+    }
+
+    @Test
+    void aReplacedArtifactIsAMissForAServe() throws Exception {
+        var artifact = cached(JAR);
+        var copy = VerifiedArtifactStore.cachedCopy(artifact, Sidecar.SHA1, null);
         var replacement = artifact.resolveSibling("replacement");
         Files.write(replacement, "other bytes".getBytes());
         Files.move(replacement, artifact, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-        assertFalse(VerifiedArtifactStore.unchanged(artifact, copy));
+        assertInstanceOf(VerifiedArtifactStore.Opened.Miss.class, VerifiedArtifactStore.openForServe(artifact, copy.state()));
+    }
+
+    @Test
+    void anEvictedArtifactOrNoneJudgedIsAMissForAServe() throws Exception {
+        var artifact = cached(JAR);
+        var copy = VerifiedArtifactStore.cachedCopy(artifact, Sidecar.SHA1, null);
+        assertInstanceOf(VerifiedArtifactStore.Opened.Miss.class, VerifiedArtifactStore.openForServe(artifact, null));
+        Files.delete(artifact);
+        assertInstanceOf(VerifiedArtifactStore.Opened.Miss.class, VerifiedArtifactStore.openForServe(artifact, copy.state()));
+    }
+
+    @Test
+    void theCurrentCopyIsOpenedAgainOnceWhenACommitLandsBeforeTheOpen() throws Exception {
+        var artifact = cached(JAR);
+        var replacements = new java.util.concurrent.atomic.AtomicInteger();
+        CachedFile.opener = file -> {
+            if (replacements.getAndIncrement() == 0) replaceWith(artifact, "newer verified bytes");
+            return CachedFile.READ.open(file);
+        };
+        try {
+            var opened = VerifiedArtifactStore.openCurrentForServe(artifact);
+            var copy = assertInstanceOf(VerifiedArtifactStore.Opened.Copy.class, opened);
+            try (var channel = copy.channel()) {
+                assertEquals("newer verified bytes".length(), channel.size());
+                assertEquals(channel.size(), copy.state().size(), "the state judged is the copy opened");
+            }
+        } finally {
+            CachedFile.opener = CachedFile.READ;
+        }
+    }
+
+    @Test
+    void theCurrentCopyIsAMissWhenCommitsLandBeforeBothOpens() throws Exception {
+        var artifact = cached(JAR);
+        var replacements = new java.util.concurrent.atomic.AtomicInteger();
+        CachedFile.opener = file -> {
+            replaceWith(artifact, "commit " + replacements.incrementAndGet());
+            return CachedFile.READ.open(file);
+        };
+        try {
+            assertInstanceOf(VerifiedArtifactStore.Opened.Miss.class, VerifiedArtifactStore.openCurrentForServe(artifact));
+            assertEquals(2, replacements.get(), "read again once, never more");
+        } finally {
+            CachedFile.opener = CachedFile.READ;
+        }
+    }
+
+    /** Replace the artifact in one step, as a commit does, with a new file. */
+    private static void replaceWith(Path artifact, String content) throws java.io.IOException {
+        var replacement = artifact.resolveSibling("replacement");
+        Files.writeString(replacement, content);
+        Files.move(replacement, artifact, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+    }
+
+    @Test
+    void anArtifactThatCannotBeOpenedIsUnreadableForAServe() throws Exception {
+        var artifact = cached(JAR);
+        var copy = VerifiedArtifactStore.cachedCopy(artifact, Sidecar.SHA1, null);
+        CachedFile.opener = file -> {
+            throw new java.nio.file.AccessDeniedException(file.toString());
+        };
+        try {
+            var opened = VerifiedArtifactStore.openForServe(artifact, copy.state());
+            assertInstanceOf(java.nio.file.AccessDeniedException.class,
+                    assertInstanceOf(VerifiedArtifactStore.Opened.Unreadable.class, opened).cause());
+        } finally {
+            CachedFile.opener = CachedFile.READ;
+        }
     }
 
     @Test
@@ -428,7 +508,7 @@ class VerifiedArtifactStoreTest {
         Files.createDirectories(source.getParent());
         Files.write(source, JAR);
 
-        assertEquals(Commit.COMMITTED, VerifiedArtifactStore.importCopy(source, artifact(), Sidecar.SHA1, sha1Of(JAR), Instant.now()));
+        assertEquals(Commit.COMMITTED, VerifiedArtifactStore.importCopy(source, artifact(), Sidecar.SHA1, sha1Of(JAR), Instant.now()).commit());
         assertFalse(Files.isSameFile(source, artifact()));
 
         // An in-place rewrite (O_TRUNC, as plain cp does) would show through a hardlink
@@ -444,7 +524,7 @@ class VerifiedArtifactStoreTest {
         Files.createDirectories(source.getParent());
         Files.write(source, OTHER);
 
-        assertEquals(Commit.REJECTED, VerifiedArtifactStore.importCopy(source, artifact(), Sidecar.SHA1, sha1Of(JAR), Instant.now()));
+        assertEquals(Commit.REJECTED, VerifiedArtifactStore.importCopy(source, artifact(), Sidecar.SHA1, sha1Of(JAR), Instant.now()).commit());
         assertFalse(Files.exists(artifact()));
         try (var leftovers = Files.list(artifact().getParent())) {
             assertEquals(0, leftovers.count(), "no temp files left behind");

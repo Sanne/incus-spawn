@@ -1102,10 +1102,11 @@ class ArtifactCacheProxyTest {
 
     /**
      * A copy that cannot be opened is not served on its trusted confirmation: it goes through the
-     * confirm-first path, and when it still cannot be read the client gets a 500, as before.
+     * confirm-first path, and when it still cannot be read upstream serves the artifact, as it does
+     * an npm tarball that cannot be read (#3166).
      */
     @Test
-    void aCopyThatCannotBeOpenedIsConfirmedFirstThenA500() throws Exception {
+    void aCopyThatCannotBeOpenedIsConfirmedFirstThenFetched() throws Exception {
         cacheJar(CENTRAL, JAR, "v1");
         hits.clear();
 
@@ -1113,8 +1114,10 @@ class ArtifactCacheProxyTest {
             opener.failWith = new java.nio.file.AccessDeniedException(JAR);
             var answer = get(CENTRAL, JAR);
 
-            assertEquals(500, answer.status());
+            assertEquals("200 v1", answer.status() + " " + answer.text());
+            assertEquals(hex("SHA-1", answer.body()), answer.checksumHeader(), "upstream's header for upstream's bytes");
             assertEquals(1, headsOn(CENTRAL, JAR), "the copy was not confirmed before the second open");
+            assertEquals(1, hitsOn(CENTRAL, JAR), "upstream serves it in place of the copy");
             assertEquals(2, opener.opened.size(), opener.opened.toString());
         }
         assertEquals("v1", get(CENTRAL, JAR).text(), "the copy is served again once it opens");
@@ -1301,6 +1304,65 @@ class ArtifactCacheProxyTest {
         assertTrue(evicted.get(), "the copy was settled unconfirmed, then evicted before its open");
         assertEquals(1, hitsOn(CENTRAL, JAR), "upstream serves it, backoff or not");
         assertNull(proxy.artifactCache.cacheStats.drain(), "an evicted copy is a download, not a cache hit");
+    }
+
+    @Test
+    void aCopyReplacedAfterItsConfirmationIsNotServedUnderItsHeader() throws Exception {
+        // Another request's download may commit new bytes between this one's confirmation and its open (#3165)
+        var stored = cacheJar(CENTRAL, JAR, "v1");
+        confirmedAgo(stored, Duration.ofDays(8));
+        var copy = cached(CENTRAL, JAR);
+        var v2 = hex("SHA-1", "v2".getBytes()).getBytes();
+        var replaced = new java.util.concurrent.atomic.AtomicBoolean();
+        CachedFile.opener = file -> {
+            if (file.equals(copy) && replaced.compareAndSet(false, true)) {
+                var download = Files.createTempFile(copy.getParent(), "race-", ".tmp");
+                Files.writeString(download, "v2");
+                VerifiedArtifactStore.verifyAndCommit(download, copy, Sidecar.SHA1, v2, true, Instant.now());
+            }
+            return CachedFile.READ.open(file);
+        };
+        try {
+            var hit = get(CENTRAL, JAR);
+            assertTrue(replaced.get(), "the copy was confirmed, then replaced before its open");
+            assertEquals(200, hit.status());
+            assertEquals(hex("SHA-1", hit.body()), hit.checksumHeader(), "the header describes the bytes served");
+        } finally {
+            CachedFile.opener = CachedFile.READ;
+        }
+    }
+
+    @Test
+    void aCopyReplacedDuringABackoffServesTheNewCopyUnconfirmed() throws Exception {
+        // A trusted copy replaced before its open is confirmed first; upstream cannot be asked, so the
+        // verified copy cached by then is served, with no checksum header
+        cacheJar(CENTRAL, JAR, "v1");
+        offline();
+        get(CENTRAL, "/org/example/other/1.0/other-1.0.jar");
+        online(CENTRAL);
+        assertTrue(proxy.artifactCache.inBackoff(CENTRAL), "a refused connect starts the backoff");
+
+        var copy = cached(CENTRAL, JAR);
+        var v2 = hex("SHA-1", "v2".getBytes()).getBytes();
+        var replaced = new java.util.concurrent.atomic.AtomicBoolean();
+        CachedFile.opener = file -> {
+            if (file.equals(copy) && replaced.compareAndSet(false, true)) {
+                var download = Files.createTempFile(copy.getParent(), "race-", ".tmp");
+                Files.writeString(download, "v2");
+                VerifiedArtifactStore.verifyAndCommit(download, copy, Sidecar.SHA1, v2, true, Instant.now());
+            }
+            return CachedFile.READ.open(file);
+        };
+        try {
+            hits.clear();
+            var hit = get(CENTRAL, JAR);
+            assertTrue(replaced.get(), "the trusted copy was replaced before its open");
+            assertEquals("200 v2", hit.status() + " " + hit.text());
+            assertNull(hit.checksumHeader(), "an unconfirmed copy goes out with no checksum header");
+            assertEquals(0, hitsOn(CENTRAL, JAR), "nothing was asked of upstream during its backoff");
+        } finally {
+            CachedFile.opener = CachedFile.READ;
+        }
     }
 
     /** Has the proxy's opener delete {@code copy} just before its first open, as a concurrent eviction would. */

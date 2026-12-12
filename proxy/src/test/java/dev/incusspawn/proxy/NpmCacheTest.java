@@ -532,7 +532,7 @@ class NpmCacheTest {
         var result = state.hit();
         assertNotNull(result);
         assertTrue(result.cacheHit());
-        assertEquals(Files.size(cacheFile), result.size());
+        assertEquals(Files.size(cacheFile), result.copy().size());
         assertNull(result.digest());
         assertFalse(result.confirmAgain(), "within fresh, nothing is asked upstream");
     }

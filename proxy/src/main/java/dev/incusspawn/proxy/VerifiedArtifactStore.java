@@ -127,11 +127,23 @@ final class VerifiedArtifactStore {
     static Commit verifyAndCommit(Path download, Path artifact, Sidecar checksum, byte[] expected,
                                   String precomputedHash, boolean storeSidecar,
                                   SequencedMap<String, byte[]> alongside, Instant lookedUp) throws IOException {
+        return commit(download, artifact, checksum, expected, precomputedHash, storeSidecar, alongside, lookedUp).commit();
+    }
+
+    /** What became of a download, and the copy it committed: null unless {@link Commit#COMMITTED}. */
+    record Committed(Commit commit, FileState copy) {}
+
+    private static final Committed REJECTED = new Committed(Commit.REJECTED, null);
+    private static final Committed SUPERSEDED = new Committed(Commit.SUPERSEDED, null);
+
+    private static Committed commit(Path download, Path artifact, Sidecar checksum, byte[] expected,
+                                    String precomputedHash, boolean storeSidecar,
+                                    SequencedMap<String, byte[]> alongside, Instant lookedUp) throws IOException {
         var hex = checksum.hex(expected);
         var actual = hex == null ? null : (precomputedHash != null ? precomputedHash : checksum.hashOf(download));
         if (hex == null || !hex.equals(actual)) {
             Files.deleteIfExists(download);
-            return Commit.REJECTED;
+            return REJECTED;
         }
         var vouching = storeSidecar ? checksum.storedFile(artifact)
                 : alongside.isEmpty() ? null : sibling(artifact, alongside.lastEntry().getKey());
@@ -143,7 +155,7 @@ final class VerifiedArtifactStore {
             // A vouching file left without its artifact vouches for nothing
             if (vouching != null && confirmedAfter(vouching, lookedUp) && Files.isRegularFile(artifact)) {
                 Files.deleteIfExists(download);
-                return Commit.SUPERSEDED;
+                return SUPERSEDED;
             }
             // In this order a crash at any point leaves no sidecar describing other
             // bytes: sidecars of a previous copy go first, the checksum comes last,
@@ -153,6 +165,8 @@ final class VerifiedArtifactStore {
             // Replaced in one step, so a concurrent reader never finds it missing
             Files.move(download, artifact,
                     StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            // Read under the lock, so it is this commit's copy and not one committed after it
+            var copy = FileState.of(artifact);
             if (storeSidecar) writeAtomically(checksum.storedFile(artifact), expected, confirmedAt);
             for (var file : alongside.entrySet()) {
                 var target = sibling(artifact, file.getKey());
@@ -160,8 +174,8 @@ final class VerifiedArtifactStore {
                     writeAtomically(target, file.getValue(), target.equals(vouching) ? confirmedAt : null);
                 }
             }
+            return new Committed(Commit.COMMITTED, copy);
         }
-        return Commit.COMMITTED;
     }
 
     private static Path sibling(Path artifact, String suffix) {
@@ -177,14 +191,16 @@ final class VerifiedArtifactStore {
      * which btrfs and XFS turn into a reflink; {@code clonefile} on APFS), so the
      * copy costs no space there and a plain copy elsewhere. A hardlink would share
      * the inode, so an in-place rewrite of the source would change the cache.
+     * The copy committed is returned with the outcome, for its serve to open
+     * ({@link #openForServe}).
      */
-    static Commit importCopy(Path source, Path artifact, Sidecar checksum,
+    static Committed importCopy(Path source, Path artifact, Sidecar checksum,
                              byte[] expected, Instant lookedUp) throws IOException {
         Files.createDirectories(artifact.getParent());
         var temp = Files.createTempFile(artifact.getParent(), "m2-", ".tmp");
         try {
             Files.copy(source, temp, StandardCopyOption.REPLACE_EXISTING);
-            return verifyAndCommit(temp, artifact, checksum, expected, true, lookedUp);
+            return commit(temp, artifact, checksum, expected, null, true, NOTHING_ALONGSIDE, lookedUp);
         } finally {
             Files.deleteIfExists(temp);
         }
@@ -333,9 +349,55 @@ final class VerifiedArtifactStore {
         return new CachedCopy(state, stored, stored == null ? null : checksumAttrs.lastModifiedTime(), sidecarBody);
     }
 
-    /** Whether the artifact is still the file a {@link CachedCopy} was read from. */
-    static boolean unchanged(Path artifact, CachedCopy copy) {
-        return isCopy(artifact, copy.state());
+    /** What {@link #openForServe} found: the copy judged, open, or why there is none to serve. */
+    sealed interface Opened {
+        /** The copy judged, open: its bytes stay readable through {@code channel} after an eviction unlinks it. */
+        record Copy(FileChannel channel, FileState state) implements Opened {}
+
+        /** Not the copy judged: none was, or it was gone or replaced by the time it was opened. */
+        record Miss() implements Opened {}
+
+        /** A file is there, but it cannot be opened (no permission, an I/O error). */
+        record Unreadable(IOException cause) implements Opened {}
+    }
+
+    private static final Opened MISS = new Opened.Miss();
+
+    /**
+     * Open the cached artifact for a serve, if it is still the {@code judged} copy: the one whose
+     * checksum, confirmation or commit the caller decided on (null when it judged none). This is
+     * the only way a cached artifact is opened for a serve (#3166): another request may evict or
+     * replace the copy at any time after the caller judged it, and an open file stays readable after
+     * it is unlinked, so only the open settles which bytes go out. The check comes after the open:
+     * a copy replaced after it has another file key, so it fails rather than pass bytes the caller
+     * did not judge. Run on a worker, never the event loop.
+     */
+    static Opened openForServe(Path artifact, FileState judged) {
+        if (judged == null) return MISS;
+        FileChannel channel;
+        try {
+            channel = CachedFile.openHere(artifact);
+        } catch (NoSuchFileException e) {
+            return MISS;
+        } catch (IOException e) {
+            return new Opened.Unreadable(e);
+        }
+        if (isCopy(artifact, judged)) return new Opened.Copy(channel, judged);
+        CachedFile.closeQuietly(channel);
+        return MISS;
+    }
+
+    /**
+     * {@link #openForServe} for the copy cached now, for a serve that judged none and sends no
+     * checksum header with it: a copy served unconfirmed while upstream cannot be asked. Every
+     * cached copy was verified when it was committed, so a newer one committed meanwhile is as
+     * good as the one the request first read. The copy judged is the one opened: a commit that
+     * lands between the read of its state and the open is read again, once, and only a second
+     * such commit makes it a miss.
+     */
+    static Opened openCurrentForServe(Path artifact) {
+        var opened = openForServe(artifact, FileState.of(artifact));
+        return opened instanceof Opened.Miss ? openForServe(artifact, FileState.of(artifact)) : opened;
     }
 
     /**
