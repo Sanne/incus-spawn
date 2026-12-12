@@ -1546,16 +1546,26 @@ class DoctorCommandTest {
     /** A launcher isx cannot read is reported as unknown, never as the installed one (#2851). */
     @Test
     void aLauncherNotKnownIsNotReportedAsTheInstalledOne() {
-        var unknown = DoctorCommand.launcherFinding(VmManager.LauncherCheck.unknown("no isx-vm is installed"));
+        var unknown = DoctorCommand.launcherFinding(VmManager.LauncherCheck.unknown("no isx-vm is installed"), false);
         assertEquals(DoctorCommand.Status.OK, unknown.status());
         assertTrue(unknown.detail().contains("unknown: no isx-vm is installed"), unknown.detail());
 
-        var current = DoctorCommand.launcherFinding(new VmManager.LauncherCheck(VmManager.LauncherState.CURRENT, null, null));
+        var current = DoctorCommand.launcherFinding(new VmManager.LauncherCheck(VmManager.LauncherState.CURRENT, null, null), false);
         assertEquals("the installed isx-vm", current.detail());
 
         var changed = DoctorCommand.launcherFinding(new VmManager.LauncherCheck(VmManager.LauncherState.CHANGED,
-                new VmManager.LauncherSkew("/old/isx-vm", "/new/isx-vm"), null));
+                new VmManager.LauncherSkew("/old/isx-vm", "/new/isx-vm"), null), false);
         assertEquals(DoctorCommand.Status.WARN, changed.status());
         assertNotNull(changed.remediation(), "the restart is offered");
+    }
+
+    /** One restart applies the appliance and the launcher: offering it twice restarted the VM twice. */
+    @Test
+    void aLauncherBehindAnApplianceRestartOffersNoSecondRestart() {
+        var changed = DoctorCommand.launcherFinding(new VmManager.LauncherCheck(VmManager.LauncherState.CHANGED,
+                new VmManager.LauncherSkew("/old/isx-vm", "/new/isx-vm"), null), true);
+        assertEquals(DoctorCommand.Status.WARN, changed.status(), "still reported");
+        assertNull(changed.remediation(), "the appliance's finding offers the restart");
+        assertTrue(changed.detail().contains("appliance's restart"), changed.detail());
     }
 }
