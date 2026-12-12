@@ -496,25 +496,32 @@ public class VmCommand extends BaseCommand {
             // Read once: the line below shows the version the skew was decided on.
             var version = running ? VmManager.runningApplianceVersion() : null;
             var skew = VmManager.applianceSkew(version);
-            var line = line(quiet, running, version, skew);
-            // install.sh reads it: the command's answer
-            if (line != null) BuildOutput.results().println(line);
             // The launcher an install just replaced keeps running the VM until it restarts.
             var launcher = running ? VmManager.launcherSkew() : null;
+            var line = line(quiet, running, version, skew, launcher != null);
+            // install.sh reads it: the command's answer
+            if (line != null) BuildOutput.results().println(line);
             if (launcher != null) BuildOutput.results().println(launcher.message());
             return CommandResult.SUCCESS;
         }
 
         /** What to print, or {@code null} for nothing: {@code --quiet} keeps only the skew. */
-        static String line(boolean quiet, boolean running, String runningVersion, VmManager.ApplianceSkew skew) {
-            return quiet && skew == null ? null : verdict(running, runningVersion, skew);
+        static String line(boolean quiet, boolean running, String runningVersion, VmManager.ApplianceSkew skew,
+                           boolean launcherPending) {
+            return quiet && skew == null ? null : verdict(running, runningVersion, skew, launcherPending);
         }
 
-        /** One line in every case: a check that prints nothing reads as one that did not run (#1391). */
-        static String verdict(boolean running, String runningVersion, VmManager.ApplianceSkew skew) {
+        /**
+         * One line in every case: a check that prints nothing reads as one that did not run (#1391).
+         * With {@code launcherPending} the launcher's hint follows, so a current appliance is said
+         * to be the installed one, never that a restart would change nothing.
+         */
+        static String verdict(boolean running, String runningVersion, VmManager.ApplianceSkew skew,
+                              boolean launcherPending) {
             if (!running) return "The VM is not running: there is no running appliance to check.";
             if (skew != null) return skew.message();
             if (runningVersion == null) return "Could not read the running appliance's version.";
+            if (launcherPending) return "The VM is running appliance " + runningVersion + ", the installed one.";
             return "The VM is running appliance " + runningVersion + "; a restart would not change it.";
         }
     }
