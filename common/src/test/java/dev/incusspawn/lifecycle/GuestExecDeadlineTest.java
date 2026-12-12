@@ -1,5 +1,7 @@
 package dev.incusspawn.lifecycle;
 
+import dev.incusspawn.util.TerminalText;
+
 import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.incus.Metadata;
@@ -81,7 +83,7 @@ class GuestExecDeadlineTest {
 
         assertEquals(1, daemon.killedExecs());
         assertEquals(1, said.size(), said::toString);
-        assertTrue(said.getFirst().startsWith(InstanceLifecycle.probeInconclusive(NAME, "did not finish within " + InstanceLifecycle.PROBE_LIMIT.toSeconds() + " s")), said.getFirst());
+        assertTrue(said.getFirst().startsWith(InstanceLifecycle.probeInconclusive(NAME, TerminalText.format("did not finish within %s s", TerminalText.number(InstanceLifecycle.PROBE_LIMIT.toSeconds()))).text()), said.getFirst());
         assertEquals(List.of(), daemon.stateActions(), "its agent ran the probe: a restart would end the guest's work for nothing");
         assertEquals(1, daemon.execs().size(), "and no delivery follows into a guest that did not answer");
         assertEquals(previous, config(daemon, Metadata.INSTANCE_SECRET_SHA256));
@@ -100,7 +102,7 @@ class GuestExecDeadlineTest {
 
         assertEquals(1, daemon.killedExecs());
         assertEquals(1, said.size(), said::toString);
-        assertTrue(said.getFirst().startsWith(InstanceLifecycle.probeInconclusive(NAME, "did not finish within " + InstanceLifecycle.PROBE_LIMIT.toSeconds() + " s")), said.getFirst());
+        assertTrue(said.getFirst().startsWith(InstanceLifecycle.probeInconclusive(NAME, TerminalText.format("did not finish within %s s", TerminalText.number(InstanceLifecycle.PROBE_LIMIT.toSeconds()))).text()), said.getFirst());
         assertEquals(List.of(), daemon.stateActions(), "its agent ran the probe: a restart would end the guest's work for nothing");
         assertEquals(1, daemon.execs().size(), "and no delivery follows");
     }
@@ -117,7 +119,7 @@ class GuestExecDeadlineTest {
                 NAME, daemon.instance(NAME), MachineType.VM, RecordingOutput.into(said)));
 
         assertEquals(1, said.size(), said::toString);
-        assertTrue(said.getFirst().startsWith(InstanceLifecycle.probeInconclusive(NAME, "printed more than isx reads from it")),
+        assertTrue(said.getFirst().startsWith(InstanceLifecycle.probeInconclusive(NAME, TerminalText.literal("printed more than isx reads from it")).text()),
                 said.getFirst());
         assertEquals(List.of(), daemon.stateActions(), "its agent ran the probe: a restart would end the guest's work for nothing");
         assertEquals(1, daemon.execs().size(), "and no delivery follows");
@@ -136,7 +138,7 @@ class GuestExecDeadlineTest {
                 NAME, daemon.instance(NAME), MachineType.VM, RecordingOutput.into(said)));
 
         assertEquals(1, said.size(), said::toString);
-        assertTrue(said.getFirst().startsWith(InstanceLifecycle.probeInconclusive(NAME, "exited 1")), said.getFirst());
+        assertTrue(said.getFirst().startsWith(InstanceLifecycle.probeInconclusive(NAME, TerminalText.literal("exited 1")).text()), said.getFirst());
         assertEquals(List.of(), daemon.stateActions(), "its agent ran the probe: a restart would be the guest's root choosing it");
         assertEquals(1, daemon.execs().size(), "and no delivery follows");
         assertEquals(previous, config(daemon, Metadata.INSTANCE_SECRET_SHA256));
@@ -154,7 +156,7 @@ class GuestExecDeadlineTest {
 
         assertEquals(InstanceLifecycle.BootSecret.UNREAD, holds);
         assertEquals(1, said.size(), said::toString);
-        assertTrue(said.getFirst().startsWith(InstanceLifecycle.probeInconclusive(NAME, "did not finish within " + InstanceLifecycle.PROBE_LIMIT.toSeconds() + " s")), said.getFirst());
+        assertTrue(said.getFirst().startsWith(InstanceLifecycle.probeInconclusive(NAME, TerminalText.format("did not finish within %s s", TerminalText.number(InstanceLifecycle.PROBE_LIMIT.toSeconds()))).text()), said.getFirst());
         assertEquals(List.of(), daemon.stateActions());
     }
 

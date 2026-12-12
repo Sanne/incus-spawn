@@ -12,6 +12,9 @@ import java.time.Duration;
 import java.util.Optional;
 import java.util.function.BooleanSupplier;
 
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.lines;
+
 /**
  * Replacing a template while other isx processes copy from it (#1212). A rebuild is made under a
  * temporary name and put in place by {@link #replace}: Incus cannot rename onto an existing name,
@@ -61,7 +64,7 @@ public final class TemplateLock {
         var file = Environment.lockDir().resolve("template-builds").resolve(template + ".lock");
         try {
             Held held = HostLock.acquireOrDegrade(file, "building or updating template '" + template + "'",
-                    message -> {}, Warnings::warn, Duration.ZERO)::close;
+                    message -> {}, degraded -> Warnings.warn(lines(degraded)), Duration.ZERO)::close;
             return Optional.of(held);
         } catch (HostLock.HostLockException e) {
             return Optional.empty();
@@ -90,7 +93,7 @@ public final class TemplateLock {
      */
     public static Held reading(String template, Output out) {
         if (!InstanceNames.isValid(template)) return () -> {};
-        return HostLock.acquireShared(lockFile(template), "replacing template '" + template + "'", out::note, Warnings::warn)::close;
+        return HostLock.acquireShared(lockFile(template), "replacing template '" + template + "'", waiting -> out.note(line(waiting)), degraded -> Warnings.warn(lines(degraded)))::close;
     }
 
     /**
@@ -103,7 +106,7 @@ public final class TemplateLock {
         if (!InstanceNames.isValid(template)) return Optional.of(() -> {});
         try {
             Held held = HostLock.acquireShared(lockFile(template), "replacing template '" + template + "'",
-                    message -> {}, Warnings::warn, Duration.ZERO)::close;
+                    message -> {}, degraded -> Warnings.warn(lines(degraded)), Duration.ZERO)::close;
             return Optional.of(held);
         } catch (HostLock.HostLockException e) {
             return Optional.empty();
@@ -141,7 +144,7 @@ public final class TemplateLock {
     public static boolean replaceIf(IncusClient incus, String built, String template, Output out,
                                     BooleanSupplier stillCurrent, Runnable afterSwap) {
         try (var lock = HostLock.acquireOrDegrade(lockFile(template), "copying from template '" + template + "'",
-                out::note, Warnings::warn, SWAP_TIMEOUT)) {
+                waiting -> out.note(line(waiting)), degraded -> Warnings.warn(lines(degraded)), SWAP_TIMEOUT)) {
             if (!stillCurrent.getAsBoolean()) return false;
             incus.deleteIfExists(template);
             incus.rename(built, template);

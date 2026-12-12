@@ -548,6 +548,18 @@ The CLI passes `BuildOutput.bound()`, which forwards each message to whatever is
 **Why not:** the binding is process-wide, and the TUI runs lifecycle code on background threads while it draws (a restart, an account switch, a destroy); an explicit output keeps those messages with the TUI's log whatever is bound meanwhile.
 Paths only the CLI or a lent terminal reaches (a branch, a build's starts) take `BuildOutput.bound()` from their caller, or default to it.
 
+**Text the seam draws is typed** (#3163).
+Text isx did not write kept reaching the terminal unfiltered, and each case was found by a person: prime output, VM console lines, repository paths, an exception's message quoting a guest's `/proc/uptime` (#3160).
+The opposite mistake was as common: `OutputFormat.oneLine` wrapped names validated long before and whole messages of isx's own wording, so a reader could not tell which calls protected anything.
+`TerminalText` (`common/util`) is text that is safe to draw, named for that guarantee rather than for where the text came from.
+Each factory says how it became safe: `literal` is isx's own wording, `line` one line with every control a space, `lines` keeps its line feeds and makes each line safe the same way, `guest` is `BuildOutput.guestText`, and `format` and `concat` join only `TerminalText`.
+`"x" + text` gives back a plain `String`, so a mistake no longer looks like a filtered call.
+`Output` and `BuildOutput` take `TerminalText` beside `String`, and `TerminalTextGateTest` holds the areas its `MIGRATED` list names to it, reading javac's attributed tree rather than guessing types from the source; what it requires is `.claude/rules/terminal-output.md` "Text the seam draws is `TerminalText`".
+**Alternative:** a type per origin (`GuestString`, `ConfigString`).
+**Why not:** the sources have no end, and a bare `String` from an origin nobody typed stays unprotected, while the places that draw are few.
+**What it gives up:** the `String` overloads stay until every area is moved, so code outside the gate's list is still held only by the sinks that filter (`warn`, `note`, `stepStart` and the like make each line safe, while `step`, `ok` and `success` print as given).
+A validated identifier (an instance name) is still wrapped in `line` at each use, and a secret scrub is not yet a type `guest` requires.
+
 **Tests record, they do not capture** (#1703).
 Tests used to swap `System.out` and `System.err` and search the bytes, which asserted on how a terminal draws a message rather than on what was said or of which kind.
 A binding is process-wide too, so recording does not make tests safe to run in parallel; it makes them assert on meaning.

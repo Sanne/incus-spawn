@@ -7,6 +7,7 @@ import dev.incusspawn.ssh.SshKeyManager;
 import dev.incusspawn.util.HostLock;
 import dev.incusspawn.util.Output;
 import dev.incusspawn.util.OutputFormat;
+import dev.incusspawn.util.TerminalText;
 import io.hyperfoil.tools.jjq.value.JqValue;
 
 import java.io.IOException;
@@ -16,6 +17,9 @@ import java.time.Duration;
 import java.util.List;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
+
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
 
 /**
  * The {@code herdr} half of the {@code herdr} tool (#1720): an instance whose template installs herdr is
@@ -171,25 +175,25 @@ public final class HerdrIntegration implements HostIntegration {
      */
     @Override
     public void stopping(String name, Output out) {
-        var shown = OutputFormat.oneLine(name);
+        var shown = line(name);
         try {
             var lines = lines(name);
             var id = recordedId(lines);
             if (id == null || disabled(lines) || !usesStartAlias(name, lines) || !host.onPath(TOOL)) return;
             var disabled = host.run(QUICK, List.of(TOOL, "machine", "disable", id));
             if (!disabled.ok()) {
-                out.warn("Could not disable " + shown + " in herdr: " + lastLine(disabled.output()),
-                        "An open herdr may start it again; disable it yourself: herdr machine disable " + id);
+                out.warn(format("Could not disable %s in herdr: %s", shown, line(lastLine(disabled.output()))),
+                        format("An open herdr may start it again; disable it yourself: herdr machine disable %s", line(id)));
                 return;
             }
             try {
                 record(name, lines.get(0) + "\n" + lines.get(1) + "\n" + DISABLED);
             } catch (IOException e) {
-                out.warn("Could not record that " + shown + " is disabled in herdr: " + e.getMessage(),
-                        "Enable it again after starting it: herdr machine enable " + id);
+                out.warn(format("Could not record that %s is disabled in herdr: %s", shown, TerminalText.lines(e.getMessage())),
+                        format("Enable it again after starting it: herdr machine enable %s", line(id)));
             }
         } catch (RuntimeException e) {
-            out.warn("Could not disable " + shown + " in herdr: " + e.getMessage());
+            out.warn(format("Could not disable %s in herdr: %s", shown, TerminalText.lines(e.getMessage())));
         }
     }
 
@@ -199,7 +203,7 @@ public final class HerdrIntegration implements HostIntegration {
             var lines = lines(name);
             if (disabled(lines)) enable(name, lines, out);
         } catch (RuntimeException e) {
-            out.warn("Could not enable " + OutputFormat.oneLine(name) + " in herdr: " + e.getMessage());
+            out.warn(format("Could not enable %s in herdr: %s", line(name), TerminalText.lines(e.getMessage())));
         }
     }
 
@@ -209,22 +213,22 @@ public final class HerdrIntegration implements HostIntegration {
      */
     private void enable(String name, List<String> lines, Output out) {
         var id = recordedId(lines);
-        var shown = OutputFormat.oneLine(name);
+        var shown = line(name);
         try {
             record(name, lines.get(0) + "\n" + lines.get(1));
         } catch (IOException | RuntimeException e) {
-            out.warn("Could not record that " + shown + " is enabled in herdr: " + e.getMessage());
+            out.warn(format("Could not record that %s is enabled in herdr: %s", shown, TerminalText.lines(e.getMessage())));
             return;
         }
         try {
             var enabled = host.run(QUICK, List.of(TOOL, "machine", "enable", id));
             if (!enabled.ok()) {
-                out.warn("Could not enable " + shown + " in herdr: " + lastLine(enabled.output()),
-                        "Enable it yourself: herdr machine enable " + id);
+                out.warn(format("Could not enable %s in herdr: %s", shown, line(lastLine(enabled.output()))),
+                        format("Enable it yourself: herdr machine enable %s", line(id)));
             }
         } catch (RuntimeException e) {
-            out.warn("Could not enable " + shown + " in herdr: " + e.getMessage(),
-                    "Enable it yourself: herdr machine enable " + id);
+            out.warn(format("Could not enable %s in herdr: %s", shown, TerminalText.lines(e.getMessage())),
+                    format("Enable it yourself: herdr machine enable %s", line(id)));
         }
     }
 
@@ -240,7 +244,7 @@ public final class HerdrIntegration implements HostIntegration {
 
     @Override
     public void started(IncusClient incus, String name, JqValue instance, Output out) {
-        var shown = OutputFormat.oneLine(name);
+        var shown = line(name);
         try {
             if (!host.onPath(TOOL)) return;
             var lines = lines(name);
@@ -250,21 +254,21 @@ public final class HerdrIntegration implements HostIntegration {
             }
             removeOrphans(out);
             // One first start at a time: a branch and an orchestrator's start must not both add it
-            try (var lock = HostLock.acquire(records.get().resolve(".lock"), "adding " + shown + " to herdr", out::step)) {
+            try (var lock = HostLock.acquire(records.get().resolve(".lock"), "adding " + shown + " to herdr", waiting -> out.step(line(waiting)))) {
                 if (done(name)) return;
                 if (!HostIntegration.trusted(instance)) {
-                    out.step("Not adding " + shown + " to herdr: its template is project-local or untrusted.");
+                    out.step(format("Not adding %s to herdr: its template is project-local or untrusted.", shown));
                     record(name, NOT_ADDED);
                     return;
                 }
                 // Nothing recorded, so a later start, once the alias is in place, adds it
                 if (!alias.resolves(name, instance.path("config").pathText(Metadata.STATIC_IP, ""))) {
-                    out.step("Not adding " + shown + " to herdr yet: ssh " + shown + " does not reach it through isx's SSH config.");
+                    out.step(format("Not adding %s to herdr yet: ssh %s does not reach it through isx's SSH config.", shown, shown));
                     return;
                 }
                 var target = alias.startTarget(name);
                 if (target == null) {
-                    out.step("Not adding " + shown + " to herdr yet: isx could not write its SSH alias.");
+                    out.step(format("Not adding %s to herdr yet: isx could not write its SSH alias.", shown));
                     return;
                 }
                 var previous = recordedId(name);
@@ -272,7 +276,7 @@ public final class HerdrIntegration implements HostIntegration {
                     var listed = listedOrNull(previous);
                     if (listed == null) {
                         // Asked again on the next start, as a first failed add is
-                        out.step("Could not replace " + shown + " in herdr yet (herdr machine list failed); isx tries again on its next start.");
+                        out.step(format("Could not replace %s in herdr yet (herdr machine list failed); isx tries again on its next start.", shown));
                         return;
                     }
                     if (listed && !removed(previous, shown, out)) {
@@ -287,20 +291,20 @@ public final class HerdrIntegration implements HostIntegration {
                 if (id == null) {
                     if (!retrying) {
                         // Once more on the next start: the guest's sshd may not have been up yet
-                        out.step("Could not add " + shown + " to herdr yet (" + lastLine(added.output()) + "); isx tries again on its next start.");
+                        out.step(format("Could not add %s to herdr yet (%s); isx tries again on its next start.", shown, line(lastLine(added.output()))));
                         record(name, RETRY);
                         return;
                     }
-                    out.warn("Could not add " + shown + " to herdr: " + lastLine(added.output()),
-                            "Add it yourself: herdr machine add " + OutputFormat.oneLine(target) + " --label " + shown);
+                    out.warn(format("Could not add %s to herdr: %s", shown, line(lastLine(added.output()))),
+                            format("Add it yourself: herdr machine add %s --label %s", line(target), shown));
                     record(name, NOT_ADDED);
                     return;
                 }
                 record(name, id + "\n" + target);
-                out.step("Added " + shown + " to herdr.");
+                out.step(format("Added %s to herdr.", shown));
             }
         } catch (IOException | RuntimeException e) {
-            out.warn("Could not add " + shown + " to herdr: " + e.getMessage());
+            out.warn(format("Could not add %s to herdr: %s", shown, TerminalText.lines(e.getMessage())));
         }
     }
 
@@ -309,11 +313,11 @@ public final class HerdrIntegration implements HostIntegration {
      * starts it, so the instance can be added again under its {@link SshKeyManager#startAlias}.
      * herdr cannot change a machine's target. Whether it is gone; why not is warned.
      */
-    private boolean removed(String id, String shown, Output out) {
+    private boolean removed(String id, TerminalText shown, Output out) {
         var removed = host.run(QUICK, List.of(TOOL, "machine", "remove", id));
         if (removed.ok()) return true;
-        out.warn("Could not replace " + shown + " in herdr: " + lastLine(removed.output()),
-                "While it is stopped, herdr cannot reach it: start it with isx start " + shown);
+        out.warn(format("Could not replace %s in herdr: %s", shown, line(lastLine(removed.output()))),
+                format("While it is stopped, herdr cannot reach it: start it with isx start %s", shown));
         return false;
     }
 
@@ -328,7 +332,7 @@ public final class HerdrIntegration implements HostIntegration {
 
     @Override
     public boolean destroyed(String name, Output out) {
-        var shown = OutputFormat.oneLine(name);
+        var shown = line(name);
         Path record = null;
         var removedMachine = false;
         try {
@@ -343,16 +347,16 @@ public final class HerdrIntegration implements HostIntegration {
                 Files.createDirectories(orphan.getParent());
                 Files.writeString(orphan, name + "\n");
                 Files.deleteIfExists(record);
-                out.warn("Could not remove " + shown + " from herdr: herdr is not on the PATH.",
-                        "Remove it yourself: herdr machine remove " + id);
+                out.warn(format("Could not remove %s from herdr: herdr is not on the PATH.", shown),
+                        format("Remove it yourself: herdr machine remove %s", line(id)));
                 return false;
             }
             if (host.onPath(TOOL)) removeOrphans(out);
             if (HERDR_ID_PATTERN.matcher(id).matches() && listed(id)) {
                 var removed = host.run(QUICK, List.of(TOOL, "machine", "remove", id));
                 if (!removed.ok()) {
-                    out.warn("Could not remove " + shown + " from herdr: " + lastLine(removed.output()),
-                            "Remove it yourself: herdr machine remove " + id);
+                    out.warn(format("Could not remove %s from herdr: %s", shown, line(lastLine(removed.output()))),
+                            format("Remove it yourself: herdr machine remove %s", line(id)));
                     return false;
                 }
                 removedMachine = true;
@@ -363,11 +367,11 @@ public final class HerdrIntegration implements HostIntegration {
             if (removedMachine) {
                 // The tool no longer lists it, so asking the user to remove it there would be wrong;
                 // the record left behind would keep a new instance of the name from being added
-                out.warn("Removed " + shown + " from herdr, but could not delete isx's record of it: " + e.getMessage(),
-                        "Delete it yourself, or a new instance named " + shown + " is not added to herdr: " + record);
+                out.warn(format("Removed %s from herdr, but could not delete isx's record of it: %s", shown, TerminalText.lines(e.getMessage())),
+                        format("Delete it yourself, or a new instance named %s is not added to herdr: %s", shown, line(record)));
                 return true;
             }
-            out.warn("Could not remove " + shown + " from herdr: " + e.getMessage());
+            out.warn(format("Could not remove %s from herdr: %s", shown, TerminalText.lines(e.getMessage())));
             return false;
         }
     }
@@ -392,7 +396,7 @@ public final class HerdrIntegration implements HostIntegration {
                 Files.deleteIfExists(orphan);
             }
         } catch (IOException | RuntimeException e) {
-            out.warn("Could not remove earlier instances' machines from herdr: " + e.getMessage());
+            out.warn(format("Could not remove earlier instances' machines from herdr: %s", TerminalText.lines(e.getMessage())));
         }
     }
 

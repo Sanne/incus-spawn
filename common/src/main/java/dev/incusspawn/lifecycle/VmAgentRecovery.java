@@ -14,6 +14,10 @@ import dev.incusspawn.proxy.ProofToken;
 
 import java.util.HashMap;
 
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.literal;
+
 /**
  * What {@code isx shell}, {@code isx run} and the TUI do about a running VM whose incus-agent
  * does not answer.
@@ -88,7 +92,7 @@ public final class VmAgentRecovery {
                     + VmAgentFailure.pointer("Its boot log may say why: ", VmAgentFailure.save(name, incus.consoleLog(name))));
         }
 
-        out.header("Restarting " + name, "VM agent not responding");
+        out.header(format("Restarting %s", line(name)), literal("VM agent not responding"));
         var declared = ProofToken.declaredInBackground();
         try {
             incus.stop(name, GRACEFUL_STOP_SECONDS);

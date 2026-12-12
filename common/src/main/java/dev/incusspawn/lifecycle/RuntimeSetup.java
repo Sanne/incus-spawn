@@ -16,13 +16,17 @@ import dev.incusspawn.ssh.HostKeys;
 import dev.incusspawn.ssh.SshKeyManager;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Output;
-import dev.incusspawn.util.OutputFormat;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.lines;
+import static dev.incusspawn.util.TerminalText.literal;
 
 /**
  * Post-start setup of a new instance: the config prefetched before its start, the setup script,
@@ -145,9 +149,10 @@ public final class RuntimeSetup {
         var answer = incus.pollUntilReadyOutput(name, SETUP_WAIT_SECONDS, env, "sh", "-c", setupScript);
         if (answer == null) {
             out.stepBreak();
-            out.warn("The start-up setup of " + name + " did not finish within " + SETUP_WAIT_SECONDS + " seconds, so it may not be complete.");
+            out.warn(format("The start-up setup of %s did not finish within " + SETUP_WAIT_SECONDS + " seconds, so it may not be complete.",
+                    line(name)));
         } else {
-            out.stepDone(null);
+            out.stepDone();
         }
 
         configureSshHostEntry(name, prefetched.hasSshKeys(), prefetched.staticIp(), HostKeys.parse(answer), out);
@@ -287,8 +292,8 @@ public final class RuntimeSetup {
             }
         } catch (Exception e) {
             // Said, not swallowed: an unreadable key's error names the chown that fixes it (#3053)
-            out.warn("The instance will not accept isx's SSH key",
-                    e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
+            out.warn(literal("The instance will not accept isx's SSH key"),
+                    lines(e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()));
         }
 
         var keys = acceptedKeys();
@@ -477,13 +482,13 @@ public final class RuntimeSetup {
 
         if (keyUnreadable) {
             // The warning above says 'ssh' fails, so no line here offers it or calls SSH available
-            BuildOutput.step("Connect with: isx shell " + name);
+            BuildOutput.step(format("Connect with: isx shell %s", line(name)));
         } else if (hostConfigured && includeConfigured) {
-            BuildOutput.step("SSH access: ssh " + name);
+            BuildOutput.step(format("SSH access: ssh %s", line(name)));
         } else if (hostConfigured) {
-            BuildOutput.step("SSH access: ssh -F ~/.config/incus-spawn/ssh/config " + name);
+            BuildOutput.step(format("SSH access: ssh -F ~/.config/incus-spawn/ssh/config %s", line(name)));
         } else {
-            BuildOutput.step("SSH is available — connect with: isx shell " + name);
+            BuildOutput.step(format("SSH is available — connect with: isx shell %s", line(name)));
         }
     }
 
@@ -497,8 +502,8 @@ public final class RuntimeSetup {
     private static boolean warnIfKeyUnreadable(String name, Output out) {
         var key = SshKeyManager.unreadableKey();
         if (key == null) return false;
-        out.warn("isx cannot read its SSH key " + key + ", so 'ssh " + OutputFormat.oneLine(name) + "' fails",
-                SshKeyManager.unreadableKeyAdvice());
+        out.warn(format("isx cannot read its SSH key %s, so 'ssh %s' fails", line(key), line(name)),
+                line(SshKeyManager.unreadableKeyAdvice()));
         return true;
     }
 

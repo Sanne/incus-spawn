@@ -23,6 +23,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.lines;
+import static dev.incusspawn.util.TerminalText.literal;
+
 // Registered only on macOS (see IncusSpawn): the appliance VM hosts the Incus daemon there,
 // whereas on Linux Incus runs natively and there is no VM to manage — so `isx vm` does not
 // exist on Linux at all.
@@ -116,7 +121,7 @@ public class VmCommand extends BaseCommand {
             }
             var skew = VmManager.applianceSkew();
             if (skew != null) {
-                BuildOutput.step("Appliance update pending (" + skew.running() + " → " + skew.installed() + ").");
+                BuildOutput.step(format("Appliance update pending (%s → %s).", line(skew.running()), line(skew.installed())));
             }
             BuildOutput.step("Running instances will be stopped.");
             if (!confirm("Restart the VM?", yes)) {
@@ -160,7 +165,7 @@ public class VmCommand extends BaseCommand {
             out.println(vmStatus);
             var connError = incus.checkConnectivity();
             if (connError != null) {
-                output.error("Incus not reachable: " + connError);
+                output.error(format("Incus not reachable: %s", lines(connError)));
                 return exitCode(connError);
             }
             var pool = incus.findCowPool();
@@ -232,9 +237,8 @@ public class VmCommand extends BaseCommand {
                 return CommandResult.valueOf(1);
             }
             if (target <= current) {
-                BuildOutput.error("New size (" + VmManager.humanSize(target)
-                        + ") must be larger than the current size (" + VmManager.humanSize(current)
-                        + "). Shrinking is not supported.");
+                BuildOutput.error(format("New size (%s) must be larger than the current size (%s). Shrinking is not supported.",
+                        line(VmManager.humanSize(target)), line(VmManager.humanSize(current))));
                 return CommandResult.valueOf(1);
             }
 
@@ -243,15 +247,15 @@ public class VmCommand extends BaseCommand {
             try {
                 long usable = Files.getFileStore(Environment.vmDataImage()).getUsableSpace();
                 if (target - current > usable) {
-                    BuildOutput.warn("Growing by " + VmManager.humanSize(target - current)
-                            + " exceeds the " + VmManager.humanSize(usable) + " free on the host.",
-                            "The disk is thin-provisioned, but writes will fail once the host runs out of space.");
+                    BuildOutput.warn(format("Growing by %s exceeds the %s free on the host.",
+                            line(VmManager.humanSize(target - current)), line(VmManager.humanSize(usable))),
+                            literal("The disk is thin-provisioned, but writes will fail once the host runs out of space."));
                 }
             } catch (IOException ignored) {}
 
             boolean wasRunning = VmManager.runningOrAdopted();
-            BuildOutput.step("Grow the storage pool's data disk from " + VmManager.humanSize(current)
-                    + " to " + VmManager.humanSize(target) + "?");
+            BuildOutput.step(format("Grow the storage pool's data disk from %s to %s?",
+                    line(VmManager.humanSize(current)), line(VmManager.humanSize(target))));
             if (wasRunning) {
                 BuildOutput.step("The VM will be restarted; running instances will be interrupted.");
             }
@@ -259,16 +263,16 @@ public class VmCommand extends BaseCommand {
                 return CommandResult.SUCCESS;
             }
 
-            var currentH = VmManager.humanSize(current);
-            var targetH = VmManager.humanSize(target);
-            BuildOutput.header("Resizing VM data disk", currentH + " → " + targetH);
+            var currentH = line(VmManager.humanSize(current));
+            var targetH = line(VmManager.humanSize(target));
+            BuildOutput.header(literal("Resizing VM data disk"), format("%s → %s", currentH, targetH));
 
             if (wasRunning && VmManager.stop() == VmManager.StopResult.FAILED) {
                 // stop() has already printed why as an error.
                 return CommandResult.valueOf(1);
             }
 
-            BuildOutput.stepStart("Growing disk image to " + targetH + " (sparse)");
+            BuildOutput.stepStart(format("Growing disk image to %s (sparse)", targetH));
             VmManager.resizeDataDisk(size);
             BuildOutput.stepDone();
 
@@ -290,8 +294,8 @@ public class VmCommand extends BaseCommand {
                     // near `target`; one that didn't sits near `current`. The midpoint separates the
                     // two cleanly and is immune to that overhead.
                     if (usage.totalBytes() >= (current + target) / 2) {
-                        BuildOutput.success("Storage pool is now " + VmManager.humanSize(usage.totalBytes())
-                                + " (" + usage.percent() + "% used)");
+                        BuildOutput.success(format("Storage pool is now %s (%s%% used)",
+                                line(VmManager.humanSize(usage.totalBytes())), line(usage.percent())));
                     } else {
                         BuildOutput.warn("The data disk image was grown, but the storage pool did not expand.",
                                 "Your appliance may predate automatic data-disk expansion.",
@@ -335,8 +339,9 @@ public class VmCommand extends BaseCommand {
             }
             var lost = survey(incus);
 
-            BuildOutput.section("This deletes the VM's data disk (" + Environment.vmDataImage() + "),"
-                    + " which holds everything Incus knows: its database, the storage pool and all it contains.");
+            BuildOutput.section(format("This deletes the VM's data disk (%s),"
+                    + " which holds everything Incus knows: its database, the storage pool and all it contains.",
+                    line(Environment.vmDataImage())));
             BuildOutput.note("The appliance itself is kept, so nothing needs to be downloaded again.");
             if (lost == null) {
                 BuildOutput.warn("Incus is not reachable, so what is on the disk cannot be listed.");
@@ -361,7 +366,7 @@ public class VmCommand extends BaseCommand {
                     InstanceDestroyer.saidRemoved(name, InstanceLifecycle.removeHostIntegration(name, BuildOutput.bound()),
                             BuildOutput.bound());
                 } catch (Exception e) {
-                    BuildOutput.warn("Could not remove host integration for " + name + ": " + e.getMessage());
+                    BuildOutput.warn(format("Could not remove host integration for %s: %s", line(name), lines(e.getMessage())));
                 }
             }
             if (!gone.isEmpty()) InstanceDestroyer.refreshProxy();
@@ -376,7 +381,7 @@ public class VmCommand extends BaseCommand {
 
             var problem = verifyEmpty(incus);
             if (problem != null) {
-                BuildOutput.error("The VM restarted, but " + problem + ".", "Check 'isx vm status'.");
+                BuildOutput.error(format("The VM restarted, but %s.", line(problem)), literal("Check 'isx vm status'."));
                 return CommandResult.valueOf(1);
             }
             BuildOutput.success("Data disk reset: Incus is up and its storage pool is empty");
@@ -398,8 +403,8 @@ public class VmCommand extends BaseCommand {
                 groupOfSteps(instances.size() + " instance(s), which cannot be rebuilt", instances);
                 groupOfSteps(templates.size() + " template(s), which 'isx build' can recreate", templates);
                 groupOfSteps(others.size() + " other instance(s), such as failed builds", others);
-                BuildOutput.step(images + " cached image(s)");
-                if (poolUsage != null) BuildOutput.step("Storage pool: " + poolUsage);
+                BuildOutput.step(format("%s cached image(s)", line(images)));
+                if (poolUsage != null) BuildOutput.step(format("Storage pool: %s", line(poolUsage)));
             }
         }
 
@@ -454,7 +459,7 @@ public class VmCommand extends BaseCommand {
             if (!Platform.isMacOS()) return CommandResult.FAILURE;
             var logFile = Environment.vmLogFile();
             if (!Files.exists(logFile)) {
-                BuildOutput.error("No VM log file found at " + logFile, "Start the VM first: isx vm start");
+                BuildOutput.error(format("No VM log file found at %s", line(logFile)), literal("Start the VM first: isx vm start"));
                 return CommandResult.valueOf(1);
             }
             return LogFollower.follow(List.of("tail", "-f", logFile.toString()), "Failed to tail log file");

@@ -13,9 +13,13 @@ import dev.incusspawn.proxy.InstanceSecret;
 import dev.incusspawn.proxy.ProofToken;
 import dev.incusspawn.proxy.ProxyService;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.TerminalText;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
 
 /**
  * How a template build is served its template's accounts rather than the defaults (#903), from
@@ -331,25 +335,26 @@ public final class BuildAccounts {
         var rederived = toRederive(wanted, inherited, lacking, setups);
         rederived.forEach(namespace -> {
             var account = accountFor.apply(namespace);
-            out.stepStart("Updating " + namespace + " identity for account '" + account + "'");
+            out.stepStart(format("Updating %s identity for account '%s'", line(namespace), line(account)));
             try {
                 setups.get(namespace).rebakeForAccount(container, account);
             } catch (RuntimeException e) {
                 out.abandonStep();
                 throw e;
             }
-            out.stepDone(null);
+            out.stepDone();
         });
         lacking.removeAll(rederived);
         for (var namespace : lacking) {
             var warning = setups.get(namespace).unbakedIdentityWarning(config, accountFor.apply(namespace));
             if (warning == null) continue;
             // Its first line is the warning, the rest what to do about it, wrapped to init's frame (#2542)
-            var lines = warning.lines().toList();
-            var details = lines.subList(1, lines.size()).stream()
-                    .flatMap(line -> dev.incusspawn.util.OutputFormat.wrap(line, DETAIL_WIDTH).stream())
-                    .toArray(String[]::new);
-            out.warn(lines.getFirst(), details);
+            var warningLines = warning.lines().toList();
+            var details = warningLines.subList(1, warningLines.size()).stream()
+                    .flatMap(detail -> dev.incusspawn.util.OutputFormat.wrap(detail, DETAIL_WIDTH).stream())
+                    .map(TerminalText::line)
+                    .toArray(TerminalText[]::new);
+            out.warn(line(warningLines.getFirst()), details);
         }
         var stamps = identityStamps(wanted, inherited, lacking);
         stamps.put(Metadata.ACCOUNT_IDENTITY_VERIFIED, "true");

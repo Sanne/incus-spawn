@@ -479,7 +479,7 @@ public final class BuildOutput {
 
     /** Complete the step started by {@link #stepStart}. */
     public static void stepDone() {
-        bound.stepDone(null);
+        bound.stepDone();
     }
 
     /**
@@ -661,5 +661,97 @@ public final class BuildOutput {
      */
     public static void warnBanner(String title, String... lines) {
         bound.warnBanner(title, lines);
+    }
+
+    // The same messages as text that is safe to draw ({@link TerminalText}, #3163): code that
+    // TerminalTextGateTest holds to the type calls these, and its String calls take only constants.
+
+    public static void warn(TerminalText msg) {
+        bound.warn(msg);
+    }
+
+    public static void warn(TerminalText msg, TerminalText... details) {
+        bound.warn(msg, details);
+    }
+
+    public static void warn(TerminalText msg, String... details) {
+        bound.warn(msg, details);
+    }
+
+    public static void error(TerminalText msg) {
+        bound.error(msg);
+    }
+
+    public static void error(TerminalText msg, TerminalText... details) {
+        bound.error(msg, details);
+    }
+
+    public static void error(TerminalText msg, String... details) {
+        bound.error(msg, details);
+    }
+
+    public static void warnBanner(TerminalText title, TerminalText... lines) {
+        bound.warnBanner(title, lines);
+    }
+
+    public static void branchHeader(TerminalText name, TerminalText source) {
+        bound.branchHeader(name, source);
+    }
+
+    public static void stepWarn(TerminalText msg) {
+        bound.stepWarn(msg);
+    }
+
+    public static void stepFail(TerminalText msg) {
+        bound.stepFail(msg);
+    }
+
+    public static void note(TerminalText msg) {
+        bound.note(msg);
+    }
+
+    public static void header(TerminalText msg) {
+        bound.header(msg, null);
+    }
+
+    public static void header(TerminalText msg, TerminalText detail) {
+        bound.header(msg, detail);
+    }
+
+    public static void section(TerminalText msg) {
+        bound.section(msg);
+    }
+
+    public static void step(TerminalText msg) {
+        bound.step(msg);
+    }
+
+    public static void stepNote(TerminalText msg) {
+        bound.stepNote(msg);
+    }
+
+    public static void failureDetail(TerminalText msg) {
+        bound.failureDetail(msg);
+    }
+
+    public static void ok(TerminalText msg) {
+        bound.ok(msg);
+    }
+
+    public static void success(TerminalText msg) {
+        bound.success(msg);
+    }
+
+    public static void stepStart(TerminalText msg) {
+        bound.stepStart(msg);
+    }
+
+    public static void stepDone(TerminalText detail) {
+        bound.stepDone(detail);
+    }
+
+    /** {@link #liveStep(String, java.util.function.BooleanSupplier)} with a label that is safe to draw. */
+    public static boolean liveStep(TerminalText label, java.util.function.BooleanSupplier work) {
+        return liveStep(label.text(), work);
     }
 }

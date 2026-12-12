@@ -10,6 +10,9 @@ import io.hyperfoil.tools.jjq.value.JqValue;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+
 /**
  * What keeps an airgapped instance airgapped after its branch (#1518). Airgap masks every network
  * device when it branches, but a profile that gains one later attaches it at the next start, so
@@ -84,7 +87,7 @@ public final class AirgapGuard {
         });
         if (gained.get().isEmpty()) return;
         // A warning, not a step: the TUI's log keeps it, and isolation never changes unsaid
-        out.warn("Masked " + String.join(", ", gained.get()) + " on " + name
-                + ", which it gained after it was airgapped.");
+        out.warn(format("Masked %s on %s, which it gained after it was airgapped.",
+                line(String.join(", ", gained.get())), line(name)));
     }
 }

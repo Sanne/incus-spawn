@@ -29,6 +29,10 @@ import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.lines;
+
 /**
  * An instance's address on the bridge: static IP assignment and subnet migration, IP spoofing
  * protection, NIC masking and the guest's {@code .network} file. Split out of
@@ -157,7 +161,7 @@ public final class InstanceNetwork {
         try {
             releaseBuildAddress(incus, name);
         } catch (RuntimeException e) {
-            out.warn("Could not release the network address the build of " + name + " used: " + e.getMessage(),
+            out.warn(format("Could not release the network address the build of %s used: %s", line(name), lines(e.getMessage())),
                     "The template keeps it until it is next updated, rebuilt or removed.");
         }
     }
@@ -395,7 +399,7 @@ public final class InstanceNetwork {
         try {
             incus.deviceConfigSet(name, nicDevice, "security.ipv4_filtering", "true");
         } catch (RuntimeException e) {
-            out.warn("Could not turn on IP spoofing protection for " + name + ": " + e.getMessage(),
+            out.warn(format("Could not turn on IP spoofing protection for %s: %s", line(name), lines(e.getMessage())),
                     SPOOFING_RISK);
         }
     }
@@ -447,7 +451,7 @@ public final class InstanceNetwork {
             // and that instance must not start without it: its failure stands (#1137)
             if (ProxyOnlyAcl.anyKey(nic.config())) return false;
             incus.deviceConfigSet(name, nic.name(), "security.ipv4_filtering", "false");
-            out.warn("This host cannot enforce IP spoofing protection, so " + name + " runs without it.",
+            out.warn(format("This host cannot enforce IP spoofing protection, so %s runs without it.", line(name)),
                     SPOOFING_RISK);
             return true;
         } catch (RuntimeException ignored) {
@@ -526,8 +530,7 @@ public final class InstanceNetwork {
             incus.filePushContent(content, name, NETWORK_FILE, "0", "0", "0644");
             return true;
         } catch (IOException | RuntimeException e) {
-            out.warn("Could not write the network settings of " + name + ", so it may not reach the network: "
-                    + e.getMessage());
+            out.warn(format("Could not write the network settings of %s, so it may not reach the network: %s", line(name), lines(e.getMessage())));
             return false;
         }
     }
@@ -572,8 +575,7 @@ public final class InstanceNetwork {
         if (!MAC.matcher(mac).matches()) {
             // A file matching no link is inert, and one matching every link would put the
             // address on a nested bridge too: leave the VM on DHCP, which gives it the same one.
-            out.warn("Could not find the MAC address of the network card of " + name
-                    + ", so it keeps the address DHCP gives it.");
+            out.warn(format("Could not find the MAC address of the network card of %s, so it keeps the address DHCP gives it.", line(name)));
             return VmPush.NOTHING_TO_PUSH;
         }
         return pushStaticNetworkConfig(incus, name, "PermanentMACAddress=" + mac, ip, gateway,
@@ -639,7 +641,7 @@ public final class InstanceNetwork {
         var nicDevice = StaticIpAllocator.findNicDevice(incus, name);
 
         var newIp = StaticIpAllocator.claim(incus, bridge, output, ip -> {
-            output.step("Reassigning " + name + ": " + storedIp + " → " + ip);
+            output.step(format("Reassigning %s: %s → %s", line(name), line(storedIp), line(ip)));
             incus.deviceConfigSet(name, nicDevice, "ipv4.address", ip);
         });
         applyIpFiltering(incus, name, nicDevice, output);
@@ -655,8 +657,7 @@ public final class InstanceNetwork {
             try {
                 ProxyOnlyAcl.write(incus, newGateway);
             } catch (RuntimeException e) {
-                output.warn("Could not move the network rule of proxy-only instances to the bridge's new address "
-                        + newGateway + ": " + e.getMessage(),
+                output.warn(format("Could not move the network rule of proxy-only instances to the bridge's new address %s: %s", line(newGateway), lines(e.getMessage())),
                         "Proxy-only instances cannot reach anything until the next proxy-only branch writes it again.");
             }
         }
@@ -702,22 +703,21 @@ public final class InstanceNetwork {
                     var status = listed.pathText("status", "");
                     if ("Frozen".equalsIgnoreCase(status)) {
                         // Paused on purpose, and a stop would wait on a guest that cannot answer
-                        output.warn(name + " is paused, so it stays on the bridge's old subnet.",
-                                "Once it is resumed and stopped, 'isx shell " + name + "' moves it.");
+                        output.warn(format("%s is paused, so it stays on the bridge's old subnet.", line(name)),
+                                format("Once it is resumed and stopped, 'isx shell %s' moves it.", line(name)));
                         continue;
                     }
                     var running = "Running".equalsIgnoreCase(status);
                     if (running) {
-                        output.warn("Stopping " + name + " to move it onto the bridge's new subnet.",
+                        output.warn(format("Stopping %s to move it onto the bridge's new subnet.", line(name)),
                                 "It is started again once it is moved.");
                         try {
                             incus.stop(name);
                         } catch (RuntimeException e) {
                             // Never forced: a guest that ignores the shutdown is left running, and one
                             // that stops later is moved by its next shell
-                            output.warn(name + " did not stop in time, so it stays on the bridge's old subnet: "
-                                    + e.getMessage(),
-                                    "Once it is stopped, 'isx shell " + name + "' moves it.");
+                            output.warn(format("%s did not stop in time, so it stays on the bridge's old subnet: %s", line(name), lines(e.getMessage())),
+                                    format("Once it is stopped, 'isx shell %s' moves it.", line(name)));
                             continue;
                         }
                     }
@@ -730,11 +730,11 @@ public final class InstanceNetwork {
                         if (running) startAgain(incus, name, type, moved, bridge.get().prefixLen(), output);
                     }
                 } catch (Exception e) {
-                    output.warn("Could not move " + stale.getKey() + " onto the bridge's new subnet: " + e.getMessage());
+                    output.warn(format("Could not move %s onto the bridge's new subnet: %s", line(stale.getKey()), lines(e.getMessage())));
                 }
             }
         } catch (Exception e) {
-            output.warn("Could not list the instances to move onto the bridge's new subnet: " + e.getMessage());
+            output.warn(format("Could not list the instances to move onto the bridge's new subnet: %s", lines(e.getMessage())));
         }
         return fixed;
     }
@@ -754,8 +754,8 @@ public final class InstanceNetwork {
                 pushDeferredNetworkConfig(incus, name, incus.instanceMetadata(name), prefixLen, out);
             }
         } catch (Exception e) {
-            out.warn("Could not start " + name + " again after moving it: " + e.getMessage(),
-                    "'isx shell " + name + "' starts it and finishes the move.");
+            out.warn(format("Could not start %s again after moving it: %s", line(name), lines(e.getMessage())),
+                    format("'isx shell %s' starts it and finishes the move.", line(name)));
         }
     }
 
@@ -778,8 +778,8 @@ public final class InstanceNetwork {
             case PUSHED -> {
                 if (execSucceeds(incus, name, "networkctl", "reload")) yield true;
                 // Still pending: its old address is dropped until a reboot applies the file
-                out.warn("Could not apply the new network settings in " + name + ".",
-                        "Restart it, or the next 'isx shell " + name + "' tries again.");
+                out.warn(format("Could not apply the new network settings in %s.", line(name)),
+                        format("Restart it, or the next 'isx shell %s' tries again.", line(name)));
                 yield false;
             }
         };

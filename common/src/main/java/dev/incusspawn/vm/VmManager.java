@@ -6,7 +6,7 @@ import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.ResourceLimits;
 import dev.incusspawn.tool.DownloadCache;
 import dev.incusspawn.util.BuildOutput;
-import dev.incusspawn.util.OutputFormat;
+import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.util.CpuInfo;
 import dev.incusspawn.util.HostLock;
 import dev.incusspawn.util.HostPath;
@@ -34,6 +34,12 @@ import java.util.function.BooleanSupplier;
 import java.util.function.IntPredicate;
 import java.util.function.Supplier;
 import java.util.zip.GZIPInputStream;
+
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.lines;
+import static dev.incusspawn.util.TerminalText.literal;
+import static dev.incusspawn.util.TerminalText.number;
 
 /**
  * Manages the incus-spawn VM appliance lifecycle.
@@ -169,12 +175,12 @@ public final class VmManager {
             try {
                 int val = Integer.parseInt(env);
                 if (val < 1) {
-                    BuildOutput.warn("ISX_VM_CPUS=" + OutputFormat.oneLine(env) + " is less than 1, so the VM gets 1 CPU.");
+                    BuildOutput.warn(format("ISX_VM_CPUS=%s is less than 1, so the VM gets 1 CPU.", line(env)));
                     return 1;
                 }
                 return val;
             } catch (NumberFormatException e) {
-                BuildOutput.warn("ISX_VM_CPUS=" + OutputFormat.oneLine(env) + " is not a number, so isx chooses the VM's CPUs itself.");
+                BuildOutput.warn(format("ISX_VM_CPUS=%s is not a number, so isx chooses the VM's CPUs itself.", line(env)));
             }
         }
         if (Platform.isMacOS()) {
@@ -193,13 +199,13 @@ public final class VmManager {
             try {
                 int val = Integer.parseInt(env);
                 if (val < MIN_MEMORY_MIB) {
-                    BuildOutput.warn("ISX_VM_MEMORY=" + OutputFormat.oneLine(env) + " is less than the " + MIN_MEMORY_MIB
-                            + " MiB the VM needs, so it gets " + MIN_MEMORY_MIB + " MiB.");
+                    BuildOutput.warn(format("ISX_VM_MEMORY=%s is less than the " + MIN_MEMORY_MIB
+                            + " MiB the VM needs, so it gets " + MIN_MEMORY_MIB + " MiB.", line(env)));
                     return MIN_MEMORY_MIB;
                 }
                 return val;
             } catch (NumberFormatException e) {
-                BuildOutput.warn("ISX_VM_MEMORY=" + OutputFormat.oneLine(env) + " is not a number, so isx chooses the VM's memory itself.");
+                BuildOutput.warn(format("ISX_VM_MEMORY=%s is not a number, so isx chooses the VM's memory itself.", line(env)));
             }
         }
         long totalBytes = ResourceLimits.totalMemoryBytes();
@@ -421,7 +427,7 @@ public final class VmManager {
     private static HostLock acquireVmLock() {
         try {
             return HostLock.acquire(Environment.vmStateDir().resolve("vm.lock"),
-                    "managing the VM", BuildOutput::note);
+                    "managing the VM", waiting -> BuildOutput.note(line(waiting)));
         } catch (HostLock.HostLockException e) {
             throw new VmException(e.getMessage(), e);
         }
@@ -573,7 +579,7 @@ public final class VmManager {
             if (result == StartResult.ALREADY_RUNNING) return true;
             return awaitReady();
         } catch (VmException e) {
-            BuildOutput.error(e.getMessage());
+            BuildOutput.error(lines(e.getMessage()));
             return false;
         }
     }
@@ -593,7 +599,7 @@ public final class VmManager {
     private static StartResult startLocked(boolean replacesLegacy, boolean proxyChecked) {
         requireMacOs();
         if (isRunning()) {
-            BuildOutput.note("VM already running (pid=" + readPid() + ").");
+            BuildOutput.note(format("VM already running (pid=%s).", line(readPid())));
             return StartResult.ALREADY_RUNNING;
         }
         // The last guard before a launch: a hypervisor still running on this user's disks, which
@@ -602,8 +608,8 @@ public final class VmManager {
         var holder = adoptHypervisorOnDisks();
         if (holder.isPresent()) {
             var hypervisor = runningLauncher(holder.get());
-            BuildOutput.warn("The VM is already running (pid=" + holder.get() + (hypervisor == null ? "" : ", " + hypervisor)
-                            + "), though isx had lost track of it; it was not started a second time.",
+            BuildOutput.warn(format("The VM is already running (pid=%s%s), though isx had lost track of it; it was not started a second time.",
+                            number(holder.get()), hypervisor == null ? literal("") : format(", %s", line(hypervisor))),
                     LEGACY_HYPERVISOR.equals(hypervisor)
                             ? "It was started by an isx before the launcher. Run 'isx vm restart' to move it to " + LAUNCHER + "."
                             : "Run 'isx vm restart' if Incus does not answer.");
@@ -615,7 +621,7 @@ public final class VmManager {
             ensureDataDisk();
             ensureSwap();
         } catch (VmException e) {
-            BuildOutput.error(e.getMessage());
+            BuildOutput.error(lines(e.getMessage()));
             return StartResult.FAILED;
         }
 
@@ -623,14 +629,14 @@ public final class VmManager {
         try {
             launcher = findLauncher();
         } catch (VmException e) {
-            BuildOutput.error(e.getMessage());
+            BuildOutput.error(lines(e.getMessage()));
             return StartResult.FAILED;
         }
         var nosync = launcherNosync(launcher);
         boolean swapNosync = nosync == Nosync.READ;
         if (nosync == Nosync.REFUSED) {
-            BuildOutput.warn(launcher + " is older than this isx, so the VM's swap disk is flushed to this Mac's disk like the others.",
-                    launcherInstallText(launcher) + "\nThen run 'isx vm restart'.");
+            BuildOutput.warn(format("%s is older than this isx, so the VM's swap disk is flushed to this Mac's disk like the others.", line(launcher)),
+                    lines(launcherInstallText(launcher)), literal("Then run 'isx vm restart'."));
         }
         int cpus = detectCpus();
         int memoryMiB = detectMemoryMiB();
@@ -651,14 +657,14 @@ public final class VmManager {
         // the booting VM's sockets for stale ones and remove them (#2552).
         if (!proxyChecked) dev.incusspawn.proxy.ProxyHealthCheck.restartDriftedBeforeVmStart();
 
-        BuildOutput.stepStart("Starting VM (" + cpus + (cpus == 1 ? " CPU, " : " CPUs, ")
-                + humanMemorySize(memoryMiB) + " memory)");
+        BuildOutput.stepStart(format(cpus == 1 ? "Starting VM (%s CPU, %s memory)" : "Starting VM (%s CPUs, %s memory)",
+                number(cpus), line(humanMemorySize(memoryMiB))));
         try {
             Files.createDirectories(Environment.vmStateDir());
             startLauncher(launcher, cpus, memoryMiB, swapNosync);
             return StartResult.LAUNCHED;
         } catch (Exception e) {
-            BuildOutput.stepFail("Failed to start VM: " + e.getMessage());
+            BuildOutput.stepFail(format("Failed to start VM: %s", lines(e.getMessage())));
             return StartResult.FAILED;
         }
     }
@@ -698,7 +704,7 @@ public final class VmManager {
             if (startLocked(fromLegacy, proxyChecked) != StartResult.LAUNCHED) return false;
             return awaitReady();
         } catch (VmException e) {
-            BuildOutput.error(e.getMessage());
+            BuildOutput.error(lines(e.getMessage()));
             return false;
         }
     }
@@ -741,7 +747,7 @@ public final class VmManager {
         try (var ignored = acquireVmLock()) {
             return stopLocked(disksKept);
         } catch (VmException e) {
-            BuildOutput.error(e.getMessage());
+            BuildOutput.error(lines(e.getMessage()));
             return StopResult.FAILED;
         }
     }
@@ -821,12 +827,11 @@ public final class VmManager {
         BuildOutput.stepDone();
         if (!signalled) return StopResult.SHUT_DOWN;
         if (disksKept) {
-            BuildOutput.warn((guestAgreed
-                    ? "The guest did not finish shutting down within " + guestShutdownWait.toSeconds() + " s"
-                    : "The guest could not be asked to shut down (its appliance predates the agent's"
-                            + " 'shutdown', or the agent did not answer)")
-                    + ", so the VM was stopped with signals; writes of its last few minutes may be lost,"
-                    + " and its disks may need recovery on the next boot (#881).");
+            BuildOutput.warn(format("%s, so the VM was stopped with signals; writes of its last few minutes may be lost,"
+                    + " and its disks may need recovery on the next boot (#881).", guestAgreed
+                    ? format("The guest did not finish shutting down within %s s", number(guestShutdownWait.toSeconds()))
+                    : literal("The guest could not be asked to shut down (its appliance predates the agent's"
+                            + " 'shutdown', or the agent did not answer)")));
         }
         return StopResult.SIGNALLED;
     }
@@ -1052,7 +1057,7 @@ public final class VmManager {
         try (var ignored = acquireVmLock()) {
             return ensureRunningLocked();
         } catch (VmException e) {
-            BuildOutput.error(e.getMessage());
+            BuildOutput.error(lines(e.getMessage()));
             return false;
         }
     }
@@ -1077,7 +1082,7 @@ public final class VmManager {
             try {
                 downloadArtifacts();
             } catch (IOException e) {
-                BuildOutput.error("Failed to download the Linux VM: " + e.getMessage());
+                BuildOutput.error(format("Failed to download the Linux VM: %s", lines(e.getMessage())));
                 return false;
             }
         }
@@ -1175,7 +1180,7 @@ public final class VmManager {
      */
     static void warnOfSkew(ApplianceSkew skew, Path marker) throws IOException {
         if (isSkewWarningThrottled(marker)) return;
-        Warnings.warn(skew.message());
+        Warnings.warn(lines(skew.message()));
         Files.createDirectories(marker.getParent());
         Files.writeString(marker, "");
     }
@@ -1361,8 +1366,8 @@ public final class VmManager {
      * What the VM's start step adds to its line: nothing in the usual case, since an empty detail
      * still prints as {@code ()}, and why the VM will stop with the command when it has no session of its own.
      */
-    static String startedDetail(boolean ownSession) {
-        return ownSession ? null : "no setsid or perl, so it stops when the command that started it exits";
+    static TerminalText startedDetail(boolean ownSession) {
+        return ownSession ? null : literal("no setsid or perl, so it stops when the command that started it exits");
     }
 
     /**
@@ -1431,8 +1436,8 @@ public final class VmManager {
                 diskVersion = Files.exists(versionFile) ? Files.readString(versionFile).strip() : "untracked";
             } catch (IOException e) {
                 // A good disk with an unreadable stamp (a wrong owner, an EIO) still boots.
-                BuildOutput.warn("Could not read the appliance disk's version: " + e.getMessage(),
-                        "The VM starts on its current appliance.");
+                BuildOutput.warn(format("Could not read the appliance disk's version: %s", lines(e.getMessage())),
+                        literal("The VM starts on its current appliance."));
                 return;
             }
             if (diskIsCurrent(currentVersion, diskVersion)) return;
@@ -1443,13 +1448,13 @@ public final class VmManager {
             try {
                 downloadArtifacts();
             } catch (IOException e) {
-                BuildOutput.warn("Could not download appliance " + currentVersion + ": " + e.getMessage(),
-                        "The VM starts on its current appliance. Run 'isx vm restart' once github.com can be reached.");
+                BuildOutput.warn(format("Could not download appliance %s: %s", line(currentVersion), lines(e.getMessage())),
+                        literal("The VM starts on its current appliance. Run 'isx vm restart' once github.com can be reached."));
                 return;
             }
             // Only once the download succeeded, so a failed one does not first claim the replacement.
             // Keep the old disk in place until the replacement is extracted and swapped atomically.
-            BuildOutput.step("Replacing appliance root disk (" + diskVersion + " → " + currentVersion + ")");
+            BuildOutput.step(format("Replacing appliance root disk (%s → %s)", line(diskVersion), line(currentVersion)));
         }
 
         var compressed = Environment.applianceDiskImage();
@@ -1483,8 +1488,8 @@ public final class VmManager {
         try {
             Files.writeString(versionFile, currentVersion);
         } catch (IOException e) {
-            BuildOutput.warn("Could not record the appliance disk's version: " + e.getMessage(),
-                    "The VM starts on the new appliance disk, and the next start unpacks it again.");
+            BuildOutput.warn(format("Could not record the appliance disk's version: %s", lines(e.getMessage())),
+                    literal("The VM starts on the new appliance disk, and the next start unpacks it again."));
         }
     }
 
@@ -1513,7 +1518,7 @@ public final class VmManager {
 
     /** A blank sparse data disk; the appliance's rcS formats it on the next boot. */
     private static void createDataDisk(long bytes) {
-        BuildOutput.stepStart("Creating " + humanDiskSize(bytes) + " storage disk (grows as used)");
+        BuildOutput.stepStart(format("Creating %s storage disk (grows as used)", line(humanDiskSize(bytes))));
         try {
             Files.createDirectories(Environment.vmStateDir());
             try (var raf = new RandomAccessFile(Environment.vmDataImage().toFile(), "rw")) {
@@ -1563,7 +1568,7 @@ public final class VmManager {
             createDataDisk(size);
             return startLocked() == StartResult.LAUNCHED && awaitReady() ? ResetResult.READY : ResetResult.VM_DOWN;
         } catch (VmException e) {
-            BuildOutput.error(e.getMessage());
+            BuildOutput.error(lines(e.getMessage()));
             return wiped ? ResetResult.VM_DOWN : ResetResult.NOT_RESET;
         }
     }
@@ -1769,7 +1774,7 @@ public final class VmManager {
      */
     private static void downloadStep(DownloadCache cache, String label, String url,
             java.nio.file.Path dest, boolean gunzip) throws IOException {
-        BuildOutput.stepStart(label);
+        BuildOutput.stepStart(line(label));
         try {
             var cached = cache.download(url, null);
             if (gunzip) {

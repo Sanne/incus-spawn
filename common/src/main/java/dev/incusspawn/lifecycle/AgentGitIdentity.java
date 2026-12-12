@@ -5,6 +5,8 @@ import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.util.Output;
 
+import static dev.incusspawn.util.TerminalText.line;
+
 /**
  * The Git identity an agent commits under, and where it came from (#2410).
  *
@@ -81,8 +83,9 @@ public final class AgentGitIdentity {
         // tpl-agent, said its agents had no identity to a person who had just given one (#2528)
         if (!agents || result.stdout().isBlank()) return;
         var effective = parse(result.stdout());
-        if (effective == null) out.note(report(null, identity, keptTemplatesOwn(result.stdout()), gitHub));
-        else out.step(report(effective));
+        // The report's own wording, with the guest's identity in it made one line already
+        if (effective == null) out.note(line(report(null, identity, keptTemplatesOwn(result.stdout()), gitHub)));
+        else out.step(line(report(effective)));
     }
 
     /** The build report's line for {@code effective}, null meaning no identity. */

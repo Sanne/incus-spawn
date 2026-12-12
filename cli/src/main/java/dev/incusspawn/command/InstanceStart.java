@@ -81,7 +81,7 @@ public final class InstanceStart {
             while (true) {
                 var lock = locks.tryAcquire(name, operation);
                 if (lock.isPresent()) {
-                    if (said) out.stepDone(null);
+                    if (said) out.stepDone();
                     return lock.get();
                 }
                 if (System.nanoTime() >= deadline) {

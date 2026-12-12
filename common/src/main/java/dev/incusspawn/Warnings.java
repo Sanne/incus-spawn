@@ -49,6 +49,16 @@ public final class Warnings {
         }
     }
 
+    /** {@link #warn(String)} with text that is safe to draw (#3163). */
+    public static void warn(dev.incusspawn.util.TerminalText message) {
+        warn(message.text());
+    }
+
+    /** {@link #warn(Output, String)} with text that is safe to draw (#3163). */
+    public static void warn(Output output, dev.incusspawn.util.TerminalText message) {
+        warn(output, message.text());
+    }
+
     /**
      * Let the bound output report every message again: for a long-running process that re-reads
      * definitions, as the proxy does on each config reload, or an explicit reload in the TUI, so a

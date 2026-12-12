@@ -14,6 +14,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
 
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+
 /**
  * What enforces {@code --proxy-only} (#1137): an Incus network ACL on the instance's bridge NIC
  * that lets its egress reach the gateway's proxy, health check and DNS, and nothing else. Incus
@@ -218,7 +221,7 @@ public final class ProxyOnlyAcl {
             throw notEnforceable(name, e.getMessage());
         }
         // A warning, not a step: the TUI's log keeps it, and isolation never changes unsaid
-        out.warn("The proxy-only restriction of " + name + " is now enforced on the host.");
+        out.warn(format("The proxy-only restriction of %s is now enforced on the host.", line(name)));
     }
 
     /**

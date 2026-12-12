@@ -30,6 +30,11 @@ import java.util.concurrent.Callable;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.lines;
+import static dev.incusspawn.util.TerminalText.literal;
+
 /**
  * Shares the container's zmx socket directory with the host via an Incus
  * disk device, so host-side {@code zmx list}, {@code zmx attach}, etc.
@@ -179,7 +184,7 @@ public final class ZmxSocketForward {
             // Said first, so a failed write below still leaves why
             var why = e instanceof OwnDirectory.NotOwn ? "its directory " + e.getMessage()
                     : "could not make its directory: " + e;
-            out.warn("The zmx sessions of " + name + " are not shared with the host: " + why,
+            out.warn(format("The zmx sessions of %s are not shared with the host: %s", line(name), lines(why)),
                     "isx keeps them only in a directory that only you can change.",
                     "Once that is fixed, its next start through isx shares them.");
             // Fails closed: a guest's sessions go nowhere others can reach
@@ -373,9 +378,9 @@ public final class ZmxSocketForward {
         try {
             link(dirs.zmx(), name, instanceDir, uid);
         } catch (OwnDirectory.NotOwn e) {
-            out.warn("zmx on the host cannot see the sessions of " + name + ": its directory " + e.getMessage(),
-                    "isx links them only into a directory that only you can change.",
-                    "Set ZMX_DIR to a directory of your own, or remove " + dirs.zmx() + " if it is not yours.");
+            out.warn(format("zmx on the host cannot see the sessions of %s: its directory %s", line(name), lines(e.getMessage())),
+                    literal("isx links them only into a directory that only you can change."),
+                    format("Set ZMX_DIR to a directory of your own, or remove %s if it is not yours.", line(dirs.zmx())));
         } catch (Exception ignored) {
         }
     }
@@ -495,8 +500,7 @@ public final class ZmxSocketForward {
             uid = dirs.processUid().call();
         } catch (Exception e) {
             // Fails closed: no uid, no walk (id -u would fall back to a guess)
-            out.warn("The zmx sessions of " + name + " stay on the host: could not read which user isx runs as: "
-                    + e.getMessage());
+            out.warn(format("The zmx sessions of %s stay on the host: could not read which user isx runs as: %s", line(name), lines(e.getMessage())));
             return;
         }
         // On the /tmp fallback another user can have made the host zmx dir,
@@ -525,11 +529,11 @@ public final class ZmxSocketForward {
         } catch (OwnDirectory.NotOwn e) {
             // zmx/ gone since the stat above, as by a second cleanup: nothing left to say
             if (!Files.exists(instanceDir.getParent(), LinkOption.NOFOLLOW_LINKS)) return;
-            out.warn("The zmx sessions of " + name + " stay on the host: their directory " + e.getMessage(),
+            out.warn(format("The zmx sessions of %s stay on the host: their directory %s", line(name), lines(e.getMessage())),
                     "isx deletes them only through directories that only you can change.");
             return;
         } catch (IOException | RuntimeException e) {
-            out.warn("The zmx sessions of " + name + " stay on the host: could not check their directory: " + e);
+            out.warn(format("The zmx sessions of %s stay on the host: could not check their directory: %s", line(name), lines(e)));
             return;
         }
         // zmx keeps its logs/ in the shared dir, so the tree goes, and no
@@ -537,9 +541,9 @@ public final class ZmxSocketForward {
         try {
             FileTrees.delete(instanceDir);
         } catch (IOException e) {
-            out.warn("Could not remove the directory of the zmx sessions of " + name + ", " + instanceDir + ": " + e.getMessage(),
-                    "A guest whose user is not yours on the host can leave files you cannot delete.",
-                    "Remove what is left with: sudo rm -r " + instanceDir);
+            out.warn(format("Could not remove the directory of the zmx sessions of %s, %s: %s", line(name), line(instanceDir), lines(e.getMessage())),
+                    literal("A guest whose user is not yours on the host can leave files you cannot delete."),
+                    format("Remove what is left with: sudo rm -r %s", line(instanceDir)));
         }
     }
 

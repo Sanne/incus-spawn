@@ -6,6 +6,7 @@ import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.util.HostLock;
 import dev.incusspawn.util.Output;
 import dev.incusspawn.util.OutputFormat;
+import dev.incusspawn.util.TerminalText;
 import io.hyperfoil.tools.jjq.value.JqValue;
 
 import java.io.IOException;
@@ -16,6 +17,11 @@ import java.util.List;
 import java.util.function.BiPredicate;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
+
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.lines;
+import static dev.incusspawn.util.TerminalText.literal;
 
 /**
  * The {@code hc} half of the {@code herdr} tool (#1720): an instance whose template installs herdr
@@ -119,24 +125,24 @@ public final class HcIntegration implements HostIntegration {
 
     @Override
     public void started(IncusClient incus, String name, JqValue instance, Output out) {
-        var shown = OutputFormat.oneLine(name);
+        var shown = line(name);
         // Never throws: an error here is a warning, never a failed branch or start
         try {
             if (!host.onPath(HC)) return;
             // Decided before any hc runs, so a start that adds nothing yet costs no host command
             if (!HostIntegration.trusted(instance)) {
-                out.step("Not adding " + shown + " to hc: its template is project-local or untrusted.");
+                out.step(format("Not adding %s to hc: its template is project-local or untrusted.", shown));
                 recordQuietly(name, NOT_ADDED, shown, out);
                 return;
             }
             // Nothing recorded, so a later start, once the Host block is in place, adds it
             if (!reachable.test(name, instance.path("config").pathText(Metadata.STATIC_IP, ""))) {
-                out.step("Not adding " + shown + " to hc yet: ssh " + shown + " does not reach it through isx's SSH config.");
+                out.step(format("Not adding %s to hc yet: ssh %s does not reach it through isx's SSH config.", shown, shown));
                 return;
             }
             removeOrphans(out);
             // One first start at a time: a branch and an orchestrator's start must not both add it
-            try (var lock = HostLock.acquire(records.get().resolve(".lock"), "adding " + shown + " to hc", out::step)) {
+            try (var lock = HostLock.acquire(records.get().resolve(".lock"), "adding " + shown + " to hc", waiting -> out.step(line(waiting)))) {
                 if (done(name)) return;
                 var retrying = RETRY.equals(firstLine(name));
                 var added = add(name);
@@ -146,7 +152,7 @@ public final class HcIntegration implements HostIntegration {
                     // then gets a new id, as hc's hint says, and is added once more
                     var source = copiedFrom(name);
                     if (source != null && resetCopiedCore(name, source.id())) {
-                        out.step("Giving " + shown + " its own id in hc: it is a copy of " + OutputFormat.oneLine(source.name()) + ".");
+                        out.step(format("Giving %s its own id in hc: it is a copy of %s.", shown, line(source.name())));
                         added = add(name);
                         answer = lastJson(added.output());
                     }
@@ -154,13 +160,13 @@ public final class HcIntegration implements HostIntegration {
                 var id = added.ok() && answer != null ? answer.pathText("id", "") : "";
                 if (HC_ID.matcher(id).matches()) {
                     record(name, id);
-                    out.step("Added " + shown + " to hc.");
+                    out.step(format("Added %s to hc.", shown));
                     return;
                 }
                 if (added.ok()) {
                     // hc saved a machine but did not say which: never removed by isx, so said once
-                    out.warn("Added " + shown + " to hc, but could not read the id hc gave it.",
-                            "isx does not remove it when the instance is destroyed: hc machine rm " + shown);
+                    out.warn(format("Added %s to hc, but could not read the id hc gave it.", shown),
+                            format("isx does not remove it when the instance is destroyed: hc machine rm %s", shown));
                     record(name, NOT_ADDED);
                     return;
                 }
@@ -169,26 +175,26 @@ public final class HcIntegration implements HostIntegration {
                     var earlier = retrying ? listedIdOrNull(name) : null;
                     if (earlier != null) {
                         record(name, earlier);
-                        out.step("Added " + shown + " to hc.");
+                        out.step(format("Added %s to hc.", shown));
                         return;
                     }
                     // The user's own machine of that name, which isx never replaces or removes
-                    out.step("Not adding " + shown + " to hc: it already has a machine of that name.");
+                    out.step(format("Not adding %s to hc: it already has a machine of that name.", shown));
                     record(name, NOT_ADDED);
                     return;
                 }
                 var why = failure(added, answer);
                 if (!retrying) {
                     // Once more on the next start: the guest's sshd may not have been up yet
-                    out.step("Could not add " + shown + " to hc yet (" + why + "); isx tries again on its next start.");
+                    out.step(format("Could not add %s to hc yet (%s); isx tries again on its next start.", shown, why));
                     record(name, RETRY);
                     return;
                 }
-                out.warn("Could not add " + shown + " to hc: " + why, advice(answer, shown));
+                out.warn(format("Could not add %s to hc: %s", shown, why), advice(answer, shown));
                 record(name, NOT_ADDED);
             }
         } catch (IOException | RuntimeException e) {
-            out.warn("Could not add " + shown + " to hc: " + e.getMessage());
+            out.warn(format("Could not add %s to hc: %s", shown, lines(e.getMessage())));
         }
     }
 
@@ -239,12 +245,12 @@ public final class HcIntegration implements HostIntegration {
     }
 
     /** What to do about an add that failed for good: hc's own hint for a copy, else the command. */
-    private static String advice(JqValue answer, String shown) {
-        var add = "hc machine add " + shown + " --name " + shown;
+    private static TerminalText advice(JqValue answer, TerminalText shown) {
+        var add = format("hc machine add %s --name %s", shown, shown);
         var hint = answer == null ? "" : answer.path("error").pathText("hint", "");
         if ("already_added".equals(errorKind(answer)) && !hint.isEmpty())
-            return "hc says: " + OutputFormat.oneLine(hint) + ": " + add;
-        return "Add it yourself: " + add;
+            return format("hc says: %s: %s", line(hint), add);
+        return format("Add it yourself: %s", add);
     }
 
     private String recordedIdOrNull(String name) {
@@ -264,7 +270,7 @@ public final class HcIntegration implements HostIntegration {
             return false;
         }
         if (!Files.exists(record)) return false;
-        var shown = OutputFormat.oneLine(name);
+        var shown = line(name);
         var removedMachine = false;
         try {
             var id = recordedId(name);
@@ -275,8 +281,8 @@ public final class HcIntegration implements HostIntegration {
                 Files.createDirectories(orphan.getParent());
                 Files.writeString(orphan, "");
                 Files.deleteIfExists(record);
-                out.warn("Could not remove " + shown + " from hc: hc is not on the PATH.",
-                        "Remove it yourself: hc machine rm " + shown);
+                out.warn(format("Could not remove %s from hc: hc is not on the PATH.", shown),
+                        format("Remove it yourself: hc machine rm %s", shown));
                 return false;
             }
             if (host.onPath(HC)) removeOrphans(out);
@@ -285,8 +291,8 @@ public final class HcIntegration implements HostIntegration {
                 if (current != null) {
                     var removed = host.run(QUICK, List.of(HC, "machine", "rm", current, "--json"));
                     if (!removed.ok()) {
-                        out.warn("Could not remove " + shown + " from hc: " + failure(removed, lastJson(removed.output())),
-                                "Remove it yourself: hc machine rm " + OutputFormat.oneLine(current));
+                        out.warn(format("Could not remove %s from hc: %s", shown, failure(removed, lastJson(removed.output()))),
+                                format("Remove it yourself: hc machine rm %s", line(current)));
                         return false;
                     }
                     removedMachine = true;
@@ -298,11 +304,11 @@ public final class HcIntegration implements HostIntegration {
             if (removedMachine) {
                 // The tool no longer lists it, so asking the user to remove it there would be wrong;
                 // the record left behind would keep a new instance of the name from being added
-                out.warn("Removed " + shown + " from hc, but could not delete isx's record of it: " + e.getMessage(),
-                        "Delete it yourself, or a new instance named " + shown + " is not added to hc: " + record);
+                out.warn(format("Removed %s from hc, but could not delete isx's record of it: %s", shown, lines(e.getMessage())),
+                        format("Delete it yourself, or a new instance named %s is not added to hc: %s", shown, line(record)));
                 return true;
             }
-            out.warn("Could not remove " + shown + " from hc: " + e.getMessage());
+            out.warn(format("Could not remove %s from hc: %s", shown, lines(e.getMessage())));
             return false;
         }
     }
@@ -332,7 +338,7 @@ public final class HcIntegration implements HostIntegration {
                 Files.deleteIfExists(orphan);
             }
         } catch (IOException | RuntimeException e) {
-            out.warn("Could not remove earlier instances' machines from hc: " + e.getMessage());
+            out.warn(format("Could not remove earlier instances' machines from hc: %s", lines(e.getMessage())));
         }
     }
 
@@ -391,11 +397,11 @@ public final class HcIntegration implements HostIntegration {
     }
 
     /** What to say about a command that failed: hc's error message, or its output's last line. */
-    private static String failure(HostCommands.Result result, JqValue answer) {
+    private static TerminalText failure(HostCommands.Result result, JqValue answer) {
         var message = answer == null ? "" : answer.path("error").pathText("message", "");
-        if (!message.isEmpty()) return OutputFormat.oneLine(message);
-        if (result.exit() < 0) return "hc did not answer in time";
-        return lastLine(result.output());
+        if (!message.isEmpty()) return line(message);
+        if (result.exit() < 0) return literal("hc did not answer in time");
+        return line(lastLine(result.output()));
     }
 
     private String recordedId(String name) {
@@ -424,11 +430,11 @@ public final class HcIntegration implements HostIntegration {
     }
 
     /** {@link #record(String, String)}, a failure warned. */
-    private void recordQuietly(String name, String value, String shown, Output out) {
+    private void recordQuietly(String name, String value, TerminalText shown, Output out) {
         try {
             record(name, value);
         } catch (IOException | IllegalArgumentException e) {
-            out.warn("Could not record that " + shown + " is not added to hc: " + e.getMessage());
+            out.warn(format("Could not record that %s is not added to hc: %s", shown, lines(e.getMessage())));
         }
     }
 
