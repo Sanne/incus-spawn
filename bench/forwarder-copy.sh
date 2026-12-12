@@ -4,7 +4,8 @@ set -uo pipefail
 # Measure the guest forwarder's copy loop (appliance/forwarder/isx-vsock-forwarder.c), for
 # comparing variants of it (#3113): a persistent pending buffer, edge-triggered epoll, splice.
 #
-#   bench/forwarder-copy.sh [--rounds=5] [--bytes=1073741824] [--shorts=2000] <forwarder.c>...
+#   bench/forwarder-copy.sh [--rounds=5] [--bytes=1073741824] [--shorts=2000] [--timeout=120]
+#                           <forwarder.c>...
 #
 # Each source is compiled with appliance/build.sh's flags against musl, the libc the appliance's
 # forwarder is built with in its Alpine chroot, and run in its --listen-unix mode in front of
@@ -27,29 +28,32 @@ set -uo pipefail
 #
 # Unix sockets on both sides is not what the appliance runs: vsock's own cost is left out, and
 # splice cannot be tried here from a vsock socket. The numbers are timings: run it on an idle
-# machine, pinned if you can (taskset), and say so where it was not.
+# machine, pinned if you can (taskset), and say so where it was not. A phase that takes longer than
+# --timeout seconds, a variant that lost an end of file for one, fails the run and names the source.
 
 ROUNDS=5
 BYTES=1073741824
 SHORTS=2000
+TIMEOUT=120
 SOURCES=()
 for arg in "$@"; do
     case "$arg" in
         --rounds=*) ROUNDS="${arg#*=}" ;;
         --bytes=*) BYTES="${arg#*=}" ;;
         --shorts=*) SHORTS="${arg#*=}" ;;
+        --timeout=*) TIMEOUT="${arg#*=}" ;;
         -*) echo "forwarder-copy.sh: unknown option $arg" >&2; exit 2 ;;
         *) SOURCES+=("$arg") ;;
     esac
 done
-[ "${#SOURCES[@]}" -gt 0 ] || { sed -n '4,30p' "$0" >&2; exit 2; }
-for value in "$ROUNDS" "$BYTES" "$SHORTS"; do
+[ "${#SOURCES[@]}" -gt 0 ] || { sed -n '4,32p' "$0" >&2; exit 2; }
+for value in "$ROUNDS" "$BYTES" "$SHORTS" "$TIMEOUT"; do
     [[ "$value" =~ ^[1-9][0-9]*$ ]] || {
-        echo "forwarder-copy.sh: --rounds, --bytes and --shorts take a positive integer, not '$value'" >&2
+        echo "forwarder-copy.sh: --rounds, --bytes, --shorts and --timeout take a positive integer, not '$value'" >&2
         exit 2
     }
 done
-for tool in gcc awk; do
+for tool in gcc awk timeout; do
     command -v "$tool" >/dev/null || { echo "forwarder-copy.sh needs $tool" >&2; exit 2; }
 done
 
@@ -131,10 +135,10 @@ wait_for_socket "$WORK/target.sock" || exit 2
 PHASES=(download upload short1 short32)
 run_phase() {
     case "$1" in
-        download) "$WORK/load" download "$WORK/fwd.sock" "$BYTES" ;;
-        upload) "$WORK/load" upload "$WORK/fwd.sock" "$BYTES" ;;
-        short1) "$WORK/load" short "$WORK/fwd.sock" "$SHORTS" 1 ;;
-        short32) "$WORK/load" short "$WORK/fwd.sock" "$SHORTS" 32 ;;
+        download) timeout "$TIMEOUT" "$WORK/load" download "$WORK/fwd.sock" "$BYTES" ;;
+        upload) timeout "$TIMEOUT" "$WORK/load" upload "$WORK/fwd.sock" "$BYTES" ;;
+        short1) timeout "$TIMEOUT" "$WORK/load" short "$WORK/fwd.sock" "$SHORTS" 1 ;;
+        short32) timeout "$TIMEOUT" "$WORK/load" short "$WORK/fwd.sock" "$SHORTS" 32 ;;
     esac
 }
 
@@ -148,7 +152,12 @@ for round in $(seq "$ROUNDS"); do
         wait_for_socket "$WORK/fwd.sock" || exit 2
         for phase in "${PHASES[@]}"; do
             before="$(cpu_us "$FWD")"
-            if ! wall="$(run_phase "$phase")"; then
+            wall="$(run_phase "$phase")"
+            status=$?
+            if [ "$status" = 124 ]; then
+                echo "forwarder-copy.sh: $phase through ${SOURCES[$i]} did not end within ${TIMEOUT}s" >&2
+                exit 1
+            elif [ "$status" != 0 ]; then
                 echo "forwarder-copy.sh: $phase failed through ${SOURCES[$i]}" >&2
                 exit 1
             fi

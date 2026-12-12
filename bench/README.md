@@ -732,6 +732,8 @@ bench/forwarder-copy.sh --rounds=5 appliance/forwarder/isx-vsock-forwarder.c /tm
 
 Unix sockets on both sides leave vsock's own cost out, and splice from a vsock socket cannot be
 tried this way. Run it on an idle machine; on a shared one the wall times vary by a factor of two.
+A phase that runs past `--timeout` seconds (`TIMEOUT` in the script by default), as one through a
+variant that lost an end of file would, fails the run and names the source.
 
 ## File Layout
 
