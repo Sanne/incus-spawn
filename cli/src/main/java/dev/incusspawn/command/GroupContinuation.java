@@ -4,6 +4,7 @@ import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.HostPath;
+import dev.incusspawn.util.Subprocess;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -116,28 +117,20 @@ public class GroupContinuation {
      */
     int run(List<String> command) {
         BuildOutput.releaseTerminal();
-        try {
-            var pb = new ProcessBuilder(command).inheritIO();
-            pb.environment().put(CONTINUED_ENV, "1");
-            var child = pb.start();
-            // A signal that ends this process (an MCP client's SIGTERM, or Ctrl-C, which the child
-            // gets too) must not leave the child running alone or return the prompt before it ends
-            var hook = new Thread(() -> stopAndWait(child), "isx-group-continuation");
-            Runtime.getRuntime().addShutdownHook(hook);
-            var exit = child.waitFor();
-            try {
-                Runtime.getRuntime().removeShutdownHook(hook);
-            } catch (IllegalStateException shuttingDown) {
-                // the hook is already running and waits for the same child
-            }
-            return exit;
-        } catch (IOException e) {
-            return -1;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return 1;
-        }
+        // A signal that ends this process (an MCP client's SIGTERM, or Ctrl-C, which the child
+        // gets too) must not leave the child running alone or return the prompt before it ends
+        var outcome = Subprocess.interactive(command).unbounded(UNBOUNDED).wholeTerminal()
+                .env(CONTINUED_ENV, "1").onIsxExit(GroupContinuation::stopAndWait, Subprocess.Rest.LEAVE).run();
+        return switch (outcome) {
+            case Subprocess.Outcome.Exited exited -> exited.code();
+            case Subprocess.Outcome.FailedToStart f -> -1;
+            // Interrupted, its flag set again, or this process was already exiting
+            case Subprocess.Outcome.Interrupted _, Subprocess.Outcome.Cancelled _, Subprocess.Outcome.TimedOut _ -> 1;
+        };
     }
+
+    /** Why a continuation has no time limit. */
+    static final String UNBOUNDED = "the continuation is the command the person ran, which ends when it is done";
 
     /**
      * Stops the continuation and waits for it, up to 30 seconds.
@@ -150,9 +143,9 @@ public class GroupContinuation {
      * process in order.
      * A JVM already shutting down ignores the SIGTERM.
      */
-    static void stopAndWait(Process child) {
+    static void stopAndWait(ProcessHandle child) {
         var isx = ProcessHandle.current().info().command();
-        stopAndWait(child.toHandle(), p -> isx.isPresent() && p.info().command().equals(isx),
+        stopAndWait(child, p -> isx.isPresent() && p.info().command().equals(isx),
                 java.time.Duration.ofSeconds(30));
     }
 
@@ -191,18 +184,7 @@ public class GroupContinuation {
     }
 
     private static String capture(String... command) {
-        try {
-            var pb = new ProcessBuilder(command);
-            pb.redirectErrorStream(true);
-            var process = pb.start();
-            var output = new String(process.getInputStream().readAllBytes()).strip();
-            process.waitFor();
-            return output;
-        } catch (IOException e) {
-            return "";
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return "";
-        }
+        var outcome = Subprocess.probe(List.of(command)).run();
+        return outcome instanceof Subprocess.Outcome.Exited exited ? exited.out().stdout().strip() : "";
     }
 }

@@ -32,6 +32,7 @@ import dev.incusspawn.RuntimeServices;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Output;
 import dev.incusspawn.util.OutputFormat;
+import dev.incusspawn.util.Subprocess;
 import dev.incusspawn.util.TerminalLink;
 import dev.incusspawn.vm.VmManager;
 import dev.incusspawn.Platform;
@@ -47,6 +48,7 @@ import java.io.IOException;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -1043,18 +1045,18 @@ public class InitCommand extends BaseCommand {
      */
     int runContinuation(List<String> command) {
         BuildOutput.releaseTerminal();
-        try {
-            var pb = new ProcessBuilder(command).inheritIO();
-            pb.environment().put(CONTINUED_ENV, "1");
-            if (answers != null) pb.environment().put(ANSWERS_ENV, answers.encode());
-            return pb.start().waitFor();
-        } catch (IOException e) {
-            BuildOutput.warn("Could not continue through sg: " + failure(e));
-            return -1;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return 1;
-        }
+        var ready = Subprocess.interactive(command).unbounded(GroupContinuation.UNBOUNDED).wholeTerminal()
+                .env(CONTINUED_ENV, "1");
+        if (answers != null) ready.env(ANSWERS_ENV, answers.encode());
+        return switch (ready.run()) {
+            case Subprocess.Outcome.Exited exited -> exited.code();
+            case Subprocess.Outcome.FailedToStart f -> {
+                BuildOutput.warn("Could not continue through sg: " + failure(f.cause()));
+                yield -1;
+            }
+            // Interrupted, its flag set again
+            case Subprocess.Outcome.Interrupted _, Subprocess.Outcome.Cancelled _, Subprocess.Outcome.TimedOut _ -> 1;
+        };
     }
 
     void exit(int exitCode) {
@@ -4234,18 +4236,8 @@ public class InitCommand extends BaseCommand {
     /** Run a host command for its exit code alone, showing nothing and reading no input. */
     int runSilently(String... command) {
         dev.incusspawn.util.Privilege.check(command);
-        try {
-            return new ProcessBuilder(command)
-                    .redirectInput(ProcessBuilder.Redirect.from(new java.io.File("/dev/null")))
-                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                    .redirectError(ProcessBuilder.Redirect.DISCARD)
-                    .start().waitFor();
-        } catch (IOException e) {
-            return -1;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return -1;
-        }
+        var outcome = Subprocess.command(List.of(command)).timeout(Duration.ofMinutes(1)).noInput().discard().run();
+        return outcome instanceof Subprocess.Outcome.Exited exited ? exited.code() : -1;
     }
 
     /** Whether a template has been built (exists in Incus as a base image). */
@@ -4357,15 +4349,9 @@ public class InitCommand extends BaseCommand {
     }
 
     private boolean ghRepoExists(String nwo) {
-        try {
-            var pb = new ProcessBuilder("gh", "api", "repos/" + nwo, "--silent");
-            pb.redirectErrorStream(true);
-            var process = pb.start();
-            process.getInputStream().readAllBytes();
-            return process.waitFor() == 0;
-        } catch (Exception e) {
-            return false;
-        }
+        var outcome = Subprocess.command(List.of("gh", "api", "repos/" + nwo, "--silent"))
+                .timeout(Duration.ofSeconds(30)).noInput().discard().run();
+        return outcome instanceof Subprocess.Outcome.Exited exited && exited.code() == 0;
     }
 
     private void offerCloneTemplates(Prompts prompts, String login) {
@@ -4498,15 +4484,10 @@ public class InitCommand extends BaseCommand {
 
     static int runHostCapturingExit(String... command) {
         dev.incusspawn.util.Privilege.check(command);
-        try {
-            var pb = new ProcessBuilder(command);
-            pb.redirectErrorStream(true);
-            var process = pb.start();
-            process.getInputStream().readAllBytes();
-            return process.waitFor();
-        } catch (Exception e) {
-            return 1;
-        }
+        var outcome = Subprocess.command(List.of(command))
+                .unbounded("gh clones over the network, which takes as long as it takes; with no input, nothing here waits for a person")
+                .noInput().discard().run();
+        return outcome instanceof Subprocess.Outcome.Exited exited ? exited.code() : 1;
     }
 
     private void setupHostPaths() {
@@ -4813,20 +4794,13 @@ public class InitCommand extends BaseCommand {
         if (command[0].equals("sudo")) {
             throw new IllegalArgumentException("the plan never runs sudo: " + String.join(" ", command));
         }
-        try {
-            var pb = new ProcessBuilder(command);
-            pb.redirectErrorStream(true);
-            pb.redirectInput(ProcessBuilder.Redirect.from(new java.io.File("/dev/null")));
-            var process = pb.start();
-            var output = new String(process.getInputStream().readAllBytes()).strip();
-            return new Query(process.waitFor(), output);
-        } catch (IOException e) {
-            return new Query(-1, "");
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return new Query(-1, "");
-        }
+        var outcome = Subprocess.command(List.of(command)).timeout(Duration.ofSeconds(30)).noInput().merged(HOST_OUTPUT).run();
+        return outcome instanceof Subprocess.Outcome.Exited exited
+                ? new Query(exited.code(), exited.out().stdout().strip()) : new Query(-1, "");
     }
+
+    /** All a host command init reads prints, a firewall's rules included, and more. */
+    private static final int HOST_OUTPUT = 1024 * 1024;
 
     /**
      * Whether polkit grants this user {@code action} as it stands, asked without interaction so
@@ -5121,29 +5095,20 @@ public class InitCommand extends BaseCommand {
     static boolean sudoReady() {
         if (runHostCapturingExit("sudo", "-n", "true") == 0) return true;
         BuildOutput.releaseTerminal();
-        try {
-            var pb = new ProcessBuilder("sudo", "-v");
-            pb.inheritIO();
-            return StdoutOnStderr.run(pb) == 0;
-        } catch (IOException | InterruptedException e) {
-            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
-            BuildOutput.warn("Failed to run: sudo -v: " + failure(e));
-            return false;
+        var outcome = StdoutOnStderr.terminal(Subprocess.interactive(List.of("sudo", "-v"))
+                .unbounded("sudo waits for the person to type their password")).run();
+        if (outcome instanceof Subprocess.Outcome.FailedToStart f) {
+            BuildOutput.warn("Failed to run: sudo -v: " + failure(f.cause()));
         }
+        return outcome instanceof Subprocess.Outcome.Exited exited && exited.code() == 0;
     }
 
     String captureOutput(String... command) {
         dev.incusspawn.util.Privilege.check(command);
-        try {
-            var pb = new ProcessBuilder(command);
-            pb.redirectErrorStream(true);
-            var process = pb.start();
-            var output = new String(process.getInputStream().readAllBytes()).strip();
-            process.waitFor();
-            return output;
-        } catch (IOException | InterruptedException e) {
-            return "";
-        }
+        var outcome = Subprocess.command(List.of(command))
+                .unbounded("sudo may ask the person for their password on the terminal")
+                .noInput().merged(HOST_OUTPUT).run();
+        return outcome instanceof Subprocess.Outcome.Exited exited ? exited.out().stdout().strip() : "";
     }
 
     /**

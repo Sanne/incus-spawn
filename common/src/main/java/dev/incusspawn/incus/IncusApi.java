@@ -10,6 +10,7 @@ import dev.incusspawn.Environment;
 import dev.incusspawn.Platform;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.OutputFormat;
+import dev.incusspawn.util.Subprocess;
 import dev.incusspawn.util.TerminalStreams;
 import dev.incusspawn.vm.VmDisk;
 import dev.incusspawn.vm.VmManager;
@@ -2381,41 +2382,45 @@ class IncusApi {
     }
 
     private static void setRawTerminal() {
-        try {
-            new ProcessBuilder("stty", "raw", "-echo")
-                    .inheritIO()
-                    .redirectInput(ProcessBuilder.Redirect.INHERIT)
-                    .start().waitFor();
-        } catch (Exception ignored) {}
+        stty("raw", "-echo");
     }
 
     private static void restoreTerminal() {
-        try {
-            new ProcessBuilder("stty", "sane")
-                    .inheritIO()
-                    .redirectInput(ProcessBuilder.Redirect.INHERIT)
-                    .start().waitFor();
-        } catch (Exception ignored) {}
+        stty("sane");
     }
+
+    /** How long {@code stty} may take to change or read the terminal: it answers at once, or never will. */
+    private static final Duration STTY_LIMIT = Duration.ofSeconds(2);
+
+    /** Runs {@code stty} on the terminal; it fails without a word when there is none, as an interactive shell can do without it. */
+    private static void stty(String... settings) {
+        var cmd = new ArrayList<String>();
+        cmd.add("stty");
+        cmd.addAll(List.of(settings));
+        Subprocess.interactive(cmd).timeout(STTY_LIMIT).wholeTerminal().run();
+    }
+
+    /** All {@code stty size} could print, and more. */
+    private static final int STTY_OUTPUT = 4096;
 
     /**
      * Query current terminal dimensions from stty.
      * Returns {width, height}, defaulting to {80, 24} on failure.
      */
     static int[] terminalSize() {
-        try {
-            var pb = new ProcessBuilder("stty", "size");
-            pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
-            pb.redirectErrorStream(true);
-            var p = pb.start();
-            var output = new String(p.getInputStream().readAllBytes()).strip();
-            p.waitFor();
+        // On stdin alone: stty reads the size of the terminal it is given there
+        if (Subprocess.interactive(List.of("stty", "size")).timeout(STTY_LIMIT).keyboard().merged(STTY_OUTPUT).run()
+                instanceof Subprocess.Outcome.Exited exited && exited.code() == 0) {
             // output is "rows cols" e.g. "24 80"
-            var parts = WHITESPACE.split(output);
+            var parts = WHITESPACE.split(exited.out().stdout().strip());
             if (parts.length >= 2) {
-                return new int[]{Integer.parseInt(parts[1]), Integer.parseInt(parts[0])};
+                try {
+                    return new int[]{Integer.parseInt(parts[1]), Integer.parseInt(parts[0])};
+                } catch (NumberFormatException ignored) {
+                    // Not a size: the default below
+                }
             }
-        } catch (Exception ignored) {}
+        }
         return new int[]{80, 24};
     }
 }

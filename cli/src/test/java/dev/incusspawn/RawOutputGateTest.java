@@ -141,7 +141,7 @@ class RawOutputGateTest {
 
     /** A child process that inherits stdout or stderr prints past the bound output, as a raw print does. */
     private static final Pattern INHERITS_TERMINAL = Pattern.compile("(?:\\.\\s*inheritIO\\s*\\(|::\\s*inheritIO\\b)|\\bRedirect\\s*\\.\\s*INHERIT\\b"
-            + "|\\bSubprocess\\s*(?:\\.|::)\\s*interactive\\b"
+            + "|\\bSubprocess\\s*(?:\\.|::)\\s*interactive\\b|(?:\\.|::)\\s*inheritStderr\\b"
             + "|\\bimport\\s+static\\s+(?:dev\\.incusspawn\\.util\\.)?Subprocess\\s*\\.\\s*\\*\\s*;"
             + "|\\bimport\\s+static\\s+java\\.lang\\.ProcessBuilder\\s*\\.\\s*Redirect\\s*\\.\\s*\\*\\s*;");
 
@@ -253,7 +253,7 @@ class RawOutputGateTest {
                     String s = "Redirect.INHERIT";
                     void f() {
                         new ProcessBuilder(c).inheritIO().start(); Optional.of(pb).map(ProcessBuilder::inheritIO);
-                        pb.redirectError(ProcessBuilder.Redirect . INHERIT); Subprocess . interactive(List.of("vi")); Optional.of(c).map(Subprocess::interactive);
+                        pb.redirectError(ProcessBuilder.Redirect . INHERIT); Subprocess . interactive(List.of("vi")); Optional.of(c).map(Subprocess::interactive); launch.pipes().inheritStderr();
                         pb.redirectOutput(Redirect.PIPE);
                         var t = Path.of("/dev/tty"); var o = new FileOutputStream("/dev/stderr");
                         var p = Path.of("/proc/self/fd/1"); var q = Path.of("/dev/fd/10"); var d = Path.of("/dev/null");
@@ -272,7 +272,7 @@ class RawOutputGateTest {
                 import static dev.incusspawn.util.Subprocess.*;
                 import static dev.incusspawn.util.Subprocess.interactive;
                 """;
-        assertEquals(List.of(5, 5, 6, 6, 6, 21, 22, 23), lines(INHERITS_TERMINAL, blank(source)));
+        assertEquals(List.of(5, 5, 6, 6, 6, 6, 21, 22, 23), lines(INHERITS_TERMINAL, blank(source)));
         assertEquals(List.of(Map.entry(8, "/dev/tty"), Map.entry(8, "/dev/stderr"), Map.entry(9, "/proc/self/fd/1"),
                 Map.entry(10, "/dev/tty"), Map.entry(12, "/dev/stderr"), Map.entry(12, "/dev/console"),
                 Map.entry(13, "/dev/tty"), Map.entry(16, "/proc/thread-self/fd/2"), Map.entry(16, "/dev/tty"),

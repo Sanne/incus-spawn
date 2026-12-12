@@ -1,6 +1,7 @@
 package dev.incusspawn.proxy;
 
 import dev.incusspawn.config.Jjq;
+import dev.incusspawn.util.Subprocess;
 import io.hyperfoil.tools.jjq.value.JqNumber;
 import io.hyperfoil.tools.jjq.value.JqObject;
 import io.hyperfoil.tools.jjq.value.JqValue;
@@ -17,6 +18,7 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -25,7 +27,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -143,7 +144,7 @@ final class McpBridge {
         stopped = true;
         if (keepaliveTimer >= 0) vertx.cancelTimer(keepaliveTimer);
         synchronized (startLock) {
-            sessions.values().forEach(s -> s.process.destroy());
+            sessions.values().forEach(McpBridge::stopProcess);
             sessions.clear();
         }
     }
@@ -325,25 +326,16 @@ final class McpBridge {
             var previous = sessions.remove(instance);
             if (previous != null) {
                 // Gone before the next one starts: both would hold the same instances.
-                previous.process.destroy();
-                try {
-                    if (!previous.process.waitFor(10, TimeUnit.SECONDS)) {
-                        previous.process.destroyForcibly().waitFor(5, TimeUnit.SECONDS);
-                    }
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    throw new IOException("interrupted while ending the previous session");
-                }
+                previous.process.stop(RELEASE_GRACE);
+                if (Thread.currentThread().isInterrupted()) throw new IOException("interrupted while ending the previous session");
                 if (stopped) throw new IOException("MCP bridge stopped");
             }
-            var process = new ProcessBuilder(command.apply(instance))
-                    .redirectError(ProcessBuilder.Redirect.INHERIT)
-                    .start();
+            var process = Subprocess.launch(command.apply(instance)).pipes().inheritStderr().start();
             // Random and unguessable, though it is only valid from the instance that opened it.
             var session = new Session(instance, InstanceSecret.generate(), process);
             sessions.put(instance, session);
             session.startPumps();
-            ProxyLog.info("MCP session for " + instance + " started (isx mcp pid " + process.pid() + ")");
+            ProxyLog.info("MCP session for " + instance + " started (isx mcp pid " + process.handle().pid() + ")");
             sessionStarted.accept(session);
             return session;
         }
@@ -351,7 +343,28 @@ final class McpBridge {
 
     private void end(Session session) {
         sessions.remove(session.instance, session);
-        session.process.destroy();
+        stopProcess(session);
+    }
+
+    /** {@link ProxyService#MCP_RELEASE_GRACE}, which a foreground proxy's exit also gives its sessions. */
+    static final Duration RELEASE_GRACE = ProxyService.MCP_RELEASE_GRACE;
+
+    /**
+     * How long the ended-session log waits for the exit code: the handle's exit can be seen before
+     * the {@code Process} has recorded it.
+     */
+    private static final Duration EXIT_CODE_WAIT = Duration.ofSeconds(1);
+
+    /**
+     * Stops the session's process and what it started. The SIGTERM goes to the whole tree now, so a
+     * proxy that exits at once still asks isx mcp to release what it holds; the wait for it is left
+     * to a thread of its own, since this runs on the event loop.
+     * The tree is all that isx mcp started, a process it detached included: that happens in isx mcp's
+     * own process, which the proxy cannot see. Nothing a bridged isx mcp runs detaches one today, so a
+     * tool that does is stopped with the session unless this changes.
+     */
+    private static void stopProcess(Session session) {
+        session.process.stopInBackground(RELEASE_GRACE);
     }
 
     private static void refuse(HttpServerRequest req, int status, String message) {
@@ -457,7 +470,7 @@ final class McpBridge {
     final class Session {
         final String instance;
         final String id;
-        final Process process;
+        final Subprocess.Piped process;
         private final LinkedBlockingQueue<byte[]> toChild = new LinkedBlockingQueue<>();
         /** The bytes in {@link #toChild}, under the session's lock. */
         private long queuedBytes;
@@ -477,7 +490,7 @@ final class McpBridge {
         private boolean ended;
         private Thread stdinPump;
 
-        Session(String instance, String id, Process process) {
+        Session(String instance, String id, Subprocess.Piped process) {
             this.instance = instance;
             this.id = id;
             this.process = process;
@@ -485,7 +498,7 @@ final class McpBridge {
 
         void startPumps() {
             stdinPump = Thread.ofVirtual().name("isx-mcp-in-" + instance).start(() -> {
-                try (OutputStream in = process.getOutputStream()) {
+                try (OutputStream in = process.input()) {
                     while (true) {
                         var line = toChild.take();
                         in.write(line);
@@ -499,7 +512,7 @@ final class McpBridge {
                 }
             });
             Thread.ofVirtual().name("isx-mcp-out-" + instance).start(() -> {
-                try (var out = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+                try (var out = new BufferedReader(new InputStreamReader(process.output(), StandardCharsets.UTF_8))) {
                     String line;
                     while ((line = out.readLine()) != null) {
                         if (!line.isBlank()) fromChild(line);
@@ -508,7 +521,11 @@ final class McpBridge {
                     // the process ended
                 }
             });
-            process.onExit().thenRun(this::exited);
+            process.handle().onExit().thenRun(() -> {
+                // Read outside the session's lock: the code may take a moment to be recorded
+                var code = process.exitWithin(EXIT_CODE_WAIT);
+                exited(code.isPresent() ? String.valueOf(code.getAsInt()) : "unknown");
+            });
         }
 
         /**
@@ -711,12 +728,13 @@ final class McpBridge {
             if (stream != null) send(stream, ": keepalive\n\n", false);
         }
 
-        private synchronized void exited() {
+        private synchronized void exited(String exitCode) {
             ended = true;
             // Blocked on the queue otherwise, holding this session for the proxy's lifetime.
             stdinPump.interrupt();
             sessions.remove(instance, this);
-            ProxyLog.info("MCP session for " + instance + " ended (isx mcp exit " + process.exitValue() + ")");
+            ProxyLog.info("MCP session for " + instance + " ended (isx mcp exit "
+                    + exitCode + ")");
             pending.values().forEach(p -> answer(p.resp(), error(p.id(), "isx mcp ended before answering; initialize again")));
             pending.clear();
             clientIds.clear();

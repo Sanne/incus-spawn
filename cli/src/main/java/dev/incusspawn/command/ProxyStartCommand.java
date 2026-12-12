@@ -2,6 +2,7 @@ package dev.incusspawn.command;
 
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.OutputFormat;
+import dev.incusspawn.util.Subprocess;
 import dev.incusspawn.Environment;
 import dev.incusspawn.proxy.ProxyConfig;
 import dev.incusspawn.proxy.ProxyHealthCheck;
@@ -154,8 +155,7 @@ public class ProxyStartCommand extends BaseCommand {
     static final class ForegroundProxy {
         private final List<String> cmd;
         private final Duration grace;
-        private Process process;   // guarded by this
-        private boolean stopping;  // guarded by this
+        private volatile boolean stopping;
 
         ForegroundProxy(List<String> cmd, Duration grace) {
             this.cmd = cmd;
@@ -164,39 +164,39 @@ public class ProxyStartCommand extends BaseCommand {
 
         /** Start the proxy and wait for it; returns its exit status. */
         int run() throws IOException, InterruptedException {
-            var hook = new Thread(this::stop, "stop-proxy");
-            Runtime.getRuntime().addShutdownHook(hook);
-            try {
-                Process started;
-                // Starting under the lock means a hook that runs meanwhile waits for the process
-                // and stops it, rather than finding nothing and letting it outlive this JVM.
-                synchronized (this) {
-                    if (stopping) return 0;
-                    started = process = new ProcessBuilder(cmd).inheritIO().start();
+            var outcome = Subprocess.interactive(cmd).unbounded("the proxy serves until it is stopped").wholeTerminal()
+                    // What the proxy started, each instance's isx mcp, has its release grace to end on the proxy's SIGTERM
+                    .onIsxExit(this::stop, Subprocess.Rest.stopWithin(ProxyService.MCP_RELEASE_GRACE)).run();
+            return switch (outcome) {
+                case Subprocess.Outcome.Exited exited -> exited.code();
+                case Subprocess.Outcome.FailedToStart f -> throw f.cause();
+                // This process was already exiting, so the proxy was never started
+                case Subprocess.Outcome.Cancelled c -> {
+                    stopping = true;
+                    yield 0;
                 }
-                return started.waitFor();
-            } finally {
-                try { Runtime.getRuntime().removeShutdownHook(hook); } catch (IllegalStateException ignored) {}
-            }
+                case Subprocess.Outcome.Interrupted i -> {
+                    Thread.interrupted();
+                    throw new InterruptedException("interrupted while the proxy ran");
+                }
+                case Subprocess.Outcome.TimedOut t -> throw new IllegalStateException("the proxy has no time limit");
+            };
         }
 
         /** Whether the proxy ended because this process is shutting down. */
-        synchronized boolean stoppedOnShutdown() {
+        boolean stoppedOnShutdown() {
             return stopping;
         }
 
-        private void stop() {
-            Process started;
-            synchronized (this) {
-                stopping = true;
-                started = process;
-            }
-            if (started == null) return;
-            started.destroy();
+        /** SIGTERM, then up to {@code grace} for the proxy's own clean stop, then SIGKILL; what it started is stopped after. */
+        private void stop(ProcessHandle proxy) {
+            stopping = true;
+            proxy.destroy();
             try {
-                if (started.waitFor(grace.toMillis(), TimeUnit.MILLISECONDS)) return;
-            } catch (InterruptedException ignored) {}
-            started.destroyForcibly();
+                proxy.onExit().get(grace.toMillis(), TimeUnit.MILLISECONDS);
+            } catch (InterruptedException | java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException e) {
+                proxy.destroyForcibly();
+            }
         }
     }
 
@@ -238,17 +238,18 @@ public class ProxyStartCommand extends BaseCommand {
     }
 
     private static List<String> runTail(Path logFile) {
-        try {
-            var pb = new ProcessBuilder("tail", "-n", String.valueOf(LOG_TAIL_LINES), logFile.toString());
-            pb.redirectError(ProcessBuilder.Redirect.DISCARD);
-            var process = pb.start();
-            var output = new String(process.getInputStream().readAllBytes());
-            if (process.waitFor() == 0 && !output.isBlank()) {
-                return output.lines().toList();
-            }
-        } catch (Exception ignored) {}
+        var outcome = Subprocess.command(List.of("tail", "-n", String.valueOf(LOG_TAIL_LINES), logFile.toString()))
+                .timeout(Duration.ofSeconds(5)).noInput().capture(LOG_TAIL_BYTES, 0).run();
+        if (outcome instanceof Subprocess.Outcome.Exited exited && exited.code() == 0 && !exited.out().stdout().isBlank()) {
+            var lines = exited.out().stdout().lines().toList();
+            // Kept from its end: a cut first line is only part of one
+            return exited.out().stdoutBytes() > LOG_TAIL_BYTES && lines.size() > 1 ? lines.subList(1, lines.size()) : lines;
+        }
         return null;
     }
+
+    /** More than {@link #LOG_TAIL_LINES} lines of the log take, kept from their end. */
+    private static final int LOG_TAIL_BYTES = 64 * 1024;
 
     private static List<String> readTailFallback(Path logFile) {
         var tail = new ArrayDeque<String>(LOG_TAIL_LINES);

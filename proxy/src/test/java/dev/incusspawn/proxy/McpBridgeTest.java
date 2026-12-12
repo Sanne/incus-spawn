@@ -413,11 +413,39 @@ class McpBridgeTest {
         }
         // From the bridge, not the pid file: the process may be ended before the stand-in writes it.
         try {
-            var process = started.get(10, TimeUnit.SECONDS).process;
+            var process = started.get(10, TimeUnit.SECONDS).process.handle();
             Eventually.await("the process nobody can reach is ended", () -> !process.isAlive());
         } finally {
             proxy.observeMcpSessions(session -> {});
         }
+    }
+
+    /**
+     * Ending a session stops what its {@code isx mcp} started too, not the process alone: the
+     * stand-in's {@code sleep}, here, which a SIGTERM to the shell alone would leave running.
+     */
+    @Test
+    void anEndedSessionStopsWhatItsIsxMcpStarted() throws Exception {
+        var session = initialize();
+        onClient(() -> client.request(options(HttpMethod.POST, McpBridge.PATH, SECRET, session))
+                .compose(req -> req.send(Buffer.buffer("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"stall\"}"))));
+        Eventually.await("the stand-in stalls", () -> Files.exists(stalled()) && !Files.readString(stalled()).isBlank());
+        var sleep = ProcessHandle.of(Long.parseLong(Files.readString(stalled()).strip())).orElseThrow();
+        // A new session for the same instance ends the previous one first
+        initialize();
+        Eventually.await("the ended session's sleep to stop with it", java.time.Duration.ofSeconds(10), () -> !sleep.isAlive());
+    }
+
+    /** The same for a session its client ends: the SIGTERM reaches the stand-in's {@code sleep} too, though the shell exits on its own. */
+    @Test
+    void aSessionItsClientEndsStopsWhatItsIsxMcpStarted() throws Exception {
+        var session = initialize();
+        onClient(() -> client.request(options(HttpMethod.POST, McpBridge.PATH, SECRET, session))
+                .compose(req -> req.send(Buffer.buffer("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"stall\"}"))));
+        Eventually.await("the stand-in stalls", () -> Files.exists(stalled()) && !Files.readString(stalled()).isBlank());
+        var sleep = ProcessHandle.of(Long.parseLong(Files.readString(stalled()).strip())).orElseThrow();
+        assertEquals(200, send(HttpMethod.DELETE, McpBridge.PATH, SECRET, session, null).status());
+        Eventually.await("the ended session's sleep to stop with it", java.time.Duration.ofSeconds(10), () -> !sleep.isAlive());
     }
 
     @Test
@@ -803,7 +831,7 @@ class McpBridgeTest {
             allowSpawn.countDown();
             var session = starting.get(10, TimeUnit.SECONDS);
             stopping.get(10, TimeUnit.SECONDS);
-            assertTrue(session.process.waitFor(5, TimeUnit.SECONDS), "process started during stop() must be destroyed");
+            assertTrue(session.process.exitWithin(java.time.Duration.ofSeconds(5)).isPresent(), "process started during stop() must be destroyed");
             assertThrows(java.io.IOException.class, () -> bridge.startSession("coord"),
                     "startSession after stop() must refuse without spawning");
         }
