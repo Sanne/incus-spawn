@@ -270,21 +270,26 @@ public final class MavenRepositories {
 
     /**
      * A repository's URL, cut into the host, lower case, the port, and the path prefix, starting and
-     * ending with {@code /}. Only a mirror's port may be other than 443.
+     * ending with {@code /}, and whether it is reached over TLS. Only a mirror's port may be other
+     * than 443, and only a mirror may be plain http (#3188).
      */
-    public record Url(String host, int port, String pathPrefix) {
+    public record Url(String host, int port, String pathPrefix, boolean tls) {
+        public Url(String host, int port, String pathPrefix) {
+            this(host, port, pathPrefix, true);
+        }
+
         public Url(String host, String pathPrefix) {
             this(host, 443, pathPrefix);
         }
 
-        /** The host, with the port when it is not 443: what {@code Host} says, and how a mirror is told apart. */
+        /** The host, with the port when it is not its scheme's own: what {@code Host} says, and how a mirror is told apart. */
         public String authority() {
-            return dev.incusspawn.util.Authority.of(host, port);
+            return dev.incusspawn.util.Authority.of(host, port, tls);
         }
 
         @Override
         public String toString() {
-            return "https://" + authority() + pathPrefix;
+            return (tls ? "https://" : "http://") + authority() + pathPrefix;
         }
     }
 
@@ -300,8 +305,10 @@ public final class MavenRepositories {
     /**
      * {@code url}, written under {@code key}, checked as a mirror's (#2681): as a repository's, but on
      * any port and under a host name of one label too, since the proxy never intercepts a mirror's
-     * host, it only asks it. Still https, so the bytes a first miss runs come over an authenticated
-     * transport, and still a name, never an address.
+     * host, it only asks it. Still a name, never an address. It may be plain http too (#3188), on
+     * the person's word that nobody on the path to it is hostile: over http, the mirror's
+     * {@code .sha1} comes over the same unauthenticated connection as its artifact, so the first
+     * build to fetch one trusts that path until the repository confirms the copy at its next use.
      */
     static Url mirrorUrl(String url, String key) throws Refused {
         return url(url, key, true);
@@ -314,13 +321,14 @@ public final class MavenRepositories {
         } catch (URISyntaxException e) {
             throw new Refused(key + " is not a URL");
         }
-        if (!"https".equals(uri.getScheme())) {
-            throw new Refused(key + (mirror ? " must be https://, so the mirror's bytes come over an authenticated connection"
+        var tls = "https".equals(uri.getScheme());
+        if (!tls && !(mirror && "http".equals(uri.getScheme()))) {
+            throw new Refused(key + (mirror ? " must be https:// or http://"
                     : " must be https://, the only scheme the proxy intercepts"));
         }
         if (uri.getRawUserInfo() != null) throw new Refused(key + " must not hold a user or password"
                 + (key.equals("url") ? ": name a credentials: namespace instead" : ""));
-        var port = uri.getPort() == -1 ? 443 : uri.getPort();
+        var port = uri.getPort() == -1 ? (tls ? 443 : 80) : uri.getPort();
         if (mirror ? port < 1 || port > 65535 : port != 443) {
             throw new Refused(mirror ? key + " must use a port from 1 to 65535" : key + " must use port 443, the only one the proxy intercepts");
         }
@@ -336,7 +344,7 @@ public final class MavenRepositories {
         for (var segment : prefix.split("/")) {
             if (segment.equals(".") || segment.equals("..")) throw new Refused("the " + key + "'s path must not hold '.' or '..'");
         }
-        return new Url(host, port, prefix);
+        return new Url(host, port, prefix, tls);
     }
 
     static String required(Map<?, ?> map, String key) throws Refused {

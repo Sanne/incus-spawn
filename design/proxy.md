@@ -1033,14 +1033,21 @@ The mirror's host is not intercepted: only the proxy talks to it.
 **So a mirror may use any port and a host name of one label** (#2681), which a repository's URL may not (`MavenRepositories.mirrorUrl`).
 A repository's two rules exist because the proxy intercepts its host: port 443, and a dotted name the bridge DNS can claim.
 Neither applies to a host the proxy only asks, and a repository manager on a home server often serves https on a port of its own, under a name like `nas`.
-Still refused: plain `http`, since the build that misses runs the mirror's bytes before the repository confirms them, so the transport must be authenticated; an IP address; a name under `.internal`; and the repository's own host on another port, which is still that host.
-The proxy connects to the mirror's port and sends it in `Host` when it is not 443 (`CachedRepository.MirrorSource.authority`).
+Still refused: an IP address; a name under `.internal`; and the repository's own host on another port, which is still that host.
+**A mirror may be plain `http`, on loopback or any other host** (#3188): the person's choice, since repository managers start that way and a certificate the host trusts is most of the work of trying one.
+What it gives up: the mirror's `.sha1` comes over the same unauthenticated connection as its artifact, so the build that misses trusts everyone on the path to the mirror, not only its operator, until the repository confirms the copy at its first hit.
+On `localhost` there is no such path; elsewhere `isx doctor` notes each plain `http` mirror, saying what it trusts.
+The rejected alternatives: loopback only, which leaves a repository manager on a home network needing a certificate; and confirming every plain `http` copy before its first serve, which loses the mirror while the repository throttles, the reason to have one.
+A plain `http` mirror is asked over HTTP/1.1 (`Upstream.upstreamClient`), never the probe client's `h2c` upgrade, which a home server may not expect, and a resume stays on the first request's scheme, read from the request (`absoluteURI`), since a closed connection no longer reports TLS.
+Its authority leaves out port 80 as an https one leaves out 443 (`Authority.of`), in `Host`, a backoff and a tally alike.
+Its `.sha1`'s redirect stays plain `http` only on its own host and port, a relative one included; one to anywhere else is followed over https, as from any request (`ArtifactCacheHandler.redirectTarget`).
+The proxy connects to the mirror's port and sends it in `Host` when it is not its scheme's own (`CachedRepository.MirrorSource.authority`).
 Two mirrors on one host and different ports rest apart in `mirrorBackoffs` and are booked apart in `Upstream.throttles`, both keyed by that authority, since each is its own server.
 A cached repository's own backoff (`Upstream.backoffDomains`) is kept only for requests on 443, so a mirror refused on another port of a declared repository's host does not make the proxy serve that repository's copies unconfirmed.
 The upstream clients send SNI for every name (`setForceSni`), since JSSE leaves it out for a name of one label, and a frontend that routes by SNI would then not find a mirror such as `https://nas:8443/`.
 **`isx doctor` shows a mirror that does not work** (#2681).
 Every mirror failure falls back to the repository, so the builds pass and a mirror that serves nothing is otherwise visible only in the proxy's trace log.
-For each entry the proxy attaches (`CachedRepositoryRules.usedMirrors`, the same pass `isx validate` runs), doctor asks the mirror for one small, fixed artifact as the proxy would: its `.sha1`, redirects followed over https, then the artifact, unredirected, checked against it (`MavenMirrorProbe`).
+For each entry the proxy attaches (`CachedRepositoryRules.usedMirrors`, the same pass `isx validate` runs), doctor asks the mirror for one small, fixed artifact as the proxy would: its `.sha1`, redirects followed as the proxy follows them, then the artifact, unredirected, checked against it (`MavenMirrorProbe`).
 It warns with what failed: the name, the connection, TLS with its reason, a status, no usable `.sha1`, or bytes that do not match it.
 Doctor runs the check itself, not the proxy: both trust the host's store through `SystemTrust` and resolve through the system resolver, so the answer is the proxy's, and it comes while the proxy is down.
 What that gives up: the proxy's DNS cache and connection pool are not the ones asked, and a test's upstream override does not apply.
@@ -1580,7 +1587,7 @@ A 5xx does not end a refusal, since it says nothing of the limit.
 The counters are the host's, since a limit is on the host's address, and they are lost on a restart, like the other activity counters (above), with no state of the proxy's own.
 `/activity` serves them as `throttled`.
 `isx proxy activity` prints a line per domain under its table, with how long ago its last 429 came, and `upstream_refusals`, `served_unconfirmed` and `throttled_domains` on the unattributed record.
-A host asked on a port other than 443, such as a mirror or a redirect's target, is named with its port, `nas:8443`, so two servers on one host are counted apart (#2681).
+A host asked on a port other than its scheme's own, such as a mirror or a redirect's target, is named with its port, `nas:8443`, so two servers on one host are counted apart (#2681).
 `isx doctor` warns for 30 minutes after a domain's last 429, whether or not it has answered since, since a domain nothing asked again still reads as refusing.
 Its warning names the limit as upstream's, on this host's address for a registry and possibly the account's for a model API or GitHub, and the cached artifacts as still served.
 `isx doctor --explain` reads the same finding.
