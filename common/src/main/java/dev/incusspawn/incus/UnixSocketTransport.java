@@ -95,7 +95,7 @@ class UnixSocketTransport implements IncusTransport {
 
     // On macOS only the sender's send buffer bounds a Unix stream socket, and it defaults to
     // 8 KiB, so the launcher's relay read an upload from isx in pieces of 8 KiB. At 64 KiB it
-    // spent 28% less CPU per GiB uploaded, at the same rate through Incus (#3181); 256 KiB measured
+    // spent 16% less CPU per GiB isx uploaded, at the same rate through Incus (#3181); 256 KiB measured
     // no better. Linux's default is larger already and is left alone.
     /** The send buffer isx asks for on its Unix-socket channels to Incus on macOS. */
     static final int MAC_SEND_BUFFER = 64 * 1024;

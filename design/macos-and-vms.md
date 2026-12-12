@@ -162,7 +162,7 @@ That single fault surfaced in two directions and shaped several design choices:
   On macOS only the sender's buffer bounds a Unix stream socket ("The launcher's relay"), and its default is 8 KiB.
   So an upload reached the launcher's relay in pieces of 8 KiB, a read for each.
   `UnixSocketTransport.openChannel` asks for `MAC_SEND_BUFFER` on every channel to the Incus socket: one-shot requests, pooled connections and WebSockets.
-  At 64 KiB it saved the launcher 28% of its CPU per GiB uploaded and did not make an upload faster, since Incus sets the pace (docs/dev/PERFORMANCE-NOTES.md "What caps a transfer through the Mac's tunnel (issue #3173)").
+  At 64 KiB it saved the launcher 16% of its CPU per GiB isx uploaded, and 28% for a client writing from memory, and did not make an upload faster, since Incus sets the pace (docs/dev/PERFORMANCE-NOTES.md "What caps a transfer through the Mac's tunnel (issue #3173)").
   256 KiB measured no better.
   A size the kernel refuses (`kern.ipc.maxsockbuf`) leaves the default, which works, so a failed `setsockopt` does not stop the request.
   On Linux isx leaves the buffer alone, since its default is larger already.
@@ -424,7 +424,7 @@ So the code that decides when a connection ends is the same in both places.
   The relay's own pending buffer is unchanged: it is allocated only while a write would block, and the launcher's memory measured the same at every socket size.
   `testAClientThatIsSlowToReadHasRoomQueuedForIt` holds the direction toward the client to that: a guest gets about 80 KiB out to a client that has stopped reading, where it got 24 KiB at 8 KiB.
   Measured through the tunnel, Incus sets a download's pace, and an upload runs at about half a download's rate before it reaches the forwarder (docs/dev/PERFORMANCE-NOTES.md "What caps a transfer through the Mac's tunnel (issue #3173)").
-  A 64 KiB send buffer on the client saved the launcher 28% of its CPU on an upload without making it faster through Incus, so isx sets one on its own sockets ("macOS vsock robustness").
+  A 64 KiB send buffer on the client saved the launcher 16 to 28% of its CPU on an upload without making it faster through Incus, so isx sets one on its own sockets ("macOS vsock robustness").
 - **The accept loop does not end on an error.**
   It retries `EINTR` and `ECONNABORTED` at once.
   When the process is out of descriptors or memory it reports the error once, waits 100 ms and accepts again, so the connection waiting in the backlog is served when there is room.
