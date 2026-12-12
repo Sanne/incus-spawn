@@ -32,7 +32,7 @@ class BranchKeepsRawLxcTest {
         var daemon = new FakeIncusDaemon().container("tpl-dev",
                 Map.of(Metadata.PROFILE, "tpl-dev", "raw.lxc", rawLxc));
         var incus = spy(daemon.client());
-        doReturn("").when(incus).pollUntilReadyOutput(eq("dev-1"), anyInt(), anyMap(), any(String[].class));
+        doReturn("").when(incus).pollUntilReadyOutput(eq("dev-1"), anyInt(), org.mockito.ArgumentMatchers.any(), anyMap(), any(String[].class));
         var request = new BranchFlow.Request("tpl-dev", "dev-1", false, false, NetworkMode.FULL,
                 null, null, null, null, List.of(), true, Map.of());
         var original = BranchFlow.proxyHealthCheck;

@@ -228,7 +228,7 @@ For a VM it polls the console log for `VmAgentFailure` signatures and fails fast
 Every VM failure names the agent (#844) and the console log it saved on the host (`VmAgentFailure.save`, `Environment.consoleLogFile`), never `incus console` (#1139).
 A VM is exec-probed only once `GET /state` reports `processes >= 0` (its agent connected; #954), and a probe counts only if it printed `ready`, not on exit 0 alone.
 While the gate is shut exec still gets one probe per `gatedProbeInterval` (5s), since Incus also reports -1 when its query to a connected agent fails.
-The probe's guest script runs as root with no time limit of its own, so whatever it adds must be bounded and must not trust paths agentuser controls.
+Each probe and each run of a branch's setup script runs within a limit (`IncusClient.probeLimit`): a bare probe within what is left of the wait, kept between `IncusClient.PROBE_FLOOR` and `PROBE_CEILING`, a script for at least `IncusClient.READY_SCRIPT_LIMIT`, minutes past the wait; whatever a script adds must still be bounded far below that and must not trust paths agentuser controls.
 `startForUse` adds an SSH-capable instance's keys to it (#1640): root only reads `authorized_keys` under a two-second `timeout`, and the write runs as agentuser (`RuntimeSetup.authorizeKeysScript`).
 A branch's setup script writes the keys as agentuser too (`RuntimeSetup.WRITE_KEYS`, #1698): root never touches `~/.ssh`, which a branch of an instance copies from its source.
 A state without `processes` falls back to plain probing, and containers never read `/state`.

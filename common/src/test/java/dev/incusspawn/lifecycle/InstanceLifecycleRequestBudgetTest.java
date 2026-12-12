@@ -208,7 +208,7 @@ class InstanceLifecycleRequestBudgetTest {
         // batched exec using the gateway prefetched before the start, so no second exec follows.
         var daemon = new FakeIncusDaemon().container("dev-0", Map.of(Metadata.PROFILE, "tpl-dev"));
         var incus = spy(daemon.client());
-        doReturn("").when(incus).pollUntilReadyOutput(eq(NAME), anyInt(), anyMap(), any(String[].class));
+        doReturn("").when(incus).pollUntilReadyOutput(eq(NAME), anyInt(), org.mockito.ArgumentMatchers.any(), anyMap(), any(String[].class));
         var request = new BranchFlow.Request("dev-0", NAME, false, false, NetworkMode.FULL,
                 null, null, null, null, List.of(), true, Map.of());
         // A non-airgapped branch checks the host's proxy first; this host may not run one.
@@ -237,7 +237,7 @@ class InstanceLifecycleRequestBudgetTest {
         var daemon = new FakeIncusDaemon().container("dev-0",
                 Map.of(Metadata.PROFILE, "tpl-dev", Metadata.HOST_RESOURCES, resources));
         var incus = spy(daemon.client());
-        doReturn("").when(incus).pollUntilReadyOutput(eq(NAME), anyInt(), anyMap(), any(String[].class));
+        doReturn("").when(incus).pollUntilReadyOutput(eq(NAME), anyInt(), org.mockito.ArgumentMatchers.any(), anyMap(), any(String[].class));
         var request = new BranchFlow.Request("dev-0", NAME, false, false, NetworkMode.FULL,
                 null, null, null, null, List.of(), true, Map.of());
         var original = BranchFlow.proxyHealthCheck;
@@ -274,7 +274,7 @@ class InstanceLifecycleRequestBudgetTest {
         var daemon = new FakeIncusDaemon().container("dev-0", Map.of(Metadata.PROFILE, "tpl-dev"))
                 .network("incusbr0", Map.of("ipv4.address", "127.0.0.1/24"));
         var incus = spy(daemon.client());
-        doReturn("").when(incus).pollUntilReadyOutput(eq(NAME), anyInt(), anyMap(), any(String[].class));
+        doReturn("").when(incus).pollUntilReadyOutput(eq(NAME), anyInt(), org.mockito.ArgumentMatchers.any(), anyMap(), any(String[].class));
         var request = new BranchFlow.Request("dev-0", NAME, false, false, NetworkMode.FULL,
                 null, null, null, null, List.of(), true, Map.of());
         try (var health = dev.incusspawn.proxy.HealthEndpoint.serve()) {
@@ -295,7 +295,7 @@ class InstanceLifecycleRequestBudgetTest {
         var daemon = new FakeIncusDaemon().container("dev-0", Map.of(Metadata.PROFILE, "tpl-dev"))
                 .network("incusbr0", Map.of("ipv4.address", "127.0.0.1/24"));
         var incus = spy(daemon.client());
-        doReturn("").when(incus).pollUntilReadyOutput(eq(NAME), anyInt(), anyMap(), any(String[].class));
+        doReturn("").when(incus).pollUntilReadyOutput(eq(NAME), anyInt(), org.mockito.ArgumentMatchers.any(), anyMap(), any(String[].class));
         var request = new BranchFlow.Request("dev-0", NAME, false, false, NetworkMode.FULL,
                 null, null, null, null, List.of(), true, Map.of());
         try (var health = dev.incusspawn.proxy.HealthEndpoint.serve()) {
@@ -362,8 +362,12 @@ class InstanceLifecycleRequestBudgetTest {
         assertEquals(List.of(
                         "GET /1.0/instances/" + NAME, "GET /1.0/networks/incusbr0",
                         "POST /1.0/instances/" + NAME + "/files?path=%2Fetc%2Fsystemd%2Fnetwork%2F10-eth0.network",
-                        "POST /1.0/instances/" + NAME + "/exec", "GET /1.0/operations/exec-1/wait?timeout=120"),
-                afterStart.stream().filter(r -> !r.startsWith("WS ")).toList(), () -> String.join("\n", afterStart));
+                        "POST /1.0/instances/" + NAME + "/exec", "GET /1.0/operations/exec-1/wait?timeout=<bounded>"),
+                // The setup exec is bounded: its wait asks for what is left of its limit, rounded down
+                afterStart.stream().filter(r -> !r.startsWith("WS "))
+                        .map(r -> r.startsWith("GET /1.0/operations/exec-1/wait?timeout=")
+                                ? "GET /1.0/operations/exec-1/wait?timeout=<bounded>" : r).toList(),
+                () -> String.join("\n", afterStart));
         assertEquals(9, afterStart.size(), () -> "after the VM's agent answers, made " + afterStart.size()
                 + ":\n  " + String.join("\n  ", afterStart)
                 + "\nMore is a latency regression; fewer is an improvement -- lower the budget.");

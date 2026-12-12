@@ -755,7 +755,8 @@ public final class InstanceLifecycle {
      * stop or restart it and then start it ({@link #STATE_CHANGES}), the usual stuck-holder
      * margin, and for a VM the graceful stop {@link VmAgentRecovery} tries before forcing one and
      * the one more start and wait {@link HostSideStart} gives a VM Incus stopped as it started
-     * (#2675), and the delivery of the secret ({@link #DELIVERY_LIMIT}, then
+     * (#2675), and the delivery of the secret, in an exec of its own or in the readiness probe,
+     * which lets it run past the ready timeout ({@link #DELIVERY_LIMIT}, then
      * {@link IncusClient#EXEC_KILL_GRACE} before it is given up on). Not reentrant: code under it
      * calls the {@code *Held} variants.
      *
@@ -767,7 +768,7 @@ public final class InstanceLifecycle {
                 activity, waiting -> out.step(line(waiting)), incus.readyTimeout(machineType).plus(HostLock.TIMEOUT).plus(STATE_CHANGES)
                         .plus(DELIVERY_LIMIT).plus(IncusClient.EXEC_KILL_GRACE)
                         .plus(machineType == MachineType.VM ? incus.readyTimeout(machineType).plus(START_AGAIN)
-                                : java.time.Duration.ZERO)
+                                .plus(DELIVERY_LIMIT).plus(IncusClient.EXEC_KILL_GRACE) : java.time.Duration.ZERO)
                         .plusSeconds(machineType == MachineType.VM ? VmAgentRecovery.GRACEFUL_STOP_SECONDS : 0));
     }
 
@@ -1257,14 +1258,15 @@ public final class InstanceLifecycle {
      * How long the exec that gives a boot its secret may run ({@link InstanceSecret#GUEST_SCRIPT}
      * and what rides with it). Above the sum of the time limits inside it, so only a guest that
      * blocks what isx runs reaches it (design/accounts.md "A guest cannot hold the shell's execs").
+     * The same script rides a start's readiness probe, which gives it as long.
      */
-    static final Duration DELIVERY_LIMIT = Duration.ofSeconds(120);
+    static final Duration DELIVERY_LIMIT = IncusClient.READY_SCRIPT_LIMIT;
 
     /** How long {@link #probeAgent}'s few file tests may take, as other reads of a guest isx waits on. */
     static final Duration PROBE_LIMIT = Duration.ofSeconds(10);
 
     /** What either keeps of the guest's output: each prints one line at most. */
-    static final int GUEST_OUTPUT_BYTES = 64 * 1024;
+    static final int GUEST_OUTPUT_BYTES = IncusClient.GUEST_OUTPUT_BYTES;
 
     /**
      * What {@link #probeAgent} learned: what the guest printed; or that the agent does not answer

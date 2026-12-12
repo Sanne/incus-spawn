@@ -460,7 +460,7 @@ incus-spawn manages a dedicated SSH key pair, per-instance SSH configuration and
    A key counts as present by its base64 blob, so a copy the user restricted with `from="..."` is not added again unrestricted.
    That script writes as agentuser through `runuser`, never as root, since agentuser owns `~/.ssh` and a symlink there must not steer a root write.
    Root first only reads the file, so the usual start, with every key in place, skips the user switch.
-   That read is bounded to two seconds, and a timeout counts as a key missing, since agentuser controls the file and the probe exec has no time limit of its own.
+   That read is bounded to two seconds, and a timeout counts as a key missing, since agentuser controls the file and the probe exec's limit is minutes long.
    It is skipped when `~/.ssh` or the file is a symlink, or the file is not a regular one.
    agentuser can still swap one in between that test and the read, which then only tells root whether another file holds a public key, within the same bound.
    A commented-out line does not count as the key.

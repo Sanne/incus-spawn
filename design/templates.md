@@ -809,6 +809,19 @@ Additional differences:
   A wrong -1 then costs at most that much, rather than a healthy VM timing out, and a boot still makes a handful of probes instead of one per poll.
   Containers are never gated: their first probe usually answers, and a state read would be a round trip added to the branch path.
   The budget, the console fail-fast and the messages are the same either way; the gate changes only what is polled inside them.
+  Each probe runs within a limit, through `IncusClient.shellExecWithin`, and so does each run of a branch's setup script (`pollUntilReadyOutput`).
+  The budget is checked only between probes, so without that limit a guest whose agent took the exec and never ended it would hold `isx shell`, `isx start`, a branch, a build and VM recovery for good.
+  Root in the guest can do that by replacing `/bin/sh`, and an agent that is wedged after it accepts an exec does it too.
+  A probe killed at its limit, or given up on after the kill, did not answer, and the wait goes on or ends with its usual message.
+  So does a probe that prints more than `IncusClient.GUEST_OUTPUT_BYTES`.
+  A bare probe, `echo ready`, gets what is left of the budget, at least `IncusClient.PROBE_FLOOR` and at most `PROBE_CEILING`.
+  The floor keeps the last probe from being killed before a guest that answers can, and the ceiling lets a wait whose probe hangs still probe again, read the console and take the agent's shorter grace.
+  A probe that runs the secret's delivery gets at least `IncusClient.READY_SCRIPT_LIMIT`, the delivery's own limit (design/accounts.md "A guest cannot hold the shell's execs").
+  A run of a branch's setup script gets that and every wait the script makes itself, for the address and for each tool's ready check (`RuntimeSetup.setupRunLimit`).
+  So a guest that answers just before the budget ends still has its script run to the end, as it did before the limit.
+  What this gives up: a guest that blocks the script holds its caller for that limit past the budget, instead of forever.
+  A probe that runs a script has no ceiling, so a VM whose agent takes that probe and hangs is not caught early by the console check.
+  When a branch's setup does not finish, its warning says how long the branch waited, which can be longer than `RuntimeSetup.SETUP_WAIT_SECONDS`.
 - **A VM Incus stopped while it started is started once more** (#2675): Incus 6.23 has been seen to kill a healthy VM milliseconds into its start, about once in 150 VM starts.
   It loses its QEMU monitor's event stream, takes that for the VM dying and sends QEMU `quit` (`reason=disconnect` in the incusd journal).
   What tells this apart from a guest that died is the VM's QEMU monitor log, `qemu.qmp.log`, which Incus rotates at every start: its first `SHUTDOWN` event has the reason `host-qmp-quit`.

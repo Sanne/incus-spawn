@@ -482,19 +482,26 @@ public class IncusClient {
 
     /** {@link #pollUntilReady(String, int, String...)} with {@code env} added to the command's environment. */
     public boolean pollUntilReady(String name, int timeoutSeconds, Map<String, String> env, String... command) {
-        return pollUntilReadyOutput(name, timeoutSeconds, env, command) != null;
+        return poll(name, timeoutSeconds, null, env, command) != null;
     }
 
     /**
      * {@link #pollUntilReady(String, int, Map, String...)}, answering with the stdout of the run
      * that succeeded, so a step that only the guest can answer costs no request of its own; null
-     * when none did.
+     * when none did. The command is a setup script, so each run may take {@code runLimit}, past
+     * the wait's end ({@link #probeLimit}).
      */
-    public String pollUntilReadyOutput(String name, int timeoutSeconds, Map<String, String> env, String... command) {
+    public String pollUntilReadyOutput(String name, int timeoutSeconds, Duration runLimit, Map<String, String> env,
+                                       String... command) {
+        return poll(name, timeoutSeconds, runLimit, env, command);
+    }
+
+    private String poll(String name, int timeoutSeconds, Duration scriptLimit, Map<String, String> env, String... command) {
         long deadline = System.nanoTime() + timeoutSeconds * 1_000_000_000L;
         while (System.nanoTime() < deadline) {
             try {
-                var result = shellExec(name, env, command);
+                // Within a limit, as a readiness probe: a run killed at it, or given up on, did not succeed
+                var result = shellExecWithin(name, env, probeLimit(deadline, scriptLimit), GUEST_OUTPUT_BYTES, command);
                 if (result.success()) return result.stdout();
             } catch (Exception ignored) {
                 failIfDied(name, startupState(name));
@@ -518,6 +525,42 @@ public class IncusClient {
         public static final ReadyTimeouts DEFAULT = new ReadyTimeouts(Duration.ofSeconds(30),
                 Duration.ofSeconds(120), Duration.ofSeconds(20), Duration.ofSeconds(2),
                 Duration.ofSeconds(5));
+    }
+
+    /**
+     * The least time a readiness probe that runs a script isx hands it may take, even past the
+     * wait's end: such a script delivers the boot's secret ({@code InstanceSecret.GUEST_SCRIPT},
+     * which a delivery to a running guest is given as long), and a branch's also waits for its
+     * tools to be ready. So a guest that answers just before the wait ends still gets its script
+     * run to the end, as it did before the probe had a limit, and only a guest that blocks the
+     * script reaches this (design/templates.md "Waiting for the agent").
+     */
+    public static final Duration READY_SCRIPT_LIMIT = Duration.ofSeconds(120);
+
+    /**
+     * The range of a bare readiness probe's limit, which is otherwise the time left before the
+     * wait ends: at least a few seconds, so the last probe is not killed before a guest that
+     * answers can, an exec's round trip to a loaded or nested VM taking seconds; at most 10 s,
+     * the limit of the other reads of a running guest, so an agent that took the exec and never
+     * answers leaves the wait free to probe again, read the console and end early. A probe that
+     * runs a script has no ceiling, so a hung one holds the wait until its own limit.
+     */
+    static final Duration PROBE_FLOOR = Duration.ofSeconds(5);
+    static final Duration PROBE_CEILING = Duration.ofSeconds(10);
+
+    /** What a readiness probe keeps of each of the guest's streams: it prints its host keys at most. */
+    public static final int GUEST_OUTPUT_BYTES = 64 * 1024;
+
+    /**
+     * How long a readiness probe started now may run, for a wait that ends at {@code deadline}
+     * ({@link System#nanoTime}): the time left, within {@link #PROBE_FLOOR} and
+     * {@link #PROBE_CEILING} for a bare probe, and at least {@code scriptLimit} for one that runs
+     * a script (null for a bare probe).
+     */
+    static Duration probeLimit(long deadline, Duration scriptLimit) {
+        var left = Duration.ofNanos(Math.max(0, deadline - System.nanoTime()));
+        if (scriptLimit != null) return left.compareTo(scriptLimit) > 0 ? left : scriptLimit;
+        return left.compareTo(PROBE_FLOOR) < 0 ? PROBE_FLOOR : left.compareTo(PROBE_CEILING) > 0 ? PROBE_CEILING : left;
     }
 
     /** A VM's agent takes seconds to come up, so probing it at the container cadence buys nothing. */
@@ -557,6 +600,10 @@ public class IncusClient {
      * almost only fail, so it gets one per {@code gatedProbeInterval} (#954). Exec still decides
      * when the wait ends. A state without {@code processes} probes as before. A container is never
      * gated, as its first probe usually answers.
+     *
+     * <p>Each probe is killed at its limit ({@link #probeLimit}), so a guest that takes the exec
+     * and never ends it cannot hold the wait: such a probe did not answer, and the wait goes on or
+     * ends as it does after any other.
      */
     public void waitForReady(String name) {
         waitForReady(name, MachineType.CONTAINER);
@@ -572,7 +619,8 @@ public class IncusClient {
      * probe itself, so that a step which can only happen once the guest answers costs no request
      * of its own. It runs as root on every probe until one answers, so it must be idempotent, and
      * it must not fail: the probe answers only when the script lets it reach its end. {@code env}
-     * is added to its environment.
+     * is added to its environment. A probe that runs it may take {@link #READY_SCRIPT_LIMIT}, so
+     * the wait can end that long, and {@link #EXEC_KILL_GRACE}, after its timeout.
      *
      * @return what the script printed before the probe's {@code ready}, which is how a guest
      *     answers isx without a request of its own (its SSH host keys, #1863); "" for no script
@@ -606,9 +654,13 @@ public class IncusClient {
             }
             if (probe) {
                 ExecResult result = null;
+                // Within a limit, so a guest that took the exec and never ends it cannot hold the
+                // wait: a probe killed at it, or given up on, is one that did not answer
+                var limit = probeLimit(deadline, guestScript != null ? READY_SCRIPT_LIMIT : null);
                 try {
-                    result = guestScript == null ? shellExec(name, "echo", "ready")
-                            : shellExec(name, env, "sh", "-c", guestScript + "\necho ready");
+                    result = guestScript == null
+                            ? shellExecWithin(name, Map.of(), limit, GUEST_OUTPUT_BYTES, "echo", "ready")
+                            : shellExecWithin(name, env, limit, GUEST_OUTPUT_BYTES, "sh", "-c", guestScript + "\necho ready");
                 } catch (Exception ignored) {
                 }
                 if (result != null && answeredReady(result)) return answer(result);

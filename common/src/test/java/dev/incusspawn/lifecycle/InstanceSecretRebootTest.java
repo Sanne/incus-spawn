@@ -175,7 +175,7 @@ class InstanceSecretRebootTest {
     void aBranchRecordsItsFirstBoot() {
         var daemon = new FakeIncusDaemon().container("dev-1", Map.of(Metadata.PROFILE, "tpl-dev"));
         var incus = spy(daemon.client());
-        doReturn("").when(incus).pollUntilReadyOutput(eq(NAME), anyInt(), anyMap(), any(String[].class));
+        doReturn("").when(incus).pollUntilReadyOutput(eq(NAME), anyInt(), org.mockito.ArgumentMatchers.any(), anyMap(), any(String[].class));
         var request = new BranchFlow.Request("dev-1", NAME, false, false, NetworkMode.AIRGAP,
                 null, null, null, null, List.of(), true, Map.of());
 
