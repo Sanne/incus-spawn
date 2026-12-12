@@ -1,16 +1,16 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.OwnDirectory;
 import dev.incusspawn.config.AccountResolver;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.tool.GhSetup;
 import dev.incusspawn.tool.ToolSetup;
+import dev.incusspawn.util.HostFile;
 
 import java.io.IOException;
-import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
 
 /**
  * The first template isx writes for a person's preferred agent (#2409): {@code tpl-agent}, on
@@ -144,12 +144,9 @@ final class ExampleTemplate {
     /** As {@link #write(Path, ToolSetup, boolean, java.util.Map)}, with the agents added beside {@code agent}. */
     static boolean write(Path file, ToolSetup agent, boolean withGitHub, java.util.Map<String, String> params,
                          java.util.List<More> more) throws IOException {
-        Files.createDirectories(file.getParent());
-        try {
-            Files.writeString(file, text(agent, withGitHub, params, more), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
-            return true;
-        } catch (FileAlreadyExistsException e) {
-            return false;
-        }
+        // A link at the name is the person's, into a dotfiles checkout that may not be there yet: never written through
+        if (Files.isSymbolicLink(file)) return false;
+        OwnDirectory.create(file.getParent());
+        return HostFile.at(file).durable().notFollowingLinks().readable().createOnce(text(agent, withGitHub, params, more));
     }
 }

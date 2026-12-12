@@ -21,6 +21,7 @@ import dev.incusspawn.tool.ToolDefValidator;
 import dev.incusspawn.tool.ToolSetup;
 import dev.incusspawn.tool.YamlToolSetup;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.HostFile;
 import dev.incusspawn.util.Output;
 import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.util.Report;
@@ -35,8 +36,7 @@ import java.io.InputStream;
 import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.nio.file.StandardOpenOption;
+import java.nio.file.FileAlreadyExistsException;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -215,7 +215,7 @@ public class TemplatesCommand extends BaseCommand {
                         OwnDirectory.create(editPath.getParent());
                         copyBuiltinResource(filename, editPath);
                     } catch (IOException e) {
-                        BuildOutput.error("Failed to copy built-in template: " + e.getMessage());
+                        BuildOutput.error(failed("Failed to copy built-in template", e));
                         return CommandResult.valueOf(1);
                     }
                     isBuiltinCopy = true;
@@ -242,8 +242,10 @@ public class TemplatesCommand extends BaseCommand {
                 if (is == null) {
                     throw new IOException("Built-in resource not found: images/" + filename);
                 }
-                Files.writeString(target, SchemaModeline.TEMPLATE.applyTo(
+                // A link at the name (a dotfiles checkout not there yet) is refused with its advice, never written through
+                var copied = HostFile.at(target).durable().notFollowingLinks().readable().createOnce(SchemaModeline.TEMPLATE.applyTo(
                         new String(is.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)));
+                if (!copied) throw new FileAlreadyExistsException(target.toString());
             }
         }
     }
@@ -318,15 +320,15 @@ public class TemplatesCommand extends BaseCommand {
             if (templateName == null) {
                 var dir = project ? ImageDef.projectImagesDir() : ImageDef.userImagesDir();
                 var targetPath = dir.resolve("new-template.yaml");
-                if (Files.exists(targetPath)) {
-                    BuildOutput.error("File already exists: " + targetPath);
-                    return CommandResult.valueOf(1);
-                }
                 try {
                     makeDirectory(dir);
-                    Files.writeString(targetPath, full ? FULL_SKELETON : SKELETON);
+                    if (!HostFile.at(targetPath).durable().notFollowingLinks().readable()
+                            .createOnce(full ? FULL_SKELETON : SKELETON)) {
+                        BuildOutput.error("File already exists: " + targetPath);
+                        return CommandResult.valueOf(1);
+                    }
                 } catch (IOException e) {
-                    BuildOutput.error("Failed to create template file: " + e.getMessage());
+                    BuildOutput.error(failed("Failed to create template file", e));
                     return CommandResult.valueOf(1);
                 }
                 BuildOutput.step("Created " + targetPath);
@@ -339,7 +341,7 @@ public class TemplatesCommand extends BaseCommand {
                 BuildOutput.step("Created " + targetPath);
                 if (!editLoop(targetPath, templateName, false)) return CommandResult.valueOf(1);
             } catch (IOException e) {
-                BuildOutput.error("Failed to create template: " + e.getMessage());
+                BuildOutput.error(failed("Failed to create template", e));
                 return CommandResult.valueOf(1);
             }
             return CommandResult.SUCCESS;
@@ -382,7 +384,7 @@ public class TemplatesCommand extends BaseCommand {
                     store(target, yaml, replace);
                     written = true;
                 } catch (IOException e) {
-                    check.add(TemplateFinding.error(null, "Could not write " + target + ": " + e.getMessage()));
+                    check.add(TemplateFinding.error(null, failed("Could not write " + target, e)));
                     valid = false;
                 }
             }
@@ -691,6 +693,14 @@ public class TemplatesCommand extends BaseCommand {
     }
 
     /**
+     * Why writing a definition failed: a {@link HostFile.Failure}'s message alone, since it names
+     * the file and the command that fixes it, else {@code what} and the error.
+     */
+    static String failed(String what, IOException e) {
+        return e instanceof HostFile.Failure ? e.getMessage() : what + ": " + e.getMessage();
+    }
+
+    /**
      * Writes {@code yaml} as {@code target}, the one way a new definition is stored: created
      * exclusively, so nothing is overwritten, or with {@code replace} swapped in whole through a
      * file the loader never reads, so no reader sees half a definition.
@@ -704,17 +714,13 @@ public class TemplatesCommand extends BaseCommand {
         // A definition given by --from gets the schema modeline too, unless it opens with one
         var yaml = schema.applyTo(written);
         makeDirectory(target.getParent());
-        if (!replace) {
-            Files.writeString(target, yaml, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
-            return;
-        }
-        var partial = target.resolveSibling("." + target.getFileName() + ".new-" + ProcessHandle.current().pid());
-        try {
-            // Exclusively: a link planted at this name (a project's directory is a clone's) is never followed
-            Files.writeString(partial, yaml, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
-            Files.move(partial, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-        } finally {
-            Files.deleteIfExists(partial);
+        // A link planted at the name (a project's directory is a clone's) is never followed: a new
+        // file refuses it, a replace puts a file in its place
+        var write = HostFile.at(target).durable().notFollowingLinks().readable();
+        if (replace) {
+            write.replace(yaml);
+        } else if (!write.createOnce(yaml)) {
+            throw new FileAlreadyExistsException(target.toString());
         }
     }
 
@@ -793,16 +799,13 @@ public class TemplatesCommand extends BaseCommand {
         var invalid = newTemplateNameProblem(name);
         if (invalid != null) throw new IOException(invalid);
         var targetPath = dir.resolve(ImageDef.filenameForName(name));
-        if (Files.exists(targetPath)) {
-            throw new IOException("File already exists: " + targetPath);
-        }
         var skeleton = (full ? FULL_SKELETON : SKELETON).replace("tpl-CHANGEME", name);
         if (parent != null && !parent.isEmpty()) {
             skeleton = skeleton.replace(full ? "# parent: tpl-minimal" : "parent: tpl-minimal", "parent: " + parent);
         }
         try {
             store(targetPath, skeleton, false);
-        } catch (java.nio.file.FileAlreadyExistsException e) {
+        } catch (FileAlreadyExistsException e) {
             throw new IOException("File already exists: " + targetPath);
         }
         return targetPath;

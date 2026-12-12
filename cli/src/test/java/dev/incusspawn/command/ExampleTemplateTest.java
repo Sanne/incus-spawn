@@ -94,6 +94,18 @@ class ExampleTemplateTest {
     }
 
     @Test
+    void aLinkIntoADotfilesCheckoutNotThereYetIsLeftAlone() throws Exception {
+        var claude = AgentCommand.agents(ToolDefLoader.CDI_TOOLS).stream().filter(a -> a.name().equals("claude")).findFirst().orElseThrow();
+        var file = ExampleTemplate.file();
+        Files.createDirectories(file.getParent());
+        var dotfiles = file.getParent().getParent().resolve("dotfiles");
+        Files.createSymbolicLink(file, dotfiles.resolve("tpl-agent.yaml"));
+        assertFalse(ExampleTemplate.write(file, claude, false));
+        assertTrue(Files.isSymbolicLink(file), "the person's link stays a link");
+        assertFalse(Files.exists(dotfiles), "nothing is made where a later clone of the checkout goes");
+    }
+
+    @Test
     void theGhToolIsListedOnlyWithAGitHubAccount() throws Exception {
         var claude = AgentCommand.agents(ToolDefLoader.CDI_TOOLS).stream().filter(a -> a.name().equals("claude")).findFirst().orElseThrow();
         var with = ImageDef.parseYaml(ExampleTemplate.text(claude, true));
