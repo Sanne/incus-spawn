@@ -1,6 +1,7 @@
 package dev.incusspawn.command;
 
 import dev.incusspawn.Environment;
+import dev.incusspawn.OwnDirectory;
 import dev.incusspawn.ai.AiHelpClient;
 import dev.incusspawn.command.InstanceListing.InstanceInfo;
 import dev.incusspawn.config.AccountResolver;
@@ -10,14 +11,13 @@ import dev.incusspawn.config.ModelIds;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.tool.ToolDef;
+import dev.incusspawn.util.HostFile;
 import io.hyperfoil.tools.jjq.value.JqObject;
 import io.hyperfoil.tools.jjq.value.JqValues;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -412,17 +412,11 @@ public final class SessionMerge {
                     .put("pending", merged.pending())
                     .build().toJsonString();
             try {
-                Files.createDirectories(dir, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
-                var temp = Files.createTempFile(dir, ".summary", ".tmp",
-                        PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
-                try {
-                    Files.writeString(temp, json);
-                    Files.move(temp, dir.resolve(key(name, incarnation) + ".json"),
-                            StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-                } finally {
-                    Files.deleteIfExists(temp);
-                }
+                OwnDirectory.createPrivate(dir);
+                HostFile.at(dir.resolve(key(name, incarnation) + ".json"))
+                        .remadeWhenLost().notFollowingLinks().ownerOnly().replace(json);
             } catch (IOException | RuntimeException e) {
+                // A HostFile.Failure's message names the file and what fixes it; the prefix says whose summary it was
                 failed.accept("Could not keep " + name + "'s merged summary: " + e.getMessage());
             }
         }
@@ -440,6 +434,8 @@ public final class SessionMerge {
                 for (var file : files.toList()) {
                     var name = file.getFileName().toString();
                     if (name.endsWith(".json") && !keep.contains(name)) Files.deleteIfExists(file);
+                    // A write a crash interrupted left its copy behind; one under way is younger
+                    else if (KeptReads.staleTemporary(file)) Files.deleteIfExists(file);
                 }
             } catch (IOException | RuntimeException e) {
                 // A summary left behind is shown for no instance: only its file stays

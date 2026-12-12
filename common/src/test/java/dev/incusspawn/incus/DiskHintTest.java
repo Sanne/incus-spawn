@@ -98,4 +98,16 @@ class DiskHintTest {
         assertFalse(DiskHint.mayBeDue(true, stamp(), NOW.plusSeconds(60)));
         assertTrue(DiskHint.mayBeDue(true, stamp(), NOW.plus(Duration.ofHours(24))));
     }
+
+    @Test
+    void aLinkAtTheStampsNameIsReplacedNeverWrittenThrough() throws Exception {
+        var elsewhere = Files.writeString(dir.resolve("elsewhere"), "someone's file");
+        Files.createSymbolicLink(Files.createDirectories(stamp().getParent()).resolve(stamp().getFileName()), elsewhere);
+
+        DiskHint.shown(stamp(), hint().level(), NOW);
+
+        assertEquals("someone's file", Files.readString(elsewhere));
+        assertFalse(Files.isSymbolicLink(stamp()));
+        assertFalse(DiskHint.due(hint(), true, stamp(), NOW.plus(Duration.ofHours(1))), "the stamp holds");
+    }
 }

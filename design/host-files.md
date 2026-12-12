@@ -25,6 +25,14 @@ The temporary file is created 0600 and widened to the chosen mode before a byte 
 The last says how the file lands: `replace` renames over what is there, and `createOnce` links the file into place with `link(2)`, which never replaces, so the first of two writers wins.
 The content is a string, bytes or a stream `HostFile` opens, never a path the caller writes to, so the gate can tell a write through the API from one beside it.
 
+**A file isx makes again takes `remadeWhenLost().notFollowingLinks().ownerOnly()`.**
+These are isx's own small state and cache files, such as the overview's kept guest reads, the merged session summaries, the AI Help account that last answered, the disk hint's stamp, the terminal theme marker and the skill pack's list.
+A lost one costs a read, a model call or a question again, so neither sync is worth its wait.
+None has a reason to be a link, so a link at its name is replaced, never written through; a linked directory on the path, such as a `~/.cache` on another disk, is still followed.
+Each is its owner's alone, since several hold what a guest or a model said.
+A write that fails is not reported, since the next run makes the file again, with two exceptions.
+The merged summaries say so, naming the instance before the `HostFile.Failure` as it is, and a skill pack's list that cannot be written fails the fetch that made it.
+
 **A read never takes unreadable for missing.**
 `readIfPresent` answers empty only on `NoSuchFileException`, and `isAbsent` is true only then; every other failure is thrown.
 A directory on the path that is a link to a missing target fails too, rather than reading as absence.

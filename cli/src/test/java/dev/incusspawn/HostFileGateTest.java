@@ -37,8 +37,6 @@ class HostFileGateTest {
 
     private static final String HELPER = "common/src/main/java/dev/incusspawn/util/HostFile.java";
 
-    /** A small file isx makes again when it is lost, written by hand; moves to {@code HostFile} unsynced. */
-    private static final String REMADE = "a file isx makes again, written by hand (#3114 group B)";
     /** A record isx relies on, replaced by hand without the directory sync; moves to {@code HostFile} durable. */
     private static final String RECORD = "a record isx relies on, replaced by hand without the directory sync (#3114)";
     /** Created once by hand; moves to {@code HostFile.createOnce}. */
@@ -56,25 +54,20 @@ class HostFileGateTest {
 
     /** Who may still write a file without {@code HostFile}, each with why. */
     static final Map<String, String> EXEMPT = Map.ofEntries(
-            Map.entry("cli/src/main/java/dev/incusspawn/ai/AiHelpChoice.java", REMADE),
             Map.entry("cli/src/main/java/dev/incusspawn/command/BuildCommand.java", LOG),
             Map.entry("cli/src/main/java/dev/incusspawn/command/BuildLog.java", LOG),
             Map.entry("cli/src/main/java/dev/incusspawn/command/ConfigBackup.java", CREATED_ONCE),
             Map.entry("cli/src/main/java/dev/incusspawn/command/ExampleTemplate.java", CREATED_ONCE),
             Map.entry("cli/src/main/java/dev/incusspawn/command/HostSetup.java", ROOT_OWNED),
             Map.entry("cli/src/main/java/dev/incusspawn/command/InitCommand.java", READ_BY_ANOTHER),
-            Map.entry("cli/src/main/java/dev/incusspawn/command/KeptReads.java", REMADE),
-            Map.entry("cli/src/main/java/dev/incusspawn/command/SessionMerge.java", REMADE),
             Map.entry("cli/src/main/java/dev/incusspawn/command/SupportBundle.java", STAGING),
             Map.entry("cli/src/main/java/dev/incusspawn/command/TemplatesCommand.java", CREATED_ONCE),
             Map.entry("cli/src/main/java/dev/incusspawn/mcp/StdioGuard.java",
                     "points System.out at standard error's descriptor, not at a file"),
-            Map.entry("cli/src/main/java/dev/incusspawn/tui/TerminalThemeDetector.java", REMADE),
             Map.entry("common/src/main/java/dev/incusspawn/Environment.java", READ_BY_ANOTHER),
             Map.entry("common/src/main/java/dev/incusspawn/git/GitPreparation.java", STAGING),
             Map.entry("common/src/main/java/dev/incusspawn/git/HostRepoSources.java", RECORD),
             Map.entry("common/src/main/java/dev/incusspawn/git/PreparationCache.java", STAGING),
-            Map.entry("common/src/main/java/dev/incusspawn/incus/DiskHint.java", REMADE),
             Map.entry("common/src/main/java/dev/incusspawn/incus/VmAgentFailure.java", LOG),
             Map.entry("common/src/main/java/dev/incusspawn/lifecycle/HcIntegration.java", READ_BY_ANOTHER),
             Map.entry("common/src/main/java/dev/incusspawn/lifecycle/HerdrIntegration.java", READ_BY_ANOTHER),
@@ -88,7 +81,7 @@ class HostFileGateTest {
             Map.entry("common/src/main/java/dev/incusspawn/proxy/ProxyService.java", READ_BY_ANOTHER),
             Map.entry("common/src/main/java/dev/incusspawn/ssh/SshKeyManager.java", READ_BY_ANOTHER),
             Map.entry("common/src/main/java/dev/incusspawn/tool/DownloadCache.java", CACHE),
-            Map.entry("common/src/main/java/dev/incusspawn/tool/PinnedSkills.java", REMADE),
+            Map.entry("common/src/main/java/dev/incusspawn/tool/PinnedSkills.java", STAGING),
             Map.entry("common/src/main/java/dev/incusspawn/tool/SkillsCache.java", CACHE),
             Map.entry("common/src/main/java/dev/incusspawn/tool/YamlToolSetup.java", STAGING),
             Map.entry("common/src/main/java/dev/incusspawn/util/RollingLog.java", LOG),

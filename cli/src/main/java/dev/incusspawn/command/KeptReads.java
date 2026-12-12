@@ -1,18 +1,20 @@
 package dev.incusspawn.command;
 
 import dev.incusspawn.Environment;
+import dev.incusspawn.OwnDirectory;
 import dev.incusspawn.command.InstanceListing.InstanceInfo;
 import dev.incusspawn.config.Jjq;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.tool.ToolDef;
+import dev.incusspawn.util.HostFile;
 import io.hyperfoil.tools.jjq.value.JqObject;
 import io.hyperfoil.tools.jjq.value.JqValues;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.nio.file.attribute.PosixFilePermissions;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HashSet;
@@ -102,16 +104,9 @@ public record KeptReads(Path dir) {
                 .put("output", answer.output())
                 .build().toJsonString();
         try {
-            Files.createDirectories(dir, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
-            var temp = Files.createTempFile(dir, ".read", ".tmp",
-                    PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
-            try {
-                Files.writeString(temp, json);
-                Files.move(temp, dir.resolve(key(name, incarnation) + ".json"),
-                        StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            } finally {
-                Files.deleteIfExists(temp);
-            }
+            OwnDirectory.createPrivate(dir);
+            HostFile.at(dir.resolve(key(name, incarnation) + ".json"))
+                    .remadeWhenLost().notFollowingLinks().ownerOnly().replace(json);
         } catch (IOException | RuntimeException e) {
             // The overview still shows the read it made; only a later stopped view lacks it
         }
@@ -156,19 +151,25 @@ public record KeptReads(Path dir) {
                 var fileName = file.getFileName().toString();
                 if (fileName.endsWith(".json") && !keep.contains(fileName)) Files.deleteIfExists(file);
                 // A write a crash interrupted left the guest's answer behind; one under way is younger
-                else if (fileName.startsWith(".read") && fileName.endsWith(".tmp") && staleTemp(file)) {
-                    Files.deleteIfExists(file);
-                }
+                else if (staleTemporary(file)) Files.deleteIfExists(file);
             }
         } catch (IOException | RuntimeException e) {
             // A reading left behind is shown for no instance: only its file stays
         }
     }
 
-    /** Whether the temporary file is older than {@link #STALE_TEMP}; one a write just moved away is not. */
-    private static boolean staleTemp(Path file) {
+    /**
+     * Whether {@code file} is a temporary copy a write left, {@code HostFile}'s or an older isx's
+     * {@code .read*.tmp}, older than {@link #STALE_TEMP}; one a write is still filling is younger.
+     */
+    static boolean staleTemporary(Path file) {
+        var name = file.getFileName().toString();
+        if (!name.startsWith(".") || !name.endsWith(".tmp")) return false;
         try {
-            return Files.getLastModifiedTime(file).toInstant().isBefore(Instant.now().minus(STALE_TEMP));
+            // A directory or a link of that name is no copy a write left, and is not followed
+            var attributes = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            return attributes.isRegularFile()
+                    && attributes.lastModifiedTime().toInstant().isBefore(Instant.now().minus(STALE_TEMP));
         } catch (IOException e) {
             return false;
         }
