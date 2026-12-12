@@ -49,7 +49,8 @@ These are files whose first copy must stay: the secret a host route's controller
 Replacing one would cut off a controller, orphan the cache's partitions, or overwrite what a person wrote, so each is linked into place and never replaces what is there.
 Each is `durable()`, since it is written once and what depends on it, a controller's request or the deletes of a reset, comes after.
 The secret and the key are `ownerOnly()` and made only when `isAbsent` proves nothing is there, so one this user cannot look at is refused with its advice, never made again.
-A definition is `readable()`, as a default umask left it, since it holds no secret and a project may share it.
+A definition is `readable()` (0644) whatever the umask, since it holds no secret.
+What that gives up: in a project directory a group shares under umask 002, the group no longer gets write on a new definition, and someone in it runs `chmod g+w` on the file to edit it.
 All of them are `notFollowingLinks()`: a link planted in a project's `.incus-spawn/` or the directory a reset runs in may lead anywhere.
 A link among the user's own templates may lead into a dotfiles checkout not cloned yet, and writing through it would make the checkout's directory before its clone does.
 So the example template init writes is skipped when a link is at its name, and a built-in's override is refused with HostFile's advice.

@@ -330,7 +330,7 @@ public class ToolsCommand extends BaseCommand {
             try {
                 TemplatesCommand.store(target, SKELETON.replace("CHANGEME", name), false, SchemaModeline.TOOL);
             } catch (IOException e) {
-                BuildOutput.error("Failed to create tool file: " + cell(e.getMessage()));
+                BuildOutput.error(cell(TemplatesCommand.failed("Failed to create tool file", e)));
                 return CommandResult.valueOf(1);
             }
             BuildOutput.step("Created " + target);
@@ -368,7 +368,7 @@ public class ToolsCommand extends BaseCommand {
                     TemplatesCommand.store(target, yaml, replace, SchemaModeline.TOOL);
                     written = true;
                 } catch (IOException e) {
-                    findings.add(new Validate.Finding(true, "Could not write " + target + ": " + e.getMessage()));
+                    findings.add(new Validate.Finding(true, TemplatesCommand.failed("Could not write " + target, e)));
                 }
             }
             var result = Validate.report(outputFormat, named, target.toString(), findings, "Tool is valid", written);
