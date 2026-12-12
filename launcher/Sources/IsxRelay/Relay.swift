@@ -387,6 +387,7 @@ public final class Relay: Sendable {
         send(fd, bytes, count, Int32(MSG_NOSIGNAL) | Int32(MSG_DONTWAIT))
     }
     fileprivate static func noSigPipe(_ fd: Int32) {}
+    fileprivate static func hostBuffers(_ fd: Int32) {}
     #else
     fileprivate static func write(_ fd: Int32, _ bytes: UnsafeRawPointer, _ count: Int) -> Int {
         send(fd, bytes, count, Int32(MSG_DONTWAIT))
@@ -394,6 +395,17 @@ public final class Relay: Sendable {
     fileprivate static func noSigPipe(_ fd: Int32) {
         var on: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+    }
+
+    // macOS gives a Unix stream socket 8 KiB each way (net.local.stream.sendspace and recvspace),
+    // so a download wrote each 64 KiB chunk in eight pieces. 64 KiB, a chunk, saved the launcher
+    // about 12% of its CPU on downloads; 256 KiB saved no more (#3113, design/macos-and-vms.md
+    // "The launcher's relay"). A size the kernel refuses (kern.ipc.maxsockbuf)
+    // leaves the default, which works. Linux's default is larger already, so it is left alone.
+    fileprivate static func hostBuffers(_ fd: Int32) {
+        var size = Int32(chunk)
+        setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &size, socklen_t(MemoryLayout<Int32>.size))
+        setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &size, socklen_t(MemoryLayout<Int32>.size))
     }
     #endif
 }
@@ -799,6 +811,7 @@ private final class Reactor: @unchecked Sendable {
         }
         Relay.noSigPipe(client)
         Relay.noSigPipe(guest)
+        Relay.hostBuffers(client)
         Relay.nonBlocking(client)
         Relay.nonBlocking(guest)
         let conn = Connection(client: client, guest: guest, hasRoom: hasRoom)
