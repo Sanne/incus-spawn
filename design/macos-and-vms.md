@@ -721,18 +721,24 @@ After #2863 stopped `isx-vm` cutting every connection on a wake from sleep (#285
 
 isx tells the person instead of restarting the VM itself.
 A restart stops every running instance, and an upgrade can land while agents are working in them, so only the person can choose when.
-The hint is a reason to restart like the appliance's (`VmManager.restartReasons`, `RestartReason`), so it reaches the same places: `isx vm status` and its `launcher_pending` field, `isx vm check-version`, which `install.sh` runs after an install, `isx doctor` with the restart as its remedy, the TUI's header, and a warning at most once per `SKEW_WARN_INTERVAL_MS` when a command finds the VM running.
+The hint is a reason to restart like the appliance's (`VmManager.restartReasons`, `RestartReason`), so it reaches the same places: `isx vm status` and its `launcher_pending` field, `isx vm check-version`, which `install.sh` runs after an install, `isx doctor` with the restart as its remedy, and the TUI's header, which names every reason at once (`restartBanner`).
+A command that finds the VM running checks the launcher at most once per `SKEW_WARN_INTERVAL_MS`, since only an install changes it and `install.sh` reports one at once.
 
-Each launch records the binary it runs in `Environment.vmLauncherRecord()`: its real path, size and modification time.
-A check compares that record with what `findLauncher` finds now, and any difference is skew.
-Homebrew installs each version under a Cellar directory of its own, which changes the real path; `install.sh` rebuilds the binary in place, which changes its size or its modification time.
-The check reads files alone, with no Incus request and no process started, since it runs on the shell's path.
+Each launch records the binary it runs in `Environment.vmLauncherRecord()`: its real path, size, modification time and SHA-256.
+The record is written once `vm.pid` names the launcher, since another isx that reads no VM before that removes the VM's stale files, the record among them.
+A check compares that record with what `findLauncher` finds now (`launcherCheck`).
+The same path, size and time are taken as the same binary, with no read of its bytes.
+Otherwise the bytes decide, and a match rewrites the record so the next check is cheap again.
+`install.sh` copies `isx-vm` into place on every install, which gives an unchanged build a new modification time, and a Homebrew install and an `install.sh` one of the same build hold the same bytes at two paths: neither is a hint.
+The check reads files alone, with no Incus request and no process started.
+It answers current, changed or unknown, and `isx doctor` says which, with what it could not read.
 A stop removes the record with the VM's other files, and the next launch writes it again, so a restart clears the hint.
 
 What the check gives up: a VM started by an isx from before the record has none, so its launcher is never flagged, whatever it is.
 isx does not read the running process's executable instead: it names the app bundle's link, not the binary behind it.
 A VM still running under vfkit has its own hint, and the record does not apply to it.
-A binary replaced by one of the same path, size and modification time is not seen, which no install does.
+Two installs of different builds each compare the VM with their own `isx-vm`, so each one's hint is true of a restart by that isx, and a restart by one makes the other's appear.
+A binary replaced by other bytes of the same path, size and modification time is not seen, which no install does.
 
 ## VM Appliance
 

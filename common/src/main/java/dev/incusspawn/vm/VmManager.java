@@ -1163,7 +1163,7 @@ public final class VmManager {
             return LAUNCHER + " changed: restart VM to use it";
         }
 
-        static final String WARNED_MARKER = ".launcher-skew-warned";
+        static final String WARNED_MARKER = ".launcher-skew-checked";
 
         public String warnedMarker() {
             return WARNED_MARKER;
@@ -1183,14 +1183,17 @@ public final class VmManager {
         return reasons;
     }
 
-    /** {@link #restartReasons()} for a caller that already read {@link #runningApplianceVersion()}. */
-    public static List<RestartReason> restartReasons(String runningAppliance) {
-        var reasons = new ArrayList<RestartReason>();
-        var appliance = applianceSkew(runningAppliance);
-        if (appliance != null) reasons.add(appliance);
-        var launcher = launcherSkew();
-        if (launcher != null) reasons.add(launcher);
-        return reasons;
+    /**
+     * The TUI header's one line for {@code reasons}, every reason in it, or {@code null} when
+     * there is none: a header that showed only the first would hide a launcher update behind an
+     * appliance one.
+     */
+    public static String restartBanner(List<RestartReason> reasons) {
+        if (reasons.isEmpty()) return null;
+        if (reasons.size() == 1) return reasons.getFirst().banner();
+        var installed = reasons.stream().map(r -> r instanceof ApplianceSkew a ? "appliance " + a.installed() : "the new " + LAUNCHER)
+                .toList();
+        return "Restart VM for " + String.join(" and ", installed);
     }
 
     /**
@@ -1236,65 +1239,136 @@ public final class VmManager {
         return installed.equals(diskVersion);
     }
 
+    /** What {@link #launcherCheck()} knows: the VM runs the installed launcher, another one, or it cannot tell. */
+    public enum LauncherState { CURRENT, CHANGED, UNKNOWN }
+
     /**
-     * The launcher's {@link LauncherSkew}, or {@code null} when there is none or it is not known:
-     * the VM is not running, runs under {@link #LEGACY_HYPERVISOR} (which has a hint of its own),
-     * was started by an isx that wrote no record, or no {@code isx-vm} is installed. File reads
-     * alone, with no Incus request and no process started, since it runs on the shell's path.
+     * The answer of {@link #launcherCheck()}: {@code skew} is set for {@link LauncherState#CHANGED},
+     * and {@code why} says, for {@link LauncherState#UNKNOWN}, what isx could not read.
      */
+    public record LauncherCheck(LauncherState state, LauncherSkew skew, String why) {
+        static final LauncherCheck CURRENT = new LauncherCheck(LauncherState.CURRENT, null, null);
+
+        public static LauncherCheck unknown(String why) {
+            return new LauncherCheck(LauncherState.UNKNOWN, null, why);
+        }
+    }
+
+    /** The launcher's {@link LauncherSkew}, or {@code null} when there is none or it is not known. */
     public static LauncherSkew launcherSkew() {
+        return launcherCheck().skew();
+    }
+
+    /**
+     * Whether the running VM's launcher is the installed {@code isx-vm}. Not known when the VM is
+     * not running, runs under {@link #LEGACY_HYPERVISOR} (which has a hint of its own), was started
+     * by an isx that wrote no record, or no {@code isx-vm} is installed or readable. File reads
+     * alone, with no Incus request and no process started; a hash only when an install touched
+     * the binary.
+     */
+    public static LauncherCheck launcherCheck() {
         var record = Environment.vmLauncherRecord();
-        if (!Files.exists(record) || !LAUNCHER.equals(runningLauncher(readPid()))) return null;
+        if (!Files.exists(record)) {
+            return LauncherCheck.unknown("the VM was started by an isx that did not record its launcher");
+        }
+        var hypervisor = runningLauncher(readPid());
+        if (!LAUNCHER.equals(hypervisor)) {
+            return LauncherCheck.unknown(LEGACY_HYPERVISOR.equals(hypervisor) ? "the VM runs under " + LEGACY_HYPERVISOR
+                    : "isx could not read the VM's process");
+        }
         Path installed;
         try {
             installed = findLauncher();
         } catch (VmException e) {
-            return null;
+            return LauncherCheck.unknown("no " + LAUNCHER + " is installed");
         }
-        return launcherSkew(record, installed);
+        return launcherCheck(record, installed);
     }
 
     /**
-     * Compares the identity {@code record} holds with {@code installed}'s now: another real path
-     * (Homebrew installs each version in a Cellar directory of its own), size or modification time
-     * ({@code install.sh} rebuilds in place) is skew. A missing or unreadable record, or an
-     * installed binary that cannot be read, is not known, and gets no hint.
+     * Compares the launcher {@code record} names with {@code installed}. The same real path, size
+     * and modification time is the same binary, with no read of its bytes. Otherwise its content
+     * decides: {@code install.sh} copies an unchanged build into place with a new modification
+     * time, and two installs of one release have the same bytes at two paths. When the bytes
+     * match, the record is rewritten with the installed binary's attributes, so the next check
+     * is cheap again.
      */
-    static LauncherSkew launcherSkew(Path record, Path installed) {
+    static LauncherCheck launcherCheck(Path record, Path installed) {
         LauncherIdentity recorded;
         try {
             recorded = LauncherIdentity.parse(Files.readString(record));
         } catch (IOException e) {
-            return null;
+            return LauncherCheck.unknown("isx could not read " + record);
         }
-        if (recorded == null || installed == null) return null;
+        if (recorded == null) return LauncherCheck.unknown(record + " is not one isx wrote");
+        if (installed == null) return LauncherCheck.unknown("no " + LAUNCHER + " is installed");
         LauncherIdentity current;
         try {
-            current = LauncherIdentity.of(installed);
+            current = LauncherIdentity.attributes(installed);
+            if (current.sameAttributes(recorded)) return LauncherCheck.CURRENT;
+            if (current.size() == recorded.size()) {
+                current = current.withDigest(LauncherIdentity.digest(Path.of(current.path())));
+                if (current.digest().equals(recorded.digest())) {
+                    writeRecord(record, current);
+                    return LauncherCheck.CURRENT;
+                }
+            }
         } catch (IOException e) {
-            return null;
+            return LauncherCheck.unknown("isx could not read " + installed);
         }
-        return recorded.equals(current) ? null : new LauncherSkew(recorded.path(), current.path());
+        return new LauncherCheck(LauncherState.CHANGED, new LauncherSkew(recorded.path(), current.path()), null);
     }
 
-    /** What identifies an {@code isx-vm} binary across an upgrade: real path, size and modification time. */
-    record LauncherIdentity(String path, long size, long modifiedMillis) {
+    /**
+     * What identifies an {@code isx-vm} binary across an upgrade: its real path, size and
+     * modification time, which say cheaply that it did not change, and the SHA-256 of its bytes,
+     * which says whether it did.
+     */
+    record LauncherIdentity(String path, long size, long modifiedMillis, String digest) {
+        /** {@code launcher}'s identity with its bytes hashed. */
         static LauncherIdentity of(Path launcher) throws IOException {
+            var attributes = attributes(launcher);
+            return attributes.withDigest(digest(Path.of(attributes.path())));
+        }
+
+        /** {@code launcher}'s identity without its digest, which is empty. */
+        static LauncherIdentity attributes(Path launcher) throws IOException {
             var real = launcher.toRealPath();
             var attributes = Files.readAttributes(real, java.nio.file.attribute.BasicFileAttributes.class);
-            return new LauncherIdentity(real.toString(), attributes.size(), attributes.lastModifiedTime().toMillis());
+            return new LauncherIdentity(real.toString(), attributes.size(), attributes.lastModifiedTime().toMillis(), "");
+        }
+
+        static String digest(Path file) throws IOException {
+            try (var in = Files.newInputStream(file)) {
+                var sha = java.security.MessageDigest.getInstance("SHA-256");
+                var buffer = new byte[64 * 1024];
+                for (int n; (n = in.read(buffer)) > 0; ) sha.update(buffer, 0, n);
+                return java.util.HexFormat.of().formatHex(sha.digest());
+            } catch (java.security.NoSuchAlgorithmException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+
+        LauncherIdentity withDigest(String digest) {
+            return new LauncherIdentity(path, size, modifiedMillis, digest);
+        }
+
+        boolean sameAttributes(LauncherIdentity other) {
+            return path.equals(other.path) && size == other.size && modifiedMillis == other.modifiedMillis;
         }
 
         String serialize() {
-            return path + "\n" + size + "\n" + modifiedMillis + "\n";
+            return path + "\n" + size + "\n" + modifiedMillis + "\n" + digest + "\n";
         }
 
         /** The identity {@link #serialize} wrote, or {@code null} for text it did not write. */
         static LauncherIdentity parse(String text) {
             var lines = text.lines().toList();
-            if (lines.size() != 3 || lines.get(0).isEmpty() || !text.endsWith("\n")) return null;
+            if (lines.size() != 4 || lines.get(0).isEmpty() || lines.get(3).length() != 64 || !text.endsWith("\n")) {
+                return null;
+            }
             try {
-                return new LauncherIdentity(lines.get(0), Long.parseLong(lines.get(1)), Long.parseLong(lines.get(2)));
+                return new LauncherIdentity(lines.get(0), Long.parseLong(lines.get(1)), Long.parseLong(lines.get(2)), lines.get(3));
             } catch (NumberFormatException e) {
                 return null;
             }
@@ -1302,14 +1376,25 @@ public final class VmManager {
     }
 
     /**
-     * Records which binary a launch is about to run, in place of the last record, so the record
-     * names what runs. A record that cannot be written is left absent: the skew is then not
-     * known, which gives no hint, never a wrong one.
+     * Records which binary the launch that just started runs, in place of the last record. A
+     * record that cannot be written is left absent: the launcher is then not known, which gives
+     * no hint, never a wrong one.
      */
     static void recordLauncher(Path record, Path launcher) {
         try {
-            Files.deleteIfExists(record);
-            Files.writeString(record, LauncherIdentity.of(launcher).serialize());
+            writeRecord(record, LauncherIdentity.of(launcher));
+        } catch (IOException e) {
+            dev.incusspawn.ClientLog.debug("Could not read " + launcher + " to record it: " + e.getMessage());
+            try { Files.deleteIfExists(record); } catch (IOException ignored) {}
+        }
+    }
+
+    private static void writeRecord(Path record, LauncherIdentity identity) {
+        try {
+            // Staged beside it and moved: two isx processes may refresh it at once.
+            var staged = Files.createTempFile(record.getParent(), record.getFileName().toString(), ".tmp");
+            Files.writeString(staged, identity.serialize());
+            Files.move(staged, record, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
         } catch (IOException e) {
             dev.incusspawn.ClientLog.debug("Could not record " + LAUNCHER + " in " + record + ": " + e.getMessage());
         }
@@ -1323,10 +1408,14 @@ public final class VmManager {
                 var skew = applianceSkew();
                 if (skew != null) warnOfSkew(skew, applianceMarker);
             }
+            // The launcher changes only with an install, which install.sh's check-version reports
+            // at once, so its check runs once a minute, not on every command's path.
             var launcherMarker = Environment.vmStateDir().resolve(LauncherSkew.WARNED_MARKER);
             if (!isSkewWarningThrottled(launcherMarker)) {
+                Files.createDirectories(launcherMarker.getParent());
+                Files.writeString(launcherMarker, "");
                 var skew = launcherSkew();
-                if (skew != null) warnOfSkew(skew, launcherMarker);
+                if (skew != null) Warnings.warn(lines(skew.message()));
             }
         } catch (Exception ignored) {
             // Best-effort; never block a command for a stale-version warning.
@@ -1422,14 +1511,15 @@ public final class VmManager {
 
     private static void startLauncher(Path launcher, int cpus, int memoryMiB, boolean swapNosync) throws IOException {
         var cmd = launcherCommand(ensureAppBundle(Environment.vmAppBundle(), launcher), cpus, memoryMiB, swapNosync);
-        // Before the launch: a launcher that outlives an upgrade is found by this record (launcherSkew).
-        recordLauncher(Environment.vmLauncherRecord(), launcher);
 
         // The launcher's own output goes to launcherLogFile(), never vmLogFile(): the launcher
         // opens that one itself, non-append, for the VM's console, and a second, append-mode
         // writer on the same file corrupts both (#971 review). Its own lines (a wake, the guest's
         // clock, a relay's complaint) and perl's, should the exec into it fail, go there.
         long pid = launchInOwnSession(cmd, LAUNCHER, Environment.launcherLogFile(), Environment.vmPidFile());
+        // After vm.pid names the launcher: before, another isx reading no VM would clean the
+        // record up with the stale files, and this VM would never be told apart (launcherCheck).
+        recordLauncher(Environment.vmLauncherRecord(), launcher);
         dev.incusspawn.ClientLog.debug("Started " + LAUNCHER + " (pid=" + pid + ")");
         BuildOutput.stepDone(startedDetail(OwnSession.available()));
     }

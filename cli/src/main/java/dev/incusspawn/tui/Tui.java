@@ -691,7 +691,7 @@ public class Tui {
     // or null when it couldn't be attributed. Drives the CoW delete note and the ~ marker.
     String baseTemplateName;
     volatile ProxyHealthCheck.ProxyInfo proxyInfo;
-    volatile String applianceSkewMessage;
+    volatile String vmRestartMessage;
     /**
      * Bare {@code isx}: takes over the terminal until the user quits.
      * Returns false when it failed, having reported why, so the command exits non-zero (#1785).

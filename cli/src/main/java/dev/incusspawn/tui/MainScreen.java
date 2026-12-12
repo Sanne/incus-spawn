@@ -138,7 +138,7 @@ final class MainScreen {
             }
         }
         if (centreW == 0) {
-            var skew = tui.applianceSkewMessage;
+            var skew = tui.vmRestartMessage;
             if (skew != null) {
                 var label = "  !! " + skew;
                 int need = label.length();
