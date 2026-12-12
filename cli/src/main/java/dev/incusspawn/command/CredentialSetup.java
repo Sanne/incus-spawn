@@ -26,6 +26,7 @@ import dev.incusspawn.RuntimeServices;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.ByteLines;
 import dev.incusspawn.util.OutputFormat;
+import dev.incusspawn.util.Subprocess;
 import dev.incusspawn.util.SystemTrust;
 import dev.incusspawn.util.TerminalLink;
 import dev.incusspawn.Platform;
@@ -43,7 +44,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
@@ -1671,7 +1671,8 @@ class CredentialSetup {
                 return List.of();
             }
             if (run.exitCode() == null) {
-                BuildOutput.warn("'claude setup-token' did not finish within 2 minutes, so isx stopped it.");
+                BuildOutput.warn("'claude setup-token' did not finish within "
+                        + SetupTokenCapture.TIMEOUT.toMinutes() + " minutes, so isx stopped it.");
             } else if (run.exitCode() != 0 && run.tokens().isEmpty()) {
                 BuildOutput.warn("'claude setup-token' failed (exit code " + run.exitCode() + ").");
             } else if (run.tokens().isEmpty()) {
@@ -1689,18 +1690,17 @@ class CredentialSetup {
 
     /** Runs 'claude setup-token' attached to the terminal, where {@code script} is missing: the person pastes. */
     private void runClaudeSetupTokenAttached() {
-        try {
-            var pb = new ProcessBuilder("claude", "setup-token");
-            pb.inheritIO();
-            var process = pb.start();
-            if (!process.waitFor(120, TimeUnit.SECONDS)) {
-                process.destroyForcibly();
-                BuildOutput.warn("'claude setup-token' did not finish within 2 minutes, so isx stopped it.");
-            } else if (process.exitValue() != 0) {
-                BuildOutput.warn("'claude setup-token' failed (exit code " + process.exitValue() + ").");
-            }
-        } catch (Exception e) {
-            BuildOutput.warn("Could not run 'claude setup-token': " + BaseCommand.failure(e));
+        var outcome = Subprocess.interactive(List.of("claude", "setup-token"))
+                .timeout(SetupTokenCapture.TIMEOUT).wholeTerminal().run();
+        switch (outcome) {
+            case Subprocess.Outcome.Exited exited when exited.code() != 0 ->
+                    BuildOutput.warn("'claude setup-token' failed (exit code " + exited.code() + ").");
+            case Subprocess.Outcome.TimedOut t ->
+                    BuildOutput.warn("'claude setup-token' did not finish within "
+                            + SetupTokenCapture.TIMEOUT.toMinutes() + " minutes, so isx stopped it.");
+            case Subprocess.Outcome.FailedToStart f ->
+                    BuildOutput.warn("Could not run 'claude setup-token': " + BaseCommand.failure(f.cause()));
+            default -> { } // signed in, or stopped by an interrupt, whose flag is set again for the caller
         }
     }
 
@@ -1712,24 +1712,29 @@ class CredentialSetup {
         }
 
         String accessToken;
-        try {
-            var pb = new ProcessBuilder("gcloud", "auth", "print-access-token");
-            var process = pb.start();
-            if (!process.waitFor(15, TimeUnit.SECONDS)) {
-                process.destroyForcibly();
+        var outcome = Subprocess.command(List.of("gcloud", "auth", "print-access-token"))
+                .timeout(Duration.ofSeconds(15)).noInput().capture(CLI_OUTPUT, CLI_OUTPUT).run();
+        switch (outcome) {
+            case Subprocess.Outcome.Exited exited -> {
+                var stdout = exited.out().stdout().strip();
+                var stderr = exited.out().stderr().strip();
+                if (exited.code() != 0 || stdout.isBlank()) {
+                    var detail = !stderr.isBlank() ? stderr : stdout;
+                    return AuthResult.unchecked(
+                            "gcloud is not signed in" + (detail.isBlank() ? "" : " (" + OutputFormat.oneLine(detail) + ")")
+                            + ". Run 'gcloud auth login'.");
+                }
+                accessToken = stdout;
+            }
+            case Subprocess.Outcome.TimedOut t -> {
                 return AuthResult.unchecked("gcloud did not answer within 15 seconds. Check its configuration.");
             }
-            var stdout = new String(process.getInputStream().readAllBytes()).strip();
-            var stderr = new String(process.getErrorStream().readAllBytes()).strip();
-            if (process.exitValue() != 0 || stdout.isBlank()) {
-                var detail = !stderr.isBlank() ? stderr : stdout;
-                return AuthResult.unchecked(
-                        "gcloud is not signed in" + (detail.isBlank() ? "" : " (" + OutputFormat.oneLine(detail) + ")")
-                        + ". Run 'gcloud auth login'.");
+            case Subprocess.Outcome.FailedToStart f -> {
+                return AuthResult.unchecked("isx could not run gcloud: " + f.cause().getMessage());
             }
-            accessToken = stdout;
-        } catch (Exception e) {
-            return AuthResult.unchecked("isx could not run gcloud: " + e.getMessage());
+            case Subprocess.Outcome.Cancelled _, Subprocess.Outcome.Interrupted _ -> {
+                return AuthResult.unchecked("isx could not run gcloud: it was interrupted");
+            }
         }
 
         try {
@@ -1909,30 +1914,16 @@ class CredentialSetup {
 
     /** What {@code gh <args>} prints, or null when it fails or takes too long. */
     private static String ghOutput(String... args) {
-        try {
-            var command = new ArrayList<String>();
-            command.add("gh");
-            command.addAll(List.of(args));
-            // Discard stderr: gh warnings must not leak into the interactive init flow, and an
-            // undrained stderr pipe could fill and block the process until the timeout below.
-            var p = new ProcessBuilder(command)
-                    .redirectError(ProcessBuilder.Redirect.DISCARD)
-                    .start();
-            // Wait before reading: reading to the end would block until gh exits, so the timeout
-            // would never apply. What gh prints here (a token, a login) fits the pipe's buffer.
-            if (!p.waitFor(30, TimeUnit.SECONDS)) {
-                p.destroyForcibly();
-                return null;
-            }
-            String out;
-            try (var in = p.getInputStream()) {
-                out = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).trim();
-            }
-            return p.exitValue() == 0 ? out : null;
-        } catch (Exception e) {
-            return null;
-        }
+        var command = new ArrayList<String>();
+        command.add("gh");
+        command.addAll(List.of(args));
+        // Keep none of stderr: gh's warnings must not leak into the interactive init flow
+        var outcome = Subprocess.command(command).timeout(Duration.ofSeconds(30)).noInput().capture(CLI_OUTPUT, 0).run();
+        return outcome instanceof Subprocess.Outcome.Exited exited && exited.code() == 0 ? exited.out().stdout().trim() : null;
     }
+
+    /** All a CLI asked for a token or a login prints, and more. */
+    private static final int CLI_OUTPUT = 64 * 1024;
 
     /**
      * Says when Copilot CLI will not run on the gh login's token, read from its prefix: a

@@ -1,5 +1,7 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.util.Subprocess;
+
 import java.util.concurrent.Callable;
 
 /**
@@ -28,38 +30,11 @@ final class StdoutOnStderr {
     }
 
     /**
-     * Runs {@code pb} and waits for it, its stdout copied to stderr while {@link #during} runs: a
-     * child given this process's streams ({@code sudo dnf install}, say) would otherwise write its
-     * output into the results a script reads on stdout (#2075).
+     * Hands a child the terminal, its stdout copied to stderr while {@link #during} runs: a child
+     * given this process's streams ({@code sudo -v}, say) would otherwise write its output into the
+     * results a script reads on stdout (#2075).
      */
-    static int run(ProcessBuilder pb) throws java.io.IOException, InterruptedException {
-        var copied = pipesStdout(pb);
-        var process = pb.start();
-        if (copied) copyStdout(process).join();
-        return process.waitFor();
-    }
-
-    /**
-     * Whether a child started from {@code pb} must have its stdout copied: while {@link #during}
-     * runs, its stdout becomes a pipe, which {@link #copyStdout} drains to this process's stdout,
-     * pointed at stderr. A child that writes its own stdout would otherwise reach the results.
-     */
-    private static boolean pipesStdout(ProcessBuilder pb) {
-        if (!active) return false;
-        pb.redirectOutput(ProcessBuilder.Redirect.PIPE);
-        return true;
-    }
-
-    /** Drains {@code process}'s stdout to {@code System.out}, which {@link #during} points at stderr, in a thread of its own. */
-    private static Thread copyStdout(Process process) {
-        var sink = System.out;
-        return Thread.startVirtualThread(() -> {
-            try (var in = process.getInputStream()) {
-                in.transferTo(sink);
-            } catch (java.io.IOException e) {
-                // The child's output is progress for a person; losing its end loses nothing a script reads
-            }
-            sink.flush();
-        });
+    static Subprocess.Ready terminal(Subprocess.TerminalStage stage) {
+        return active ? stage.relayed(System.out) : stage.wholeTerminal();
     }
 }

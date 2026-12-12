@@ -493,7 +493,7 @@ Both native builds pass `-H:AbortOnMethodReachable=java.io.ObjectInputStream.rea
 
 **A host process starts through `Subprocess`** (#2796).
 Its staged builder makes the time limit, the input and the output each a choice, its sealed `Outcome` has an exit code only when the process exited, and it stops the whole tree whenever the process does not exit by itself, through `OwnSession.stop`.
-`SubprocessGateTest` fails a `ProcessBuilder` or `Runtime.exec` anywhere else; a file that cannot move yet is in its `EXEMPT` with why (design/host-processes.md).
+`SubprocessGateTest` fails a `ProcessBuilder` or `Runtime.exec` anywhere else; a file that cannot use it goes in its `EXEMPT` with why (design/host-processes.md).
 
 **isx writes and reads its own host files through `HostFile`** (#3114).
 Its staged builder makes durability, links, mode and replace-or-create each a choice, and every failure names the file and the command that fixes it.

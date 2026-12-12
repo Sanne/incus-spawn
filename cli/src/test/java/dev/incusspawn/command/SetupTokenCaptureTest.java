@@ -1,5 +1,7 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.util.Subprocess;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -146,8 +148,8 @@ class SetupTokenCaptureTest {
         command.addAll(SetupTokenCapture.command(mac));
 
         var screen = new ByteArrayOutputStream();
-        var run = SetupTokenCapture.run(command, ProcessBuilder.Redirect.from(new File("/dev/null")), screen,
-                work.toFile(), Duration.ofSeconds(30));
+        var run = SetupTokenCapture.run(stdout -> Subprocess.command(command).timeout(Duration.ofSeconds(30)).noInput()
+                .merged(stdout).directory(work), false, screen);
 
         assertEquals(0, run.exitCode());
         assertEquals(TOKEN, run.tokens().getFirst());

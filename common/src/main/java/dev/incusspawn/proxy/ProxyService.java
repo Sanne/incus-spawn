@@ -120,6 +120,12 @@ public final class ProxyService {
     static final int LAUNCHD_THROTTLE_SECONDS = 10;
     /** How long a stopping proxy runs before the shutdown hook in {@code ProxyMain} halts it. */
     public static final int STOP_FORCE_EXIT_SECONDS = 10;
+
+    /**
+     * How long an {@code isx mcp} the proxy bridges has, once asked to stop, to release the instances
+     * it holds, which takes Incus requests, before it is killed.
+     */
+    public static final Duration MCP_RELEASE_GRACE = Duration.ofSeconds(10);
     /**
      * How long launchd lets the proxy run on after SIGTERM before it kills it (#1905). Its default
      * is system-defined, about 5s when measured for #916, below the stop's worst case of the

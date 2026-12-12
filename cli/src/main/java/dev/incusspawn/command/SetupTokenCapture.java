@@ -1,18 +1,17 @@
 package dev.incusspawn.command;
 
 import dev.incusspawn.config.SpawnConfig;
+import dev.incusspawn.util.Subprocess;
 import dev.incusspawn.util.TerminalStreams;
 
-import java.io.File;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.OutputStream;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 
 /**
  * Runs {@code claude setup-token} under {@code script(1)} and reads the token it prints, so the
@@ -67,110 +66,75 @@ final class SetupTokenCapture {
 
     /** Runs {@code command} on this process's terminal, its output relayed to the screen. */
     static Run run(List<String> command) throws IOException, InterruptedException {
-        return run(command, ProcessBuilder.Redirect.INHERIT, TerminalStreams.out(), null, TIMEOUT);
+        return run(stdout -> Subprocess.interactive(command).timeout(TIMEOUT).relayed(stdout), true, TerminalStreams.out());
     }
 
     /**
-     * Runs {@code command} with {@code stdin}, copying its output to {@code screen} as it arrives
-     * and reading it for a token. A run past {@code timeout} is ended, gently first, so
-     * {@code script} restores the terminal's settings.
+     * Runs the process {@code relayed} makes, given the stream its stdout is to be written to,
+     * copying that output to {@code screen} as it arrives and reading it for a token. A run past its
+     * limit is ended, gently first, so {@code script} restores the terminal's settings; with
+     * {@code keyboard}, the keyboard's terminal gets them back from isx too.
      */
-    static Run run(List<String> command, ProcessBuilder.Redirect stdin, OutputStream screen, File directory,
-                   Duration timeout) throws IOException, InterruptedException {
-        var pb = new ProcessBuilder(command);
-        pb.redirectInput(stdin);
-        pb.redirectError(ProcessBuilder.Redirect.INHERIT);
-        if (directory != null) pb.directory(directory);
+    static Run run(Function<OutputStream, Subprocess.Ready> relayed, boolean keyboard, OutputStream screen)
+            throws IOException, InterruptedException {
         // script sets the keyboard's terminal raw; BSD's may die on SIGTERM without restoring it
-        var terminal = stdin == ProcessBuilder.Redirect.INHERIT ? sttySettings() : null;
-        var process = pb.start();
+        var terminal = keyboard ? sttySettings() : null;
         var model = new Screen();
-        var relay = new Thread(() -> relay(process.getInputStream(), screen, model), "setup-token-relay");
-        relay.setDaemon(true);
-        relay.start();
-        Integer exitCode = null;
-        try {
-            if (process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
-                exitCode = process.exitValue();
-                // A script killed from outside (SIGTERM, SIGHUP) may not have restored the terminal
-                if (exitCode != 0) restore(terminal);
-            } else {
-                end(process, terminal);
+        var outcome = relayed.apply(new OutputStream() {
+            @Override
+            public void write(int b) throws IOException {
+                write(new byte[] {(byte) b}, 0, 1);
             }
-        } catch (InterruptedException e) {
-            // Never leave script holding the terminal raw while isx goes on to prompt
-            end(process, terminal);
-            process.getInputStream().close();
-            relay.join(TimeUnit.SECONDS.toMillis(1));
-            model.clear();
-            throw e;
-        }
-        relay.join(TimeUnit.SECONDS.toMillis(5));
-        if (relay.isAlive()) {
-            process.getInputStream().close();
-            relay.join(TimeUnit.SECONDS.toMillis(1));
-        }
-        var tokens = model.tokens();
-        model.clear();
-        return new Run(exitCode, tokens, model.drew());
-    }
 
-    private static void relay(InputStream from, OutputStream screen, Screen model) {
-        var buffer = new byte[8192];
-        try (from) {
-            int n;
-            while ((n = from.read(buffer)) != -1) {
-                screen.write(buffer, 0, n);
+            @Override
+            public void write(byte[] bytes, int off, int len) throws IOException {
+                screen.write(bytes, off, len);
                 screen.flush();
-                model.feed(buffer, 0, n);
+                model.feed(bytes, off, len);
             }
-        } catch (IOException e) {
-            // The process ended, or its output was closed after a timeout: what was read stays
+        }).run();
+        try {
+            return switch (outcome) {
+                case Subprocess.Outcome.Exited exited -> {
+                    // A script killed from outside (SIGTERM, SIGHUP) may not have restored the terminal
+                    if (exited.code() != 0) restore(terminal);
+                    yield new Run(exited.code(), model.tokens(), model.drew());
+                }
+                case Subprocess.Outcome.TimedOut t -> {
+                    restore(terminal);
+                    yield new Run(null, model.tokens(), model.drew());
+                }
+                case Subprocess.Outcome.FailedToStart f -> throw f.cause();
+                // Never leave script holding the terminal raw while isx goes on to prompt
+                case Subprocess.Outcome.Cancelled _, Subprocess.Outcome.Interrupted _ -> {
+                    Thread.interrupted();
+                    restore(terminal);
+                    throw new InterruptedException("'claude setup-token' was interrupted");
+                }
+            };
         } finally {
-            java.util.Arrays.fill(buffer, (byte) 0);
+            model.clear();
         }
     }
 
-    /**
-     * Ends the run: SIGTERM first, then force, descendants included. Then the keyboard's terminal
-     * gets back the settings it had before ({@code terminal}, from {@code stty -g}), since a
-     * {@code script} that died, or was killed, may have left it raw and without echo.
-     */
-    private static void end(Process process, String terminal) throws InterruptedException {
-        process.destroy();
-        if (!process.waitFor(2, TimeUnit.SECONDS)) {
-            process.descendants().forEach(ProcessHandle::destroyForcibly);
-            process.destroyForcibly();
-            process.waitFor(2, TimeUnit.SECONDS);
-        }
-        restore(terminal);
-    }
+    /** How long {@code stty} may take to read or set the keyboard's terminal: it answers at once, or never will. */
+    private static final Duration STTY_LIMIT = Duration.ofSeconds(2);
 
     /** Gives the keyboard's terminal back the settings {@code stty -g} read before the run, when it read them. */
-    private static void restore(String terminal) throws InterruptedException {
+    private static void restore(String terminal) {
         if (terminal == null) return;
-        try {
-            new ProcessBuilder("stty", terminal).redirectInput(ProcessBuilder.Redirect.INHERIT).start()
-                    .waitFor(2, TimeUnit.SECONDS);
-        } catch (IOException ignored) {
-            // No stty: the person's terminal needs a reset by hand
-        }
+        // Without stty, or if it fails, the person's terminal needs a reset by hand
+        Subprocess.interactive(List.of("stty", terminal)).timeout(STTY_LIMIT).keyboard().discard().run();
     }
 
     /** The keyboard's terminal settings as {@code stty -g} prints them, or null when they do not read. */
     private static String sttySettings() {
-        try {
-            var stty = new ProcessBuilder("stty", "-g").redirectInput(ProcessBuilder.Redirect.INHERIT)
-                    .redirectError(ProcessBuilder.Redirect.DISCARD).start();
-            var settings = new String(stty.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.US_ASCII).strip();
-            if (!stty.waitFor(2, TimeUnit.SECONDS) || stty.exitValue() != 0) return null;
-            // Only what stty -g writes: colon-separated hex and the like, never an option
-            return !settings.isEmpty() && settings.chars().allMatch(c -> c == ':' || c == '=' || Character.isLetterOrDigit(c))
-                    && !settings.startsWith("-") ? settings : null;
-        } catch (IOException | InterruptedException e) {
-            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
-            return null;
-        }
+        var outcome = Subprocess.interactive(List.of("stty", "-g")).timeout(STTY_LIMIT).keyboard().capture(4096, 0).run();
+        if (!(outcome instanceof Subprocess.Outcome.Exited exited) || exited.code() != 0) return null;
+        var settings = exited.out().stdout().strip();
+        // Only what stty -g writes: colon-separated hex and the like, never an option
+        return !settings.isEmpty() && settings.chars().allMatch(c -> c == ':' || c == '=' || Character.isLetterOrDigit(c))
+                && !settings.startsWith("-") ? settings : null;
     }
 
     /**
