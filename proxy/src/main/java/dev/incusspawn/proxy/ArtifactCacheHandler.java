@@ -560,27 +560,16 @@ class ArtifactCacheHandler {
     private record OpenFile(FileChannel channel, long size) {}
 
     /** The blob's copy opened for serving, or null when there is none: opened by the worker that looks for it. */
-    private Future<OpenFile> openCachedBlob(Path cacheFile) {
+    private Future<OpenFile> openCachedBlob(Path blobFile) {
         return vertx.executeBlocking(() -> {
-            var attrs = VerifiedArtifactStore.attributesOrNull(cacheFile);
+            var attrs = VerifiedArtifactStore.attributesOrNull(blobFile);
             if (attrs == null || !attrs.isRegularFile()) return null;
-            var channel = CachedFile.openHere(cacheFile);
+            var channel = CachedFile.openHere(blobFile);
             try {
                 return new OpenFile(channel, channel.size());
             } catch (IOException | RuntimeException e) {
                 CachedFile.closeQuietly(channel);
                 throw e;
-            }
-        }, false);
-    }
-
-    /** The file opened on a worker, or null when it is gone or unreadable. */
-    private Future<FileChannel> openOrNull(Path file) {
-        return vertx.executeBlocking(() -> {
-            try {
-                return CachedFile.openHere(file);
-            } catch (IOException e) {
-                return null;
             }
         }, false);
     }
@@ -1693,14 +1682,15 @@ class ArtifactCacheHandler {
      * A miss carries the digest to verify the download on, the package ETag to store with it,
      * and when upstream was asked for that digest, which orders its commit (#1538).
      */
-    record NpmVerifyResult(boolean cacheHit, long size, String digest, String packageEtag, Instant lookedUp,
-                           boolean confirmAgain) {
-        static NpmVerifyResult hit(long size, boolean confirmAgain) {
-            return new NpmVerifyResult(true, size, null, null, null, confirmAgain);
+    record NpmVerifyResult(boolean cacheHit, VerifiedArtifactStore.FileState copy, String digest, String packageEtag,
+                           Instant lookedUp, boolean confirmAgain) {
+        /** A hit on {@code copy}, the tarball judged: the copy its serve must open (none, a miss there). */
+        static NpmVerifyResult hit(VerifiedArtifactStore.FileState copy, boolean confirmAgain) {
+            return new NpmVerifyResult(true, copy, null, null, null, confirmAgain);
         }
 
         static NpmVerifyResult miss(String digest, String packageEtag, Instant lookedUp) {
-            return new NpmVerifyResult(false, 0, digest, packageEtag, lookedUp, false);
+            return new NpmVerifyResult(false, null, digest, packageEtag, lookedUp, false);
         }
     }
 
@@ -1762,18 +1752,12 @@ class ArtifactCacheHandler {
                 upstream.relayRequest(clientReq, domain, started);
             } else if (result.cacheHit()) {
                 // Opened before its confirmation is queued, since that may evict it (#3109)
-                openOrNull(cacheFile).onComplete(opened -> {
-                    if (opened.failed()) {
-                        cacheReadFailed(clientReq.response(), opened.cause());
-                    } else if (opened.result() == null) {
-                        // Evicted since it was settled, or unreadable: upstream answers
-                        upstream.relayRequest(clientReq, domain, started);
-                    } else {
-                        recordNpmHit(result.size());
-                        serveOpenFile(clientReq.response(), opened.result(), null);
-                        if (result.confirmAgain()) {
-                            confirmNpmInBackground(domain, cacheFile, ref, packageName, version);
-                        }
+                serveCopy(clientReq.response(), cacheFile, result.copy(), ref,
+                        () -> upstream.relayRequest(clientReq, domain, started), copy -> {
+                    recordNpmHit(copy.state().size());
+                    serveOpenFile(clientReq.response(), copy.channel(), null);
+                    if (result.confirmAgain()) {
+                        confirmNpmInBackground(domain, cacheFile, ref, packageName, version);
                     }
                 });
             } else {
@@ -1809,7 +1793,7 @@ class ArtifactCacheHandler {
         var shasum = VerifiedArtifactStore.attributesOrNull(Path.of(cacheFile + ".shasum"));
         var tier = tiers.tierOf(shasum == null ? null : shasum.lastModifiedTime(), now);
         return new NpmCacheState(packageEtag, true, tier == ArtifactCacheTiers.Tier.EXPIRED ? null
-                : NpmVerifyResult.hit(tarball.size(), tier == ArtifactCacheTiers.Tier.STALE));
+                : NpmVerifyResult.hit(VerifiedArtifactStore.FileState.of(tarball), tier == ArtifactCacheTiers.Tier.STALE));
     }
 
     /**
@@ -1885,7 +1869,7 @@ class ArtifactCacheHandler {
             var storedDigest = Path.of(cacheFile + ".shasum");
             if (cached && VerifiedArtifactStore.confirmedAfter(storedDigest, lookedUp)) {
                 // Upstream confirmed the copy after this lookup, which a slow answer can predate (#1538)
-                return NpmVerifyResult.hit(Files.size(cacheFile), false);
+                return NpmVerifyResult.hit(VerifiedArtifactStore.FileState.of(cacheFile), false);
             }
 
             if (digest == null) {
@@ -1893,7 +1877,7 @@ class ArtifactCacheHandler {
                 if (answer.unreachable()) {
                     ProxyLog.trace("npm: serving " + ref + " unconfirmed, the registry "
                             + (answer.status() > 0 ? "answered " + answer.status() : "is unreachable"));
-                    return NpmVerifyResult.hit(Files.size(cacheFile), false);
+                    return NpmVerifyResult.hit(VerifiedArtifactStore.FileState.of(cacheFile), false);
                 }
                 if (answer.gone()) {
                     ProxyLog.trace("npm cache: " + ref + " is gone upstream (" + answer.status() + "), evicting");
@@ -1909,7 +1893,7 @@ class ArtifactCacheHandler {
                     if (packageEtag != null) {
                         Files.writeString(Path.of(cacheFile + ".etag"), packageEtag);
                     }
-                    return NpmVerifyResult.hit(Files.size(cacheFile), false);
+                    return NpmVerifyResult.hit(VerifiedArtifactStore.FileState.of(cacheFile), false);
                 }
                 ProxyLog.trace("npm cache: " + ref + npmMismatch(stored, digest) + ", evicting");
                 evictNpmTarball(cacheFile);
@@ -2420,7 +2404,7 @@ class ArtifactCacheHandler {
             if (cached != null) {
                 var tier = trustTier(revalidation, cached);
                 if (tier == ArtifactCacheTiers.Tier.EXPIRED) {
-                    revalidateAndServe(clientReq, started, domain, revalidation, target, ref, cached.size());
+                    revalidateAndServe(clientReq, started, domain, revalidation, target, ref);
                 } else {
                     serveTrusted(clientReq, started, domain, revalidation, target, ref, cached, tier);
                 }
@@ -2463,41 +2447,21 @@ class ArtifactCacheHandler {
     private void serveTrusted(HttpServerRequest clientReq, long started, String domain, Revalidation revalidation,
                               ArtifactTarget target, String ref, VerifiedArtifactStore.CachedCopy cached,
                               ArtifactCacheTiers.Tier tier) {
-        // The header must describe the bytes served. The worker opens the copy first and only
-        // then checks the path is still the file the checksum was read with: a copy replaced
-        // after the open has another file key, so the check fails rather than pass the old bytes
-        // under a header read for them. A copy replaced, or gone, goes through the confirm-first
-        // path instead.
-        vertx.executeBlocking(() -> openIfUnchanged(target.artifact(), cached), false).onComplete(opened -> {
-            if (opened.failed() || opened.result() == null) {
-                revalidateAndServe(clientReq, started, domain, revalidation, target, ref, cached.size());
-                return;
-            }
+        // The header must describe the bytes served, so only the copy the checksum was read with is
+        // served. A copy replaced, gone or unreadable goes through the confirm-first path instead.
+        serveCopy(clientReq.response(), target.artifact(), cached.state(), ref,
+                () -> revalidateAndServe(clientReq, started, domain, revalidation, target, ref), copy -> {
             recordHit(tier == ArtifactCacheTiers.Tier.STALE
-                    ? ArtifactCacheStats.Hit.TRUSTED_CHECKING : ArtifactCacheStats.Hit.TRUSTED, cached.size());
+                    ? ArtifactCacheStats.Hit.TRUSTED_CHECKING : ArtifactCacheStats.Hit.TRUSTED, copy.state().size());
             if (revalidation.clientHeader() != null) {
                 var hex = target.checksum().hex(cached.checksum());
                 if (hex != null) clientReq.response().putHeader(revalidation.clientHeader(), hex);
             }
-            serveOpenFile(clientReq.response(), opened.result(), null);
+            serveOpenFile(clientReq.response(), copy.channel(), null);
             if (tier == ArtifactCacheTiers.Tier.STALE) {
                 confirmInBackground(domain, clientReq.path(), revalidation, target, ref);
             }
         });
-    }
-
-    /** The artifact opened, if it is still {@code cached}'s copy once open; else null. Run on a worker. */
-    private static FileChannel openIfUnchanged(Path artifact, VerifiedArtifactStore.CachedCopy cached) {
-        FileChannel channel;
-        try {
-            channel = CachedFile.openHere(artifact);
-        } catch (IOException e) {
-            // Gone or unreadable: not the copy the checksum describes
-            return null;
-        }
-        if (VerifiedArtifactStore.unchanged(artifact, cached)) return channel;
-        CachedFile.closeQuietly(channel);
-        return null;
     }
 
     // Per-hit counts, logged as one summary line at most every cacheStatsIntervalMs
@@ -2651,8 +2615,12 @@ class ArtifactCacheHandler {
                 : fetchSidecar(domain, path + target.checksum().extension);
     }
 
-    /** Upstream's answer, and what it did to the cached copy: no outcome when upstream was unreachable. */
-    private record Confirmed(SidecarAnswer answer, VerifiedArtifactStore.Outcome outcome) {}
+    /**
+     * Upstream's answer, what it did to the cached copy, and the copy it judged: no outcome, and no
+     * copy, when upstream was unreachable.
+     */
+    private record Confirmed(SidecarAnswer answer, VerifiedArtifactStore.Outcome outcome,
+                             VerifiedArtifactStore.FileState copy) {}
 
     /**
      * Ask upstream about a cached artifact and reconcile the copy with the answer, or join a
@@ -2669,14 +2637,16 @@ class ArtifactCacheHandler {
                 ? Future.succeededFuture(SidecarAnswer.UNREACHABLE)
                 : probe(domain, path, revalidation, target);
         return probed.compose(answer -> answer.unreachable()
-                ? Future.succeededFuture(new Confirmed(answer, null))
-                : vertx.executeBlocking(() -> new Confirmed(answer, VerifiedArtifactStore.reconcile(
-                        target.artifact(), target.checksum(), answer.status(), answer.body(),
-                        answer.mayEvict(revalidation), lookedUp)), false));
+                ? Future.succeededFuture(new Confirmed(answer, null, null))
+                : vertx.executeBlocking(() -> {
+                    var reconciled = VerifiedArtifactStore.reconcileCopy(target.artifact(), target.checksum(),
+                            target.checksum(), answer.status(), answer.body(), answer.mayEvict(revalidation), lookedUp);
+                    return new Confirmed(answer, reconciled.outcome(), reconciled.copy());
+                }, false));
     }
 
     private void revalidateAndServe(HttpServerRequest clientReq, long started, String domain, Revalidation revalidation,
-                                    ArtifactTarget target, String ref, long size) {
+                                    ArtifactTarget target, String ref) {
         confirm(domain, clientReq.path(), revalidation, target).onSuccess(confirmed -> {
             if (confirmed.outcome() == null && revalidation.servesOnlyConfirmed()) {
                 // Never served on a past confirmation, however unreachable upstream is: it answers for itself
@@ -2684,25 +2654,26 @@ class ArtifactCacheHandler {
             } else if (confirmed.outcome() == null) {
                 // Upstream did not answer for the artifact, so a copy gone meanwhile is a miss as any
                 // other: its mirror first, and upstream even in a backoff, which asked it nothing
-                serveSettled(clientReq, target, ref,
-                        () -> downloadMissing(clientReq, started, domain, revalidation, target, ref), channel -> {
+                // Served with no checksum header, so a verified copy committed since serves as well
+                serveOpened(clientReq.response(), ref, () -> VerifiedArtifactStore.openCurrentForServe(target.artifact()),
+                        () -> downloadMissing(clientReq, started, domain, revalidation, target, ref), copy -> {
                     upstream.throttles.servedUnconfirmed(domain, confirmed.answer().status());
-                    recordHit(ArtifactCacheStats.Hit.UNCONFIRMED, size);
-                    serveOpenFile(clientReq.response(), channel, null);
+                    recordHit(ArtifactCacheStats.Hit.UNCONFIRMED, copy.state().size());
+                    serveOpenFile(clientReq.response(), copy.channel(), null);
                 });
             } else if (confirmed.outcome() == VerifiedArtifactStore.Outcome.SUPERSEDED) {
                 // Confirmed after this probe, which a slow answer can predate (#1542); the answer's
                 // checksum may describe other bytes, so none goes out with the copy
-                serveSettled(clientReq, target, ref,
-                        () -> download(clientReq, started, domain, revalidation, target, ref), channel -> {
-                    recordHit(ArtifactCacheStats.Hit.CONFIRMED, size);
-                    serveOpenFile(clientReq.response(), channel, null);
+                serveCopy(clientReq.response(), target.artifact(), confirmed.copy(), ref,
+                        () -> download(clientReq, started, domain, revalidation, target, ref), copy -> {
+                    recordHit(ArtifactCacheStats.Hit.CONFIRMED, copy.state().size());
+                    serveOpenFile(clientReq.response(), copy.channel(), null);
                 });
             } else if (confirmed.outcome() == VerifiedArtifactStore.Outcome.MATCHED) {
-                serveSettled(clientReq, target, ref,
-                        () -> download(clientReq, started, domain, revalidation, target, ref), channel -> {
-                    recordHit(ArtifactCacheStats.Hit.CONFIRMED, size);
-                    serveConfirmed(clientReq, channel, revalidation, confirmed.answer());
+                serveCopy(clientReq.response(), target.artifact(), confirmed.copy(), ref,
+                        () -> download(clientReq, started, domain, revalidation, target, ref), copy -> {
+                    recordHit(ArtifactCacheStats.Hit.CONFIRMED, copy.state().size());
+                    serveConfirmed(clientReq, copy.channel(), revalidation, confirmed.answer());
                 });
             } else {
                 // Changed, withdrawn, or not confirmed (a 403, a disagreeing sidecar): let upstream answer
@@ -2716,39 +2687,43 @@ class ArtifactCacheHandler {
     }
 
     /**
-     * Open a copy this request has settled, on a worker, and hand it to {@code serve}. Another
-     * request's confirmation may evict the copy once it is settled, and an open file stays
-     * readable after that, but a copy gone before its open is a miss that upstream answers,
-     * never a {@code 500} (#3126; {@link #serveTrusted} opens first instead). A copy that is
-     * there but cannot be read is still a {@code 500}.
+     * Open the copy this request judged, on a worker, through the store
+     * ({@link VerifiedArtifactStore#openForServe}), and hand it to {@code serve}. Another request may
+     * evict or replace the copy once it is judged, and an open file stays readable after that, but a
+     * copy gone or replaced before its open is a miss, handed to {@code otherwise}, never a {@code 500}
+     * (#3126) and never other bytes under the judged copy's checksum (#3165). A copy that is there but
+     * cannot be read goes to {@code otherwise} too, so upstream answers in its place (#3166).
      */
-    private void serveSettled(HttpServerRequest clientReq, ArtifactTarget target, String ref, Runnable gone,
-                              Consumer<FileChannel> serve) {
-        vertx.executeBlocking(() -> {
-            try {
-                return CachedFile.openHere(target.artifact());
-            } catch (java.nio.file.NoSuchFileException e) {
-                return null;
-            }
-        }, false).onComplete(opened -> {
-            if (opened.failed()) {
-                cacheReadFailed(clientReq.response(), opened.cause());
-            } else if (opened.result() == null) {
-                // A client gone meanwhile needs no download
-                if (clientReq.response().closed()) return;
-                ProxyLog.trace("Cached copy of " + ref + " gone before it was opened; downloading it");
-                gone.run();
-            } else {
-                var channel = opened.result();
+    private void serveCopy(HttpServerResponse resp, Path artifact, VerifiedArtifactStore.FileState judged, String ref,
+                           Runnable otherwise, Consumer<VerifiedArtifactStore.Opened.Copy> serve) {
+        serveOpened(resp, ref, () -> VerifiedArtifactStore.openForServe(artifact, judged), otherwise, serve);
+    }
+
+    /** {@link #serveCopy} with the store's open given as {@code open}, run on a worker. */
+    private void serveOpened(HttpServerResponse resp, String ref, java.util.concurrent.Callable<VerifiedArtifactStore.Opened> open,
+                             Runnable otherwise, Consumer<VerifiedArtifactStore.Opened.Copy> serve) {
+        vertx.executeBlocking(open, false).onComplete(opened -> {
+            if (opened.succeeded() && opened.result() instanceof VerifiedArtifactStore.Opened.Copy copy) {
                 try {
-                    serve.accept(channel);
+                    serve.accept(copy);
                 } catch (RuntimeException e) {
                     // A response already written throws before the send, which alone closes the channel; so
                     // each serve ends with the send, and counts its hit before it
-                    CachedFile.closeQuietly(channel);
-                    cacheReadFailed(clientReq.response(), e);
+                    CachedFile.closeQuietly(copy.channel());
+                    cacheReadFailed(resp, e);
                 }
+                return;
             }
+            // A client gone meanwhile needs nothing from upstream
+            if (resp.closed()) return;
+            if (opened.failed()) {
+                ProxyLog.trace("Cached copy of " + ref + " could not be opened (" + opened.cause() + "); asking upstream");
+            } else if (opened.result() instanceof VerifiedArtifactStore.Opened.Unreadable unreadable) {
+                ProxyLog.trace("Cached copy of " + ref + " cannot be read (" + unreadable.cause() + "); asking upstream");
+            } else {
+                ProxyLog.trace("Cached copy of " + ref + " gone or replaced before it was opened; asking upstream");
+            }
+            otherwise.run();
         });
     }
 
@@ -2772,8 +2747,8 @@ class ArtifactCacheHandler {
     // Host-copy imports probing upstream, by artifact, so overlapping misses share one (#1567)
     final SingleFlight<Path, HostImport> hostImports = new SingleFlight<>();
 
-    /** Upstream's checksum for an artifact with a host copy, and the size imported: -1 when it was not. */
-    record HostImport(SidecarAnswer answer, long importedSize) {}
+    /** Upstream's checksum for an artifact with a host copy, and the copy imported: null when it was not. */
+    record HostImport(SidecarAnswer answer, VerifiedArtifactStore.FileState imported) {}
 
     /** Probe upstream, then import the host copy if it matches the answer. */
     private Future<HostImport> importHostCopy(String domain, String path, Revalidation revalidation, ArtifactTarget target,
@@ -2782,16 +2757,16 @@ class ArtifactCacheHandler {
         var lookedUp = Instant.now();
         return probe(domain, path, revalidation, target).compose(answer -> {
             if (answer == SidecarAnswer.UNREACHABLE || answer.status() != 200 || checksum.hex(answer.body()) == null) {
-                return Future.succeededFuture(new HostImport(answer, -1));
+                return Future.succeededFuture(new HostImport(answer, null));
             }
             // Superseded too goes to upstream: the copy confirmed meanwhile may not be what this answer describes
             return vertx.executeBlocking(() -> {
-                if (VerifiedArtifactStore.importCopy(hostCopy, target.artifact(), checksum, answer.body(), lookedUp)
-                        == VerifiedArtifactStore.Commit.COMMITTED) {
-                    return new HostImport(answer, Files.size(target.artifact()));
+                var imported = VerifiedArtifactStore.importCopy(hostCopy, target.artifact(), checksum, answer.body(), lookedUp);
+                if (imported.commit() == VerifiedArtifactStore.Commit.COMMITTED) {
+                    return new HostImport(answer, imported.copy());
                 }
                 ProxyLog.trace("Maven .m2 copy not imported (differs from upstream, or superseded): " + ref);
-                return new HostImport(answer, -1);
+                return new HostImport(answer, null);
             }, false);
         }).onFailure(err -> ProxyLog.trace("Maven .m2 import error for " + ref + ": " + err.getMessage()));
     }
@@ -2802,11 +2777,11 @@ class ArtifactCacheHandler {
         if (answer == SidecarAnswer.UNREACHABLE && target.mirror() == null) {
             // Downloading would only wait out the same failed connection
             upstream.sendError(clientReq.response(), 502, "Upstream unreachable");
-        } else if (imported.importedSize() >= 0) {
-            serveSettled(clientReq, target, ref,
-                    () -> download(clientReq, started, domain, revalidation, target, ref), channel -> {
-                recordHit(ArtifactCacheStats.Hit.HOST_COPY, imported.importedSize());
-                serveConfirmed(clientReq, channel, revalidation, answer);
+        } else if (imported.imported() != null) {
+            serveCopy(clientReq.response(), target.artifact(), imported.imported(), ref,
+                    () -> download(clientReq, started, domain, revalidation, target, ref), copy -> {
+                recordHit(ArtifactCacheStats.Hit.HOST_COPY, copy.state().size());
+                serveConfirmed(clientReq, copy.channel(), revalidation, answer);
             });
         } else if (answer.unreachable()) {
             // Unreachable, throttled or failing, upstream said nothing about the artifact: its mirror may serve it
