@@ -311,8 +311,8 @@ public class DoctorCommand extends BaseCommand {
             findings.add(incusFinding);
             incusUp = incusFinding.status() == Status.OK;
             findings.add(forwarderFinding);
-            findings.add(checkApplianceVersion());
             // One restart applies every reason: a second offer would restart the VM, and stop every instance, twice.
+            findings.add(checkApplianceVersion(offersVmRestart(findings)));
             findings.add(launcherFinding(VmManager.launcherCheck(), offersVmRestart(findings)));
             findings.add(checkVmDiskHeadroom());
         }
@@ -1615,13 +1615,24 @@ public class DoctorCommand extends BaseCommand {
         return Finding.warn(base.label(), detail, MacForwarderFix.RESTART);
     }
 
-    private Finding checkApplianceVersion() {
+    private Finding checkApplianceVersion(boolean restartOffered) {
         var running = VmManager.runningApplianceVersion();
+        return applianceFinding(running, running == null ? null : VmManager.applianceSkew(running), restartOffered);
+    }
+
+    /**
+     * The running appliance against the installed one. When {@code restartOffered}, an earlier
+     * finding already offers the VM restart, which applies the appliance too, so this one offers
+     * none of its own.
+     */
+    static Finding applianceFinding(String running, VmManager.ApplianceSkew skew, boolean restartOffered) {
         if (running == null) return Finding.ok("Appliance version", "(unknown)");
-        var skew = VmManager.applianceSkew(running);
         if (skew == null) return Finding.ok("Appliance version", running);
-        return Finding.warn("Appliance outdated",
-                "running " + running + ", installed " + skew.installed(),
+        var detail = "running " + running + ", installed " + skew.installed();
+        if (restartOffered) {
+            return Finding.warn("Appliance outdated", detail + "; the VM restart offered above applies it too", null);
+        }
+        return Finding.warn("Appliance outdated", detail,
                 new Remediation("Restart the VM to apply appliance " + skew.installed()
                         + ", which stops the running instances", true, RESTART_VM));
     }

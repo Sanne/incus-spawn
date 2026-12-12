@@ -1590,4 +1590,15 @@ class DoctorCommandTest {
                 && f.remediation().action() == DoctorCommand.RESTART_VM).count(), findings.toString());
         assertFalse(DoctorCommand.offersVmRestart(List.of(DoctorCommand.forwarderFinding(1))), "a healthy forwarder offers none");
     }
+
+    /** The appliance's restart stands down for the Incus finding's the same way. */
+    @Test
+    void anUnreachableIncusAndAnOutdatedApplianceOfferOneRestart() {
+        var skew = new VmManager.ApplianceSkew("0.6.0", "0.7.0");
+        assertNotNull(DoctorCommand.applianceFinding("0.6.0", skew, false).remediation(), "alone, it offers the restart");
+        var behind = DoctorCommand.applianceFinding("0.6.0", skew, true);
+        assertEquals(DoctorCommand.Status.WARN, behind.status(), "still reported");
+        assertNull(behind.remediation());
+        assertTrue(behind.detail().contains("restart offered above"), behind.detail());
+    }
 }
