@@ -20,6 +20,19 @@ The directory, the environment, `ownSession()`, `cancelOn` and `watch` stay opti
 `unbounded` takes a reason, so a wait with no limit shows in review and can be searched for.
 `probe(cmd)` is the preset for a short host check: a short limit (`Subprocess.PROBE_LIMIT`), no input, merged output.
 
+**Two other entry points start what `command` does not.**
+`Subprocess.interactive(cmd)` hands a child the terminal, such as a person's editor or a log followed on the screen.
+It has the same time limit stage, then `wholeTerminal()`, which gives the child all three streams, or `keyboard()`, which gives it stdin alone and goes on to the usual output stage, as `stty size` needs.
+Only the files `RawOutputGateTest.MAY_INHERIT_TERMINAL` names may call it, since a child drawing on the terminal while the TUI or a live step draws scrambles both.
+It refuses `ownSession()`, since a session of its own has no controlling terminal.
+`Subprocess.launch(cmd)` starts a process that runs beside isx rather than within one call, and returns a `Running` handle.
+It reads nothing, and its output is discarded or appended to a log, so it has no pipe that someone must read.
+Closing the handle stops its tree the same way `run()` does.
+`Running.detach(why)` leaves it running instead, and its reason shows in review like `unbounded`'s.
+The VM's launcher detaches once its pid is recorded, since isx stops it by that pid later.
+`Platform`'s desktop notification detaches at once.
+Its URL opener detaches when it has not exited within a few seconds, since some `xdg-open` setups wait for the browser they opened.
+
 **What a process ended in is a sealed `Outcome`.**
 An exit code exists only on `Exited`; a timeout, a cancel, an interrupt and a failure to start are cases of their own, so code cannot read an exit code after a timeout.
 A `switch` over it without a `default` handles every case or does not compile.
@@ -41,8 +54,7 @@ Past that bound it closes its ends of the pipes, so a long-lived `isx mcp` does 
 The compiler cannot reject a `new ProcessBuilder`, so `SubprocessGateTest` fails a `ProcessBuilder`, `startPipeline` or `Runtime.exec` anywhere but in `Subprocess` and the files its `EXEMPT` map names, each with why.
 Every site that existed before `Subprocess` is listed there and moves to it by area, the unbounded `waitFor()` sites first; an entry that no longer starts a process fails the gate, so the list only shrinks.
 A site on the branch, start or shell path moves only with its cost traced by `bench/trace-branch.sh`, since `ownSession()` adds an exec.
-A process that hands a child the terminal, or one meant to outlive isx such as the VM launcher, stays exempt until `Subprocess` has an entry point for it.
-So does one meant to outlive the call: `Platform`'s desktop notification, and its URL opener, which some desktops keep running until the browser it opened exits.
+A file that hands a child the terminal stays exempt until it moves to `interactive`, and `McpBridge`, which talks to `isx mcp` over its pipes, until `launch` gives pipes.
 
 **What it gives up.**
 A daemon that double-forks, or a process forked after the descendants were listed, escapes the tree kill, as it did each implementation before; catching those needs a cgroup or a subreaper.

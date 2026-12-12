@@ -2,6 +2,7 @@ package dev.incusspawn.vm;
 
 import dev.incusspawn.util.OwnSession;
 import dev.incusspawn.util.SessionProbe;
+import dev.incusspawn.util.Subprocess;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -41,12 +42,9 @@ class VmOwnSessionTest {
     void thePidIsOnlyUsedOnceItIsTheCommandItself() throws Exception {
         SessionProbe.assumeSession();
 
-        var process = new ProcessBuilder(OwnSession.command(List.of("sleep", "30"))).start();
-        try {
+        try (var process = Subprocess.launch(List.of("sleep", "30")).noInput().discard().ownSession().start()) {
             VmManager.awaitExec(process, "sleep");
-            assertTrue(process.info().command().orElse("").endsWith("sleep"), process.info().toString());
-        } finally {
-            process.destroyForcibly();
+            assertTrue(process.handle().info().command().orElse("").endsWith("sleep"), process.handle().info().toString());
         }
     }
 
@@ -55,11 +53,10 @@ class VmOwnSessionTest {
     void aCommandThatCannotBeExecutedIsReported() throws Exception {
         SessionProbe.assumeSession();
 
-        var process = new ProcessBuilder(OwnSession.command(List.of("/nonexistent/isx-vm")))
-                .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
-
-        var failure = assertThrows(java.io.IOException.class, () -> VmManager.awaitExec(process, "isx-vm"));
-        assertTrue(failure.getMessage().startsWith("isx-vm could not be started"), failure.getMessage());
+        try (var process = Subprocess.launch(List.of("/nonexistent/isx-vm")).noInput().discard().ownSession().start()) {
+            var failure = assertThrows(java.io.IOException.class, () -> VmManager.awaitExec(process, "isx-vm"));
+            assertTrue(failure.getMessage().startsWith("isx-vm could not be started"), failure.getMessage());
+        }
     }
 
     /** {@code launchInOwnSession}, which starts the launcher, leaves the hypervisor leading its own session (#993). */
@@ -72,13 +69,14 @@ class VmOwnSessionTest {
         var sleep = Path.of("/bin/sleep").toRealPath();
         var program = sleep.getFileName().toString();
 
-        var process = VmManager.launchInOwnSession(List.of(sleep.toString(), "30"), program, dir.resolve("vm.log"), pidFile);
+        long pid = VmManager.launchInOwnSession(List.of(sleep.toString(), "30"), program, dir.resolve("vm.log"), pidFile);
+        var process = ProcessHandle.of(pid).orElseThrow(() -> new AssertionError("the hypervisor must outlive the call that started it"));
         try {
-            var seen = SessionProbe.look(process.pid());
+            var seen = SessionProbe.look(pid);
             assertTrue(seen.command().endsWith(program), "the recorded pid must be the hypervisor's own: " + seen);
-            assertEquals(String.valueOf(process.pid()), seen.processGroup(),
+            assertEquals(String.valueOf(pid), seen.processGroup(),
                     "still in the process group of whoever started it, which takes it down with them");
-            assertEquals(String.valueOf(process.pid()), Files.readString(pidFile));
+            assertEquals(String.valueOf(pid), Files.readString(pidFile));
         } finally {
             process.destroyForcibly();
         }

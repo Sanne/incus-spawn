@@ -28,29 +28,20 @@ class SubprocessGateTest {
 
     private static final String HELPER = "common/src/main/java/dev/incusspawn/util/Subprocess.java";
 
-    /** Hands a child the terminal ({@code RawOutputGateTest.MAY_INHERIT_TERMINAL}), which {@code Subprocess} does not do yet. */
-    private static final String TERMINAL = "hands a child the terminal, which Subprocess does not do yet (#2796 step 2)";
-    /** Starts a process meant to outlive isx. */
-    private static final String OUTLIVES_ISX = "starts the VM launcher, which outlives isx (#2796 step 2)";
-    /** Leaves what it starts running: a desktop notification, or an opener that waits on the browser it opened. */
-    private static final String LEFT_RUNNING = "leaves its notifier or URL opener running, which Subprocess does not do yet (#2796 step 2)";
+    /** Hands a child the terminal ({@code RawOutputGateTest.MAY_INHERIT_TERMINAL}) and has not moved to {@code Subprocess.interactive} yet. */
+    private static final String TERMINAL = "hands a child the terminal and has not moved to Subprocess.interactive yet (#2796 step 2)";
+    /** Runs a long-lived child on pipes, which {@code Subprocess.launch} does not give. */
+    private static final String PIPES = "runs isx mcp on pipes it reads and writes, which Subprocess.launch does not give yet (#2796 step 2)";
 
     /** Who may still start a process without {@code Subprocess}, each with why. */
     static final Map<String, String> EXEMPT = Map.ofEntries(
             Map.entry("cli/src/main/java/dev/incusspawn/command/CredentialSetup.java", TERMINAL),
-            Map.entry("cli/src/main/java/dev/incusspawn/command/DoctorCommand.java", TERMINAL),
             Map.entry("cli/src/main/java/dev/incusspawn/command/GroupContinuation.java", TERMINAL),
             Map.entry("cli/src/main/java/dev/incusspawn/command/InitCommand.java", TERMINAL),
-            Map.entry("cli/src/main/java/dev/incusspawn/command/LogFollower.java", TERMINAL),
             Map.entry("cli/src/main/java/dev/incusspawn/command/ProxyStartCommand.java", TERMINAL),
             Map.entry("cli/src/main/java/dev/incusspawn/command/SetupTokenCapture.java", TERMINAL),
-            Map.entry("cli/src/main/java/dev/incusspawn/command/TemplatesCommand.java", TERMINAL),
-            Map.entry("common/src/main/java/dev/incusspawn/Platform.java", LEFT_RUNNING),
             Map.entry("common/src/main/java/dev/incusspawn/incus/IncusApi.java", TERMINAL),
-            Map.entry("common/src/main/java/dev/incusspawn/tool/YamlToolAction.java", TERMINAL),
-            Map.entry("common/src/main/java/dev/incusspawn/util/TerminalProgress.java", TERMINAL),
-            Map.entry("common/src/main/java/dev/incusspawn/vm/VmManager.java", OUTLIVES_ISX),
-            Map.entry("proxy/src/main/java/dev/incusspawn/proxy/McpBridge.java", TERMINAL));
+            Map.entry("proxy/src/main/java/dev/incusspawn/proxy/McpBridge.java", PIPES));
 
     @Test
     void hostProcessesStartThroughSubprocess() throws IOException {

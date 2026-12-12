@@ -112,6 +112,11 @@ public final class OwnSession {
         return process;
     }
 
+    /** Leaves {@code process}, which {@link #start} started, running when isx exits: it was detached to outlive isx. */
+    static void release(Process process) {
+        RUNNING.remove(process);
+    }
+
     private static void stopOnExit() {
         EXITING.set(true);
         stopRunning();

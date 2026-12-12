@@ -3,7 +3,10 @@ package dev.incusspawn.tool;
 import dev.incusspawn.Clipboard;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.HostPath;
+import dev.incusspawn.util.Subprocess;
 import java.io.IOException;
+import java.time.Duration;
+import java.util.List;
 import java.util.function.UnaryOperator;
 
 /**
@@ -17,6 +20,12 @@ public class YamlToolAction implements ToolAction {
     private static final String TYPE_SHELL = "shell";
     private static final String TYPE_COPY_TO_CLIPBOARD = "copy-to-clipboard";
     public static final String EXPAND_REPOS = "repos";
+
+    /** How long 'code' has to open a folder before it is taken to be waiting on the window it opened. */
+    private static final Duration FOLDER_OPENED = Duration.ofSeconds(5);
+    /** How long 'code --list-extensions' may take, and what of its list is kept. */
+    private static final Duration EXTENSIONS_LIMIT = Duration.ofSeconds(10);
+    private static final int EXTENSIONS_OUTPUT = 256 * 1024;
 
     private final String toolName;
     private final ToolDef.ActionEntry entry;
@@ -199,21 +208,20 @@ public class YamlToolAction implements ToolAction {
         if (codePath == null) {
             return null;
         }
-        try {
-            var pb = new ProcessBuilder(codePath, "--folder-uri", folderUri, "--disable-workspace-trust");
-            pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
-            pb.redirectError(ProcessBuilder.Redirect.DISCARD);
-            var p = pb.start();
-            if (p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) {
-                if (p.exitValue() == 0) {
+        try (var p = Subprocess.launch(List.of(codePath, "--folder-uri", folderUri, "--disable-workspace-trust"))
+                .noInput().discard().start()) {
+            var exit = p.exitWithin(FOLDER_OPENED);
+            if (exit.isPresent()) {
+                if (exit.getAsInt() == 0) {
                     return ActionResult.ok("Opened " + folderUri);
                 }
-                return ActionResult.error("VS Code's 'code' command failed with exit code " + p.exitValue() + ", so the folder did not open.");
+                return ActionResult.error("VS Code's 'code' command failed with exit code " + exit.getAsInt() + ", so the folder did not open.");
             }
+            if (Thread.currentThread().isInterrupted()) {
+                return ActionResult.error("Interrupted while VS Code was opening the folder.");
+            }
+            p.detach("'code' may wait on the VS Code window it opened");
             return ActionResult.ok("Opened " + folderUri);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return ActionResult.error("Interrupted while VS Code was opening the folder.");
         } catch (IOException e) {
             return null;
         }
@@ -232,21 +240,19 @@ public class YamlToolAction implements ToolAction {
         if (cmd == null || cmd.isBlank()) {
             return ActionResult.error("The action '" + label() + "' does not set a command.");
         }
-        try {
-            BuildOutput.releaseTerminal();
-            var process = new ProcessBuilder("sh", "-c", cmd).inheritIO().start();
-            var exitCode = process.waitFor();
-            if (exitCode == 0) {
-                return ActionResult.ok("'" + label() + "' finished");
-            } else {
-                return ActionResult.error("'" + label() + "' failed with exit code " + exitCode + ": " + cmd);
-            }
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return ActionResult.error("'" + label() + "' was interrupted: " + cmd);
-        } catch (IOException e) {
-            return ActionResult.error("Could not start '" + label() + "' (" + cmd + "): " + e.getMessage());
-        }
+        BuildOutput.releaseTerminal();
+        var outcome = Subprocess.interactive(List.of("sh", "-c", cmd))
+                .unbounded("a tool's action the person chose, which runs as long as they use it").wholeTerminal().run();
+        return switch (outcome) {
+            case Subprocess.Outcome.Exited exited when exited.code() == 0 -> ActionResult.ok("'" + label() + "' finished");
+            case Subprocess.Outcome.Exited exited ->
+                    ActionResult.error("'" + label() + "' failed with exit code " + exited.code() + ": " + cmd);
+            case Subprocess.Outcome.FailedToStart f ->
+                    ActionResult.error("Could not start '" + label() + "' (" + cmd + "): " + f.cause().getMessage());
+            case Subprocess.Outcome.TimedOut t -> ActionResult.error("'" + label() + "' was interrupted: " + cmd);
+            case Subprocess.Outcome.Cancelled c -> ActionResult.error("'" + label() + "' was interrupted: " + cmd);
+            case Subprocess.Outcome.Interrupted i -> ActionResult.error("'" + label() + "' was interrupted: " + cmd);
+        };
     }
 
     private ActionResult executeCopyToClipboard(ActionContext context) {
@@ -383,35 +389,17 @@ public class YamlToolAction implements ToolAction {
     }
 
     static boolean isVscodeExtensionInstalled(String codePath, String extensionId) {
-        try {
-            var process = new ProcessBuilder(codePath, "--list-extensions")
-                    .redirectErrorStream(true).start();
-            var output = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-            if (!process.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)) {
-                process.destroyForcibly();
-                return true;
-            }
-            return output.lines().anyMatch(line -> line.trim().equalsIgnoreCase(extensionId));
-        } catch (Exception e) {
-            return true;
-        }
+        // When it cannot tell, it says installed: the action is offered rather than hidden
+        var outcome = Subprocess.command(List.of(codePath, "--list-extensions"))
+                .timeout(EXTENSIONS_LIMIT).noInput().merged(EXTENSIONS_OUTPUT).run();
+        return !(outcome instanceof Subprocess.Outcome.Exited exited)
+                || exited.out().stdout().lines().anyMatch(line -> line.trim().equalsIgnoreCase(extensionId));
     }
 
     static boolean isSchemeHandlerAvailable(String scheme) {
         if (dev.incusspawn.Platform.isLinux()) {
-            try {
-                var process = new ProcessBuilder("xdg-mime", "query", "default",
-                        "x-scheme-handler/" + scheme)
-                        .redirectErrorStream(true).start();
-                var output = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-                if (!process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) {
-                    process.destroyForcibly();
-                    return true;
-                }
-                return !output.trim().isEmpty();
-            } catch (Exception e) {
-                return true;
-            }
+            var outcome = Subprocess.probe(List.of("xdg-mime", "query", "default", "x-scheme-handler/" + scheme)).run();
+            return !(outcome instanceof Subprocess.Outcome.Exited exited) || !exited.out().stdout().trim().isEmpty();
         }
         if (dev.incusspawn.Platform.isMacOS()) {
             return isMacSchemeHandlerAvailable(scheme);
@@ -420,35 +408,25 @@ public class YamlToolAction implements ToolAction {
     }
 
     private static boolean isMacSchemeHandlerAvailable(String scheme) {
-        try {
-            var script = "ObjC.import('AppKit');" +
-                    "var ws = $.NSWorkspace.sharedWorkspace;" +
-                    "var url = $.NSURL.URLWithString('" + scheme + "://x');" +
-                    "var r = '';" +
-                    "try { r = ws.URLForApplicationToOpenURL(url).path.js; } catch(e) {}" +
-                    "r;";
-            var process = new ProcessBuilder("osascript", "-l", "JavaScript", "-e", script)
-                    .redirectErrorStream(true).start();
-            var output = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-            if (!process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) {
-                process.destroyForcibly();
-                return true;
-            }
-            if (process.exitValue() != 0) return true;
-            return !output.trim().isEmpty();
-        } catch (Exception e) {
-            return true;
-        }
+        var script = "ObjC.import('AppKit');" +
+                "var ws = $.NSWorkspace.sharedWorkspace;" +
+                "var url = $.NSURL.URLWithString('" + scheme + "://x');" +
+                "var r = '';" +
+                "try { r = ws.URLForApplicationToOpenURL(url).path.js; } catch(e) {}" +
+                "r;";
+        var outcome = Subprocess.probe(List.of("osascript", "-l", "JavaScript", "-e", script)).run();
+        return !(outcome instanceof Subprocess.Outcome.Exited exited) || exited.code() != 0
+                || !exited.out().stdout().trim().isEmpty();
     }
 
     private static boolean isMacAppInstalled(String appName) {
-        try {
-            var process = new ProcessBuilder("open", "-Ra", appName)
-                    .redirectErrorStream(true).start();
-            process.getInputStream().readAllBytes();
-            return process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS) && process.exitValue() == 0;
-        } catch (Exception e) {
-            return true;
-        }
+        return switch (Subprocess.probe(List.of("open", "-Ra", appName)).run()) {
+            case Subprocess.Outcome.Exited exited -> exited.code() == 0;
+            case Subprocess.Outcome.TimedOut t -> false;
+            // When it cannot tell, it says installed: the action is offered rather than hidden
+            case Subprocess.Outcome.Cancelled c -> true;
+            case Subprocess.Outcome.Interrupted i -> true;
+            case Subprocess.Outcome.FailedToStart f -> true;
+        };
     }
 }

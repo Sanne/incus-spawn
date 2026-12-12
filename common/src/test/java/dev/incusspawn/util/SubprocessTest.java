@@ -306,6 +306,90 @@ class SubprocessTest {
         }
     }
 
+    @Test
+    void closingALaunchStopsItsWholeTree(@TempDir Path dir) throws Exception {
+        var pidFile = dir.resolve("pid");
+        long pid;
+        try (var running = Subprocess.launch(sh("sleep 60 & echo $! > " + pidFile + "; wait")).noInput().discard().start()) {
+            pid = childPid(pidFile);
+            assertTrue(running.exitWithin(Duration.ofMillis(50)).isEmpty(), "still running");
+        }
+        assertGone(pid);
+    }
+
+    @Test
+    void aDetachedLaunchOutlivesItsHandle(@TempDir Path dir) throws Exception {
+        var log = dir.resolve("log");
+        ProcessHandle left;
+        try (var running = Subprocess.launch(sh("echo started; exec sleep 60")).noInput().appendTo(log).start()) {
+            left = running.handle();
+            running.detach("the test stops it");
+        }
+        try {
+            assertTrue(left.isAlive(), "a detached process is left running");
+            Eventually.await("its output is appended to the log", () -> Files.readString(log).equals("started\n"));
+        } finally {
+            left.destroyForcibly();
+        }
+    }
+
+    @Test
+    void aDetachedLaunchInItsOwnSessionOutlivesIsxExiting() throws Exception {
+        ProcessHandle left;
+        try (var running = Subprocess.launch(List.of("sleep", "60")).noInput().discard().ownSession().start()) {
+            left = running.handle();
+            running.detach("the test stops it");
+        }
+        try {
+            OwnSession.stopRunning(); // what isx's exit does
+            assertTrue(left.isAlive(), "a detached process is left running when isx exits");
+        } finally {
+            left.destroyForcibly();
+        }
+    }
+
+    @Test
+    void aLaunchGivesItsExitCodeOnceItExits() throws Exception {
+        try (var running = Subprocess.launch(sh("exit 7")).noInput().discard().start()) {
+            assertEquals(7, running.exitWithin(Duration.ofSeconds(30)).orElseThrow());
+        }
+    }
+
+    @Test
+    void aDetachSaysWhy() throws Exception {
+        try (var running = Subprocess.launch(sh("exit 0")).noInput().discard().start()) {
+            assertThrows(IllegalArgumentException.class, () -> running.detach(" "));
+        }
+    }
+
+    @Test
+    void aLaunchThatCannotStartThrows() {
+        assertThrows(java.io.IOException.class,
+                () -> Subprocess.launch(List.of("/nonexistent/isx-launch")).noInput().discard().start());
+    }
+
+    @Test
+    void anInteractiveRunGivesItsExitCode() {
+        // The test's own streams stand in for the terminal: what matters is the exit, read without a pipe
+        var outcome = Subprocess.interactive(sh("exit 4")).timeout(Duration.ofSeconds(30)).wholeTerminal().run();
+        var exited = assertInstanceOf(Subprocess.Outcome.Exited.class, outcome);
+        assertEquals(4, exited.code());
+        assertEquals(new Subprocess.Output("", "", 0, 0, false), exited.out());
+    }
+
+    @Test
+    void anInteractiveRunOnTheKeyboardAloneKeepsItsOutput() {
+        var exited = Subprocess.interactive(sh("echo out")).timeout(Duration.ofSeconds(30)).keyboard()
+                .capture(1024, 1024).run().orThrow(IllegalStateException::new);
+        assertEquals("out\n", exited.out().stdout());
+    }
+
+    @Test
+    void anInteractiveRunCannotLeadItsOwnSession() {
+        var ready = Subprocess.interactive(sh("exit 0")).timeout(Duration.ofSeconds(30)).wholeTerminal().ownSession();
+        assertThrows(IllegalStateException.class, ready::run);
+    }
+
     /** Gone by the time the outcome was returned, not eventually. */
     private static void assertGone(long pid) {
         assertFalse(ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false), "process " + pid + " still runs");

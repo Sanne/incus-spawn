@@ -43,6 +43,7 @@ import dev.incusspawn.tool.ToolSetup;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.MacKeychainTrust;
 import dev.incusspawn.util.OutputFormat;
+import dev.incusspawn.util.Subprocess;
 import dev.incusspawn.util.SystemTrust;
 import dev.incusspawn.vm.VmAgentClient;
 import dev.incusspawn.vm.VmManager;
@@ -629,19 +630,8 @@ public class DoctorCommand extends BaseCommand {
      * tell, it says the guard holds: a mismatch reported with its fix beats one hidden.
      */
     private static boolean guardHolds(String guard) {
-        try {
-            var process = new ProcessBuilder("sh", "-c", guard)
-                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                    .redirectError(ProcessBuilder.Redirect.DISCARD).start();
-            if (process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) return process.exitValue() == 0;
-            process.destroyForcibly();
-            return true;
-        } catch (IOException e) {
-            return true;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return true;
-        }
+        return !(Subprocess.command(List.of("sh", "-c", guard)).timeout(HOST_PROBE_LIMIT).noInput().discard().run()
+                instanceof Subprocess.Outcome.Exited exited) || exited.code() == 0;
     }
 
     private Finding checkConfigFile() {
@@ -763,30 +753,19 @@ public class DoctorCommand extends BaseCommand {
                 + ", from " + effective.source().description() + ")");
     }
 
+    /** How long a host probe of the doctor's (a placeholder's guard, a Git setting) may take. */
+    private static final java.time.Duration HOST_PROBE_LIMIT = java.time.Duration.ofSeconds(5);
+    /** What {@link #gitConfig} keeps of each stream: a setting is a line. */
+    private static final int GIT_CONFIG_LIMIT = 16 * 1024;
+
     /** What {@code git config <args>} prints, or nothing when the key is unset. */
     private static String gitConfig(String... args) {
-        try {
-            var command = new ArrayList<String>(List.of("git", "config"));
-            command.addAll(List.of(args));
-            // From /, as a build reads it: a repository's own identity is not the instance's
-            var process = new ProcessBuilder(command)
-                    .directory(new java.io.File("/"))
-                    .redirectError(ProcessBuilder.Redirect.DISCARD)
-                    .redirectInput(ProcessBuilder.Redirect.from(new java.io.File("/dev/null")))
-                    .start();
-            // The wait first, so a hung git cannot block the read; one line fits the pipe
-            if (!process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) {
-                process.destroyForcibly();
-                return "";
-            }
-            var out = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-            return process.exitValue() == 0 ? out : "";
-        } catch (IOException e) {
-            return "";
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return "";
-        }
+        var command = new ArrayList<String>(List.of("git", "config"));
+        command.addAll(List.of(args));
+        // From /, as a build reads it: a repository's own identity is not the instance's
+        var outcome = Subprocess.command(command).timeout(HOST_PROBE_LIMIT).noInput()
+                .capture(GIT_CONFIG_LIMIT, GIT_CONFIG_LIMIT).directory(Path.of("/")).run();
+        return outcome instanceof Subprocess.Outcome.Exited exited && exited.code() == 0 ? exited.out().stdout() : "";
     }
 
     /**
@@ -2111,16 +2090,10 @@ public class DoctorCommand extends BaseCommand {
     }
 
     private static void runInteractive(String... command) {
-        try {
-            var p = new ProcessBuilder(command).inheritIO().start();
-            int rc = p.waitFor();
-            if (rc != 0) throw new RuntimeException("exited with code " + rc);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new RuntimeException("interrupted");
-        } catch (IOException e) {
-            throw new RuntimeException(e.getMessage());
-        }
+        var outcome = Subprocess.interactive(List.of(command))
+                .unbounded("a remediation the person chose, which may ask them to sign in").wholeTerminal().run();
+        int rc = outcome.orThrow(RuntimeException::new).code();
+        if (rc != 0) throw new RuntimeException("exited with code " + rc);
     }
 
     // ---- Layer 5: DNS + bridge plumbing ----

@@ -1,7 +1,9 @@
 package dev.incusspawn.util;
 
 import java.io.PrintStream;
+import java.time.Duration;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -35,18 +37,14 @@ public final class TerminalProgress {
     public static final String[] SPINNER = {"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"};
 
     static int terminalWidth() {
-        try {
-            var pb = new ProcessBuilder("stty", "size");
-            pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
-            pb.redirectErrorStream(true);
-            var p = pb.start();
-            var output = new String(p.getInputStream().readAllBytes()).strip();
-            if (p.waitFor(1, TimeUnit.SECONDS)) return widthOf(output);
-        } catch (Exception ignored) {}
-        return DEFAULT_WIDTH;
+        // On stdin alone: stty reads the size of the terminal it is given there
+        var outcome = Subprocess.interactive(List.of("stty", "size")).timeout(STTY_LIMIT).keyboard().merged(STTY_OUTPUT).run();
+        return outcome instanceof Subprocess.Outcome.Exited exited ? widthOf(exited.out().stdout()) : DEFAULT_WIDTH;
     }
 
     private static final int DEFAULT_WIDTH = 120;
+    private static final Duration STTY_LIMIT = Duration.ofSeconds(1);
+    private static final int STTY_OUTPUT = 4096;
 
     /**
      * The columns {@code stty size} reported, or the default when it did not say. A terminal that
