@@ -19,10 +19,13 @@ import java.nio.file.NotDirectoryException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
 import java.util.HexFormat;
 import java.util.Optional;
 import java.util.Set;
@@ -137,6 +140,15 @@ public final class HostFile {
         default boolean createOnce(byte[] content) throws Failure {
             return createOnce(out -> out.write(content));
         }
+
+        /**
+         * As {@link #createOnce(Content)}, for content another program wrote, such as an archive
+         * {@code tar} made: {@code scratch}, a regular file beside the target that only this
+         * caller writes to, is given the chosen mode, synced when durable, and linked into place
+         * itself, never copied, so the content is never on the disk twice. Its own name is
+         * deleted whatever happens. True when this call made the file.
+         */
+        boolean createOnceFrom(Path scratch) throws Failure;
     }
 
     /**
@@ -535,32 +547,81 @@ public final class HostFile {
         public boolean createOnce(Content content) throws Failure {
             var target = target();
             try {
-                var temp = written(target, content);
-                try {
-                    // link(2) never replaces, and never follows a link at the new name
-                    Files.createLink(target, temp);
-                } catch (FileAlreadyExistsException there) {
-                    // A link where links are not followed is not another writer's file: it is refused
-                    if (!follow && Files.isSymbolicLink(target)) {
-                        throw new FileSystemException(target.toString(), null, LINK_REFUSED);
-                    }
-                    return false;
-                } catch (UnsupportedOperationException noLinks) {
-                    throw new FileSystemException(target.toString(), null, "the file system it is on has no hard links");
-                } catch (FileSystemException refused) {
-                    // link(2)'s EPERM, which the JDK does not map: the file system has no hard links
-                    if (!(refused instanceof AccessDeniedException) && "Operation not permitted".equals(refused.getReason())) {
-                        throw new FileSystemException(target.toString(), null, "the file system it is on has no hard links");
-                    }
-                    throw refused;
-                } finally {
-                    Files.deleteIfExists(temp);
-                }
-                if (durable) forceDirectory(target.getParent().toRealPath());
-                return true;
+                return linked(target, written(target, content));
             } catch (IOException e) {
                 throw failure("write", target, e);
             }
+        }
+
+        @Override
+        public boolean createOnceFrom(Path scratch) throws Failure {
+            Path target;
+            try {
+                target = target();
+            } catch (Failure e) {
+                // Its own name goes whatever happens, a target that cannot be resolved included
+                try {
+                    Files.deleteIfExists(scratch);
+                } catch (IOException left) {
+                    e.addSuppressed(left);
+                }
+                throw e;
+            }
+            try {
+                try {
+                    var attributes = Files.readAttributes(scratch, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                    if (!attributes.isRegularFile()) {
+                        throw new FileSystemException(scratch.toString(), null, "it is not a regular file");
+                    }
+                    if (!scratch.toAbsolutePath().getParent().equals(target.getParent())) {
+                        throw new FileSystemException(scratch.toString(), null, "it is not beside " + target);
+                    }
+                    if (OwnDirectory.isPosix(target.getParent())) {
+                        Files.getFileAttributeView(scratch, PosixFileAttributeView.class,
+                                LinkOption.NOFOLLOW_LINKS).setPermissions(mode);
+                    }
+                    if (durable) {
+                        try (var channel = FileChannel.open(scratch, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
+                            channel.force(true);
+                        }
+                    }
+                } catch (IOException | RuntimeException e) {
+                    Files.deleteIfExists(scratch);
+                    throw e;
+                }
+                return linked(target, scratch);
+            } catch (IOException e) {
+                throw failure("write", target, e);
+            }
+        }
+
+        /**
+         * Links {@code temp}, whole and with its mode, into place as {@code target} and deletes
+         * its own name whatever happens; true when it landed, false when something was there.
+         */
+        private boolean linked(Path target, Path temp) throws IOException {
+            try {
+                // link(2) never replaces, and never follows a link at the new name
+                Files.createLink(target, temp);
+            } catch (FileAlreadyExistsException there) {
+                // A link where links are not followed is not another writer's file: it is refused
+                if (!follow && Files.isSymbolicLink(target)) {
+                    throw new FileSystemException(target.toString(), null, LINK_REFUSED);
+                }
+                return false;
+            } catch (UnsupportedOperationException noLinks) {
+                throw new FileSystemException(target.toString(), null, "the file system it is on has no hard links");
+            } catch (FileSystemException refused) {
+                // link(2)'s EPERM, which the JDK does not map: the file system has no hard links
+                if (!(refused instanceof AccessDeniedException) && "Operation not permitted".equals(refused.getReason())) {
+                    throw new FileSystemException(target.toString(), null, "the file system it is on has no hard links");
+                }
+                throw refused;
+            } finally {
+                Files.deleteIfExists(temp);
+            }
+            if (durable) forceDirectory(target.getParent().toRealPath());
+            return true;
         }
 
         /** The name to write: the link chain's end when links are followed, absolute either way. */
@@ -687,6 +748,28 @@ public final class HostFile {
      * does not keep the others: every one is tried, and the first failure is thrown after.
      */
     public static void removeLeftovers(Path file) throws IOException {
+        removeLeftovers(file, null);
+    }
+
+    /**
+     * How old a temporary copy must be before {@link #removeStaleLeftovers} takes it for a
+     * crash's: no write of a small file runs this long, so a copy younger than this may be
+     * another process's write under way.
+     */
+    public static final Duration STALE_COPY = Duration.ofHours(1);
+
+    /**
+     * As {@link #removeLeftovers(Path)}, for a caller that no lock serializes with the other
+     * writers of {@code file}, such as two proxies making the same secret: only a copy last
+     * modified at least {@link #STALE_COPY} ago is deleted, so a write under way elsewhere keeps
+     * its copy. A {@link Write#createOnce} cut off after its link leaves a second name for the
+     * file it made, which deleting the file to make a new one would leave on disk.
+     */
+    public static void removeStaleLeftovers(Path file) throws IOException {
+        removeLeftovers(file, STALE_COPY);
+    }
+
+    private static void removeLeftovers(Path file, Duration olderThan) throws IOException {
         var dir = file.toAbsolutePath().getParent();
         if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) return;
         var prefix = temporaryPrefix(file);
@@ -695,7 +778,12 @@ public final class HostFile {
             for (var entry : entries) {
                 if (!isTemporaryCopy(entry.getFileName().toString(), prefix)) continue;
                 try {
-                    Files.deleteIfExists(entry);
+                    if (olderThan == null || Files.getLastModifiedTime(entry, LinkOption.NOFOLLOW_LINKS).toMillis()
+                            <= System.currentTimeMillis() - olderThan.toMillis()) {
+                        Files.deleteIfExists(entry);
+                    }
+                } catch (NoSuchFileException finished) {
+                    // Its write ended and removed it between the listing and the look
                 } catch (IOException e) {
                     if (first == null) first = e;
                     else first.addSuppressed(e);

@@ -2,6 +2,7 @@ package dev.incusspawn.proxy;
 
 import dev.incusspawn.Environment;
 import dev.incusspawn.OwnDirectory;
+import dev.incusspawn.util.HostFile;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -37,6 +38,7 @@ public final class HostRouteSecret {
     public static final String HEADER = "X-Isx-Route-Secret";
     public static final String DIR = "host-routes";
     public static final String SUFFIX = ".secret";
+    /** The prefix of the temporary files an isx before {@link HostFile} made a secret in. */
     private static final String TEMPORARY = ".secret-";
     private static final int MAX_BYTES = 4096;
     /** At least 32 characters (a generated one is 64 hex), and only what a header value carries unchanged. */
@@ -86,10 +88,15 @@ public final class HostRouteSecret {
         var file = file(configDir, name);
         try {
             var dir = ownerOnlyDirectory(configDir, file.getParent(), uid, privateGroup);
-            if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) create(dir, file);
+            // Made only on proof that nothing is there: a secret this user cannot look at is refused, never replaced
+            if (HostFile.isAbsent(file)) create(dir, file);
             return read(file, uid);
         } catch (Unusable e) {
             warn.accept(refusing(name) + "its secret " + file + " " + e.getMessage());
+            return null;
+        } catch (HostFile.Failure e) {
+            // Its message names the file and the command that fixes it
+            warn.accept(refusing(name) + e.getMessage());
             return null;
         } catch (IOException | RuntimeException e) {
             warn.accept(refusing(name) + "its secret " + file + " cannot be used: " + e.getMessage());
@@ -186,32 +193,22 @@ public final class HostRouteSecret {
     }
 
     static void create(Path dir, Path file) throws IOException {
-        removeStaleTemporaries(dir);
+        removeStaleTemporaries(dir, file);
         // Written whole under another name, owner-only from the start, then linked into place,
         // which never replaces: a controller never reads a half-written file, and two proxies
         // creating it at once agree on the one that landed first (a rename would replace it)
-        var tmp = OwnDirectory.isPosix(dir)
-                ? Files.createTempFile(dir, TEMPORARY, ".tmp", PosixFilePermissions.asFileAttribute(OwnDirectory.OWNER_ONLY_FILE))
-                : Files.createTempFile(dir, TEMPORARY, ".tmp");
-        try {
-            Files.writeString(tmp, InstanceSecret.generate() + "\n", StandardCharsets.US_ASCII);
-            try {
-                Files.createLink(file, tmp);
-            } catch (FileAlreadyExistsException raced) {
-                // the other one is the secret now
-            }
-        } finally {
-            Files.deleteIfExists(tmp);
-        }
+        HostFile.at(file).durable().notFollowingLinks().ownerOnly().createOnce(InstanceSecret.generate() + "\n");
     }
 
     /**
      * Temporary files a proxy killed mid-create left behind: after the link, one is a second name
      * for a live secret, which deleting {@code <name>.secret} to rotate it would leave on disk. An
-     * hour old at least, so a create under way in another proxy is never cut short.
+     * {@link HostFile#STALE_COPY} old at least, so a create under way in another proxy is never cut short. Both
+     * {@link HostFile}'s copies of {@code file} and the {@code .secret-*.tmp} an older isx made.
      */
-    private static void removeStaleTemporaries(Path dir) throws IOException {
-        var cutoff = System.currentTimeMillis() - 3_600_000L;
+    private static void removeStaleTemporaries(Path dir, Path file) throws IOException {
+        HostFile.removeStaleLeftovers(file);
+        var cutoff = System.currentTimeMillis() - HostFile.STALE_COPY.toMillis();
         try (var entries = Files.newDirectoryStream(dir, TEMPORARY + "*.tmp")) {
             for (var entry : entries) {
                 try {
