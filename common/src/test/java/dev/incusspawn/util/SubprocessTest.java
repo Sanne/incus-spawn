@@ -390,6 +390,52 @@ class SubprocessTest {
         assertThrows(IllegalStateException.class, ready::run);
     }
 
+    @Test
+    void aRelayedRunWritesItsStdoutToTheCallersStreamAlone() {
+        var screen = new java.io.ByteArrayOutputStream();
+        var exited = Subprocess.interactive(sh("echo out; echo err >&2; exit 3")).timeout(Duration.ofSeconds(30))
+                .relayed(screen).run().orThrow(IllegalStateException::new);
+        assertEquals(3, exited.code());
+        assertEquals("out\n", screen.toString(java.nio.charset.StandardCharsets.UTF_8), "stderr stays on the terminal");
+    }
+
+    @Test
+    void aStopOnIsxExitCannotLeadItsOwnSession() {
+        var ready = Subprocess.command(sh("exit 0")).timeout(Duration.ofSeconds(30)).noInput().discard()
+                .onIsxExit(ProcessHandle::destroy, Subprocess.Rest.LEAVE).ownSession();
+        assertThrows(IllegalStateException.class, ready::run);
+    }
+
+    @Test
+    void aRunWithAStopOnIsxExitStillGivesItsExit() {
+        var exited = Subprocess.command(sh("echo out")).timeout(Duration.ofSeconds(30)).noInput().merged(1024)
+                .onIsxExit(ProcessHandle::destroy, Subprocess.Rest.stopWithin(Duration.ofSeconds(2))).run().orThrow(IllegalStateException::new);
+        assertEquals("out\n", exited.out().stdout());
+    }
+
+    @Test
+    void aPipedLaunchReadsWhatIsWrittenAndIsRead() throws Exception {
+        try (var running = Subprocess.launch(List.of("cat")).pipes().discardErrors().start()) {
+            try (var in = running.input()) {
+                in.write("hello\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+            assertEquals("hello\n", new String(running.output().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+            assertEquals(0, running.exitWithin(Duration.ofSeconds(30)).orElseThrow());
+        }
+    }
+
+    @Test
+    void aStopWithAGraceKillsWhatIgnoresTheSigtermOnceItIsUp() throws Exception {
+        try (var running = Subprocess.launch(sh("trap '' TERM; echo ready; exec sleep 600")).pipes().discardErrors().start()) {
+            // Once it says so, the trap is in place
+            assertEquals('r', running.output().read());
+            var started = System.nanoTime();
+            running.stop(Duration.ofMillis(300));
+            assertFalse(running.handle().isAlive(), "killed once the grace is up");
+            assertTrue(System.nanoTime() - started >= Duration.ofMillis(300).toNanos(), "given its grace first");
+        }
+    }
+
     /** Gone by the time the outcome was returned, not eventually. */
     private static void assertGone(long pid) {
         assertFalse(ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false), "process " + pid + " still runs");

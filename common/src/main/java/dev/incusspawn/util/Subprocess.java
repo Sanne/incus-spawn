@@ -16,6 +16,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
@@ -112,6 +113,21 @@ public final class Subprocess {
         Ready toFile(Path file, OutputStream stderr);
     }
 
+    /** What isx's exit hook does with the rest of a process's tree once the caller's stop returns ({@link Ready#onIsxExit}). */
+    public sealed interface Rest {
+        /** Leaves it running: the caller's stop hands what the process started to that process's own shutdown. */
+        Rest LEAVE = new Leave();
+
+        /** Stops what still runs: SIGTERM, up to {@code grace} for it to clean up, then SIGKILL. */
+        static Rest stopWithin(Duration grace) {
+            return new StopWithin(Objects.requireNonNull(grace));
+        }
+
+        record Leave() implements Rest {}
+
+        record StopWithin(Duration grace) implements Rest {}
+    }
+
     /** Looks at a running process at a fixed interval, and says whether it goes on. */
     @FunctionalInterface
     public interface Watch {
@@ -126,6 +142,12 @@ public final class Subprocess {
 
         /** Reads the keyboard, its stdin alone the terminal's, and its output goes where the next stage says. */
         OutputStage keyboard();
+
+        /**
+         * Reads the keyboard and writes its stderr to the terminal, while its stdout goes to {@code stdout}
+         * as it comes, on a thread of its own, for a caller that shows it and reads it too; {@link Output} holds nothing.
+         */
+        Ready relayed(OutputStream stdout);
     }
 
     /** {@link #interactive}'s first stage: when the process is stopped if it has not ended by itself. */
@@ -144,6 +166,39 @@ public final class Subprocess {
     public interface LaunchInput {
         /** Reads end of file at once. */
         LaunchOutput noInput();
+
+        /**
+         * Reads what the caller writes to {@link Piped#input}, and writes its stdout to
+         * {@link Piped#output}, which the caller must read to its end: a pipe nobody reads stalls the process.
+         */
+        PipedErrors pipes();
+    }
+
+    /** A piped {@link #launch}'s second stage: where its stderr goes, never into a pipe nobody reads. */
+    public interface PipedErrors {
+        /** Keeps nothing of it. */
+        PipedLaunch discardErrors();
+
+        /**
+         * Gives it isx's own stderr: the terminal, or a service's log. Only the files
+         * {@code RawOutputGateTest.MAY_INHERIT_TERMINAL} names may choose it.
+         */
+        PipedLaunch inheritStderr();
+    }
+
+    /** Every choice of a piped {@link #launch} is made. */
+    public interface PipedLaunch {
+        /** Starts the process and hands it back running, its pipes open; the caller closes the handle. */
+        Piped start() throws IOException;
+    }
+
+    /** A {@link Running} process started with {@link LaunchInput#pipes}. */
+    public interface Piped extends Running {
+        /** What the process reads; closing it gives the process end of file. */
+        OutputStream input();
+
+        /** What the process writes to its stdout, read to its end by the caller. */
+        InputStream output();
     }
 
     /** {@link #launch}'s second stage: where its output goes, never into a pipe nobody reads. */
@@ -190,6 +245,18 @@ public final class Subprocess {
          */
         void detach(String why);
 
+        /**
+         * Stops the tree as {@link #close} does, with {@code grace} between the SIGTERM and the
+         * SIGKILL, for a process whose own shutdown takes longer and must not be cut short.
+         */
+        void stop(Duration grace);
+
+        /**
+         * {@link #stop(Duration)} without waiting: the tree is listed and sent SIGTERM now, and the
+         * grace and the SIGKILL are left to a virtual thread, for a caller that must not block.
+         */
+        void stopInBackground(Duration grace);
+
         /** Stops the tree, bounded, unless it was detached; an interrupt meanwhile is kept on the thread. */
         @Override
         void close();
@@ -212,6 +279,16 @@ public final class Subprocess {
 
         /** Also stopped when {@code source} cancels the call. */
         Ready cancelOn(CancelSource source);
+
+        /**
+         * When isx exits while the process runs, calls {@code stop} with it on an exit hook, which
+         * isx's exit waits for: for a process that needs its own way of stopping, a longer grace or
+         * only part of its tree. {@code rest} says what then happens to the tree, listed before
+         * {@code stop} ran, since once the process exits its children are no longer its descendants.
+         * When isx is already exiting, nothing is started and the outcome is {@link Outcome.Cancelled}.
+         * Never with {@link #ownSession}, which isx's exit stops by itself.
+         */
+        Ready onIsxExit(Consumer<ProcessHandle> stop, Rest rest);
 
         /**
          * Calls {@code watch} every {@code every} while the process runs, on the thread waiting in
@@ -302,7 +379,7 @@ public final class Subprocess {
         return command(cmd).timeout(PROBE_LIMIT).noInput().merged(PROBE_OUTPUT);
     }
 
-    private enum Sink { CAPTURE, MERGED, DISCARD, FILE, TERMINAL }
+    private enum Sink { CAPTURE, MERGED, DISCARD, FILE, TERMINAL, RELAYED }
 
     private static final class Interactive implements TerminalLimitStage, TerminalStage {
         private final Builder builder;
@@ -340,11 +417,20 @@ public final class Subprocess {
         public OutputStage keyboard() {
             return builder;
         }
+
+        @Override
+        public Ready relayed(OutputStream stdout) {
+            builder.sink = Sink.RELAYED;
+            builder.stdoutSink = Objects.requireNonNull(stdout);
+            return builder;
+        }
     }
 
-    private static final class Launcher implements LaunchInput, LaunchOutput, Launch {
+    private static final class Launcher implements LaunchInput, LaunchOutput, Launch, PipedErrors, PipedLaunch {
         private final List<String> cmd;
         private Path log;
+        private boolean piped;
+        private boolean inheritStderr;
         private Path directory;
         private final Map<String, String> env = new LinkedHashMap<>();
         private boolean ownSession;
@@ -356,6 +442,23 @@ public final class Subprocess {
 
         @Override
         public LaunchOutput noInput() {
+            return this;
+        }
+
+        @Override
+        public PipedErrors pipes() {
+            this.piped = true;
+            return this;
+        }
+
+        @Override
+        public PipedLaunch discardErrors() {
+            return this;
+        }
+
+        @Override
+        public PipedLaunch inheritStderr() {
+            this.inheritStderr = true;
             return this;
         }
 
@@ -389,10 +492,14 @@ public final class Subprocess {
         }
 
         @Override
-        public Running start() throws IOException {
+        public Started start() throws IOException {
             var builder = new ProcessBuilder(cmd);
             if (directory != null) builder.directory(directory.toFile());
             builder.environment().putAll(env);
+            if (piped) {
+                builder.redirectError(inheritStderr ? ProcessBuilder.Redirect.INHERIT : ProcessBuilder.Redirect.DISCARD);
+                return new Started(ownSession ? OwnSession.start(builder) : builder.start());
+            }
             builder.redirectInput(ProcessBuilder.Redirect.from(DEV_NULL.toFile()));
             if (log == null) {
                 builder.redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD);
@@ -404,8 +511,11 @@ public final class Subprocess {
         }
     }
 
-    /** {@link Running}: every stream is a file or nothing, so there is no pipe to drain or close. */
-    private static final class Started implements Running {
+    /**
+     * {@link Running}: every stream is a file or nothing, so there is no pipe to drain or close,
+     * unless it was started with {@link LaunchInput#pipes}, whose caller reads and closes them.
+     */
+    private static final class Started implements Piped {
         private final Process process;
         private volatile boolean detached;
 
@@ -416,6 +526,16 @@ public final class Subprocess {
         @Override
         public ProcessHandle handle() {
             return process.toHandle();
+        }
+
+        @Override
+        public OutputStream input() {
+            return process.getOutputStream();
+        }
+
+        @Override
+        public InputStream output() {
+            return process.getInputStream();
         }
 
         @Override
@@ -444,6 +564,19 @@ public final class Subprocess {
         }
 
         @Override
+        public void stop(Duration grace) {
+            if (detached || !process.isAlive()) return;
+            if (OwnSession.stop(List.of(process), grace)) Thread.currentThread().interrupt();
+        }
+
+        @Override
+        public void stopInBackground(Duration grace) {
+            if (detached || !process.isAlive()) return;
+            var tree = OwnSession.tree(List.of(process.toHandle())).terminate();
+            Thread.ofVirtual().name("isx-stop-" + process.pid()).start(() -> tree.finish(grace));
+        }
+
+        @Override
         public void close() {
             if (detached || !process.isAlive()) return;
             if (OwnSession.stop(List.of(process))) Thread.currentThread().interrupt();
@@ -469,6 +602,8 @@ public final class Subprocess {
         private final Map<String, String> env = new LinkedHashMap<>();
         private boolean ownSession;
         private CancelSource cancelSource;
+        private Consumer<ProcessHandle> onIsxExit;
+        private Rest rest;
         private boolean terminalInput;
 
         Builder(List<String> cmd) {
@@ -592,6 +727,13 @@ public final class Subprocess {
         }
 
         @Override
+        public Ready onIsxExit(Consumer<ProcessHandle> stop, Rest rest) {
+            this.onIsxExit = Objects.requireNonNull(stop);
+            this.rest = Objects.requireNonNull(rest);
+            return this;
+        }
+
+        @Override
         public Ready watch(Duration every, Watch watch) {
             if (every.isNegative() || every.isZero()) throw new IllegalArgumentException("a watch's interval must be positive: " + every);
             this.every = every;
@@ -605,6 +747,7 @@ public final class Subprocess {
             if (sink == null) throw new IllegalStateException("choose where the output goes before run()");
             // A session of its own has no controlling terminal: an editor or stty would not find the one it was handed
             if (terminalInput && ownSession) throw new IllegalStateException("a process handed the terminal cannot lead a session of its own");
+            if (onIsxExit != null && ownSession) throw new IllegalStateException("isx's exit stops a process in a session of its own by itself");
             var builder = new ProcessBuilder(cmd);
             if (directory != null) builder.directory(directory.toFile());
             if (wholeEnv != null) {
@@ -617,6 +760,8 @@ public final class Subprocess {
             else if (input == null) builder.redirectInput(ProcessBuilder.Redirect.from(DEV_NULL.toFile()));
             if (sink == Sink.TERMINAL) {
                 builder.redirectOutput(ProcessBuilder.Redirect.INHERIT).redirectError(ProcessBuilder.Redirect.INHERIT);
+            } else if (sink == Sink.RELAYED) {
+                builder.redirectError(ProcessBuilder.Redirect.INHERIT);
             } else if (sink == Sink.DISCARD) {
                 builder.redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD);
             } else if (sink == Sink.MERGED) {
@@ -624,19 +769,30 @@ public final class Subprocess {
             } else if (sink == Sink.FILE) {
                 builder.redirectOutput(inDirectory(file).toFile());
             }
-            Process process;
+            var hook = onIsxExit == null ? null : new ExitHook(onIsxExit, rest);
+            if (hook != null && !hook.add()) return new Outcome.Cancelled(Output.NONE);
             try {
-                process = ownSession ? OwnSession.start(builder) : builder.start();
-            } catch (IOException e) {
-                return new Outcome.FailedToStart(e);
+                Process process;
+                try {
+                    process = hook == null ? start(builder) : hook.start(() -> start(builder));
+                } catch (IOException e) {
+                    return new Outcome.FailedToStart(e);
+                }
+                if (process == null) return new Outcome.Cancelled(Output.NONE);
+                try {
+                    return await(process);
+                } catch (RuntimeException | Error e) {
+                    // Whatever threw before await could stop it, a reader that failed to start, say: the process still does not outlive the call
+                    if (OwnSession.stop(List.of(process))) Thread.currentThread().interrupt();
+                    throw e;
+                }
+            } finally {
+                if (hook != null) hook.remove();
             }
-            try {
-                return await(process);
-            } catch (RuntimeException | Error e) {
-                // Whatever threw before await could stop it, a reader that failed to start, say: the process still does not outlive the call
-                if (OwnSession.stop(List.of(process))) Thread.currentThread().interrupt();
-                throw e;
-            }
+        }
+
+        private Process start(ProcessBuilder builder) throws IOException {
+            return ownSession ? OwnSession.start(builder) : builder.start();
         }
 
         /** A relative path is in the process's directory, as for the process itself. */
@@ -651,7 +807,8 @@ public final class Subprocess {
             var stopping = new AtomicBoolean();
             OutputStream outTo = out != null ? out : stdoutSink, errTo = err != null ? err : stderrSink;
             var readers = new Thread[] {
-                    outTo == null ? null : drain(process.getInputStream(), outTo, stopping),
+                    // A relay to the terminal passes on what the stop makes it print too: a TUI's or script's restore of the screen
+                    outTo == null ? null : drain(process.getInputStream(), outTo, sink == Sink.RELAYED ? new AtomicBoolean() : stopping),
                     errTo == null ? null : drain(process.getErrorStream(), errTo, stopping),
                     input == null ? null : feed(process.getOutputStream(), input)};
             var cancelled = new CompletableFuture<Void>();
@@ -719,18 +876,87 @@ public final class Subprocess {
         }
     }
 
+    /** {@link Ready#onIsxExit}: an exit hook that stops the process its caller's way, then the rest of its tree as the caller chose. */
+    private static final class ExitHook {
+        @FunctionalInterface
+        interface Start {
+            Process start() throws IOException;
+        }
+
+        private final Consumer<ProcessHandle> stop;
+        private final Rest rest;
+        private final Thread thread = Thread.ofPlatform().name("isx-stop-on-exit").unstarted(this::run);
+        private Process process; // guarded by this
+        private boolean exiting; // guarded by this
+
+        ExitHook(Consumer<ProcessHandle> stop, Rest rest) {
+            this.stop = stop;
+            this.rest = rest;
+        }
+
+        /** Registers the hook; false when isx is already exiting, and nothing may start. */
+        boolean add() {
+            try {
+                Runtime.getRuntime().addShutdownHook(thread);
+                return true;
+            } catch (IllegalStateException alreadyExiting) {
+                return false;
+            }
+        }
+
+        void remove() {
+            try {
+                Runtime.getRuntime().removeShutdownHook(thread);
+            } catch (IllegalStateException exiting) {
+                // The hook is running and stops the process: isx's exit waits for it
+            }
+        }
+
+        /**
+         * Starts the process under the lock the hook takes, so a hook that runs meanwhile waits for
+         * it and stops it rather than finding nothing; null when the hook already ran.
+         */
+        synchronized Process start(Start start) throws IOException {
+            if (exiting) return null;
+            process = start.start();
+            return process;
+        }
+
+        private void run() {
+            Process started;
+            synchronized (this) {
+                exiting = true;
+                started = process;
+            }
+            if (started == null) return;
+            if (!(rest instanceof Rest.StopWithin within)) {
+                stop.accept(started.toHandle());
+                return;
+            }
+            // Listed first: once the root exits on the caller's stop, its children are no longer its descendants
+            var tree = OwnSession.tree(List.of(started.toHandle()));
+            try {
+                stop.accept(started.toHandle());
+            } finally {
+                tree.terminate().finish(within.grace());
+            }
+        }
+    }
+
     private static final Path DEV_NULL = Path.of("/dev/null");
 
     /** Copies {@code from} to {@code to}, and once {@code stopping} is set, reads on but keeps nothing more. */
     private static Thread drain(InputStream from, OutputStream to, AtomicBoolean stopping) {
         return Thread.ofVirtual().start(() -> {
+            var buffer = new byte[8192];
             try (from) {
-                var buffer = new byte[8192];
                 for (int n; (n = from.read(buffer)) != -1;) {
                     if (!stopping.get()) to.write(buffer, 0, n);
                 }
             } catch (IOException ignored) {
                 // The outcome says what happened; what was read is kept
+            } finally {
+                Arrays.fill(buffer, (byte) 0); // it may have held a secret, which a caller clears from its own copy
             }
         });
     }
