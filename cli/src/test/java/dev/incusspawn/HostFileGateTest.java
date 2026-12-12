@@ -37,8 +37,6 @@ class HostFileGateTest {
 
     private static final String HELPER = "common/src/main/java/dev/incusspawn/util/HostFile.java";
 
-    /** Created once by hand; moves to {@code HostFile.createOnce}. */
-    private static final String CREATED_ONCE = "created once by hand (#3114 group C)";
     /** Read by another program and rewritten in place; moves to {@code HostFile} with its mode. */
     private static final String READ_BY_ANOTHER = "read by another program and written in place (#3114 group D)";
     /** A root-owned host file staged for sudo, which the Java API cannot write. */
@@ -54,7 +52,6 @@ class HostFileGateTest {
     static final Map<String, String> EXEMPT = Map.ofEntries(
             Map.entry("cli/src/main/java/dev/incusspawn/command/BuildCommand.java", LOG),
             Map.entry("cli/src/main/java/dev/incusspawn/command/BuildLog.java", LOG),
-            Map.entry("cli/src/main/java/dev/incusspawn/command/ConfigBackup.java", CREATED_ONCE),
             Map.entry("cli/src/main/java/dev/incusspawn/command/HostSetup.java", ROOT_OWNED),
             Map.entry("cli/src/main/java/dev/incusspawn/command/InitCommand.java", READ_BY_ANOTHER),
             Map.entry("cli/src/main/java/dev/incusspawn/command/SupportBundle.java", STAGING),

@@ -327,6 +327,9 @@ It is written and then read back before the first delete, and a failure of eithe
 In a reset this happens before the first instance is destroyed.
 What is kept is left out of it, so a templates checkout with its history does not go into every archive.
 `tar` writes it, since the JDK's zip keeps neither the mode of a key nor a symlink.
+`tar` fills a scratch file beside it, named after it with a `.partial` ending, and `HostFile` syncs that file and links it into place, never over a file (design/host-files.md "A file made once takes `createOnce`").
+So the backup's name never holds half an archive, and a power loss after the deletes still leaves the backup on the disk.
+The scratch file is the backup itself under another name, never copied, so the archive is on the disk once and a kill leaves no hidden copy of it.
 
 The archive holds every credential of the config directory: the API keys, the CA key, the SSH keys and the session tokens.
 This is what the design gives up: after a reset the credentials are no longer gone from the disk, and the file lies wherever the person stood.
