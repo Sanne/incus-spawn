@@ -275,9 +275,9 @@ class McpClientRegistrationTest {
         assertEquals(serverJson(), Files.readString(home.resolve("registered")));
     }
 
-    /** Run {@link McpClientRegistration#CONFIG_HAS_ENTRY}, reading {@code read} where it tests {@code tested}. */
+    /** Run {@link McpClientRegistration#configHasEntry(String)}, reading {@code read} where it tests {@code tested}. */
     private boolean configHasEntry(Path tested, Path read) throws Exception {
-        var test = McpClientRegistration.CONFIG_HAS_ENTRY;
+        var test = McpClientRegistration.configHasEntry(McpClientRegistration.CLAUDE_CONFIG);
         var config = McpClientRegistration.CLAUDE_CONFIG;
         var at = test.indexOf(config);
         var script = test.substring(0, at) + tested + test.substring(at + config.length()).replace(config, read.toString());
@@ -616,6 +616,47 @@ class McpClientRegistrationTest {
         }
         Files.createDirectories(agyConfig().getParent());
         Files.writeString(agyConfig(), "{\"mcpServers\": {\"mine\": {\"command\": \"m\"}}}\n");
+    }
+
+    @Test
+    void codexRegistersRepairsAndRemovesOnlyTheCoordinatorEntry() throws Exception {
+        var bin = Files.createDirectories(home.resolve(".local/bin"));
+        var codex = bin.resolve("codex");
+        Files.writeString(codex, """
+                #!/bin/sh
+                config="$HOME/.codex/config.toml"
+                case "$2" in
+                  add) printf '[mcp_servers.%s]\\nargs = ["%s"]\\n' "$3" "${9}" >> "$config" ;;
+                  remove) sed '/^\\[mcp_servers.isx\\]/,$d' "$config" > "$config.tmp" && mv "$config.tmp" "$config" ;;
+                esac
+                """);
+        Files.setPosixFilePermissions(codex, PosixFilePermissions.fromString("rwxr-xr-x"));
+        Files.setPosixFilePermissions(Files.createFile(bin.resolve("node")), PosixFilePermissions.fromString("rwxr-xr-x"));
+        var config = Files.createDirectories(home.resolve(".codex")).resolve("config.toml");
+        var custom = "[mcp_servers.custom]\nurl = \"https://mcp.isx.internal/mcp\"\n";
+        Files.writeString(config, custom);
+        start("1");
+        assertTrue(agentRuns().isEmpty(), "an old image waits for its bridge");
+        var bridge = Files.createDirectories(root.resolve("usr/local/lib/isx")).resolve("mcp-bridge.cjs");
+        Files.createFile(bridge);
+
+        start("1");
+        assertTrue(agentRuns().getFirst().endsWith("codex mcp add isx -- node --use-openssl-ca " + bridge
+                + " --url https://mcp.isx.internal/mcp --header X-Isx-Instance-Secret --header-file "
+                + root + "/run/isx/instance-secret"));
+        start("1");
+        assertEquals(1, agentRuns().size(), "an unchanged start runs no agent");
+        Files.writeString(config, custom);
+        start("1");
+        assertEquals(2, agentRuns().size(), "the custom server cannot mask a missing coordinator entry");
+        Files.writeString(config, custom + "[mcp_servers.isx]\nargs = [\"https://mcp.isx.internal/mcp2\"]\n");
+        start("1");
+        assertEquals(3, agentRuns().size(), "an endpoint with a matching prefix needs repair");
+        start("0");
+        assertTrue(agentRuns().getLast().endsWith("codex mcp remove isx"));
+        assertEquals(custom, Files.readString(config));
+        start("0");
+        assertEquals(4, agentRuns().size());
     }
 
     @Test
