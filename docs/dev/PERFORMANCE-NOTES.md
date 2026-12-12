@@ -2308,7 +2308,7 @@ Reading it:
 
 Measured 2026-12-11 by the Mac runner (Mac18,5, 16 GiB, macOS 27.2.1), on mains power, load average about 2, in the VM isx starts (2 vCPUs, 6.4 GiB, appliance 0.6.3).
 `isx` was Homebrew's 0.6.3 (`3b65b464c`); beside it ran an `isx-vm` built with `launcher/build-isx-vm.sh` from PR #3147 before it set the buffers, in three builds that differ in one place: each socket the relay accepts on the Mac's side gets `SO_SNDBUF` and `SO_RCVBUF` left unset (macOS's `net.local.stream.sendspace` and `recvspace`, 8 KiB), or set to 64 KiB, or to 256 KiB.
-None of the three is committed.
+None of the three was committed as measured; the relay now sets 64 KiB (design/macos-and-vms.md "The launcher's relay").
 Five rounds, the order of the three builds rotating each round; each build restarts the VM, and the launcher the VM runs was checked to be that build.
 Per build and round: four 1 GiB transfers each way through `vm.incus.sock` with `curl`, a `GET` and a `POST` of `/1.0/instances/<i>/files` on one Incus container (Fedora 45) branched from `tpl-minimal`, the first transfer of each round dropped as a warm-up; then `appliance/measure-tunnel.sh` with `RUNS=0 BURSTS="" HELD=192 ROOM=192`.
 The relay's CPU is the launcher process's CPU time across each transfer (`ps -o cputime`, 10 ms resolution).

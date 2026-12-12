@@ -392,6 +392,17 @@ So the code that decides when a connection ends is the same in both places.
   The first run of `isx-vm` on a Mac met one that did not: the appliance's tunnel checks made their agent calls through `nc`, and Apple's `nc` shuts its write side down at the end of its input.
   Every agent call under `isx-vm` came back empty, while under vfkit the same calls had always passed, since vfkit's relay did not carry that half-close to the guest.
   The checks now call the agent with `appliance/agent-call.pl`, which keeps its write side open on every host, and `appliance/test-agent-call.sh` holds it to that in CI on Linux and macOS.
+- **On a Mac its host sockets have buffers of one chunk each way** (#3113).
+  macOS gives a Unix stream socket 8 KiB, so a download wrote each chunk the relay read from the guest (`Relay.chunk`) in pieces of 8 KiB.
+  The relay sets `SO_SNDBUF` and `SO_RCVBUF` to one chunk on each socket it accepts, which saved the launcher about 12% of its CPU on downloads and nothing on uploads (docs/dev/PERFORMANCE-NOTES.md "The Mac relay's Unix-socket buffers (issue #3113)").
+  It made no transfer faster on the Mac measured; it is insurance for what was not measured, such as many bulk transfers at once or a Mac under heavy load.
+  256 KiB saved no more and would quadruple the worst case below.
+  A size the kernel refuses (`kern.ipc.maxsockbuf`) leaves the default, which works, so a failed `setsockopt` does not end the connection.
+  On Linux the relay leaves the buffers alone, since their default is larger already.
+  What it gives up is kernel memory, used only for data queued while a reader does not keep up, so the size is a ceiling and not a reservation.
+  The worst case is every guest connection `GuestRoom` admits, stalled with both directions full: about 25 MB at 64 KiB, by arithmetic and not measured.
+  And up to a chunk rather than 8 KiB can queue in each direction before the relay stops reading the other side.
+  The relay's own pending buffer is unchanged: it is allocated only while a write would block, and the launcher's memory measured the same at every socket size.
   The relay was left as it is: one that passed the half-close on would still lose the answer of `forwarder-restart`, since the agent's `socat` in the guest waits only half a second after an EOF, and one that held the EOF back would be vfkit's relay again.
   In return the relay does not depend on the framework carrying `SHUT_WR`, which nobody has measured.
 - **The accept loop does not end on an error.**
@@ -893,14 +904,6 @@ Three places where `writeback` or `unsafe` might still pay were measured, and no
   #2198 settled that VMs keep the mode Incus picks; a build drops its package installs' flushes inside the guest instead (design/templates.md "Guest flushes in a template build").
 
 NVMe is worth measuring again on bare metal or on ZFS, which #810 did not cover.
-
-### Larger buffers on the launcher relay's Mac-side sockets (#3113)
-
-The relay leaves `SO_SNDBUF` and `SO_RCVBUF` of the Unix sockets it accepts at macOS's default, 8 KiB.
-Measured at 64 and 256 KiB, a 1 GiB transfer through `vm.incus.sock` runs as fast as at 8 KiB both ways; 64 KiB saves the launcher about 60 ms of CPU per GiB downloaded and nothing uploaded, and 256 KiB adds nothing to that (docs/dev/PERFORMANCE-NOTES.md "The Mac relay's Unix-socket buffers (issue #3113)").
-It is deferred because no user would notice 60 ms of a background process's CPU per GiB, while each socket could then hold up to eight times as much in the kernel.
-The relay's own backpressure buffer stays as it is: allocated only while a write would block, its memory does not change with the socket buffers, and the connections `GuestRoom` admits, all held, add 0.2 MB.
-Worth revisiting if the launcher's CPU during large transfers becomes a complaint, or if the framework's side gets fast enough that the relay sets the pace.
 
 ### Other copy loops for the guest forwarder (#3113)
 
