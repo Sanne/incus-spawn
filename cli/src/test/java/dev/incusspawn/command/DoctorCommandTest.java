@@ -1547,7 +1547,7 @@ class DoctorCommandTest {
     @Test
     void aLauncherNotKnownIsNotReportedAsTheInstalledOne() {
         var unknown = DoctorCommand.launcherFinding(VmManager.LauncherCheck.unknown("no isx-vm is installed"), false);
-        assertEquals(DoctorCommand.Status.OK, unknown.status());
+        assertEquals(DoctorCommand.Status.NOTE, unknown.status(), "not known is not a pass, nor a problem");
         assertTrue(unknown.detail().contains("unknown: no isx-vm is installed"), unknown.detail());
 
         var current = DoctorCommand.launcherFinding(new VmManager.LauncherCheck(VmManager.LauncherState.CURRENT, null, null), false);
