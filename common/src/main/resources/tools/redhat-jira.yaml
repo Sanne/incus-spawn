@@ -1,0 +1,27 @@
+# yaml-language-server: $schema=https://isx.run/schema/tool.json
+name: redhat-jira
+description: Jira REST API on redhat.atlassian.net
+env:
+  - name: REDHAT_JIRA_AUTH
+    value: rhjira_placeholder
+proxy:
+  config-namespace: redhat-jira
+  placeholders:
+    - env: REDHAT_JIRA_AUTH
+      prefix: rhjira_
+  configuration:
+    email:
+      config-path: "email"
+      description: "Atlassian account email for redhat.atlassian.net"
+    api-token:
+      config-path: "apiToken"
+      description: "Atlassian API token for direct Jira REST calls"
+      secret: true
+  auth:
+    - domains:
+        - redhat.atlassian.net
+      paths:
+        - /rest
+      type: basic
+      username: "${email}"
+      password: "${api-token}"
