@@ -61,7 +61,7 @@ class BranchSetupWarningsTest {
 
     private static IncusClient settingUp(FakeIncusDaemon daemon, boolean ready) {
         var incus = spy(daemon.client());
-        doReturn(ready ? "" : null).when(incus).pollUntilReadyOutput(eq("dev-1"), anyInt(), anyMap(), any(String[].class));
+        doReturn(ready ? "" : null).when(incus).pollUntilReadyOutput(eq("dev-1"), anyInt(), org.mockito.ArgumentMatchers.any(), anyMap(), any(String[].class));
         return incus;
     }
 
@@ -104,7 +104,7 @@ class BranchSetupWarningsTest {
         var key = TestHostKeys.key("ssh-ed25519", 9);
         var script = org.mockito.ArgumentCaptor.forClass(String[].class);
         doReturn(TestHostKeys.printed(key)).when(incus)
-                .pollUntilReadyOutput(eq("dev-1"), anyInt(), anyMap(), script.capture());
+                .pollUntilReadyOutput(eq("dev-1"), anyInt(), org.mockito.ArgumentMatchers.any(), anyMap(), script.capture());
 
         assertEquals(List.of(), branchWarnings(incus));
 
@@ -126,7 +126,7 @@ class BranchSetupWarningsTest {
         var incus = spy(new FakeIncusDaemon().container("dev-1", Map.of()).client());
         var key = TestHostKeys.key("ssh-ed25519", 9);
         doReturn(TestHostKeys.printed(key)).when(incus)
-                .pollUntilReadyOutput(eq("dev-1"), anyInt(), anyMap(), any(String[].class));
+                .pollUntilReadyOutput(eq("dev-1"), anyInt(), org.mockito.ArgumentMatchers.any(), anyMap(), any(String[].class));
         // A sibling's address, which the guest put on one of its interfaces: never asked for
         doReturn("10.166.11.250").when(incus).getContainerIpv4("dev-1");
         var prefetched = new RuntimeSetup.RuntimeConfig(null, true, null, null, null, null, "10.166.11.9", "", null, null);
@@ -237,5 +237,25 @@ class BranchSetupWarningsTest {
         assertEquals(List.of("'tpl-dev' still carries the pre-upgrade MITM CA certificate.\n"
                 + "The new one is installed into the instance on first use. Rebuild when convenient: isx build tpl-dev"),
                 warnings.stream().filter(w -> w.contains("CA")).toList(), warnings::toString);
+    }
+
+    /**
+     * A run of the setup script is killed only past every wait it makes itself: the delivery's
+     * limit, the address and each tool's ready check. A template with many tools that come up
+     * slowly is not cut off for that.
+     */
+    @Test
+    void aSetupRunIsGivenEveryWaitItsScriptMakes() {
+        var tools = new java.util.LinkedHashMap<String, dev.incusspawn.tool.ToolDef>();
+        for (var name : List.of("a", "b", "c")) {
+            var tool = new dev.incusspawn.tool.ToolDef();
+            tool.setReady(name.equals("c") ? null : "test -e /run/" + name);
+            tools.put(name, tool);
+        }
+        var source = new dev.incusspawn.config.BuildSource(Map.of(), tools, null, null).toJson();
+
+        assertEquals(IncusClient.READY_SCRIPT_LIMIT.plus(RuntimeSetup.ADDRESS_WAIT)
+                        .plus(RuntimeSetup.TOOL_READY_WAIT.multipliedBy(2)), RuntimeSetup.setupRunLimit(source));
+        assertEquals(IncusClient.READY_SCRIPT_LIMIT.plus(RuntimeSetup.ADDRESS_WAIT), RuntimeSetup.setupRunLimit(null));
     }
 }

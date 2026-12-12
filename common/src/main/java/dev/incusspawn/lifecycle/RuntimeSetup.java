@@ -20,6 +20,7 @@ import dev.incusspawn.util.Output;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
@@ -27,6 +28,7 @@ import static dev.incusspawn.util.TerminalText.format;
 import static dev.incusspawn.util.TerminalText.line;
 import static dev.incusspawn.util.TerminalText.lines;
 import static dev.incusspawn.util.TerminalText.literal;
+import static dev.incusspawn.util.TerminalText.number;
 
 /**
  * Post-start setup of a new instance: the config prefetched before its start, the setup script,
@@ -116,8 +118,28 @@ public final class RuntimeSetup {
         }
     }
 
-    /** How long a branch waits for its new instance to answer the setup script. */
+    /**
+     * How long a branch waits for its new instance to answer the setup script. A run of it may
+     * still take {@link #setupRunLimit}, then it is killed.
+     */
     static final int SETUP_WAIT_SECONDS = 30;
+
+    /** The longest the setup script waits for the instance's address, polling every 50 ms. */
+    static final Duration ADDRESS_WAIT = Duration.ofSeconds(15);
+
+    /** The longest the setup script waits for each tool's {@code ready} check, polling every 200 ms. */
+    static final Duration TOOL_READY_WAIT = Duration.ofSeconds(15);
+
+    /**
+     * How long one run of the setup script may take before it is killed: the delivery's limit,
+     * plus every wait the script makes itself, so only a guest that blocks it reaches this.
+     */
+    static Duration setupRunLimit(String buildSourceJson) {
+        var buildSource = BuildSource.fromJson(buildSourceJson);
+        long tools = buildSource == null ? 0 : buildSource.getTools().values().stream()
+                .filter(tool -> tool.getReady() != null && !tool.getReady().isBlank()).count();
+        return IncusClient.READY_SCRIPT_LIMIT.plus(ADDRESS_WAIT).plus(TOOL_READY_WAIT.multipliedBy(tools));
+    }
 
     /**
      * Post-start setup: home ownership, SSH keys. A proxy-only instance's network is restricted
@@ -146,11 +168,15 @@ public final class RuntimeSetup {
                 GuestHostname.script(name, prefetched.instance()));
         out.stepStart("Waiting for the instance to start");
         var env = secret != null ? InstanceSecret.guestEnv(secret, mcpCaller, placeholders) : Map.<String, String>of();
-        var answer = incus.pollUntilReadyOutput(name, SETUP_WAIT_SECONDS, env, "sh", "-c", setupScript);
+        long waiting = System.nanoTime();
+        var answer = incus.pollUntilReadyOutput(name, SETUP_WAIT_SECONDS,
+                setupRunLimit(prefetched.buildSourceJson()), env, "sh", "-c", setupScript);
         if (answer == null) {
             out.stepBreak();
-            out.warn(format("The start-up setup of %s did not finish within " + SETUP_WAIT_SECONDS + " seconds, so it may not be complete.",
-                    line(name)));
+            // What was waited, which a run of the script started near the end can take past SETUP_WAIT_SECONDS
+            long waited = Math.max(SETUP_WAIT_SECONDS, (System.nanoTime() - waiting) / 1_000_000_000L);
+            out.warn(format("The start-up setup of %s did not finish within %s seconds, so it may not be complete.",
+                    line(name), number(waited)));
         } else {
             out.stepDone();
         }
@@ -226,7 +252,8 @@ public final class RuntimeSetup {
         if (networkMode != NetworkMode.AIRGAP) {
             var addressUp = addressUpCheck(prefetched != null ? prefetched.staticIp() : null);
             sb.append("\n{ ")
-              .append("for i in $(seq 1 300); do ").append(addressUp).append(" && break; sleep 0.05; done; ")
+              .append("for i in $(seq 1 ").append(ADDRESS_WAIT.toMillis() / 50).append("); do ")
+              .append(addressUp).append(" && break; sleep 0.05; done; ")
               .append(addressUp).append("; }");
         }
         var buildSource = BuildSource.fromJson(buildSourceJson);
@@ -234,7 +261,8 @@ public final class RuntimeSetup {
             for (var tool : buildSource.getTools().values()) {
                 if (tool.getReady() == null || tool.getReady().isBlank()) continue;
                 sb.append("; i=0; while ! (").append(tool.getReady())
-                  .append(") >/dev/null 2>&1; do i=$((i+1)); [ $i -ge 75 ] && break; sleep 0.2; done");
+                  .append(") >/dev/null 2>&1; do i=$((i+1)); [ $i -ge ").append(TOOL_READY_WAIT.toMillis() / 200)
+                  .append(" ] && break; sleep 0.2; done");
             }
         }
         return sb.toString();
@@ -250,8 +278,8 @@ public final class RuntimeSetup {
         try {
             var gw = java.net.InetAddress.ofLiteral(staticGateway.strip()).getHostAddress();
             // Bounded like ProxyConfig.readResolvConf: root in the guest may have put a FIFO or a
-            // link to an endless file there, and this runs in every start's readiness exec, which
-            // has no time limit of its own. A read cut short is rewritten like any wrong file, only
+            // link to an endless file there, and this runs in every start's readiness exec, whose
+            // limit is minutes long (IncusClient.READY_SCRIPT_LIMIT). A read cut short is rewritten like any wrong file, only
             // once rm removed it, so a FIFO rm cannot remove (one bind-mounted there) is never
             // opened for a write, which would block as long as the read.
             return "timeout 5 head -c 4096 /etc/resolv.conf 2>/dev/null"

@@ -85,7 +85,7 @@ class GuestHostnameOnStartTest {
         var daemon = new FakeIncusDaemon().instance(NAME, "virtual-machine", "Running", Map.of());
         var incus = spy(daemon.client());
         var script = ArgumentCaptor.forClass(String[].class);
-        doReturn("").when(incus).pollUntilReadyOutput(eq(NAME), anyInt(), anyMap(), script.capture());
+        doReturn("").when(incus).pollUntilReadyOutput(eq(NAME), anyInt(), org.mockito.ArgumentMatchers.any(), anyMap(), script.capture());
         var prefetched = new RuntimeSetup.RuntimeConfig(null, false, null, null, null, null, "", "", null,
                 daemon.instance(NAME));
 

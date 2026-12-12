@@ -149,6 +149,11 @@ public final class FakeIncusDaemon implements IncusTransport {
     private final java.util.Set<String> killedExecs = new java.util.HashSet<>();
     /** Command-line needles of hanging execs that a kill does not end; see {@link #execOutlivesKill}. */
     private final List<String> execOutlivesKill = new ArrayList<>();
+    /** Needles of {@link #execHangsOnce}, each dropped once an exec has matched it. */
+    private final List<String> execHangsOnce = new ArrayList<>();
+    /** How long an exec matching each needle of {@link #execEndsAfter} runs, and the ids of those that ended. */
+    private final Map<String, java.time.Duration> execEndsAfter = new LinkedHashMap<>();
+    private final java.util.Set<String> selfEndedExecs = new java.util.HashSet<>();
     private final java.util.Set<String> survivingExecs = new java.util.HashSet<>();
     private int nextExec = 1;
 
@@ -712,8 +717,37 @@ public final class FakeIncusDaemon implements IncusTransport {
         return this;
     }
 
+    /**
+     * {@link #execHangs} for the first served exec whose command line contains {@code needle}
+     * alone: a later one is served as usual, as a guest that answers once its first command was
+     * killed.
+     */
+    public synchronized FakeIncusDaemon execHangsOnce(String needle) {
+        servesExecs = true;
+        execHangsOnce.add(needle);
+        return this;
+    }
+
+    /**
+     * A served exec whose command line contains {@code needle} runs for {@code run} and then ends
+     * by itself, exit 0, reported to {@code /wait} as a {@link #execHangs} command's kill is: a
+     * slow command, killed only if its caller's limit comes first.
+     */
+    public synchronized FakeIncusDaemon execEndsAfter(String needle, java.time.Duration run) {
+        servesExecs = true;
+        execEndsAfter.put(needle, run);
+        return this;
+    }
+
+    private synchronized void execRanOut(String id) {
+        if (!killedExecs.contains(id) && selfEndedExecs.add(id)) {
+            execReturns.putIfAbsent(id, 0);
+            notifyAll();
+        }
+    }
+
     private boolean execEnded(String id) {
-        return killedExecs.contains(id) && !survivingExecs.contains(id);
+        return selfEndedExecs.contains(id) || killedExecs.contains(id) && !survivingExecs.contains(id);
     }
 
     /** How many served execs were sent a signal on their control fd: killed. */
@@ -722,7 +756,7 @@ public final class FakeIncusDaemon implements IncusTransport {
     }
 
     private synchronized void execSignalled(String id) {
-        if (hangingExecs.contains(id) && killedExecs.add(id)) {
+        if (hangingExecs.contains(id) && !selfEndedExecs.contains(id) && killedExecs.add(id)) {
             execReturns.put(id, 137);
             notifyAll();
         }
@@ -1000,6 +1034,23 @@ public final class FakeIncusDaemon implements IncusTransport {
         execExits.entrySet().stream().filter(e -> commandLine.contains(e.getKey())).findFirst()
                 .ifPresent(e -> execReturns.put(id, e.getValue()));
         if (execHangs.stream().anyMatch(commandLine::contains)) hangingExecs.add(id);
+        var once = execHangsOnce.stream().filter(commandLine::contains).findFirst();
+        if (once.isPresent()) {
+            execHangsOnce.remove(once.get());
+            hangingExecs.add(id);
+        }
+        execEndsAfter.entrySet().stream().filter(e -> commandLine.contains(e.getKey())).findFirst().ifPresent(e -> {
+            hangingExecs.add(id);
+            long run = e.getValue().toMillis();
+            Thread.ofVirtual().start(() -> {
+                try {
+                    Thread.sleep(run);
+                } catch (InterruptedException interrupted) {
+                    return;
+                }
+                execRanOut(id);
+            });
+        });
         if (execOutlivesKill.stream().anyMatch(commandLine::contains)) survivingExecs.add(id);
         return async(id, JqObject.ofEntries("id", id, "metadata", JqObject.of("fds", fds)));
     }

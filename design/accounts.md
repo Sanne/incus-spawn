@@ -302,7 +302,7 @@ A guest whose root removed `sh` reads the same, since Incus fails that exec befo
 That covers a delivery cut off at its limit, one past its output bound, one that exited above 0 and one after which the guest showed no secret, since root in the guest can make each of them take up to the limit.
 So a guest that blocks either command does not cost every call its limit, and one that was only slow still gets its secret.
 What this gives up: such a VM keeps an unchecked secret until it is stopped and started through isx, which the warning names.
-The readiness probe of a start and a branch's setup script deliver a secret too, and have no limit of this kind.
+The readiness probe of a start and a branch's setup script deliver a secret too, and run within at least that limit: a branch's setup script also gets its own waits (`RuntimeSetup.setupRunLimit`, design/templates.md "Waiting for the agent").
 
 **Proof tokens: address and proof authorize credential injection (#1100, #1107).**
 A nested machine shares its parent's apparent source address after NAT, including user-mode networking.

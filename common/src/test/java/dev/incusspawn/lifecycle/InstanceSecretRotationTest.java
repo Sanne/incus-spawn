@@ -300,7 +300,7 @@ class InstanceSecretRotationTest {
         var incus = org.mockito.Mockito.spy(daemon.client());
         var env = org.mockito.ArgumentCaptor.<Map<String, String>>captor();
         org.mockito.Mockito.doReturn("").when(incus).pollUntilReadyOutput(org.mockito.ArgumentMatchers.eq("dev-2"),
-                org.mockito.ArgumentMatchers.anyInt(), env.capture(), org.mockito.ArgumentMatchers.any(String[].class));
+                org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.any(), env.capture(), org.mockito.ArgumentMatchers.any(String[].class));
         var request = new BranchFlow.Request("dev-1", "dev-2", false, false, NetworkMode.AIRGAP,
                 null, null, null, null, List.of(), true, Map.of());
         try {
