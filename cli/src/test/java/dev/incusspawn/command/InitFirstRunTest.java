@@ -1107,6 +1107,7 @@ class InitFirstRunTest {
 
         var said = said(prompts);
         assertTrue(said.contains("Copilot CLI also needs \"Copilot Requests\""), said);
+        assertFalse(said.contains("create a classic token"), said);
         IsolatedHome.assertNothingSaved();
     }
 

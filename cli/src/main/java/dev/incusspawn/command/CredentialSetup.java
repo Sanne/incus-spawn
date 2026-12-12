@@ -1958,9 +1958,10 @@ class CredentialSetup {
      * How to create a token of the agent's own account (#2528): signed in as that account, which
      * a browser signed in as the person is not. So isx never opens the page, and prints its
      * address as plain text, not a hyperlink, under a line that says to paste it in that window
-     * rather than click it: a click opens the person's own account. It is printed whole, just
-     * before the prompt, because a letter that only showed it on request was easy to miss; the
-     * prompt names 'c', which copies it, where a clipboard can be reached
+     * rather than click it: a click opens the person's own account. It is printed whole, in the
+     * step that uses it, because a letter that only showed it on request was easy to miss and a
+     * pointer to it further down made the person look for it; the prompt names 'c', which copies
+     * it, where a clipboard can be reached
      * ({@link #gitHubTokenPrompt}). The links the guide does make, the signup page and isx's own
      * docs, are the same for any account.
      */
@@ -1968,21 +1969,24 @@ class CredentialSetup {
         BuildOutput.gap();
         var account = noAgent ? "the separate" : "the agent's";
         BuildOutput.step("You need a token from " + account + " GitHub account.");
+        // The recommendation comes before the steps, which then hold one path only
+        BuildOutput.step("A fine-grained token can change only the repositories");
+        BuildOutput.step("you pick, so these steps create one.");
         BuildOutput.gap();
         prompts.say("  1. Sign in to GitHub as " + account + " account, in a");
         prompts.say("     private window or another browser profile.");
         prompts.say("     If that account does not exist yet, create it first:");
         prompts.say("     " + TerminalLink.link("https://github.com/signup"));
-        prompts.say("  2. In that window, open GitHub's page for a new token.");
-        prompts.say("     isx has an address for it that fills in the");
-        prompts.say("     permissions: contents, issues and pull requests");
-        prompts.say("     (read and write), email address (read).");
+        prompts.say("  2. In that window, create a fine-grained token. Paste");
+        prompts.say("     this address there rather than click it:");
+        prompts.say("     " + GH_PAT_NEW_URL);
+        prompts.say("     It fills in the permissions: contents, issues and");
+        prompts.say("     pull requests (read and write), email address (read).");
         if (forCopilot) {
             prompts.say("     Copilot CLI also needs \"Copilot Requests\", which");
             prompts.say("     the address does not add: under Permissions, click");
             prompts.say("     \"Add permissions\" and add it.");
         }
-        prompts.say("     The address is below.");
         prompts.say("  3. Under \"Repository access\", pick the repositories.");
         prompts.say("     A new account does not own any yet, so its list is");
         prompts.say("     empty. \"All repositories\" also covers later ones.");
@@ -1991,18 +1995,24 @@ class CredentialSetup {
         prompts.say("  4. Set an expiry date, click \"Generate token\" and copy");
         prompts.say("     the token. It starts with github_pat_.");
         BuildOutput.gap();
-        prompts.say("  The address for step 2, to paste in that window rather");
-        prompts.say("  than click:");
-        prompts.say("  " + GH_PAT_NEW_URL);
-        BuildOutput.gap();
+        if (!forCopilot) {
+            // When to take the other kind, by what it does: Copilot CLI ignores a classic token
+            prompts.say("  A fine-grained token cannot write to a repository the");
+            prompts.say(noAgent ? "  account only collaborates on. If instances need that,"
+                    : "  account only collaborates on. If the agent needs that,");
+            prompts.say("  create a classic token with the \"repo\" scope instead.");
+            prompts.say("  isx accepts both.");
+            BuildOutput.gap();
+        }
     }
 
     /**
      * The prompt for the agent's token, naming every answer it offers: the token, 'c' where a
-     * copy can work, and Enter. The address it copies is printed just above it.
+     * copy can work, and Enter. The address it copies is printed in the guide's step 2, which the
+     * prompt names because the classic-token lines can stand between them.
      */
     static String gitHubTokenPrompt(boolean canGoBack, boolean canCopy) {
-        return "Paste the token" + (canCopy ? ", 'c' to copy the address above" : "")
+        return "Paste the token" + (canCopy ? ", 'c' to copy the step 2 address" : "")
                 + ", or Enter to " + (canGoBack ? "go back" : "skip") + ": ";
     }
 

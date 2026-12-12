@@ -157,11 +157,20 @@ There is no default, so Enter asks again, and the `gh` login is taken only when 
 With no signed-in `gh`, the second option is absent, and a line says how to get it.
 The agent's own account gets a guide that starts from being signed in as that account, which a browser signed in as the person is not.
 So isx does not open the pre-filled token page, since a click opens the browser that is signed in as the person.
-The guide's second step names the page where it is used, GitHub's page for a new token, and says isx has an address for it that fills in the permissions.
-The guide ends with that address, printed whole as plain text just before the token prompt, under a line that says to paste it in that window rather than click it.
+The guide names the kind of token because GitHub offers two, fine-grained and classic, and a person who reaches the token settings by hand has to choose one.
+It recommends the fine-grained one before the first step, with the reason that it can change only the repositories the person picks, and the steps then describe that one path.
+That line has the token for its subject, not isx, since it says what the token does.
+The guide's second step holds the address of GitHub's pre-filled page, printed whole as plain text under a line that says to paste it in that window rather than click it, and then says which permissions it fills in.
 An address shown only when a letter asked for it was easy to miss, and the prompt did not name the letter (PR #2928).
+The address is in the step that uses it: printed under the steps, with "The address is below" in step 2, it made the person look for it.
+Under the steps, the guide says when to create a classic token instead, by what it does: a fine-grained token cannot write to a repository the account only collaborates on (docs/GITHUB.md).
+It names the `repo` scope, since GitHub's classic form starts with no scope selected, and a token without it cannot write there either.
+It gives the reason and not "if you already have one", since which kind fits depends on what the agent must reach, and it says isx accepts both.
+The guide leaves those lines out when Copilot CLI is set up, which ignores a classic token.
 What this gives up: many terminals make a plain address clickable anyway, and a click opens it in the person's own account, so only the line above it keeps the person from clicking.
+The address is longer than the frame, so on a terminal narrower than about 175 columns it wraps in the middle of step 2.
 The prompt names every answer it takes: the token, `c` to copy the address to the clipboard, and Enter.
+It calls it the step 2 address, since the classic-token lines can stand between that step and the prompt.
 `c` is offered only where a clipboard command reaches the person's own screen (`Clipboard.command`, which tool actions use too: `pbcopy`, `wl-copy`, `xclip` or `xsel`, and never over SSH), which gives up copying for a person on a remote terminal.
 `u`, which once printed the address, is no longer offered but still prints it again, and so does a `c` typed where no clipboard can be reached, so neither letter is ever taken for a token.
 Enter at that prompt goes back to the three options.
