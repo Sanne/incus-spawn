@@ -311,10 +311,9 @@ public class DoctorCommand extends BaseCommand {
             findings.add(incusFinding);
             incusUp = incusFinding.status() == Status.OK;
             findings.add(forwarderFinding);
-            var applianceFinding = checkApplianceVersion();
-            findings.add(applianceFinding);
-            // One restart applies both: a second offer would restart the VM, and stop every instance, twice.
-            findings.add(launcherFinding(VmManager.launcherCheck(), applianceFinding.remediation() != null));
+            findings.add(checkApplianceVersion());
+            // One restart applies every reason: a second offer would restart the VM, and stop every instance, twice.
+            findings.add(launcherFinding(VmManager.launcherCheck(), offersVmRestart(findings)));
             findings.add(checkVmDiskHeadroom());
         }
 
@@ -1528,7 +1527,7 @@ public class DoctorCommand extends BaseCommand {
             // A VM an isx before the launcher started keeps running after the upgrade (#2031).
             if (VmManager.runsUnderLegacyHypervisor()) {
                 return Finding.warn("VM running under vfkit", "(an older isx started it; a restart runs it under isx-vm)",
-                        new Remediation("Restart the VM under isx-vm, which stops the running instances", true, DoctorCommand::restartVm));
+                        new Remediation("Restart the VM under isx-vm, which stops the running instances", true, RESTART_VM));
             }
             return Finding.ok("VM running", "");
         }
@@ -1556,12 +1555,12 @@ public class DoctorCommand extends BaseCommand {
         if (!reachable) {
             var detail = connectivity.get();
             return Finding.fail("Incus not reachable", detail == null ? "" : "(" + detail + ")",
-                    new Remediation("Restart the VM, which restores the tunnel and stops the running instances", true, DoctorCommand::restartVm));
+                    new Remediation("Restart the VM, which restores the tunnel and stops the running instances", true, RESTART_VM));
         }
         if (seconds > 5.0) {
             return Finding.warn("Incus reachable but slow",
                     String.format("(%.1fs; the VM's forwarder may be overloaded)", seconds),
-                    new Remediation("Restart the VM, which clears the tunnel and stops the running instances", true, DoctorCommand::restartVm));
+                    new Remediation("Restart the VM, which clears the tunnel and stops the running instances", true, RESTART_VM));
         }
         return Finding.ok("Incus reachable", String.format("(%.1fs)", seconds));
     }
@@ -1624,24 +1623,24 @@ public class DoctorCommand extends BaseCommand {
         return Finding.warn("Appliance outdated",
                 "running " + running + ", installed " + skew.installed(),
                 new Remediation("Restart the VM to apply appliance " + skew.installed()
-                        + ", which stops the running instances", true, DoctorCommand::restartVm));
+                        + ", which stops the running instances", true, RESTART_VM));
     }
 
     /**
      * Whether the VM runs the installed {@code isx-vm}, as {@code check} found. When
-     * {@code restartOffered}, the appliance's finding already offers the VM restart, which starts
-     * the installed launcher too, so this one offers none of its own.
+     * {@code restartOffered}, an earlier finding already offers the VM restart, which starts the
+     * installed launcher too, so this one offers none of its own.
      */
     static Finding launcherFinding(VmManager.LauncherCheck check, boolean restartOffered) {
         if (check.state() == VmManager.LauncherState.CURRENT) return Finding.ok("VM launcher", "the installed isx-vm");
         if (check.state() == VmManager.LauncherState.UNKNOWN) return Finding.ok("VM launcher", "(unknown: " + check.why() + ")");
         var detail = "started from " + check.skew().running() + ", which an install has replaced";
         if (restartOffered) {
-            return Finding.warn("VM launcher outdated", detail + "; the appliance's restart starts the installed one too", null);
+            return Finding.warn("VM launcher outdated", detail + "; the VM restart offered above starts the installed one too", null);
         }
         return Finding.warn("VM launcher outdated", detail,
                 new Remediation("Restart the VM to use the installed isx-vm, which stops the running instances",
-                        true, DoctorCommand::restartVm));
+                        true, RESTART_VM));
     }
 
     private Finding checkVmDiskHeadroom() {
@@ -1702,9 +1701,23 @@ public class DoctorCommand extends BaseCommand {
                     "(high: leaked connections slow down every new one)",
                     // Names no layer: it also stands for a LAUNCHER leak, which the forwarder did not cause.
                     new Remediation("Restart the VM, which releases the leaked vsock connections "
-                            + "and stops the running instances", true, DoctorCommand::restartVm));
+                            + "and stops the running instances", true, RESTART_VM));
         }
         return Finding.ok("vsock forwarder connections: " + conns, "");
+    }
+
+    /**
+     * The VM restart every macOS finding that needs one offers, one action, so that a later
+     * finding sees whether an earlier one offers it already ({@link #offersVmRestart}).
+     */
+    static final Action RESTART_VM = DoctorCommand::restartVm;
+
+    /**
+     * Whether a finding in {@code findings} already offers the VM restart: a second offer would
+     * restart the VM, and stop every running instance, twice when both are accepted.
+     */
+    static boolean offersVmRestart(List<Finding> findings) {
+        return findings.stream().anyMatch(f -> f.remediation() != null && f.remediation().action() == RESTART_VM);
     }
 
     private static void restartVm() {

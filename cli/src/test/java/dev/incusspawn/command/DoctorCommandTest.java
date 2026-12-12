@@ -1572,6 +1572,22 @@ class DoctorCommandTest {
                 new VmManager.LauncherSkew("/old/isx-vm", "/new/isx-vm"), null), true);
         assertEquals(DoctorCommand.Status.WARN, changed.status(), "still reported");
         assertNull(changed.remediation(), "the appliance's finding offers the restart");
-        assertTrue(changed.detail().contains("appliance's restart"), changed.detail());
+        assertTrue(changed.detail().contains("restart offered above"), changed.detail());
+    }
+
+    /**
+     * An upgrade that left the old launcher running often leaves the tunnel dead too (#2863): the
+     * Incus finding's restart is the one offered, never a second for the launcher.
+     */
+    @Test
+    void anUnreachableIncusAndAnOutdatedLauncherOfferOneRestart() {
+        var findings = new ArrayList<DoctorCommand.Finding>();
+        findings.add(DoctorCommand.incusReachableFinding(false, 3.0, () -> "timed out", DoctorCommand.forwarderFinding(1)));
+        assertTrue(DoctorCommand.offersVmRestart(findings), "the Incus finding offers the restart");
+        findings.add(DoctorCommand.launcherFinding(new VmManager.LauncherCheck(VmManager.LauncherState.CHANGED,
+                new VmManager.LauncherSkew("/old/isx-vm", "/new/isx-vm"), null), DoctorCommand.offersVmRestart(findings)));
+        assertEquals(1, findings.stream().filter(f -> f.remediation() != null
+                && f.remediation().action() == DoctorCommand.RESTART_VM).count(), findings.toString());
+        assertFalse(DoctorCommand.offersVmRestart(List.of(DoctorCommand.forwarderFinding(1))), "a healthy forwarder offers none");
     }
 }
