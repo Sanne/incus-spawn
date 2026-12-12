@@ -312,8 +312,7 @@ public class DoctorCommand extends BaseCommand {
             incusUp = incusFinding.status() == Status.OK;
             findings.add(forwarderFinding);
             findings.add(checkApplianceVersion());
-            findings.add(launcherFinding(VmManager.launcherSkew(),
-                    Files.exists(dev.incusspawn.Environment.vmLauncherRecord())));
+            findings.add(launcherFinding(VmManager.launcherCheck()));
             findings.add(checkVmDiskHeadroom());
         }
 
@@ -1626,18 +1625,12 @@ public class DoctorCommand extends BaseCommand {
                         + ", which stops the running instances", true, DoctorCommand::restartVm));
     }
 
-    /**
-     * Whether the VM runs the installed {@code isx-vm}: {@code skew} is the launcher's, and
-     * {@code recorded} says whether this VM's start recorded its launcher, which a start by an
-     * isx from before the record did not.
-     */
-    static Finding launcherFinding(VmManager.LauncherSkew skew, boolean recorded) {
-        if (skew == null) {
-            return Finding.ok("VM launcher", recorded ? "the installed isx-vm"
-                    : "(unknown: the VM was started by an isx that did not record its launcher)");
-        }
+    /** Whether the VM runs the installed {@code isx-vm}, as {@code check} found. */
+    static Finding launcherFinding(VmManager.LauncherCheck check) {
+        if (check.state() == VmManager.LauncherState.CURRENT) return Finding.ok("VM launcher", "the installed isx-vm");
+        if (check.state() == VmManager.LauncherState.UNKNOWN) return Finding.ok("VM launcher", "(unknown: " + check.why() + ")");
         return Finding.warn("VM launcher outdated",
-                "started from " + skew.running() + ", which an install has replaced",
+                "started from " + check.skew().running() + ", which an install has replaced",
                 new Remediation("Restart the VM to use the installed isx-vm, which stops the running instances",
                         true, DoctorCommand::restartVm));
     }

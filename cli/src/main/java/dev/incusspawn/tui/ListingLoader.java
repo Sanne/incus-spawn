@@ -127,7 +127,7 @@ final class ListingLoader {
     // so the reminder doesn't clobber every other status message on each refresh.
     private boolean storageWarningShown;
 
-    private boolean applianceSkewFirstLoad = true;
+    private boolean vmRestartFirstLoad = true;
 
     // Defer the first proxy health check so the TUI renders immediately instead of
     // stalling up to 500ms on the connect timeout when the proxy isn't running.
@@ -423,16 +423,16 @@ final class ListingLoader {
 
     private final java.util.concurrent.atomic.AtomicBoolean proxyAuthInFlight =
             new java.util.concurrent.atomic.AtomicBoolean();
-    private final java.util.concurrent.atomic.AtomicBoolean applianceSkewInFlight =
+    private final java.util.concurrent.atomic.AtomicBoolean vmRestartInFlight =
             new java.util.concurrent.atomic.AtomicBoolean();
 
     /**
-     * The proxy's health and the macOS appliance's skew, each read on a virtual thread with a
+     * The proxy's health and what a restart of the macOS VM would update (its appliance or launcher), each read on a virtual thread with a
      * repaint only when it changed. Run by every full reload and every task-completion refresh.
      */
     void refreshHealth() {
         refreshProxyAuthError();
-        refreshApplianceSkew();
+        refreshVmRestartReasons();
     }
 
     private void refreshProxyAuthError() {
@@ -462,24 +462,23 @@ final class ListingLoader {
         });
     }
 
-    private void refreshApplianceSkew() {
-        if (!Platform.isMacOS()) { tui.applianceSkewMessage = null; return; }
-        if (applianceSkewFirstLoad) { applianceSkewFirstLoad = false; return; }
-        if (!applianceSkewInFlight.compareAndSet(false, true)) return;
-        Thread.ofVirtual().name("tui-appliance-skew").start(() -> {
+    private void refreshVmRestartReasons() {
+        if (!Platform.isMacOS()) { tui.vmRestartMessage = null; return; }
+        if (vmRestartFirstLoad) { vmRestartFirstLoad = false; return; }
+        if (!vmRestartInFlight.compareAndSet(false, true)) return;
+        Thread.ofVirtual().name("tui-vm-restart").start(() -> {
             try {
-                var prev = tui.applianceSkewMessage;
-                var reasons = VmManager.restartReasons();
-                var next = reasons.isEmpty() ? null : reasons.getFirst().banner();
-                tui.applianceSkewMessage = next;
+                var prev = tui.vmRestartMessage;
+                var next = VmManager.restartBanner(VmManager.restartReasons());
+                tui.vmRestartMessage = next;
                 if (!java.util.Objects.equals(prev, next)) tui.needsRepaint.set(true);
             } catch (Exception e) {
-                if (tui.applianceSkewMessage != null) {
-                    tui.applianceSkewMessage = null;
+                if (tui.vmRestartMessage != null) {
+                    tui.vmRestartMessage = null;
                     tui.needsRepaint.set(true);
                 }
             } finally {
-                applianceSkewInFlight.set(false);
+                vmRestartInFlight.set(false);
             }
         });
     }

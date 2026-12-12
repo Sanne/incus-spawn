@@ -647,56 +647,91 @@ class VmManagerTest {
         var old = Files.createDirectories(cellar.resolve("0.6.0")).resolve("isx-vm");
         Files.writeString(old, "old launcher");
         VmManager.recordLauncher(record, old);
-        assertNull(VmManager.launcherSkew(record, old), "the binary it started from");
+        assertEquals(VmManager.LauncherState.CURRENT, VmManager.launcherCheck(record, old).state(), "the binary it started from");
 
         // Homebrew: a new Cellar directory, and the link beside isx moved to it
         var upgraded = Files.createDirectories(cellar.resolve("0.7.0")).resolve("isx-vm");
         Files.writeString(upgraded, "new launcher");
         var link = Files.createSymbolicLink(tempHome.resolve("isx-vm"), upgraded);
-        var skew = VmManager.launcherSkew(record, link);
-        assertEquals(new VmManager.LauncherSkew(old.toRealPath().toString(), upgraded.toRealPath().toString()), skew);
-        assertTrue(skew.message().contains("'isx vm restart'"), skew.message());
+        var check = VmManager.launcherCheck(record, link);
+        assertEquals(VmManager.LauncherState.CHANGED, check.state());
+        assertEquals(new VmManager.LauncherSkew(old.toRealPath().toString(), upgraded.toRealPath().toString()), check.skew());
+        assertTrue(check.skew().message().contains("'isx vm restart'"), check.skew().message());
     }
 
-    /** install.sh rebuilds isx-vm in place: the same path, another size or time. */
+    /** install.sh copies isx-vm into place on every install: a new time alone is the same launcher. */
     @Test
-    void aLauncherRebuiltInPlaceIsSkew() throws IOException {
+    void aLauncherReinstalledWithTheSameBytesIsCurrent() throws IOException {
         var record = tempHome.resolve("vm.launcher");
         var launcher = tempHome.resolve("isx-vm");
         Files.writeString(launcher, "built once");
         VmManager.recordLauncher(record, launcher);
 
-        Files.setLastModifiedTime(launcher, java.nio.file.attribute.FileTime.fromMillis(
-                Files.getLastModifiedTime(launcher).toMillis() + 60_000));
-        assertNotNull(VmManager.launcherSkew(record, launcher), "a new modification time");
+        var later = java.nio.file.attribute.FileTime.fromMillis(Files.getLastModifiedTime(launcher).toMillis() + 60_000);
+        Files.setLastModifiedTime(launcher, later);
+        assertEquals(VmManager.LauncherState.CURRENT, VmManager.launcherCheck(record, launcher).state(), "the same bytes");
+        var refreshed = VmManager.LauncherIdentity.parse(Files.readString(record));
+        assertEquals(later.toMillis(), refreshed.modifiedMillis(), "the record takes the new time, so the next check is cheap");
 
-        VmManager.recordLauncher(record, launcher);
-        assertNull(VmManager.launcherSkew(record, launcher), "the next start records it again");
-        var recordedTime = Files.getLastModifiedTime(launcher);
+        Files.writeString(launcher, "built anew");
+        Files.setLastModifiedTime(launcher, later);
+        assertEquals(VmManager.LauncherState.CURRENT, VmManager.launcherCheck(record, launcher).state(),
+                "the same path, size and time are taken as the same binary, unread");
+        Files.setLastModifiedTime(launcher, java.nio.file.attribute.FileTime.fromMillis(later.toMillis() + 60_000));
+        assertEquals(VmManager.LauncherState.CHANGED, VmManager.launcherCheck(record, launcher).state(),
+                "other bytes of the same size");
+
         Files.writeString(launcher, "built again, longer");
-        Files.setLastModifiedTime(launcher, recordedTime);
-        assertNotNull(VmManager.launcherSkew(record, launcher), "a new size");
+        assertEquals(VmManager.LauncherState.CHANGED, VmManager.launcherCheck(record, launcher).state(), "a new size");
     }
 
-    /** A VM an older isx started has no record: not known, so no hint. */
+    /** A Homebrew isx and an install.sh one of the same build: either one's isx-vm is the VM's. */
     @Test
-    void noRecordIsNoSkew() throws IOException {
+    void theSameBuildInstalledTwiceIsCurrentForBoth() throws IOException {
+        var record = tempHome.resolve("vm.launcher");
+        var brew = Files.createDirectories(tempHome.resolve("brew")).resolve("isx-vm");
+        var local = Files.createDirectories(tempHome.resolve("local")).resolve("isx-vm");
+        Files.writeString(brew, "one build");
+        Files.writeString(local, "one build");
+        VmManager.recordLauncher(record, brew);
+        assertEquals(VmManager.LauncherState.CURRENT, VmManager.launcherCheck(record, local).state());
+        assertEquals(VmManager.LauncherState.CURRENT, VmManager.launcherCheck(record, brew).state());
+    }
+
+    /** What isx cannot read is not known, never the same launcher. */
+    @Test
+    void whatCannotBeReadIsUnknown() throws IOException {
         var launcher = tempHome.resolve("isx-vm");
         Files.writeString(launcher, "launcher");
-        assertNull(VmManager.launcherSkew(tempHome.resolve("vm.launcher"), launcher));
+        var record = tempHome.resolve("vm.launcher");
         var garbled = Files.writeString(tempHome.resolve("garbled"), "not a record");
-        assertNull(VmManager.launcherSkew(garbled, launcher));
-        VmManager.recordLauncher(tempHome.resolve("vm.launcher"), launcher);
-        assertNull(VmManager.launcherSkew(tempHome.resolve("vm.launcher"), null), "no launcher installed");
-        assertNull(VmManager.launcherSkew(tempHome.resolve("vm.launcher"), tempHome.resolve("gone")), "unreadable");
+        assertEquals(VmManager.LauncherState.UNKNOWN, VmManager.launcherCheck(record, launcher).state(), "no record");
+        assertEquals(VmManager.LauncherState.UNKNOWN, VmManager.launcherCheck(garbled, launcher).state(), "garbled");
+        VmManager.recordLauncher(record, launcher);
+        var none = VmManager.launcherCheck(record, null);
+        assertEquals(VmManager.LauncherState.UNKNOWN, none.state(), "no launcher installed");
+        assertTrue(none.why().contains("isx-vm"), none.why());
+        assertEquals(VmManager.LauncherState.UNKNOWN, VmManager.launcherCheck(record, tempHome.resolve("gone")).state(), "unreadable");
+        assertNull(VmManager.launcherCheck(record, null).skew());
     }
 
     @Test
     void aRecordReadsBackAsWritten() {
-        var identity = new VmManager.LauncherIdentity("/Applications/x y/isx-vm", 123, 456);
+        var identity = new VmManager.LauncherIdentity("/Applications/x y/isx-vm", 123, 456, "a".repeat(64));
         assertEquals(identity, VmManager.LauncherIdentity.parse(identity.serialize()));
-        assertNull(VmManager.LauncherIdentity.parse("/a\n1\n"));
-        assertNull(VmManager.LauncherIdentity.parse("/a\n1\nx\n"));
+        assertNull(VmManager.LauncherIdentity.parse("/a\n1\n2\n"), "a record without a digest");
+        assertNull(VmManager.LauncherIdentity.parse("/a\n1\nx\n" + "a".repeat(64) + "\n"));
+    }
+
+    /** Both reasons in the TUI's one header line: the first alone hid the launcher's. */
+    @Test
+    void theBannerNamesEveryReason() {
+        var appliance = new VmManager.ApplianceSkew("0.6.0", "0.7.0");
+        var launcher = new VmManager.LauncherSkew("/old/isx-vm", "/new/isx-vm");
+        assertNull(VmManager.restartBanner(List.of()));
+        assertEquals(launcher.banner(), VmManager.restartBanner(List.of(launcher)));
+        var both = VmManager.restartBanner(List.of(appliance, launcher));
+        assertTrue(both.contains("0.7.0") && both.contains("isx-vm"), both);
     }
 
     /** A stopped VM keeps no record, so the next start's is the only one. */
@@ -704,7 +739,7 @@ class VmManagerTest {
     void theRecordGoesWithTheStoppedVmsFiles() throws IOException {
         var record = Environment.vmLauncherRecord();
         Files.createDirectories(record.getParent());
-        Files.writeString(record, "/a\n1\n2\n");
+        Files.writeString(record, "/a\n1\n2\n" + "a".repeat(64) + "\n");
         VmManager.cleanupStaleFiles();
         assertFalse(Files.exists(record));
         assertNull(VmManager.launcherSkew(), "no record, no skew");

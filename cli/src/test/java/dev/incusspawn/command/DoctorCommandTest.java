@@ -1548,4 +1548,20 @@ class DoctorCommandTest {
         assertEquals(DoctorCommand.Status.WARN, findings.get(0).status());
         assertTrue(findings.get(0).detail().contains(dir.resolve("missing") + " in config.yaml does not exist"), findings.get(0).detail());
     }
+
+    /** A launcher isx cannot read is reported as unknown, never as the installed one (#2851). */
+    @Test
+    void aLauncherNotKnownIsNotReportedAsTheInstalledOne() {
+        var unknown = DoctorCommand.launcherFinding(VmManager.LauncherCheck.unknown("no isx-vm is installed"));
+        assertEquals(DoctorCommand.Status.OK, unknown.status());
+        assertTrue(unknown.detail().contains("unknown: no isx-vm is installed"), unknown.detail());
+
+        var current = DoctorCommand.launcherFinding(new VmManager.LauncherCheck(VmManager.LauncherState.CURRENT, null, null));
+        assertEquals("the installed isx-vm", current.detail());
+
+        var changed = DoctorCommand.launcherFinding(new VmManager.LauncherCheck(VmManager.LauncherState.CHANGED,
+                new VmManager.LauncherSkew("/old/isx-vm", "/new/isx-vm"), null));
+        assertEquals(DoctorCommand.Status.WARN, changed.status());
+        assertNotNull(changed.remediation(), "the restart is offered");
+    }
 }
