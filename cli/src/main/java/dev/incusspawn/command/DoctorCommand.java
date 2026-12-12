@@ -311,8 +311,10 @@ public class DoctorCommand extends BaseCommand {
             findings.add(incusFinding);
             incusUp = incusFinding.status() == Status.OK;
             findings.add(forwarderFinding);
-            findings.add(checkApplianceVersion());
-            findings.add(launcherFinding(VmManager.launcherCheck()));
+            var applianceFinding = checkApplianceVersion();
+            findings.add(applianceFinding);
+            // One restart applies both: a second offer would restart the VM, and stop every instance, twice.
+            findings.add(launcherFinding(VmManager.launcherCheck(), applianceFinding.remediation() != null));
             findings.add(checkVmDiskHeadroom());
         }
 
@@ -1625,12 +1627,19 @@ public class DoctorCommand extends BaseCommand {
                         + ", which stops the running instances", true, DoctorCommand::restartVm));
     }
 
-    /** Whether the VM runs the installed {@code isx-vm}, as {@code check} found. */
-    static Finding launcherFinding(VmManager.LauncherCheck check) {
+    /**
+     * Whether the VM runs the installed {@code isx-vm}, as {@code check} found. When
+     * {@code restartOffered}, the appliance's finding already offers the VM restart, which starts
+     * the installed launcher too, so this one offers none of its own.
+     */
+    static Finding launcherFinding(VmManager.LauncherCheck check, boolean restartOffered) {
         if (check.state() == VmManager.LauncherState.CURRENT) return Finding.ok("VM launcher", "the installed isx-vm");
         if (check.state() == VmManager.LauncherState.UNKNOWN) return Finding.ok("VM launcher", "(unknown: " + check.why() + ")");
-        return Finding.warn("VM launcher outdated",
-                "started from " + check.skew().running() + ", which an install has replaced",
+        var detail = "started from " + check.skew().running() + ", which an install has replaced";
+        if (restartOffered) {
+            return Finding.warn("VM launcher outdated", detail + "; the appliance's restart starts the installed one too", null);
+        }
+        return Finding.warn("VM launcher outdated", detail,
                 new Remediation("Restart the VM to use the installed isx-vm, which stops the running instances",
                         true, DoctorCommand::restartVm));
     }
