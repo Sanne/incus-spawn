@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermission;
@@ -17,6 +18,7 @@ import java.security.SecureRandom;
 import java.util.HexFormat;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.regex.Pattern;
 
 /**
  * Names the private Maven cache's partitions (#2312): one directory per credential the proxy
@@ -31,7 +33,31 @@ final class PrivatePartitions {
     private static final int KEY_BYTES = 32;
     private static final Set<PosixFilePermission> OWNER_ONLY_DIR = PosixFilePermissions.fromString("rwx------");
 
+    /** A temporary file an isx before {@link HostFile} made the key in: {@code .key}, digits, {@code .tmp}. */
+    private static final Pattern OLDER_LEFTOVER = Pattern.compile("\\.key\\d+\\.tmp");
+
     private PrivatePartitions() {}
+
+    /**
+     * The temporary files an isx before {@link HostFile} left when killed after linking the key:
+     * each is a second name for a key since deleted to rotate it, so that key stays on the disk.
+     * Only once older than {@link HostFile#STALE_COPY}, as {@link HostFile#removeStaleLeftovers} does.
+     */
+    private static void removeOlderLeftovers(Path dir) throws IOException {
+        var cutoff = System.currentTimeMillis() - HostFile.STALE_COPY.toMillis();
+        try (var entries = Files.newDirectoryStream(dir, ".key*.tmp")) {
+            for (var entry : entries) {
+                if (!OLDER_LEFTOVER.matcher(entry.getFileName().toString()).matches()) continue;
+                try {
+                    if (Files.getLastModifiedTime(entry, LinkOption.NOFOLLOW_LINKS).toMillis() < cutoff) {
+                        Files.deleteIfExists(entry);
+                    }
+                } catch (NoSuchFileException gone) {
+                    // Removed by another proxy between the listing and the look
+                }
+            }
+        }
+    }
 
     /** The partition directory's name for {@code credential}: 32 hex characters. */
     static String of(byte[] key, ArtifactCacheHandler.Credential credential) {
@@ -101,6 +127,7 @@ final class PrivatePartitions {
                 new SecureRandom().nextBytes(key);
                 // A crash after the link left a second name for a key that was since deleted
                 HostFile.removeStaleLeftovers(file);
+                removeOlderLeftovers(dir);
                 // Linked into place, never replacing: of two proxies making it at once, both read the first
                 HostFile.at(file).durable().notFollowingLinks().ownerOnly().createOnce(key);
             }
