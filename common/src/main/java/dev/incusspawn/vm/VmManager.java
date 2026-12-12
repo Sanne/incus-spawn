@@ -1156,7 +1156,7 @@ public final class VmManager {
             return LAUNCHER + " changed: restart VM to use it";
         }
 
-        static final String WARNED_MARKER = ".launcher-skew-checked";
+        static final String WARNED_MARKER = ".launcher-skew-warned";
     }
 
     /**
@@ -1428,6 +1428,9 @@ public final class VmManager {
         writeRecord(record, launch);
     }
 
+    /** When this process last checked the launcher, for {@link #warnIfRestartWouldUpdate}. */
+    private static volatile long launcherCheckedAt = Long.MIN_VALUE / 2;
+
     // Each kind's throttle is read before its check: the appliance's asks the guest's agent.
     private static void warnIfRestartWouldUpdate() {
         try {
@@ -1437,13 +1440,16 @@ public final class VmManager {
                 if (skew != null) warnOfSkew(skew, applianceMarker);
             }
             // The launcher changes only with an install, which install.sh's check-version reports
-            // at once, so its check runs once a minute, not on every command's path.
-            var launcherMarker = Environment.vmStateDir().resolve(LauncherSkew.WARNED_MARKER);
-            if (!isSkewWarningThrottled(launcherMarker)) {
-                Files.createDirectories(launcherMarker.getParent());
-                Files.writeString(launcherMarker, "");
-                var skew = launcherSkew();
-                if (skew != null) Warnings.warn(lines(skew.message()));
+            // at once: a process checks it once per interval, kept in memory so a current launcher
+            // costs no write, and the marker, written only with a warning, quiets other processes.
+            long now = System.currentTimeMillis();
+            if (now - launcherCheckedAt >= SKEW_WARN_INTERVAL_MS) {
+                launcherCheckedAt = now;
+                var launcherMarker = Environment.vmStateDir().resolve(LauncherSkew.WARNED_MARKER);
+                if (!isSkewWarningThrottled(launcherMarker)) {
+                    var skew = launcherSkew();
+                    if (skew != null) warnOfSkew(skew, launcherMarker);
+                }
             }
         } catch (Exception ignored) {
             // Best-effort; never block a command for a stale-version warning.
