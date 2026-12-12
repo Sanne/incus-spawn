@@ -56,6 +56,7 @@ A link among the user's own templates may lead into a dotfiles checkout not clon
 So the example template init writes is skipped when a link is at its name, and a built-in's override is refused with HostFile's advice.
 Two proxies may make a secret or a key at once with no lock between them, so a crash's copies are removed only once they are older than `HostFile.STALE_COPY` (`HostFile.removeStaleLeftovers`).
 A copy a crash left after its link is a second name for the live secret, which deleting the secret to rotate it would otherwise leave on the disk.
+Each also removes, once as old, the temporary names an isx before `HostFile` used: `.secret-*.tmp` beside the secrets and `.key<digits>.tmp` beside the cache's key.
 `createOnce` is `link(2)`, so a file made once needs a file system with hard links: a new definition in a project on exFAT or vfat is refused with that reason, where an isx before `HostFile` wrote it.
 A reset's backup into a directory there, such as a USB stick, is refused too, where an isx before `HostFile` wrote it on Linux.
 The reset then stops before it deletes anything, with the error the file system gave, and the person runs it from a directory on another file system or passes `--no-backup`.
