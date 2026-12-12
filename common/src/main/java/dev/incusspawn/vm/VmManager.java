@@ -914,7 +914,7 @@ public final class VmManager {
         var control = Environment.vmControlSocket();
         var appliance = runningApplianceVersion();
         var skew = applianceSkew(appliance);
-        var launcherSkew = launcherSkew();
+        var launcherSkew = launcherCheck(pid, launcher).skew();
         return new State(true, pid, launcher, Files.exists(control) ? control.toString() : null,
                 Environment.vmLogFile().toString(), appliance,
                 skew == null ? null : skew.installed(), vsockForwarderConnectionCount(),
@@ -1123,9 +1123,6 @@ public final class VmManager {
 
         /** The same hint, short enough for the TUI's header row. */
         String banner();
-
-        /** The file whose age keeps {@link #warnOfSkew} to one warning per interval for this kind. */
-        String warnedMarker();
     }
 
     /** The running appliance differs from the installed one, and restarting the VM would apply it. */
@@ -1140,10 +1137,6 @@ public final class VmManager {
         }
 
         static final String WARNED_MARKER = ".appliance-skew-warned";
-
-        public String warnedMarker() {
-            return WARNED_MARKER;
-        }
     }
 
     /**
@@ -1163,10 +1156,6 @@ public final class VmManager {
         }
 
         static final String WARNED_MARKER = ".launcher-skew-checked";
-
-        public String warnedMarker() {
-            return WARNED_MARKER;
-        }
     }
 
     /**
@@ -1261,45 +1250,60 @@ public final class VmManager {
     /**
      * Whether the running VM's launcher is the installed {@code isx-vm}. Not known when the VM is
      * not running, runs under {@link #LEGACY_HYPERVISOR} (which has a hint of its own), was started
-     * by an isx that wrote no record, or no {@code isx-vm} is installed or readable. File reads
+     * by an isx that wrote no record (the record then names another launch's pid, or none), or no
+     * {@code isx-vm} is installed or readable. File reads
      * alone, with no Incus request and no process started; a hash only when an install touched
      * the binary.
      */
     public static LauncherCheck launcherCheck() {
+        long pid = readPid();
+        return launcherCheck(pid, runningLauncher(pid));
+    }
+
+    /**
+     * {@link #launcherCheck()} for a caller that already read the VM's {@code pid} and its
+     * {@link #runningLauncher}, so neither is read twice.
+     */
+    static LauncherCheck launcherCheck(long pid, String hypervisor) {
+        // Before the record: a vfkit VM never has one, and its own hint is the one that applies.
+        if (LEGACY_HYPERVISOR.equals(hypervisor)) return LauncherCheck.unknown("the VM runs under " + LEGACY_HYPERVISOR);
         var record = Environment.vmLauncherRecord();
         if (!Files.exists(record)) {
-            return LauncherCheck.unknown("the VM was started by an isx that did not record its launcher");
+            return LauncherCheck.unknown("isx has no record of the VM's launcher: an isx that writes none started it, or its record could not be written");
         }
-        var hypervisor = runningLauncher(readPid());
-        if (!LAUNCHER.equals(hypervisor)) {
-            return LauncherCheck.unknown(LEGACY_HYPERVISOR.equals(hypervisor) ? "the VM runs under " + LEGACY_HYPERVISOR
-                    : "isx could not read the VM's process");
-        }
+        if (!LAUNCHER.equals(hypervisor)) return LauncherCheck.unknown("isx could not read the VM's process");
         Path installed;
         try {
             installed = findLauncher();
         } catch (VmException e) {
             return LauncherCheck.unknown("no " + LAUNCHER + " is installed");
         }
-        return launcherCheck(record, installed);
+        return launcherCheck(record, pid, installed);
     }
 
     /**
-     * Compares the launcher {@code record} names with {@code installed}. The same real path, size
+     * Compares the launcher {@code record} names with {@code installed}, when the record is the
+     * launch of the VM whose launcher is {@code pid}: a record left by another launch, which an
+     * isx that writes none did not replace, says nothing of this one. The same real path, size
      * and modification time is the same binary, with no read of its bytes. Otherwise its content
      * decides: {@code install.sh} copies an unchanged build into place with a new modification
      * time, and two installs of one release have the same bytes at two paths. When the bytes
      * match, the record is rewritten with the installed binary's attributes, so the next check
-     * is cheap again.
+     * is cheap again, unless it changed or went away meanwhile (a start, or a stop).
      */
-    static LauncherCheck launcherCheck(Path record, Path installed) {
-        LauncherIdentity recorded;
+    static LauncherCheck launcherCheck(Path record, long pid, Path installed) {
+        String text;
         try {
-            recorded = LauncherIdentity.parse(Files.readString(record));
+            text = Files.readString(record);
         } catch (IOException e) {
             return LauncherCheck.unknown("isx could not read " + record);
         }
-        if (recorded == null) return LauncherCheck.unknown(record + " is not one isx wrote");
+        var launch = LaunchRecord.parse(text);
+        if (launch == null) return LauncherCheck.unknown(record + " is not one isx wrote");
+        if (launch.pid() != pid) {
+            return LauncherCheck.unknown("the VM was started by an isx that did not record its launcher");
+        }
+        var recorded = launch.launcher();
         if (installed == null) return LauncherCheck.unknown("no " + LAUNCHER + " is installed");
         LauncherIdentity current;
         try {
@@ -1308,7 +1312,7 @@ public final class VmManager {
             if (current.size() == recorded.size()) {
                 current = current.withDigest(LauncherIdentity.digest(Path.of(current.path())));
                 if (current.digest().equals(recorded.digest())) {
-                    writeRecord(record, current);
+                    refreshRecord(record, text, new LaunchRecord(pid, current));
                     return LauncherCheck.CURRENT;
                 }
             }
@@ -1356,18 +1360,27 @@ public final class VmManager {
             return path.equals(other.path) && size == other.size && modifiedMillis == other.modifiedMillis;
         }
 
+    }
+
+    /**
+     * What {@code vm.launcher} holds: the pid of the launcher a launch started, which ties the
+     * record to that VM alone, and the binary it runs.
+     */
+    record LaunchRecord(long pid, LauncherIdentity launcher) {
         String serialize() {
-            return path + "\n" + size + "\n" + modifiedMillis + "\n" + digest + "\n";
+            return pid + "\n" + launcher.path() + "\n" + launcher.size() + "\n" + launcher.modifiedMillis()
+                    + "\n" + launcher.digest() + "\n";
         }
 
-        /** The identity {@link #serialize} wrote, or {@code null} for text it did not write. */
-        static LauncherIdentity parse(String text) {
+        /** The record {@link #serialize} wrote, or {@code null} for text it did not write. */
+        static LaunchRecord parse(String text) {
             var lines = text.lines().toList();
-            if (lines.size() != 4 || lines.get(0).isEmpty() || lines.get(3).length() != 64 || !text.endsWith("\n")) {
+            if (lines.size() != 5 || lines.get(1).isEmpty() || lines.get(4).length() != 64 || !text.endsWith("\n")) {
                 return null;
             }
             try {
-                return new LauncherIdentity(lines.get(0), Long.parseLong(lines.get(1)), Long.parseLong(lines.get(2)), lines.get(3));
+                return new LaunchRecord(Long.parseLong(lines.get(0)), new LauncherIdentity(lines.get(1),
+                        Long.parseLong(lines.get(2)), Long.parseLong(lines.get(3)), lines.get(4)));
             } catch (NumberFormatException e) {
                 return null;
             }
@@ -1375,28 +1388,43 @@ public final class VmManager {
     }
 
     /**
-     * Records which binary the launch that just started runs, in place of the last record. A
-     * record that cannot be written is left absent: the launcher is then not known, which gives
-     * no hint, never a wrong one.
+     * Records which binary the launch that just started, as {@code pid}, runs, in place of the
+     * last record. A record that cannot be written is left absent: the launcher is then not
+     * known, which gives no hint, never a wrong one.
      */
-    static void recordLauncher(Path record, Path launcher) {
+    static void recordLauncher(Path record, long pid, Path launcher) {
         try {
-            writeRecord(record, LauncherIdentity.of(launcher));
+            writeRecord(record, new LaunchRecord(pid, LauncherIdentity.of(launcher)));
         } catch (IOException e) {
             dev.incusspawn.ClientLog.debug("Could not read " + launcher + " to record it: " + e.getMessage());
             try { Files.deleteIfExists(record); } catch (IOException ignored) {}
         }
     }
 
-    private static void writeRecord(Path record, LauncherIdentity identity) {
+    private static void writeRecord(Path record, LaunchRecord launch) {
         try {
-            // Staged beside it and moved: two isx processes may refresh it at once.
-            var staged = Files.createTempFile(record.getParent(), record.getFileName().toString(), ".tmp");
-            Files.writeString(staged, identity.serialize());
-            Files.move(staged, record, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            // Replaced whole: two isx processes may refresh it at once. Remade when lost: a record
+            // a power loss empties is not one isx wrote, so the launcher is then not known.
+            dev.incusspawn.util.HostFile.at(record).remadeWhenLost().notFollowingLinks().readable()
+                    .replace(launch.serialize());
         } catch (IOException e) {
             dev.incusspawn.ClientLog.debug("Could not record " + LAUNCHER + " in " + record + ": " + e.getMessage());
         }
+    }
+
+    /**
+     * Rewrites {@code record} with {@code launch} only while it still holds {@code read}: a stop
+     * that removed it during the hash, or a start that replaced it, wins. What is left between
+     * this read and the move is a window of one read, and a record it puts back names the
+     * stopped launcher's pid, which no later VM's {@link #launcherCheck} takes as its own.
+     */
+    static void refreshRecord(Path record, String read, LaunchRecord launch) {
+        try {
+            if (!Files.readString(record).equals(read)) return;
+        } catch (IOException gone) {
+            return;
+        }
+        writeRecord(record, launch);
     }
 
     // Each kind's throttle is read before its check: the appliance's asks the guest's agent.
@@ -1518,7 +1546,7 @@ public final class VmManager {
         long pid = launchInOwnSession(cmd, LAUNCHER, Environment.launcherLogFile(), Environment.vmPidFile());
         // After vm.pid names the launcher: before, another isx reading no VM would clean the
         // record up with the stale files, and this VM would never be told apart (launcherCheck).
-        recordLauncher(Environment.vmLauncherRecord(), launcher);
+        recordLauncher(Environment.vmLauncherRecord(), pid, launcher);
         dev.incusspawn.ClientLog.debug("Started " + LAUNCHER + " (pid=" + pid + ")");
         BuildOutput.stepDone(startedDetail(OwnSession.available()));
     }

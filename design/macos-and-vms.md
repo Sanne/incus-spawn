@@ -724,17 +724,23 @@ A restart stops every running instance, and an upgrade can land while agents are
 The hint is a reason to restart like the appliance's (`VmManager.restartReasons`, `RestartReason`), so it reaches the same places: `isx vm status` and its `launcher_pending` field, `isx vm check-version`, which `install.sh` runs after an install, `isx doctor` with the restart as its remedy, and the TUI's header, which names every reason at once (`restartBanner`).
 A command that finds the VM running checks the launcher at most once per `SKEW_WARN_INTERVAL_MS`, since only an install changes it and `install.sh` reports one at once.
 
-Each launch records the binary it runs in `Environment.vmLauncherRecord()`: its real path, size, modification time and SHA-256.
+Each launch records the launcher's pid and the binary it runs in `Environment.vmLauncherRecord()`: its real path, size, modification time and SHA-256.
 The record is written once `vm.pid` names the launcher, since another isx that reads no VM before that removes the VM's stale files, the record among them.
+A check takes the record as the running VM's only when its pid is the one `vm.pid` names, so a record another launch left is never this VM's answer.
 A check compares that record with what `findLauncher` finds now (`launcherCheck`).
 The same path, size and time are taken as the same binary, with no read of its bytes.
 Otherwise the bytes decide, and a match rewrites the record so the next check is cheap again.
+The rewrite happens only while the record still holds what the check read, so a stop that removed it during the hash, or a start that replaced it, wins.
 `install.sh` copies `isx-vm` into place on every install, which gives an unchanged build a new modification time, and a Homebrew install and an `install.sh` one of the same build hold the same bytes at two paths: neither is a hint.
 The check reads files alone, with no Incus request and no process started.
 It answers current, changed or unknown, and `isx doctor` says which, with what it could not read.
 A stop removes the record with the VM's other files, and the next launch writes it again, so a restart clears the hint.
 
-What the check gives up: a VM started by an isx from before the record has none, so its launcher is never flagged, whatever it is.
+What the check gives up: a VM started by an isx that writes no record is not known, whatever its launcher.
+That isx may be one from before the record, a downgrade, or an older TUI still open; its start leaves no record or an earlier launch's, with another pid, and its stop leaves the record in place.
+`isx doctor` shows such a VM's launcher as unknown, and no hint appears until a newer isx restarts it.
+The pid alone ties the record to its launch, so an older isx's restart whose new launcher gets the old one's pid from macOS would read the stale record.
+That needs a pid reused at once, which isx accepts rather than recording more.
 isx does not read the running process's executable instead: it names the app bundle's link, not the binary behind it.
 A VM still running under vfkit has its own hint, and the record does not apply to it.
 Two installs of different builds each compare the VM with their own `isx-vm`, so each one's hint is true of a restart by that isx, and a restart by one makes the other's appear.
