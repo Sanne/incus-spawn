@@ -3,7 +3,6 @@ package dev.incusspawn.incus;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.net.StandardProtocolFamily;
 import java.net.UnixDomainSocketAddress;
 import java.nio.channels.Channels;
 import java.nio.channels.ClosedByInterruptException;
@@ -58,7 +57,7 @@ final class KeepAliveConnection {
     }
 
     static KeepAliveConnection open(String socketPath, int timeoutSeconds) throws IOException {
-        var channel = SocketChannel.open(StandardProtocolFamily.UNIX);
+        var channel = UnixSocketTransport.openChannel();
         // Bound the connect itself so a wedged Unix/vsock socket cannot block indefinitely.
         var watchdog = UnixSocketTransport.startWatchdog(channel, timeoutSeconds);
         try {

@@ -2422,6 +2422,6 @@ Reading it:
   Which part of the 710 is the framework's and which the guest kernel's was not split: every path here goes through the relay, and a harness that reads the framework's vsock connection without it was not built.
   The relay is not bound by its CPU there: 730 ms per GiB over about 1.4 s is about half a core.
 - **The client's send buffer saves the launcher CPU on an upload, not time through Incus.** At 64 KiB the launcher took 28% less CPU per GiB uploaded on both paths, and the relay and vsock alone ran 7% faster; through Incus the rate did not move.
-  That matches what the relay's own send buffer does for a download, and #3181 proposes the same for isx's client socket.
+  That matches what the relay's own send buffer does for a download, and isx now sets that size on its own sockets to Incus (#3181, design/macos-and-vms.md "macOS vsock robustness").
 - **splice saves nothing through the real path.** With vsock on one side, the forwarder spends about 130 ms of CPU per GiB downloaded and 440 uploaded, against 80 ms in the Unix-socket harness, and splice saves none of it; a short connection costs it about 20% more CPU.
   A hybrid that moves a connection to splice only after it has carried some data was not built: with no saving on bulk transfers, there is nothing for it to keep.

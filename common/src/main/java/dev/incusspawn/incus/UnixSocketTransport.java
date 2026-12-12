@@ -93,6 +93,30 @@ class UnixSocketTransport implements IncusTransport {
     private static final java.util.concurrent.Semaphore CONNECTION_PERMITS =
             new java.util.concurrent.Semaphore(MAX_CONCURRENT_CONNECTIONS);
 
+    // On macOS only the sender's send buffer bounds a Unix stream socket, and it defaults to
+    // 8 KiB, so the launcher's relay read an upload from isx in pieces of 8 KiB. At 64 KiB it
+    // spent 28% less CPU per GiB uploaded, at the same rate through Incus (#3181); 256 KiB measured
+    // no better. Linux's default is larger already and is left alone.
+    /** The send buffer isx asks for on its Unix-socket channels to Incus on macOS. */
+    static final int MAC_SEND_BUFFER = 64 * 1024;
+
+    /** Opens an unconnected channel to the Incus socket, with this platform's send buffer. */
+    static SocketChannel openChannel() throws IOException {
+        return openChannel(dev.incusspawn.Platform.isMacOS());
+    }
+
+    static SocketChannel openChannel(boolean mac) throws IOException {
+        var channel = SocketChannel.open(StandardProtocolFamily.UNIX);
+        if (mac) {
+            try {
+                channel.setOption(java.net.StandardSocketOptions.SO_SNDBUF, MAC_SEND_BUFFER);
+            } catch (IOException | UnsupportedOperationException ignored) {
+                // A size the kernel refuses (kern.ipc.maxsockbuf) leaves the default, which works.
+            }
+        }
+        return channel;
+    }
+
     // The cap stopped being "well above any single operation's need" once one operation became
     // an exec in every running instance (#2527): unadmitted, a fan-out's execs take every permit
     // with their sockets, and a finished command's /wait then waits for one past the 5 s Incus
@@ -252,7 +276,7 @@ class UnixSocketTransport implements IncusTransport {
     public RawResponse request(String method, String path,
                                String contentType, Map<String, String> extraHeaders,
                                byte[] bodyBytes, int requestTimeout) throws IOException {
-        try (var channel = SocketChannel.open(StandardProtocolFamily.UNIX)) {
+        try (var channel = openChannel()) {
             var watchdog = startWatchdog(channel, requestTimeout);
             boolean opened = false;
             boolean permit = false;
@@ -280,7 +304,7 @@ class UnixSocketTransport implements IncusTransport {
     public RawResponse request(String method, String path,
                                String contentType, Map<String, String> extraHeaders,
                                Path bodyFile) throws IOException {
-        try (var channel = SocketChannel.open(StandardProtocolFamily.UNIX)) {
+        try (var channel = openChannel()) {
             var watchdog = startWatchdog(channel, timeoutSeconds);
             boolean opened = false;
             boolean permit = false;
@@ -308,7 +332,7 @@ class UnixSocketTransport implements IncusTransport {
 
     @Override
     public WsConnection openWebSocket(String wsPath) throws IOException {
-        var channel = SocketChannel.open(StandardProtocolFamily.UNIX);
+        var channel = openChannel();
         // Bound the connect + handshake like any request: a wedged tunnel accepts and then says
         // nothing. Only the setup is bounded -- the open socket's reads are not (see UnixWsConnection).
         var watchdog = startWatchdog(channel, timeoutSeconds);
