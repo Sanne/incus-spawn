@@ -397,15 +397,16 @@ public final class Relay: Sendable {
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
     }
 
-    // macOS gives a Unix stream socket 8 KiB each way (net.local.stream.sendspace and recvspace),
-    // so a download wrote each 64 KiB chunk in eight pieces. 64 KiB, a chunk, saved the launcher
-    // about 12% of its CPU on downloads; 256 KiB saved no more (#3113, design/macos-and-vms.md
-    // "The launcher's relay"). A size the kernel refuses (kern.ipc.maxsockbuf)
-    // leaves the default, which works. Linux's default is larger already, so it is left alone.
+    // macOS gives a Unix stream socket 8 KiB of send buffer (net.local.stream.sendspace), and
+    // only the sender's buffer bounds what a stream connection holds in flight, so a download
+    // wrote each 64 KiB chunk in eight pieces. 64 KiB, a chunk, saved the launcher about 12% of
+    // its CPU on downloads; 256 KiB saved no more (#3113, design/macos-and-vms.md "The
+    // launcher's relay"). SO_RCVBUF is not set: XNU never consults the receiver's size for a
+    // stream (#3173). A size the kernel refuses (kern.ipc.maxsockbuf) leaves the default, which
+    // works. Linux's default is larger already, so it is left alone.
     fileprivate static func hostBuffers(_ fd: Int32) {
         var size = Int32(chunk)
         setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &size, socklen_t(MemoryLayout<Int32>.size))
-        setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &size, socklen_t(MemoryLayout<Int32>.size))
     }
     #endif
 }

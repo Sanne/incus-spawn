@@ -663,17 +663,18 @@ final class RelayTests: XCTestCase {
         XCTAssertEqual(readSome(next, within: 3), Array("pong".utf8))
     }
 
-    // The client's socket queues 64 KiB toward a client that is slow to read, not macOS's
-    // 8 KiB (#3113): a guest sending to one that has stopped reading gets about 80 KiB out
-    // before it waits, where it got 24 KiB with the default. Only macOS has the small default
-    // and the relay sets the size only there; Linux's default would pass without the change.
+    // The relay's own send buffer queues 64 KiB toward a client that is slow to read, not
+    // macOS's 8 KiB (#3113): a guest sending to one that has stopped reading gets about 80 KiB
+    // out before it waits, where it got 24 KiB with the default. Only macOS has the small
+    // default and the relay sets its send buffer only there; Linux's default would pass without
+    // the change.
     func testAClientThatIsSlowToReadHasRoomQueuedForIt() throws {
         #if canImport(Darwin)
         let onMac = true
         #else
         let onMac = false
         #endif
-        try XCTSkipUnless(onMac, "the relay sets the client's buffers only on macOS, where the default is small")
+        try XCTSkipUnless(onMac, "the relay sets its send buffer toward the client only on macOS, where the default is small")
         let rig = try Rig()
         defer { rig.close() }
         let slow = try rig.newClient()

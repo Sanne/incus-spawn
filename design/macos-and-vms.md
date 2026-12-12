@@ -394,19 +394,24 @@ So the code that decides when a connection ends is the same in both places.
   The checks now call the agent with `appliance/agent-call.pl`, which keeps its write side open on every host, and `appliance/test-agent-call.sh` holds it to that in CI on Linux and macOS.
   The relay was left as it is: one that passed the half-close on would still lose the answer of `forwarder-restart`, since the agent's `socat` in the guest waits only half a second after an EOF, and one that held the EOF back would be vfkit's relay again.
   In return the relay does not depend on the framework carrying `SHUT_WR`, which nobody has measured.
-- **On a Mac its host sockets have buffers of one chunk each way** (#3113).
+- **On a Mac its host sockets have a send buffer of one chunk** (#3113).
   macOS gives a Unix stream socket 8 KiB, so a download wrote each chunk the relay read from the guest (`Relay.chunk`) in pieces of 8 KiB.
-  The relay sets `SO_SNDBUF` and `SO_RCVBUF` to one chunk on each socket it accepts, which saved the launcher about 12% of its CPU on downloads and nothing on uploads (docs/dev/PERFORMANCE-NOTES.md "The Mac relay's Unix-socket buffers (issue #3113)").
+  The relay sets `SO_SNDBUF` to one chunk on each socket it accepts, which saved the launcher about 12% of its CPU on downloads (docs/dev/PERFORMANCE-NOTES.md "The Mac relay's Unix-socket buffers (issue #3113)").
+  Only the sender's buffer counts on macOS (#3173).
+  XNU's `uipc_send` appends a stream's data to the peer's receive buffer past its size, and lowers the sender's send buffer by what is queued there; `uipc_rcvd` gives it back as the peer reads.
+  So the receiver's `SO_RCVBUF` is never consulted, and the relay does not set it.
+  An upload's pace is the client's buffer, `curl`'s or isx's, never the relay's.
   It made no transfer faster on the Mac measured; it is insurance for what was not measured, such as many bulk transfers at once or a Mac under heavy load.
   256 KiB saved no more and would quadruple the worst case below.
   A size the kernel refuses (`kern.ipc.maxsockbuf`) leaves the default, which works, so a failed `setsockopt` does not end the connection.
   On Linux the relay leaves the buffers alone, since their default is larger already.
   What it gives up is kernel memory, used only for data queued while a reader does not keep up, so the size is a ceiling and not a reservation.
-  The worst case is every guest connection `GuestRoom` admits, stalled with both directions full: about 25 MB at 64 KiB, by arithmetic and not measured.
-  And up to a chunk rather than 8 KiB can queue in each direction before the relay stops reading the other side.
+  The worst case is every guest connection `GuestRoom` admits, stalled with both directions full: a chunk queued toward each client and the client's own send buffer toward the relay.
+  That is about 14 MB with clients at macOS's 8 KiB, by arithmetic and not measured.
+  And up to a chunk rather than 8 KiB can queue toward a client before the relay stops reading the guest.
   The relay's own pending buffer is unchanged: it is allocated only while a write would block, and the launcher's memory measured the same at every socket size.
   `testAClientThatIsSlowToReadHasRoomQueuedForIt` holds the direction toward the client to that: a guest gets about 80 KiB out to a client that has stopped reading, where it got 24 KiB at 8 KiB.
-  Whether isx's own client socket needs the same for uploads, and what caps a large transfer through the tunnel, are open in #3173.
+  Whether isx's own client socket should raise its send buffer for uploads, and what caps a large transfer through the tunnel, are open in #3173.
 - **The accept loop does not end on an error.**
   It retries `EINTR` and `ECONNABORTED` at once.
   When the process is out of descriptors or memory it reports the error once, waits 100 ms and accepts again, so the connection waiting in the backlog is served when there is room.
