@@ -48,13 +48,13 @@ import java.util.Set;
  */
 public class AntigravitySetup implements ToolSetup {
 
-    static final String VERSION = "1.5.29";
-    private static final String BUILD = "1.5.29-4984632496750592";
+    static final String VERSION = "1.5.30";
+    private static final String BUILD = "1.5.30-6546581994995712";
     private static final String DOWNLOAD_BASE = "https://storage.googleapis.com/antigravity-public/antigravity-cli/" + BUILD;
     static final Download X86_64 = new Download(DOWNLOAD_BASE + "/linux-x64/cli_linux_x64.tar.gz",
-            "617ab53be8c77ad6c496ca9d3d108f569612b82785d639c69c45b0075b263555");
+            "716f4af3c71492cb6b42a71bce39cce7f861c301f6919ba5348c295adb036060");
     static final Download AARCH64 = new Download(DOWNLOAD_BASE + "/linux-arm/cli_linux_arm64.tar.gz",
-            "b9669b72775e0fe604ae71389b2b4fd34bf4a0dc8ed4edae7806349a677a6a20");
+            "7e03cd5ba796e4ee2c961e3085a1fe6561e7bb554e5f27f4c7535171c33ed192");
 
     /** One architecture's tarball, which holds the single binary {@code antigravity}. */
     record Download(String url, String sha256) {}
