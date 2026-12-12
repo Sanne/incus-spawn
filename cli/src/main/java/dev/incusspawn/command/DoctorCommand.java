@@ -1646,7 +1646,11 @@ public class DoctorCommand extends BaseCommand {
         if (check.state() == VmManager.LauncherState.CURRENT) return Finding.ok("VM launcher", "the installed isx-vm");
         // A note, not a pass: "no isx-vm is installed" with a check mark reads as healthy.
         if (check.state() == VmManager.LauncherState.UNKNOWN) return Finding.note("VM launcher", "(unknown: " + check.why() + ")");
-        var detail = "started from " + check.skew().running() + ", which an install has replaced";
+        // Not "an install replaced it": with two installs of isx, the other one may have started it.
+        var skew = check.skew();
+        var detail = skew.running().equals(skew.installed())
+                ? "started from an earlier build of " + skew.running()
+                : "started from " + skew.running() + ", not the isx-vm this isx starts, " + skew.installed();
         if (restartOffered) {
             return Finding.warn("VM launcher outdated", detail + "; the VM restart offered above starts the installed one too", null);
         }

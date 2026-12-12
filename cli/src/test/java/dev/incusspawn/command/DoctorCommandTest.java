@@ -1563,6 +1563,11 @@ class DoctorCommandTest {
                 new VmManager.LauncherSkew("/old/isx-vm", "/new/isx-vm"), null), false);
         assertEquals(DoctorCommand.Status.WARN, changed.status());
         assertNotNull(changed.remediation(), "the restart is offered");
+        assertTrue(changed.detail().contains("/old/isx-vm") && changed.detail().contains("/new/isx-vm"), changed.detail());
+
+        var rebuilt = DoctorCommand.launcherFinding(new VmManager.LauncherCheck(VmManager.LauncherState.CHANGED,
+                new VmManager.LauncherSkew("/x/isx-vm", "/x/isx-vm"), null), false);
+        assertEquals("started from an earlier build of /x/isx-vm", rebuilt.detail());
     }
 
     /** One restart applies the appliance and the launcher: offering it twice restarted the VM twice. */
