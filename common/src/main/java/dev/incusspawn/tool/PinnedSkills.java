@@ -4,6 +4,7 @@ import dev.incusspawn.Environment;
 import dev.incusspawn.FileTrees;
 import dev.incusspawn.RuntimeConstants;
 import dev.incusspawn.config.Jjq;
+import dev.incusspawn.util.HostFile;
 import io.hyperfoil.tools.jjq.value.JqValue;
 
 import java.io.IOException;
@@ -156,17 +157,8 @@ public final class PinnedSkills {
     }
 
     private static void writeMarkerAtomically(Path marker, String content) throws IOException {
-        var temp = Files.createTempFile(marker.getParent(), ALL_MARKER + "-", ".tmp");
-        try {
-            Files.writeString(temp, content);
-            try {
-                Files.move(temp, marker, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            } catch (AtomicMoveNotSupportedException e) {
-                Files.move(temp, marker, StandardCopyOption.REPLACE_EXISTING);
-            }
-        } finally {
-            Files.deleteIfExists(temp);
-        }
+        // Replaced whole: a reader sees the old list or the new one, never part of one
+        HostFile.at(marker).remadeWhenLost().notFollowingLinks().ownerOnly().replace(content);
     }
 
     /** The cached skills, or null when any of them is missing (or the full list was never fetched). */

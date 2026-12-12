@@ -1,15 +1,16 @@
 package dev.incusspawn.ai;
 
 import dev.incusspawn.Environment;
+import dev.incusspawn.OwnDirectory;
 import dev.incusspawn.config.AccountResolver;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.proxy.GoogleAccounts;
+import dev.incusspawn.util.HostFile;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -152,15 +153,9 @@ public final class AiHelpChoice {
         var selection = target.selection();
         if (selection.equals(recorded(file))) return;
         try {
-            Files.createDirectories(file.getParent());
+            OwnDirectory.create(file.getParent());
             // Replaced whole, so a concurrent reader never sees it half-written
-            var tmp = Files.createTempFile(file.getParent(), file.getFileName().toString(), ".tmp");
-            try {
-                Files.writeString(tmp, selection + "\n", StandardCharsets.UTF_8);
-                Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            } finally {
-                Files.deleteIfExists(tmp);
-            }
+            HostFile.at(file).remadeWhenLost().notFollowingLinks().ownerOnly().replace(selection + "\n");
         } catch (IOException | RuntimeException e) {
             // Next time the fixed order applies, as it would without the record
         }

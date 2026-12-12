@@ -1,6 +1,8 @@
 package dev.incusspawn.incus;
 
+import dev.incusspawn.OwnDirectory;
 import dev.incusspawn.incus.IncusClient.PoolUsage;
+import dev.incusspawn.util.HostFile;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -65,8 +67,9 @@ public final class DiskHint {
     /** Records that the hint showed at {@code level}; a failed write only means it shows again. */
     public static void shown(Path stamp, PoolUsage.Level level, Instant now) {
         try {
-            Files.createDirectories(stamp.getParent());
-            Files.writeString(stamp, now.getEpochSecond() + " " + level.name() + "\n", StandardCharsets.UTF_8);
+            OwnDirectory.create(stamp.getParent());
+            HostFile.at(stamp).remadeWhenLost().notFollowingLinks().ownerOnly()
+                    .replace(now.getEpochSecond() + " " + level.name() + "\n");
         } catch (IOException | RuntimeException ignored) {
             // Shown again next time, which is the safe side
         }

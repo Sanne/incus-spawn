@@ -87,6 +87,31 @@ class KeptReadsTest {
     }
 
     @Test
+    void aCopyACrashLeftUnderHostFilesNameIsPrunedOnceStale() throws Exception {
+        var reads = Files.createDirectories(dir.resolve("reads"));
+        var stale = Files.writeString(reads.resolve("." + KeptReads.key("dev", "c") + ".json.123.tmp"), "guest text");
+        Files.setLastModifiedTime(stale, java.nio.file.attribute.FileTime.from(Instant.now().minus(java.time.Duration.ofDays(1))));
+
+        kept().prune(java.util.List.of());
+
+        assertFalse(Files.exists(stale), "a write a crash interrupted holds what the guest said");
+    }
+
+    @Test
+    void aReadingIsItsOwnersAloneAndALinkAtItsNameIsReplacedNeverWrittenThrough() throws Exception {
+        var reads = Files.createDirectories(dir.resolve("reads"));
+        var elsewhere = Files.writeString(dir.resolve("elsewhere"), "kept");
+        var file = Files.createSymbolicLink(reads.resolve(KeptReads.key("dev", "c") + ".json"), elsewhere);
+
+        kept().put("dev", "c", new GuestRead.Answer(0, WORK, false, AT));
+
+        assertEquals("kept", Files.readString(elsewhere));
+        assertFalse(Files.isSymbolicLink(file));
+        assertEquals("rw-------", java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(file)));
+        assertEquals(AT, kept().get("dev", "c").at());
+    }
+
+    @Test
     void aFailedAnswerIsNotKept() {
         kept().put("dev", "c", new GuestRead.Answer(0, WORK, false, AT));
         kept().put("dev", "c", new GuestRead.Answer(137, WorkState.HEADER + "\n", false, AT.plusSeconds(60)));

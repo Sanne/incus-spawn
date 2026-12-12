@@ -6,10 +6,14 @@ import org.aesh.terminal.detect.TerminalCapabilities;
 import org.aesh.terminal.detect.TerminalTheme;
 
 import dev.incusspawn.Environment;
+import dev.incusspawn.OwnDirectory;
+import dev.incusspawn.util.HostFile;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributeView;
 import java.nio.file.attribute.FileTime;
 import java.time.Duration;
 import java.time.Instant;
@@ -82,9 +86,11 @@ public final class TerminalThemeDetector {
         }
         try {
             if (dark == null) {
-                Files.createDirectories(dir);
-                Files.write(silent, new byte[0]);
-                Files.setLastModifiedTime(silent, FileTime.from(now));
+                OwnDirectory.create(dir);
+                HostFile.at(silent).remadeWhenLost().notFollowingLinks().ownerOnly().replace("");
+                // Never through a link swapped in after the replace
+                Files.getFileAttributeView(silent, BasicFileAttributeView.class, LinkOption.NOFOLLOW_LINKS)
+                        .setTimes(FileTime.from(now), null, null);
             } else {
                 Files.deleteIfExists(silent);
             }

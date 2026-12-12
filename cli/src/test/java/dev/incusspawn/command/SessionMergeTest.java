@@ -238,4 +238,36 @@ class SessionMergeTest {
             assertEquals("rw-------", java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(file)));
         }
     }
+
+    @Test
+    void aSummaryThatCannotBeKeptSaysWhatHostFileSaysAsItIs() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeFalse("root".equals(System.getProperty("user.name")),
+                "root is refused nothing by a mode");
+        var summaries = Files.createDirectories(dir.resolve("summaries"));
+        Files.setPosixFilePermissions(summaries, java.nio.file.attribute.PosixFilePermissions.fromString("r-x------"));
+        var failed = new ArrayList<String>();
+        try {
+            new SessionMerge.Cache(summaries).put("dev-2", "2026-11-02T08:00:00Z", "fp", SessionMerge.questionHash("q"),
+                    new SessionMerge.Merged("Wrote the docs", "d", "s", "p", 2, 2, 1, Instant.parse("2026-11-02T10:00:00Z")),
+                    failed::add);
+        } finally {
+            Files.setPosixFilePermissions(summaries, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+        }
+        assertEquals(1, failed.size(), failed.toString());
+        assertTrue(failed.getFirst().startsWith("isx could not write " + summaries.toRealPath()), failed.getFirst());
+        assertTrue(failed.getFirst().contains("Run chmod u+rwx"), failed.getFirst());
+    }
+
+    @Test
+    void aCopyACrashLeftOfASummaryIsPrunedOnceStale() throws Exception {
+        var summaries = Files.createDirectories(dir.resolve("summaries"));
+        var stale = Files.writeString(summaries.resolve(".dev-2.json.123.tmp"), "what the model said");
+        Files.setLastModifiedTime(stale, java.nio.file.attribute.FileTime.from(Instant.now().minus(java.time.Duration.ofDays(1))));
+        var fresh = Files.writeString(summaries.resolve(".dev-3.json.456.tmp"), "a write under way");
+
+        new SessionMerge.Cache(summaries).pruneExcept(java.util.Set.of());
+
+        assertFalse(Files.exists(stale));
+        assertTrue(Files.exists(fresh));
+    }
 }
