@@ -818,6 +818,7 @@ Additional differences:
   The floor keeps the last probe from being killed before a guest that answers can, and the ceiling lets a wait whose probe hangs still probe again, read the console and take the agent's shorter grace.
   A probe that runs the secret's delivery gets at least `IncusClient.READY_SCRIPT_LIMIT`, the delivery's own limit (design/accounts.md "A guest cannot hold the shell's execs").
   A run of a branch's setup script gets that and every wait the script makes itself, for the address and for each tool's ready check (`RuntimeSetup.setupRunLimit`).
+  Each tool's ready wait runs under `timeout`, so a check that is itself slow cannot carry the script past that limit (`RuntimeSetup.TOOL_READY_WAIT`).
   So a guest that answers just before the budget ends still has its script run to the end, as it did before the limit.
   What this gives up: a guest that blocks the script holds its caller for that limit past the budget, instead of forever.
   A probe that runs a script has no ceiling, so a VM whose agent takes that probe and hangs is not caught early by the console check.
