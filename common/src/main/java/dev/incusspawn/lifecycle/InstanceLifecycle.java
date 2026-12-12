@@ -30,8 +30,8 @@ import dev.incusspawn.ssh.SshKeyManager;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.HostLock;
 import dev.incusspawn.util.Output;
-import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.util.Subprocess;
+import dev.incusspawn.util.TerminalText;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -45,6 +45,12 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.regex.Pattern;
+
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.lines;
+import static dev.incusspawn.util.TerminalText.literal;
+import static dev.incusspawn.util.TerminalText.number;
 
 /**
  * Shared helpers for instance/template creation lifecycle.
@@ -383,10 +389,10 @@ public final class InstanceLifecycle {
             stale.forEach((namespace, account) -> {
                 var setup = setups.get(namespace);
                 if (setup == null) return;
-                out.stepStart("Updating " + namespace + " identity for account '" + account + "'");
+                out.stepStart(format("Updating %s identity for account '%s'", line(namespace), line(account)));
                 live[0] = true;
                 var restart = setup.rebakeForAccount(container, account);
-                out.stepDone(null);
+                out.stepDone();
                 if (restart != null) restarts.add(restart);
                 live[0] = false;
                 updates.put(Metadata.accountIdentityKey(namespace), setup.bakedAccountIdentity(config, account));
@@ -396,9 +402,9 @@ public final class InstanceLifecycle {
             // Best effort: a stale identity is a wrong commit author, not a broken instance,
             // and the next use tries again because the stamp is only updated on success.
             if (live[0]) out.abandonStep();
-            out.warn("Could not update " + name + " for the accounts it now uses: " + e.getMessage(),
-                    "Its tools may still act as the earlier accounts, such as committing as their Git author.",
-                    "The next 'isx shell " + name + "' tries again.");
+            out.warn(format("Could not update %s for the accounts it now uses: %s", line(name), lines(e.getMessage())),
+                    literal("Its tools may still act as the earlier accounts, such as committing as their Git author."),
+                    format("The next 'isx shell %s' tries again.", line(name)));
         }
         return restarts;
     }
@@ -530,7 +536,7 @@ public final class InstanceLifecycle {
         JqValue started = null;
         if (stopped) {
             // A header, as every multi-step operation has: the start's own steps go under it
-            out.header("Starting " + name, null);
+            out.header(format("Starting %s", line(name)), null);
             started = startForUse(incus, name, instance, machineType, out);
         } else if (machineType == MachineType.VM) {
             // QEMU may reboot a VM in place, which changes nothing the host can see: only the
@@ -758,7 +764,7 @@ public final class InstanceLifecycle {
      */
     static HostLock secretLock(IncusClient incus, String name, MachineType machineType, String activity, Output out) {
         return HostLock.acquire(Environment.lockDir().resolve("instance-secret").resolve(name + ".lock"),
-                activity, out::step, incus.readyTimeout(machineType).plus(HostLock.TIMEOUT).plus(STATE_CHANGES)
+                activity, waiting -> out.step(line(waiting)), incus.readyTimeout(machineType).plus(HostLock.TIMEOUT).plus(STATE_CHANGES)
                         .plus(DELIVERY_LIMIT).plus(IncusClient.EXEC_KILL_GRACE)
                         .plus(machineType == MachineType.VM ? incus.readyTimeout(machineType).plus(START_AGAIN)
                                 : java.time.Duration.ZERO)
@@ -1150,9 +1156,9 @@ public final class InstanceLifecycle {
         try {
             ZmxSocketForward.remountAfterForeignBoot(incus, name, instance, out);
         } catch (RuntimeException e) {
-            out.warn("A shell in " + OutputFormat.oneLine(name) + " can hang: its zmx sessions directory could not be mounted again: "
-                    + e.getMessage(), "Stop it with 'isx stop " + OutputFormat.oneLine(name) + "', and 'isx shell " + OutputFormat.oneLine(name)
-                            + "' starts it repaired.");
+            out.warn(format("A shell in %s can hang: its zmx sessions directory could not be mounted again: %s",
+                            line(name), lines(e.getMessage())),
+                    format("Stop it with 'isx stop %s', and 'isx shell %s' starts it repaired.", line(name), line(name)));
         }
     }
 
@@ -1230,23 +1236,21 @@ public final class InstanceLifecycle {
      * The warning for a start whose instance did not get its secret and proofs: what the person
      * loses is the use of the host's accounts (and {@code isx mcp} and host routes with them).
      */
-    public static String secretNotGiven(String name, String why) {
-        return "Could not connect " + OutputFormat.oneLine(name) + " to the host's accounts for this start: "
-                + OutputFormat.oneLine(String.valueOf(why));
+    public static TerminalText secretNotGiven(String name, String why) {
+        return format("Could not connect %s to the host's accounts for this start: %s", line(name), line(why));
     }
 
-    public static String secretNotGivenAdvice(String name) {
-        return "Until it is, its tools cannot use them."
-                + " The next 'isx shell " + OutputFormat.oneLine(name) + "' tries again.";
+    public static TerminalText secretNotGivenAdvice(String name) {
+        return format("Until it is, its tools cannot use them. The next 'isx shell %s' tries again.", line(name));
     }
 
     /** The warning for an instance started without its {@code ssh <name>} entry: isx shell still reaches it. */
-    public static String sshEntryNotWritten(String name, String why) {
-        return "Could not add " + OutputFormat.oneLine(name) + " to isx's SSH config: " + OutputFormat.oneLine(String.valueOf(why));
+    public static TerminalText sshEntryNotWritten(String name, String why) {
+        return format("Could not add %s to isx's SSH config: %s", line(name), line(why));
     }
 
-    public static String sshEntryNotWrittenAdvice(String name) {
-        return "'ssh " + OutputFormat.oneLine(name) + "' does not reach it; 'isx shell " + OutputFormat.oneLine(name) + "' does.";
+    public static TerminalText sshEntryNotWrittenAdvice(String name) {
+        return format("'ssh %s' does not reach it; 'isx shell %s' does.", line(name), line(name));
     }
 
     /**
@@ -1302,16 +1306,16 @@ public final class InstanceLifecycle {
             if (result.success()) return new AgentProbe(result.stdout(), false);
             // Each of the probe's two lines ends with a command that succeeds ("true", or the echo
             // after a grep), so only a guest that changed its shell exits otherwise
-            out.warn(probeInconclusive(name, "exited " + result.exitCode()), probeInconclusiveAdvice(name));
+            out.warn(probeInconclusive(name, format("exited %s", number(result.exitCode()))), probeInconclusiveAdvice(name));
             return AgentProbe.INCONCLUSIVE;
         } catch (ExecTimeLimitException e) {
             // Given up on (finished() false) as well: a child the guest's root left holding the
             // output keeps the operation open after the kill, so it is no sign of a dead agent
-            out.warn(probeInconclusive(name, "did not finish within " + PROBE_LIMIT.toSeconds() + " s"),
+            out.warn(probeInconclusive(name, format("did not finish within %s s", number(PROBE_LIMIT.toSeconds()))),
                     probeInconclusiveAdvice(name));
             return AgentProbe.INCONCLUSIVE;
         } catch (ExecOutputTooLargeException e) {
-            out.warn(probeInconclusive(name, "printed more than isx reads from it"), probeInconclusiveAdvice(name));
+            out.warn(probeInconclusive(name, literal("printed more than isx reads from it")), probeInconclusiveAdvice(name));
             return AgentProbe.INCONCLUSIVE;
         } catch (RuntimeException agentDown) {
             return AgentProbe.DOWN;
@@ -1319,14 +1323,14 @@ public final class InstanceLifecycle {
     }
 
     /** The warning for a probe whose answer could not be read: {@code what} the command did. */
-    static String probeInconclusive(String name, String what) {
-        return "Could not check that " + OutputFormat.oneLine(name) + " is connected to the host's accounts: "
-                + "a command isx ran in it " + what;
+    static TerminalText probeInconclusive(String name, TerminalText what) {
+        return format("Could not check that %s is connected to the host's accounts: a command isx ran in it %s",
+                line(name), what);
     }
 
-    static String probeInconclusiveAdvice(String name) {
-        return "If its tools cannot use them, stop it with 'isx stop " + OutputFormat.oneLine(name)
-                + "', and 'isx shell " + OutputFormat.oneLine(name) + "' starts it connected.";
+    static TerminalText probeInconclusiveAdvice(String name) {
+        return format("If its tools cannot use them, stop it with 'isx stop %s', and 'isx shell %s' starts it connected.",
+                line(name), line(name));
     }
 
     /**
@@ -1393,7 +1397,7 @@ public final class InstanceLifecycle {
      * from ({@link HostIntegration#destroyedAll}), which a caller may say once its step has ended.
      */
     public static List<String> removeHostIntegration(String name, Output out) {
-        AutoRemoteService.removeRemotes(name, Output.diagnosticsTo(out::warn));
+        AutoRemoteService.removeRemotes(name, Output.diagnosticsTo(text -> out.warn(lines(text))));
         SshKeyManager.cleanupInstance(name);
         ZmxSocketForward.cleanup(name, out);
         return HostIntegration.destroyedAll(name, out);
@@ -1465,8 +1469,8 @@ public final class InstanceLifecycle {
         var hostPath = HostResourceSetup.hostPathOfDeviceSource(source);
         if (hostPath == null || Files.isDirectory(hostPath)) return;
         incus.updateFresh(name, new InstanceUpdate().removeDevice(INBOX_DEVICE).config(Metadata.INBOX_SOURCE, source));
-        out.warn("The inbox " + hostPath + " is no longer on the host, so " + name + " starts without ~/inbox.",
-                "When the directory is back, the next start of " + name + " mounts it again.");
+        out.warn(format("The inbox %s is no longer on the host, so %s starts without ~/inbox.", line(hostPath), line(name)),
+                format("When the directory is back, the next start of %s mounts it again.", line(name)));
     }
 
     /**
@@ -1483,7 +1487,7 @@ public final class InstanceLifecycle {
         incus.updateFresh(name, new InstanceUpdate().unset(Metadata.INBOX_SOURCE)
                 .replaceDevice(INBOX_DEVICE, Map.of("type", "disk", "source", source, "path", INBOX_PATH, "readonly", "true")));
         // A warning, not a note: a note is not kept off a terminal, and a mount is never silent
-        out.warn("The inbox " + hostPath + " is back, so it is mounted again at ~/inbox, read-only.");
+        out.warn(format("The inbox %s is back, so it is mounted again at ~/inbox, read-only.", line(hostPath)));
     }
 
     /**
@@ -1539,10 +1543,10 @@ public final class InstanceLifecycle {
     public static void attachInbox(IncusClient incus, String name, Path inboxPath) {
         if (inboxPath == null) return;
         if (!java.nio.file.Files.isDirectory(inboxPath)) {
-            BuildOutput.warn("The inbox " + inboxPath + " is not a directory, so it is not mounted.");
+            BuildOutput.warn(format("The inbox %s is not a directory, so it is not mounted.", line(inboxPath)));
             return;
         }
-        BuildOutput.step("Mounting inbox: " + inboxPath.toAbsolutePath() + ".");
+        BuildOutput.step(format("Mounting inbox: %s.", line(inboxPath.toAbsolutePath())));
         incus.deviceAdd(name, INBOX_DEVICE, "disk",
                 "source=" + HostResourceSetup.translateForVm(inboxPath.toAbsolutePath().toString()),
                 "path=" + INBOX_PATH,

@@ -1,0 +1,138 @@
+package dev.incusspawn.util;
+
+import java.util.Arrays;
+import java.util.Objects;
+
+/**
+ * Text that is safe to draw on a terminal: it holds no control a terminal acts on but a line feed,
+ * a tab where a program's output keeps one, and isx's own colour ({@link #styled}) (#3163). Named for that guarantee, not for where the
+ * text came from, since the sources of text isx did not write have no end (an exception's message,
+ * an instance stamp, a config value, a file name, an HTTP body, a guest's output), while the places
+ * that draw it are few: the {@link Output} seam takes this type.
+ *
+ * <p>Each factory says how the text became safe:
+ * <ul>
+ *   <li>{@link #literal} is isx's own wording, a constant: {@code TerminalTextGateTest} refuses
+ *       any other argument;</li>
+ *   <li>{@link #line} is one line, every control a space ({@link OutputFormat#oneLine});</li>
+ *   <li>{@link #lines} keeps its line feeds and makes each line safe as {@link #line} does: a
+ *       message that wraps another, such as an exception's;</li>
+ *   <li>{@link #guest} is what a program printed, its escapes dropped whole and each line's last
+ *       carriage-return frame kept ({@link BuildOutput#guestText}).</li>
+ * </ul>
+ * {@link #concat} and {@link #format} join only {@code TerminalText}, so {@code "x" + text} is a
+ * plain {@code String} again, which a migrated call site cannot hand the seam: a mistake fails to
+ * compile, or fails the gate, instead of reaching the terminal.
+ */
+public final class TerminalText {
+
+    private final String text;
+
+    private TerminalText(String text) {
+        this.text = text;
+    }
+
+    /** isx's own wording, which must be a compile-time constant ({@code TerminalTextGateTest}). */
+    public static TerminalText literal(String text) {
+        return new TerminalText(Objects.requireNonNull(text));
+    }
+
+    /** {@code value} as one line that cannot drive a terminal ({@link OutputFormat#oneLine}); {@code "null"} for null. */
+    public static TerminalText line(Object value) {
+        return new TerminalText(OutputFormat.oneLine(String.valueOf(value)));
+    }
+
+    /**
+     * {@code value} with its line feeds kept and each line made safe as {@link #line} does:
+     * a message that quotes other text, such as an exception's, whose lines a warning keeps.
+     */
+    public static TerminalText lines(Object value) {
+        return new TerminalText(BuildOutput.safeLines(String.valueOf(value)));
+    }
+
+    /** What a guest or another program printed, shown as {@link BuildOutput#guestText} shows it. */
+    public static TerminalText guest(String output) {
+        return new TerminalText(BuildOutput.guestText(output));
+    }
+
+    /** A number, which a format's {@code %s} shows as {@link String#valueOf(long)} does. */
+    public static TerminalText number(long value) {
+        return new TerminalText(Long.toString(value));
+    }
+
+    /**
+     * {@code text} in {@code style}, one or more of {@link BuildOutput}'s colour constants, on an
+     * ANSI terminal ({@link BuildOutput#styled}): the one escape this type holds, which isx writes
+     * itself. {@code TerminalTextGateTest} holds {@code style} to a constant.
+     */
+    public static TerminalText styled(String style, TerminalText text) {
+        return new TerminalText(BuildOutput.styled(style, text.text));
+    }
+
+    /** The parts, one after the other. */
+    public static TerminalText concat(TerminalText... parts) {
+        var joined = new StringBuilder();
+        for (var part : parts) joined.append(part.text);
+        return new TerminalText(joined.toString());
+    }
+
+    /**
+     * {@code template}, a constant ({@code TerminalTextGateTest}), with each {@code %s} filled by
+     * the next of {@code args} as {@link String#format} fills it. Only {@code %s} and {@code %%}:
+     * a number is first made a {@link #number}, so no conversion can show something the arguments
+     * do not hold.
+     */
+    public static TerminalText format(String template, TerminalText... args) {
+        var out = new StringBuilder(template.length() + 16 * args.length);
+        int next = 0;
+        for (int i = 0; i < template.length(); i++) {
+            char c = template.charAt(i);
+            if (c != '%') {
+                out.append(c);
+                continue;
+            }
+            if (i + 1 >= template.length()) throw new IllegalArgumentException("a lone % ends " + template);
+            char conversion = template.charAt(++i);
+            if (conversion == '%') {
+                out.append('%');
+            } else if (conversion == 's') {
+                if (next >= args.length) throw new IllegalArgumentException("too few arguments for " + template);
+                out.append(args[next++].text);
+            } else {
+                throw new IllegalArgumentException("only %s and %% are TerminalText conversions: " + template);
+            }
+        }
+        if (next != args.length) throw new IllegalArgumentException("too many arguments for " + template);
+        return new TerminalText(out.toString());
+    }
+
+    /** Whether nothing but whitespace is drawn. */
+    public boolean isBlank() {
+        return text.isBlank();
+    }
+
+    /** The text, safe to draw. */
+    public String text() {
+        return text;
+    }
+
+    /** Each text of {@code texts}, for an overload that hands them on as strings. */
+    static String[] texts(TerminalText... texts) {
+        return Arrays.stream(texts).map(TerminalText::text).toArray(String[]::new);
+    }
+
+    @Override
+    public String toString() {
+        return text;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        return o instanceof TerminalText other && other.text.equals(text);
+    }
+
+    @Override
+    public int hashCode() {
+        return text.hashCode();
+    }
+}

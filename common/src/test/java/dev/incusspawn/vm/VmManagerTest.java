@@ -643,6 +643,6 @@ class VmManagerTest {
     @Test
     void theVmStartLineHasNoDetailWhenTheVmHasItsOwnSession() {
         assertNull(VmManager.startedDetail(true));
-        assertEquals("no setsid or perl, so it stops when the command that started it exits", VmManager.startedDetail(false));
+        assertEquals("no setsid or perl, so it stops when the command that started it exits", VmManager.startedDetail(false).text());
     }
 }

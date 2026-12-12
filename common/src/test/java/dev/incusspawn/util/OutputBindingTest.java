@@ -137,7 +137,7 @@ class OutputBindingTest {
     @Test
     void everyDecoratorForwardsEveryMethodOfOutput() throws Exception {
         for (var method : Output.class.getMethods()) {
-            if (java.lang.reflect.Modifier.isStatic(method.getModifiers())) continue;
+            if (java.lang.reflect.Modifier.isStatic(method.getModifiers()) || isAdapter(method)) continue;
             var declared = ForwardingOutput.class.getMethod(method.getName(), method.getParameterTypes());
             assertEquals(ForwardingOutput.class, declared.getDeclaringClass(), method.toString());
         }
@@ -146,11 +146,22 @@ class OutputBindingTest {
         assertTrue(BuildOutput.bound() instanceof ForwardingOutput);
     }
 
+    /**
+     * A method that only hands its message on to another of {@code Output}'s, which is the one a
+     * decorator or the recorder must override: each {@link TerminalText} overload (#3163) and
+     * {@code stepDone()}.
+     */
+    private static boolean isAdapter(java.lang.reflect.Method method) {
+        if (method.getName().equals("stepDone") && method.getParameterCount() == 0) return true;
+        return java.util.Arrays.stream(method.getParameterTypes())
+                .anyMatch(t -> t == TerminalText.class || t == TerminalText[].class);
+    }
+
     /** The recording binding records every kind, or a test could not see a message move to another. */
     @Test
     void theRecorderRecordsEveryMethodOfOutput() throws Exception {
         for (var method : Output.class.getMethods()) {
-            if (java.lang.reflect.Modifier.isStatic(method.getModifiers())) continue;
+            if (java.lang.reflect.Modifier.isStatic(method.getModifiers()) || isAdapter(method)) continue;
             var declared = RecordingOutput.class.getMethod(method.getName(), method.getParameterTypes());
             assertEquals(RecordingOutput.class, declared.getDeclaringClass(), method.toString());
         }
@@ -167,9 +178,9 @@ class OutputBindingTest {
         out.warn(" ");
         out.warnAside(null);
         out.stepWarn("");
-        out.note(null);
+        out.note((String) null);
         out.note("  ");
-        out.stepFail(null);
+        out.stepFail((String) null);
         out.warnBanner("", "rebuild the template");
         out.warn("Warning: marked", (String) null);
 

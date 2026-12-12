@@ -360,6 +360,7 @@ Shared code the TUI runs while it draws (`lifecycle/`, `incus/`) takes an `Outpu
 It counts a logger, `Thread.dumpStack()` and reflection on `System` as raw stream use, and lets only named files hand a child process the terminal or open `/dev/tty`.
 Code that hands the terminal over or draws on it whole takes the streams from `TerminalStreams`, and only the files the test names may.
 Tests assert on `RecordingOutput`'s typed events (common test-jar), never on a swapped stream; `StreamSwapGateTest` names the few that may swap, each with why.
+Text built at run time reaches the seam as `TerminalText` (#3163), which `TerminalTextGateTest` enforces in the areas its `MIGRATED` list names.
 The bindings and every kind of message are in `.claude/rules/terminal-output.md`; the rationale is design/terminal.md "One output seam".
 
 **Output a script reads is a contract.**

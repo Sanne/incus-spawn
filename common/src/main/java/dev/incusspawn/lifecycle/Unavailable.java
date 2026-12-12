@@ -1,9 +1,12 @@
 package dev.incusspawn.lifecycle;
 
 import dev.incusspawn.util.Output;
+import dev.incusspawn.util.TerminalText;
 
 import java.util.ArrayList;
 import java.util.List;
+
+import static dev.incusspawn.util.TerminalText.lines;
 
 /**
  * Why something a branch asked for cannot be had on this host: the cause, and what to do about
@@ -22,8 +25,9 @@ public record Unavailable(String cause, List<String> advice) {
 
     /** One warning to {@code out}: the cause, then its advice and what is done instead under it. */
     public void warn(Output out, String instead) {
-        var details = new ArrayList<>(advice);
-        details.add(instead);
-        out.warn(cause, details.toArray(String[]::new));
+        var details = new ArrayList<TerminalText>();
+        for (var line : advice) details.add(lines(line));
+        details.add(lines(instead));
+        out.warn(lines(cause), details.toArray(TerminalText[]::new));
     }
 }

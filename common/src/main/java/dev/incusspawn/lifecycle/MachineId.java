@@ -6,6 +6,10 @@ import dev.incusspawn.util.BuildOutput;
 import java.io.IOException;
 import java.util.UUID;
 
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.lines;
+
 /**
  * Every instance's own {@code /etc/machine-id} (#1305). A copy carries its source's, so without
  * this every branch of a template would be one host to the journal, a DHCP server's DUID and
@@ -41,8 +45,8 @@ public final class MachineId {
             // The format systemd itself writes: a random v4 UUID, lowercase, without dashes
             incus.filePushContent(UUID.randomUUID().toString().replace("-", "") + "\n", name, PATH, "0", "0", "0444");
         } catch (IOException | RuntimeException e) {
-            BuildOutput.warn("Could not give " + name + " a machine ID of its own, so it may share the ID of the"
-                    + " instance it was copied from: " + e.getMessage());
+            BuildOutput.warn(format("Could not give %s a machine ID of its own, so it may share the ID of the"
+                    + " instance it was copied from: %s", line(name), lines(e.getMessage())));
         }
     }
 }

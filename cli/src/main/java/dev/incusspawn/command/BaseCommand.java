@@ -109,8 +109,10 @@ public abstract class BaseCommand implements Command<CommandInvocation> {
     /** {@code items}, each on its own line, in a group under {@code title}; nothing when there are none. */
     protected static void groupOfSteps(String title, java.util.List<String> items) {
         if (items.isEmpty()) return;
-        try (var group = BuildOutput.group(title, null)) {
-            items.forEach(BuildOutput::step);
+        // Titles count what they list and items name instances and images, all made one line
+        // here, so no caller's run-time text reaches the terminal unfiltered (#3163)
+        try (var group = BuildOutput.group(dev.incusspawn.util.OutputFormat.oneLine(title), null)) {
+            items.forEach(item -> BuildOutput.step(dev.incusspawn.util.TerminalText.line(item)));
         }
     }
 

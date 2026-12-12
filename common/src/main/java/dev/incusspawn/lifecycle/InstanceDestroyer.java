@@ -4,13 +4,15 @@ import io.hyperfoil.tools.jjq.value.JqValue;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Output;
-import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.proxy.ProxyService;
 
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Predicate;
+
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
 
 /**
  * Deleting an instance and everything isx set up for it on the host. The caller holds the
@@ -41,8 +43,8 @@ public final class InstanceDestroyer {
      * after the caller's live step, which a step printed inside it would break.
      */
     public static void saidRemoved(String name, List<String> removedFrom, Output out) {
-        var shown = OutputFormat.oneLine(name);
-        for (var tool : removedFrom) out.step("Removed " + shown + " from " + tool + ".");
+        var shown = line(name);
+        for (var tool : removedFrom) out.step(format("Removed %s from %s.", shown, line(tool)));
     }
 
     /**

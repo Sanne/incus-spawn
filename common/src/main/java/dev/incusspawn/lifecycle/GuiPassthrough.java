@@ -18,6 +18,10 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.literal;
+
 /**
  * Static helpers for Wayland GUI passthrough on Incus containers.
  * <p>
@@ -293,14 +297,15 @@ public final class GuiPassthrough {
         var waylandDisplay = env.get("WAYLAND_DISPLAY");
         var xdgRuntimeDir = env.get("XDG_RUNTIME_DIR");
         if (waylandDisplay == null || xdgRuntimeDir == null) {
-            out.warn(name + " shows its windows on the host's Wayland desktop, but this terminal is not in a Wayland session.",
-                    "Its graphical applications cannot open windows from this session.");
+            out.warn(format("%s shows its windows on the host's Wayland desktop, but this terminal is not in a Wayland session.", line(name)),
+                    literal("Its graphical applications cannot open windows from this session."));
             return;
         }
         var socket = xdgRuntimeDir + "/" + waylandDisplay;
         if (!Files.exists(Path.of(socket))) {
-            out.warn(name + " shows its windows on the host's Wayland desktop, but the desktop's socket " + socket + " is not there.",
-                    "Its graphical applications may not open windows. A new branch made with --gui finds the current socket.");
+            out.warn(format("%s shows its windows on the host's Wayland desktop, but the desktop's socket %s is not there.",
+                    line(name), line(socket)),
+                    literal("Its graphical applications may not open windows. A new branch made with --gui finds the current socket."));
         }
     }
 

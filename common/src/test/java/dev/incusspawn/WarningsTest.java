@@ -80,7 +80,7 @@ class WarningsTest {
     @Test
     void blankMessagesAreIgnored() {
         try (var ignored = BuildOutput.bind(channel)) {
-            Warnings.warn(null);
+            Warnings.warn((String) null);
             Warnings.warn("  ");
         }
 

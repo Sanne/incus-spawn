@@ -156,6 +156,11 @@ public interface Output {
     /** Complete the live step, with a result shown beside it when {@code detail} is not null. */
     default void stepDone(String detail) {}
 
+    /** Complete the live step, with no result beside it. */
+    default void stepDone() {
+        stepDone((String) null);
+    }
+
     default void stepBreak() {}
 
     default void releaseTerminal() {}
@@ -169,6 +174,92 @@ public interface Output {
      */
     default List<Output> destinations() {
         return List.of(this);
+    }
+
+    // The same messages as text that is safe to draw (#3163). Each hands its text on to the
+    // String method above, which every output implements; code that a gate holds to this type
+    // calls these, and its String calls take only constants (TerminalTextGateTest).
+
+    default void warn(TerminalText msg) {
+        warn(msg.text());
+    }
+
+    default void warn(TerminalText msg, TerminalText... details) {
+        warn(msg.text(), TerminalText.texts(details));
+    }
+
+    /** A warning whose advice is isx's own wording: a gate holds each detail to a constant. */
+    default void warn(TerminalText msg, String... details) {
+        warn(msg.text(), details);
+    }
+
+    default void error(TerminalText msg) {
+        error(msg.text());
+    }
+
+    default void error(TerminalText msg, TerminalText... details) {
+        error(msg.text(), TerminalText.texts(details));
+    }
+
+    /** Why a command failed, with advice in isx's own wording: a gate holds each detail to a constant. */
+    default void error(TerminalText msg, String... details) {
+        error(msg.text(), details);
+    }
+
+    default void warnBanner(TerminalText title, TerminalText... lines) {
+        warnBanner(title.text(), TerminalText.texts(lines));
+    }
+
+    default void branchHeader(TerminalText name, TerminalText source) {
+        branchHeader(name.text(), source.text());
+    }
+
+    default void stepWarn(TerminalText msg) {
+        stepWarn(msg.text());
+    }
+
+    default void stepFail(TerminalText msg) {
+        stepFail(msg.text());
+    }
+
+    default void note(TerminalText msg) {
+        note(msg.text());
+    }
+
+    default void header(TerminalText msg, TerminalText detail) {
+        header(msg.text(), detail == null ? null : detail.text());
+    }
+
+    default void section(TerminalText msg) {
+        section(msg.text());
+    }
+
+    default void step(TerminalText msg) {
+        step(msg.text());
+    }
+
+    default void stepNote(TerminalText msg) {
+        stepNote(msg.text());
+    }
+
+    default void failureDetail(TerminalText msg) {
+        failureDetail(msg.text());
+    }
+
+    default void ok(TerminalText msg) {
+        ok(msg.text());
+    }
+
+    default void success(TerminalText msg) {
+        success(msg.text());
+    }
+
+    default void stepStart(TerminalText msg) {
+        stepStart(msg.text());
+    }
+
+    default void stepDone(TerminalText detail) {
+        stepDone(detail == null ? null : detail.text());
     }
 
     /** What {@link #results()} is off a terminal. */

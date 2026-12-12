@@ -3,6 +3,7 @@ package dev.incusspawn.lifecycle;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.util.Output;
 import dev.incusspawn.util.OutputFormat;
+import dev.incusspawn.util.TerminalText;
 
 import java.util.ArrayList;
 import java.util.Map;
@@ -88,6 +89,7 @@ public final class DnfCacheDevice {
             lines.add("isx destroy " + holder);
         }
         lines.addAll(OutputFormat.wrap(OutputFormat.oneLine(reason), DETAIL_WIDTH));
-        out.warn("Could not mount the DNF cache, so builds are slower.", lines.toArray(String[]::new));
+        out.warn(TerminalText.literal("Could not mount the DNF cache, so builds are slower."),
+                lines.stream().map(TerminalText::line).toArray(TerminalText[]::new));
     }
 }

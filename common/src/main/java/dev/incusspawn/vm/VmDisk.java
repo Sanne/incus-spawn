@@ -1,10 +1,13 @@
 package dev.incusspawn.vm;
 
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.TerminalText;
 
 import java.util.Locale;
 import java.util.Optional;
 import java.util.regex.Pattern;
+
+import static dev.incusspawn.util.TerminalText.lines;
 
 /**
  * The VM's data disk as its control agent reports it ({@code disk-free}, #2555): bytes free and in
@@ -55,9 +58,10 @@ public record VmDisk(long freeBytes, long totalBytes, long reserveBytes) {
      * is full. True when it said so.
      */
     static boolean warnIfFull(Optional<VmDisk> disk) {
-        var lines = disk.filter(VmDisk::isFull).map(VmDisk::explanation).orElse(null);
-        if (lines == null) return false;
-        BuildOutput.warn(lines.getFirst(), lines.subList(1, lines.size()).toArray(String[]::new));
+        var explained = disk.filter(VmDisk::isFull).map(VmDisk::explanation).orElse(null);
+        if (explained == null) return false;
+        BuildOutput.warn(lines(explained.getFirst()),
+                explained.subList(1, explained.size()).stream().map(TerminalText::lines).toArray(TerminalText[]::new));
         return true;
     }
 

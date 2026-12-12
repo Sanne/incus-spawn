@@ -35,7 +35,7 @@ Modules: `common` (shared code), `cli` (the `isx` binary), `proxy` (the `isx-pro
 - Every text a person reads follows `.claude/rules/writing.md`, and the text isx prints (prompts, output, warnings, errors, the TUI) also follows `.claude/rules/interface-text.md`.
   `TranscriptGate` checks the transcripts of the main flows against its mechanical rules, `HelpTextGateTest` every command's `--help` text, and `McpToolTextGateTest` the texts `isx mcp` gives a model.
 - A divergence from stock Fedora is listed in `docs/FEDORA.md` in the same change.
-- Never print to stdout or stderr directly; all output goes through `BuildOutput` (`RawOutputGateTest`).
+- Never print to stdout or stderr directly; all output goes through `BuildOutput` (`RawOutputGateTest`), and text built at run time reaches it as `TerminalText` where `TerminalTextGateTest` lists the area.
 - A regular expression is a `static final Pattern` (`PatternConstantGateTest`).
 - A host process starts through `Subprocess`, never a `ProcessBuilder` of its own (`SubprocessGateTest`).
 - isx writes its own host files through `HostFile` (`HostFileGateTest`).

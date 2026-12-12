@@ -7,6 +7,11 @@ paths:
   - "common/src/main/java/dev/incusspawn/util/CopyingOutput.java"
   - "common/src/main/java/dev/incusspawn/util/TerminalProgress.java"
   - "common/src/main/java/dev/incusspawn/util/Report.java"
+  - "common/src/main/java/dev/incusspawn/util/TerminalText.java"
+  - "cli/src/test/java/dev/incusspawn/TerminalTextGateTest.java"
+  - "common/src/main/java/dev/incusspawn/lifecycle/**"
+  - "common/src/main/java/dev/incusspawn/vm/**"
+  - "cli/src/main/java/dev/incusspawn/command/VmCommand.java"
   - "cli/src/test/java/dev/incusspawn/ReportTableGateTest.java"
   - "common/src/main/java/dev/incusspawn/tool/**"
   - "cli/src/main/java/dev/incusspawn/command/BuildProgress.java"
@@ -52,6 +57,14 @@ A long-running process that re-reads definitions calls `Warnings.forgetReported(
 `common/lifecycle`, `common/config`, `common/vm` and `common/proxy` report through the caller's output or `BuildOutput` alone (#1690): GUI and KVM passthrough return why they could not (`Unavailable`), and the branch warns of it once, the cause with its advice and what it does instead.
 Before the TUI opens, bare `isx` holds `Warnings` for the TUI's log and waits for Enter if anything else was printed (`PreTuiOutput`, #1154), so a pre-TUI notice is a `Warnings.warn`.
 The proxy daemon's own lines go through `ProxyLog`, its one gate: `stdout` for its help, version and start banner, the levels (`info`, `warn`, `error`, with advice lines) for what its lifecycle log keeps, and `trace` for a request's line, on stderr alone.
+
+**Text the seam draws is `TerminalText` (#3163).**
+A message built at run time reaches `Output`/`BuildOutput` as a `TerminalText` (`common/util`): `literal` for isx's own constant wording, `line` for a value shown on one line, `lines` for a message that quotes another, such as an exception's, keeping its line feeds, `guest` for what a program printed, and `format`/`concat` to join them (`%s` only; a number is `number(n)`).
+In the files `TerminalTextGateTest.MIGRATED` lists, a `String` handed to the seam or to `Warnings.warn` must be a compile-time constant, a `Supplier<String>` (`stepProgress`) is refused, and a sink is never passed as a method reference (`out::step`).
+In cli and common, `literal`, `format`'s template and `styled`'s style must be constants, and a constant template's `%s` count must match its arguments.
+A file moved to the type is added to that list in the same change; a helper that words a message for several callers returns `TerminalText` (`InstanceLifecycle.secretNotGiven`), so its callers do not wrap it again.
+`TerminalText.lines` is a static import that a class's own `lines` method shadows: call it qualified there.
+The rationale is design/terminal.md "Text the seam draws is typed".
 
 **Clean off a terminal (#1037).**
 Every escape `BuildOutput` writes goes through `styled()`/`ansi()`, which is `TerminalProgress.isAnsiTerminal()`: false without a console, for `TERM=dumb`, and under a non-empty `NO_COLOR`.

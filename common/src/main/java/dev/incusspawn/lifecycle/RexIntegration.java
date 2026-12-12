@@ -6,6 +6,7 @@ import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.util.HostLock;
 import dev.incusspawn.util.Output;
 import dev.incusspawn.util.OutputFormat;
+import dev.incusspawn.util.TerminalText;
 import io.hyperfoil.tools.jjq.value.JqValue;
 
 import java.io.IOException;
@@ -16,6 +17,11 @@ import java.util.List;
 import java.util.function.BiPredicate;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
+
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.lines;
+import static dev.incusspawn.util.TerminalText.literal;
 
 /**
  * The host half of the {@code rex} tool (#2647): an instance whose template installs Rex is added to
@@ -104,33 +110,33 @@ public final class RexIntegration implements HostIntegration {
     @Override
     public void started(IncusClient incus, String name, JqValue instance, Output out) {
         if (!host.onPath(TOOL)) return;
-        var shown = OutputFormat.oneLine(name);
+        var shown = line(name);
         // Decided before any rex runs, so a start that adds nothing yet costs no host command
         if (!HostIntegration.trusted(instance)) {
-            out.step("Not adding " + shown + " to Rex: its template is project-local or untrusted.");
+            out.step(format("Not adding %s to Rex: its template is project-local or untrusted.", shown));
             recordQuietly(name, NOT_ADDED, shown, out);
             return;
         }
         // Nothing recorded, so a later start, once the Host block is in place, adds it
         if (!reachable.test(name, instance.path("config").pathText(Metadata.STATIC_IP, ""))) {
-            out.step("Not adding " + shown + " to Rex yet: ssh " + shown + " does not reach it through isx's SSH config.");
+            out.step(format("Not adding %s to Rex yet: ssh %s does not reach it through isx's SSH config.", shown, shown));
             return;
         }
         var rex = superlogical();
         if (rex == null) {
             // rex version timed out or could not run: nothing is decided, so the next start asks again
-            out.step("Not adding " + shown + " to Rex yet: rex version did not answer; isx tries again on its next start.");
+            out.step(format("Not adding %s to Rex yet: rex version did not answer; isx tries again on its next start.", shown));
             return;
         }
         if (!rex) {
             // Another program of that name, such as the Perl deployment tool: never asked anything again
-            out.step("Not adding " + shown + " to Rex: the rex on the PATH is not Superlogical's Rex.");
+            out.step(format("Not adding %s to Rex: the rex on the PATH is not Superlogical's Rex.", shown));
             recordQuietly(name, NOT_ADDED, shown, out);
             return;
         }
         removeOrphans(out);
         // One first start at a time: a branch and an orchestrator's start must not both add it
-        try (var lock = HostLock.acquire(records.get().resolve(".lock"), "adding " + shown + " to Rex", out::step)) {
+        try (var lock = HostLock.acquire(records.get().resolve(".lock"), "adding " + shown + " to Rex", waiting -> out.step(line(waiting)))) {
             if (done(name)) return;
             var retrying = RETRY.equals(firstLine(name));
             var endpoint = endpoint(name);
@@ -141,21 +147,21 @@ public final class RexIntegration implements HostIntegration {
                     var earlier = retrying ? listedIdOrNull(name, endpoint) : null;
                     if (earlier != null) {
                         record(name, earlier);
-                        out.step("Added " + shown + " to Rex.");
+                        out.step(format("Added %s to Rex.", shown));
                         return;
                     }
                     // The user's own host of that label, which isx never replaces or removes
-                    out.step("Not adding " + shown + " to Rex: it already has a host of that name.");
+                    out.step(format("Not adding %s to Rex: it already has a host of that name.", shown));
                     record(name, NOT_ADDED);
                     return;
                 }
                 if (!retrying) {
-                    out.step("Could not add " + shown + " to Rex yet (" + lastLine(added.output()) + "); isx tries again on its next start.");
+                    out.step(format("Could not add %s to Rex yet (%s); isx tries again on its next start.", shown, line(lastLine(added.output()))));
                     record(name, RETRY);
                     return;
                 }
-                out.warn("Could not add " + shown + " to Rex: " + lastLine(added.output()),
-                        "Add it yourself: rex hosts add " + shown + " " + endpoint);
+                out.warn(format("Could not add %s to Rex: %s", shown, line(lastLine(added.output()))),
+                        format("Add it yourself: rex hosts add %s %s", shown, line(endpoint)));
                 record(name, NOT_ADDED);
                 return;
             }
@@ -163,15 +169,15 @@ public final class RexIntegration implements HostIntegration {
             // start's add would find the label taken and take isx's own host for the user's
             var id = listedIdOrNull(name, endpoint);
             if (id == null) {
-                out.warn("Added " + shown + " to Rex, but could not read the id Rex gave it.",
-                        "isx does not remove it when the instance is destroyed: rex hosts remove " + shown);
+                out.warn(format("Added %s to Rex, but could not read the id Rex gave it.", shown),
+                        format("isx does not remove it when the instance is destroyed: rex hosts remove %s", shown));
                 record(name, NOT_ADDED);
                 return;
             }
             record(name, id);
-            out.step("Added " + shown + " to Rex.");
+            out.step(format("Added %s to Rex.", shown));
         } catch (IOException | RuntimeException e) {
-            out.warn("Could not add " + shown + " to Rex: " + e.getMessage());
+            out.warn(format("Could not add %s to Rex: %s", shown, lines(e.getMessage())));
         }
     }
 
@@ -184,7 +190,7 @@ public final class RexIntegration implements HostIntegration {
             return false;
         }
         if (!Files.exists(record)) return false;
-        var shown = OutputFormat.oneLine(name);
+        var shown = line(name);
         var removedHost = false;
         try {
             var id = recordedId(name);
@@ -196,9 +202,9 @@ public final class RexIntegration implements HostIntegration {
                 Files.createDirectories(orphan.getParent());
                 Files.writeString(orphan, name + "\n");
                 Files.deleteIfExists(record);
-                out.warn("Could not remove " + shown + " from Rex: " + (host.onPath(TOOL)
-                                ? "the rex on the PATH did not answer as Superlogical's Rex." : "Superlogical's rex is not on the PATH."),
-                        "Remove it yourself: rex hosts remove " + shown);
+                out.warn(format("Could not remove %s from Rex: %s", shown, host.onPath(TOOL)
+                                ? literal("the rex on the PATH did not answer as Superlogical's Rex.") : literal("Superlogical's rex is not on the PATH.")),
+                        format("Remove it yourself: rex hosts remove %s", shown));
                 return false;
             }
             if (rex) removeOrphans(out);
@@ -207,8 +213,8 @@ public final class RexIntegration implements HostIntegration {
                 if (label != null) {
                     var removed = rex("hosts", "remove", "--", label);
                     if (!removed.ok()) {
-                        out.warn("Could not remove " + shown + " from Rex: " + lastLine(removed.output()),
-                                "Remove it yourself: rex hosts remove " + OutputFormat.oneLine(label));
+                        out.warn(format("Could not remove %s from Rex: %s", shown, line(lastLine(removed.output()))),
+                                format("Remove it yourself: rex hosts remove %s", line(label)));
                         return false;
                     }
                     removedHost = true;
@@ -220,11 +226,11 @@ public final class RexIntegration implements HostIntegration {
             if (removedHost) {
                 // The tool no longer lists it, so asking the user to remove it there would be wrong;
                 // the record left behind would keep a new instance of the name from being added
-                out.warn("Removed " + shown + " from Rex, but could not delete isx's record of it: " + e.getMessage(),
-                        "Delete it yourself, or a new instance named " + shown + " is not added to Rex: " + record);
+                out.warn(format("Removed %s from Rex, but could not delete isx's record of it: %s", shown, lines(e.getMessage())),
+                        format("Delete it yourself, or a new instance named %s is not added to Rex: %s", shown, line(record)));
                 return true;
             }
-            out.warn("Could not remove " + shown + " from Rex: " + e.getMessage());
+            out.warn(format("Could not remove %s from Rex: %s", shown, lines(e.getMessage())));
             return false;
         }
     }
@@ -248,7 +254,7 @@ public final class RexIntegration implements HostIntegration {
                 Files.deleteIfExists(orphan);
             }
         } catch (IOException | RuntimeException e) {
-            out.warn("Could not remove earlier instances' hosts from Rex: " + e.getMessage());
+            out.warn(format("Could not remove earlier instances' hosts from Rex: %s", lines(e.getMessage())));
         }
     }
 
@@ -356,11 +362,11 @@ public final class RexIntegration implements HostIntegration {
     }
 
     /** {@link #record(String, String)}, a failure warned. */
-    private void recordQuietly(String name, String value, String shown, Output out) {
+    private void recordQuietly(String name, String value, TerminalText shown, Output out) {
         try {
             record(name, value);
         } catch (IOException | IllegalArgumentException e) {
-            out.warn("Could not record that " + shown + " is not added to Rex: " + e.getMessage());
+            out.warn(format("Could not record that %s is not added to Rex: %s", shown, lines(e.getMessage())));
         }
     }
 

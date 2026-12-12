@@ -34,12 +34,17 @@ import dev.incusspawn.tool.MemoryNeed;
 import dev.incusspawn.tool.ToolDefLoader;
 import dev.incusspawn.tool.ToolSetup;
 import dev.incusspawn.util.BuildOutput;
-import dev.incusspawn.util.OutputFormat;
+import dev.incusspawn.util.TerminalText;
 
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.lines;
+import static dev.incusspawn.util.TerminalText.literal;
 
 /**
  * Creating a branch from a source instance, without a terminal: everything {@code isx branch}
@@ -559,7 +564,7 @@ public final class BranchFlow {
         var source = req.source();
         var networkMode = req.networkMode();
 
-        BuildOutput.branchHeader(name, source);
+        BuildOutput.branchHeader(line(name), line(source));
         // Read while the copy runs, as every start does: the tools preflight loaded may include
         // the current directory's own, which must not decide what the branch is given
         var placeholders = ProofToken.declaredInBackground();
@@ -569,8 +574,8 @@ public final class BranchFlow {
 
         var copyPlan = incus.planCopy(sourceInstance);
         if (!copyPlan.cow()) {
-            BuildOutput.warn("'" + name + "' will take as much disk as '" + source + "': isx makes a full copy, since the "
-                    + copyPlan.fullCopyReason() + ".", "'isx doctor' gives the details.");
+            BuildOutput.warn(format("'%s' will take as much disk as '%s': isx makes a full copy, since the %s.",
+                    line(name), line(source), line(copyPlan.fullCopyReason())), "'isx doctor' gives the details.");
         }
         // The branch's own secret, its hash stamped by the copy request: no extra write, and no
         // moment in which the new instance carries the hash of its source's. The ChatGPT session
@@ -640,7 +645,7 @@ public final class BranchFlow {
             copyConfig.put(Metadata.AIRGAP_MASKED, masks.stamp());
             copyDevices.putAll(masks.devices());
         }
-        BuildOutput.stepStart("Copying " + OutputFormat.oneLine(source));
+        BuildOutput.stepStart(format("Copying %s", line(source)));
         incus.copy(source, name, copyPlan, copyConfig, copyDevices);
         BuildOutput.stepDone();
         try {
@@ -665,8 +670,8 @@ public final class BranchFlow {
             incus.delete(name, true);
         } catch (RuntimeException cleanup) {
             failure.addSuppressed(cleanup);
-            BuildOutput.warn("Could not remove " + name + ", the copy of the failed branch: " + cleanup.getMessage(),
-                    "It may not be fully configured; remove it with 'isx destroy " + name + "'.");
+            BuildOutput.warn(format("Could not remove %s, the copy of the failed branch: %s", line(name), lines(cleanup.getMessage())),
+                    format("It may not be fully configured; remove it with 'isx destroy %s'.", line(name)));
             return;
         }
         try {
@@ -677,7 +682,7 @@ public final class BranchFlow {
             // It may have taken a static IP, which the proxy would map to it
             InstanceDestroyer.refreshProxy();
         }
-        BuildOutput.step("Removed " + name + ", the copy of the failed branch.");
+        BuildOutput.step(format("Removed %s, the copy of the failed branch.", line(name)));
     }
 
     /** The branch after its copy: configured and, unless the request says otherwise, started. */
@@ -694,15 +699,15 @@ public final class BranchFlow {
 
         // Configure GUI before start so environment.* keys are visible to init. First, because
         // it may push files: any push lands well before the start (see prefetchAndStart).
-        if (req.gui() == null && defaults.guiNote() != null) BuildOutput.warn(defaults.guiNote());
+        if (req.gui() == null && defaults.guiNote() != null) BuildOutput.warn(lines(defaults.guiNote()));
         // Only for a choice left to the default: an explicit no needs no reason, and the TUI's
         // dialog, which always sends its box, gives its reason in the box's row
         if (req.mcpClient() == null && !req.grantsMcpClient()) {
             if (defaults.mcpClientNote() != null) {
-                BuildOutput.warn(defaults.mcpClientNote());
+                BuildOutput.warn(lines(defaults.mcpClientNote()));
             } else if (defaults.mcpClient()) {
-                BuildOutput.warn("'" + source + "' makes coordinators by default, but " + mcpClientUnreachable(networkMode)
-                        + ", so MCP control is off.");
+                BuildOutput.warn(format("'%s' makes coordinators by default, but %s, so MCP control is off.",
+                        line(source), line(mcpClientUnreachable(networkMode))));
             }
         }
         if (gui(req, defaults)) {
@@ -724,10 +729,10 @@ public final class BranchFlow {
         var disk = req.disk() != null ? req.disk() : defaults.disk();
 
         // What the copy above was given: a note under it, not a line among the steps (#2528)
-        BuildOutput.stepNote("Resource limits: " +
-                (cpu != null ? cpu + " CPUs, " : "") + memory + " memory, " + disk + " disk.");
+        BuildOutput.stepNote(format("Resource limits: %s%s memory, %s disk.",
+                cpu != null ? format("%s CPUs, ", line(cpu)) : literal(""), line(memory), line(disk)));
         warnIfMemoryShort(source, req.memory(), memory, defaults);
-        if (req.kvm() == null && defaults.kvmNote() != null) BuildOutput.warn(defaults.kvmNote());
+        if (req.kvm() == null && defaults.kvmNote() != null) BuildOutput.warn(lines(defaults.kvmNote()));
         var enableKvm = req.kvm() != null ? req.kvm() : defaults.kvm();
         var machineType = defaults.machineType();
         var configured = InstanceLifecycle.configureBranch(incus, name, new InstanceLifecycle.BranchSettings(
@@ -780,7 +785,7 @@ public final class BranchFlow {
         if (booted == null) booted = started;
 
         if (networkMode != NetworkMode.AIRGAP) {
-            CertificateAuthority.fixContainerCaIfNeeded(incus, name, booted, BuildOutput::warn);
+            CertificateAuthority.fixContainerCaIfNeeded(incus, name, booted, warning -> BuildOutput.warn(lines(warning)));
             // setupRuntime's script already wrote the nameserver when the branch recorded its gateway
             if (RuntimeSetup.resolvConfFix(prefetched.staticGateway()) == null) {
                 ProxyConfig.fixResolvConfIfNeeded(incus, name, booted);
@@ -982,7 +987,7 @@ public final class BranchFlow {
     /** Report the account pins {@code configureBranch} stamped, and tell the proxy. */
     private static void announceAccountSelection(Map<String, String> selection) {
         if (!selection.isEmpty()) {
-            BuildOutput.step("Credential accounts: " + AccountSelection.describe(selection) + ".");
+            BuildOutput.step(format("Credential accounts: %s.", line(AccountSelection.describe(selection))));
         }
         // Signalled even when this branch pins nothing. Static IPs are handed out lowest-free,
         // so a new instance frequently reuses a destroyed one's address; without this the proxy
@@ -1007,21 +1012,23 @@ public final class BranchFlow {
         // a ~/.config copied from another machine, which is worth stopping for.
         if (status == CaStatus.REPAIRABLE) {
             // A warning, which the TUI keeps in its log of the branch, not a note it drops (#1690)
-            BuildOutput.warn("'" + source + "' still carries the pre-upgrade MITM CA certificate.",
-                    "The new one is installed into the instance on first use."
-                            + (profile.isEmpty() ? "" : " Rebuild when convenient: isx build " + profile));
+            BuildOutput.warn(format("'%s' still carries the pre-upgrade MITM CA certificate.", line(source)),
+                    profile.isEmpty() ? literal("The new one is installed into the instance on first use.")
+                            : format("The new one is installed into the instance on first use."
+                                    + " Rebuild when convenient: isx build %s", line(profile)));
             return;
         }
 
         if (!profile.isEmpty()) {
-            BuildOutput.warnBanner("CA certificate mismatch",
-                    "Template '" + source + "' was built with a different CA certificate.",
-                    "TLS connections through the proxy will fail in branches.",
-                    "Rebuild the template to fix: " + BuildOutput.styled(BuildOutput.BOLD, "isx build " + profile));
+            BuildOutput.warnBanner(literal("CA certificate mismatch"),
+                    format("Template '%s' was built with a different CA certificate.", line(source)),
+                    literal("TLS connections through the proxy will fail in branches."),
+                    format("Rebuild the template to fix: %s",
+                            TerminalText.styled(BuildOutput.BOLD, format("isx build %s", line(profile)))));
         } else {
-            BuildOutput.warnBanner("CA certificate mismatch",
-                    "Template '" + source + "' was built with a different CA certificate.",
-                    "TLS connections through the proxy will fail in branches.");
+            BuildOutput.warnBanner(literal("CA certificate mismatch"),
+                    format("Template '%s' was built with a different CA certificate.", line(source)),
+                    literal("TLS connections through the proxy will fail in branches."));
         }
         throw new BranchException("template '" + source + "' was built with a different CA "
                 + "certificate" + (profile.isEmpty() ? "." : "; rebuild it: isx build " + profile), true);

@@ -3,9 +3,12 @@ package dev.incusspawn.lifecycle;
 import dev.incusspawn.incus.HostSideStartFailure;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.util.Output;
-import dev.incusspawn.util.OutputFormat;
 
 import java.util.function.Supplier;
+
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.literal;
 
 /**
  * One more start for a VM that Incus stopped by telling a healthy QEMU to quit (#2675).
@@ -33,8 +36,8 @@ public final class HostSideStart {
         try {
             return ready.get();
         } catch (HostSideStartFailure e) {
-            out.warn("Incus stopped VM " + OutputFormat.oneLine(name) + " while it was starting, so isx is starting it again.",
-                    "Incus sometimes does this to a healthy VM on a busy host.");
+            out.warn(format("Incus stopped VM %s while it was starting, so isx is starting it again.", line(name)),
+                    literal("Incus sometimes does this to a healthy VM on a busy host."));
             try {
                 start.run();
             } catch (RuntimeException startFailed) {
