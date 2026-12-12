@@ -119,8 +119,7 @@ public class GroupContinuation {
         BuildOutput.releaseTerminal();
         // A signal that ends this process (an MCP client's SIGTERM, or Ctrl-C, which the child
         // gets too) must not leave the child running alone or return the prompt before it ends
-        var outcome = Subprocess.interactive(command).unbounded(UNBOUNDED).wholeTerminal()
-                .env(CONTINUED_ENV, "1").onIsxExit(GroupContinuation::stopAndWait, Subprocess.Rest.LEAVE).run();
+        var outcome = continuation(command, CONTINUED_ENV).run();
         return switch (outcome) {
             case Subprocess.Outcome.Exited exited -> exited.code();
             case Subprocess.Outcome.FailedToStart f -> -1;
@@ -129,8 +128,19 @@ public class GroupContinuation {
         };
     }
 
+    /**
+     * {@code command} on this process's terminal, marked as the continuation by {@code marker} set
+     * in its environment. When this process exits while it runs, it is stopped from the continued
+     * isx up, and what that isx started is left to its own shutdown. {@code isx init} continues
+     * through it too.
+     */
+    static Subprocess.Ready continuation(List<String> command, String marker) {
+        return Subprocess.interactive(command).unbounded(UNBOUNDED).wholeTerminal()
+                .env(marker, "1").onIsxExit(GroupContinuation::stopAndWait, Subprocess.Rest.LEAVE);
+    }
+
     /** Why a continuation has no time limit. */
-    static final String UNBOUNDED = "the continuation is the command the person ran, which ends when it is done";
+    private static final String UNBOUNDED = "the continuation is the command the person ran, which ends when it is done";
 
     /**
      * Stops the continuation and waits for it, up to 30 seconds.
