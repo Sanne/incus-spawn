@@ -10,6 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.OptionalInt;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -36,6 +37,9 @@ import java.util.function.Function;
  *         .capture(64 * 1024, 64 * 1024)
  *         .run();
  * }</pre>
+ * Two other entry points start the processes {@link #command} does not: {@link #interactive} hands a
+ * child the terminal, and {@link #launch} starts one that runs beside isx rather than inside a call,
+ * stopped when its {@link Running} handle closes unless it was {@linkplain Running#detach detached}.
  * {@code SubprocessGateTest} keeps new code from starting a process any other way.
  */
 public final class Subprocess {
@@ -115,6 +119,82 @@ public final class Subprocess {
         boolean keepGoing(ProcessHandle process);
     }
 
+    /** {@link #interactive}'s second stage: how much of the terminal the process is handed. */
+    public interface TerminalStage {
+        /** Reads the keyboard and writes to the terminal: all three of its streams are the terminal's, and {@link Output} holds nothing. */
+        Ready wholeTerminal();
+
+        /** Reads the keyboard, its stdin alone the terminal's, and its output goes where the next stage says. */
+        OutputStage keyboard();
+    }
+
+    /** {@link #interactive}'s first stage: when the process is stopped if it has not ended by itself. */
+    public interface TerminalLimitStage {
+        /** Stopped once {@code limit} has passed. */
+        TerminalStage timeout(Duration limit);
+
+        /** Stopped only when {@code source} cancels the call, or the waiting thread is interrupted. */
+        TerminalStage untilCancelled(CancelSource source);
+
+        /** Waited on for as long as it runs, as a person's editor is; {@code why} says why no limit is right. */
+        TerminalStage unbounded(String why);
+    }
+
+    /** {@link #launch}'s first stage: what the process reads. */
+    public interface LaunchInput {
+        /** Reads end of file at once. */
+        LaunchOutput noInput();
+    }
+
+    /** {@link #launch}'s second stage: where its output goes, never into a pipe nobody reads. */
+    public interface LaunchOutput {
+        /** Keeps nothing. */
+        Launch discard();
+
+        /** Appends both, interleaved as written, to {@code log}. */
+        Launch appendTo(Path log);
+    }
+
+    /** Every choice of a {@link #launch} is made; what is left is optional. */
+    public interface Launch {
+        Launch directory(Path dir);
+
+        Launch env(String key, String value);
+
+        /** Starts it as the leader of its own session through {@link OwnSession}, so the terminal's hangup and Ctrl+C do not reach it. */
+        Launch ownSession();
+
+        /** Starts the process and hands it back running; the caller closes the handle. */
+        Running start() throws IOException;
+    }
+
+    /**
+     * A process {@link #launch} started, which runs until it ends by itself or this is closed.
+     * Closing it stops the process's tree through {@link OwnSession#stop}, as {@link Ready#run}
+     * does, unless {@link #detach} was called first. As there, a child the process left running when
+     * it exited by itself is no longer its descendant, and is not stopped.
+     */
+    public interface Running extends AutoCloseable {
+        /** To look at it, its descendants and what it runs; stopping it is {@link #close}'s. */
+        ProcessHandle handle();
+
+        /**
+         * Its exit code once it exits within {@code limit}, else empty: when it still runs, or when
+         * the waiting thread was interrupted, whose flag is then set again.
+         */
+        OptionalInt exitWithin(Duration limit);
+
+        /**
+         * Leaves the process running when this is closed, and isx exiting leaves it too;
+         * {@code why} says why it may outlive the code that started it, for the review that reads it.
+         */
+        void detach(String why);
+
+        /** Stops the tree, bounded, unless it was detached; an interrupt meanwhile is kept on the thread. */
+        @Override
+        void close();
+    }
+
     /** Every choice is made; what is left is optional, with safe defaults. */
     public interface Ready {
         Ready directory(Path dir);
@@ -124,7 +204,10 @@ public final class Subprocess {
         /** The whole environment it starts with, in place of isx's own; {@link #env} still adds to it. */
         Ready environment(Map<String, String> whole);
 
-        /** Starts it as the leader of its own session through {@link OwnSession}: one more exec, so only where it is needed. */
+        /**
+         * Starts it as the leader of its own session through {@link OwnSession}: one more exec, so only
+         * where it is needed. Never for a process {@link #interactive} hands the terminal, which a session of its own would take away.
+         */
         Ready ownSession();
 
         /** Also stopped when {@code source} cancels the call. */
@@ -196,12 +279,170 @@ public final class Subprocess {
         return new Builder(List.copyOf(cmd));
     }
 
+    /**
+     * A process handed the terminal: a person's editor, a command they chose to run, a log followed
+     * on the screen, or {@code stty} reading the terminal. Only the files
+     * {@code RawOutputGateTest.MAY_INHERIT_TERMINAL} names may call this, since a child drawing on the
+     * terminal while the TUI or a live step does scrambles both.
+     */
+    public static TerminalLimitStage interactive(List<String> cmd) {
+        return new Interactive(new Builder(List.copyOf(cmd)));
+    }
+
+    /**
+     * A process that runs beside isx rather than within one call: closing its {@link Running} handle
+     * stops its tree, and {@link Running#detach} is how one is meant to outlive isx, such as the VM's launcher.
+     */
+    public static LaunchInput launch(List<String> cmd) {
+        return new Launcher(List.copyOf(cmd));
+    }
+
     /** A short host probe: {@link #PROBE_LIMIT} at most, no input, its output merged and bounded. */
     public static Ready probe(List<String> cmd) {
         return command(cmd).timeout(PROBE_LIMIT).noInput().merged(PROBE_OUTPUT);
     }
 
-    private enum Sink { CAPTURE, MERGED, DISCARD, FILE }
+    private enum Sink { CAPTURE, MERGED, DISCARD, FILE, TERMINAL }
+
+    private static final class Interactive implements TerminalLimitStage, TerminalStage {
+        private final Builder builder;
+
+        Interactive(Builder builder) {
+            this.builder = builder;
+            builder.terminalInput = true;
+        }
+
+        @Override
+        public TerminalStage timeout(Duration limit) {
+            builder.timeout(limit);
+            return this;
+        }
+
+        @Override
+        public TerminalStage untilCancelled(CancelSource source) {
+            builder.untilCancelled(source);
+            return this;
+        }
+
+        @Override
+        public TerminalStage unbounded(String why) {
+            builder.unbounded(why);
+            return this;
+        }
+
+        @Override
+        public Ready wholeTerminal() {
+            builder.sink = Sink.TERMINAL;
+            return builder;
+        }
+
+        @Override
+        public OutputStage keyboard() {
+            return builder;
+        }
+    }
+
+    private static final class Launcher implements LaunchInput, LaunchOutput, Launch {
+        private final List<String> cmd;
+        private Path log;
+        private Path directory;
+        private final Map<String, String> env = new LinkedHashMap<>();
+        private boolean ownSession;
+
+        Launcher(List<String> cmd) {
+            if (cmd.isEmpty()) throw new IllegalArgumentException("no command");
+            this.cmd = cmd;
+        }
+
+        @Override
+        public LaunchOutput noInput() {
+            return this;
+        }
+
+        @Override
+        public Launch discard() {
+            return this;
+        }
+
+        @Override
+        public Launch appendTo(Path log) {
+            this.log = Objects.requireNonNull(log);
+            return this;
+        }
+
+        @Override
+        public Launch directory(Path dir) {
+            this.directory = dir;
+            return this;
+        }
+
+        @Override
+        public Launch env(String key, String value) {
+            env.put(key, value);
+            return this;
+        }
+
+        @Override
+        public Launch ownSession() {
+            this.ownSession = true;
+            return this;
+        }
+
+        @Override
+        public Running start() throws IOException {
+            var builder = new ProcessBuilder(cmd);
+            if (directory != null) builder.directory(directory.toFile());
+            builder.environment().putAll(env);
+            builder.redirectInput(ProcessBuilder.Redirect.from(DEV_NULL.toFile()));
+            if (log == null) {
+                builder.redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD);
+            } else {
+                var to = directory == null ? log : directory.resolve(log);
+                builder.redirectOutput(ProcessBuilder.Redirect.appendTo(to.toFile())).redirectErrorStream(true);
+            }
+            return new Started(ownSession ? OwnSession.start(builder) : builder.start());
+        }
+    }
+
+    /** {@link Running}: every stream is a file or nothing, so there is no pipe to drain or close. */
+    private static final class Started implements Running {
+        private final Process process;
+        private volatile boolean detached;
+
+        Started(Process process) {
+            this.process = process;
+        }
+
+        @Override
+        public ProcessHandle handle() {
+            return process.toHandle();
+        }
+
+        @Override
+        public OptionalInt exitWithin(Duration limit) {
+            try {
+                return process.waitFor(Math.max(0, limit.toNanos()), TimeUnit.NANOSECONDS)
+                        ? OptionalInt.of(process.exitValue()) : OptionalInt.empty();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return OptionalInt.empty();
+            }
+        }
+
+        @Override
+        public void detach(String why) {
+            if (why == null || why.isBlank()) throw new IllegalArgumentException("say why it may outlive the code that started it");
+            detached = true;
+            // One started in a session of its own is stopped when isx exits unless it is let go here
+            OwnSession.release(process);
+        }
+
+        @Override
+        public void close() {
+            if (detached || !process.isAlive()) return;
+            if (OwnSession.stop(List.of(process))) Thread.currentThread().interrupt();
+        }
+    }
 
     private static final class Builder implements LimitStage, InputStage, OutputStage, Ready {
         private final List<String> cmd;
@@ -222,6 +463,7 @@ public final class Subprocess {
         private final Map<String, String> env = new LinkedHashMap<>();
         private boolean ownSession;
         private CancelSource cancelSource;
+        private boolean terminalInput;
 
         Builder(List<String> cmd) {
             if (cmd.isEmpty()) throw new IllegalArgumentException("no command");
@@ -355,6 +597,8 @@ public final class Subprocess {
         public Outcome run() {
             // Only a cast past the stages reaches this: fail before anything starts
             if (sink == null) throw new IllegalStateException("choose where the output goes before run()");
+            // A session of its own has no controlling terminal: an editor or stty would not find the one it was handed
+            if (terminalInput && ownSession) throw new IllegalStateException("a process handed the terminal cannot lead a session of its own");
             var builder = new ProcessBuilder(cmd);
             if (directory != null) builder.directory(directory.toFile());
             if (wholeEnv != null) {
@@ -362,9 +606,12 @@ public final class Subprocess {
                 builder.environment().putAll(wholeEnv);
             }
             builder.environment().putAll(env);
-            if (inputFile != null) builder.redirectInput(inDirectory(inputFile).toFile());
+            if (terminalInput) builder.redirectInput(ProcessBuilder.Redirect.INHERIT);
+            else if (inputFile != null) builder.redirectInput(inDirectory(inputFile).toFile());
             else if (input == null) builder.redirectInput(ProcessBuilder.Redirect.from(DEV_NULL.toFile()));
-            if (sink == Sink.DISCARD) {
+            if (sink == Sink.TERMINAL) {
+                builder.redirectOutput(ProcessBuilder.Redirect.INHERIT).redirectError(ProcessBuilder.Redirect.INHERIT);
+            } else if (sink == Sink.DISCARD) {
                 builder.redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD);
             } else if (sink == Sink.MERGED) {
                 builder.redirectErrorStream(true);
