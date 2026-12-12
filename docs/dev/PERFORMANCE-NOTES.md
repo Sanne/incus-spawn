@@ -2307,7 +2307,7 @@ Reading it:
 ## The Mac relay's Unix-socket buffers (issue #3113)
 
 Measured 2026-12-11 by the Mac runner (Mac18,5, 16 GiB, macOS 27.2.1), on mains power, load average about 2, in the VM isx starts (2 vCPUs, 6.4 GiB, appliance 0.6.3).
-`isx` was Homebrew's 0.6.3 (`3b65b464c`); beside it ran an `isx-vm` built with `launcher/build-isx-vm.sh` from this branch (`debc2073a`), in three builds that differ in one place: each socket the relay accepts on the Mac's side gets `SO_SNDBUF` and `SO_RCVBUF` left unset (macOS's `net.local.stream.sendspace` and `recvspace`, 8 KiB), or set to 64 KiB, or to 256 KiB.
+`isx` was Homebrew's 0.6.3 (`3b65b464c`); beside it ran an `isx-vm` built with `launcher/build-isx-vm.sh` from PR #3147 before it set the buffers, in three builds that differ in one place: each socket the relay accepts on the Mac's side gets `SO_SNDBUF` and `SO_RCVBUF` left unset (macOS's `net.local.stream.sendspace` and `recvspace`, 8 KiB), or set to 64 KiB, or to 256 KiB.
 None of the three is committed.
 Five rounds, the order of the three builds rotating each round; each build restarts the VM, and the launcher the VM runs was checked to be that build.
 Per build and round: four 1 GiB transfers each way through `vm.incus.sock` with `curl`, a `GET` and a `POST` of `/1.0/instances/<i>/files` on one Incus container (Fedora 45) branched from `tpl-minimal`, the first transfer of each round dropped as a warm-up; then `appliance/measure-tunnel.sh` with `RUNS=0 BURSTS="" HELD=192 ROOM=192`.
@@ -2336,7 +2336,7 @@ Reading it:
 ## The guest forwarder's copy loop: a kept pending buffer, edge-triggered epoll, splice (issue #3113)
 
 Measured 2026-12-11 by the Mac runner, inside the VM isx starts on it (2 vCPUs of a Mac18,5, guest kernel 7.3.8, appliance 0.6.3), in an Incus container (Fedora 45) branched from `tpl-minimal`; the guest's load average was 0.3.
-`bench/forwarder-copy.sh --rounds=5` at this branch, on `main`'s forwarder and three variants of it, each built against musl with `musl-gcc` 1.2.6, as the appliance's forwarder is, and each passing `appliance/forwarder/test-forwarder.c` in full built that way:
+`bench/forwarder-copy.sh --rounds=5` from PR #3147, on `main`'s forwarder and three variants of it, each built against musl with `musl-gcc` 1.2.6, as the appliance's forwarder is, and each passing `appliance/forwarder/test-forwarder.c` in full built that way:
 
 - **pending**: a direction keeps its 64 KiB pending buffer from the first time a write would block until the connection ends, rather than allocating and freeing one each time.
 - **et**: each connection's two sockets are added to epoll once, edge-triggered, and never modified.
