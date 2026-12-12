@@ -400,18 +400,20 @@ So the code that decides when a connection ends is the same in both places.
   Only the sender's buffer counts on macOS (#3173).
   XNU's `uipc_send` appends a stream's data to the peer's receive buffer past its size, and lowers the sender's send buffer by what is queued there; `uipc_rcvd` gives it back as the peer reads.
   So the receiver's `SO_RCVBUF` is never consulted, and the relay does not set it.
-  An upload's pace is the client's buffer, `curl`'s or isx's, never the relay's.
+  On an upload the client's buffer, `curl`'s or isx's, sets how much the relay reads at a time, never the relay's own.
   It made no transfer faster on the Mac measured; it is insurance for what was not measured, such as many bulk transfers at once or a Mac under heavy load.
   256 KiB saved no more and would quadruple the worst case below.
   A size the kernel refuses (`kern.ipc.maxsockbuf`) leaves the default, which works, so a failed `setsockopt` does not end the connection.
   On Linux the relay leaves the buffers alone, since their default is larger already.
   What it gives up is kernel memory, used only for data queued while a reader does not keep up, so the size is a ceiling and not a reservation.
   The worst case is every guest connection `GuestRoom` admits, stalled with both directions full: a chunk queued toward each client and the client's own send buffer toward the relay.
-  That is about 14 MB with clients at macOS's 8 KiB, by arithmetic and not measured.
+  That is about 14 MB while clients keep macOS's default send buffer of 8 KiB, by arithmetic and not measured.
+  A client that raises its own send buffer raises it by the difference times the connections `GuestRoom` admits, so isx raising its own, as #3181 proposes, would add that.
   And up to a chunk rather than 8 KiB can queue toward a client before the relay stops reading the guest.
   The relay's own pending buffer is unchanged: it is allocated only while a write would block, and the launcher's memory measured the same at every socket size.
   `testAClientThatIsSlowToReadHasRoomQueuedForIt` holds the direction toward the client to that: a guest gets about 80 KiB out to a client that has stopped reading, where it got 24 KiB at 8 KiB.
-  Whether isx's own client socket should raise its send buffer for uploads, and what caps a large transfer through the tunnel, are open in #3173.
+  Measured through the tunnel, Incus sets a download's pace, and an upload runs at about half a download's rate before it reaches the forwarder (docs/dev/PERFORMANCE-NOTES.md "What caps a transfer through the Mac's tunnel (issue #3173)").
+  A 64 KiB send buffer on the client saved the launcher 28% of its CPU on an upload without making it faster through Incus; #3181 proposes it for isx's client socket.
 - **The accept loop does not end on an error.**
   It retries `EINTR` and `ECONNABORTED` at once.
   When the process is out of descriptors or memory it reports the error once, waits 100 ms and accepts again, so the connection waiting in the backlog is served when there is room.
@@ -925,5 +927,6 @@ Keeping each direction's pending buffer for the connection's life, and edge-trig
   The ranges overlap for connections one at a time, but not for 32 at a time.
 - What it saves in wall time through the real tunnel was not measured: the harness has Unix sockets on both sides, so vsock was not exercised.
 
-A hybrid was not tried: a connection that moves to `splice` only after it has carried some amount of data pays no pipe cost on a short call.
-That is the variant to measure if this is revisited, through the real vsock path (`isx-vsock-bridge` under QEMU, or the forwarder replaced in the Mac's appliance), once #3173 finds what caps a large transfer through the tunnel.
+Measured through the real vsock path on a Mac (#3173), `splice` saved none of the forwarder's CPU on a GiB either way, and still cost a short connection about 20% more (docs/dev/PERFORMANCE-NOTES.md "What caps a transfer through the Mac's tunnel (issue #3173)").
+So a hybrid that moves a connection to `splice` only after it has carried some data, which was not built, has nothing to keep.
+Worth revisiting only if a measurement shows the forwarder setting a transfer's pace, which neither direction did.

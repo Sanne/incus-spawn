@@ -2328,10 +2328,12 @@ Every round accepted all 192 connections, and the tunnel never wedged.
 On 2026-12-12 the same held-connections check ran five times more on a native build of the committed relay (PR #3147, with the same launcher sources as at `92a1fd10c`): each time all 192 were accepted and still open at the end, and the tunnel answered afterwards.
 Reading it:
 
-- **Throughput does not move.** The ranges overlap: the relay's socket buffers do not set the pace. What does was not measured (#3173).
+- **Throughput does not move.** The ranges overlap: the relay's socket buffers do not set the pace.
+  Incus does, for a download ("What caps a transfer through the Mac's tunnel (issue #3173)").
 - **A larger buffer saves the launcher about 60 ms of CPU per GiB downloaded (12%), and nothing uploaded.** Downloading, the relay writes to the Mac's socket, and 8 KiB of room means a write for every 8 KiB of each 64 KiB chunk it reads; uploading, its reads are bounded by the same 8 KiB, and that costs nothing measurable beside the framework's side.
   64 KiB gets all of it; 256 KiB adds nothing.
-  The upload could not have shown a gain, since the relay's buffers do not pace one; the client's do (`curl` here, `isx` in use; design/macos-and-vms.md "The launcher's relay", #3173).
+  The upload could not have shown a gain, since the relay's buffers do not bound one; the client's set how much the relay reads at a time (`curl` here, `isx` in use; design/macos-and-vms.md "The launcher's relay"), which saves launcher CPU but did not speed an upload through Incus (#3173).
+  That the relay's buffers do not bound an upload comes from reading XNU's source, `uipc_send` and `uipc_rcvd` in `bsd/kern/uipc_usrreq.c`, not from a measurement; the client's side is measured in the upload rows of "What caps a transfer through the Mac's tunnel (issue #3173)".
 - **The backpressure buffer needs no change.** The relay allocates a direction's pending buffer only when a write would block and frees it when it drains; the launcher's memory is the same at every buffer size, and 192 held connections add 0.2 MB.
   A larger socket buffer moves memory into the kernel instead: up to its size per connection when downloads are stalled, which the launcher's resident memory does not show and which was not measured.
 
@@ -2371,4 +2373,55 @@ Reading it:
 - **The forwarder is a small part of a transfer's cost.** Through `vm.incus.sock` a GiB takes about 1.7 s down and 2.2 s up ("The Mac relay's Unix-socket buffers"), and the forwarder's 80 ms of CPU in this harness is about 5% of that, so splice can save little of it if the real path costs the forwarder the same; the launcher's relay, at about 30% of one core, is not CPU-bound.
   A hybrid that moves a connection to splice only after it has carried some data was not tried; it would pay no pipe cost on a short call.
 - **What splice would save on the appliance's real path is not known.** There one side is vsock, which these sockets do not stand in for, and a connection to Incus's API is short far more often than it carries a GiB.
-  Measuring it through the real path is part of #3173.
+  Through the real path it saved nothing ("What caps a transfer through the Mac's tunnel (issue #3173)").
+
+## What caps a transfer through the Mac's tunnel (issue #3173)
+
+Measured 2026-12-12 by the Mac runner (Mac18,5, 16 GiB, macOS 27.2.1), on mains power, load average 2 to 4, in the VM isx starts (2 vCPUs, 6.4 GiB, appliance 0.6.4, Incus 7.0.2, guest kernel 7.3.8).
+Its `isx-vm` was a native build of PR #3177 at `d31513e1a`, whose relay sets `SO_SNDBUF` alone, to 64 KiB.
+The VM ran with the arguments isx starts it with, plus two vsock ports, 9999 and 9998, each relayed from a socket on the Mac by `--vsock`.
+In an Incus container (Fedora 45) branched from `tpl-minimal`, a sink and source that reads or writes a given number of bytes listened on vsock 9999 itself, and on a Unix socket behind the appliance's forwarder (`appliance/forwarder/isx-vsock-forwarder.c`, built with `musl-gcc`) on vsock 9998.
+So each path adds one part to the one before it: the relay and the framework's vsock, then the forwarder, then Incus (`GET` and `POST` of `/1.0/instances/<i>/files` with a 1 GiB file, through `vm.incus.sock`).
+The clients ran on the Mac in Python 3.9.6, sending or reading 64 KiB at a time from memory, with the client's `SO_SNDBUF` left at macOS's 8 KiB unless a row says otherwise.
+Five rounds, the paths' order rotating each round; four 1 GiB transfers per cell and round, the first dropped; each cell is the median of 15 transfers, then their range.
+The launcher's CPU is read as in "The Mac relay's Unix-socket buffers (issue #3113)", the forwarder's from `/proc/<pid>/task/*/sched`.
+
+| 1 GiB, each way | relay and vsock | and the forwarder | and Incus |
+|---|---|---|---|
+| download, MiB/s | 1471 (1385-1492) | 1359 (1311-1393) | 820 (780-846) |
+| upload, MiB/s | 709 (689-729) | 699 (617-711) | 491 (464-518) |
+| launcher CPU per GiB downloaded, ms | 390 (390-420) | 410 (390-430) | 380 (370-400) |
+| launcher CPU per GiB uploaded, ms | 730 (690-750) | 720 (710-750) | 700 (700-720) |
+
+Uploads with the client's `SO_SNDBUF` set, in separate runs of the same shape:
+
+| client `SO_SNDBUF` | through Incus, MiB/s | launcher CPU per GiB, ms | relay and vsock only, MiB/s | launcher CPU per GiB, ms |
+|---|---|---|---|---|
+| 8 KiB (default) | 498 (484-507) | 710 (690-720) | 711 (702-739) | 720 (680-730) |
+| 64 KiB | 498 (473-540) | 510 (500-520) | 761 (753-812) | 520 (510-530) |
+| 256 KiB | 507 (475-525) | 510 (500-520) | not run | not run |
+
+`curl -T` uploading the same GiB from a file through Incus took 420 MiB/s (404-426, five transfers) and 720 ms of launcher CPU per GiB.
+
+The forwarder's copy loop on the real path: `main`'s forwarder and the splice variant of "The guest forwarder's copy loop" took turns on vsock 9998, five rounds:
+
+| | `main` | splice |
+|---|---|---|
+| 1 GiB download, MiB/s | 1364 (1329-1459) | 1378 (1344-1409) |
+| forwarder CPU per GiB, ms | 129 (115-243) | 124 (77-145) |
+| 1 GiB upload, MiB/s | 703 (693-711) | 703 (643-709) |
+| forwarder CPU per GiB, ms | 438 (433-504) | 447 (440-1004) |
+| 2000 short connections one at a time, s | 0.257 (0.247-0.271) | 0.259 (0.242-0.277) |
+| forwarder CPU, ms | 36.9 (36.7-37.8) | 44.5 (37.7-47.3) |
+
+Reading it:
+
+- **Incus sets the pace of a download.** The relay and the framework's vsock carry about 1470 MiB/s and the forwarder takes 8% of that; serving a file from Incus brings it to 820.
+  #3113's 610 MiB/s was `curl`'s; this client reads the same path at 820, so the client accounts for part of that gap.
+- **An upload runs at half a download's rate before the forwarder or Incus.** The relay and vsock carry about 710 MiB/s toward the guest; the forwarder costs nothing measurable there, and Incus writing the file brings it to about 490.
+  Which part of the 710 is the framework's and which the guest kernel's was not split: every path here goes through the relay, and a harness that reads the framework's vsock connection without it was not built.
+  The relay is not bound by its CPU there: 730 ms per GiB over about 1.4 s is about half a core.
+- **The client's send buffer saves the launcher CPU on an upload, not time through Incus.** At 64 KiB the launcher took 28% less CPU per GiB uploaded on both paths, and the relay and vsock alone ran 7% faster; through Incus the rate did not move.
+  That matches what the relay's own send buffer does for a download, and #3181 proposes the same for isx's client socket.
+- **splice saves nothing through the real path.** With vsock on one side, the forwarder spends about 130 ms of CPU per GiB downloaded and 440 uploaded, against 80 ms in the Unix-socket harness, and splice saves none of it; a short connection costs it about 20% more CPU.
+  A hybrid that moves a connection to splice only after it has carried some data was not built: with no saving on bulk transfers, there is nothing for it to keep.
