@@ -169,8 +169,11 @@ final class SetupTokenCapture {
 
         /** Whether any byte arrived; {@link #clear()} keeps it. */
         private boolean drew;
+        /** Set by {@link #clear()}: a relay still reading after it, past the drain's bound, keeps nothing. */
+        private boolean cleared;
 
         synchronized void feed(byte[] bytes, int offset, int length) {
+            if (cleared) return;
             if (length > 0) drew = true;
             for (int i = offset; i < offset + length; i++) accept(bytes[i] & 0xff);
         }
@@ -188,6 +191,7 @@ final class SetupTokenCapture {
 
         /** Drops what was read, the token's cells included. */
         synchronized void clear() {
+            cleared = true;
             rows.forEach(Screen::wipe);
             rows.clear();
             found.clear();
