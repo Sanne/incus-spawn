@@ -2325,11 +2325,14 @@ Each cell is the median of 15 transfers, then their range; the memory rows are t
 | added by 192 connections held, MB | 0.21 | 0.21 | 0.16 |
 
 Every round accepted all 192 connections, and the tunnel never wedged.
+On 2026-12-12 the same held-connections check ran five times more on a native build of the committed relay (PR #3147, with the same launcher sources as at `92a1fd10c`): each time all 192 were accepted and still open at the end, and the tunnel answered afterwards.
 Reading it:
 
-- **Throughput does not move.** The ranges overlap; the guest's side and the framework's vsock set the pace, not the relay's sockets.
+- **Throughput does not move.** The ranges overlap: the relay's socket buffers do not set the pace. What does was not measured (#3173).
 - **A larger buffer saves the launcher about 60 ms of CPU per GiB downloaded (12%), and nothing uploaded.** Downloading, the relay writes to the Mac's socket, and 8 KiB of room means a write for every 8 KiB of each 64 KiB chunk it reads; uploading, its reads are bounded by the same 8 KiB, and that costs nothing measurable beside the framework's side.
   64 KiB gets all of it; 256 KiB adds nothing.
+  The upload may not have been able to show a gain: on macOS the sender's buffer probably governs a Unix stream socket, and uploading, the sender is the client (`curl` here, `isx` in use), not the relay.
+  That is a guess from these results, not checked against the kernel; #3173 has the row that would test it.
 - **The backpressure buffer needs no change.** The relay allocates a direction's pending buffer only when a write would block and frees it when it drains; the launcher's memory is the same at every buffer size, and 192 held connections add 0.2 MB.
   A larger socket buffer moves memory into the kernel instead: up to twice its size per connection when both directions are full, which the launcher's resident memory does not show and which was not measured.
 
@@ -2363,6 +2366,10 @@ The same comparison built against glibc (gcc 16.2.1) the same day gave the same 
 Reading it:
 
 - **The kept pending buffer and edge-triggered epoll change nothing measurable.** Every range overlaps `main`'s, against musl's malloc as against glibc's.
-- **splice takes about 65% less CPU on bulk transfers and 30 to 40% more on short connections.** The bulk saving is the copy into and out of the scratch buffer, and the short-connection cost is the two pipes each connection makes and closes.
+- **splice saves about 52 ms of the forwarder's CPU per GiB, and costs about 2.5 µs more per short connection.** The bulk saving is the copy into and out of the scratch buffer.
+  The short-connection cost is the two pipes each connection makes and closes: 21.4 against 16.5 ms over 2000 connections one at a time, with overlapping ranges, and 15.5 against 11.0 ms 32 at a time, without; either is nothing beside an Incus API call of milliseconds.
   Its bulk wall time also falls here, from about 120 to 70 ms, though the ranges reach 100 and 118 ms: the load generator shares the guest's two CPUs.
+- **The forwarder is a small part of a transfer's cost.** Through `vm.incus.sock` a GiB takes about 1.7 s down and 2.2 s up ("The Mac relay's Unix-socket buffers"), and the forwarder's 80 ms of CPU in this harness is about 5% of that, so splice can save little of it if the real path costs the forwarder the same; the launcher's relay, at about 30% of one core, is not CPU-bound.
+  A hybrid that moves a connection to splice only after it has carried some data was not tried; it would pay no pipe cost on a short call.
 - **What splice would save on the appliance's real path is not known.** There one side is vsock, which these sockets do not stand in for, and a connection to Incus's API is short far more often than it carries a GiB.
+  Measuring it through the real path is part of #3173.

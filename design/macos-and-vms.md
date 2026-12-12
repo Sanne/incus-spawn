@@ -392,6 +392,8 @@ So the code that decides when a connection ends is the same in both places.
   The first run of `isx-vm` on a Mac met one that did not: the appliance's tunnel checks made their agent calls through `nc`, and Apple's `nc` shuts its write side down at the end of its input.
   Every agent call under `isx-vm` came back empty, while under vfkit the same calls had always passed, since vfkit's relay did not carry that half-close to the guest.
   The checks now call the agent with `appliance/agent-call.pl`, which keeps its write side open on every host, and `appliance/test-agent-call.sh` holds it to that in CI on Linux and macOS.
+  The relay was left as it is: one that passed the half-close on would still lose the answer of `forwarder-restart`, since the agent's `socat` in the guest waits only half a second after an EOF, and one that held the EOF back would be vfkit's relay again.
+  In return the relay does not depend on the framework carrying `SHUT_WR`, which nobody has measured.
 - **On a Mac its host sockets have buffers of one chunk each way** (#3113).
   macOS gives a Unix stream socket 8 KiB, so a download wrote each chunk the relay read from the guest (`Relay.chunk`) in pieces of 8 KiB.
   The relay sets `SO_SNDBUF` and `SO_RCVBUF` to one chunk on each socket it accepts, which saved the launcher about 12% of its CPU on downloads and nothing on uploads (docs/dev/PERFORMANCE-NOTES.md "The Mac relay's Unix-socket buffers (issue #3113)").
@@ -403,8 +405,8 @@ So the code that decides when a connection ends is the same in both places.
   The worst case is every guest connection `GuestRoom` admits, stalled with both directions full: about 25 MB at 64 KiB, by arithmetic and not measured.
   And up to a chunk rather than 8 KiB can queue in each direction before the relay stops reading the other side.
   The relay's own pending buffer is unchanged: it is allocated only while a write would block, and the launcher's memory measured the same at every socket size.
-  The relay was left as it is: one that passed the half-close on would still lose the answer of `forwarder-restart`, since the agent's `socat` in the guest waits only half a second after an EOF, and one that held the EOF back would be vfkit's relay again.
-  In return the relay does not depend on the framework carrying `SHUT_WR`, which nobody has measured.
+  `testAClientThatIsSlowToReadHasRoomQueuedForIt` holds the direction toward the client to that: a guest gets about 80 KiB out to a client that has stopped reading, where it got 24 KiB at 8 KiB.
+  Whether isx's own client socket needs the same for uploads, and what caps a large transfer through the tunnel, are open in #3173.
 - **The accept loop does not end on an error.**
   It retries `EINTR` and `ECONNABORTED` at once.
   When the process is out of descriptors or memory it reports the error once, waits 100 ms and accepts again, so the connection waiting in the backlog is served when there is room.
@@ -909,6 +911,14 @@ NVMe is worth measuring again on bare metal or on ZFS, which #810 did not cover.
 
 Three variants of the forwarder's copy loop were measured against it, each passing its test suite and built against musl as the appliance's forwarder is, on Unix sockets inside the Mac's VM (docs/dev/PERFORMANCE-NOTES.md "The guest forwarder's copy loop: a kept pending buffer, edge-triggered epoll, splice (issue #3113)").
 Keeping each direction's pending buffer for the connection's life, and edge-triggered epoll with each socket added once, changed nothing measurable, and edge triggering needs every read to go on to `EAGAIN`, which gives up the loop's cap on chunks per turn (`MAX_CHUNKS_PER_TURN`); both are deferred for that.
-`splice` took about 65% less CPU on a 1 GiB transfer and 30 to 40% more on short connections, from the two pipes each connection needs; its bulk wall time fell too, though the load generator shared the guest's two CPUs.
-It is deferred because the appliance's connections are mostly short API calls, and what it saves with vsock on one side was not measured: the harness has Unix sockets on both.
-Worth revisiting if large transfers through the tunnel (file pushes, image transfers) become a bottleneck; the next step is the same comparison through the real vsock path, with `isx-vsock-bridge` under QEMU or the forwarder replaced in the Mac's appliance.
+`splice` is deferred because the forwarder is a small part of a transfer's cost, so it cannot save much:
+- A 1 GiB transfer through `vm.incus.sock` takes about 1.7 s down and 2.2 s up.
+  The launcher's relay uses about 30% of one core for it, so it is not CPU-bound.
+  The forwarder took about 80 ms of CPU per GiB in the harness, roughly 5% of that time, if the real path costs it the same.
+- `splice` saves about 52 ms of the forwarder's CPU per GiB.
+- On a short connection it costs about 2.5 µs more for the two pipes it makes, which is nothing beside an Incus API call of milliseconds.
+  The ranges overlap for connections one at a time, but not for 32 at a time.
+- What it saves in wall time through the real tunnel was not measured: the harness has Unix sockets on both sides, so vsock was not exercised.
+
+A hybrid was not tried: a connection that moves to `splice` only after it has carried some amount of data pays no pipe cost on a short call.
+That is the variant to measure if this is revisited, through the real vsock path (`isx-vsock-bridge` under QEMU, or the forwarder replaced in the Mac's appliance), once #3173 finds what caps a large transfer through the tunnel.
