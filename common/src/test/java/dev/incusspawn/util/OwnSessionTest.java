@@ -94,4 +94,23 @@ class OwnSessionTest {
             process.destroyForcibly();
         }
     }
+
+    /** A tree listed before its root was stopped still stops the children the root left when it exited. */
+    @Test
+    void aTreeListedFirstStopsWhatItsExitedRootLeft() throws Exception {
+        var root = new ProcessBuilder("sh", "-c", "sleep 600 & echo $!; wait").redirectErrorStream(true).start();
+        var child = ProcessHandle.of(Long.parseLong(new java.io.BufferedReader(
+                new java.io.InputStreamReader(root.getInputStream())).readLine().strip())).orElseThrow();
+        try {
+            var tree = OwnSession.tree(List.of(root.toHandle()));
+            root.destroy(); // the shell exits on its SIGTERM; its sleep is no longer its descendant
+            assertTrue(root.waitFor(10, java.util.concurrent.TimeUnit.SECONDS));
+            assertTrue(child.isAlive(), "the root's SIGTERM alone leaves its child running");
+            tree.terminate().finish(java.time.Duration.ofSeconds(2));
+            assertFalse(child.isAlive(), "the tree listed first stops it");
+        } finally {
+            child.destroyForcibly();
+            root.destroyForcibly();
+        }
+    }
 }

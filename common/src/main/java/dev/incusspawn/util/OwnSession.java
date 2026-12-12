@@ -29,6 +29,8 @@ public final class OwnSession {
     /** Where {@link #apply} holds the user's perl settings while the one-liner starts. */
     private static final String HELD = "ISX_HELD_";
     private static final long TERM_MILLIS = 2_000;
+    /** How long {@link #stop(List)} waits after the SIGTERM before the SIGKILL. */
+    static final Duration TERM = Duration.ofMillis(TERM_MILLIS);
     private static final long REAP_MILLIS = 5_000;
     /** The longest {@link #stop} waits, past which it returns with what is left still running. */
     static final Duration STOP_BOUND = Duration.ofMillis(TERM_MILLIS + REAP_MILLIS);
@@ -138,21 +140,60 @@ public final class OwnSession {
      * restores the flag once its own cleanup is done.
      */
     public static boolean stop(List<Process> processes) {
-        var tree = new ArrayList<ProcessHandle>();
-        for (var process : processes) {
-            tree.addAll(process.descendants().toList());
-            tree.add(process.toHandle());
+        return stop(processes, TERM);
+    }
+
+    /**
+     * {@link #stop(List)}, with {@code grace} after the SIGTERM rather than the usual two seconds,
+     * for a process whose own shutdown takes longer and must not be cut short.
+     */
+    public static boolean stop(List<Process> processes, Duration grace) {
+        return tree(processes.stream().map(Process::toHandle).toList()).terminate().finish(grace);
+    }
+
+    /**
+     * {@code roots} and every process they started, listed now: while a root still runs its
+     * children are its descendants, and once it exits they are not, so a stop that waits for a
+     * root to exit lists the tree before it signals anything.
+     */
+    public static Tree tree(List<ProcessHandle> roots) {
+        var members = new ArrayList<ProcessHandle>();
+        for (var root : roots) {
+            members.addAll(root.descendants().toList());
+            members.add(root);
         }
-        tree.forEach(ProcessHandle::destroy);
-        boolean interrupted = awaitExit(tree, TERM_MILLIS);
-        // What a member started during the SIGTERM grace, a shell's next command, is listed now, while it is still in the tree
-        for (var member : List.copyOf(tree)) {
-            if (!member.isAlive()) continue;
-            member.descendants().filter(h -> !tree.contains(h)).forEach(tree::add);
+        return new Tree(members);
+    }
+
+    /** A process tree listed by {@link #tree}, stopped in two steps: the SIGTERM, then the wait and the SIGKILL. */
+    public static final class Tree {
+        private final List<ProcessHandle> members;
+
+        private Tree(List<ProcessHandle> members) {
+            this.members = members;
         }
-        // Even after an interrupt: a helper that ignores SIGTERM must not survive.
-        tree.stream().filter(ProcessHandle::isAlive).forEach(ProcessHandle::destroyForcibly);
-        return awaitExit(tree, REAP_MILLIS) | interrupted;
+
+        /** Sends SIGTERM to every member still running. */
+        public Tree terminate() {
+            members.stream().filter(ProcessHandle::isAlive).forEach(ProcessHandle::destroy);
+            return this;
+        }
+
+        /**
+         * Waits up to {@code grace} for the members to exit, then sends SIGKILL to what is left and to
+         * what a member started meanwhile, and waits for them, bounded. Says whether an interrupt came.
+         */
+        public boolean finish(Duration grace) {
+            boolean interrupted = awaitExit(members, grace.toMillis());
+            // What a member started during the SIGTERM grace, a shell's next command, is listed now, while it is still in the tree
+            for (var member : List.copyOf(members)) {
+                if (!member.isAlive()) continue;
+                member.descendants().filter(h -> !members.contains(h)).forEach(members::add);
+            }
+            // Even after an interrupt: a helper that ignores SIGTERM must not survive.
+            members.stream().filter(ProcessHandle::isAlive).forEach(ProcessHandle::destroyForcibly);
+            return awaitExit(members, REAP_MILLIS) | interrupted;
+        }
     }
 
     private static boolean awaitExit(List<ProcessHandle> tree, long millis) {
