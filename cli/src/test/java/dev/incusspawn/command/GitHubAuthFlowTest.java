@@ -221,7 +221,7 @@ class GitHubAuthFlowTest {
     /**
      * The browser is signed in as the person, so isx never opens the token page, and prints its
      * address as plain text, not a hyperlink, saying to paste it in the agent's window rather than
-     * click it (#2528). It is shown whole before the prompt, where a person cannot miss it.
+     * click it (#2528). It is shown whole in the step that uses it, before the prompt.
      */
     @Test
     void theTokenAddressIsShownBeforeThePromptButNeitherOpenedNorLinked() {
@@ -231,12 +231,14 @@ class GitHubAuthFlowTest {
 
         assertEquals(List.of(), init.opened);
         var said = prompts.conversation();
-        var at = said.indexOf("  " + CredentialSetup.GH_PAT_NEW_URL);
+        var at = said.indexOf("     " + CredentialSetup.GH_PAT_NEW_URL);
         assertTrue(at > 0, "the address is shown whole, as plain text, on a line of its own:\n" + String.join("\n", said));
-        assertTrue(said.get(at - 1).contains("than click:"), said.get(at - 1));
+        assertTrue(said.get(at - 1).contains("rather than click it:"), said.get(at - 1));
         var prompt = java.util.stream.IntStream.range(0, said.size())
                 .filter(i -> said.get(i).startsWith("? Paste the token")).findFirst().orElseThrow();
         assertTrue(at < prompt, "the address comes before the prompt:\n" + String.join("\n", said));
+        assertTrue(said.stream().anyMatch(line -> line.contains("fine-grained token.")),
+                "the guide names the kind of token:\n" + String.join("\n", said));
         assertNothingSaved();
     }
 
@@ -250,9 +252,14 @@ class GitHubAuthFlowTest {
         init.clipboard = true;
         var withClipboard = new ScriptedPrompts().secret("");
         var out = reported(() -> run(init, withClipboard));
-        assertTrue(out.contains("In that window, open GitHub's page for a new token."), out);
-        assertTrue(out.contains("The address is below."), out);
-        assertEquals(List.of("Paste the token, 'c' to copy the address above, or Enter to skip: "),
+        assertTrue(out.contains("In that window, create a fine-grained token."), out);
+        assertFalse(out.contains("is below"), "the address is in the step that uses it:\n" + out);
+        assertTrue(out.contains("A fine-grained token can change only the repositories"), out);
+        assertTrue(out.indexOf("A fine-grained token can change") < out.indexOf("  1. Sign in"), "the recommendation comes before the steps:\n" + out);
+        assertTrue(out.contains("create a classic token with the \"repo\" scope instead."), "a classic token starts with no scope:\n" + out);
+        assertTrue(out.indexOf("create a classic token with") > out.indexOf("It starts with github_pat_."),
+                "when to take a classic token comes under the steps:\n" + out);
+        assertEquals(List.of("Paste the token, 'c' to copy the step 2 address, or Enter to skip: "),
                 withClipboard.questions().stream().filter(q -> q.startsWith("Paste the token")).distinct().toList());
 
         var without = new ScriptedPrompts().secret("");
