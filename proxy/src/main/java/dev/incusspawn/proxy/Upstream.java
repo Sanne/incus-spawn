@@ -276,10 +276,12 @@ class Upstream {
 
     /**
      * The name a request is booked under in {@link #throttles}: its host, with the port when it is
-     * not 443, so two servers on one host, such as two mirrors, are tallied apart (#2681).
+     * not its scheme's own, so two servers on one host, such as two mirrors, are tallied apart (#2681, #3188).
      */
-    static String tallied(io.vertx.core.net.HostAndPort asked) {
-        return dev.incusspawn.util.Authority.of(asked.host(), asked.port());
+    static String tallied(HttpClientRequest req) {
+        var asked = req.authority();
+        // The scheme from the request, fixed when it was made, as a resume reads it
+        return dev.incusspawn.util.Authority.of(asked.host(), asked.port(), req.absoluteURI().startsWith("https://"));
     }
 
     /**
@@ -302,7 +304,7 @@ class Upstream {
         // Cancels its active timer immediately so completed probes do not stay pinned in HashedWheelTimer.
         var idleTimer = new ProbeIdleTimer(vertx, connection, lastRead, sent, idleNanos);
         var result = req.send().compose(resp -> {
-            throttles.answered(tallied(req.authority()), status(resp));
+            throttles.answered(tallied(req), status(resp));
             read.run();
             resp.end().onComplete(r -> idleTimer.cancel());
             return exchange.apply(resp, read);

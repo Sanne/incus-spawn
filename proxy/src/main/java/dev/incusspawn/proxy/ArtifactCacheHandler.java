@@ -500,7 +500,7 @@ class ArtifactCacheHandler {
             if (tokenUri == null) return Future.succeededFuture(false);
             // Never redirected: the realm was checked, a redirect's target would not be
             var tokenPath = tokenUri.getRawPath() + "?" + tokenUri.getRawQuery();
-            return retryOnceAfterConnect(() -> fetchSmallBody(tokenUri.getHost(), 443, tokenPath, FOLLOW_NO_REDIRECT,
+            return retryOnceAfterConnect(() -> fetchSmallBody(tokenUri.getHost(), 443, true, tokenPath, FOLLOW_NO_REDIRECT,
                             ManifestCache.MAX_TOKEN_BYTES))
                     .compose(ArtifactCacheHandler::answered).compose(answer -> {
                         var token = answer.status() == 200 ? ManifestCache.token(answer.body()) : null;
@@ -1234,6 +1234,10 @@ class ArtifactCacheHandler {
                     .setMethod(HttpMethod.GET)
                     .setHost(from.authority().host())
                     .setPort(from.authority().port())
+                    // Plain http only where the first was: a mirror's, whose person wrote http:// (#3188).
+                    // From the request, fixed when it was made: the connection's isSsl() reads its
+                    // pipeline, which Netty empties once the connection has closed
+                    .setSsl(from.absoluteURI().startsWith("https://"))
                     .setURI(from.getURI())
                     .setConnectTimeout(resumeTimeoutMillis(Upstream.UPSTREAM_CONNECT_TIMEOUT_MILLIS));
             var headers = io.vertx.core.MultiMap.caseInsensitiveMultiMap().setAll(from.headers());
@@ -1264,9 +1268,9 @@ class ArtifactCacheHandler {
                 return;
             }
             // Under the host the resume asked, a redirect's target included, not the domain the client named,
-            // with its port when not 443, as a mirror's is tallied (#2681)
+            // with its port when not its scheme's own, as a mirror's is tallied (#2681, #3188)
             var status = Upstream.status(resp);
-            upstream.throttles.answered(Upstream.tallied(resp.request().authority()), status);
+            upstream.throttles.answered(Upstream.tallied(resp.request()), status);
             if (status == 206 && resumesAt(resp, resumeAt)) {
                 attach(resp);
                 resumeWhenWritable();
@@ -2818,7 +2822,7 @@ class ArtifactCacheHandler {
             ProxyLog.trace("Mirror " + mirror.authority() + " did not answer for " + ref + " in time, asking " + domain);
             if (!clientReq.response().closed()) download(clientReq, started, domain, revalidation, target, ref);
         });
-        fetchSidecar(mirror.host(), mirror.port(), mirror.path() + checksum.extension).onSuccess(answer -> {
+        fetchSidecar(mirror.host(), mirror.port(), mirror.tls(), mirror.path() + checksum.extension).onSuccess(answer -> {
             if (!settled.compareAndSet(false, true)) return;
             vertx.cancelTimer(timer);
             if (clientReq.response().closed()) return;
@@ -2848,6 +2852,7 @@ class ArtifactCacheHandler {
                 .setMethod(HttpMethod.GET)
                 .setHost(mirror.host())
                 .setPort(mirror.port())
+                .setSsl(mirror.tls())
                 .setURI(mirror.path())
                 .setConnectTimeout(Math.min(Upstream.UPSTREAM_CONNECT_TIMEOUT_MILLIS, wait));
         upstream.requestWithAsyncDns(options).onSuccess(req -> {
@@ -3168,16 +3173,16 @@ class ArtifactCacheHandler {
 
     /** {@link #fetchSidecar} for any small document, of at most {@code maxBytes}. */
     Future<SidecarAnswer> fetchSmallBody(String domain, String path, int maxBytes) {
-        return fetchSmallBody(domain, 443, path, maxBytes);
+        return fetchSmallBody(domain, 443, true, path, maxBytes);
     }
 
-    /** {@link #fetchSidecar} from a host on {@code port}: a mirror's, which may be any (#2681). */
-    private Future<SidecarAnswer> fetchSidecar(String host, int port, String path) {
-        return fetchSmallBody(host, port, path, MAX_SIDECAR_BYTES);
+    /** {@link #fetchSidecar} from a host on {@code port}, over plain http unless {@code tls}: a mirror's, which may be either (#2681, #3188). */
+    private Future<SidecarAnswer> fetchSidecar(String host, int port, boolean tls, String path) {
+        return fetchSmallBody(host, port, tls, path, MAX_SIDECAR_BYTES);
     }
 
-    private Future<SidecarAnswer> fetchSmallBody(String host, int port, String path, int maxBytes) {
-        return retryOnceAfterConnect(() -> fetchSmallBody(host, port, path, 0, maxBytes))
+    private Future<SidecarAnswer> fetchSmallBody(String host, int port, boolean tls, String path, int maxBytes) {
+        return retryOnceAfterConnect(() -> fetchSmallBody(host, port, tls, path, 0, maxBytes))
                 .recover(err -> Future.succeededFuture(SidecarAnswer.UNREACHABLE));
     }
 
@@ -3258,14 +3263,15 @@ class ArtifactCacheHandler {
 
     // Fails when no connection could be made or the exchange broke (fetchSmallBody maps
     // both to UNREACHABLE); an answer we cannot use is UNUSABLE.
-    private Future<SidecarAnswer> fetchSmallBody(String host, int port, String uri, int depth, int maxBytes) {
+    private Future<SidecarAnswer> fetchSmallBody(String host, int port, boolean tls, String uri, int depth, int maxBytes) {
         // The body is read, and a sidecar served, as sent: asked for as stored, like a download
-        var options = probeOptions(HttpMethod.GET, host, port, uri).putHeader("Accept-Encoding", "identity");
-        return upstream.requestWithAsyncDns(upstream.probeClient, options)
+        var options = probeOptions(HttpMethod.GET, host, port, uri).setSsl(tls).putHeader("Accept-Encoding", "identity");
+        // Plain http over HTTP/1.1, never the probe client's h2c upgrade, which a home server may not expect (#3188)
+        return upstream.requestWithAsyncDns(tls ? upstream.probeClient : upstream.upstreamClient, options)
                 .compose(req -> afterConnect(upstream.sendProbe(req, (resp, read) -> {
                     var location = resp.getHeader("Location");
                     if (HttpRedirect.isRedirect(resp.statusCode()) && location != null) {
-                        var target = redirectTarget(host, port, uri, location);
+                        var target = redirectTarget(host, port, tls, uri, location);
                         if (depth >= MAX_REDIRECTS || target == null) {
                             ProxyLog.warn("Not following redirect to " + location + " for " + host + uri);
                             // Over h2 the reset reaches this response as an error; it is the one we asked for
@@ -3275,27 +3281,41 @@ class ArtifactCacheHandler {
                         }
                         // Draining the redirect's body is a read too
                         resp.handler(chunk -> read.run());
+                        var overTls = "https".equals(target.getScheme());
                         return resp.end().compose(v -> fetchSmallBody(target.getHost(),
-                                target.getPort() > 0 ? target.getPort() : 443, rawPathAndQuery(target), depth + 1,
-                                maxBytes));
+                                target.getPort() > 0 ? target.getPort() : overTls ? 443 : 80, overTls,
+                                rawPathAndQuery(target), depth + 1, maxBytes));
                     }
                     return readSmallBody(resp, maxBytes, read);
                 })));
     }
 
     /**
-     * Where a redirect points, resolved against the raw request URI when relative;
-     * null when it cannot be followed. Upstream connections are always TLS, so an
-     * http Location is followed over https, as it always has been.
+     * Where a redirect from an https request points, resolved against the raw request URI when
+     * relative; null when it cannot be followed. An http Location is followed over https, as it
+     * always has been.
      */
     static URI redirectTarget(String host, int port, String rawUri, String location) {
+        return redirectTarget(host, port, true, rawUri, location);
+    }
+
+    /**
+     * As above, from a request over plain http unless {@code tls}: only a mirror's, whose person
+     * wrote http:// (#3188). Such a redirect stays plain http only on that same host and port, a
+     * relative one included; one to anywhere else is followed over https, as from any request.
+     */
+    static URI redirectTarget(String host, int port, boolean tls, String rawUri, String location) {
         try {
             var target = URI.create(location);
+            var origin = (tls ? "https://" : "http://") + dev.incusspawn.util.Authority.of(host, port, tls);
             if (!target.isAbsolute()) {
-                target = URI.create("https://" + dev.incusspawn.util.Authority.of(host, port) + rawUri).resolve(target);
+                target = URI.create(origin + rawUri).resolve(target);
             }
             var scheme = target.getScheme();
-            if ("http".equalsIgnoreCase(scheme)) {
+            if (!tls && "http".equalsIgnoreCase(scheme) && target.getHost() != null
+                    && host.equalsIgnoreCase(target.getHost()) && port == (target.getPort() > 0 ? target.getPort() : 80)) {
+                return URI.create("http" + target.toString().substring(scheme.length()));
+            } else if ("http".equalsIgnoreCase(scheme)) {
                 target = URI.create("https" + target.toString().substring(scheme.length()));
             } else if (!"https".equalsIgnoreCase(scheme)) {
                 return null;

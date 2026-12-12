@@ -656,8 +656,9 @@ Central's two names are separate repositories, so mirroring both needs two entri
 Only `config.yaml` can name a mirror, never a template.
 A private repository, or one that replaces releases, cannot take a mirror.
 
-`mirror` must be an `https` URL, but it may name any port and a host name of one label, such as `https://nas:8080/central/`.
-So a repository manager on a machine of your own network works on whatever port it serves https on.
+`mirror` may name any port and a host name of one label, such as `https://nas:8080/central/`.
+So a repository manager on your own network works on whatever port it serves.
+It may also be plain `http`, such as `http://localhost:8080/central/`, as repository managers start.
 An IP address is refused, and so is the repository's own host on another port.
 
 The proxy does not send the mirror your build's headers, so your credentials do not reach it.
@@ -672,6 +673,11 @@ It cannot check a mirror of a repository you declared, because isx does not know
 Naming a mirror means trusting its operator for the build that first fetches an artifact.
 Until the repository confirms that copy, you get the bytes the mirror serves, not the repository's.
 A release the repository withdrew comes back from a mirror that still holds it, until the next use evicts it again.
+
+A plain `http` mirror sends its checksum over the same unprotected connection as the artifact.
+So the build that first fetches an artifact also trusts every network between your host and the mirror, until the repository confirms the copy.
+On `localhost` that path does not leave your host.
+`isx doctor` notes every other mirror that uses plain `http`.
 
 `maven-metadata.xml` and SNAPSHOTs still come only from the repository.
 

@@ -113,7 +113,10 @@ final class MavenMirrorProbe {
         return (uri, maxBytes, deadline) -> {
             var left = deadline - System.nanoTime();
             if (left <= 0) throw new HttpTimeoutException("no time left");
-            var request = HttpRequest.newBuilder(uri).GET().timeout(Duration.ofNanos(left)).build();
+            var builder = HttpRequest.newBuilder(uri).GET().timeout(Duration.ofNanos(left));
+            // Plain http over HTTP/1.1, as the proxy asks it: never HttpClient's default h2c upgrade (#3188)
+            if ("http".equalsIgnoreCase(uri.getScheme())) builder.version(HttpClient.Version.HTTP_1_1);
+            var request = builder.build();
             var exchange = client.sendAsync(request, response -> limited(maxBytes));
             try {
                 var response = exchange.get(left, TimeUnit.NANOSECONDS);
@@ -179,7 +182,7 @@ final class MavenMirrorProbe {
         var artifact = KNOWN_ARTIFACTS.get(entry.repository().toString());
         if (artifact == null) return new Result(entry, null, null);
         var mirror = entry.mirror();
-        var artifactUri = URI.create("https://" + mirror.authority() + mirror.pathPrefix() + artifact);
+        var artifactUri = URI.create(mirror + artifact);
         var sidecarUri = URI.create(artifactUri + ".sha1");
         // One limit for the whole check, every redirect and both bodies included
         var deadline = System.nanoTime() + TIMEOUT.toNanos();
@@ -208,7 +211,7 @@ final class MavenMirrorProbe {
         } catch (Unanswered e) {
             // Named by the server that failed, a redirect's target included, not always the mirror
             return new Result(entry, artifact, failure(e.failure(), e.uri.getHost(),
-                    dev.incusspawn.util.Authority.of(e.uri.getHost(), e.uri.getPort())));
+                    dev.incusspawn.util.Authority.of(e.uri.getHost(), e.uri.getPort(), !"http".equalsIgnoreCase(e.uri.getScheme()))));
         } catch (IOException e) {
             return new Result(entry, artifact, failure(e, mirror));
         }
@@ -242,7 +245,10 @@ final class MavenMirrorProbe {
      */
     private record Followed(URI uri, Answer answer, String stopped) {}
 
-    /** The sidecar's answer, its redirects followed as the proxy follows them: over https, an http one included. */
+    /**
+     * The sidecar's answer, its redirects followed as the proxy follows them: over https, an http
+     * one included, except on the same host and port as a plain http mirror (#3188).
+     */
     private Followed followed(URI uri, long deadline) throws IOException, InterruptedException {
         var answer = get(uri, MAX_SIDECAR_BYTES, deadline);
         for (int hops = 0; HttpRedirect.isRedirect(answer.status()) && answer.location() != null; hops++) {
@@ -257,7 +263,7 @@ final class MavenMirrorProbe {
                         + ", which is not a URL");
             }
             var scheme = target.getScheme() == null ? "" : target.getScheme().toLowerCase(Locale.ROOT);
-            if (scheme.equals("http")) target = URI.create("https" + target.toString().substring(4));
+            if (scheme.equals("http") && !samePlainServer(uri, target)) target = URI.create("https" + target.toString().substring(4));
             // An http URL is held to a host as well, as the proxy's redirectTarget holds it
             if (!scheme.equals("https") && !scheme.equals("http") || target.getHost() == null) {
                 return new Followed(uri, answer, shown(uri) + " redirected to " + shown(answer.location())
@@ -267,6 +273,16 @@ final class MavenMirrorProbe {
             answer = get(uri, MAX_SIDECAR_BYTES, deadline);
         }
         return new Followed(uri, answer, null);
+    }
+
+    /** Whether plain http {@code from} redirects to {@code to} on its own host and port, where the proxy stays on plain http too. */
+    private static boolean samePlainServer(URI from, URI to) {
+        return "http".equalsIgnoreCase(from.getScheme()) && from.getHost() != null
+                && from.getHost().equalsIgnoreCase(to.getHost()) && port(from) == port(to);
+    }
+
+    private static int port(URI uri) {
+        return uri.getPort() > 0 ? uri.getPort() : "https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80;
     }
 
     /** {@code uri}'s status, and for a redirect, {@code unfollowed}: why it was not followed. */

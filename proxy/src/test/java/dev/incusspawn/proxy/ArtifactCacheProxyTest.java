@@ -3421,6 +3421,21 @@ class ArtifactCacheProxyTest {
     }
 
     @Test
+    void aPlainHttpMirrorsRedirectStaysPlainOnlyOnItsOwnServer() {
+        // A mirror the person wrote as http:// (#3188)
+        assertEquals("http://nas:8080/s/x.sha1", ArtifactCacheHandler.redirectTarget("nas", 8080, false, "/m/x.sha1", "/s/x.sha1").toString());
+        assertEquals("http://nas/s", ArtifactCacheHandler.redirectTarget("nas", 80, false, "/m", "http://nas/s").toString());
+        assertEquals("http://nas:443/s", ArtifactCacheHandler.redirectTarget("nas", 443, false, "/m", "s").toString(),
+                "port 443 written out, so it is not read as http's 80");
+        assertEquals("https://nas:8443/s", ArtifactCacheHandler.redirectTarget("nas", 8080, false, "/m", "http://nas:8443/s").toString(),
+                "another port is another server: https, as from any request");
+        assertEquals("https://cdn.example/s", ArtifactCacheHandler.redirectTarget("nas", 8080, false, "/m", "http://cdn.example/s").toString());
+        assertEquals("https://cdn.example/s", ArtifactCacheHandler.redirectTarget("nas", 8080, false, "/m", "https://cdn.example/s").toString());
+        // From an https request nothing changes: http is still followed over https, on the same server too
+        assertEquals("https://nas:8080/s", ArtifactCacheHandler.redirectTarget("nas", 8080, true, "/m", "http://nas:8080/s").toString());
+    }
+
+    @Test
     void pluginPortalHitsAreRevalidated() throws Exception {
         publishJar(PORTAL, PLUGIN_JAR, "p1");
         get(PORTAL, PLUGIN_JAR);

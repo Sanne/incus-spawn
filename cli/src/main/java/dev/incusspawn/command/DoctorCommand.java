@@ -1768,6 +1768,12 @@ public class DoctorCommand extends BaseCommand {
 
     static List<Finding> mavenMirrorFindings(List<MavenMirrorProbe.Result> results) {
         var findings = new ArrayList<Finding>();
+        // One mirror often stands in for both of Central's names: its plain-HTTP note is said once, naming both
+        var servedBy = new java.util.LinkedHashMap<dev.incusspawn.config.MavenRepositories.Url, List<String>>();
+        for (var result : results) {
+            servedBy.computeIfAbsent(result.entry().mirror(), m -> new ArrayList<>()).add(result.entry().repository().toString());
+        }
+        var notedPlain = new java.util.HashSet<dev.incusspawn.config.MavenRepositories.Url>();
         for (var result : results) {
             var mirror = result.entry().mirror();
             var repository = result.entry().repository();
@@ -1782,6 +1788,13 @@ public class DoctorCommand extends BaseCommand {
                                 + ". Builds still pass, since the proxy asks " + repository + " instead)",
                         new Remediation("Check that the mirror runs and serves " + repository
                                 + ", or remove it from maven-mirrors: in config.yaml", false, null)));
+            }
+            // The person's choice (#3188), said aloud: on loopback there is no network path to trust
+            if (!mirror.tls() && !mirror.host().equals("localhost") && notedPlain.add(mirror)) {
+                findings.add(Finding.note("Maven mirror " + mirror + " uses plain HTTP",
+                        "(a build that fetches an artifact from it first trusts every network between the host and "
+                                + mirror.host() + ", until " + String.join(" or ", servedBy.get(mirror))
+                                + " confirms the copy at its next use)"));
             }
         }
         return findings;

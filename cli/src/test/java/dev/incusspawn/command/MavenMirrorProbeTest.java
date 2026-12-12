@@ -91,6 +91,20 @@ class MavenMirrorProbeTest {
     }
 
     @Test
+    void aPlainHttpMirrorIsAskedOverHttpAndKeepsItOnlyOnItsOwnServer() throws Exception {
+        // As a Reposilite started with one command serves it (#3188)
+        var plain = new MavenMirrors.Entry(CENTRAL, new MavenRepositories.Url("localhost", 8080, "/releases/", false));
+        var artifact = "http://localhost:8080/releases/junit/junit/4.13.2/junit-4.13.2.pom";
+        answers.put(artifact + ".sha1", new MavenMirrorProbe.Answer(302, "/stored/x.sha1", new byte[0]));
+        answers.put("http://localhost:8080/stored/x.sha1", new MavenMirrorProbe.Answer(302, "http://cdn.example.net/x.sha1", new byte[0]));
+        answers.put("https://cdn.example.net/x.sha1", ok(sha1(POM)));
+        answers.put(artifact, ok(POM));
+        assertNull(probe(plain).problem());
+        assertEquals(List.of(artifact + ".sha1", "http://localhost:8080/stored/x.sha1", "https://cdn.example.net/x.sha1", artifact), asked,
+                "plain http on the mirror's own server, https anywhere else, as the proxy follows them");
+    }
+
+    @Test
     void aFailureSaysWhatFailed() {
         var nas = NAS;
         assertEquals("TLS with nas:8080 failed (PKIX path building failed)", MavenMirrorProbe.failure(
@@ -152,6 +166,33 @@ class MavenMirrorProbeTest {
         assertTrue(findings.get(1).detail().contains("it answered HTTP 404 for x"), findings.get(1).detail());
         assertTrue(findings.get(1).detail().contains("asks https://repo.maven.apache.org/maven2/ instead"), findings.get(1).detail());
         assertEquals(DoctorCommand.Status.NOTE, findings.get(2).status());
+    }
+
+    @Test
+    void doctorSaysAPlainHttpMirrorTrustsTheNetworkOffLoopback() {
+        var nas = new MavenMirrors.Entry(CENTRAL, new MavenRepositories.Url("nas", 8080, "/releases/", false));
+        var loopback = new MavenMirrors.Entry(CENTRAL, new MavenRepositories.Url("localhost", 8080, "/releases/", false));
+        var findings = DoctorCommand.mavenMirrorFindings(List.of(
+                new MavenMirrorProbe.Result(nas, "a.pom", null),
+                new MavenMirrorProbe.Result(loopback, "a.pom", null),
+                new MavenMirrorProbe.Result(ENTRY, "a.pom", null)));
+        assertEquals(4, findings.size(), findings.toString());
+        assertEquals(DoctorCommand.Status.NOTE, findings.get(1).status());
+        assertEquals("Maven mirror http://nas:8080/releases/ uses plain HTTP", findings.get(1).label());
+        assertTrue(findings.get(1).detail().contains("between the host and nas"), findings.get(1).detail());
+        assertEquals(DoctorCommand.Status.OK, findings.get(2).status(), "on loopback there is no network to trust");
+    }
+
+    @Test
+    void doctorNotesAPlainHttpMirrorOnceForBothOfCentralsNames() {
+        var nas = new MavenRepositories.Url("nas", 8080, "/central/", false);
+        var findings = DoctorCommand.mavenMirrorFindings(List.of(
+                new MavenMirrorProbe.Result(new MavenMirrors.Entry(CENTRAL, nas), "a.pom", null),
+                new MavenMirrorProbe.Result(new MavenMirrors.Entry(new MavenRepositories.Url("repo1.maven.org", "/maven2/"), nas), "a.pom", null)));
+        var notes = findings.stream().filter(f -> f.label().endsWith("uses plain HTTP")).toList();
+        assertEquals(1, notes.size(), findings.toString());
+        assertTrue(notes.getFirst().detail().contains("until https://repo.maven.apache.org/maven2/ or https://repo1.maven.org/maven2/ confirms"),
+                notes.getFirst().detail());
     }
 
     @Test

@@ -52,14 +52,14 @@ record CachedRepository(String domain, String pathPrefix, Layout layout, Revalid
      */
     MirrorSource mirrorOf(String path) {
         return mirror == null || !holds(path) ? null
-                : new MirrorSource(mirror.host(), mirror.port(), mirror.pathPrefix() + path.substring(pathPrefix.length()));
+                : new MirrorSource(mirror.host(), mirror.port(), mirror.pathPrefix() + path.substring(pathPrefix.length()), mirror.tls());
     }
 
-    /** One artifact's place on a mirror, which may listen on any port (#2681). */
-    record MirrorSource(String host, int port, String path) {
-        /** The host, with the port when it is not 443: what {@code Host} says, and the mirror's name in a backoff, a tally or a log line. */
+    /** One artifact's place on a mirror, which may listen on any port (#2681), and over plain http (#3188). */
+    record MirrorSource(String host, int port, String path, boolean tls) {
+        /** The host, with the port when it is not its scheme's own: what {@code Host} says, and the mirror's name in a backoff, a tally or a log line. */
         String authority() {
-            return dev.incusspawn.util.Authority.of(host, port);
+            return dev.incusspawn.util.Authority.of(host, port, tls);
         }
     }
 
