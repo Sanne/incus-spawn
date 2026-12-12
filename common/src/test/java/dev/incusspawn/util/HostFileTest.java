@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.nio.file.attribute.FileTime;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -146,6 +147,40 @@ class HostFileTest {
     }
 
     @Test
+    void aFileAnotherProgramWroteIsLandedItselfNeverCopied() throws Exception {
+        var file = dir.resolve("backup.tar.gz");
+        var scratch = Files.writeString(dir.resolve("backup.tar.gz.1.partial"), "archive");
+        Files.setPosixFilePermissions(scratch, PosixFilePermissions.fromString("rw-r--r--"));
+        var inode = Files.readAttributes(scratch, java.nio.file.attribute.BasicFileAttributes.class).fileKey();
+        assertTrue(HostFile.at(file).durable().notFollowingLinks().ownerOnly().createOnceFrom(scratch));
+        assertEquals("archive", Files.readString(file));
+        assertEquals("rw-------", mode(file));
+        assertEquals(inode, Files.readAttributes(file, java.nio.file.attribute.BasicFileAttributes.class).fileKey(),
+                "the scratch file itself, so the content is never on the disk twice");
+        try (var left = Files.list(dir)) {
+            assertEquals(List.of(file), left.toList(), "no copy, hidden or not, is left beside it");
+        }
+    }
+
+    @Test
+    void aFileAnotherProgramWroteNeverReplacesOneThereAndIsRemoved() throws Exception {
+        var file = Files.writeString(dir.resolve("backup.tar.gz"), "theirs");
+        var scratch = Files.writeString(dir.resolve("backup.tar.gz.1.partial"), "archive");
+        assertFalse(HostFile.at(file).durable().notFollowingLinks().ownerOnly().createOnceFrom(scratch));
+        assertEquals("theirs", Files.readString(file));
+        assertFalse(Files.exists(scratch), "the scratch file holds what was being written, so it goes");
+    }
+
+    @Test
+    void aScratchFileNotBesideTheTargetIsRefused() throws Exception {
+        var other = Files.createDirectory(dir.resolve("other"));
+        var scratch = Files.writeString(other.resolve("backup.tar.gz.1.partial"), "archive");
+        assertThrows(HostFile.Failure.class, () -> HostFile.at(dir.resolve("backup.tar.gz")).durable()
+                .notFollowingLinks().ownerOnly().createOnceFrom(scratch));
+        assertFalse(Files.exists(dir.resolve("backup.tar.gz")));
+    }
+
+    @Test
     void theLeftoversOfACutOffWriteAreTheOnesRemoved() throws Exception {
         var file = dir.resolve("session.json");
         // A write cut off after its temporary copy was made: the copy is the one the write named
@@ -161,6 +196,17 @@ class HostFileTest {
         HostFile.removeLeftovers(file);
         assertEquals(others.stream().sorted().toList(), temporaries(dir).stream().sorted().toList(),
                 "only this file's own copies go");
+    }
+
+    @Test
+    void aCopyAnotherWriterMayStillBeMakingIsLeftWhenNoLockIsHeld() throws Exception {
+        var file = dir.resolve("work.secret");
+        var stale = Files.writeString(dir.resolve(HostFile.temporaryPrefix(file) + "1.tmp"), "a second name for a secret");
+        Files.setLastModifiedTime(stale, FileTime.fromMillis(System.currentTimeMillis() - 7_200_000L));
+        var fresh = Files.writeString(dir.resolve(HostFile.temporaryPrefix(file) + "2.tmp"), "being written");
+        HostFile.removeStaleLeftovers(file);
+        assertFalse(Files.exists(stale), "a crash's copy goes");
+        assertTrue(Files.exists(fresh), "one another process may still be writing is left alone");
     }
 
     @Test

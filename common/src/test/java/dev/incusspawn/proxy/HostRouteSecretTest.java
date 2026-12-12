@@ -84,6 +84,39 @@ class HostRouteSecretTest {
     }
 
     @Test
+    void aSecretThatCannotBeLookedAtIsNeverMadeAgainAndTheWarningSaysWhatFixesIt() throws Exception {
+        // Root reads and writes past every mode
+        org.junit.jupiter.api.Assumptions.assumeFalse("root".equals(System.getProperty("user.name")), "root is refused nothing by a mode");
+        assertNotNull(secret("work.isx.internal"));
+        var file = HostRouteSecret.file(config, "work.isx.internal");
+        var kept = Files.readString(file);
+        // As HostFile shows it: macOS's temporary directory is under /var, a link to /private/var
+        var shown = file.getParent().toRealPath();
+        // Its owner's, owner-only, but not searchable: Files.exists answers false, which is not absence
+        Files.setPosixFilePermissions(file.getParent(), PosixFilePermissions.fromString("rw-------"));
+        try {
+            assertNull(secret("work.isx.internal"));
+            assertEquals(1, warnings.size(), warnings.toString());
+            assertTrue(warnings.getFirst().contains("Run chmod u+rwx '" + shown + "'"), warnings.getFirst());
+        } finally {
+            Files.setPosixFilePermissions(file.getParent(), PosixFilePermissions.fromString("rwx------"));
+        }
+        assertEquals(kept, Files.readString(file), "the secret the controller holds is kept");
+    }
+
+    @Test
+    void aLeftoverCopyOfASecretIsRemovedWhenOneIsMade() throws Exception {
+        var file = HostRouteSecret.file(config, "work.isx.internal");
+        var dir = Files.createDirectories(file.getParent());
+        Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwx------"));
+        // HostFile names a copy of the file it writes after it
+        var stale = Files.writeString(dir.resolve("." + file.getFileName() + ".123.tmp"), "o".repeat(64));
+        Files.setLastModifiedTime(stale, java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis() - 7_200_000L));
+        assertNotNull(secret("work.isx.internal"));
+        assertFalse(Files.exists(stale), "a crash's second name for a secret goes");
+    }
+
+    @Test
     void aDirectorySomeoneElseOwnsIsRefused() throws Exception {
         // A host-routes/ left by a sudo isx is root's: its mode alone would pass it
         var other = HostRouteSecret.ownUidForTest(config) + 1;

@@ -1,6 +1,7 @@
 package dev.incusspawn.proxy;
 
 import dev.incusspawn.OwnDirectory;
+import dev.incusspawn.util.HostFile;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -94,20 +95,14 @@ final class PrivatePartitions {
                         .setPermissions(OWNER_ONLY_DIR);
             }
             OwnDirectory.require(dir, uid, null, "the proxy");
-            if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+            // Made only on proof that nothing is there: a key this user cannot look at is refused, never replaced
+            if (HostFile.isAbsent(file)) {
                 var key = new byte[KEY_BYTES];
                 new SecureRandom().nextBytes(key);
-                var temporary = OwnDirectory.isPosix(dir)
-                        ? Files.createTempFile(dir, KEY_FILE, ".tmp", PosixFilePermissions.asFileAttribute(OwnDirectory.OWNER_ONLY_FILE))
-                        : Files.createTempFile(dir, KEY_FILE, ".tmp");
-                try {
-                    Files.write(temporary, key);
-                    Files.createLink(file, temporary);
-                } catch (FileAlreadyExistsException e) {
-                    // Another proxy made it first: read theirs
-                } finally {
-                    Files.deleteIfExists(temporary);
-                }
+                // A crash after the link left a second name for a key that was since deleted
+                HostFile.removeStaleLeftovers(file);
+                // Linked into place, never replacing: of two proxies making it at once, both read the first
+                HostFile.at(file).durable().notFollowingLinks().ownerOnly().createOnce(key);
             }
             byte[] key;
             try {
@@ -117,6 +112,10 @@ final class PrivatePartitions {
             }
             if (key.length != KEY_BYTES) throw new IOException(file + " does not hold a key");
             return key;
+        } catch (HostFile.Failure e) {
+            // Its message names the file and the command that fixes it
+            warn.accept(e.getMessage());
+            return null;
         } catch (IOException | UnsupportedOperationException e) {
             warn.accept("Cannot use the private Maven cache's key: " + e.getMessage());
             return null;

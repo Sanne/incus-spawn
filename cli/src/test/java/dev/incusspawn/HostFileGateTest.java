@@ -70,7 +70,6 @@ class HostFileGateTest {
             Map.entry("common/src/main/java/dev/incusspawn/lifecycle/HerdrIntegration.java", READ_BY_ANOTHER),
             Map.entry("common/src/main/java/dev/incusspawn/lifecycle/RexIntegration.java", READ_BY_ANOTHER),
             Map.entry("common/src/main/java/dev/incusspawn/proxy/ApiTrafficLog.java", LOG),
-            Map.entry("common/src/main/java/dev/incusspawn/proxy/HostRouteSecret.java", CREATED_ONCE),
             Map.entry("common/src/main/java/dev/incusspawn/proxy/ProxyConfig.java", ROOT_OWNED),
             Map.entry("common/src/main/java/dev/incusspawn/proxy/ProxyLog.java", LOG),
             Map.entry("common/src/main/java/dev/incusspawn/proxy/ProxyService.java", READ_BY_ANOTHER),
@@ -85,7 +84,6 @@ class HostFileGateTest {
             Map.entry("proxy/src/main/java/dev/incusspawn/proxy/ConfirmedCacheStore.java", CACHE),
             Map.entry("proxy/src/main/java/dev/incusspawn/proxy/EventLog.java", LOG),
             Map.entry("proxy/src/main/java/dev/incusspawn/proxy/ManifestCache.java", CACHE),
-            Map.entry("proxy/src/main/java/dev/incusspawn/proxy/PrivatePartitions.java", CREATED_ONCE),
             Map.entry("proxy/src/main/java/dev/incusspawn/proxy/VerifiedArtifactStore.java", CACHE));
 
     @Test
