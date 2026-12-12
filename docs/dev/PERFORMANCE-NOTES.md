@@ -2308,7 +2308,7 @@ Reading it:
 
 Measured 2026-12-11 by the Mac runner (Mac18,5, 16 GiB, macOS 27.2.1), on mains power, load average about 2, in the VM isx starts (2 vCPUs, 6.4 GiB, appliance 0.6.3).
 `isx` was Homebrew's 0.6.3 (`3b65b464c`); beside it ran an `isx-vm` built with `launcher/build-isx-vm.sh` from PR #3147 before it set the buffers, in three builds that differ in one place: each socket the relay accepts on the Mac's side gets `SO_SNDBUF` and `SO_RCVBUF` left unset (macOS's `net.local.stream.sendspace` and `recvspace`, 8 KiB), or set to 64 KiB, or to 256 KiB.
-None of the three was committed as measured; the relay now sets 64 KiB (design/macos-and-vms.md "The launcher's relay").
+None of the three was committed as measured; the relay now sets `SO_SNDBUF` alone, to 64 KiB (design/macos-and-vms.md "The launcher's relay").
 Five rounds, the order of the three builds rotating each round; each build restarts the VM, and the launcher the VM runs was checked to be that build.
 Per build and round: four 1 GiB transfers each way through `vm.incus.sock` with `curl`, a `GET` and a `POST` of `/1.0/instances/<i>/files` on one Incus container (Fedora 45) branched from `tpl-minimal`, the first transfer of each round dropped as a warm-up; then `appliance/measure-tunnel.sh` with `RUNS=0 BURSTS="" HELD=192 ROOM=192`.
 The relay's CPU is the launcher process's CPU time across each transfer (`ps -o cputime`, 10 ms resolution).
@@ -2331,10 +2331,9 @@ Reading it:
 - **Throughput does not move.** The ranges overlap: the relay's socket buffers do not set the pace. What does was not measured (#3173).
 - **A larger buffer saves the launcher about 60 ms of CPU per GiB downloaded (12%), and nothing uploaded.** Downloading, the relay writes to the Mac's socket, and 8 KiB of room means a write for every 8 KiB of each 64 KiB chunk it reads; uploading, its reads are bounded by the same 8 KiB, and that costs nothing measurable beside the framework's side.
   64 KiB gets all of it; 256 KiB adds nothing.
-  The upload may not have been able to show a gain: on macOS the sender's buffer probably governs a Unix stream socket, and uploading, the sender is the client (`curl` here, `isx` in use), not the relay.
-  That is a guess from these results, not checked against the kernel; #3173 has the row that would test it.
+  The upload could not have shown a gain, since the relay's buffers do not pace one; the client's do (`curl` here, `isx` in use; design/macos-and-vms.md "The launcher's relay", #3173).
 - **The backpressure buffer needs no change.** The relay allocates a direction's pending buffer only when a write would block and frees it when it drains; the launcher's memory is the same at every buffer size, and 192 held connections add 0.2 MB.
-  A larger socket buffer moves memory into the kernel instead: up to twice its size per connection when both directions are full, which the launcher's resident memory does not show and which was not measured.
+  A larger socket buffer moves memory into the kernel instead: up to its size per connection when downloads are stalled, which the launcher's resident memory does not show and which was not measured.
 
 ## The guest forwarder's copy loop: a kept pending buffer, edge-triggered epoll, splice (issue #3113)
 
