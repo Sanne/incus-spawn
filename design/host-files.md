@@ -31,7 +31,7 @@ A lost one costs a read, a model call or a question again, so neither sync is wo
 None has a reason to be a link, so a link at its name is replaced, never written through; a linked directory on the path, such as a `~/.cache` on another disk, is still followed.
 Each is its owner's alone, since several hold what a guest or a model said.
 A write that fails is not reported, since the next run makes the file again, with two exceptions.
-The merged summaries say so, with the `HostFile.Failure` as it is, and a skill pack's list that cannot be written fails the fetch that made it.
+The merged summaries say so, naming the instance before the `HostFile.Failure` as it is, and a skill pack's list that cannot be written fails the fetch that made it.
 
 **A read never takes unreadable for missing.**
 `readIfPresent` answers empty only on `NoSuchFileException`, and `isAbsent` is true only then; every other failure is thrown.

@@ -415,10 +415,8 @@ public final class SessionMerge {
                 OwnDirectory.createPrivate(dir);
                 HostFile.at(dir.resolve(key(name, incarnation) + ".json"))
                         .remadeWhenLost().notFollowingLinks().ownerOnly().replace(json);
-            } catch (HostFile.Failure e) {
-                // It names the file and what fixes it
-                failed.accept(e.getMessage());
             } catch (IOException | RuntimeException e) {
+                // A HostFile.Failure's message names the file and what fixes it; the prefix says whose summary it was
                 failed.accept("Could not keep " + name + "'s merged summary: " + e.getMessage());
             }
         }

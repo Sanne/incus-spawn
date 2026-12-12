@@ -240,7 +240,7 @@ class SessionMergeTest {
     }
 
     @Test
-    void aSummaryThatCannotBeKeptSaysWhatHostFileSaysAsItIs() throws Exception {
+    void aSummaryThatCannotBeKeptNamesItsInstanceAndSaysWhatHostFileSays() throws Exception {
         org.junit.jupiter.api.Assumptions.assumeFalse("root".equals(System.getProperty("user.name")),
                 "root is refused nothing by a mode");
         var summaries = Files.createDirectories(dir.resolve("summaries"));
@@ -254,7 +254,8 @@ class SessionMergeTest {
             Files.setPosixFilePermissions(summaries, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
         }
         assertEquals(1, failed.size(), failed.toString());
-        assertTrue(failed.getFirst().startsWith("isx could not write " + summaries.toRealPath()), failed.getFirst());
+        assertTrue(failed.getFirst().startsWith("Could not keep dev-2's merged summary: isx could not write " + summaries.toRealPath()),
+                failed.getFirst());
         assertTrue(failed.getFirst().contains("Run chmod u+rwx"), failed.getFirst());
     }
 
