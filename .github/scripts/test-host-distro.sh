@@ -277,7 +277,7 @@ instance() {
     check "it clones from GitHub" clones_from_github "$INSTANCE"
     incus file push "$HERE/test-instance.sh" "$INSTANCE/tmp/"
     # Sections 1 to 6b less GitHub's interception: Maven through the proxy, sudo, systemd, /tmp on
-    # disk, DNS, login shell, agent context. The later ones need the native job's fixtures.
+    # disk, a noatime root, DNS, login shell, agent context. The later ones need the native job's fixtures.
     check "the instance checks pass" instance_checks_pass
     finish
 }
