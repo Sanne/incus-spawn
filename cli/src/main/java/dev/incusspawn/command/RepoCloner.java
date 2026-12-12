@@ -494,14 +494,20 @@ class RepoCloner {
         }
     }
 
-    /** {@link #settleIndexes}'s script: the wait is bounded, should the clock be behind an index. */
+    /**
+     * {@link #settleIndexes}'s script: the wait is bounded, should the clock be behind an index.
+     * It waits until a tenth of a second past the index's second, not just into the next one: a
+     * file's time comes from the kernel's coarse clock, a tick or more behind what {@code date}
+     * reads, so an index written just as {@code date} turns the second can still get the old one
+     * (#3169).
+     */
     static String settleIndexScript(List<String> paths) {
         var dirs = String.join(" ", paths.stream().map(Container::shellQuote).toList());
         return """
                 m=0
                 for d in %s; do t=$(stat -c %%Y "$d/.git/index" 2>/dev/null) && [ "$t" -gt "$m" ] && m=$t; done
                 i=0
-                while [ "$(date +%%s)" -le "$m" ] && [ "$i" -lt 15 ]; do sleep 0.1; i=$((i+1)); done
+                while [ "$(date +%%s%%3N)" -lt "$((m * 1000 + 1100))" ] && [ "$i" -lt 15 ]; do sleep 0.1; i=$((i+1)); done
                 for d in %s; do [ -f "$d/.git/index" ] && git -C "$d" update-index -q --refresh >/dev/null 2>&1; done
                 true
                 """.formatted(dirs, dirs);

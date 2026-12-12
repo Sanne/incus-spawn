@@ -789,6 +789,7 @@ So the read never refreshes an index, and Git would hash every file it cannot vo
 Two things made that every file of a pre-cloned repository.
 A clone writes its index in the second it checks out most of its files, and Git holds an entry as unproven while the file is not older than the index.
 So the build refreshes each clone's index once the clock has left that second (`RepoCloner.settleIndexes`), waiting at most a second and a half for the whole build.
+It waits until a tenth of a second past that second, since a file's time comes from the kernel's coarse clock, a tick or more behind the one `date` reads (#3169).
 And every branch is a copy-on-write copy whose files are on another device than the index recorded, so the read runs `git status` with `core.checkStat=minimal`.
 That compares only the size and the whole seconds of mtime and ctime, since `core.trustCtime` stays on.
 What that gives up: a file replaced by one of the same size, within the same seconds of mtime and ctime as the index recorded, is not seen as changed.
