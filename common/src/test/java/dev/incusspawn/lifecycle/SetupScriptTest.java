@@ -276,6 +276,31 @@ class SetupScriptTest {
         return process.waitFor();
     }
 
+    /**
+     * A tool's ready check runs inside a quoted {@code sh -c} under {@code timeout}, so a check
+     * holding single quotes must reach the guest's shell intact: run as written, and once it
+     * passes the script goes on at once rather than waiting out the tool's limit.
+     */
+    @Test
+    void aReadyCheckWithQuotesRunsAsWrittenAndEndsTheWaitAtOnce(@TempDir Path stubs) throws Exception {
+        stub(stubs, "chown", "exit 0");
+        // The guest's coreutils timeout, which a macOS host lacks: runs what follows its limits
+        stub(stubs, "timeout", "[ \"$1\" = -k ] && shift 2; shift; exec \"$@\"");
+        var marker = stubs.resolve("ready-ran");
+        var ready = "touch '" + marker + "' && test 'a b' = 'a b'";
+        var tool = new dev.incusspawn.tool.ToolDef();
+        tool.setReady(ready);
+        var buildSource = new dev.incusspawn.config.BuildSource(Map.of(), Map.of("t", tool), null, null).toJson();
+        var script = RuntimeSetup.buildSetupScript(prefetched(null), buildSource, NetworkMode.AIRGAP, List.of());
+
+        long start = System.nanoTime();
+        assertEquals(0, run(script, stubs), script);
+        long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+
+        assertTrue(Files.exists(marker), "the check ran as written: " + script);
+        assertTrue(elapsed < RuntimeSetup.TOOL_READY_WAIT.toMillis() / 3, "took " + elapsed + " ms: " + script);
+    }
+
     @Test
     void airgapSkipsTheNetworkWait() {
         var script = RuntimeSetup.buildSetupScript(prefetched(null), null, NetworkMode.AIRGAP, List.of());

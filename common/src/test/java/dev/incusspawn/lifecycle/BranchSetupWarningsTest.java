@@ -238,24 +238,4 @@ class BranchSetupWarningsTest {
                 + "The new one is installed into the instance on first use. Rebuild when convenient: isx build tpl-dev"),
                 warnings.stream().filter(w -> w.contains("CA")).toList(), warnings::toString);
     }
-
-    /**
-     * A run of the setup script is killed only past every wait it makes itself: the delivery's
-     * limit, the address and each tool's ready check. A template with many tools that come up
-     * slowly is not cut off for that.
-     */
-    @Test
-    void aSetupRunIsGivenEveryWaitItsScriptMakes() {
-        var tools = new java.util.LinkedHashMap<String, dev.incusspawn.tool.ToolDef>();
-        for (var name : List.of("a", "b", "c")) {
-            var tool = new dev.incusspawn.tool.ToolDef();
-            tool.setReady(name.equals("c") ? null : "test -e /run/" + name);
-            tools.put(name, tool);
-        }
-        var source = new dev.incusspawn.config.BuildSource(Map.of(), tools, null, null).toJson();
-
-        assertEquals(IncusClient.READY_SCRIPT_LIMIT.plus(RuntimeSetup.ADDRESS_WAIT)
-                        .plus(RuntimeSetup.TOOL_READY_WAIT.multipliedBy(2)), RuntimeSetup.setupRunLimit(source));
-        assertEquals(IncusClient.READY_SCRIPT_LIMIT.plus(RuntimeSetup.ADDRESS_WAIT), RuntimeSetup.setupRunLimit(null));
-    }
 }

@@ -90,7 +90,8 @@ public final class McpClientRegistration {
      * has removed it. Read as a file, never through {@code claude mcp get}, which connects to the
      * server.
      *
-     * <p>The file is the agent's, read by root in an exec whose limit is minutes long, so the
+     * <p>The file is the agent's, read by root in an exec whose limit,
+     * {@link dev.incusspawn.incus.IncusClient#READY_SCRIPT_LIMIT}, is far longer, so the
      * read is bounded in both time and size: the agent may put a FIFO there (after the regular
      * file test as easily as before it), a link to a device, or a sparse file of any size. A
      * read cut short answers "no entry", which costs a re-registration, never a hang.

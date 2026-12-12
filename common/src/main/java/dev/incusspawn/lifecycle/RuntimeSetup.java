@@ -127,8 +127,15 @@ public final class RuntimeSetup {
     /** The longest the setup script waits for the instance's address, polling every 50 ms. */
     static final Duration ADDRESS_WAIT = Duration.ofSeconds(15);
 
-    /** The longest the setup script waits for each tool's {@code ready} check, polling every 200 ms. */
+    /**
+     * The longest the setup script waits for each tool's {@code ready} check, polling every
+     * 200 ms. The check's own run time counts: {@code timeout} ends the wait, a slow check
+     * included, and kills what is left {@link #TOOL_READY_KILL_GRACE} later.
+     */
     static final Duration TOOL_READY_WAIT = Duration.ofSeconds(15);
+
+    /** How long a tool's ready wait has to end after {@code timeout}'s TERM, before its KILL. */
+    static final Duration TOOL_READY_KILL_GRACE = Duration.ofSeconds(1);
 
     /**
      * How long one run of the setup script may take before it is killed: the delivery's limit,
@@ -138,7 +145,8 @@ public final class RuntimeSetup {
         var buildSource = BuildSource.fromJson(buildSourceJson);
         long tools = buildSource == null ? 0 : buildSource.getTools().values().stream()
                 .filter(tool -> tool.getReady() != null && !tool.getReady().isBlank()).count();
-        return IncusClient.READY_SCRIPT_LIMIT.plus(ADDRESS_WAIT).plus(TOOL_READY_WAIT.multipliedBy(tools));
+        return IncusClient.READY_SCRIPT_LIMIT.plus(ADDRESS_WAIT)
+                .plus(TOOL_READY_WAIT.plus(TOOL_READY_KILL_GRACE).multipliedBy(tools));
     }
 
     /**
@@ -260,9 +268,12 @@ public final class RuntimeSetup {
         if (buildSource != null) {
             for (var tool : buildSource.getTools().values()) {
                 if (tool.getReady() == null || tool.getReady().isBlank()) continue;
-                sb.append("; i=0; while ! (").append(tool.getReady())
-                  .append(") >/dev/null 2>&1; do i=$((i+1)); [ $i -ge ").append(TOOL_READY_WAIT.toMillis() / 200)
-                  .append(" ] && break; sleep 0.2; done");
+                // Bounded by time, the check's own runs included, so setupRunLimit covers it;
+                // a tool not ready in time does not fail the script, as before
+                var wait = "while ! (" + tool.getReady() + ") >/dev/null 2>&1; do sleep 0.2; done";
+                sb.append("; timeout -k ").append(TOOL_READY_KILL_GRACE.toSeconds()).append(' ')
+                  .append(TOOL_READY_WAIT.toSeconds()).append(" sh -c ").append(Container.shellQuote(wait))
+                  .append(" || true");
             }
         }
         return sb.toString();
@@ -279,9 +290,9 @@ public final class RuntimeSetup {
             var gw = java.net.InetAddress.ofLiteral(staticGateway.strip()).getHostAddress();
             // Bounded like ProxyConfig.readResolvConf: root in the guest may have put a FIFO or a
             // link to an endless file there, and this runs in every start's readiness exec, whose
-            // limit is minutes long (IncusClient.READY_SCRIPT_LIMIT). A read cut short is rewritten like any wrong file, only
-            // once rm removed it, so a FIFO rm cannot remove (one bind-mounted there) is never
-            // opened for a write, which would block as long as the read.
+            // limit, IncusClient.READY_SCRIPT_LIMIT, is far longer. A read cut short is rewritten
+            // like any wrong file, only once rm removed it, so a FIFO rm cannot remove (one
+            // bind-mounted there) is never opened for a write, which would block as long as the read.
             return "timeout 5 head -c 4096 /etc/resolv.conf 2>/dev/null"
                     + " | grep -qxF 'nameserver " + gw + "'"
                     + " || { rm -f /etc/resolv.conf && printf 'nameserver %s\\n' '" + gw + "' > /etc/resolv.conf; }";
