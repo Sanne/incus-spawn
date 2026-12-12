@@ -690,6 +690,21 @@ The open channel goes to `sendFile(FileChannel)`, which `CachedFile.send` closes
 What it gives up: that overload is marked `@Unstable` in Vert.x 5, so a Vert.x upgrade may change it, and a hit without a worker step of its own takes one more hop to a worker and back.
 The event loop still reads the open file's size and, under TLS, the bytes it sends.
 
+**A cached artifact is opened for a serve only by its store** (`VerifiedArtifactStore.openForServe`, #3166).
+A Maven, Gradle or npm request judges a copy first: from its stored checksum, an answer from upstream, or its own import.
+Another request may evict or replace that copy before this one opens it.
+An open file stays readable after it is unlinked, so only the open settles which bytes go out.
+The store opens the file and then checks that it is still the copy judged, so a copy gone or replaced by then is a miss.
+Upstream then answers for the artifact, and a checksum header never goes out over bytes it does not describe (#3165).
+One serve judges no copy: while upstream cannot be asked, the copy cached at the open goes out unconfirmed and with no checksum header (`openCurrentForServe`), since every cached copy was verified when it was committed.
+A copy that is there but cannot be read is answered by upstream too, for Maven and Gradle as for npm.
+The same race had been fixed once per serve path, three times (#3109, #3126, #3165).
+So `CachedCopyOpenGateTest` fails a file the proxy opens as a channel or a stream outside the store, unless its list names that call with a reason.
+It does not check a whole-file read (`Files.readAllBytes`, `readString`), which the proxy uses for the small files beside a copy, such as its stored checksum.
+What it gives up: Maven and Gradle once answered `500 Cache read error` for an unreadable copy, and now only a trace line names it.
+For them the fallback is a download, whose commit replaces the unreadable file when its directory is writable, so the next request is a hit again.
+An npm tarball is relayed uncached instead, so it, like a copy in a directory the proxy cannot write, is fetched from upstream on every request until someone repairs the file.
+
 **Container image manifests** (#2306): Docker Hub counts a pull per manifest `GET`, never a `HEAD` and never a blob.
 Its limit is 100 pulls per 6 hours per IPv4 address or IPv6 /64 for anonymous pulls and 200 for a personal account, and a multi-arch image counts once per platform it fetches ([Docker's documentation](https://docs.docker.com/docker-hub/usage/pulls/), read 2026-11).
 A blob cache alone saves bandwidth but not one counted pull, and a throttled pull of a fully cached image still fails at its manifest.
