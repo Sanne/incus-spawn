@@ -52,6 +52,22 @@ class UnixSocketTransportTest {
     }
 
     @Test
+    void onMacOsAChannelToIncusAsksForTheLargerSendBuffer() throws IOException {
+        try (var mac = UnixSocketTransport.openChannel(true);
+             var other = UnixSocketTransport.openChannel(false);
+             var asked = java.nio.channels.SocketChannel.open(java.net.StandardProtocolFamily.UNIX);
+             var plain = java.nio.channels.SocketChannel.open(java.net.StandardProtocolFamily.UNIX)) {
+            asked.setOption(java.net.StandardSocketOptions.SO_SNDBUF, UnixSocketTransport.MAC_SEND_BUFFER);
+            // The kernel reports the size it granted (Linux doubles it), so compare like with like.
+            assertEquals(asked.getOption(java.net.StandardSocketOptions.SO_SNDBUF),
+                    mac.getOption(java.net.StandardSocketOptions.SO_SNDBUF));
+            assertEquals(plain.getOption(java.net.StandardSocketOptions.SO_SNDBUF),
+                    other.getOption(java.net.StandardSocketOptions.SO_SNDBUF),
+                    "off macOS the kernel's default send buffer is left alone");
+        }
+    }
+
+    @Test
     void aResponseHeadCostsNoReadPerByte() throws IOException {
         var head = new StringBuilder("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n");
         for (int i = 0; i < 10; i++) head.append("X-Header-").append(i).append(": some value\r\n");
