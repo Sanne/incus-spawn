@@ -2423,5 +2423,7 @@ Reading it:
   The relay is not bound by its CPU there: 730 ms per GiB over about 1.4 s is about half a core.
 - **The client's send buffer saves the launcher CPU on an upload, not time through Incus.** At 64 KiB the launcher took 28% less CPU per GiB uploaded on both paths, and the relay and vsock alone ran 7% faster; through Incus the rate did not move.
   That matches what the relay's own send buffer does for a download, and isx now sets that size on its own sockets to Incus (#3181, design/macos-and-vms.md "macOS vsock robustness").
+  Through isx itself (`IncusApi.filePush` of a 1 GiB file, the JVM build of PR #3183 against its parent, five rounds alternating, 15 pushes each, on 2026-12-12 with the load average at 4 to 5), the launcher took 510 ms of CPU per GiB (500-530) against 610 (600-620), 16% less, at 433 MiB/s on both sides (423-443 against 417-446).
+  isx streams a file with less launcher CPU than the Python client at the default size to begin with, so it gains less than that client's 28%; the channel reads back 65536 bytes on macOS, against 8192 by default.
 - **splice saves nothing through the real path.** With vsock on one side, the forwarder spends about 130 ms of CPU per GiB downloaded and 440 uploaded, against 80 ms in the Unix-socket harness, and splice saves none of it; a short connection costs it about 20% more CPU.
   A hybrid that moves a connection to splice only after it has carried some data was not built: with no saving on bulk transfers, there is nothing for it to keep.
