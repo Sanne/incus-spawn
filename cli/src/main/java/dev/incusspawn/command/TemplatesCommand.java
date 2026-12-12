@@ -24,6 +24,7 @@ import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Output;
 import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.util.Report;
+import dev.incusspawn.util.Subprocess;
 import org.aesh.command.CommandDefinition;
 import org.aesh.command.CommandResult;
 import org.aesh.command.option.Argument;
@@ -841,9 +842,22 @@ public class TemplatesCommand extends BaseCommand {
         var editor = resolveEditor();
         var parts = new ArrayList<>(List.of(WHITESPACE.split(editor)));
         parts.add(file.toString());
-        var pb = new ProcessBuilder(parts);
-        pb.inheritIO();
-        return pb.start().waitFor();
+        var outcome = Subprocess.interactive(parts)
+                .unbounded("a person's editor runs until they close it").wholeTerminal().run();
+        return switch (outcome) {
+            case Subprocess.Outcome.Exited exited -> exited.code();
+            case Subprocess.Outcome.FailedToStart f -> throw f.cause();
+            // Never with no limit and no cancel; an interrupt ends the loop that asked, as the exception that carries it
+            case Subprocess.Outcome.TimedOut t -> throw stopped();
+            case Subprocess.Outcome.Cancelled c -> throw stopped();
+            case Subprocess.Outcome.Interrupted i -> throw stopped();
+        };
+    }
+
+    /** The editor was stopped: clears the interrupt flag Subprocess set again, since the exception now carries the interrupt. */
+    private static InterruptedException stopped() {
+        Thread.interrupted();
+        return new InterruptedException("the editor was stopped");
     }
 
     /**

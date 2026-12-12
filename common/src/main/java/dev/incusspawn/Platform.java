@@ -10,7 +10,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
 /**
@@ -92,21 +91,19 @@ public final class Platform {
      * Uses {@code osascript} on macOS, {@code notify-send} on Linux.
      */
     public static void sendNotification(String title, String message) {
-        try {
-            ProcessBuilder pb;
-            if (isMacOS()) {
-                var script = "display notification " + osascriptQuote(message)
-                        + " with title " + osascriptQuote(title)
-                        + " sound name \"Ping\"";
-                pb = new ProcessBuilder("osascript", "-e", script);
-            } else if (isLinux()) {
-                pb = new ProcessBuilder("notify-send", "--app-name=isx", "--urgency=critical", title, message);
-            } else {
-                return;
-            }
-            pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
-            pb.redirectError(ProcessBuilder.Redirect.DISCARD);
-            pb.start();
+        List<String> command;
+        if (isMacOS()) {
+            var script = "display notification " + osascriptQuote(message)
+                    + " with title " + osascriptQuote(title)
+                    + " sound name \"Ping\"";
+            command = List.of("osascript", "-e", script);
+        } else if (isLinux()) {
+            command = List.of("notify-send", "--app-name=isx", "--urgency=critical", title, message);
+        } else {
+            return;
+        }
+        try (var notifier = Subprocess.launch(command).noInput().discard().start()) {
+            notifier.detach("a notification is shown, never waited for");
         } catch (IOException e) {
             BuildOutput.warn("Desktop notification failed: " + e.getMessage());
         }
@@ -115,6 +112,9 @@ public final class Platform {
     private static String osascriptQuote(String s) {
         return "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
     }
+
+    /** How long {@link #openUrl} waits for the opener's exit code before trusting it launched the browser. */
+    private static final Duration OPENER_ANSWER = Duration.ofSeconds(3);
 
     /**
      * Best-effort open of a URL in the host's default browser via the platform opener
@@ -131,19 +131,14 @@ public final class Platform {
         if (opener == null) {
             return false;
         }
-        try {
-            var pb = new ProcessBuilder(opener, url);
-            pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
-            pb.redirectError(ProcessBuilder.Redirect.DISCARD);
-            var p = pb.start();
-            if (p.waitFor(3, TimeUnit.SECONDS)) {
-                return p.exitValue() == 0;
-            }
+        try (var p = Subprocess.launch(List.of(opener, url)).noInput().discard().start()) {
+            var exit = p.exitWithin(OPENER_ANSWER);
+            if (exit.isPresent()) return exit.getAsInt() == 0;
+            // Interrupted: closing stops the opener
+            if (Thread.currentThread().isInterrupted()) return false;
             // Still running: the handler launched but the opener is blocking on it. Treat as success.
+            p.detach("some xdg-open setups wait until the browser they opened exits");
             return true;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return false;
         } catch (IOException e) {
             return false;
         }

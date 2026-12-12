@@ -141,10 +141,12 @@ class RawOutputGateTest {
 
     /** A child process that inherits stdout or stderr prints past the bound output, as a raw print does. */
     private static final Pattern INHERITS_TERMINAL = Pattern.compile("(?:\\.\\s*inheritIO\\s*\\(|::\\s*inheritIO\\b)|\\bRedirect\\s*\\.\\s*INHERIT\\b"
+            + "|\\bSubprocess\\s*\\.\\s*interactive\\b"
             + "|\\bimport\\s+static\\s+java\\.lang\\.ProcessBuilder\\s*\\.\\s*Redirect\\s*\\.\\s*\\*\\s*;");
 
     /** Who may hand a child process the terminal, each with why. */
     private static final Map<String, String> MAY_INHERIT_TERMINAL = Map.ofEntries(
+            Map.entry("common/src/main/java/dev/incusspawn/util/Subprocess.java", "interactive(), which the files named here call to hand a child the terminal"),
             Map.entry("common/src/main/java/dev/incusspawn/incus/IncusApi.java", "sets the terminal raw for an interactive shell"),
             Map.entry("common/src/main/java/dev/incusspawn/util/TerminalProgress.java", "asks stty for the terminal's size, on stdin alone"),
             Map.entry("common/src/main/java/dev/incusspawn/tool/YamlToolAction.java", "runs a tool's command once BuildOutput.releaseTerminal() hands it over"),
@@ -250,7 +252,7 @@ class RawOutputGateTest {
                     String s = "Redirect.INHERIT";
                     void f() {
                         new ProcessBuilder(c).inheritIO().start(); Optional.of(pb).map(ProcessBuilder::inheritIO);
-                        pb.redirectError(ProcessBuilder.Redirect . INHERIT);
+                        pb.redirectError(ProcessBuilder.Redirect . INHERIT); Subprocess . interactive(List.of("vi"));
                         pb.redirectOutput(Redirect.PIPE);
                         var t = Path.of("/dev/tty"); var o = new FileOutputStream("/dev/stderr");
                         var p = Path.of("/proc/self/fd/1"); var q = Path.of("/dev/fd/10"); var d = Path.of("/dev/null");
@@ -267,7 +269,7 @@ class RawOutputGateTest {
                 }
                 import static java.lang.ProcessBuilder.Redirect.*;
                 """;
-        assertEquals(List.of(5, 5, 6, 21), lines(INHERITS_TERMINAL, blank(source)));
+        assertEquals(List.of(5, 5, 6, 6, 21), lines(INHERITS_TERMINAL, blank(source)));
         assertEquals(List.of(Map.entry(8, "/dev/tty"), Map.entry(8, "/dev/stderr"), Map.entry(9, "/proc/self/fd/1"),
                 Map.entry(10, "/dev/tty"), Map.entry(12, "/dev/stderr"), Map.entry(12, "/dev/console"),
                 Map.entry(13, "/dev/tty"), Map.entry(16, "/proc/thread-self/fd/2"), Map.entry(16, "/dev/tty"),

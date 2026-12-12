@@ -1,9 +1,9 @@
 package dev.incusspawn.command;
 
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.Subprocess;
 import org.aesh.command.CommandResult;
 
-import java.io.IOException;
 import java.util.List;
 
 /** Follows a log on the terminal for the commands that show one: {@code isx proxy logs}, {@code isx vm console}. */
@@ -18,22 +18,20 @@ final class LogFollower {
      */
     static CommandResult follow(List<String> command, String failure) {
         // The follower inherits the terminal: only the CLI runs this, and nothing else prints meanwhile
-        Process follower = null;
-        try {
-            var pb = new ProcessBuilder(command);
-            pb.inheritIO();
-            follower = pb.start();
-            return CommandResult.valueOf(followed(follower.waitFor()));
-        } catch (InterruptedException e) {
-            // Nothing interrupts this thread; were it, the log was shown until then, and the
-            // follower must not go on writing to the terminal under whatever runs next
-            follower.destroy();
-            Thread.currentThread().interrupt();
-            return CommandResult.SUCCESS;
-        } catch (IOException e) {
-            BuildOutput.error(failure + ": " + e.getMessage());
-            return CommandResult.valueOf(1);
-        }
+        var outcome = Subprocess.interactive(command)
+                .unbounded("follows the log until the person stops it").wholeTerminal().run();
+        return switch (outcome) {
+            case Subprocess.Outcome.Exited exited -> CommandResult.valueOf(followed(exited.code()));
+            case Subprocess.Outcome.FailedToStart f -> {
+                BuildOutput.error(failure + ": " + f.cause().getMessage());
+                yield CommandResult.valueOf(1);
+            }
+            // Nothing cancels or interrupts this thread; were it, the log was shown until then, and
+            // the follower, stopped, does not go on writing to the terminal under whatever runs next
+            case Subprocess.Outcome.TimedOut t -> CommandResult.SUCCESS;
+            case Subprocess.Outcome.Cancelled c -> CommandResult.SUCCESS;
+            case Subprocess.Outcome.Interrupted i -> CommandResult.SUCCESS;
+        };
     }
 
     /**

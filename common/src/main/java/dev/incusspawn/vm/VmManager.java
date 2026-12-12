@@ -11,6 +11,7 @@ import dev.incusspawn.util.CpuInfo;
 import dev.incusspawn.util.HostLock;
 import dev.incusspawn.util.HostPath;
 import dev.incusspawn.util.OwnSession;
+import dev.incusspawn.util.Subprocess;
 import dev.incusspawn.Platform;
 import dev.incusspawn.Warnings;
 import dev.incusspawn.util.SystemTrust;
@@ -1245,7 +1246,7 @@ public final class VmManager {
         // opens that one itself, non-append, for the VM's console, and a second, append-mode
         // writer on the same file corrupts both (#971 review). Its own lines (a wake, the guest's
         // clock, a relay's complaint) and perl's, should the exec into it fail, go there.
-        long pid = launchInOwnSession(cmd, LAUNCHER, Environment.launcherLogFile(), Environment.vmPidFile()).pid();
+        long pid = launchInOwnSession(cmd, LAUNCHER, Environment.launcherLogFile(), Environment.vmPidFile());
         dev.incusspawn.ClientLog.debug("Started " + LAUNCHER + " (pid=" + pid + ")");
         BuildOutput.stepDone(startedDetail(OwnSession.available()));
     }
@@ -1309,26 +1310,14 @@ public final class VmManager {
 
     /** {@link #launcherNosync(Path)}, waiting at most {@code wait} for the answer. */
     static Nosync launcherNosync(Path launcher, Duration wait) {
-        try {
-            var pb = new ProcessBuilder(launcher.toString(), "--disk-nosync", "/dev/null");
-            pb.redirectErrorStream(true);
-            pb.redirectInput(ProcessBuilder.Redirect.from(new java.io.File("/dev/null")));
-            var process = pb.start();
-            try (var out = process.getInputStream()) {
-                if (!process.waitFor(wait.toMillis(), TimeUnit.MILLISECONDS)) {
-                    process.destroyForcibly();
-                    return Nosync.UNANSWERED;
-                }
-                var said = new String(out.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-                return process.exitValue() == 64 && said.contains(NOSYNC_UNKNOWN) ? Nosync.REFUSED : Nosync.READ;
-            }
-        } catch (IOException e) {
-            return Nosync.UNANSWERED;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return Nosync.UNANSWERED;
-        }
+        var outcome = Subprocess.command(List.of(launcher.toString(), "--disk-nosync", "/dev/null"))
+                .timeout(wait).noInput().merged(NOSYNC_ANSWER).run();
+        if (!(outcome instanceof Subprocess.Outcome.Exited exited)) return Nosync.UNANSWERED;
+        return exited.code() == 64 && exited.out().stdout().contains(NOSYNC_UNKNOWN) ? Nosync.REFUSED : Nosync.READ;
     }
+
+    /** What {@link #launcherNosync} keeps of the launcher's answer: its usage error is a line or two. */
+    private static final int NOSYNC_ANSWER = 16 * 1024;
 
     /**
      * Starts the VM's hypervisor as the leader of a session of its own ({@link OwnSession}), output
@@ -1341,20 +1330,18 @@ public final class VmManager {
      * launchd kills whatever is left in a job's process group once the job exits, which is what
      * the launch agent's {@code isx vm start} does as soon as the VM is up (#971).
      */
-    static Process launchInOwnSession(List<String> cmd, String program, Path log, Path pidFile) throws IOException {
-        var pb = OwnSession.apply(new ProcessBuilder(cmd));
-        pb.redirectOutput(ProcessBuilder.Redirect.appendTo(log.toFile()));
-        pb.redirectErrorStream(true);
-        var process = pb.start();
-        try {
-            awaitExec(process, program);
-            Files.writeString(pidFile, String.valueOf(process.pid()));
-        } catch (IOException e) {
-            // Nothing was recorded, so nothing else will ever find this process to stop it.
-            process.destroyForcibly();
-            throw new IOException(e.getMessage() + " (see " + log + ")", e);
+    static long launchInOwnSession(List<String> cmd, String program, Path log, Path pidFile) throws IOException {
+        try (var launched = Subprocess.launch(cmd).noInput().appendTo(log).ownSession().start()) {
+            try {
+                awaitExec(launched, program);
+                Files.writeString(pidFile, String.valueOf(launched.handle().pid()));
+            } catch (IOException e) {
+                // Nothing was recorded, so nothing else will ever find this process to stop it: closing does
+                throw new IOException(e.getMessage() + " (see " + log + ")", e);
+            }
+            launched.detach("the VM outlives the command that starts it; its recorded pid is how isx stops it");
+            return launched.handle().pid();
         }
-        return process;
     }
 
     /**
@@ -1373,13 +1360,12 @@ public final class VmManager {
      * files, so the pid must not be recorded before the exec; and an exec that fails, which {@code ProcessBuilder}
      * used to report itself, now shows only as the wrapper exiting.
      */
-    static void awaitExec(Process process, String program) throws IOException {
+    static void awaitExec(Subprocess.Running process, String program) throws IOException {
         Optional<String> last = Optional.empty();
         for (int i = 0; i < 100; i++) {
-            if (!process.isAlive()) {
-                throw new IOException(program + " could not be started (exit " + process.exitValue() + ")");
-            }
-            last = process.info().command();
+            var exit = process.exitWithin(Duration.ZERO);
+            if (exit.isPresent()) throw new IOException(program + " could not be started (exit " + exit.getAsInt() + ")");
+            last = process.handle().info().command();
             if (last.map(c -> c.contains(program)).orElse(false)) return;
             try {
                 Thread.sleep(20);
