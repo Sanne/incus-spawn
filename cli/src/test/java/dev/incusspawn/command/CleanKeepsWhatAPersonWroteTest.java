@@ -77,6 +77,9 @@ class CleanKeepsWhatAPersonWroteTest {
         var archive = archives.getFirst();
         assertTrue(archive.getFileName().toString().matches("isx-config-backup-\\d{8}-\\d{6}\\.tar\\.gz"), archive.toString());
         assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(archive)));
+        try (var beside = Files.list(archive.getParent())) {
+            assertEquals(List.of(archive), beside.toList(), "no scratch file or second copy is left beside it");
+        }
         assertTrue(out.contains(archive.toString()), out);
         assertTrue(out.contains("It holds your credentials"), out);
         var entries = entries(archive);

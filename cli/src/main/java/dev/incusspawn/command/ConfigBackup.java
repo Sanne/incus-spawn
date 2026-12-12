@@ -3,6 +3,7 @@ package dev.incusspawn.command;
 import dev.incusspawn.Environment;
 import dev.incusspawn.FileTrees;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.HostFile;
 import dev.incusspawn.util.Subprocess;
 
 import java.io.IOException;
@@ -10,7 +11,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -102,28 +102,35 @@ final class ConfigBackup {
      */
     void write() throws IOException {
         BuildOutput.stepStart("Writing the backup " + file);
-        Path list = null;
+        Path archive = null;
         var created = false;
         try {
-            Files.createFile(file, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
-            created = true;
-            list = Files.createTempFile("isx-backup-members", ".list");
+            // tar fills a scratch file beside it, owner-only from its creation (createTempFile's 0600),
+            // which HostFile then syncs and links into place, never over a file: no reader finds half an
+            // archive at the backup's name, and a power loss never keeps the deletion but not the backup.
+            // Not hidden: a scratch file a kill left holds the credentials too, so the person must see it
+            archive = Files.createTempFile(file.getParent(), file.getFileName() + ".", ".partial");
             var parent = configDir.getParent();
             var names = new StringBuilder();
             for (var member : members) names.append(parent.relativize(member)).append('\0');
-            Files.writeString(list, names, StandardCharsets.UTF_8);
-            // To stdout, so the file created above for its owner alone is the one written
-            run(tar(List.of("-czf", "-", "-C", parent.toString(), "--null", "-T", list.toString())).toFile(file, TAR_MESSAGES), true);
-            run(tar(List.of("-tzf", file.toString())).toFile(DEV_NULL, TAR_MESSAGES), false);
+            // The names on stdin, so nothing but the archive is written
+            run(tar(List.of("-czf", "-", "-C", parent.toString(), "--null", "-T", "-"),
+                    names.toString().getBytes(StandardCharsets.UTF_8)).toFile(archive, TAR_MESSAGES), true);
+            // Linked into place itself, never copied: no second, hidden copy and no second archive's space
+            created = HostFile.at(file).durable().notFollowingLinks().ownerOnly().createOnceFrom(archive);
+            if (!created) throw new IOException(file + " already exists, and a backup never replaces a file");
+            run(tar(List.of("-tzf", file.toString()), null).toFile(DEV_NULL, TAR_MESSAGES), false);
             if (Files.size(file) == 0) throw new IOException("tar wrote an empty archive");
         } catch (IOException e) {
             // Only the file this call created: one that was already there is not ours to remove
             if (created) Files.deleteIfExists(file);
             BuildOutput.stepBreak();
-            throw new IOException("the backup " + file + " could not be written (" + e.getMessage()
-                    + "), so nothing was deleted. Pass --no-backup to go on without one.", e);
+            // A HostFile.Failure names the file and the command that fixes it
+            var why = e instanceof HostFile.Failure ? e.getMessage() + " So"
+                    : "the backup " + file + " could not be written (" + e.getMessage() + "), so";
+            throw new IOException(why + " nothing was deleted. Pass --no-backup to go on without one.", e);
         } finally {
-            if (list != null) Files.deleteIfExists(list);
+            if (archive != null) Files.deleteIfExists(archive);
         }
         BuildOutput.stepDone();
     }
@@ -132,13 +139,13 @@ final class ConfigBackup {
     /** The most of tar's messages kept for the error. */
     private static final int TAR_MESSAGES = 64 * 1024;
 
-    /** tar with {@code args}, reading nothing, at the output stage. */
-    private static Subprocess.OutputStage tar(List<String> args) {
+    /** tar with {@code args}, reading {@code input}, or nothing when it is null, at the output stage. */
+    private static Subprocess.OutputStage tar(List<String> args, byte[] input) {
         var command = new ArrayList<String>(List.of("tar"));
         command.addAll(args);
-        return Subprocess.command(command)
-                .unbounded("reads only the local config directory, so it ends by itself; a limit would refuse a large one")
-                .noInput();
+        var limited = Subprocess.command(command)
+                .unbounded("reads only the local config directory, so it ends by itself; a limit would refuse a large one");
+        return input == null ? limited.noInput() : limited.input(input);
     }
 
     /** GNU tar's report of a file written while it was read, such as a certificate the proxy added. */
