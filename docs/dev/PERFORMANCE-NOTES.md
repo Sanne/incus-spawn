@@ -2515,13 +2515,14 @@ Throughput in MiB/s, launcher CPU in ms per GiB, guest CPU as a share of one CPU
 | Homebrew 0.6.3, 4 vCPUs | relay + vsock | 699 (685-709) | 760 | 0.24 / 0.46 | 1402 (1345-1423) | 450 |
 | `main` | relay + vsock | 712 (685-722) | 700 | 0.51 / 0.52 | 1536 (1446-1545) | 390 |
 | `main` | Incus files API | 584 (570-612) | 700 | | 826 (777-850) | 380 |
-| this PR | relay + vsock | 1036 (996-1057) | 460 | 0.42 / 0.63 | 1521 (1442-1548) | 390 |
-| this PR | Incus files API | 792 (739-873) | 440 | | 814 (774-828) | 380 |
+| descriptor's buffer set (2fc34648f) | relay + vsock | 1036 (996-1057) | 460 | 0.42 / 0.63 | 1521 (1442-1548) | 390 |
+| descriptor's buffer set (2fc34648f) | Incus files API | 792 (739-873) | 440 | | 814 (774-828) | 380 |
 
 - **Item 1, the framework's descriptor: the cap on an upload.**
   `lsof` on `isx-vm` during an upload shows it as a Unix socket (`unix ->0x…`).
-  Giving it the same 64 KiB send buffer as the client socket (`Relay.hostBuffers(guest)`) made an upload about half again as fast on both paths and cut the launcher's CPU per GiB uploaded by a third, from 700 to 460 ms; downloads did not move.
-  The experiment build and this PR's head measured the same (1061 and 1036 MiB/s up), so the change is on this branch.
+  Giving it the same 64 KiB send buffer as the client socket (`Relay.hostBuffers(guest)`) made an upload about 45% faster on the relay and vsock alone (712 to 1036 MiB/s) and about 36% faster through Incus (584 to 792); downloads did not move.
+  It cut the launcher's CPU per GiB uploaded by a third, from 700 to 460 ms, with the client's send buffer at macOS's 8 KiB; with isx's 64 KiB client the descriptor's share is at most about 130 ms (item 1's reading), so isx saves less.
+  The experiment build and commit 2fc34648f, which makes the change, measured the same (1061 and 1036 MiB/s up).
   `testAGuestThatIsSlowToReadHasRoomQueuedForIt` holds it: a client gets 81,920 bytes out to a guest that has stopped reading, where it got 24,576 at 8 KiB (measured with the test's loop in a probe executable, since the Mac runner has no XCTest).
 - **Item 1, the guest's credit window: no gain.**
   Port 9998's 1 MiB window measured the same as 9999's 256 KiB in every run: 706 against 692 MiB/s up and 1422 against 1355 down before the change, 1060 against 1036 up after it, all inside each other's ranges.
