@@ -177,7 +177,7 @@ public final class RexIntegration implements HostIntegration {
             record(name, id);
             out.step(format("Added %s to Rex.", shown));
         } catch (IOException | RuntimeException e) {
-            out.warn(format("Could not add %s to Rex: %s", shown, lines(e.getMessage())));
+            IntegrationRecord.warn(out, e, format("Could not add %s to Rex", shown));
         }
     }
 
@@ -365,7 +365,7 @@ public final class RexIntegration implements HostIntegration {
         try {
             record(name, value);
         } catch (IOException | IllegalArgumentException e) {
-            out.warn(format("Could not record that %s is not added to Rex: %s", shown, lines(e.getMessage())));
+            IntegrationRecord.warn(out, e, format("Could not record that %s is not added to Rex", shown));
         }
     }
 

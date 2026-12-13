@@ -140,6 +140,41 @@ class ProxyServiceTest {
     }
 
     /**
+     * A directory a launch agent needs, such as the VM's log directory, that cannot be made is
+     * named itself, with what fixes its parent, never as the plist that comes after it (#3114).
+     */
+    @Test
+    void aDirectoryThatCannotBeMadeIsNamedItself() throws IOException {
+        org.junit.jupiter.api.Assumptions.assumeFalse("root".equals(System.getProperty("user.name")),
+                "root writes into a directory whatever its mode");
+        var parent = Files.createDirectory(tempDir.resolve("state"));
+        var logDir = parent.resolve("incus-spawn");
+        Files.setPosixFilePermissions(parent, java.nio.file.attribute.PosixFilePermissions.fromString("r-x------"));
+        try {
+            var failure = assertThrows(dev.incusspawn.util.HostFile.Failure.class, () -> ProxyService.makeDirectories(logDir));
+            assertTrue(failure.getMessage().startsWith("isx could not make " + parent.toRealPath().resolve("incus-spawn") + ":"),
+                    failure.getMessage());
+            assertTrue(failure.getMessage().contains("Run chmod u+rwx '" + parent.toRealPath() + "'"), failure.getMessage());
+        } finally {
+            Files.setPosixFilePermissions(parent, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+        }
+    }
+
+    /** A crash's copy of the start script, an hour old, is removed at the next write (#3114). */
+    @Test
+    void aCrashsCopyOfTheStartScriptIsRemovedAtTheNextWrite() throws IOException {
+        var script = tempDir.resolve("proxy-start.sh");
+        ProxyService.writeProxyStartScript(script, PROXY_BIN);
+        var copy = Files.writeString(tempDir.resolve(".proxy-start.sh.1234.tmp"), "cut off");
+        Files.setLastModifiedTime(copy, java.nio.file.attribute.FileTime.fromMillis(
+                System.currentTimeMillis() - dev.incusspawn.util.HostFile.STALE_COPY.toMillis() - 1000));
+
+        ProxyService.writeProxyStartScript(script, "/usr/bin/isx-proxy");
+
+        assertFalse(Files.exists(copy, java.nio.file.LinkOption.NOFOLLOW_LINKS));
+    }
+
+    /**
      * A start script isx cannot read is not taken for a missing one, which would be rewritten: the
      * failure says what fixes it (#3114).
      */

@@ -194,7 +194,7 @@ public final class HcIntegration implements HostIntegration {
                 record(name, NOT_ADDED);
             }
         } catch (IOException | RuntimeException e) {
-            out.warn(format("Could not add %s to hc: %s", shown, lines(e.getMessage())));
+            IntegrationRecord.warn(out, e, format("Could not add %s to hc", shown));
         }
     }
 
@@ -433,7 +433,7 @@ public final class HcIntegration implements HostIntegration {
         try {
             record(name, value);
         } catch (IOException | IllegalArgumentException e) {
-            out.warn(format("Could not record that %s is not added to hc: %s", shown, lines(e.getMessage())));
+            IntegrationRecord.warn(out, e, format("Could not record that %s is not added to hc", shown));
         }
     }
 

@@ -189,7 +189,7 @@ public final class HerdrIntegration implements HostIntegration {
             try {
                 record(name, lines.get(0) + "\n" + lines.get(1) + "\n" + DISABLED);
             } catch (IOException e) {
-                out.warn(format("Could not record that %s is disabled in herdr: %s", shown, TerminalText.lines(e.getMessage())),
+                IntegrationRecord.warn(out, e, format("Could not record that %s is disabled in herdr", shown),
                         format("Enable it again after starting it: herdr machine enable %s", line(id)));
             }
         } catch (RuntimeException e) {
@@ -217,7 +217,7 @@ public final class HerdrIntegration implements HostIntegration {
         try {
             record(name, lines.get(0) + "\n" + lines.get(1));
         } catch (IOException | RuntimeException e) {
-            out.warn(format("Could not record that %s is enabled in herdr: %s", shown, TerminalText.lines(e.getMessage())));
+            IntegrationRecord.warn(out, e, format("Could not record that %s is enabled in herdr", shown));
             return;
         }
         try {
@@ -304,7 +304,7 @@ public final class HerdrIntegration implements HostIntegration {
                 out.step(format("Added %s to herdr.", shown));
             }
         } catch (IOException | RuntimeException e) {
-            out.warn(format("Could not add %s to herdr: %s", shown, TerminalText.lines(e.getMessage())));
+            IntegrationRecord.warn(out, e, format("Could not add %s to herdr", shown));
         }
     }
 
