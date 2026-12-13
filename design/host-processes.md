@@ -77,3 +77,39 @@ A process in D state survives SIGKILL; the bound keeps it from holding the call,
 A command run as root under sudo that ignores SIGTERM survives too: sudo relays SIGTERM to it, but the SIGKILL that follows stops sudo alone, so isx reports a timeout while the command still runs.
 `unbounded(why)` only makes the escape visible, and review judges the reason.
 Output limits are a number at each site rather than one project-wide default, since what a caller can carry differs: an MCP tool result is bounded by what a model reads, a probe by a line or two.
+
+## Guest commands take a time limit too
+
+Root in an instance can make any command isx runs there never end, and isx then waits for it as long as the call does (#3193).
+Whether a call waited forever used to be decided call by call: `IncusClient.shellExec` had no limit, and `shellExecWithin` was the bounded form a caller had to remember.
+#3093 and #3138 bounded the start path's execs one at a time, and nothing kept the next caller from being unbounded.
+`GuestExec` (`common/incus`) makes the choice part of the code that runs the command, in the shape `Subprocess` has, so a contributor learns one model.
+
+**The limit is the first stage, with no default.**
+`GuestExec.in(incus, name)` returns a stage whose only ways on are `within(limit)` and `unbounded(why)`.
+The second stage says what runs and as whom: `root`, `loginShell` (`su -`, with isx's `PATH`) or `as(uid, gid, home)`.
+The third says where the output goes: `capture(maxBytes)`, `captureEnds()` (the start and end of a long stream, `CapturedOutput`), `stream`, `piped` with a stdin, or `terminal`.
+`unbounded` takes a reason, so a wait with no limit shows in review and can be searched for.
+A build step names itself as the reason: it runs as long as it needs, which is why #3138 rejected a default limit on `shellExec`.
+The person's own command (`isx exec`, `isx mcp`'s `exec`) and a transfer that its client holds open (`isx ssh-proxy`, the Git remote helper) are unbounded for the same reason: a cancel or the client ends them, not isx.
+
+**What a command ended in is a sealed `Outcome`.**
+An exit code exists only on `Exited`; a command killed at its limit is `TimedOut`, which says whether its end was reported or isx gave up on it.
+`orThrow()` gives `Exited`'s result or throws `ExecTimeLimitException`, for a caller whose failure path already catches it.
+An exec Incus cannot run, and output past `capture`'s bound, still throw, as they did.
+
+**Each choice runs through the older entry point that does the same.**
+`GuestExec` calls `shellExec`, `shellExecWithin`, `execInContainer` and the rest where one matches, so the tests that stub them answer it too.
+A stub must return a result, since `GuestExec` reads it even where the caller does not.
+A choice none of them makes, such as a bounded `stream` or `piped`, runs through `IncusClient.guestExec`, which takes the same limit and the tests' cap (`capBoundedExecs`).
+A limit is a deadline in the client, so it adds no request to the branch, start or shell path.
+A bounded run through `IncusClient.guestExec` takes no slot of `IncusApi.BOUNDED_EXECS`, as a bounded capture takes none: only probes, which fan out, are admitted, so a fan-out of guest commands uses `IncusClient.execProbe`.
+
+**A gate keeps new code on it.**
+`GuestExecGateTest` fails a call of an older entry point anywhere but `IncusClient`, `GuestExec` and the files its `EXEMPT` map names, each with why; an entry that no longer calls one fails too.
+`IncusClient.execProbe` takes its limit already, and the gate does not count it.
+
+**What it gives up.**
+`Container`'s helpers are still exempt: they run every build step, and the start path's account re-derive runs through them too, so moving them means each helper says which it is.
+Until then a command run through a `Container` helper outside a build is unbounded, as before.
+A limit bounds how long isx waits, not what the guest keeps running: a command the guest's root moved out of the exec's reach outlives the kill.
