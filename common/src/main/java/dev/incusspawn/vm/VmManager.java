@@ -1486,7 +1486,7 @@ public final class VmManager {
         try {
             writeVersion(versionFile, currentVersion);
         } catch (IOException e) {
-            BuildOutput.warn(format("Could not record the appliance disk's version: %s", lines(e.getMessage())),
+            BuildOutput.warn(literal("Could not record the appliance disk's version."), lines(e.getMessage()),
                     literal("The VM starts on the new appliance disk, and the next start unpacks it again."));
         }
     }

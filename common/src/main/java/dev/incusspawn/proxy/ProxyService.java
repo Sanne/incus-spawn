@@ -1335,6 +1335,7 @@ public final class ProxyService {
      */
     static void writeProxyStartScript(Path script, String proxyBin) throws HostFile.Failure {
         ownDirectoryFor(script);
+        removeStaleCopies(script);
         HostFile.at(script).durable().notFollowingLinks().executable().replace(proxyStartScriptContent(proxyBin));
     }
 
@@ -1342,7 +1343,30 @@ public final class ProxyService {
     private static void writeServiceUnit(String content) throws HostFile.Failure {
         var unit = Environment.proxyServiceFile();
         ownDirectoryFor(unit);
+        removeStaleCopies(unit);
         HostFile.at(unit).durable().notFollowingLinks().readable().replace(content);
+    }
+
+    /** Makes {@code dir} and its parents, a failure worded for {@code dir}. */
+    static void makeDirectories(Path dir) throws HostFile.Failure {
+        try {
+            Files.createDirectories(dir);
+        } catch (IOException e) {
+            throw HostFile.failure("make", dir, e);
+        }
+    }
+
+    /**
+     * Removes the copies of {@code file} a crash cut off mid-write left beside it, which would
+     * otherwise stay there for good, an executable one for the script. Only those an hour old:
+     * the reads that decide on a rewrite are not all under the proxy's lock.
+     */
+    private static void removeStaleCopies(Path file) throws HostFile.Failure {
+        try {
+            HostFile.removeStaleLeftovers(file);
+        } catch (IOException e) {
+            throw HostFile.failure("write", file, e);
+        }
     }
 
     /** Makes {@code file}'s directory, its failure worded for {@code file}. */
@@ -1359,6 +1383,7 @@ public final class ProxyService {
      * a crash emptied would leave no proxy or VM running after it.
      */
     private static void writePlist(Path plist, String content) throws HostFile.Failure {
+        removeStaleCopies(plist);
         HostFile.at(plist).durable().notFollowingLinks().readable().replace(content);
     }
 
@@ -1505,7 +1530,7 @@ public final class ProxyService {
         var proxyBin = resolveProxyBinaryPath();
         if (proxyBin == null) return false;
         try {
-            Files.createDirectories(proxyPlistFile().getParent());
+            makeDirectories(proxyPlistFile().getParent());
             writePlist(proxyPlistFile(), generateProxyPlist(proxyBin));
             return true;
         } catch (IOException e) {
@@ -1546,8 +1571,8 @@ public final class ProxyService {
 
         var logDir = Environment.vmStateDir();
         try {
-            Files.createDirectories(launchAgentsDir());
-            Files.createDirectories(logDir);
+            makeDirectories(launchAgentsDir());
+            makeDirectories(logDir);
 
             var path = System.getenv("PATH");
             if (path == null || path.isBlank()) {

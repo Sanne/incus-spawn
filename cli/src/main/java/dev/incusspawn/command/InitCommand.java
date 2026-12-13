@@ -4700,14 +4700,15 @@ public class InitCommand extends BaseCommand {
 
             try (var is = getClass().getClassLoader().getResourceAsStream("git-remote-isx")) {
                 if (is == null) return;
-                // Durable: a helper a crash emptied would be kept, since one at the name is never replaced
-                if (!HostFile.at(shimPath).durable().notFollowingLinks().executable().createOnce(is.readAllBytes())) return;
+                // Durable: a helper a crash emptied would be kept, since the check above keeps one at the name
+                HostFile.at(shimPath).durable().notFollowingLinks().executable().replace(is.readAllBytes());
                 BuildOutput.step("Installed the Git remote helper:");
                 BuildOutput.stepNote(shimPath.toString());
             }
         } catch (Exception e) {
-            BuildOutput.warn("Git cannot reach " + machines() + " as remotes yet.",
-                    fitted("isx could not put git-remote-isx beside isx: " + failure(e) + "."));
+            BuildOutput.warn("Git cannot reach " + machines() + " as remotes yet.", e instanceof HostFile.Failure written
+                    ? fitted(written.getMessage())
+                    : fitted("isx could not put git-remote-isx beside isx: " + failure(e) + "."));
         }
     }
 
