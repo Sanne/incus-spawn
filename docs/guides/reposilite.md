@@ -16,18 +16,18 @@ You also need [Reposilite](https://reposilite.com) running where your host reach
 To try it on your host, start it with one command:
 
 ```shell
-podman run -it -p 8080:8080 -e REPOSILITE_OPTS='--token admin:secret' dzikoysk/reposilite:latest
+podman run -it -p 127.0.0.1:8080:8080 -e REPOSILITE_OPTS='--token admin:secret' dzikoysk/reposilite:latest
 ```
 
 That serves Reposilite at `http://localhost:8080`, and its dashboard takes the name `admin` and the secret `secret`.
 
 Use that command for a quick experiment only.
-It is not secure: anyone who reaches the port can sign in with that secret.
-It has no persistence either: its data lives in the container and is lost when the container is removed.
-Reposilite's own guides cover both: [Docker](https://reposilite.com/guide/docker) for storage and [Tokens](https://reposilite.com/guide/tokens) for access.
+It is not secure: anyone on this host can sign in with that secret, though `127.0.0.1` keeps other machines off the port.
+It keeps its data with that container alone: a new container does not start with that data.
+Reposilite's own guides cover both: [Tokens](https://reposilite.com/guide/tokens) for access and [Docker](https://reposilite.com/guide/docker) for storage.
 
 A server on another machine is best served over HTTPS, with a certificate from a CA your host trusts, as [Who confirms what](#who-confirms-what) explains.
-Reposilite's [SSL](https://reposilite.com/guide/ssl) guide sets that up.
+Reposilite's [SSL](https://reposilite.com/guide/ssl) guide covers serving over HTTPS.
 
 ## Set up a repository that proxies Central
 
