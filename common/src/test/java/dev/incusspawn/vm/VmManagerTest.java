@@ -697,7 +697,10 @@ class VmManagerTest {
         Files.writeString(brew, "one build");
         Files.writeString(local, "one build");
         VmManager.recordLauncher(record, PID, brew);
+        var written = Files.readString(record);
         assertEquals(VmManager.LauncherState.CURRENT, VmManager.launcherCheck(record, PID, local).state());
+        assertEquals(written, Files.readString(record),
+                "the record keeps naming the binary the VM runs, so the next check by brew's isx stays cheap");
         assertEquals(VmManager.LauncherState.CURRENT, VmManager.launcherCheck(record, PID, brew).state());
     }
 
