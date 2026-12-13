@@ -1064,7 +1064,7 @@ Flush calls were counted with `strace -f -c`; times are medians of 5 alternating
 What this does not cover: a slower disk, a pool on a loop file (whose flushes also go through the host filesystem's journal), a VM build, a whole template build rather than one install, and a large clone on a slow disk.
 #2198's VM figures were taken on fast hardware too, so they do not bound a VM build on an old laptop or Mac.
 "Guest flushes during a whole template build, on emulated slow disks" below measures whole builds on emulated SATA and poor disks.
-Its subsections "The baseline, a loop-file pool, and a second run" and "Git clones on the same disks" cover a loop-file pool and a large clone on a slow disk.
+Its subsections "The baseline, a loop-file pool, and a second run" and "Git clones on the same disks" cover a loop-file pool and a large clone on a slow disk, and "VM builds, and `sata` under a loop-file pool" covers a VM build.
 
 ## Guest flushes during a whole template build, on emulated slow disks (issue #2861)
 
@@ -1129,7 +1129,40 @@ Medians of 3 runs, in seconds, the clone plus that `sync -f`:
   The same disk under a loop-file pool, which makes every flush costlier for builds, saved 0.6 s, and one of its runs without flushes took 45.2 s.
 - **The `sync -f` after a clone took 0.4 to 3.3 s with Git's flushes and 2.3 to 3.5 s without**, since Git does not flush the files it checks out.
 
-What this does not cover: VM builds and clones (`--types=vm`), the `sata` disk under a loop-file pool, and a real slow disk rather than an emulated one.
+### VM builds, and `sata` under a loop-file pool (issue #3184)
+
+**On `sata` under a loop-file pool, dropping the guest's flushes took a cold `tpl-java` chain from 179 s to 62 s in a container, and from 974 s to 724 s in a VM.**
+- **A VM saved more seconds than a container, but a smaller share of its chain:** 250 of 974 s, against 117 of 179 s.
+  Both savings were in the dnf steps.
+  In the third run, the VM's two package installs took 3m16s and 9m18s with flushes, and 1m36s and 6m50s without; the container's took 53 s and 1m38s, and 4.3 s and 34 s.
+  The other steps took about the same time in both modes.
+- **The VM rows ran three levels deep:** the build's VM ran under nested KVM in the Fedora VM, which itself ran in an isx VM.
+  Without flushes, the VM's chain took about twelve times the container's.
+  These rows do not say how much of that is the nesting, so they show that a VM build saves time, not how much it saves on a host that runs its VMs directly.
+- **The flush that a build without them needs again cost nothing measurable:** `sync -f` on the pool took 0.06 to 0.17 s in every row.
+  A VM's own dirty pages are written by its closing stop, which the build's time includes.
+- **The loop file made a container's flushes cost more on `sata` too:** they cost 117 s here, against 71 and 94 s with the pool straight on the device in the two runs above.
+  Without flushes the chain took 62 s here, against 78 and 75 s there, so this nested host was not slower than theirs.
+- **Git's flushes made no difference to a clone in either type.**
+  In a VM the runs spread too widely to show one: the first clone took 110.7 s with the flushes and 70.1 s without, and every later one 38.8 to 44.9 s.
+
+Measured on 2026-12-13 with `bench/slow-disk-build.sh tpl-java --disks=sata --layouts=loopfile --types=container,vm --runs=3 --git-repo=$HOME/quarkus.git`, on a nested host set up like the two runs above.
+It was a Fedora 45 Cloud VM (7 vCPUs, 12 GiB, kernel 7.2.11, Incus 6.23, rpm 6.1.0, dnf5 5.4.6, git 2.56.1, QEMU 11.1.3) in an isx VM on the same workstation.
+`main` drops the flushes of a build's package installs itself since #2892, so isx was a JVM build of `main` at 51e3eeff0 with that step taken out (`GuestFlushes.beforeTransaction` returning at once), and the bench's own preload alone decided each mode.
+In a VM that preload reaches the commands the agent runs, as isx's own does.
+The repository cloned was a bare clone of a quarkus checkout holding its `main` alone, 319 MiB, so these clones are smaller than the 614 MiB ones above.
+Medians of 3 runs, in seconds, the build or clone plus `sync -f` on the pool; each range is the lowest and highest of the three:
+
+| step | type | with flushes | with `eatmydata` | saved |
+|---|---|---|---|---|
+| build | container | 179.36 (178.58 to 218.50) | 62.26 (61.42 to 75.32) | 117 |
+| build | VM | 974.04 (926.12 to 977.15) | 723.67 (705.79 to 742.91) | 250 |
+| clone | container | 21.04 (20.39 to 21.22) | 20.49 (20.42 to 21.27) | 0.6 |
+| clone | VM | 42.70 (40.15 to 110.66) | 44.87 (38.84 to 70.08) | -2.2 |
+
+The clone columns are Git's default flushes and `core.fsync=none`.
+
+What this does not cover: a Mac, whose pool is inside isx's own Incus VM; VM builds on a block pool or on `poor`; and a real slow disk rather than an emulated one.
 
 ## A branch's first reads under `relatime` and `noatime`, on emulated slow disks (issue #2860)
 
