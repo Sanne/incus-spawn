@@ -408,13 +408,15 @@ So the code that decides when a connection ends is the same in both places.
   macOS gives a Unix stream socket 8 KiB, so a download wrote each chunk the relay read from the guest (`Relay.chunk`) in pieces of 8 KiB.
   The relay sets `SO_SNDBUF` to one chunk on each socket it accepts, which saved the launcher about 12% of its CPU on downloads (docs/dev/PERFORMANCE-NOTES.md "The Mac relay's Unix-socket buffers (issue #3113)").
   The descriptor the framework hands over for a guest connection is a Unix stream socket as well, and an upload writes to it, so the relay sets the same size there.
-  That made an upload about half again as fast, on the relay and vsock alone and through Incus, and cut the launcher's CPU per GiB uploaded by about a third (docs/dev/PERFORMANCE-NOTES.md "How `isx-vm` uses Virtualization.framework on the transfer path (issue #3198)").
+  That made an upload about 45% faster on the relay and vsock alone and about 36% faster through Incus (docs/dev/PERFORMANCE-NOTES.md "How `isx-vm` uses Virtualization.framework on the transfer path (issue #3198)").
+  It also cut the launcher's CPU per GiB uploaded by about a third, measured with a client that kept macOS's 8 KiB send buffer.
+  isx's own client sets 64 KiB, and with it the descriptor's share of the launcher's CPU is at most about 130 ms per GiB, so isx saves less than that third.
   Only the sender's buffer counts on macOS (#3173).
   XNU's `uipc_send` appends a stream's data to the peer's receive buffer past its size, and lowers the sender's send buffer by what is queued there; `uipc_rcvd` gives it back as the peer reads.
   So the receiver's `SO_RCVBUF` is never consulted, and the relay does not set it.
   On an upload the client's buffer, `curl`'s or isx's, sets how much the relay reads at a time, never the relay's own.
   On the client socket it made no transfer faster on the Mac measured; it is insurance for what was not measured, such as many bulk transfers at once or a Mac under heavy load.
-  256 KiB saved no more and would add 192 KiB to each of a connection's two sockets in the worst case below, about 75 MB more.
+  256 KiB, measured on the client socket alone, saved no more and would add 192 KiB to each of a connection's two sockets in the worst case below, about 75 MB more.
   A size the kernel refuses (`kern.ipc.maxsockbuf`) leaves the default, which works, so a failed `setsockopt` does not end the connection.
   On Linux the relay leaves the buffers alone, since their default is larger already.
   What it gives up is kernel memory, used only for data queued while a reader does not keep up, so the size is a ceiling and not a reservation.
@@ -935,7 +937,8 @@ The rest were measured on a Mac and left as they are (docs/dev/PERFORMANCE-NOTES
 - A guest vsock window of 1 MiB instead of the kernel's default (`VSOCK_DEFAULT_BUFFER_SIZE`) moved neither direction, so the forwarder does not set one.
 - The guest's 4 KiB receive buffers, a constant of the kernel's source, did not saturate a guest CPU on an upload, so no kernel patch is carried for them.
 - `.automatic` caching on the data disk and 4 vCPUs instead of 2 measured the same as today's.
-- macOS 27's custom virtio devices could carry a transfer with no vsock and no socket on the Mac's side; they need macOS 27 and a guest driver of isx's own, so they belong with the decision on bypassing the tunnel, as does staging an upload in the read-only home share, which the guest reads at about four times a vsock download.
+- macOS 27's custom virtio devices could carry a transfer with no vsock and no socket on the Mac's side; they need macOS 27 and a guest driver of isx's own.
+  So they belong with the decision on bypassing the tunnel, as does staging an upload in the read-only home share, which the guest reads at about four times a vsock download.
 
 ### Other copy loops for the guest forwarder (#3113)
 
