@@ -201,23 +201,124 @@ class CertificateAuthorityTest {
     }
 
     @Test
-    void aRegeneratedKeyReplacesTheOldFileWholeAndOwnerOnly() throws Exception {
-        CertificateAuthority.loadOrCreate();
+    void aMissingCertificateIsIssuedAgainOverTheKeyItKeeps() throws Exception {
+        var original = CertificateAuthority.loadOrCreate();
         var dir = SpawnConfig.configDir();
         var key = dir.resolve("ca.key");
-        Files.setPosixFilePermissions(key, java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--"));
-        var before = Files.readAttributes(key, java.nio.file.attribute.BasicFileAttributes.class).fileKey();
-        // The cert gone, the key is made again over the existing one.
+        var keyBytes = Files.readAllBytes(key);
         Files.delete(dir.resolve("ca.crt"));
-        CertificateAuthority.loadOrCreate();
 
-        var after = Files.readAttributes(key, java.nio.file.attribute.BasicFileAttributes.class).fileKey();
-        assertNotEquals(before, after, "a new key file is renamed over the old one, never written in place");
-        assertEquals("rw-------", java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(key)));
+        var again = CertificateAuthority.loadOrCreate();
+
+        assertArrayEquals(keyBytes, Files.readAllBytes(key), "the key every leaf is signed with is kept");
+        assertEquals(original.caCert().getPublicKey(), again.caCert().getPublicKey());
+        assertEquals(again.caFingerprint(), CertificateAuthority.loadOrCreate().caFingerprint(),
+                "the certificate issued again is the one on disk");
+        assertEquals("rw-------", java.nio.file.attribute.PosixFilePermissions.toString(
+                Files.getPosixFilePermissions(dir.resolve("ca.crt"))));
         try (var left = Files.list(dir)) {
             assertEquals(List.of(), left.filter(p -> p.getFileName().toString().endsWith(".tmp")).toList(),
                     "no temporary file is left behind");
         }
+    }
+
+    @Test
+    void aDamagedKeyWithoutItsCertificateIsKeptAndTheFixNamed() throws Exception {
+        CertificateAuthority.loadOrCreate();
+        var dir = SpawnConfig.configDir();
+        var key = dir.resolve("ca.key");
+        Files.writeString(key, "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n");
+        var damaged = Files.readAllBytes(key);
+        Files.delete(dir.resolve("ca.crt"));
+
+        var e = assertThrows(RuntimeException.class, CertificateAuthority::loadOrCreate);
+
+        assertTrue(e.getMessage().startsWith("isx could not use its CA key " + key), e.getMessage());
+        assertTrue(e.getMessage().contains("Run rm -f '" + key + "' '" + dir.resolve("ca.crt") + "' so isx makes a new CA"),
+                e.getMessage());
+        assertArrayEquals(damaged, Files.readAllBytes(key), "only the person decides to make a new CA");
+        assertFalse(Files.exists(dir.resolve("ca.crt")));
+    }
+
+    @Test
+    void aCertificateLeftWithoutItsKeyIsReplacedByTheNewKeys() throws Exception {
+        var old = CertificateAuthority.loadOrCreate();
+        var dir = SpawnConfig.configDir();
+        Files.delete(dir.resolve("ca.key"));
+
+        var made = CertificateAuthority.loadOrCreate();
+
+        assertNotEquals(old.caCert().getPublicKey(), made.caCert().getPublicKey());
+        assertEquals(made.caFingerprint(), CertificateAuthority.loadOrCreate().caFingerprint(),
+                "the certificate on disk is over the new key");
+    }
+
+    @Test
+    void aCertificateOverAnotherKeyIsIssuedAgainOverTheKeyThere() throws Exception {
+        CertificateAuthority.loadOrCreate();
+        var dir = SpawnConfig.configDir();
+        var stale = Files.readAllBytes(dir.resolve("ca.crt"));
+        Files.delete(dir.resolve("ca.key"));
+        Files.delete(dir.resolve("ca.crt"));
+        var made = CertificateAuthority.loadOrCreate();
+        var key = Files.readAllBytes(dir.resolve("ca.key"));
+        // as a crash between the new key landing and the old certificate's removal leaves them
+        Files.write(dir.resolve("ca.crt"), stale);
+
+        var loaded = CertificateAuthority.loadOrCreate();
+
+        assertArrayEquals(key, Files.readAllBytes(dir.resolve("ca.key")), "the key is kept");
+        assertEquals(made.caCert().getPublicKey(), loaded.caCert().getPublicKey());
+        assertFalse(java.util.Arrays.equals(stale, Files.readAllBytes(dir.resolve("ca.crt"))));
+    }
+
+    @Test
+    void aKeyLinkedToAMissingTargetIsRefusedAndNeverMadeAgain() throws Exception {
+        var dir = SpawnConfig.configDir();
+        Files.createDirectories(dir);
+        var target = dir.getParent().resolve("dotfiles/ca.key");
+        Files.createSymbolicLink(dir.resolve("ca.key"), target);
+
+        var e = assertThrows(RuntimeException.class, CertificateAuthority::loadOrCreate);
+
+        // The key is read only as a regular file of this user's, so a link is refused as one
+        assertTrue(e.getMessage().contains(dir.resolve("ca.key") + " is a link"), e.getMessage());
+        assertTrue(Files.isSymbolicLink(dir.resolve("ca.key")), "the link is kept");
+        assertFalse(Files.exists(target.getParent()), "nothing is written at the link's end");
+        assertFalse(Files.exists(dir.resolve("ca.crt"), java.nio.file.LinkOption.NOFOLLOW_LINKS));
+    }
+
+    @Test
+    void aCaInADirectoryIsxCannotLookInIsNamedWithItsFix() throws Exception {
+        CertificateAuthority.loadOrCreate();
+        var dir = SpawnConfig.configDir();
+        var key = Files.readAllBytes(dir.resolve("ca.key"));
+        Files.setPosixFilePermissions(dir, java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"));
+        try {
+            // Root, or any process with CAP_DAC_OVERRIDE, looks in it anyway
+            org.junit.jupiter.api.Assumptions.assumeFalse(Files.isReadable(dir.resolve("ca.key")));
+            var e = assertThrows(RuntimeException.class, CertificateAuthority::loadOrCreate);
+            assertTrue(e.getMessage().contains("Run chmod u+rwx '" + dir.toRealPath() + "'"), e.getMessage());
+        } finally {
+            Files.setPosixFilePermissions(dir, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+        }
+        assertArrayEquals(key, Files.readAllBytes(dir.resolve("ca.key")), "the key every instance trusts is kept");
+    }
+
+    @Test
+    void aCertificateLinkedToAMissingTargetIsNamedAsOne() throws Exception {
+        CertificateAuthority.loadOrCreate();
+        var dir = SpawnConfig.configDir();
+        var key = Files.readAllBytes(dir.resolve("ca.key"));
+        Files.delete(dir.resolve("ca.crt"));
+        Files.createSymbolicLink(dir.resolve("ca.crt"), dir.getParent().resolve("dotfiles/ca.crt"));
+
+        var e = assertThrows(RuntimeException.class, CertificateAuthority::loadOrCreate);
+
+        assertTrue(e.getMessage().contains("which does not exist"), e.getMessage());
+        assertTrue(Files.isSymbolicLink(dir.resolve("ca.crt")), "the link is kept");
+        assertArrayEquals(key, Files.readAllBytes(dir.resolve("ca.key")));
+        assertFalse(Files.exists(dir.getParent().resolve("dotfiles")), "nothing is written at the link's end");
     }
 
     @Test
@@ -226,8 +327,12 @@ class CertificateAuthorityTest {
         var certFile = SpawnConfig.configDir().resolve("ca.crt");
         Files.writeString(certFile, "-----BEGIN CERTIFICATE-----\nnot a cert\n-----END CERTIFICATE-----\n");
 
-        assertThrows(RuntimeException.class, CertificateAuthority::loadOrCreate,
+        var corrupt = Files.readAllBytes(certFile);
+        var e = assertThrows(RuntimeException.class, CertificateAuthority::loadOrCreate,
                 "a corrupt CA must surface as an error, not be silently regenerated");
+        assertTrue(e.getMessage().contains("Run rm -f '" + certFile + "' so isx issues it again over the same key"),
+                e.getMessage());
+        assertArrayEquals(corrupt, Files.readAllBytes(certFile), "the person decides");
         assertEquals("", CertificateAuthority.supersededCaFingerprint(),
                 "nothing was superseded, so no backup must be left behind");
     }

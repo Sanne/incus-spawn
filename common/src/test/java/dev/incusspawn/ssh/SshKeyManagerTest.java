@@ -121,8 +121,50 @@ class SshKeyManagerTest {
         Files.delete(pubFile);
 
         var e = assertThrows(RuntimeException.class, SshKeyManager::ensureKeyPairExists);
-        assertTrue(e.getMessage().startsWith("isx could not read its SSH key " + keyFile), e.getMessage());
+        // HostFile names the file by its directory's real path: macOS's temporary directory is a link
+        var shown = keyFile.getParent().toRealPath().resolve(keyFile.getFileName());
+        assertTrue(e.getMessage().startsWith("isx could not read " + shown), e.getMessage());
+        assertTrue(e.getMessage().contains("isx keeps it rather than making a new one"), e.getMessage());
         assertTrue(Files.isDirectory(keyFile));
+    }
+
+    @Test
+    void aKeyLinkedToAMissingTargetIsNamedAndNeverReplaced() throws IOException {
+        SshKeyManager.ensureKeyPairExists();
+        var keyFile = tempDir.resolve(".config/incus-spawn/ssh/id_ed25519");
+        var pubFile = tempDir.resolve(".config/incus-spawn/ssh/id_ed25519.pub");
+        var pub = Files.readString(pubFile);
+        // A dotfiles checkout holds the key, and is not there yet
+        var target = tempDir.resolve("dotfiles/id_ed25519");
+        Files.delete(keyFile);
+        Files.createSymbolicLink(keyFile, target);
+
+        var e = assertThrows(RuntimeException.class, SshKeyManager::ensureKeyPairExists);
+
+        assertTrue(e.getMessage().contains(keyFile.getParent().toRealPath().resolve(keyFile.getFileName()).toString()),
+                e.getMessage());
+        assertTrue(e.getMessage().contains("which does not exist"), e.getMessage());
+        assertTrue(e.getMessage().contains("isx keeps it rather than making a new one"), e.getMessage());
+        assertTrue(Files.isSymbolicLink(keyFile), "the link is kept");
+        assertEquals(pub, Files.readString(pubFile), "the public key every instance accepts is kept");
+    }
+
+    @Test
+    void aPublicKeyLinkedToAMissingTargetIsDerivedAgain() throws IOException {
+        SshKeyManager.ensureKeyPairExists();
+        var keyFile = tempDir.resolve(".config/incus-spawn/ssh/id_ed25519");
+        var pubFile = tempDir.resolve(".config/incus-spawn/ssh/id_ed25519.pub");
+        var key = Files.readAllBytes(keyFile);
+        var pub = Files.readString(pubFile).strip();
+        Files.delete(pubFile);
+        Files.createSymbolicLink(pubFile, tempDir.resolve("dotfiles/id_ed25519.pub"));
+
+        SshKeyManager.ensureKeyPairExists();
+
+        assertArrayEquals(key, Files.readAllBytes(keyFile), "the key every instance trusts is kept");
+        assertFalse(Files.isSymbolicLink(pubFile), "nothing but the private key decides what the public key holds");
+        assertTrue(Files.readString(pubFile).startsWith(pub.substring(0, pub.lastIndexOf(' '))), Files.readString(pubFile));
+        assertFalse(Files.exists(tempDir.resolve("dotfiles")), "nothing is written at the link's end");
     }
 
     @Test
@@ -185,7 +227,8 @@ class SshKeyManagerTest {
             // Root, or any process with CAP_DAC_OVERRIDE, writes in a read-only directory anyway
             org.junit.jupiter.api.Assumptions.assumeFalse(Files.isWritable(sshDir));
             var e = assertThrows(RuntimeException.class, SshKeyManager::ensureKeyPairExists);
-            assertTrue(e.getMessage().contains("chmod 700"), e.getMessage());
+            // Its real path: macOS's temporary directory is a link
+            assertTrue(e.getMessage().contains("Run chmod u+rwx '" + sshDir.toRealPath() + "'"), e.getMessage());
             assertFalse(e.getMessage().contains("sudo"), e.getMessage());
         } finally {
             Files.setPosixFilePermissions(sshDir, PosixFilePermissions.fromString("rwx------"));
@@ -777,6 +820,56 @@ class SshKeyManagerTest {
         assertTrue(warnings.getFirst().startsWith("Could not add isx's Include line to ~/.ssh/config"), warnings.getFirst());
     }
 
+    @Test
+    void anSshConfigLinkedToAMissingTargetIsNamedAndNeverReplaced() throws IOException {
+        var config = tempDir.resolve(".ssh/config");
+        Files.createDirectories(config.getParent());
+        Files.createSymbolicLink(config, tempDir.resolve("dotfiles/ssh_config"));
+        var warnings = new ArrayList<String>();
+
+        try (var ignored = BuildOutput.bind(Output.diagnosticsTo(warnings::add))) {
+            assertFalse(SshKeyManager.ensureSshConfigInclude());
+        }
+
+        assertEquals(1, warnings.size(), warnings.toString());
+        assertTrue(warnings.getFirst().contains("which does not exist"), warnings.getFirst());
+        assertTrue(Files.isSymbolicLink(config), "the person's link is kept, never replaced by the Include line alone");
+        assertFalse(Files.exists(tempDir.resolve("dotfiles")), "nothing is written at the link's end");
+    }
+
+    @Test
+    void anSshConfigThatIsNotUtf8IsKeptByteForByte() throws IOException {
+        var config = tempDir.resolve(".ssh/config");
+        Files.createDirectories(config.getParent());
+        // "# caf\u00e9" in Latin-1: 0xE9 alone is not UTF-8
+        var original = new byte[]{'#', ' ', 'c', 'a', 'f', (byte) 0xE9, '\n', 'H', 'o', 's', 't', ' ', 'x', '\n'};
+        Files.write(config, original);
+
+        assertTrue(SshKeyManager.ensureSshConfigInclude());
+
+        var expected = new java.io.ByteArrayOutputStream();
+        expected.write("Include ~/.config/incus-spawn/ssh/config\n\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        expected.write(original);
+        assertArrayEquals(expected.toByteArray(), Files.readAllBytes(config), "the person's bytes follow the Include line as they were");
+        assertTrue(SshKeyManager.hasSshConfigInclude(), "a config kept as it was still reads as including isx's");
+    }
+
+    @Test
+    void aLinkedSshConfigIsUpdatedAtItsTarget() throws IOException {
+        var target = tempDir.resolve("dotfiles/ssh_config");
+        Files.createDirectories(target.getParent());
+        Files.writeString(target, "Host other\n    User x\n");
+        var config = tempDir.resolve(".ssh/config");
+        Files.createDirectories(config.getParent());
+        Files.createSymbolicLink(config, target);
+
+        assertTrue(SshKeyManager.ensureSshConfigInclude());
+
+        assertTrue(Files.isSymbolicLink(config), "the link is kept");
+        assertTrue(Files.readString(target).startsWith("Include ~/.config/incus-spawn/ssh/config\n\nHost other\n"),
+                Files.readString(target));
+    }
+
     /** Read only: whether ~/.ssh/config includes isx's managed config before any Host block (#1720). */
     @Test
     void theIncludeIsCheckedWithoutWritingIt() throws IOException {
@@ -956,5 +1049,22 @@ class SshKeyManagerTest {
         assertTrue(SshKeyManager.exists());
         assertFalse(Files.exists(staging), "a killed generation's private key is removed");
         assertFalse(Files.exists(sshDir.resolve(".id_ed25519.pub.456.tmp")));
+    }
+
+    @Test
+    void onlyAStaleCopyOfThePrivateKeyIsRemoved() throws Exception {
+        var sshDir = Files.createDirectories(tempDir.resolve(".config/incus-spawn/ssh"));
+        var stale = sshDir.resolve(".id_ed25519.123.tmp");
+        var fresh = sshDir.resolve(".id_ed25519.456.tmp");
+        Files.writeString(stale, "a killed run's key");
+        Files.writeString(fresh, "another isx's key on its way into place");
+        Files.setLastModifiedTime(stale, java.nio.file.attribute.FileTime.from(
+                java.time.Instant.now().minus(dev.incusspawn.util.HostFile.STALE_COPY).minusSeconds(60)));
+
+        SshKeyManager.ensureKeyPairExists();
+
+        assertFalse(Files.exists(stale), "a crash's copy of the private key is removed");
+        // The key lock may degrade, so a young copy may be another isx's write under way
+        assertTrue(Files.exists(fresh), "a copy younger than HostFile.STALE_COPY is left");
     }
 }
