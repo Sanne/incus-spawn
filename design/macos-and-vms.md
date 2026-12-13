@@ -412,7 +412,7 @@ So the code that decides when a connection ends is the same in both places.
   So the receiver's `SO_RCVBUF` is never consulted, and the relay does not set it.
   On an upload the client's buffer, `curl`'s or isx's, sets how much the relay reads at a time, never the relay's own.
   It made no transfer faster on the Mac measured; it is insurance for what was not measured, such as many bulk transfers at once or a Mac under heavy load.
-  256 KiB saved no more and would quadruple the worst case below.
+  256 KiB saved no more and would add 192 KiB per connection to the worst case below, about 38 MB more.
   A size the kernel refuses (`kern.ipc.maxsockbuf`) leaves the default, which works, so a failed `setsockopt` does not end the connection.
   On Linux the relay leaves the buffers alone, since their default is larger already.
   What it gives up is kernel memory, used only for data queued while a reader does not keep up, so the size is a ceiling and not a reservation.
