@@ -912,7 +912,9 @@ The slow-disk rows were emulated with dm-delay and a throughput cap.
 Containers ran on both disks with the pool straight on the device and on a loop file, and VMs on the SATA disk with the pool on a loop file.
 There a VM build saved a quarter of its chain, 250 s, against two thirds of a container's (docs/dev/PERFORMANCE-NOTES.md "VM builds, and `sata` under a loop-file pool").
 Every slow-disk row ran in a Fedora VM nested in an isx VM on one Ryzen 9 workstation with a PCIe 5 NVMe, so a VM row's build ran a further level down, and its size holds for that stack alone.
-A Mac, whose pool is inside isx's own Incus VM, has not been measured.
+**On a Mac the rule saved nothing measurable:** a whole `tpl-java` chain took 21.2 s with it and 21.1 s without, on an Apple internal SSD.
+Its dnf steps saved about 2 s, but setting the preload up and slower starts of a template from its parent, for a reason not measured, took that back (docs/dev/PERFORMANCE-NOTES.md "A whole template build on a Mac").
+That is the fast-disk result again, not a case against the rule: what it is for is a slow disk, and a Mac with one has not been measured.
 On the poor disk, a loop-file pool more than doubled what the flushes cost.
 The bench's pool file sat on ext4 and had Incus's default mount options, not the `noatime,commit=300,compress=zstd:1` that `isx init` sets, so a pool `isx init` made may differ (design/storage.md "How the pool is backed").
 
