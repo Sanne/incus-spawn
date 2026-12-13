@@ -1189,7 +1189,7 @@ public final class VmManager {
         }
 
         public String banner() {
-            return "VM runs another " + LAUNCHER + ": restart VM to use the installed one";
+            return "Restart VM to use the installed " + LAUNCHER;
         }
 
         static final String WARNED_MARKER = ".launcher-skew-warned";
@@ -1211,12 +1211,14 @@ public final class VmManager {
     /**
      * The TUI header's one line for {@code reasons}, every reason in it, or {@code null} when
      * there is none: a header that showed only the first would hide a launcher update behind an
-     * appliance one.
+     * appliance one. Each form is about as long as the appliance's banner alone, which fits the
+     * header beside the storage gauge at 120 columns; {@code MainScreen} falls back to a bare
+     * "Restart VM" where even that does not fit.
      */
     public static String restartBanner(List<RestartReason> reasons) {
         if (reasons.isEmpty()) return null;
         if (reasons.size() == 1) return reasons.getFirst().banner();
-        var installed = reasons.stream().map(r -> r instanceof ApplianceSkew a ? "appliance " + a.installed() : "the installed " + LAUNCHER)
+        var installed = reasons.stream().map(r -> r instanceof ApplianceSkew a ? "appliance " + a.installed() : LAUNCHER)
                 .toList();
         return "Restart VM for " + String.join(" and ", installed);
     }
