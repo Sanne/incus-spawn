@@ -404,15 +404,17 @@ So the code that decides when a connection ends is the same in both places.
   The checks now call the agent with `appliance/agent-call.pl`, which keeps its write side open on every host, and `appliance/test-agent-call.sh` holds it to that in CI on Linux and macOS.
   The relay was left as it is: one that passed the half-close on would still lose the answer of `forwarder-restart`, since the agent's `socat` in the guest waits only half a second after an EOF, and one that held the EOF back would be vfkit's relay again.
   In return the relay does not depend on the framework carrying `SHUT_WR`, which nobody has measured.
-- **On a Mac its host sockets have a send buffer of one chunk** (#3113).
+- **On a Mac its sockets have a send buffer of one chunk** (#3113, #3198).
   macOS gives a Unix stream socket 8 KiB, so a download wrote each chunk the relay read from the guest (`Relay.chunk`) in pieces of 8 KiB.
   The relay sets `SO_SNDBUF` to one chunk on each socket it accepts, which saved the launcher about 12% of its CPU on downloads (docs/dev/PERFORMANCE-NOTES.md "The Mac relay's Unix-socket buffers (issue #3113)").
+  The descriptor the framework hands over for a guest connection is a Unix stream socket as well, and an upload writes to it, so the relay sets the same size there.
+  That made an upload about half again as fast, on the relay and vsock alone and through Incus, and cut the launcher's CPU per GiB uploaded by about a third (docs/dev/PERFORMANCE-NOTES.md "How `isx-vm` uses Virtualization.framework on the transfer path (issue #3198)").
   Only the sender's buffer counts on macOS (#3173).
   XNU's `uipc_send` appends a stream's data to the peer's receive buffer past its size, and lowers the sender's send buffer by what is queued there; `uipc_rcvd` gives it back as the peer reads.
   So the receiver's `SO_RCVBUF` is never consulted, and the relay does not set it.
   On an upload the client's buffer, `curl`'s or isx's, sets how much the relay reads at a time, never the relay's own.
-  It made no transfer faster on the Mac measured; it is insurance for what was not measured, such as many bulk transfers at once or a Mac under heavy load.
-  256 KiB saved no more and would add 192 KiB per connection to the worst case below, about 38 MB more.
+  On the client socket it made no transfer faster on the Mac measured; it is insurance for what was not measured, such as many bulk transfers at once or a Mac under heavy load.
+  256 KiB saved no more and would add 192 KiB to each of a connection's two sockets in the worst case below, about 75 MB more.
   A size the kernel refuses (`kern.ipc.maxsockbuf`) leaves the default, which works, so a failed `setsockopt` does not end the connection.
   On Linux the relay leaves the buffers alone, since their default is larger already.
   What it gives up is kernel memory, used only for data queued while a reader does not keep up, so the size is a ceiling and not a reservation.
@@ -420,10 +422,11 @@ So the code that decides when a connection ends is the same in both places.
   That is about 14 MB while clients keep macOS's default send buffer of 8 KiB, by arithmetic and not measured.
   A client that raises its own send buffer raises it by the difference times the connections `GuestRoom` admits.
   isx raises its own (`UnixSocketTransport.MAC_SEND_BUFFER`, "macOS vsock robustness"); at 64 KiB that makes about 25 MB when every connection is isx's.
+  The framework's descriptor adds up to 56 KiB more per connection queued toward the guest, about 11 MB more by the same arithmetic.
   And up to a chunk rather than 8 KiB can queue toward a client before the relay stops reading the guest.
   The relay's own pending buffer is unchanged: it is allocated only while a write would block, and the launcher's memory measured the same at every socket size.
   `testAClientThatIsSlowToReadHasRoomQueuedForIt` holds the direction toward the client to that: a guest gets about 80 KiB out to a client that has stopped reading, where it got 24 KiB at 8 KiB.
-  Measured through the tunnel, Incus sets a download's pace, and an upload runs at about half a download's rate before it reaches the forwarder (docs/dev/PERFORMANCE-NOTES.md "What caps a transfer through the Mac's tunnel (issue #3173)").
+  Measured through the tunnel, Incus sets a download's pace, and an upload ran at about half a download's rate before it reached the forwarder (docs/dev/PERFORMANCE-NOTES.md "What caps a transfer through the Mac's tunnel (issue #3173)"), until the framework's descriptor got its chunk of send buffer (#3198).
   A 64 KiB send buffer on the client saved the launcher 16 to 28% of its CPU on an upload without making it faster through Incus, so isx sets one on its own sockets ("macOS vsock robustness").
 - **The accept loop does not end on an error.**
   It retries `EINTR` and `ECONNABORTED` at once.

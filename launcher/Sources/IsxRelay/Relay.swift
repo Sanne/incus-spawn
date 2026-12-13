@@ -399,11 +399,12 @@ public final class Relay: Sendable {
 
     // macOS gives a Unix stream socket 8 KiB of send buffer (net.local.stream.sendspace), and
     // only the sender's buffer bounds what a stream connection holds in flight, so a download
-    // wrote each 64 KiB chunk in eight pieces. 64 KiB, a chunk, saved the launcher about 12% of
-    // its CPU on downloads; 256 KiB saved no more (#3113, design/macos-and-vms.md "The
-    // launcher's relay"). SO_RCVBUF is not set: XNU never consults the receiver's size for a
-    // stream (#3173). A size the kernel refuses (kern.ipc.maxsockbuf) leaves the default, which
-    // works. Linux's default is larger already, so it is left alone.
+    // wrote each 64 KiB chunk in eight pieces, and an upload too (#3198). 64 KiB, a chunk,
+    // saved the launcher about 12% of its CPU on downloads; 256 KiB saved no more (#3113,
+    // design/macos-and-vms.md "The launcher's relay"). SO_RCVBUF is not set: XNU never
+    // consults the receiver's size for a stream (#3173). A size the kernel refuses
+    // (kern.ipc.maxsockbuf) leaves the default, which works. Linux's default is larger already,
+    // so it is left alone.
     fileprivate static func hostBuffers(_ fd: Int32) {
         var size = Int32(chunk)
         setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &size, socklen_t(MemoryLayout<Int32>.size))
@@ -813,6 +814,10 @@ private final class Reactor: @unchecked Sendable {
         Relay.noSigPipe(client)
         Relay.noSigPipe(guest)
         Relay.hostBuffers(client)
+        // The framework's descriptor is a Unix socket too, and an upload writes to it: at macOS's
+        // 8 KiB each chunk took eight writes. One chunk made an upload about half again as fast
+        // and cut the launcher's CPU per GiB uploaded by a third (#3198).
+        Relay.hostBuffers(guest)
         Relay.nonBlocking(client)
         Relay.nonBlocking(guest)
         let conn = Connection(client: client, guest: guest, hasRoom: hasRoom)
