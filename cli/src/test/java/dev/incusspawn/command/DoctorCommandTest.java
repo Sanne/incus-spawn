@@ -363,8 +363,8 @@ class DoctorCommandTest {
         assertSame(DoctorCommand.RESTART_VM, incus.remediation().action(), "each finding alone offers it");
         var offers = DoctorCommand.offered(List.of(vfkit, incus));
         assertSame(vfkit.remediation(), offers.get(0), "the first finding offers the restart");
-        assertNull(offers.get(1).action(), "the second is told it is covered, not asked again");
-        assertTrue(offers.get(1).description().contains("restart offered above"), offers.get(1).description());
+        assertNull(offers.get(1).action(), "the second is told the first one fixes it, not asked again");
+        assertEquals("Accepting the VM restart above also fixes it", offers.get(1).description());
         assertEquals(1, offers.stream().filter(r -> r.action() == DoctorCommand.RESTART_VM).count());
     }
 
