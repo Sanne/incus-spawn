@@ -322,9 +322,9 @@ public final class Environment {
     }
 
     /**
-     * Which {@code isx-vm} binary the running VM's launcher was started from: its real path, size
-     * and modification time, written at each launch and removed with the VM's other files once it
-     * stops. Compared with the installed launcher to tell a person when a restart would use a new
+     * Which {@code isx-vm} binary the running VM's launcher was started from: the launcher's pid,
+     * and the binary's real path, size, modification time and SHA-256, written at each launch and
+     * removed with the VM's other files once it stops. Compared with the installed launcher to tell a person when a restart would use a new
      * one ({@code VmManager.launcherSkew}).
      */
     public static Path vmLauncherRecord() {
