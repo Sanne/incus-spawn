@@ -119,6 +119,7 @@ Never restate in a second file what one already says: link to its section.
 When a change would edit the same fact in two prose files, it deletes one of them in that change.
 Prose names where a version, a default or a count is set, never its value (`.claude/rules/writing.md` "Accuracy").
 A test is owed for behaviour, not for how the code is arranged today, and a value written in several places is given one definition before a test guards its copies (design/testing.md "What earns a test").
+A bug fixed a second time gets an issue for its kind (design/testing.md "What earns a test").
 
 **Markdown source: one sentence per line, and short sentences** (#1243).
 This applies to README.md, `docs/*.md`, DESIGN.md, `design/*.md`, this file and `.claude/rules/`, so that a diff shows exactly which sentence changed.

@@ -294,6 +294,20 @@ A change that meets one more unguarded copy removes copies or opens an issue for
 This gives up catching a missed copy or a reworded message in `mvn test`: CI or review catches it later.
 The gates that exist pass this bar and stay: request budgets, output contracts, `RawOutputGateTest`, the checksum and platform-role checks.
 
+**A bug fixed a second time gets an issue for its kind** (#3195).
+Several kinds of mistake were fixed one site at a time before anyone gave their rule one home.
+The cached copy's open race was fixed three times, once per serve path.
+Unbounded guest execs were fixed twice, and host processes site by site until `Subprocess`.
+Each fix did its own job, and nothing asked it to notice that its bug was the second of its kind.
+So a fix whose kind was fixed before, as a closed issue or a gate test's doc shows, must open a dedicated issue for that kind, and its PR must name that issue among its follow-ups.
+The fix itself stays the size of its bug.
+That issue analyses the kind and judges whether anything would keep it from coming back: a helper that gives a frequent operation one consistent handling, or a type and a gate that keeps new code on it.
+That helper or gate is added only when its performance and efficiency cost is negligible and it moves the code's quality forward.
+One that removes lines and complexity is the likelier to be taken.
+Otherwise the issue is to be closed with its reasoning, where the next fix of the kind finds it.
+A rule that lives in one type and one gate cannot be forgotten by the next caller, as a rule kept in a reviewer's memory can.
+This gives up an issue to triage each time a kind repeats, and buys the third and later fixes of a kind prevented rather than written.
+
 ## Waiting for another thread or process
 
 A test that waits for something asynchronous uses `Eventually` (`common` test-jar, `dev.incusspawn.util`), never its own `Thread.sleep` loop (#2504).
