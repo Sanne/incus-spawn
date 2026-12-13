@@ -278,8 +278,7 @@ public final class HcIntegration implements HostIntegration {
                 // Kept so a later isx with hc removes it, but not under the name: a new instance
                 // of that name must not be taken as already added (review of #1823)
                 var orphan = orphans().resolve(id + "." + name);
-                Files.createDirectories(orphan.getParent());
-                Files.writeString(orphan, "");
+                IntegrationRecord.write(orphan, "");
                 Files.deleteIfExists(record);
                 out.warn(format("Could not remove %s from hc: hc is not on the PATH.", shown),
                         format("Remove it yourself: hc machine rm %s", shown));
@@ -439,9 +438,7 @@ public final class HcIntegration implements HostIntegration {
     }
 
     private void record(String name, String value) throws IOException {
-        var file = record(name);
-        Files.createDirectories(file.getParent());
-        Files.writeString(file, value + "\n");
+        IntegrationRecord.write(record(name), value + "\n");
     }
 
     private static String lastLine(String output) {

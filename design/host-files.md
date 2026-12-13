@@ -62,6 +62,18 @@ A reset's backup into a directory there, such as a USB stick, is refused too, wh
 The reset then stops before it deletes anything, with the error the file system gave, and the person runs it from a directory on another file system or passes `--no-backup`.
 A create that never replaces needs `link(2)`: a rename would replace a file that appeared at the name, which a backup must never do.
 
+**A file another program reads takes `durable()` and the mode that program needs.**
+These are the proxy's systemd unit and the start script it runs, the launch agents' plists, the script `isx init --no-sudo` hands to root, and the Git remote helper.
+systemd, launchd, root's shell and Git read them with no isx in between to notice one a crash emptied, and the proxy would then not start at the next boot.
+So each is synced and renamed into place whole: the unit and the plists are `readable()`, the start script and the helper `executable()`.
+The script for root is `readable()` too, since it is run with `sudo sh`, and durable even though init writes it again, because root must never run one cut off in the middle of a command.
+The helper is made with `createOnce`, so one already beside isx is never replaced.
+The init marker, without which the proxy does not start, and the records of what isx added to herdr, Rex and hc take `durable().notFollowingLinks().ownerOnly()`, as the records above do.
+The VM's pid file, the launcher's `Info.plist`, the skew warning's stamp and the data disk's reset date take `remadeWhenLost()`: a power loss also ends the VM a pid names, and the others are compared or written again.
+The appliance's version stamps are durable, because their directory's sync also keeps the renames that put the disk or kernel they name in place, whose content is synced before its rename.
+None of these is a link for a reason, so all are `notFollowingLinks()`: a unit or plist a person linked into a dotfiles checkout becomes a file of its own at the next write.
+The managed SSH config and public key move with the SSH key's read paths, and the VM's disk images stay exempt, since they are grown sparse and an unpacked disk is checked before its rename.
+
 **A read never takes unreadable for missing.**
 `readIfPresent` answers empty only on `NoSuchFileException`, and `isAbsent` is true only then; every other failure is thrown.
 A directory on the path that is a link to a missing target fails too, rather than reading as absence.

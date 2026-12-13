@@ -113,6 +113,25 @@ class HerdrIntegrationTest {
                 daemon.requests().size()), "and writes nothing to Incus");
     }
 
+    /** A record that cannot be written says which command lets isx write it again (#3114). */
+    @Test
+    void aRecordThatCannotBeWrittenSaysWhatFixesIt() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeFalse("root".equals(System.getProperty("user.name")),
+                "root writes into a directory whatever its mode");
+        var daemon = daemon("ws", Map.of(Metadata.BUILD_SOURCE, buildWith("herdr", false)));
+        var host = new FakeHost(true);
+        Files.createFile(records.resolve(".lock"));
+        Files.setPosixFilePermissions(records, java.nio.file.attribute.PosixFilePermissions.fromString("r-x------"));
+        try {
+            var warnings = started(herdr(host), daemon, "ws").events(RecordingOutput.Kind.WARN);
+            assertEquals(1, warnings.size(), warnings.toString());
+            assertTrue(warnings.getFirst().text().contains("Run chmod u+rwx '" + records.toRealPath() + "'"),
+                    warnings.getFirst().text());
+        } finally {
+            Files.setPosixFilePermissions(records, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+        }
+    }
+
     @Test
     void nothingRunsWithoutHerdrOnTheHost() {
         var daemon = daemon("ws", Map.of(Metadata.BUILD_SOURCE, buildWith("herdr", false)));

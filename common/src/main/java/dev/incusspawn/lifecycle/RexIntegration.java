@@ -199,8 +199,7 @@ public final class RexIntegration implements HostIntegration {
                 // Kept so a later isx with Rex removes it, but not under the name: a new instance
                 // of that name must not be taken as already added
                 var orphan = orphans().resolve(id.substring("host:".length()));
-                Files.createDirectories(orphan.getParent());
-                Files.writeString(orphan, name + "\n");
+                IntegrationRecord.write(orphan, name + "\n");
                 Files.deleteIfExists(record);
                 out.warn(format("Could not remove %s from Rex: %s", shown, host.onPath(TOOL)
                                 ? literal("the rex on the PATH did not answer as Superlogical's Rex.") : literal("Superlogical's rex is not on the PATH.")),
@@ -371,9 +370,7 @@ public final class RexIntegration implements HostIntegration {
     }
 
     private void record(String name, String value) throws IOException {
-        var file = record(name);
-        Files.createDirectories(file.getParent());
-        Files.writeString(file, value + "\n");
+        IntegrationRecord.write(record(name), value + "\n");
     }
 
     private static String lastLine(String output) {

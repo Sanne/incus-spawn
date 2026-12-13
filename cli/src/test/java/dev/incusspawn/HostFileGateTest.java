@@ -37,14 +37,16 @@ class HostFileGateTest {
 
     private static final String HELPER = "common/src/main/java/dev/incusspawn/util/HostFile.java";
 
-    /** Read by another program and rewritten in place; moves to {@code HostFile} with its mode. */
-    private static final String READ_BY_ANOTHER = "read by another program and written in place (#3114 group D)";
+    /** The managed SSH config and public key, which move to {@code HostFile} with the SSH key's read paths. */
+    private static final String SSH = "the SSH config and public key ssh reads, to move with the SSH key's read paths (#3114)";
     /** A root-owned host file staged for sudo, which the Java API cannot write. */
     private static final String ROOT_OWNED = "stages a root-owned host file for sudo, to become a sudo mv beside it (#3114 group E)";
     /** A large or streamed cache, verified on read, where a sync would cost throughput. */
     private static final String CACHE = "a large or streamed cache, verified on read (#3114 group F)";
     /** An append-only log, or a diagnostic report written once for a person to read. */
     private static final String LOG = "an append-only log or a diagnostic report (#3114 group G)";
+    /** The VM's disks and kernel: sparse files grown to size, and an unpacked disk checked before its rename. */
+    private static final String VM_DISKS = "makes the VM's sparse disk images and checks an unpacked disk before its rename, which HostFile's content cannot";
     /** Fills a directory that is published whole by a rename, or input a program it runs reads once. */
     private static final String STAGING = "fills a staging or scratch directory published whole, or a program's input";
 
@@ -53,28 +55,22 @@ class HostFileGateTest {
             Map.entry("cli/src/main/java/dev/incusspawn/command/BuildCommand.java", LOG),
             Map.entry("cli/src/main/java/dev/incusspawn/command/BuildLog.java", LOG),
             Map.entry("cli/src/main/java/dev/incusspawn/command/HostSetup.java", ROOT_OWNED),
-            Map.entry("cli/src/main/java/dev/incusspawn/command/InitCommand.java", READ_BY_ANOTHER),
             Map.entry("cli/src/main/java/dev/incusspawn/command/SupportBundle.java", STAGING),
             Map.entry("cli/src/main/java/dev/incusspawn/mcp/StdioGuard.java",
                     "points System.out at standard error's descriptor, not at a file"),
-            Map.entry("common/src/main/java/dev/incusspawn/Environment.java", READ_BY_ANOTHER),
             Map.entry("common/src/main/java/dev/incusspawn/git/GitPreparation.java", STAGING),
             Map.entry("common/src/main/java/dev/incusspawn/git/PreparationCache.java", STAGING),
             Map.entry("common/src/main/java/dev/incusspawn/incus/VmAgentFailure.java", LOG),
-            Map.entry("common/src/main/java/dev/incusspawn/lifecycle/HcIntegration.java", READ_BY_ANOTHER),
-            Map.entry("common/src/main/java/dev/incusspawn/lifecycle/HerdrIntegration.java", READ_BY_ANOTHER),
-            Map.entry("common/src/main/java/dev/incusspawn/lifecycle/RexIntegration.java", READ_BY_ANOTHER),
             Map.entry("common/src/main/java/dev/incusspawn/proxy/ApiTrafficLog.java", LOG),
             Map.entry("common/src/main/java/dev/incusspawn/proxy/ProxyConfig.java", ROOT_OWNED),
             Map.entry("common/src/main/java/dev/incusspawn/proxy/ProxyLog.java", LOG),
-            Map.entry("common/src/main/java/dev/incusspawn/proxy/ProxyService.java", READ_BY_ANOTHER),
-            Map.entry("common/src/main/java/dev/incusspawn/ssh/SshKeyManager.java", READ_BY_ANOTHER),
+            Map.entry("common/src/main/java/dev/incusspawn/ssh/SshKeyManager.java", SSH),
             Map.entry("common/src/main/java/dev/incusspawn/tool/DownloadCache.java", CACHE),
             Map.entry("common/src/main/java/dev/incusspawn/tool/PinnedSkills.java", STAGING),
             Map.entry("common/src/main/java/dev/incusspawn/tool/SkillsCache.java", CACHE),
             Map.entry("common/src/main/java/dev/incusspawn/tool/YamlToolSetup.java", STAGING),
             Map.entry("common/src/main/java/dev/incusspawn/util/RollingLog.java", LOG),
-            Map.entry("common/src/main/java/dev/incusspawn/vm/VmManager.java", READ_BY_ANOTHER),
+            Map.entry("common/src/main/java/dev/incusspawn/vm/VmManager.java", VM_DISKS),
             Map.entry("proxy/src/main/java/dev/incusspawn/proxy/ArtifactCacheHandler.java", CACHE),
             Map.entry("proxy/src/main/java/dev/incusspawn/proxy/ConfirmedCacheStore.java", CACHE),
             Map.entry("proxy/src/main/java/dev/incusspawn/proxy/EventLog.java", LOG),

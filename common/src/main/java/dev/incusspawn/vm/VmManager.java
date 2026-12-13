@@ -8,6 +8,7 @@ import dev.incusspawn.tool.DownloadCache;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.util.CpuInfo;
+import dev.incusspawn.util.HostFile;
 import dev.incusspawn.util.HostLock;
 import dev.incusspawn.util.HostPath;
 import dev.incusspawn.util.OwnSession;
@@ -486,7 +487,7 @@ public final class VmManager {
         }
         if (!isVmProcess(launcher.get())) return false;
         try {
-            Files.writeString(Environment.vmPidFile(), String.valueOf(launcher.get()));
+            writePid(Environment.vmPidFile(), launcher.get());
         } catch (IOException e) {
             return false;
         }
@@ -553,7 +554,7 @@ public final class VmManager {
         }
         if (found.isEmpty()) return found;
         try {
-            Files.writeString(Environment.vmPidFile(), String.valueOf(found.get()));
+            writePid(Environment.vmPidFile(), found.get());
         } catch (IOException e) {
             return Optional.empty();
         }
@@ -1183,7 +1184,17 @@ public final class VmManager {
         if (isSkewWarningThrottled(marker)) return;
         Warnings.warn(lines(skew.message()));
         Files.createDirectories(marker.getParent());
-        Files.writeString(marker, "");
+        // Only its time is read, and a lost one costs one warning more
+        HostFile.at(marker).remadeWhenLost().notFollowingLinks().ownerOnly().replace("");
+    }
+
+    /**
+     * Records the launcher's pid, replaced whole so a reader never takes a half-written number for
+     * another process. Not synced: a power loss that could lose it also ends the VM it names, and
+     * a launcher still running is found again by its disks ({@link #adoptHypervisorOnDisks}).
+     */
+    static void writePid(Path pidFile, long pid) throws HostFile.Failure {
+        HostFile.at(pidFile).remadeWhenLost().notFollowingLinks().ownerOnly().replace(String.valueOf(pid));
     }
 
     // --- Internal: the launcher ---
@@ -1239,7 +1250,8 @@ public final class VmManager {
         Files.deleteIfExists(macosDir.resolve(LEGACY_HYPERVISOR));
 
         Files.createDirectories(macosDir);
-        Files.writeString(plistFile, APP_BUNDLE_PLIST);
+        // Compared with what this build writes before every launch, so one a crash emptied is written again
+        HostFile.at(plistFile).remadeWhenLost().notFollowingLinks().readable().replace(APP_BUNDLE_PLIST);
         Files.createSymbolicLink(linkedBin, target);
         return linkedBin.toString();
     }
@@ -1339,7 +1351,7 @@ public final class VmManager {
         try (var launched = Subprocess.launch(cmd).noInput().appendTo(log).ownSession().start()) {
             try {
                 awaitExec(launched, program);
-                Files.writeString(pidFile, String.valueOf(launched.handle().pid()));
+                writePid(pidFile, launched.handle().pid());
             } catch (IOException e) {
                 // Nothing was recorded, so nothing else will ever find this process to stop it: closing does
                 throw new IOException(e.getMessage() + " (see " + log + ")", e);
@@ -1472,7 +1484,7 @@ public final class VmManager {
         // The new disk is in place: a stamp that cannot be written only costs a second
         // replacement at the next start, so it does not fail this one.
         try {
-            Files.writeString(versionFile, currentVersion);
+            writeVersion(versionFile, currentVersion);
         } catch (IOException e) {
             BuildOutput.warn(format("Could not record the appliance disk's version: %s", lines(e.getMessage())),
                     literal("The VM starts on the new appliance disk, and the next start unpacks it again."));
@@ -1571,7 +1583,7 @@ public final class VmManager {
     static void markDataDiskReset(java.time.LocalDate on) {
         try {
             Files.createDirectories(Environment.vmStateDir());
-            Files.writeString(dataDiskResetMarker(), on + "\n");
+            HostFile.at(dataDiskResetMarker()).remadeWhenLost().notFollowingLinks().ownerOnly().replace(on + "\n");
         } catch (IOException e) {
             // Only the hint in 'isx list' is lost.
         }
@@ -1702,6 +1714,10 @@ public final class VmManager {
                 downloadStep(cache, "System disk (" + arch + ")",
                         baseUrl + "/disk-" + arch + ".img.gz", nextImage);
             }
+            // Synced before the renames, which the version's durable write then keeps: a power loss
+            // never leaves a version that names a kernel or disk whose content did not reach the disk
+            if (newKernel) syncContent(nextKernel);
+            if (newImage) syncContent(nextImage);
             if (newKernel) Files.move(nextKernel, kernel, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
             if (newImage) Files.move(nextImage, image, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } finally {
@@ -1709,7 +1725,23 @@ public final class VmManager {
             Files.deleteIfExists(nextImage);
         }
 
-        Files.writeString(versionFile, version);
+        writeVersion(versionFile, version);
+    }
+
+    /**
+     * Records which version the files beside {@code versionFile} are. Durable: its directory's sync
+     * also keeps the renames that put those files in place, so a power loss never leaves a version
+     * that names a disk or kernel the rename did not keep. Their content is synced by whoever
+     * wrote them, before the rename.
+     */
+    private static void writeVersion(Path versionFile, String version) throws HostFile.Failure {
+        HostFile.at(versionFile).durable().notFollowingLinks().ownerOnly().replace(version);
+    }
+
+    private static void syncContent(Path file) throws IOException {
+        try (var channel = java.nio.channels.FileChannel.open(file, java.nio.file.StandardOpenOption.READ)) {
+            channel.force(true);
+        }
     }
 
     /**
