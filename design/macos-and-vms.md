@@ -724,6 +724,7 @@ A restart stops every running instance, and an upgrade can land while agents are
 The hint is a reason to restart like the appliance's (`VmManager.restartReasons`, `RestartReason`), so it reaches the same places: `isx vm status` and its `launcher_pending` field, `isx vm check-version`, which `install.sh` runs after an install, `isx doctor` with the restart as its remedy, and the TUI's header, which names every reason at once (`restartBanner`).
 A process that finds the VM running checks the launcher at most once per `SKEW_WARN_INTERVAL_MS`, since only an install changes it and `install.sh` reports one at once.
 That throttle is kept in memory, so a current launcher costs no write; a marker file, written only with a warning, keeps other processes from repeating it within the interval.
+Each command is its own process, so the check runs on every command's start path; it takes the pid and process `isRunning` just read (`RunningVm`), and reads only the record and the installed binary's attributes.
 
 Each launch records the launcher's pid and the binary it runs in `Environment.vmLauncherRecord()`: its real path, size, modification time and SHA-256.
 The record is written once `vm.pid` names the launcher, since another isx that reads no VM before that removes the VM's stale files, the record among them.

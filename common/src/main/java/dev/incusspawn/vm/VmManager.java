@@ -332,22 +332,28 @@ public final class VmManager {
      * comes first, so two installs side by side each start their own launcher.
      */
     public static Path findLauncher() {
-        var candidates = new ArrayList<String>();
+        // java's, on a JVM: no isx-vm there. The PATH is scanned only when this isx has none beside it.
         var self = ProcessHandle.current().info().command();
-        self.ifPresent(candidates::add);  // java's, on a JVM: no isx-vm there
+        var beside = self.map(VmManager::launcherBeside).orElse(null);
+        if (beside != null) return beside;
         var onPath = dev.incusspawn.proxy.ProxyService.resolveIsxPath();
-        if (onPath != null) candidates.add(onPath);
-        for (var isx : candidates) {
-            try {
-                var sibling = Path.of(isx).toRealPath().resolveSibling(LAUNCHER);
-                if (Files.isExecutable(sibling)) return sibling;
-            } catch (IOException ignored) {}
-        }
+        beside = onPath == null ? null : launcherBeside(onPath);
+        if (beside != null) return beside;
         var local = Environment.localBinIsx().resolveSibling(LAUNCHER);
         if (Files.isExecutable(local)) return local;
         var found = HostPath.find(LAUNCHER);
         if (found != null) return Path.of(found);
         throw new VmException(launcherInstallText(null));
+    }
+
+    /** The executable {@code isx-vm} beside the real path of {@code isx}, or {@code null}. */
+    private static Path launcherBeside(String isx) {
+        try {
+            var sibling = Path.of(isx).toRealPath().resolveSibling(LAUNCHER);
+            return Files.isExecutable(sibling) ? sibling : null;
+        } catch (IOException e) {
+            return null;
+        }
     }
 
     /**
@@ -438,27 +444,51 @@ public final class VmManager {
     // --- Process lifecycle ---
 
     public static boolean isRunning() {
+        return runningVm() != null;
+    }
+
+    /**
+     * The running VM's launcher process as {@link #isRunning()} read it: its pid, and the program
+     * {@link #launcherOf} names from its command, so a caller that goes on to check the launcher
+     * reads neither again (the shell path, {@link #state()}).
+     */
+    record RunningVm(long pid, String launcher) {}
+
+    /** The running VM as {@link #isRunning()} finds it, or {@code null} when none runs. */
+    static RunningVm runningVm() {
         var pidFile = Environment.vmPidFile();
-        if (!Files.exists(pidFile)) return adoptRunningLauncher();
+        if (!Files.exists(pidFile)) return adoptRunningLauncher() ? adopted() : null;
         try {
             long pid = Long.parseLong(Files.readString(pidFile).strip());
-            if (isVmProcess(pid)) return true;
+            var cmd = vmProcessCommand(pid);
+            if (cmd != null) return new RunningVm(pid, launcherOf(cmd));
         } catch (IOException | NumberFormatException ignored) {}
-        if (adoptRunningLauncher()) return true;
+        if (adoptRunningLauncher()) return adopted();
         // A pid file naming no VM: a hypervisor still on this user's disks is the VM, and its
         // sockets must not be removed as stale before it is found (#2031). Rare, so the listing
         // costs nothing on the path of a running or a stopped VM.
-        if (adoptHypervisorOnDisks().isPresent()) return true;
+        if (adoptHypervisorOnDisks().isPresent()) return adopted();
         cleanupStaleFiles();
-        return false;
+        return null;
+    }
+
+    /** A VM found again by its control socket or its disks, rare enough to read its recorded pid again. */
+    private static RunningVm adopted() {
+        long pid = readPid();
+        return new RunningVm(pid, runningLauncher(pid));
     }
 
     private static boolean isVmProcess(long pid) {
+        return vmProcessCommand(pid) != null;
+    }
+
+    /** The command of {@code pid} when it is a VM's launcher, else {@code null}. */
+    private static String vmProcessCommand(long pid) {
         var handle = ProcessHandle.of(pid);
-        if (handle.isEmpty() || !handle.get().isAlive()) return false;
+        if (handle.isEmpty() || !handle.get().isAlive()) return null;
         var cmd = handle.get().info().command().orElse("");
         // qemu: the macOS-role CI job's stand-in for the launcher (appliance/test-macos-role.sh)
-        return cmd.contains(LAUNCHER) || cmd.contains(LEGACY_HYPERVISOR) || cmd.contains("qemu");
+        return cmd.contains(LAUNCHER) || cmd.contains(LEGACY_HYPERVISOR) || cmd.contains("qemu") ? cmd : null;
     }
 
     /**
@@ -906,16 +936,17 @@ public final class VmManager {
     }
 
     public static State state() {
-        if (!isRunning()) {
+        var vm = runningVm();
+        if (vm == null) {
             cleanupStaleFiles();
             return State.NOT_RUNNING;
         }
-        long pid = readPid();
-        var launcher = runningLauncher(pid);
+        long pid = vm.pid();
+        var launcher = vm.launcher();
         var control = Environment.vmControlSocket();
         var appliance = runningApplianceVersion();
         var skew = applianceSkew(appliance);
-        var launcherSkew = launcherCheck(pid, launcher).skew();
+        var launcherSkew = launcherCheck(vm, VmManager::installedLauncher).skew();
         return new State(true, pid, launcher, Files.exists(control) ? control.toString() : null,
                 Environment.vmLogFile().toString(), appliance,
                 skew == null ? null : skew.installed(), vsockForwarderConnectionCount(),
@@ -927,7 +958,11 @@ public final class VmManager {
      * launcher started and that has not been restarted since; null when it cannot be read.
      */
     static String runningLauncher(long pid) {
-        var cmd = ProcessHandle.of(pid).flatMap(h -> h.info().command()).orElse("");
+        return launcherOf(ProcessHandle.of(pid).flatMap(h -> h.info().command()).orElse(""));
+    }
+
+    /** {@link #runningLauncher} for a process command already read. */
+    static String launcherOf(String cmd) {
         if (cmd.contains(LAUNCHER)) return LAUNCHER;
         if (cmd.contains(LEGACY_HYPERVISOR)) return LEGACY_HYPERVISOR;
         return null;
@@ -1072,9 +1107,11 @@ public final class VmManager {
     }
 
     private static boolean ensureRunningLocked() {
-        if (isRunning()) {
+        var vm = runningVm();
+        if (vm != null) {
             if (IncusClient.isReachable()) {
-                warnIfRestartWouldUpdate();
+                // The pid and process just read: the launcher's check reads neither again.
+                warnIfRestartWouldUpdate(vm);
                 return true;
             }
             // A step: a blip usually clears within the grace period, and the failures after it warn
@@ -1258,14 +1295,26 @@ public final class VmManager {
      */
     public static LauncherCheck launcherCheck() {
         long pid = readPid();
-        return launcherCheck(pid, runningLauncher(pid));
+        return launcherCheck(new RunningVm(pid, runningLauncher(pid)), VmManager::installedLauncher);
+    }
+
+    /** {@link #findLauncher}, or {@code null} when no {@code isx-vm} is installed. */
+    private static Path installedLauncher() {
+        try {
+            return findLauncher();
+        } catch (VmException e) {
+            return null;
+        }
     }
 
     /**
-     * {@link #launcherCheck()} for a caller that already read the VM's {@code pid} and its
-     * {@link #runningLauncher}, so neither is read twice.
+     * {@link #launcherCheck()} for a caller that already read the running {@code vm}, so neither
+     * {@code vm.pid} nor its process is read twice; {@code installed} finds the installed
+     * launcher, {@code null} for none, and is asked only once the record names this VM's launch.
      */
-    static LauncherCheck launcherCheck(long pid, String hypervisor) {
+    static LauncherCheck launcherCheck(RunningVm vm, java.util.function.Supplier<Path> installed) {
+        long pid = vm.pid();
+        var hypervisor = vm.launcher();
         // Before the record: a vfkit VM never has one, and its own hint is the one that applies.
         if (LEGACY_HYPERVISOR.equals(hypervisor)) return LauncherCheck.unknown("the VM runs under " + LEGACY_HYPERVISOR);
         var record = Environment.vmLauncherRecord();
@@ -1273,12 +1322,6 @@ public final class VmManager {
             return LauncherCheck.unknown("isx has no record of the VM's launcher: an isx that writes none started it, or its record could not be written");
         }
         if (!LAUNCHER.equals(hypervisor)) return LauncherCheck.unknown("isx could not read the VM's process");
-        Path installed;
-        try {
-            installed = findLauncher();
-        } catch (VmException e) {
-            return LauncherCheck.unknown("no " + LAUNCHER + " is installed");
-        }
         return launcherCheck(record, pid, installed);
     }
 
@@ -1293,6 +1336,10 @@ public final class VmManager {
      * is cheap again, unless it changed or went away meanwhile (a start, or a stop).
      */
     static LauncherCheck launcherCheck(Path record, long pid, Path installed) {
+        return launcherCheck(record, pid, () -> installed);
+    }
+
+    private static LauncherCheck launcherCheck(Path record, long pid, java.util.function.Supplier<Path> find) {
         String text;
         try {
             text = Files.readString(record);
@@ -1305,6 +1352,7 @@ public final class VmManager {
             return LauncherCheck.unknown("the VM was started by an isx that did not record its launcher");
         }
         var recorded = launch.launcher();
+        var installed = find.get();
         if (installed == null) return LauncherCheck.unknown("no " + LAUNCHER + " is installed");
         LauncherIdentity current;
         try {
@@ -1432,7 +1480,7 @@ public final class VmManager {
     private static volatile long launcherCheckedAt = Long.MIN_VALUE / 2;
 
     // Each kind's throttle is read before its check: the appliance's asks the guest's agent.
-    private static void warnIfRestartWouldUpdate() {
+    private static void warnIfRestartWouldUpdate(RunningVm vm) {
         try {
             var applianceMarker = Environment.vmStateDir().resolve(ApplianceSkew.WARNED_MARKER);
             if (!isSkewWarningThrottled(applianceMarker)) {
@@ -1447,7 +1495,7 @@ public final class VmManager {
                 launcherCheckedAt = now;
                 var launcherMarker = Environment.vmStateDir().resolve(LauncherSkew.WARNED_MARKER);
                 if (!isSkewWarningThrottled(launcherMarker)) {
-                    var skew = launcherSkew();
+                    var skew = launcherCheck(vm, VmManager::installedLauncher).skew();
                     if (skew != null) warnOfSkew(skew, launcherMarker);
                 }
             }
