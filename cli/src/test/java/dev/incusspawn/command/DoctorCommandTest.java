@@ -352,6 +352,22 @@ class DoctorCommandTest {
         assertTrue(DoctorCommand.offersVmRestart(List.of(f, forwarder)), "still offered once");
     }
 
+    /**
+     * A VM an older isx started under vfkit, with Incus unreachable: both findings would restart
+     * the VM, and doctor offers the restart once, by the first, whatever the pair.
+     */
+    @Test
+    void aVfkitVmWithIncusUnreachableIsOfferedOneRestart() {
+        var vfkit = DoctorCommand.legacyHypervisorFinding();
+        var incus = DoctorCommand.incusReachableFinding(false, 3.0, () -> "timed out", DoctorCommand.forwarderFinding(1));
+        assertSame(DoctorCommand.RESTART_VM, incus.remediation().action(), "each finding alone offers it");
+        var offers = DoctorCommand.offered(List.of(vfkit, incus));
+        assertSame(vfkit.remediation(), offers.get(0), "the first finding offers the restart");
+        assertNull(offers.get(1).action(), "the second is told it is covered, not asked again");
+        assertTrue(offers.get(1).description().contains("restart offered above"), offers.get(1).description());
+        assertEquals(1, offers.stream().filter(r -> r.action() == DoctorCommand.RESTART_VM).count());
+    }
+
     @Test
     void reachableIncusIsOk() {
         var f = DoctorCommand.incusReachableFinding(true, 0.2, CONNECTIVITY_NOT_ASKED,
