@@ -904,11 +904,15 @@ Turning off the terminal's own SIGINT (`stty -isig`) and reading Ctrl+C from std
 
 A template build runs its package installs without the guest's flushes, since a failed build is thrown away and a template is copied only once it is built (#2861).
 This is meant for the people whose builds are slowest: on an old laptop's disk, a template build is where most of the preparation time goes.
-On emulated SATA and poor disks, dropping them roughly halved a cold `tpl-java` chain, and the saving was all in the dnf steps (docs/dev/PERFORMANCE-NOTES.md "Guest flushes during a whole template build, on emulated slow disks").
+On emulated SATA and poor disks, dropping them roughly halved a cold `tpl-java` chain in a container with the pool straight on the device, and the saving was all in the dnf steps (docs/dev/PERFORMANCE-NOTES.md "Guest flushes during a whole template build, on emulated slow disks").
 On a fast PCIe NVMe it saves a fraction of a second per dnf transaction (docs/dev/PERFORMANCE-NOTES.md "Guest flushes during a template build, on a fast NVMe").
 So each result holds for its own disk, and a laptop's lies between them or beyond the poor one.
 The emulated rows include the test host's own slow flushes: with no delay and no cap added, dropping them still saved 55 s of the chain on the second run's nested host, so a real SATA disk may save less or more (docs/dev/PERFORMANCE-NOTES.md "The baseline, a loop-file pool, and a second run").
-The slow-disk rows were emulated with dm-delay and a throughput cap, on containers, with the pool straight on the device, and the poor disk also with the pool on a loop file; VM builds were not measured.
+The slow-disk rows were emulated with dm-delay and a throughput cap.
+Containers ran on both disks with the pool straight on the device and on a loop file, and VMs on the SATA disk with the pool on a loop file.
+There a VM build saved a quarter of its chain, 250 s, against two thirds of a container's (docs/dev/PERFORMANCE-NOTES.md "VM builds, and `sata` under a loop-file pool").
+Every slow-disk row ran in a Fedora VM nested in an isx VM on one Ryzen 9 workstation with a PCIe 5 NVMe, so a VM row's build ran a further level down, and its size holds for that stack alone.
+A Mac, whose pool is inside isx's own Incus VM, has not been measured.
 On the poor disk, a loop-file pool more than doubled what the flushes cost.
 The bench's pool file sat on ext4 and had Incus's default mount options, not the `noatime,commit=300,compress=zstd:1` that `isx init` sets, so a pool `isx init` made may differ (design/storage.md "How the pool is backed").
 
