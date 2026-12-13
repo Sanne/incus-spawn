@@ -511,7 +511,7 @@ class QueryCommandFormatTest {
                 """, json(VmCommand.Status.record(state, null)));
         assertEquals("""
                 VM running (pid=4242)
-                  Launcher: isx-vm  (not the installed one — 'isx vm restart' starts it)
+                  Launcher: isx-vm  (not the installed one — 'isx vm restart' starts the installed one)
                   Log: /home/u/vm.log
                   Appliance: 2026.10.1  (installed: 2026.10.2 — restart to apply)
                   vsock forwarder connections: 3""", state.render());

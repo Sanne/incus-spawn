@@ -427,8 +427,8 @@ final class ListingLoader {
             new java.util.concurrent.atomic.AtomicBoolean();
 
     /**
-     * The proxy's health and what a restart of the macOS VM would update (its appliance or launcher), each read on a virtual thread with a
-     * repaint only when it changed. Run by every full reload and every task-completion refresh.
+     * The proxy's health and what a restart of the macOS VM would update (its appliance or
+     * launcher), each read on a virtual thread with a repaint only when it changed. Run by every full reload and every task-completion refresh.
      */
     void refreshHealth() {
         refreshProxyAuthError();

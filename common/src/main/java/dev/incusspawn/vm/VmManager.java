@@ -914,7 +914,7 @@ public final class VmManager {
                 if (LEGACY_HYPERVISOR.equals(launcher)) {
                     sb.append("  (started by an older isx — 'isx vm restart' moves it to ").append(LAUNCHER).append(")");
                 } else if (launcherInstalled != null) {
-                    sb.append("  (not the installed one — 'isx vm restart' starts it)");
+                    sb.append("  (not the installed one — 'isx vm restart' starts the installed one)");
                 }
             }
             sb.append("\n  Log: ").append(log);
