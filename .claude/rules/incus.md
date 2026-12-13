@@ -83,9 +83,11 @@ A `KeepAliveConnection` keeps its one read-ahead for life, since bytes read past
   At the limit it sends `signalMessage(9)` on the control fd, then gives up `KILL_GRACE_SECONDS` later whether or not the operation ended (a child holding the output can keep it open), throwing.
   Any other exit before the command finished (a `/wait` overrunning its slack, a lost op, an interrupt) sends the kill too, from `waitForExecOp`'s `finally`.
   `IncusApiLossyTunnelTest` pins all three.
-  A root command isx waits on in a running guest goes through `IncusClient.shellExecWithin`, an environment included when it needs one, never `shellExec`, which has no limit; a caller that must tell a guest that misbehaved from a dead VM agent catches `ExecTimeLimitException` and `ExecOutputTooLargeException`.
+  A command isx runs in a guest goes through `GuestExec` (#3193), never `IncusClient`'s older exec entry points (`GuestExecGateTest`): one it waits on in a running guest takes `within(limit)`, and only a build step, a person's own command or a transfer its client holds open takes `unbounded(why)`.
+  A caller that must tell a guest that misbehaved from a dead VM agent matches `GuestExec.Outcome.TimedOut`, or catches `ExecTimeLimitException` after `orThrow()`, and catches `ExecOutputTooLargeException`.
+  A new `GuestExec` choice that no older entry point runs goes through `IncusClient.guestExec`, which honours `capBoundedExecs`.
   A bounded exec (`execStreamWithin`) waits for a slot in `IncusApi.BOUNDED_EXECS` before it is posted (#2527, `ExecAdmissionTest`).
-  A bounded capture (`execCaptureWithin`, `IncusClient.shellExecWithin`) takes no slot (design/macos-and-vms.md "macOS vsock robustness").
+  A bounded capture (`execCaptureWithin`, `IncusClient.shellExecWithin`) and any other bounded `GuestExec` run (`IncusApi.execGuest`) take no slot (design/macos-and-vms.md "macOS vsock robustness"), so a fan-out of guest commands goes through `IncusClient.execProbe`.
   `UnixSocketTransport.CONCURRENT_EXECS` slots exist: the cap less the pool's idle connections and a probe batch's subscription, divided by the four connections one exec holds, which is 62 on Linux and 36 on macOS.
   An exec opens control, stdout and stderr at once and connects and closes stdin beside them (`IncusApi.openExecSockets`, #2626); a failed handshake closes the others, and its `/wait` comes only after, so it holds at most four.
   Never send a close frame without status 1000 (`UnixWsConnection.sendClose`): Incus 7.7 kills the command of a stdin socket that ends with any other status (design/macos-and-vms.md "macOS vsock robustness", which covers the exec path on every platform).

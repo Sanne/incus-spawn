@@ -495,6 +495,10 @@ Both native builds pass `-H:AbortOnMethodReachable=java.io.ObjectInputStream.rea
 Its staged builder makes the time limit, the input and the output each a choice, its sealed `Outcome` has an exit code only when the process exited, and it stops the whole tree whenever the process does not exit by itself, through `OwnSession.stop`.
 `SubprocessGateTest` fails a `ProcessBuilder` or `Runtime.exec` anywhere else; a file that cannot use it goes in its `EXEMPT` with why (design/host-processes.md).
 
+**A guest command runs through `GuestExec`** (#3193).
+Its first stage is `within(limit)` or `unbounded(why)`, with no default, since root in an instance can make any command isx runs there never end.
+`GuestExecGateTest` fails a call of `IncusClient`'s older exec entry points anywhere else; `Container`'s build helpers are in its `EXEMPT` with why (design/host-processes.md "Guest commands take a time limit too").
+
 **isx writes and reads its own host files through `HostFile`** (#3114).
 Its staged builder makes durability, links, mode and replace-or-create each a choice, and every failure names the file and the command that fixes it.
 A read answers empty only when the file is absent, and code that makes again a file others rely on must hold that proof first.

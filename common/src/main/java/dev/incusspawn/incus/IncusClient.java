@@ -266,7 +266,11 @@ public class IncusClient {
     }
 
     /**
-     * Execute a command inside a container as root.
+     * Execute a command inside a container as root, with no time limit.
+     * <p>
+     * This and the other exec entry points that take no limit, {@link #shellExecWithin} included,
+     * are what {@link GuestExec} runs through: code elsewhere uses {@code GuestExec}, which makes its
+     * caller choose how long to wait ({@code GuestExecGateTest}, #3193).
      */
     public ExecResult shellExec(String container, String... command) {
         return shellExec(container, Map.of(), command);

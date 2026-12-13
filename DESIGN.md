@@ -194,6 +194,7 @@ Measurements, with the conditions they were taken under, are in [docs/dev/PERFOR
   - Host Resources
 - [Host processes](design/host-processes.md)
   - Host processes go through Subprocess
+  - Guest commands take a time limit too
 - [Host files](design/host-files.md)
   - Host files go through HostFile
 - [Storage and copy-on-write](design/storage.md)
