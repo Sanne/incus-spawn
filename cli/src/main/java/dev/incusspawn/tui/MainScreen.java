@@ -51,6 +51,9 @@ final class MainScreen {
 
     private static final int HEADER_BAR_MAX = 32;  // cap so the bar stays a gauge, not a ruler
 
+    /** The header's restart hint where its full form does not fit. */
+    static final String RESTART_VM_SHORT = "  !! Restart VM";
+
     /**
      * The header row above the panels: the brand chip on the left and, when pool usage is known, a
      * compact storage gauge at the right. The gauge's colour says the threshold (good, caution,
@@ -140,11 +143,15 @@ final class MainScreen {
         if (centreW == 0) {
             var skew = tui.vmRestartMessage;
             if (skew != null) {
-                var label = "  !! " + skew;
-                int need = label.length();
-                if (area.width() - leftW - gaugeW - need >= 1) {
-                    centre.add(Span.styled(label, Style.EMPTY.bold().fg(tui.theme.statusWarning()).bg(bg)));
-                    centreW = need;
+                // A label that does not fit is dropped whole, so a narrower header still says to
+                // restart, in a form short enough for it
+                for (var label : List.of("  !! " + skew, RESTART_VM_SHORT)) {
+                    int need = label.length();
+                    if (area.width() - leftW - gaugeW - need >= 1) {
+                        centre.add(Span.styled(label, Style.EMPTY.bold().fg(tui.theme.statusWarning()).bg(bg)));
+                        centreW = need;
+                        break;
+                    }
                 }
             }
         }

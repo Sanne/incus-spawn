@@ -320,6 +320,36 @@ class TuiCharacterisationTest {
         snapshotInContext("main-gauge-legend-status", tui);
     }
 
+    /**
+     * A restart hint fits the header beside the storage gauge at 120 columns: the launcher's
+     * alone, and both reasons at once. A label that does not fit is dropped whole, so a longer
+     * one hid the hint, and with it the appliance's that fitted before.
+     */
+    @Test
+    void theHeaderShowsARestartHintBesideTheGaugeAt120Columns() {
+        var appliance = new dev.incusspawn.vm.VmManager.ApplianceSkew("2026.10.1", "2026.10.2");
+        var launcher = new dev.incusspawn.vm.VmManager.LauncherSkew("/old/isx-vm", "/new/isx-vm");
+        for (var reasons : List.<List<dev.incusspawn.vm.VmManager.RestartReason>>of(List.of(appliance), List.of(launcher), List.of(appliance, launcher))) {
+            var tui = tui();
+            tui.poolUsage = new IncusClient.PoolUsage(63L << 30, 100L << 30);
+            var banner = dev.incusspawn.vm.VmManager.restartBanner(reasons);
+            tui.vmRestartMessage = banner;
+            var header = TuiSnapshot.toText(TuiSnapshot.render(120, 40, tui::render)).lines().findFirst().orElseThrow();
+            assertTrue(header.contains("!! " + banner), reasons + " shows whole: " + header);
+            assertTrue(header.contains("Storage"), "beside the gauge: " + header);
+        }
+    }
+
+    /** Where even the full hint does not fit, the header still says to restart the VM. */
+    @Test
+    void aRestartHintTooLongForTheHeaderFallsBackToAShortOne() {
+        var tui = tui();
+        tui.poolUsage = new IncusClient.PoolUsage(63L << 30, 100L << 30);
+        tui.vmRestartMessage = "Restart VM for a reason whose words run far past what the header has room for";
+        var header = TuiSnapshot.toText(TuiSnapshot.render(120, 40, tui::render)).lines().findFirst().orElseThrow();
+        assertTrue(header.contains(MainScreen.RESTART_VM_SHORT.strip()) && !header.contains("far past"), header);
+    }
+
     /** At the hint level the gauge names the Work tab beside C:clean, where the header has room (#2563). */
     @Test
     void mainScreenWithGaugeAtTheHintLevel() {
