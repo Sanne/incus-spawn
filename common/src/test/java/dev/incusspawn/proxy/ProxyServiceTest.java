@@ -90,6 +90,72 @@ class ProxyServiceTest {
         assertTrue(Files.isExecutable(script));
     }
 
+    /**
+     * The script systemd runs at every boot is replaced whole, and a link at its name is replaced
+     * too, never written through: isx owns the script, and a write through a link would change
+     * whatever file it leads to (#3114).
+     */
+    @Test
+    void writeProxyStartScriptReplacesALinkAtItsNameRatherThanWritingThroughIt() throws IOException {
+        var elsewhere = tempDir.resolve("elsewhere.sh");
+        Files.writeString(elsewhere, "keep\n");
+        var script = tempDir.resolve("proxy-start.sh");
+        Files.createSymbolicLink(script, elsewhere);
+
+        ProxyService.writeProxyStartScript(script, PROXY_BIN);
+
+        assertEquals("keep\n", Files.readString(elsewhere), "the link's target is left alone");
+        assertFalse(Files.isSymbolicLink(script));
+        assertEquals("rwxr-xr-x", java.nio.file.attribute.PosixFilePermissions.toString(
+                Files.getPosixFilePermissions(script, java.nio.file.LinkOption.NOFOLLOW_LINKS)));
+    }
+
+    /**
+     * A link at the script's name, a dangling one included, is stale: the write replaces it, so
+     * reading through it must not stop the upgrade from ever rewriting the script (#3114).
+     */
+    @Test
+    void aLinkAtTheStartScriptsNameIsStaleEvenWhenItDangles() throws IOException {
+        var script = tempDir.resolve("proxy-start.sh");
+        Files.createSymbolicLink(script, tempDir.resolve("gone.sh"));
+
+        assertTrue(ProxyService.startScriptIsStale(script, PROXY_BIN));
+    }
+
+    /** A directory that refuses the script names the command that lets isx write it again (#3114). */
+    @Test
+    void aStartScriptThatCannotBeWrittenSaysWhatFixesIt() throws IOException {
+        org.junit.jupiter.api.Assumptions.assumeFalse("root".equals(System.getProperty("user.name")),
+                "root writes into a directory whatever its mode");
+        var dir = Files.createDirectory(tempDir.resolve("config"));
+        Files.setPosixFilePermissions(dir, java.nio.file.attribute.PosixFilePermissions.fromString("r-x------"));
+        try {
+            var failure = assertThrows(IOException.class,
+                    () -> ProxyService.writeProxyStartScript(dir.resolve("proxy-start.sh"), PROXY_BIN));
+            assertInstanceOf(dev.incusspawn.util.HostFile.Failure.class, failure);
+            assertTrue(failure.getMessage().contains("Run chmod u+rwx '" + dir.toRealPath() + "'"), failure.getMessage());
+        } finally {
+            Files.setPosixFilePermissions(dir, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+        }
+    }
+
+    /**
+     * A start script isx cannot read is not taken for a missing one, which would be rewritten: the
+     * failure says what fixes it (#3114).
+     */
+    @Test
+    void aStartScriptThatCannotBeReadIsNotTakenForAMissingOne() throws IOException {
+        org.junit.jupiter.api.Assumptions.assumeFalse("root".equals(System.getProperty("user.name")),
+                "root reads a file whatever its mode");
+        var script = tempDir.resolve("proxy-start.sh");
+        ProxyService.writeProxyStartScript(script, PROXY_BIN);
+        Files.setPosixFilePermissions(script, java.nio.file.attribute.PosixFilePermissions.fromString("-wx------"));
+
+        var failure = assertThrows(IOException.class, () -> ProxyService.startScriptIsStale(script, PROXY_BIN));
+        assertInstanceOf(dev.incusspawn.util.HostFile.Failure.class, failure);
+        assertTrue(failure.getMessage().contains("chmod u+rw"), failure.getMessage());
+    }
+
     @Test
     void startScriptIncludesPath() {
         var content = ProxyService.proxyStartScriptContent(PROXY_BIN,

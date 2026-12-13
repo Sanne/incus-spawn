@@ -1,6 +1,7 @@
 package dev.incusspawn.proxy;
 
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.HostFile;
 import dev.incusspawn.Environment;
 import dev.incusspawn.OwnDirectory;
 import dev.incusspawn.incus.Container;
@@ -16,7 +17,6 @@ import dev.incusspawn.util.Subprocess;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -355,10 +355,9 @@ public final class ProxyService {
 
         try {
             writeProxyStartScript(proxyStartScript(), proxyBin);
-            OwnDirectory.create(Environment.proxyServiceFile().getParent());
-            Files.writeString(Environment.proxyServiceFile(), serviceContent);
-        } catch (IOException e) {
-            BuildOutput.error("Could not write the proxy's systemd unit: " + e.getMessage());
+            writeServiceUnit(serviceContent);
+        } catch (HostFile.Failure e) {
+            BuildOutput.error("Could not write the proxy's systemd unit.", e.getMessage());
             return false;
         }
 
@@ -817,8 +816,8 @@ public final class ProxyService {
             }
 
             var expectedUnit = serviceUnitContent();
-            if (!expectedUnit.equals(Files.readString(Environment.proxyServiceFile()))) {
-                Files.writeString(Environment.proxyServiceFile(), expectedUnit);
+            if (!expectedUnit.equals(HostFile.readStringIfPresent(Environment.proxyServiceFile()).orElse(null))) {
+                writeServiceUnit(expectedUnit);
                 // Only the unit is systemd's to parse; a start script change needs a restart
                 // (handled by the caller) but not a reload.
                 runQuiet("systemctl", "--user", "daemon-reload");
@@ -827,7 +826,8 @@ public final class ProxyService {
 
             return changed;
         } catch (IOException e) {
-            BuildOutput.warn("Could not update the proxy's systemd unit: " + e.getMessage());
+            BuildOutput.warn("Could not update the proxy's systemd unit.",
+                    HostFile.failure("update", Environment.proxyServiceFile(), e).getMessage());
             return false;
         }
     }
@@ -842,9 +842,10 @@ public final class ProxyService {
      * whenever the script is rewritten for binary-path reasons or on explicit reinstall.
      */
     static boolean startScriptIsStale(Path script, String proxyBin) throws IOException {
-        if (!Files.exists(script)) return true;
-        var content = Files.readString(script);
-        if (!content.contains("export PATH=")) return true;
+        // A link at its name is never isx's script, a dangling one included: the write replaces it
+        if (Files.isSymbolicLink(script)) return true;
+        var content = HostFile.readStringIfPresent(script).orElse(null);
+        if (content == null || !content.contains("export PATH=")) return true;
         // Also catches scripts from before the proxy split: they exec `isx proxy start`, which is
         // not the exec line for any proxy binary, so the comparison below rewrites them.
         if (!content.contains(execCommand(proxyBin))) return true;
@@ -1328,10 +1329,37 @@ public final class ProxyService {
                 """.formatted(execCmd, Container.shellQuote(execCmd));
     }
 
-    static void writeProxyStartScript(Path script, String proxyBin) throws IOException {
-        OwnDirectory.create(script.getParent());
-        Files.writeString(script, proxyStartScriptContent(proxyBin));
-        Files.setPosixFilePermissions(script, PosixFilePermissions.fromString("rwxr-xr-x"));
+    /**
+     * Writes the script the unit runs, whole and durably: systemd starts the proxy from it at
+     * every boot, so a crash must leave the old script or the new one, never an empty one.
+     */
+    static void writeProxyStartScript(Path script, String proxyBin) throws HostFile.Failure {
+        ownDirectoryFor(script);
+        HostFile.at(script).durable().notFollowingLinks().executable().replace(proxyStartScriptContent(proxyBin));
+    }
+
+    /** Writes the systemd unit, whole and durably, as {@link #writeProxyStartScript} does the script. */
+    private static void writeServiceUnit(String content) throws HostFile.Failure {
+        var unit = Environment.proxyServiceFile();
+        ownDirectoryFor(unit);
+        HostFile.at(unit).durable().notFollowingLinks().readable().replace(content);
+    }
+
+    /** Makes {@code file}'s directory, its failure worded for {@code file}. */
+    private static void ownDirectoryFor(Path file) throws HostFile.Failure {
+        try {
+            OwnDirectory.create(file.getParent());
+        } catch (IOException e) {
+            throw HostFile.failure("write", file, e);
+        }
+    }
+
+    /**
+     * Writes a launch agent's plist, whole and durably: launchd loads it at every login, and one
+     * a crash emptied would leave no proxy or VM running after it.
+     */
+    private static void writePlist(Path plist, String content) throws HostFile.Failure {
+        HostFile.at(plist).durable().notFollowingLinks().readable().replace(content);
     }
 
     private static String execStartLine() {
@@ -1478,10 +1506,10 @@ public final class ProxyService {
         if (proxyBin == null) return false;
         try {
             Files.createDirectories(proxyPlistFile().getParent());
-            Files.writeString(proxyPlistFile(), generateProxyPlist(proxyBin));
+            writePlist(proxyPlistFile(), generateProxyPlist(proxyBin));
             return true;
         } catch (IOException e) {
-            out.warn("Could not update the proxy's launch agent: " + e.getMessage());
+            out.warn("Could not update the proxy's launch agent.", HostFile.failure("write", proxyPlistFile(), e).getMessage());
             return false;
         }
     }
@@ -1549,9 +1577,9 @@ public final class ProxyService {
                     </dict>
                     </plist>
                     """.formatted(VM_LABEL, isxPath, path, logDir, logDir);
-            Files.writeString(vmPlistFile(), vmPlist);
+            writePlist(vmPlistFile(), vmPlist);
         } catch (IOException e) {
-            BuildOutput.error("Could not write the VM's launch agent: " + e.getMessage());
+            BuildOutput.error("Could not write the VM's launch agent.", HostFile.failure("write", vmPlistFile(), e).getMessage());
             return false;
         }
 
@@ -1605,10 +1633,10 @@ public final class ProxyService {
         // current on disk for the one the job runs, so the two must not be left apart by an
         // install that stops in between.
         try {
-            Files.writeString(proxyPlistFile(), generateProxyPlist(proxyBin));
-        } catch (IOException e) {
+            writePlist(proxyPlistFile(), generateProxyPlist(proxyBin));
+        } catch (HostFile.Failure e) {
             BuildOutput.stepBreak();
-            BuildOutput.error("Could not write the proxy's launch agent: " + e.getMessage());
+            BuildOutput.error("Could not write the proxy's launch agent.", e.getMessage());
             return false;
         }
         // A reinstall over a loaded job is a restart with a new plist, with the same teardown

@@ -344,8 +344,7 @@ public final class HerdrIntegration implements HostIntegration {
                 // Kept so a later isx with herdr removes it, but not under the name: a new instance
                 // of that name must not be taken as already added (review of #1823)
                 var orphan = orphans().resolve(id);
-                Files.createDirectories(orphan.getParent());
-                Files.writeString(orphan, name + "\n");
+                IntegrationRecord.write(orphan, name + "\n");
                 Files.deleteIfExists(record);
                 out.warn(format("Could not remove %s from herdr: herdr is not on the PATH.", shown),
                         format("Remove it yourself: herdr machine remove %s", line(id)));
@@ -423,9 +422,7 @@ public final class HerdrIntegration implements HostIntegration {
     }
 
     private void record(String name, String value) throws IOException {
-        var file = record(name);
-        Files.createDirectories(file.getParent());
-        Files.writeString(file, value + "\n");
+        IntegrationRecord.write(record(name), value + "\n");
     }
 
     private static String lastLine(String output) {

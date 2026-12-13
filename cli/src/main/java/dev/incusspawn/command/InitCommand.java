@@ -30,6 +30,7 @@ import dev.incusspawn.tool.ToolDefLoader;
 import dev.incusspawn.tool.ToolSetup;
 import dev.incusspawn.RuntimeServices;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.HostFile;
 import dev.incusspawn.util.Output;
 import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.util.Subprocess;
@@ -901,7 +902,8 @@ public class InitCommand extends BaseCommand {
         }
         var script = Environment.privilegedInitScript();
         Files.createDirectories(script.getParent());
-        Files.writeString(script, InitPlan.script(left, NO_SUDO_COMMAND));
+        // Root runs it: durable, so a power loss never leaves a script cut off mid-command
+        HostFile.at(script).durable().notFollowingLinks().readable().replace(InitPlan.script(left, NO_SUDO_COMMAND));
         try (var group = BuildOutput.group("isx init --no-sudo runs nothing as root. These steps need root", null)) {
             InitPlan.Entry step = null;
             for (var p : left) {
@@ -4698,8 +4700,8 @@ public class InitCommand extends BaseCommand {
 
             try (var is = getClass().getClassLoader().getResourceAsStream("git-remote-isx")) {
                 if (is == null) return;
-                Files.write(shimPath, is.readAllBytes());
-                shimPath.toFile().setExecutable(true, false);
+                // Durable: a helper a crash emptied would be kept, since one at the name is never replaced
+                if (!HostFile.at(shimPath).durable().notFollowingLinks().executable().createOnce(is.readAllBytes())) return;
                 BuildOutput.step("Installed the Git remote helper:");
                 BuildOutput.stepNote(shimPath.toString());
             }

@@ -68,10 +68,13 @@ public final class Environment {
 
     /**
      * Throws rather than warns: a caller that could not record completion must not go on to
-     * install a service that depends on it (#938 was the silent case this created).
+     * install a service that depends on it (#938 was the silent case this created). Durable,
+     * since the proxy refuses to start until it reads the marker, and a crash that emptied it
+     * would leave the proxy down after the next boot.
      */
     public static void markInitComplete() throws IOException {
-        Files.writeString(initCompleteMarker(), String.valueOf(INIT_VERSION));
+        dev.incusspawn.util.HostFile.at(initCompleteMarker()).durable().notFollowingLinks().ownerOnly()
+                .replace(String.valueOf(INIT_VERSION));
     }
 
     public static Path sshDir() {
