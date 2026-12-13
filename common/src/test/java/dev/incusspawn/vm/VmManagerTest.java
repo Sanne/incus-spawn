@@ -776,7 +776,7 @@ class VmManagerTest {
         assertNull(VmManager.restartBanner(List.of()));
         assertEquals(launcher.banner(), VmManager.restartBanner(List.of(launcher)));
         var both = VmManager.restartBanner(List.of(appliance, launcher));
-        assertTrue(both.contains("0.7.0") && both.contains("isx-vm"), both);
+        assertTrue(both.contains("0.7.0") && both.contains("the installed isx-vm"), both);
     }
 
     /** A stopped VM keeps no record, so the next start's is the only one. */
