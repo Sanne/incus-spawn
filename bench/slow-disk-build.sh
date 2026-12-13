@@ -17,7 +17,10 @@
 #             a loop device over it, as `isx init` makes the pool on a host without a spare disk.
 #             Every guest flush then also goes through ext4's journal.
 #   type      `container` or `vm`: `isx build --type`.
-#   mode      `flushes`: as builds run today.
+#   mode      `flushes`: with the guest's flushes. Since #2892 isx drops those of a build's
+#             package installs itself, so these rows need an isx built with that taken out
+#             (GuestFlushes.beforeTransaction returning at once); the script stops when a
+#             build in this mode shows the step that drops them and no note that it kept them.
 #             `eatmydata`: every command isx runs in the build instance has libeatmydata
 #             preloaded, so fsync, fdatasync, sync_file_range and syncfs return at once. The
 #             library is the host's, shared read-only into every instance by a disk device on the
@@ -449,6 +452,15 @@ build() {   # $1 = type, $2 = log; prints the build's seconds
     since "$t0"
 }
 
+# isx drops the flushes of a build's package installs itself (GuestFlushes, #2892): a build that
+# should keep them and shows that step means the flushes rows would measure the preload as well.
+kept_flushes() {   # $1 = a build's log
+    # isx prints the step before it knows it can drop them, and a note when it keeps them after all.
+    if grep -q 'Preparing package installs' "$1" && ! grep -q 'Package installs flush to disk as usual' "$1"; then
+        die "this isx drops the guest's flushes in its own builds ($1), so the flushes rows would measure nothing; run it with an isx whose GuestFlushes.beforeTransaction returns at once"
+    fi
+}
+
 pool_sync() {   # prints the seconds `sync -f` on the pool takes
     local t0
     t0=$(now)
@@ -467,6 +479,7 @@ for disk in ${DISKS//,/ }; do
             echo "  warm-up build ($type)"
             set_mode flushes
             build "$type" "$OUT/$disk-$layout-$type-warmup.log" >/dev/null
+            case ",$MODES," in *,flushes,*) kept_flushes "$OUT/$disk-$layout-$type-warmup.log" ;; esac
             pool_sync >/dev/null
             case ",$MODES," in
                 *,eatmydata,*) set_mode eatmydata; check_probe "$type" "$disk" preload ;;
@@ -480,6 +493,7 @@ for disk in ${DISKS//,/ }; do
                     set_mode "$mode"
                     host_drop
                     b=$(build "$type" "$OUT/$disk-$layout-$type-$mode-$run.log")
+                    [ "$mode" != flushes ] || kept_flushes "$OUT/$disk-$layout-$type-$mode-$run.log"
                     s=$(pool_sync)
                     total=$(awk -v a="$b" -v c="$s" 'BEGIN { printf "%.2f\n", a + c }')
                     echo "build,$disk,$layout,$type,$mode,$run,$b,$s,$total,,," >> "$RESULTS"

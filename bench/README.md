@@ -664,24 +664,27 @@ Every timing is kept under `--out`.
 ## Template Builds on a Slow Disk (`slow-disk-build.sh`)
 
 `slow-disk-build.sh` times a whole template chain built from scratch on emulated slow disks,
-with the guest's flushes and without them (#2861). The pool sits on a dm-delay device whose
-flushes wait the profile's delay (`sata` or `poor`, whose values the script's header lists), its
-throughput capped by cgroup io.max (Incus's root disk limits for containers, io.max on
-`incus.service` for VMs, since Incus cannot apply its limits to the virtio-blk root of an isx
-VM); `none` is the same stack with no delay and no cap. The pool is either straight on the device (`block`) or a loop file in
-ext4 on it (`loopfile`), as `isx init` makes it without a spare disk, and builds run as
-containers or VMs. Without flushes, every command isx runs as root in the build has the host's
-libeatmydata preloaded through the default profile (in a VM, every command started once the
-share is mounted). In both modes the time includes the `sync -f` on the pool that a build
-without flushes would need before it counts as built. With `--git-repo=<bare repository>` it also
-times clones of that repository in a copy of the built template on the same pool, with Git's
-default flushes and with `core.fsync=none`. With `--atime` it times an offline Maven build of
-a Quarkus application in fresh branches on the same pool, with the branch's root mounted
-`relatime` and `noatime`, and records the bytes the pool's device took and how many files the
-build's first reads gave a new read time (#2860). A container's root is now remounted `noatime`
-before its init runs, as a VM's fstab mounts it, so its boot's reads get no read time either.
-The recorded rows ran while a container booted `relatime`, so they understate a container's
-saving by what its boot read. `--modes=none` skips the build rows.
+with the guest's flushes and without them (#2861). Since isx drops the flushes of a build's
+package installs itself (#2892), the rows with them need an isx built with that step taken
+out, as the script's header says, and it stops when a build drops them. The pool sits on a
+dm-delay device whose flushes wait the profile's delay (`sata` or `poor`, whose values the
+script's header lists), its throughput capped by cgroup io.max (Incus's root disk limits
+for containers, io.max on `incus.service` for VMs, since Incus cannot apply its limits to
+the virtio-blk root of an isx VM); `none` is the same stack with no delay and no cap. The
+pool is either straight on the device (`block`) or a loop file in ext4 on it (`loopfile`),
+as `isx init` makes it without a spare disk, and builds run as containers or VMs. Without
+flushes, every command isx runs as root in the build has the host's libeatmydata preloaded
+through the default profile (in a VM, every command started once the share is mounted). In
+both modes the time includes the `sync -f` on the pool that a build without flushes would
+need before it counts as built. With `--git-repo=<bare repository>` it also times clones
+of that repository in a copy of the built template on the same pool, with Git's default
+flushes and with `core.fsync=none`. With `--atime` it times an offline Maven build of a
+Quarkus application in fresh branches on the same pool, with the branch's root mounted
+`relatime` and `noatime`, and records the bytes the pool's device took and how many files
+the build's first reads gave a new read time (#2860). A container's root is now remounted
+`noatime` before its init runs, as a VM's fstab mounts it, so its boot's reads get no read
+time either. The recorded rows ran while a container booted `relatime`, so they understate
+a container's saving by what its boot read. `--modes=none` skips the build rows.
 
 ```shell
 bench/slow-disk-build.sh tpl-java                                     # sata and poor, block pool, containers
