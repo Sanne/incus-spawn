@@ -1162,7 +1162,33 @@ Medians of 3 runs, in seconds, the build or clone plus `sync -f` on the pool; ea
 
 The clone columns are Git's default flushes and `core.fsync=none`.
 
-What this does not cover: a Mac, whose pool is inside isx's own Incus VM; VM builds on a block pool or on `poor`; and a real slow disk rather than an emulated one.
+What this does not cover: VM builds on a block pool or on `poor`, and a real slow disk rather than an emulated one; a Mac is in the next section.
+
+### A whole template build on a Mac
+
+**On a Mac, dropping the guest's flushes saved nothing measurable on a whole `tpl-java` chain: 21.2 s with the preload, 21.1 s without.**
+The dnf steps were faster with it, but the step that sets it up and slower starts of a template from its parent took back what they saved, so on this Mac the rule buys nothing and costs nothing.
+- **The dnf steps saved about 2 s of 13.4:** `tpl-dev`'s install took 1.67 s with the preload and 2.39 s without, and `tpl-java`'s 9.82 s and 11.04 s.
+- **Setting the preload up cost 0.36 and 0.41 s** ("Preparing package installs", once per template that installs packages).
+- **Starting a template from its parent took about 0.9 s longer in three of the six starts with the preload, and in none of the six without** (1.22 to 1.34 s against 0.29 to 0.43 s).
+  Why is not measured here; the flush that replaces the dropped ones runs before the build stops and took 0.03 to 0.11 s.
+- **The Mac's disk is fast:** an Apple internal SSD, with the pool a btrfs file on isx's data disk inside the VM, so this row is the fast-disk case, like "Guest flushes during a template build, on a fast NVMe", not the slow-disk one the rule is for.
+
+Measured on 2026-12-13 on the Mac runner: a Mac18,5 (Apple M6, 12 cores, 16 GiB), macOS 27.2.1, its internal SSD, isx's VM at 2 vCPUs and 6553 MiB with appliance 0.6.4, nothing else running.
+isx was two native builds of this branch, its CLI as at 857ebecd1: A as it is, B with `GuestFlushes.beforeTransaction` returning at once; B's logs had no "Preparing package installs" and A's had two per chain.
+The VM and the proxy were A's in both; only the CLI differed.
+Each run deleted `tpl-java`, `tpl-dev` and `tpl-minimal` and ran `isx build tpl-java --with-parents --yes`, after one warm-up build that filled the DNF cache, alternating A and B.
+Totals are wall time over 8 runs each; the step times are from 3 runs each with every output line timestamped, since isx prints a step's time only from 2 s.
+Medians in seconds; each range is the lowest and highest of the runs:
+
+| | with flushes (B) | with the preload (A) |
+|---|---|---|
+| chain, 8 runs | 21.1 (20.4 to 22.4) | 21.2 (19.8 to 22.8) |
+| `tpl-dev` package install | 2.39 (2.39 to 2.41) | 1.67 (1.62 to 1.69), plus 0.36 to set up |
+| `tpl-java` package install | 11.04 (11.02 to 11.21) | 9.82 (9.74 to 9.88), plus 0.41 to set up |
+| starting from the parent, both | 0.29 to 0.43 | 0.30 to 1.34 |
+
+What this does not cover: a Mac with a slow disk, and VM builds, which isx on macOS does not make.
 
 ## A branch's first reads under `relatime` and `noatime`, on emulated slow disks (issue #2860)
 
