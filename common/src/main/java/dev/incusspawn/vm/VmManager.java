@@ -1488,11 +1488,25 @@ public final class VmManager {
      * known, which gives no hint, never a wrong one.
      */
     static void recordLauncher(Path record, long pid, Path launcher) {
+        recordLauncher(record, pid, launcherIdentity(launcher));
+    }
+
+    /** {@link #recordLauncher(Path, long, Path)} for an identity read before the launch; {@code null} leaves no record. */
+    static void recordLauncher(Path record, long pid, LauncherIdentity identity) {
+        if (identity == null) {
+            try { Files.deleteIfExists(record); } catch (IOException ignored) {}
+            return;
+        }
+        writeRecord(record, new LaunchRecord(pid, identity));
+    }
+
+    /** {@code launcher}'s identity with its bytes hashed, or {@code null} when it cannot be read. */
+    private static LauncherIdentity launcherIdentity(Path launcher) {
         try {
-            writeRecord(record, new LaunchRecord(pid, LauncherIdentity.of(launcher)));
+            return LauncherIdentity.of(launcher);
         } catch (IOException e) {
             dev.incusspawn.ClientLog.debug("Could not read " + launcher + " to record it: " + e.getMessage());
-            try { Files.deleteIfExists(record); } catch (IOException ignored) {}
+            return null;
         }
     }
 
@@ -1644,10 +1658,13 @@ public final class VmManager {
         // opens that one itself, non-append, for the VM's console, and a second, append-mode
         // writer on the same file corrupts both (#971 review). Its own lines (a wake, the guest's
         // clock, a relay's complaint) and perl's, should the exec into it fail, go there.
+        // Hashed before the launch: an install landing after it would otherwise be recorded as
+        // the binary this VM runs, and its hint never shown.
+        var identity = launcherIdentity(launcher);
         long pid = launchInOwnSession(cmd, LAUNCHER, Environment.launcherLogFile(), Environment.vmPidFile());
         // After vm.pid names the launcher: before, another isx reading no VM would clean the
         // record up with the stale files, and this VM would never be told apart (launcherCheck).
-        recordLauncher(Environment.vmLauncherRecord(), pid, launcher);
+        recordLauncher(Environment.vmLauncherRecord(), pid, identity);
         dev.incusspawn.ClientLog.debug("Started " + LAUNCHER + " (pid=" + pid + ")");
         BuildOutput.stepDone(startedDetail(OwnSession.available()));
     }
