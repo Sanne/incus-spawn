@@ -782,7 +782,7 @@ public class GuestProvisioning {
         BuildOutput.stepStart("Cleaning up caches");
         // If the shared cache volume is somehow still mounted, dnf clean / rm -rf would
         // wipe it for every later build, not just this image: clean only /tmp then.
-        GuestExec.in(incus, container).unbounded("a build step runs as long as it needs").root("sh", "-c",
+        GuestExec.in(incus, container).unbounded(GuestExec.BUILD_STEP).root("sh", "-c",
                 "if mountpoint -q " + DNF_CACHE_PATH + "; then "
                         + "echo 'Warning: DNF cache volume still mounted, not cleaning it' >&2; "
                         + "else dnf clean all; rm -rf " + DNF_CACHE_PATH + "; fi; "
@@ -818,7 +818,7 @@ public class GuestProvisioning {
         // A VM's virtiofs mount is owned by incus-agent and goes away asynchronously after
         // deviceRemove; unmount it in the guest first so cleanCaches can't run against it.
         if (machineType == MachineType.VM) {
-            GuestExec.in(incus, container).unbounded("a build step runs as long as it needs").root("sh", "-c",
+            GuestExec.in(incus, container).unbounded(GuestExec.BUILD_STEP).root("sh", "-c",
                     "mountpoint -q " + DNF_CACHE_PATH + " && umount " + DNF_CACHE_PATH + "; true").captureEnds();
         }
         // Safe even if mountDnfCache was skipped: deviceRemove is a read-modify-write

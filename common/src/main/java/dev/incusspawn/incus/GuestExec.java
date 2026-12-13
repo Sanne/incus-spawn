@@ -33,6 +33,9 @@ public final class GuestExec {
 
     private GuestExec() {}
 
+    /** {@link LimitStage#unbounded}'s reason for a template build's or update's own step. */
+    public static final String BUILD_STEP = "a build step runs as long as it needs";
+
     /** A command to run in {@code instance}, through {@code incus}. */
     public static LimitStage in(IncusClient incus, String instance) {
         return new Builder(Objects.requireNonNull(incus), Objects.requireNonNull(instance));
@@ -78,9 +81,6 @@ public final class GuestExec {
 
         /** {@link #stream}, with {@code stdin} forwarded to the command. */
         Outcome piped(InputStream stdin, OutputStream stdout, OutputStream stderr);
-
-        /** Writes both streams to the terminal as they come; {@link Outcome.Exited} holds neither. */
-        Outcome terminal();
     }
 
     /** How a guest command ended. */
@@ -114,7 +114,7 @@ public final class GuestExec {
 
     private enum As { ROOT, LOGIN, IDS }
 
-    private enum Output { CAPTURE, ENDS, STREAM, TERMINAL }
+    private enum Output { CAPTURE, ENDS, STREAM }
 
     private static final class Builder implements LimitStage, CommandStage, OutputStage {
         private final IncusClient incus;
@@ -199,11 +199,6 @@ public final class GuestExec {
             return run(Output.STREAM, 0, Objects.requireNonNull(stdin), stdout, stderr);
         }
 
-        @Override
-        public Outcome terminal() {
-            return run(Output.TERMINAL, 0, null, null, null);
-        }
-
         private Outcome run(Output output, int maxBytes, InputStream stdin, OutputStream stdout, OutputStream stderr) {
             try {
                 var older = throughOlderEntryPoint(output, maxBytes, stdin, stdout, stderr);
@@ -228,14 +223,12 @@ public final class GuestExec {
             return switch (as) {
                 case ROOT -> switch (output) {
                     case ENDS -> exited(env.isEmpty() ? incus.shellExec(instance, argv) : incus.shellExec(instance, env, argv));
-                    case TERMINAL -> env.isEmpty() ? exitedWith(incus.shellExecInteractive(instance, argv)) : null;
                     case STREAM -> env.isEmpty() && stdin == null
                             ? exitedWith(incus.shellExecStreaming(instance, stdout, stderr, argv)) : null;
                     case CAPTURE -> null;
                 };
                 case LOGIN -> switch (output) {
                     case ENDS -> exited(incus.execInContainer(instance, user, scriptOf(command)));
-                    case TERMINAL -> exitedWith(incus.shellExecInteractiveAsUser(instance, user, scriptOf(command)));
                     case STREAM -> exitedWith(incus.execScriptAsUser(instance, user, scriptOf(command), stdin, stdout, stderr));
                     case CAPTURE -> null;
                 };
@@ -252,13 +245,11 @@ public final class GuestExec {
             String cwd = as == As.IDS ? home : null;
             return switch (output) {
                 case STREAM -> exitedWith(incus.guestExec(instance, command, u, g, cwd, env, stdin, stdout, stderr,
-                        false, limit, 0));
-                case TERMINAL -> exitedWith(incus.guestExec(instance, command, u, g, cwd, env, null, null, null,
-                        true, limit, 0));
+                        limit, 0));
                 case CAPTURE, ENDS -> {
                     var out = output == Output.ENDS ? new CapturedOutput() : new java.io.ByteArrayOutputStream();
                     var err = output == Output.ENDS ? new CapturedOutput() : new java.io.ByteArrayOutputStream();
-                    int code = incus.guestExec(instance, command, u, g, cwd, env, null, out, err, false, limit, maxBytes);
+                    int code = incus.guestExec(instance, command, u, g, cwd, env, null, out, err, limit, maxBytes);
                     yield new Outcome.Exited(code, text(out), text(err));
                 }
             };

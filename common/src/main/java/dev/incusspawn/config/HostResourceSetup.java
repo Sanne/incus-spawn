@@ -704,7 +704,7 @@ public final class HostResourceSetup {
             try {
                 if ("overlay".equals(hr.getMode())) {
                     var containerPath = resolveContainerPath(hr.getSource(), hr.getPath());
-                    GuestExec.in(incus, container).unbounded("a build step runs as long as it needs").root("umount", containerPath).captureEnds();
+                    GuestExec.in(incus, container).unbounded(GuestExec.BUILD_STEP).root("umount", containerPath).captureEnds();
                 }
                 incus.deviceRemove(container, names.of(hr));
             } catch (Exception e) {

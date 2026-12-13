@@ -51,7 +51,7 @@ public class ProjectCommand extends BaseCommand {
     static boolean preBuild(IncusClient incus, String name, String preBuild) {
         if (preBuild == null || preBuild.isBlank()) return true;
         BuildOutput.stepStart("Running pre-build: " + preBuild);
-        return GuestUpdate.finish(GuestExec.in(incus, name).unbounded("a build step runs as long as it needs").loginShell("agentuser", preBuild).captureEnds().orThrow(), "pre-build");
+        return GuestUpdate.finish(GuestExec.in(incus, name).unbounded(GuestExec.BUILD_STEP).loginShell("agentuser", preBuild).captureEnds().orThrow(), "pre-build");
     }
 
     @CommandDefinition(
@@ -183,7 +183,7 @@ public class ProjectCommand extends BaseCommand {
                 // Clone repos
                 for (var repo : projectConfig.getRepos()) {
                     BuildOutput.stepStart("Cloning " + repo);
-                    var cloned = GuestExec.in(incus, buildName).unbounded("a build step runs as long as it needs")
+                    var cloned = GuestExec.in(incus, buildName).unbounded(GuestExec.BUILD_STEP)
                             .loginShell("agentuser", "git clone " + shellQuote(repo)).captureEnds().orThrow();
                     if (!GuestUpdate.finish(cloned, "git clone " + repo)) return false;
                 }

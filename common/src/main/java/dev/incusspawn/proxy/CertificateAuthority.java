@@ -565,7 +565,7 @@ public class CertificateAuthority {
      * A build's own: with no time limit, as every build command has.
      */
     public static IncusClient.ExecResult installTrustAnchors(IncusClient incus, String container, TrustAnchors trust) {
-        return GuestExec.in(incus, container).unbounded("a build step runs as long as it needs")
+        return GuestExec.in(incus, container).unbounded(GuestExec.BUILD_STEP)
                 .root("sh", "-c", buildReconcileScript(trust.files(), trust.blocklist())).captureEnds().orThrow();
     }
 
