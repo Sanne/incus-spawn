@@ -73,6 +73,8 @@ class McpBridgeTest {
      * the held one first; its id is appended to {@code <pids>.ignored} too.
      * "ask" sends the client the request {@code "s1"}, as sampling or
      * elicitation would, and every answer it reads to that request is appended to {@code <pids>.answers}.
+     * "linger" makes it release slowly, as a real isx mcp does while it makes its Incus requests:
+     * a SIGTERM then takes two seconds, after which its pid is appended to {@code <pids>.released}.
      */
     private static final String STAND_IN = """
             echo $$ >> "$2"
@@ -88,6 +90,7 @@ class McpBridgeTest {
                 printf '{"jsonrpc":"2.0","method":"notifications/isx/task_changed","params":{"task_id":"t1"}}\\n'
               fi
               if [ "$method" = slow ]; then sleep 1; fi
+              if [ "$method" = linger ]; then trap 'sleep 2; echo $$ >> "$2.released"; exit 0' TERM; fi
               if [ -z "$method" ] && [[ $line == *'"id":"s1"'* ]]; then echo "$line" >> "$2.answers"; continue; fi
               if [ "$method" = ask ]; then
                 printf '{"jsonrpc":"2.0","id":"s1","method":"elicitation/create","params":{}}\\n'
@@ -166,6 +169,11 @@ class McpBridgeTest {
         Files.deleteIfExists(ignored());
         Files.deleteIfExists(cancelledFile());
         Files.deleteIfExists(answersFile());
+        Files.deleteIfExists(released());
+    }
+
+    private static Path released() {
+        return Path.of(pids + ".released");
     }
 
     private static Path answersFile() {
@@ -446,6 +454,23 @@ class McpBridgeTest {
         var sleep = ProcessHandle.of(Long.parseLong(Files.readString(stalled()).strip())).orElseThrow();
         assertEquals(200, send(HttpMethod.DELETE, McpBridge.PATH, SECRET, session, null).status());
         Eventually.await("the ended session's sleep to stop with it", java.time.Duration.ofSeconds(10), () -> !sleep.isAlive());
+    }
+
+    /**
+     * A session its client ended may still be releasing what it held when the client initializes
+     * again at once: the next isx mcp starts only after it has exited, or both would hold the same instances.
+     */
+    @Test
+    void aNewSessionWaitsForTheIsxMcpOfOneItsClientEnded() throws Exception {
+        var session = initialize();
+        assertEquals(200, post(session, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"linger\"}").status());
+        var first = startedProcesses().getFirst();
+        assertEquals(200, send(HttpMethod.DELETE, McpBridge.PATH, SECRET, session, null).status());
+        initialize();
+        var started = startedProcesses();
+        assertEquals(2, started.size(), "a second isx mcp started: " + started);
+        var releasedBefore = Files.exists(released()) ? Files.readAllLines(released()) : List.<String>of();
+        assertEquals(List.of(first), releasedBefore, "the first isx mcp had released before the second started");
     }
 
     @Test
