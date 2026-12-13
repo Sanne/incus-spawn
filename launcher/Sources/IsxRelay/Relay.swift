@@ -814,9 +814,9 @@ private final class Reactor: @unchecked Sendable {
         Relay.noSigPipe(client)
         Relay.noSigPipe(guest)
         Relay.hostBuffers(client)
-        // The framework's descriptor is a Unix socket too, and an upload writes to it: at macOS's
-        // 8 KiB each chunk took eight writes. One chunk made an upload about half again as fast
-        // and cut the launcher's CPU per GiB uploaded by a third (#3198).
+        // The framework's descriptor is a Unix socket too, and an upload writes to it, so at
+        // macOS's 8 KiB each chunk would take eight writes (#3198, design/macos-and-vms.md
+        // "The launcher's relay").
         Relay.hostBuffers(guest)
         Relay.nonBlocking(client)
         Relay.nonBlocking(guest)
