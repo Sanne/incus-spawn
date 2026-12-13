@@ -1,5 +1,6 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.incus.GuestExec;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Output;
@@ -83,7 +84,8 @@ public class SshProxyCommand extends BaseCommand {
     int relay(dev.incusspawn.incus.IncusClient incus, InputStream in, OutputStream out, PrintStream err) {
         var guestErr = new GuestStderr(err);
         try {
-            return incus.execBidirectional(instance, 0, 0, "/", guestCommand(), in, out, guestErr);
+            return GuestExec.in(incus, instance).unbounded("an ssh connection, open for as long as its client keeps it")
+                    .as(0, 0, "/", guestCommand()).piped(in, out, guestErr).orThrow().exitCode();
         } finally {
             guestErr.close();  // a last line without a break, even when the exec fails
         }

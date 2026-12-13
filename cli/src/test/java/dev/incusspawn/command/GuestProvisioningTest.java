@@ -1267,6 +1267,8 @@ class GuestProvisioningTest {
      */
     private static String cleanCachesScript(Path tempDir) throws Exception {
         var incus = mock(IncusClient.class);
+        org.mockito.Mockito.doReturn(new IncusClient.ExecResult(0, "", ""))
+                .when(incus).shellExec(eq("b"), org.mockito.ArgumentMatchers.any(String[].class));
         dnfCacheCommand(incus).cleanCaches("b");
         var captor = ArgumentCaptor.forClass(String.class);
         verify(incus).shellExec(eq("b"), eq("sh"), eq("-c"), captor.capture());

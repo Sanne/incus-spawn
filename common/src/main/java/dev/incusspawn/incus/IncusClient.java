@@ -314,6 +314,22 @@ public class IncusClient {
     }
 
     /**
+     * The exec behind a {@link GuestExec} that no entry point above runs: {@code stdin} forwarded
+     * when it is not null, the streams the terminal's when {@code terminal}, killed at
+     * {@code limit} when it is not null, throwing {@link ExecTimeLimitException}, and failing once
+     * either stream carries more than {@code maxBytes} when that is positive.
+     */
+    int guestExec(String container, List<String> command, int uid, int gid, String cwd, Map<String, String> env,
+                  InputStream stdin, OutputStream stdout, OutputStream stderr, boolean terminal,
+                  Duration limit, int maxBytes) {
+        var cap = boundedExecCap;
+        var within = limit == null || cap == null || cap.compareTo(limit) >= 0 ? limit : cap;
+        return http().execGuest(container, command, uid, gid, cwd, env, stdin,
+                terminal ? TerminalStreams.out() : stdout, terminal ? TerminalStreams.err() : stderr,
+                within, maxBytes);
+    }
+
+    /**
      * Execute a command inside a container as root with inherited IO (visible output).
      */
     public int shellExecInteractive(String container, String... command) {
@@ -378,7 +394,7 @@ public class IncusClient {
     }
 
     /** {@code script} run as {@code user} in a login shell, with isx's PATH. */
-    private static List<String> loginCommand(String user, String script) {
+    static List<String> loginCommand(String user, String script) {
         return List.of("su", "-", user, "-c", LOGIN_PATH_PREFIX + script);
     }
 

@@ -1,5 +1,6 @@
 package dev.incusspawn.proxy;
 
+import dev.incusspawn.incus.GuestExec;
 import dev.incusspawn.util.BuildOutput;
 import io.hyperfoil.tools.jjq.value.JqValue;
 import dev.incusspawn.ClientLog;
@@ -564,7 +565,8 @@ public class CertificateAuthority {
      * A build's own: with no time limit, as every build command has.
      */
     public static IncusClient.ExecResult installTrustAnchors(IncusClient incus, String container, TrustAnchors trust) {
-        return incus.shellExec(container, "sh", "-c", buildReconcileScript(trust.files(), trust.blocklist()));
+        return GuestExec.in(incus, container).unbounded("a build step runs as long as it needs")
+                .root("sh", "-c", buildReconcileScript(trust.files(), trust.blocklist())).captureEnds().orThrow();
     }
 
     /**
@@ -686,8 +688,9 @@ public class CertificateAuthority {
                 // empty, which would read as "built before stamps" and never be checked again.
                 incus.configSet(container, Metadata.CA_FINGERPRINT, trust.caFingerprint() + "+pending");
                 // Bounded: the guest is in use, and its root may hold what the script runs
-                var result = incus.shellExecWithin(container, RECONCILE_LIMIT, RECONCILE_OUTPUT_BYTES,
-                        "sh", "-c", buildReconcileScript(trust.files(), trust.blocklist()));
+                var result = GuestExec.in(incus, container).within(RECONCILE_LIMIT)
+                        .root("sh", "-c", buildReconcileScript(trust.files(), trust.blocklist()))
+                        .capture(RECONCILE_OUTPUT_BYTES).orThrow();
                 if (result.exitCode() != 0) {
                     warn.accept(notUpdated(container, result.stderr(), "exit " + result.exitCode()));
                     return false;

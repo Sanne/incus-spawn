@@ -45,7 +45,7 @@ public final class IncusDiagnostics {
 
     /** {@code command} as root in {@code running}, within {@link #READ_LIMIT}, throwing past either bound. */
     private IncusClient.ExecResult read(String running, String... command) {
-        return incus.shellExecWithin(running, READ_LIMIT, READ_OUTPUT_BYTES, command);
+        return GuestExec.in(incus, running).within(READ_LIMIT).root(command).capture(READ_OUTPUT_BYTES).orThrow();
     }
 
     /**

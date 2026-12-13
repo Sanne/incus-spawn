@@ -1,5 +1,6 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.incus.GuestExec;
 import dev.incusspawn.RuntimeServices;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.ProjectConfig;
@@ -50,7 +51,7 @@ public class ProjectCommand extends BaseCommand {
     static boolean preBuild(IncusClient incus, String name, String preBuild) {
         if (preBuild == null || preBuild.isBlank()) return true;
         BuildOutput.stepStart("Running pre-build: " + preBuild);
-        return GuestUpdate.finish(incus.execInContainer(name, "agentuser", preBuild), "pre-build");
+        return GuestUpdate.finish(GuestExec.in(incus, name).unbounded("a build step runs as long as it needs").loginShell("agentuser", preBuild).captureEnds().orThrow(), "pre-build");
     }
 
     @CommandDefinition(
@@ -182,7 +183,8 @@ public class ProjectCommand extends BaseCommand {
                 // Clone repos
                 for (var repo : projectConfig.getRepos()) {
                     BuildOutput.stepStart("Cloning " + repo);
-                    var cloned = incus.execInContainer(buildName, "agentuser", "git clone " + shellQuote(repo));
+                    var cloned = GuestExec.in(incus, buildName).unbounded("a build step runs as long as it needs")
+                            .loginShell("agentuser", "git clone " + shellQuote(repo)).captureEnds().orThrow();
                     if (!GuestUpdate.finish(cloned, "git clone " + repo)) return false;
                 }
 

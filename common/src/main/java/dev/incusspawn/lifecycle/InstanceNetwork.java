@@ -1,5 +1,6 @@
 package dev.incusspawn.lifecycle;
 
+import dev.incusspawn.incus.GuestExec;
 import io.hyperfoil.tools.jjq.value.JqObject;
 import io.hyperfoil.tools.jjq.value.JqValue;
 import dev.incusspawn.config.NetworkMode;
@@ -417,7 +418,8 @@ public final class InstanceNetwork {
      */
     private static boolean execSucceeds(IncusClient incus, String name, String... command) {
         try {
-            return incus.shellExecWithin(name, EXEC_LIMIT, InstanceLifecycle.GUEST_OUTPUT_BYTES, command).success();
+            return GuestExec.in(incus, name).within(EXEC_LIMIT).root(command)
+                    .capture(InstanceLifecycle.GUEST_OUTPUT_BYTES) instanceof GuestExec.Outcome.Exited exited && exited.success();
         } catch (RuntimeException agentDown) {
             return false;
         }

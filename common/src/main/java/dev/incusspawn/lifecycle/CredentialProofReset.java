@@ -1,5 +1,6 @@
 package dev.incusspawn.lifecycle;
 
+import dev.incusspawn.incus.GuestExec;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.proxy.CredentialProof;
@@ -58,8 +59,9 @@ public final class CredentialProofReset {
             if ("Running".equalsIgnoreCase(instance.pathText("status", ""))) {
                 IncusClient.ExecResult result;
                 try {
-                    result = incus.shellExecWithin(name, InstanceSecret.proofEnv(seed, placeholders),
-                            DELIVERY_LIMIT, InstanceLifecycle.GUEST_OUTPUT_BYTES, "sh", "-c", InstanceSecret.RESET_PROOFS_SCRIPT);
+                    result = GuestExec.in(incus, name).within(DELIVERY_LIMIT)
+                            .root(InstanceSecret.proofEnv(seed, placeholders), "sh", "-c", InstanceSecret.RESET_PROOFS_SCRIPT)
+                            .capture(InstanceLifecycle.GUEST_OUTPUT_BYTES).orThrow();
                 } catch (RuntimeException e) {
                     throw deliveryFailed(name, e);
                 }

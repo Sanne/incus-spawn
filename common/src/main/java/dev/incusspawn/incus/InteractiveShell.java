@@ -416,14 +416,16 @@ final class InteractiveShell {
     static void propagateTerminfo(IncusClient incus, String container, String term) {
         if (term == null || term.isEmpty() || isStockTerm(term)) return;
         try {
-            var check = incus.shellExecWithin(container, TERMINFO_LIMIT, TERMINFO_OUTPUT_BYTES, "infocmp", term);
-            if (check.exitCode() == 0) return;
+            var check = GuestExec.in(incus, container).within(TERMINFO_LIMIT)
+                    .root("infocmp", term).capture(TERMINFO_OUTPUT_BYTES);
+            // Killed at its limit, or already in the guest: its shell works without the entry, or with it
+            if (!(check instanceof GuestExec.Outcome.Exited exited) || exited.success()) return;
             String terminfo = hostTerminfo(term);
             if (terminfo == null) return;
-            incus.shellExecWithin(container, TERMINFO_LIMIT, TERMINFO_OUTPUT_BYTES, "sh", "-c",
-                    "cat <<'TERMINFO_EOF' | tic -x -\n" + terminfo + "\nTERMINFO_EOF");
-        } catch (ExecTimeLimitException | ExecOutputTooLargeException guestHeldIt) {
-            // The exec started and did not finish within the limit, or printed more than isx reads: its shell works without the entry
+            GuestExec.in(incus, container).within(TERMINFO_LIMIT).root("sh", "-c",
+                    "cat <<'TERMINFO_EOF' | tic -x -\n" + terminfo + "\nTERMINFO_EOF").capture(TERMINFO_OUTPUT_BYTES);
+        } catch (ExecOutputTooLargeException guestHeldIt) {
+            // It printed more than isx reads: its shell works without the entry
         }
     }
 }

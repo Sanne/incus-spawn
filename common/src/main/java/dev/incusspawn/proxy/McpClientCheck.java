@@ -1,5 +1,6 @@
 package dev.incusspawn.proxy;
 
+import dev.incusspawn.incus.GuestExec;
 import io.hyperfoil.tools.jjq.value.JqObject;
 import io.hyperfoil.tools.jjq.value.JqValue;
 import io.hyperfoil.tools.jjq.value.JqValues;
@@ -85,7 +86,7 @@ public final class McpClientCheck {
     /** Run the check in running instance {@code name}. Never throws: a failure is an outcome. */
     public static Outcome run(IncusClient incus, String name) {
         try {
-            var result = incus.shellExecWithin(name, LIMIT, MAX_OUTPUT_BYTES, "sh", "-c", SCRIPT);
+            var result = GuestExec.in(incus, name).within(LIMIT).root("sh", "-c", SCRIPT).capture(MAX_OUTPUT_BYTES).orThrow();
             if (result.stdout().isBlank()) {
                 return new Outcome(false, null, 0, "the check did not run (exit code " + result.exitCode() + ")");
             }

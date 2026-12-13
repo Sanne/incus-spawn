@@ -1,5 +1,6 @@
 package dev.incusspawn.config;
 
+import dev.incusspawn.incus.GuestExec;
 import io.hyperfoil.tools.jjq.value.JqArray;
 import io.hyperfoil.tools.jjq.value.JqValues;
 import dev.incusspawn.incus.Container;
@@ -703,7 +704,7 @@ public final class HostResourceSetup {
             try {
                 if ("overlay".equals(hr.getMode())) {
                     var containerPath = resolveContainerPath(hr.getSource(), hr.getPath());
-                    incus.shellExec(container, "umount", containerPath);
+                    GuestExec.in(incus, container).unbounded("a build step runs as long as it needs").root("umount", containerPath).captureEnds();
                 }
                 incus.deviceRemove(container, names.of(hr));
             } catch (Exception e) {
