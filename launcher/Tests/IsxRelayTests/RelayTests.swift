@@ -698,7 +698,7 @@ final class RelayTests: XCTestCase {
                 usleep(10_000)
             }
         }
-        XCTAssertGreaterThan(sent, 48 * 1024, "the guest stalled after \(sent) bytes: the client's socket keeps its default size")
+        XCTAssertGreaterThan(sent, 48 * 1024, "the guest stalled after \(sent) bytes: the relay's send buffer toward the client keeps its default size")
     }
 }
 
