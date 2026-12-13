@@ -913,7 +913,7 @@ public final class VmManager {
                 if (LEGACY_HYPERVISOR.equals(launcher)) {
                     sb.append("  (started by an older isx — 'isx vm restart' moves it to ").append(LAUNCHER).append(")");
                 } else if (launcherInstalled != null) {
-                    sb.append("  (not the installed one — restart to use it)");
+                    sb.append("  (not the installed one — 'isx vm restart' starts it)");
                 }
             }
             sb.append("\n  Log: ").append(log);
@@ -1546,6 +1546,12 @@ public final class VmManager {
                 var skew = applianceSkew();
                 if (skew != null) warnOfSkew(skew, applianceMarker);
             }
+        } catch (Exception ignored) {
+            // Best-effort; never block a command for a stale-version warning.
+        }
+        // Its own try: an appliance check that fails (the guest's agent not answering) must not
+        // also skip the launcher's, which reads host files alone.
+        try {
             // The launcher changes only with an install, which install.sh's check-version reports
             // at once: a process checks it once per interval, kept in memory so a current launcher
             // costs no write, and the marker, written only with a warning, quiets other processes.
