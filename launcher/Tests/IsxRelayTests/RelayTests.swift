@@ -700,6 +700,42 @@ final class RelayTests: XCTestCase {
         }
         XCTAssertGreaterThan(sent, 48 * 1024, "the guest stalled after \(sent) bytes: the relay's send buffer toward the client keeps its default size")
     }
+
+    // The relay's send buffer toward the guest, the framework's descriptor, queues 64 KiB as
+    // well (#3198): a client sending to a guest that has stopped reading gets about 80 KiB out
+    // before it waits, where it got 24 KiB with the default. macOS only, as above.
+    func testAGuestThatIsSlowToReadHasRoomQueuedForIt() throws {
+        #if canImport(Darwin)
+        let onMac = true
+        #else
+        let onMac = false
+        #endif
+        try XCTSkipUnless(onMac, "the relay sets its send buffer toward the guest only on macOS, where the default is small")
+        let rig = try Rig()
+        defer { rig.close() }
+        let client = try rig.newClient()
+        defer { close(client) }
+        XCTAssertTrue(writeAll(client, Array("x".utf8)))
+        let slow = try rig.guestEnd(0)
+        defer { close(slow) }
+        XCTAssertEqual(readSome(slow), Array("x".utf8))
+        let flags = fcntl(client, F_GETFL)
+        _ = fcntl(client, F_SETFL, flags | O_NONBLOCK)
+        let block = [UInt8](repeating: 0x61, count: 4096)
+        var sent = 0
+        var lastTaken = Date()
+        // Two seconds with nothing taken: a relay paused for less on a loaded Mac is not stalled.
+        while Date().timeIntervalSince(lastTaken) < 2 {
+            let wrote = block.withUnsafeBytes { writeSome(client, $0.baseAddress!, $0.count) }
+            if wrote > 0 {
+                sent += wrote
+                lastTaken = Date()
+            } else {
+                usleep(10_000)
+            }
+        }
+        XCTAssertGreaterThan(sent, 48 * 1024, "the client stalled after \(sent) bytes: the relay's send buffer toward the guest keeps its default size")
+    }
 }
 
 /// The guest's side of every connection the relay dials.
