@@ -127,7 +127,7 @@ public class VmCommand extends BaseCommand {
                     case VmManager.ApplianceSkew skew -> BuildOutput.step(
                             format("Appliance update pending (%s → %s).", line(skew.running()), line(skew.installed())));
                     case VmManager.LauncherSkew ignored ->
-                            BuildOutput.step("Launcher update pending (the installed isx-vm changed since the VM started).");
+                            BuildOutput.step("Launcher update pending (the VM runs another isx-vm than the one installed).");
                 }
             }
             BuildOutput.step("Running instances will be stopped.");
