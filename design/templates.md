@@ -820,6 +820,9 @@ Additional differences:
   A run of a branch's setup script gets that and every wait the script makes itself, for the address and for each tool's ready check (`RuntimeSetup.setupRunLimit`).
   Each tool's ready wait runs under `timeout`, so a check that is itself slow cannot carry the script past that limit (`RuntimeSetup.TOOL_READY_WAIT`).
   So a guest that answers just before the budget ends still has its script run to the end, as it did before the limit.
+  The address check alone decides whether a run of the setup script succeeded, since a tool not ready in time does not fail it.
+  A run whose address never came up ends there, before any tool's ready wait, and is tried again while the wait lasts, so a tool's wait neither turns it into an answer nor delays the retry.
+  In exchange, a branch whose address never comes up pins no host keys, whatever its tools, and warns that its setup may not be complete.
   What this gives up: a guest that blocks the script holds its caller for that limit past the budget, instead of forever.
   A probe that runs a script has no ceiling, so a VM whose agent takes that probe and hangs is not caught early by the console check.
   When a branch's setup does not finish, its warning says how long the branch waited, which can be longer than `RuntimeSetup.SETUP_WAIT_SECONDS`.

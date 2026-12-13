@@ -301,6 +301,35 @@ class SetupScriptTest {
         assertTrue(elapsed < RuntimeSetup.TOOL_READY_WAIT.toMillis() / 3, "took " + elapsed + " ms: " + script);
     }
 
+    /**
+     * The address check decides whether the script succeeded, so a tool's ready wait after it,
+     * which never fails the script, must not turn an address that never came up into an answer:
+     * {@code pollUntilReadyOutput} would take it and neither retry nor warn. Nor does that
+     * wait run before the retry.
+     */
+    @Test
+    void anAddressThatNeverCameUpFailsTheScriptThoughAToolIsReady(@TempDir Path stubs) throws Exception {
+        stub(stubs, "chown", "exit 0");
+        stub(stubs, "seq", "echo 1");
+        stub(stubs, "sleep", "exit 0");
+        stub(stubs, "ip", "exit 0");
+        stub(stubs, "timeout", "[ \"$1\" = -k ] && shift 2; shift; exec \"$@\"");
+        var marker = stubs.resolve("ready-ran");
+        var tool = new dev.incusspawn.tool.ToolDef();
+        tool.setReady("touch '" + marker + "'");
+        var buildSource = new dev.incusspawn.config.BuildSource(Map.of(), Map.of("t", tool), null, null).toJson();
+        var script = RuntimeSetup.buildSetupScript(prefetched(null), buildSource, NetworkMode.FULL, List.of());
+
+        assertEquals(1, run(script, stubs), script);
+        assertFalse(Files.exists(marker), "the retry is not held up by the tool's wait: " + script);
+
+        // ...and once it is up, the script succeeds, after the tool's wait
+        stub(stubs, "ip", "echo '2: eth0    inet 10.0.0.2/24'");
+        Files.deleteIfExists(marker);
+        assertEquals(0, run(script, stubs), script);
+        assertTrue(Files.exists(marker), "the tool's wait runs once the address is up: " + script);
+    }
+
     @Test
     void airgapSkipsTheNetworkWait() {
         var script = RuntimeSetup.buildSetupScript(prefetched(null), null, NetworkMode.AIRGAP, List.of());

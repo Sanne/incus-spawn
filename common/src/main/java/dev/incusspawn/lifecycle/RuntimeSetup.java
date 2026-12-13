@@ -241,7 +241,7 @@ public final class RuntimeSetup {
         }
         if (deliverSecret) sb.append(InstanceSecret.GUEST_SCRIPT).append('\n');
         sb.append(hostname);
-        // Best-effort like the other steps: only the readiness checks below decide whether
+        // Best-effort like the other steps: only the address check below decides whether
         // the script succeeded, which is what pollUntilReady retries on.
         sb.append("chown agentuser:agentuser /home/agentuser || true");
         if (!sshKeys.isEmpty()) {
@@ -251,18 +251,20 @@ public final class RuntimeSetup {
             sb.append('\n').append(Container.heredoc(asAgentuser(WRITE_KEYS), String.join("\n", sshKeys)))
               .append("\ntrue");
             // The host keys to pin (#1863), on the answer this exec gives anyway. Before the
-            // checks below, which decide whether the script succeeded.
+            // address check below, which alone decides whether the script succeeded.
             sb.append('\n').append(HostKeys.GUEST_SCRIPT);
         }
         // Confirm the address is up, polled every 50 ms, since a coarser interval is paid in
         // full by every branch that waits. Airgap branches have no NIC, so the wait would always
-        // time out — skip it.
+        // time out — skip it. An address that never came up ends the script with the check's
+        // failure, so the tool waits after it, which never fail it, cannot turn it into an answer
+        // (pollUntilReadyOutput tries it again while the wait lasts) nor hold up that retry.
         if (networkMode != NetworkMode.AIRGAP) {
             var addressUp = addressUpCheck(prefetched != null ? prefetched.staticIp() : null);
             sb.append("\n{ ")
               .append("for i in $(seq 1 ").append(ADDRESS_WAIT.toMillis() / 50).append("); do ")
               .append(addressUp).append(" && break; sleep 0.05; done; ")
-              .append(addressUp).append("; }");
+              .append(addressUp).append("; } || exit");
         }
         var buildSource = BuildSource.fromJson(buildSourceJson);
         if (buildSource != null) {
