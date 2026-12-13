@@ -738,6 +738,30 @@ tried this way. Run it on an idle machine; on a shared one the wall times vary b
 A phase that runs past `--timeout` seconds (`TIMEOUT` in the script by default), as one through a
 variant that lost an end of file would, fails the run and names the source.
 
+## Transfers Through the Mac's Tunnel, a Part at a Time (`vz-transfer.py`)
+
+Measures 1 GiB transfers through the Mac's tunnel to the VM (#3173, #3198), with the guest's
+side and the Mac's side in one file, Python 3.9 and the standard library alone. `serve` runs in
+an Incus container in the VM as a sink and source on a vsock port that `isx-vm --vsock
+<port>=<path>` relays from a socket on the Mac, or on a Unix socket behind the appliance's
+forwarder. `client` runs on the Mac and sends or reads through each target in rotating rounds:
+`raw:<socket>` for the sink and source, `incus:<socket>:<instance>:<path>` for Incus's files API
+through `vm.incus.sock`. Each cell drops the first transfer of a round and prints the median and
+range of the rate and isx-vm's CPU per GiB (`--launcher-pid`); a `raw` target also gives the
+guest's busiest CPU, the largest kernel share of any guest CPU (where vsock receives), their
+sum, how many CPUs it read and the guest socket's vsock buffer. Each round uploads before it
+downloads, so an `incus` target's download reads the file its upload wrote.
+
+```shell
+python3 bench/vz-transfer.py serve --vsock 9999 [--vsock-buffer 1048576]          # in the guest
+python3 bench/vz-transfer.py client --rounds 5 --transfers 4 --sndbuf 65536 --launcher-pid "$(pgrep -x isx-vm)" \
+    raw:/tmp/vz9999.sock incus:"$HOME/.local/state/incus-spawn/vm.incus.sock":bench:/root/f  # on the Mac
+```
+
+`--sndbuf` sets the client socket's `SO_SNDBUF`; keep it at 64 KiB, as isx's own client sets it, or the
+client's 8 KiB default adds launcher CPU that is not the tunnel's. The guest's CPU comes from `/proc/stat`, which an
+Incus container with lxcfs may show as its own view. Run it on an idle Mac, on mains power.
+
 ## File Layout
 
 ```
@@ -753,6 +777,7 @@ bench/
   slow-disk-build.sh      # Whole template builds on emulated slow disks, with and without guest flushes
   forwarder-copy.sh       # The guest forwarder's copy loop and variants of it, over Unix sockets
   forwarder-load.c        # Its load: the target server and the bulk and short-connection clients
+  vz-transfer.py          # Transfers through the Mac's tunnel: guest sink and source, Mac client
   isxbench.py             # Shared helper: run a command to a usable shell prompt or a screen
   proxy-health.hf.yaml    # Constant-rate profile (--load=constant, default)
   proxy-saturate.hf.yaml  # Closed-loop /health ladder (--load=saturate)

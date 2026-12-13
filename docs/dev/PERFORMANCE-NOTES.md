@@ -2486,3 +2486,74 @@ Reading it:
   isx streams a file with less launcher CPU than the Python client at the default size to begin with, so it gains less than that client's 28%; the channel reads back 65536 bytes on macOS, against 8192 by default.
 - **splice saves nothing through the real path.** With vsock on one side, the forwarder spends about 130 ms of CPU per GiB downloaded and 440 uploaded, against 80 ms in the Unix-socket harness, and splice saves none of it; a short connection costs it about 20% more CPU.
   A hybrid that moves a connection to splice only after it has carried some data was not built: with no saving on bulk transfers, there is nothing for it to keep.
+
+## How `isx-vm` uses Virtualization.framework on the transfer path (issue #3198)
+
+Read on 2026-12-13 from isx's source at `51e3eeff0`, from Linux 7.3.8's source (the appliance kernel's pin in `appliance/kernel/build-kernel.sh`) and from the appliance's kernel fragments.
+Nothing in this section is measured yet: each finding says what a measurement on the Mac has to settle.
+The measurements use `bench/vz-transfer.py`, which runs the #3173 method (five rounds, four 1 GiB transfers per cell and round, the first dropped, median and range) on the relay-and-vsock path and through Incus.
+Through its own sink and source, not through Incus, it also reports the guest's per-CPU load during each transfer and the guest socket's vsock buffer.
+
+**1. The vsock device and how the relay uses it.**
+
+- **isx at `51e3eeff0`.** One `VZVirtioSocketDeviceConfiguration`, which has no properties to set (`launcher/Sources/isx-vm/Launcher.swift`).
+  Each host connection gets its own guest connection from `connect(toPort:)`.
+  The relay reads and writes at most 64 KiB at a time (`Relay.chunk`).
+  It sets `SO_SNDBUF` to 64 KiB on the Mac's client socket alone (`Relay.hostBuffers`), never on the descriptor of the `VZVirtioSocketConnection`.
+- **The framework's descriptor on an upload.** An upload's writes go to that descriptor.
+  If it is a Unix stream socket with macOS's default send buffer of 8 KiB, each 64 KiB chunk takes eight writes.
+  A download paid exactly that cost before the relay raised the client socket's buffer in #3113.
+  The comparison has to keep the client's own buffer out of it: the launcher's 730 ms of CPU per GiB uploaded in "What caps a transfer through the Mac's tunnel (issue #3173)" was measured with the client's 8 KiB send buffer, which that section showed costs about 210 ms of it.
+  With the client at 64 KiB the launcher took about 520 ms per GiB uploaded against 390 ms per GiB downloaded, so at most the remaining 130 ms or so can be the descriptor's.
+  The Mac has to show the descriptor's kind and its `SO_SNDBUF`, and whether raising it to 64 KiB saves launcher CPU or time, with the client's send buffer at 64 KiB on both sides of the comparison.
+- **The guest's credit window.** Each guest vsock socket has a buffer of 256 KiB by default, and 256 KiB at most (`VSOCK_DEFAULT_BUFFER_SIZE` and `VSOCK_DEFAULT_BUFFER_MAX_SIZE`, `net/vmw_vsock/af_vsock.c`).
+  The guest advertises that size as its credit (`buf_alloc`), so at most 256 KiB toward a guest socket is in flight.
+  A sender is also capped at its own buffer (`virtio_transport_tx_buf_size`, `net/vmw_vsock/virtio_transport_common.c`), so a download from the guest is bounded at 256 KiB in flight whatever the framework advertises.
+  The receiver sends a credit update when its reader has consumed all but 64 KiB of the window since its last update, or has emptied the socket's queue (`virtio_transport_stream_do_dequeue`).
+  No sysctl or kernel option sets it: only `SO_VM_SOCKETS_BUFFER_MAX_SIZE` and `SO_VM_SOCKETS_BUFFER_SIZE` on a socket do, and an accepted socket takes its listener's sizes.
+  Neither the appliance's forwarder (`appliance/forwarder/isx-vsock-forwarder.c`) nor Incus sets them.
+  `vz-transfer.py serve --vsock-buffer` measures what a larger window gives; a gain would be one `setsockopt` pair on the forwarder's listener.
+- **The guest's receive buffers.** The driver fills its receive queue with buffers of 4 KiB less the socket buffer's overhead each (`VIRTIO_VSOCK_DEFAULT_RX_BUF_SIZE`, `include/linux/virtio_vsock.h`), and each holds a 44-byte header too.
+  So every packet toward the guest carries less than 4 KiB: about 290,000 packets per GiB uploaded, each a used descriptor for the device and a buffer for the guest to refill.
+  The guest sends packets of up to 64 KiB toward the Mac (`VIRTIO_VSOCK_MAX_PKT_BUF_SIZE`), about 16,000 per GiB downloaded.
+  The receive side runs as one work item under one mutex (`virtio_transport_rx_work`, `net/vmw_vsock/virtio_transport.c`), so the whole device's receiving is serialized on one guest CPU at a time.
+  The size is a constant of the source, not a configuration option, so changing it is a kernel patch, not a fragment.
+  This asymmetry may be why an upload runs at half a download's rate, and it is not measured: the guest's busiest CPU during an upload says whether the receive work saturates one.
+
+**2. The other virtio devices on the path.**
+
+- **Block.** Each disk is a `VZDiskImageStorageDeviceAttachment` with `cachingMode: .cached`; the root and data disks use `synchronizationMode: .fsync` and the swap disk `.none` (design/macos-and-vms.md "The launcher's machine").
+  An upload through Incus ends in a write to the data disk, so the cache mode can matter there; a write that Incus does not flush never reaches `fsync()`.
+  `.uncached` and `.automatic` are the other cache modes, and `.full` is the only stronger synchronization.
+  `.none` on a durable disk would give up the guest's flushes reaching the Mac's disk, so it is not a candidate.
+  The Mac can measure `.cached` against `.automatic` on the upload through Incus.
+- **NVMe.** `VZNVMExpressControllerDeviceConfiguration` (macOS 14) needs NVMe in the guest kernel, and the appliance's fragments do not build it (`appliance/kernel/isx.config`).
+  Trying it means a kernel built with `CONFIG_BLK_DEV_NVME` and a launcher built with the controller, both for a measurement only.
+- **Other attachments.** `VZDiskBlockDeviceStorageDeviceAttachment` attaches a host block device such as `/dev/disk4`, not a file, so it does not apply to `disk.img`.
+  `VZNetworkBlockDeviceStorageDeviceAttachment` serves a disk over NBD, which isx has no server for.
+- **The NAT network device.** A transfer isx makes goes over vsock, never the network device, so the device is not on this path.
+
+**3. CPUs and memory.**
+
+- isx gives the VM the Mac's performance cores (`VmManager.detectCpus`, from `CpuInfo.performanceCores`), unless `ISX_VM_CPUS` sets the count.
+  The VM measured in #3173 had 2 vCPUs.
+- The guest receives on one CPU at a time (item 1), and the reader in the container takes another.
+  With 2 vCPUs the two compete with Incus, the forwarder and the guest's own interrupts.
+  `vz-transfer.py` reports the busiest guest CPU and the sum over all of them, at 2 vCPUs and at 4 (`ISX_VM_CPUS=4`).
+- Memory does not bound a transfer that the guest streams; the page cache bounds an upload that Incus writes only when the file exceeds it.
+
+**4. Framework options isx does not use.**
+The launcher is built for macOS 15 (`launcher/Package.swift`).
+
+- **Memory balloon** (`VZVirtioTraditionalMemoryBalloonDeviceConfiguration`): absent on purpose (design/macos-and-vms.md "The launcher's machine"), and not on the transfer path.
+- **Rosetta** (`VZLinuxRosettaDirectoryShare`): runs x86_64 binaries in the guest; not on the transfer path.
+- **NVMe**: see item 2.
+- **`VZVirtioFileSystemDeviceConfiguration`**: isx shares the home read-only with it already.
+  A file staged in a read-only share and read by the guest would carry an upload without vsock.
+  That is a different route around the tunnel, so it belongs with the bypass decision after both audits; its read rate in the guest is cheap to measure (a 1 GiB file in a shared folder, read with `dd` after dropping the guest's page cache).
+- **Newer properties** of `VZVirtualMachineConfiguration` and the vsock classes in macOS 26 and 27: to be listed from the Mac's SDK headers, since no SDK is on Linux.
+
+**5. The guest kernel.**
+The appliance kernel builds full preemption (`CONFIG_PREEMPT`), `CONFIG_HZ_1000`, `CONFIG_NO_HZ_IDLE`, and virtio vsock, PCI and MMIO built in (`appliance/kernel/isx.config`).
+No kernel option sizes vsock's buffers or its receive buffers: both are the constants of item 1.
+Full preemption and a 1000 Hz tick cost some throughput for latency; whether that shows on a transfer is what a measurement at `CONFIG_PREEMPT_VOLUNTARY` would say, and it would need a kernel build and a Mac boot.
