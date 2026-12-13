@@ -1,5 +1,6 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.incus.GuestExec;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.Jjq;
 import dev.incusspawn.git.GitRemoteUtils;
@@ -53,8 +54,9 @@ public class GitRemoteHelperCommand extends BaseCommand {
         var stderrOut = new GuestStderr(TerminalStreams.err(), GitRemoteHelperCommand::saysNotARepository);
         int exitCode;
         try {
-            exitCode = incus.execBidirectional(instance, 1000, 1000, "/home/agentuser",
-                    new String[]{service, resolvedPath}, TerminalStreams.in(), TerminalStreams.out(), stderrOut);
+            exitCode = GuestExec.in(incus, instance).unbounded("git's own transfer, which runs as long as git keeps it open")
+                    .as(1000, 1000, "/home/agentuser", service, resolvedPath)
+                    .piped(TerminalStreams.in(), TerminalStreams.out(), stderrOut).orThrow().exitCode();
         } finally {
             stderrOut.close();  // a last line without a break, even when the exec fails
         }

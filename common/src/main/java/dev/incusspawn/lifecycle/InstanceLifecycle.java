@@ -1,5 +1,6 @@
 package dev.incusspawn.lifecycle;
 
+import dev.incusspawn.incus.GuestExec;
 import io.hyperfoil.tools.jjq.value.JqObject;
 import io.hyperfoil.tools.jjq.value.JqString;
 import io.hyperfoil.tools.jjq.value.JqValue;
@@ -1195,9 +1196,10 @@ public final class InstanceLifecycle {
             // boot isx did not make, such as Incus restoring it after a host reboot, ran no drop
             var drop = NetworkMode.isAirgapped(instance) ? InstanceNetwork.DROP_STATIC_ADDRESS + "\n" : "";
             var delivery = withCurrentProofs(incus, name, secret, current -> {
-                var result = incus.shellExecWithin(name, InstanceSecret.guestEnv(current, mcpCaller, declared.join().placeholders()),
-                        DELIVERY_LIMIT, GUEST_OUTPUT_BYTES, "sh", "-c",
-                        drop + GuestHostname.afterSecret(name, instance) + InstanceSecret.GUEST_CHECK);
+                var result = GuestExec.in(incus, name).within(DELIVERY_LIMIT)
+                        .root(InstanceSecret.guestEnv(current, mcpCaller, declared.join().placeholders()), "sh", "-c",
+                                drop + GuestHostname.afterSecret(name, instance) + InstanceSecret.GUEST_CHECK)
+                        .capture(GUEST_OUTPUT_BYTES).orThrow();
                 if (bootedAt != null && !secret.proofGeneration().equals(current.proofGeneration())) {
                     incus.configSet(name, Metadata.INSTANCE_SECRET_BOOT, secretBootStamp(bootedAt, current.proofGeneration()));
                 }
@@ -1302,9 +1304,10 @@ public final class InstanceLifecycle {
     static AgentProbe probeAgent(IncusClient incus, String name, JqValue instance, Output out) {
         var generation = instance.path("config").pathText(Metadata.INSTANCE_PROOF_ID, "");
         try {
-            var result = incus.shellExecWithin(name, PROBE_LIMIT, GUEST_OUTPUT_BYTES,
-                    "sh", "-c", InstanceSecret.GUEST_CHECK + "\n" + InstanceSecret.generationCheck(generation));
-            if (result == null || result.exitCode() < 0) return AgentProbe.DOWN;
+            var result = GuestExec.in(incus, name).within(PROBE_LIMIT)
+                    .root("sh", "-c", InstanceSecret.GUEST_CHECK + "\n" + InstanceSecret.generationCheck(generation))
+                    .capture(GUEST_OUTPUT_BYTES).orThrow();
+            if (result.exitCode() < 0) return AgentProbe.DOWN;
             if (result.success()) return new AgentProbe(result.stdout(), false);
             // Each of the probe's two lines ends with a command that succeeds ("true", or the echo
             // after a grep), so only a guest that changed its shell exits otherwise

@@ -1,5 +1,6 @@
 package dev.incusspawn.proxy;
 
+import dev.incusspawn.incus.GuestExec;
 import io.hyperfoil.tools.jjq.value.JqValue;
 import dev.incusspawn.Platform;
 import dev.incusspawn.util.BuildOutput;
@@ -180,8 +181,9 @@ public final class ProxyConfig {
      * to an endless one, or put a FIFO in its place.
      */
     public static IncusClient.ExecResult readResolvConf(IncusClient incus, String name) {
-        return incus.shellExecWithin(name, RESOLV_CONF_READ_LIMIT, RESOLV_CONF_READ_BYTES,
-                "head", "-c", String.valueOf(RESOLV_CONF_READ_BYTES), "/etc/resolv.conf");
+        return GuestExec.in(incus, name).within(RESOLV_CONF_READ_LIMIT)
+                .root("head", "-c", String.valueOf(RESOLV_CONF_READ_BYTES), "/etc/resolv.conf")
+                .capture(RESOLV_CONF_READ_BYTES).orThrow();
     }
 
     /**
@@ -218,8 +220,9 @@ public final class ProxyConfig {
             if (!hung.finished()) throw hung;
         }
         // Bounded too: a guest that answered the kill may still hang on the write
-        var write = incus.shellExecWithin(name, RESOLV_CONF_READ_LIMIT, RESOLV_CONF_READ_BYTES, "sh", "-c",
-                "rm -f /etc/resolv.conf; printf '%s' '" + expected + "' > /etc/resolv.conf");
+        var write = GuestExec.in(incus, name).within(RESOLV_CONF_READ_LIMIT).root("sh", "-c",
+                "rm -f /etc/resolv.conf; printf '%s' '" + expected + "' > /etc/resolv.conf")
+                .capture(RESOLV_CONF_READ_BYTES).orThrow();
         return write.success();
     }
 

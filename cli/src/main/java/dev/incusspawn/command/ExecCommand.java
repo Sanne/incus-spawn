@@ -1,5 +1,6 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.incus.GuestExec;
 import dev.incusspawn.RuntimeServices;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;
@@ -52,6 +53,12 @@ public class ExecCommand extends BaseCommand {
 
     /** The exit code once what reads isx's stdout has gone: a shell's for a command SIGPIPE killed. */
     static final int OUTPUT_CLOSED = 128 + 13;
+
+    /** How long the kill of a run may take: its own TERM-to-KILL wait is 3 s, so this is a guest holding it. */
+    static final java.time.Duration KILL_LIMIT = java.time.Duration.ofSeconds(30);
+
+    /** What the kill may print: it prints nothing of its own. */
+    private static final int KILL_OUTPUT_BYTES = 64 * 1024;
 
     @Arguments(completer = Completers.Instance.class,
             description = "The instance, then -- and the command with its arguments")
@@ -134,7 +141,11 @@ public class ExecCommand extends BaseCommand {
         Runtime.getRuntime().addShutdownHook(hook);
         int exit;
         try {
-            exit = incus.execScriptAsUser(name, "agentuser", script, in, guardedOut, guardedErr);
+            // The person's own command: it runs as long as they let it, and Ctrl+C ends it
+            var run = GuestExec.in(incus, name).unbounded("the person's own command, which Ctrl+C ends")
+                    .loginShell("agentuser", script);
+            exit = (in == null ? run.stream(guardedOut, guardedErr) : run.piped(in, guardedOut, guardedErr))
+                    .orThrow().exitCode();
         } catch (RuntimeException e) {
             // The exec failed (refused, its sockets did not open, the instance stopped under it):
             // whether the command started is unknown, so it is ended in case it did.
@@ -173,7 +184,8 @@ public class ExecCommand extends BaseCommand {
     /** End the run's process tree in the guest; harmless once it has ended, and never throwing. */
     private static void kill(IncusClient incus, String name, String runId) {
         try {
-            incus.execScriptAsUser(name, "agentuser", ExecScript.kill(runId), null, null, null);
+            // Bounded: it runs in the shutdown hook too, which a guest that holds it must not keep from exiting
+            GuestExec.in(incus, name).within(KILL_LIMIT).loginShell("agentuser", ExecScript.kill(runId)).capture(KILL_OUTPUT_BYTES);
         } catch (RuntimeException e) {
             // The instance stopped or Incus is gone: there is nothing left running to end
         }

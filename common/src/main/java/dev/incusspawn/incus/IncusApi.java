@@ -1201,6 +1201,13 @@ class IncusApi {
     private int runWithin(String instance, List<String> command,
                           Integer uid, Integer gid, String cwd, Map<String, String> env,
                           OutputStream stdout, OutputStream stderr, Duration limit) {
+        return runWithin(instance, command, uid, gid, cwd, env, null, stdout, stderr, limit);
+    }
+
+    /** {@link #runWithin}, forwarding {@code stdin} to the command when it is not null. */
+    private int runWithin(String instance, List<String> command,
+                          Integer uid, Integer gid, String cwd, Map<String, String> env,
+                          InputStream stdin, OutputStream stdout, OutputStream stderr, Duration limit) {
         // Once, so a retry does not extend it
         long deadline = System.nanoTime() + limit.toNanos();
         return retryOnNotRunning(() -> {
@@ -1208,9 +1215,25 @@ class IncusApi {
             var exec = postExec(instance, command, uid, gid, cwd, env, false, 0, 0);
             // Registered before its sockets open: the command starts only once they have
             try (var end = watcher != null ? watcher.register(exec.opId()) : null) {
-                return execWebSocket(exec, stdout, stderr, null, deadline, end);
+                return execWebSocket(exec, stdout, stderr, stdin, deadline, end);
             }
         });
+    }
+
+    /**
+     * The exec behind every {@link GuestExec} that no older entry point runs: {@code stdin}
+     * forwarded when it is not null, killed and given up on at {@code limit} as {@link #runWithin}
+     * is when it is not null, and a failure once either stream carries more than {@code maxBytes}
+     * when that is positive. Not admitted to {@link #BOUNDED_EXECS}: only probes are.
+     */
+    int execGuest(String instance, List<String> command, Integer uid, Integer gid, String cwd,
+                  Map<String, String> env, InputStream stdin, OutputStream stdout, OutputStream stderr,
+                  Duration limit, int maxBytes) {
+        java.util.function.BiFunction<OutputStream, OutputStream, Integer> run = limit != null
+                ? (out, err) -> runWithin(instance, command, uid, gid, cwd, env, stdin, out, err, limit)
+                : (out, err) -> retryOnNotRunning(() -> execWebSocket(
+                        postExec(instance, command, uid, gid, cwd, env, false, 0, 0), out, err, stdin));
+        return maxBytes > 0 ? bounded(instance, stdout, stderr, maxBytes, run) : run.apply(stdout, stderr);
     }
 
     /**

@@ -1,5 +1,6 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.incus.GuestExec;
 import dev.incusspawn.BuildInfo;
 import dev.incusspawn.Environment;
 import dev.incusspawn.RuntimeServices;
@@ -2870,8 +2871,9 @@ public class DoctorCommand extends BaseCommand {
         var probeDomain = ProxyConfig.ANTHROPIC_DOMAINS.iterator().next();
         if (!gatewayIp.isEmpty()) {
             try {
-                var result = incus.shellExecWithin(name, DNS_CHECK_LIMIT, CHECK_OUTPUT_BYTES, "sh", "-c",
-                        "getent hosts " + probeDomain + " 2>/dev/null | awk '{print $1}'");
+                var result = GuestExec.in(incus, name).within(DNS_CHECK_LIMIT).root("sh", "-c",
+                        "getent hosts " + probeDomain + " 2>/dev/null | awk '{print $1}'")
+                        .capture(CHECK_OUTPUT_BYTES).orThrow();
                 if (result.success() && result.stdout().strip().equals(gatewayIp)) {
                     findings.add(Finding.ok(prefix + "DNS interception", probeDomain + " -> gateway"));
                 } else if (result.success()) {
@@ -2891,9 +2893,9 @@ public class DoctorCommand extends BaseCommand {
 
         // Check TLS handshake through proxy (end-to-end probe)
         try {
-            var result = incus.shellExecWithin(name, TLS_CHECK_LIMIT, CHECK_OUTPUT_BYTES,
-                    "curl", "-sf", "--max-time", "5", "-o", "/dev/null",
-                    "https://" + probeDomain);
+            var result = GuestExec.in(incus, name).within(TLS_CHECK_LIMIT)
+                    .root("curl", "-sf", "--max-time", "5", "-o", "/dev/null", "https://" + probeDomain)
+                    .capture(CHECK_OUTPUT_BYTES).orThrow();
             if (result.success()) {
                 findings.add(Finding.ok(prefix + "TLS proxy handshake", "successful"));
             } else {

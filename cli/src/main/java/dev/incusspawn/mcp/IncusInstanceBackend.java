@@ -1,5 +1,6 @@
 package dev.incusspawn.mcp;
 
+import dev.incusspawn.incus.GuestExec;
 import io.hyperfoil.tools.jjq.value.JqObject;
 import io.hyperfoil.tools.jjq.value.JqValue;
 import dev.incusspawn.BuildInfo;
@@ -474,7 +475,9 @@ final class IncusInstanceBackend implements InstanceBackend {
 
     @Override
     public int exec(String name, String script, InputStream stdin, OutputStream stdout, OutputStream stderr) {
-        return incus.execScriptAsUser(name, AGENT_USER, script, stdin, stdout, stderr);
+        // isx mcp's exec has no default limit: a caller's cancel kills the process tree (design/mcp.md)
+        var run = GuestExec.in(incus, name).unbounded("isx mcp's exec, which a cancel ends").loginShell(AGENT_USER, script);
+        return (stdin == null ? run.stream(stdout, stderr) : run.piped(stdin, stdout, stderr)).orThrow().exitCode();
     }
 
     @Override

@@ -1,5 +1,6 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.incus.GuestExec;
 import io.hyperfoil.tools.jjq.value.JqArray;
 import io.hyperfoil.tools.jjq.value.JqObject;
 import io.hyperfoil.tools.jjq.value.JqValues;
@@ -781,11 +782,11 @@ public class GuestProvisioning {
         BuildOutput.stepStart("Cleaning up caches");
         // If the shared cache volume is somehow still mounted, dnf clean / rm -rf would
         // wipe it for every later build, not just this image: clean only /tmp then.
-        incus.shellExec(container, "sh", "-c",
+        GuestExec.in(incus, container).unbounded("a build step runs as long as it needs").root("sh", "-c",
                 "if mountpoint -q " + DNF_CACHE_PATH + "; then "
                         + "echo 'Warning: DNF cache volume still mounted, not cleaning it' >&2; "
                         + "else dnf clean all; rm -rf " + DNF_CACHE_PATH + "; fi; "
-                        + GuestUpdate.EMPTY_TMP_SCRIPT + "; true");
+                        + GuestUpdate.EMPTY_TMP_SCRIPT + "; true").captureEnds();
         BuildOutput.stepDone();
     }
 
@@ -817,8 +818,8 @@ public class GuestProvisioning {
         // A VM's virtiofs mount is owned by incus-agent and goes away asynchronously after
         // deviceRemove; unmount it in the guest first so cleanCaches can't run against it.
         if (machineType == MachineType.VM) {
-            incus.shellExec(container, "sh", "-c",
-                    "mountpoint -q " + DNF_CACHE_PATH + " && umount " + DNF_CACHE_PATH + "; true");
+            GuestExec.in(incus, container).unbounded("a build step runs as long as it needs").root("sh", "-c",
+                    "mountpoint -q " + DNF_CACHE_PATH + " && umount " + DNF_CACHE_PATH + "; true").captureEnds();
         }
         // Safe even if mountDnfCache was skipped: deviceRemove is a read-modify-write
         // that filters the device map — a missing device is a no-op, not an error.
