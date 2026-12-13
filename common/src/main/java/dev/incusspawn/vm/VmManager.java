@@ -1216,7 +1216,7 @@ public final class VmManager {
     public static String restartBanner(List<RestartReason> reasons) {
         if (reasons.isEmpty()) return null;
         if (reasons.size() == 1) return reasons.getFirst().banner();
-        var installed = reasons.stream().map(r -> r instanceof ApplianceSkew a ? "appliance " + a.installed() : "the new " + LAUNCHER)
+        var installed = reasons.stream().map(r -> r instanceof ApplianceSkew a ? "appliance " + a.installed() : "the installed " + LAUNCHER)
                 .toList();
         return "Restart VM for " + String.join(" and ", installed);
     }

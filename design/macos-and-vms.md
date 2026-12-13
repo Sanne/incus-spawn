@@ -726,7 +726,8 @@ A restart stops every running instance, and an upgrade can land while agents are
 The hint is a reason to restart like the appliance's (`VmManager.restartReasons`, `RestartReason`), so it reaches the same places: `isx vm status` and its `launcher_pending` field, `isx vm check-version`, which `install.sh` runs after an install, `isx doctor` with the restart as its remedy, and the TUI's header, which names every reason at once (`restartBanner`).
 A process that finds the VM running checks the launcher at most once per `SKEW_WARN_INTERVAL_MS`, since only an install changes it and `install.sh` reports one at once.
 That throttle is kept in memory, so a current launcher costs no write; a marker file, written only with a warning, keeps other processes from repeating it within the interval.
-Each command is its own process, so the check runs on every command's start path; it takes the pid and process `isRunning` just read (`RunningVm`), and reads only the record and the installed binary's attributes.
+Each command is its own process, so the check runs on every command's start path; it takes the pid and process `isRunning` just read (`RunningVm`).
+It reads the record, finds the installed `isx-vm` (`findLauncher`: beside the running isx, else a scan of the PATH, which a JVM install always needs) and reads that binary's attributes.
 
 Each launch records the launcher's pid and the binary it runs in `Environment.vmLauncherRecord()`: its real path, size, modification time and SHA-256.
 The record is written once `vm.pid` names the launcher, since another isx that reads no VM before that removes the VM's stale files, the record among them.
@@ -734,7 +735,7 @@ A check takes the record as the running VM's only when its pid is the one `vm.pi
 A check compares that record with what `findLauncher` finds now (`launcherCheck`).
 The same path, size and time are taken as the same binary, with no read of its bytes.
 Otherwise the bytes decide, and a match at the recorded path rewrites the record so the next check is cheap again.
-A match at another path, the same build installed twice, leaves the record naming the binary the VM runs, and is remembered beside it (`LaunchRecord.sameBytes`, the latest four), so neither install hashes again.
+A match at another path, the same build installed twice, leaves the record naming the binary the VM runs, and is remembered beside it (`LaunchRecord.sameBytes`, as many as `LaunchRecord.SAME_BYTES_KEPT`, the latest first), so neither install hashes again.
 The rewrite happens only while the record still holds what the check read, so a stop that removed it during the hash, or a start that replaced it, wins.
 `install.sh` copies `isx-vm` into place on every install, which gives an unchanged build a new modification time, and a Homebrew install and an `install.sh` one of the same build hold the same bytes at two paths: neither is a hint.
 The check reads files alone, with no Incus request and no process started.
