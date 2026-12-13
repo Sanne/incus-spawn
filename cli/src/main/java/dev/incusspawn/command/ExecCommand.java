@@ -185,7 +185,14 @@ public class ExecCommand extends BaseCommand {
     private static void kill(IncusClient incus, String name, String runId) {
         try {
             // Bounded: it runs in the shutdown hook too, which a guest that holds it must not keep from exiting
-            GuestExec.in(incus, name).within(KILL_LIMIT).loginShell("agentuser", ExecScript.kill(runId)).capture(KILL_OUTPUT_BYTES);
+            var ended = GuestExec.in(incus, name).within(KILL_LIMIT)
+                    .loginShell("agentuser", ExecScript.kill(runId)).capture(KILL_OUTPUT_BYTES);
+            if (ended instanceof GuestExec.Outcome.TimedOut) {
+                var shown = OutputFormat.oneLine(name);
+                BuildOutput.warn("The command in " + shown + " may still be running: isx could not end it within "
+                                + KILL_LIMIT.toSeconds() + " s.",
+                        "Restart the instance to end it: 'isx stop " + shown + "', then 'isx start " + shown + "'.");
+            }
         } catch (RuntimeException e) {
             // The instance stopped or Incus is gone: there is nothing left running to end
         }

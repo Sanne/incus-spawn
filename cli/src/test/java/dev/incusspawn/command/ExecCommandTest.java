@@ -216,6 +216,21 @@ class ExecCommandTest {
     }
 
     @Test
+    void aKillTheGuestHoldsIsGivenUpOnAndSaidSo() {
+        // No exit code, so the command is ended; the guest's root holds the kill, which is cut at its limit
+        var daemon = running(Map.of()).servesExecs().operationsAnswer("Failure").execHangs("k TERM");
+        var exit = new int[1];
+        var recorded = RecordingOutput.during(() -> exit[0] = assertTimeoutPreemptively(java.time.Duration.ofSeconds(30), () ->
+                command("dev", "true").exec(daemon.clientWithBoundedExecsCappedAt(java.time.Duration.ofMillis(300)), null,
+                        new ByteArrayOutputStream(), new ByteArrayOutputStream()).getResultValue()));
+        assertEquals(ExecCommand.ISX_FAILED, exit[0]);
+        assertEquals(1, daemon.killedExecs(), "the kill itself is killed at its limit");
+        var warnings = recorded.events(RecordingOutput.Kind.WARN);
+        assertEquals(1, warnings.size(), recorded.events().toString());
+        assertTrue(warnings.getFirst().msg().startsWith("The command in dev may still be running"), warnings.getFirst().msg());
+    }
+
+    @Test
     void whenNothingReadsTheOutputAnyMoreTheCommandIsEnded() {
         // `isx exec box -- yes | head -1`: the pipe closed, and a PrintStream only records it
         var gone = new java.io.PrintStream(new java.io.OutputStream() {
