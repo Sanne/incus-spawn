@@ -701,6 +701,26 @@ class VmManagerTest {
         assertEquals(VmManager.LauncherState.CURRENT, VmManager.launcherCheck(record, PID, brew).state());
     }
 
+    /**
+     * The shell path checks the launcher right after isRunning() read the VM's pid and process:
+     * the check takes both from its caller, and reads neither again. vm.pid names another pid
+     * here and PID is no isx-vm process, so a check that read either again would not answer current.
+     */
+    @Test
+    void theLauncherCheckTakesThePidAndProcessItIsGiven() throws IOException {
+        var launcher = tempHome.resolve("isx-vm");
+        Files.writeString(launcher, "launcher");
+        Files.createDirectories(Environment.vmStateDir());
+        VmManager.recordLauncher(Environment.vmLauncherRecord(), PID, launcher);
+        Files.writeString(Environment.vmPidFile(), String.valueOf(PID + 1));
+        var vm = new VmManager.RunningVm(PID, VmManager.LAUNCHER);
+        assertEquals(VmManager.LauncherState.CURRENT, VmManager.launcherCheck(vm, () -> launcher).state());
+
+        var another = new VmManager.RunningVm(PID + 1, VmManager.LAUNCHER);
+        var check = VmManager.launcherCheck(another, () -> fail("the installed launcher is looked for only for this VM's record"));
+        assertEquals(VmManager.LauncherState.UNKNOWN, check.state());
+    }
+
     /** What isx cannot read is not known, never the same launcher. */
     @Test
     void whatCannotBeReadIsUnknown() throws IOException {
