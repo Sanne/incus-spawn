@@ -2490,7 +2490,8 @@ Reading it:
 ## How `isx-vm` uses Virtualization.framework on the transfer path (issue #3198)
 
 Read on 2026-12-13 from isx's source at `51e3eeff0`, from Linux 7.3.8's source (the appliance kernel's pin in `appliance/kernel/build-kernel.sh`) and from the appliance's kernel fragments.
-Nothing in this section is measured yet: each finding says what a measurement on the Mac has to settle.
+Each finding says what a measurement on the Mac had to settle; "Measured on the Mac" at the end of this section settles it.
+In short: the framework's descriptor was the upload's cap, and the relay now gives it a chunk of send buffer (item 1); nothing else measured moved a transfer.
 The measurements use `bench/vz-transfer.py`, which runs the #3173 method (five rounds, four 1 GiB transfers per cell and round, the first dropped, median and range) on the relay-and-vsock path and through Incus.
 Through its own sink and source, not through Incus, it also reports the guest's per-CPU load during each transfer and the guest socket's vsock buffer.
 
@@ -2518,7 +2519,8 @@ Through its own sink and source, not through Incus, it also reports the guest's 
   The guest sends packets of up to 64 KiB toward the Mac (`VIRTIO_VSOCK_MAX_PKT_BUF_SIZE`), about 16,000 per GiB downloaded.
   The receive side runs as one work item under one mutex (`virtio_transport_rx_work`, `net/vmw_vsock/virtio_transport.c`), so the whole device's receiving is serialized on one guest CPU at a time.
   The size is a constant of the source, not a configuration option, so changing it is a kernel patch, not a fragment.
-  This asymmetry may be why an upload runs at half a download's rate, and it is not measured: the guest's busiest CPU during an upload says whether the receive work saturates one.
+  This asymmetry was a candidate for why an upload runs at half a download's rate.
+  A busy guest CPU alone would not have settled it, since the reader's copy in the container runs in the guest too, so `vz-transfer.py` reports the largest kernel share (system, irq and softirq) of any guest CPU apart from the busiest CPU's total.
 
 **2. The other virtio devices on the path.**
 
@@ -2557,3 +2559,44 @@ The launcher is built for macOS 15 (`launcher/Package.swift`).
 The appliance kernel builds full preemption (`CONFIG_PREEMPT`), `CONFIG_HZ_1000`, `CONFIG_NO_HZ_IDLE`, and virtio vsock, PCI and MMIO built in (`appliance/kernel/isx.config`).
 No kernel option sizes vsock's buffers or its receive buffers: both are the constants of item 1.
 Full preemption and a 1000 Hz tick cost some throughput for latency; whether that shows on a transfer is what a measurement at `CONFIG_PREEMPT_VOLUNTARY` would say, and it would need a kernel build and a Mac boot.
+
+**Measured on the Mac.**
+On the Mac runner (Mac18,5, Apple M6, 16 GiB), macOS 27.2.1, appliance 0.6.3, on mains power with nothing else running, load about 2 before the runs.
+The VM had 6553 MiB and 2 vCPUs unless a row says 4, and `isx-vm` was started by hand with isx's arguments plus `--vsock 9999=/tmp/vz9999.sock --vsock 9998=/tmp/vz9998.sock`.
+`vz-transfer.py serve` ran as root in a privileged Fedora container branched from `tpl-minimal`, with lxcfs's `/proc/stat` unmounted so the CPU columns are the guest kernel's, softirq included; port 9998 had a 1 MiB vsock window.
+Every cell is 5 rounds of 4 transfers of 1 GiB, the first of each round dropped: median, range in brackets.
+The client's send buffer was not recorded; the handoff's command set no `--sndbuf`, which leaves macOS's 8 KiB, and every row used the same client, so each comparison holds while the launcher's CPU per GiB uploaded includes the client's share.
+Throughput in MiB/s, launcher CPU in ms per GiB, guest CPU as a share of one CPU (busiest one, then all summed).
+
+| `isx-vm` | path | up | launcher up | guest up | down | launcher down |
+|---|---|---|---|---|---|---|
+| Homebrew 0.6.3, 2 vCPUs | relay + vsock | 692 (680-704) | 770 | 0.25 / 0.47 | 1355 (1336-1405) | 460 |
+| Homebrew 0.6.3, 4 vCPUs | relay + vsock | 699 (685-709) | 760 | 0.24 / 0.46 | 1402 (1345-1423) | 450 |
+| `main` | relay + vsock | 712 (685-722) | 700 | 0.51 / 0.52 | 1536 (1446-1545) | 390 |
+| `main` | Incus files API | 584 (570-612) | 700 | | 826 (777-850) | 380 |
+| this PR | relay + vsock | 1036 (996-1057) | 460 | 0.42 / 0.63 | 1521 (1442-1548) | 390 |
+| this PR | Incus files API | 792 (739-873) | 440 | | 814 (774-828) | 380 |
+
+- **Item 1, the framework's descriptor: the cap on an upload.**
+  `lsof` on `isx-vm` during an upload shows it as a Unix socket (`unix ->0x…`).
+  Giving it the same 64 KiB send buffer as the client socket (`Relay.hostBuffers(guest)`) made an upload about half again as fast on both paths and cut the launcher's CPU per GiB uploaded by a third, from 700 to 460 ms; downloads did not move.
+  The experiment build and this PR's head measured the same (1061 and 1036 MiB/s up), so the change is on this branch.
+  `testAGuestThatIsSlowToReadHasRoomQueuedForIt` holds it: a client gets 81,920 bytes out to a guest that has stopped reading, where it got 24,576 at 8 KiB (measured with the test's loop in a probe executable, since the Mac runner has no XCTest).
+- **Item 1, the guest's credit window: no gain.**
+  Port 9998's 1 MiB window measured the same as 9999's 256 KiB in every run: 706 against 692 MiB/s up and 1422 against 1355 down before the change, 1060 against 1036 up after it, all inside each other's ranges.
+  So 4 MiB was not tried, and the forwarder keeps the kernel's default.
+- **Item 1, the guest's 4 KiB receive buffers: not the cap.**
+  No guest CPU was saturated on an upload: the busiest one's median was at most 0.51 of a CPU in any cell, and 0.79 in its worst round.
+  So the kernel patch that would enlarge them was not built.
+- **Item 2, the data disk's cache mode: no gain.**
+  `cachingMode: .automatic` on the data disk measured 767 (701-817) MiB/s uploaded through Incus against 787 (716-857) with `.cached`, on the experiment build; the launcher's CPU was 440 ms per GiB both ways.
+- **Item 3, CPUs: no gain.** 4 vCPUs measured as 2 did, in both directions.
+- **Item 4, newer framework APIs.**
+  The SDK (Command Line Tools for macOS 27.2) marks 60 declarations in 38 headers `macos(15`, `26` or `27`, and none is new for vsock.
+  macOS 15 added USB controllers and mass storage, `VZStorageDevice`, and nested virtualization; none is on the transfer path.
+  macOS 26 added `VZVmnetNetworkDeviceAttachment` (the network device, which a transfer does not use) and `VZVirtualMachine.queue`.
+  macOS 27 added custom virtio devices (`VZCustomVirtioDeviceConfiguration`, `VZCustomVirtioDevice`, `VZVirtioQueue`), with direct access to the guest's memory (`VZGuestMemoryMapping`) and shared memory regions (`VZVirtioSharedMemoryRegionConfiguration`), plus USB passthrough, EFI secure boot, guest provisioning and a configuration `label`.
+  Custom virtio devices are the only ones on a transfer's path: a device of isx's own could carry a transfer without vsock and without a socket on the Mac's side, so they belong with the bypass decision, and they need macOS 27 where isx builds for 15.
+- **Item 4, virtio-fs.**
+  A 1 GiB file of random bytes in the home share read in the guest at 5.5 to 6.6 GB/s with `dd bs=1M`, the guest's page cache dropped before each of six reads; the file had just been written, so the Mac's page cache held it.
+  That is about four times a download through vsock, for the read-only route around the tunnel that item 4 names.
