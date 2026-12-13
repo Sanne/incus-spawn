@@ -69,7 +69,7 @@ So each is synced and renamed into place whole: the unit and the plists are `rea
 The script for root is `readable()` too, since it is run with `sudo sh`, and durable even though init writes it again, because root must never run one cut off in the middle of a command.
 The helper is written only when nothing is at its name, and then with `replace` rather than `createOnce`, so the directory beside isx needs no hard links.
 Two inits writing it at once write the same bytes, so the race `createOnce` would close costs nothing.
-A crash's copies of each, which nothing else would remove, are removed before the next write once they are older than `HostFile.STALE_COPY`, since not every read that decides on a rewrite holds the proxy's lock.
+A crash's copies of the unit, the start script, the plists and the herdr, Rex and hc records, which nothing else would remove, are removed before the next write once they are older than `HostFile.STALE_COPY`, since not every read that decides on a rewrite holds the proxy's lock.
 The init marker, without which the proxy does not start, and the records of what isx added to herdr, Rex and hc take `durable().notFollowingLinks().ownerOnly()`, as the records above do.
 The VM's pid file, the launcher's `Info.plist`, the skew warning's stamp and the data disk's reset date take `remadeWhenLost()`: a power loss also ends the VM a pid names, and the others are compared or written again.
 The appliance's version stamps are durable, because their directory's sync also keeps the renames that put the disk or kernel they name in place, whose content is synced before its rename.
