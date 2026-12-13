@@ -914,7 +914,7 @@ public final class VmManager {
                 if (LEGACY_HYPERVISOR.equals(launcher)) {
                     sb.append("  (started by an older isx — 'isx vm restart' moves it to ").append(LAUNCHER).append(")");
                 } else if (launcherInstalled != null) {
-                    sb.append("  (the installed one changed since the VM started — restart to use it)");
+                    sb.append("  (not the installed one — restart to use it)");
                 }
             }
             sb.append("\n  Log: ").append(log);
@@ -1185,12 +1185,12 @@ public final class VmManager {
      */
     public record LauncherSkew(String running, String installed) implements RestartReason {
         public String message() {
-            return "The installed " + LAUNCHER + " launcher changed since the VM started;"
-                    + " run 'isx vm restart' to use it.";
+            return "The VM runs another " + LAUNCHER + " launcher than the one installed;"
+                    + " run 'isx vm restart' to use the installed one.";
         }
 
         public String banner() {
-            return LAUNCHER + " changed: restart VM to use it";
+            return "VM runs another " + LAUNCHER + ": restart VM to use the installed one";
         }
 
         static final String WARNED_MARKER = ".launcher-skew-warned";
@@ -1265,6 +1265,9 @@ public final class VmManager {
         return installed.equals(diskVersion);
     }
 
+    private static final String NO_RECORD =
+            "isx has no record of the VM's launcher: an isx that writes none started it, or its record could not be written";
+
     /** What {@link #launcherCheck()} knows: the VM runs the installed launcher, another one, or it cannot tell. */
     public enum LauncherState { CURRENT, CHANGED, UNKNOWN }
 
@@ -1318,9 +1321,6 @@ public final class VmManager {
         // Before the record: a vfkit VM never has one, and its own hint is the one that applies.
         if (LEGACY_HYPERVISOR.equals(hypervisor)) return LauncherCheck.unknown("the VM runs under " + LEGACY_HYPERVISOR);
         var record = Environment.vmLauncherRecord();
-        if (!Files.exists(record)) {
-            return LauncherCheck.unknown("isx has no record of the VM's launcher: an isx that writes none started it, or its record could not be written");
-        }
         if (!LAUNCHER.equals(hypervisor)) return LauncherCheck.unknown("isx could not read the VM's process");
         return launcherCheck(record, pid, installed);
     }
@@ -1342,7 +1342,11 @@ public final class VmManager {
     private static LauncherCheck launcherCheck(Path record, long pid, java.util.function.Supplier<Path> find) {
         String text;
         try {
-            text = Files.readString(record);
+            var read = HostFile.readStringIfPresent(record);
+            if (read.isEmpty()) {
+                return LauncherCheck.unknown(NO_RECORD);
+            }
+            text = read.get();
         } catch (IOException e) {
             return LauncherCheck.unknown("isx could not read " + record);
         }
@@ -1357,13 +1361,16 @@ public final class VmManager {
         LauncherIdentity current;
         try {
             current = LauncherIdentity.attributes(installed);
-            if (current.sameAttributes(recorded)) return LauncherCheck.CURRENT;
+            if (launch.knows(current)) return LauncherCheck.CURRENT;
             if (current.size() == recorded.size()) {
                 current = current.withDigest(LauncherIdentity.digest(Path.of(current.path())));
                 if (current.digest().equals(recorded.digest())) {
-                    // Only the same path: the record keeps naming the binary the VM runs, and a
-                    // second install of the same build does not undo the first one's refresh.
-                    if (current.path().equals(recorded.path())) refreshRecord(record, text, new LaunchRecord(pid, current));
+                    // At the recorded path, its new attributes; at another, the same build
+                    // installed twice, remembered beside it, so the record keeps naming the
+                    // binary the VM runs and neither install hashes again.
+                    refreshRecord(record, text, current.path().equals(recorded.path())
+                            ? new LaunchRecord(pid, current, launch.sameBytes())
+                            : launch.withSameBytes(current.withDigest("")));
                     return LauncherCheck.CURRENT;
                 }
             }
@@ -1417,21 +1424,58 @@ public final class VmManager {
      * What {@code vm.launcher} holds: the pid of the launcher a launch started, which ties the
      * record to that VM alone, and the binary it runs.
      */
-    record LaunchRecord(long pid, LauncherIdentity launcher) {
+    record LaunchRecord(long pid, LauncherIdentity launcher, List<LauncherIdentity> sameBytes) {
+        /** At most this many other installs are remembered, the latest first. */
+        static final int SAME_BYTES_KEPT = 4;
+
+        LaunchRecord(long pid, LauncherIdentity launcher) {
+            this(pid, launcher, List.of());
+        }
+
+        /**
+         * Whether {@code installed}'s attributes are the launcher's, or those of another install
+         * a check already found to hold its bytes, so the check needs no hash.
+         */
+        boolean knows(LauncherIdentity installed) {
+            return installed.sameAttributes(launcher) || sameBytes.stream().anyMatch(installed::sameAttributes);
+        }
+
+        /** This record with {@code other}, at another path, remembered as holding the launcher's bytes. */
+        LaunchRecord withSameBytes(LauncherIdentity other) {
+            var kept = new ArrayList<LauncherIdentity>();
+            kept.add(other);
+            for (var known : sameBytes) {
+                if (!known.path().equals(other.path()) && kept.size() < SAME_BYTES_KEPT) kept.add(known);
+            }
+            return new LaunchRecord(pid, launcher, List.copyOf(kept));
+        }
+
         String serialize() {
-            return pid + "\n" + launcher.path() + "\n" + launcher.size() + "\n" + launcher.modifiedMillis()
-                    + "\n" + launcher.digest() + "\n";
+            var sb = new StringBuilder().append(pid).append('\n').append(launcher.path()).append('\n')
+                    .append(launcher.size()).append('\n').append(launcher.modifiedMillis()).append('\n')
+                    .append(launcher.digest()).append('\n');
+            // Size and time first: a path may hold a tab, and it is read as the rest of the line.
+            for (var other : sameBytes) {
+                sb.append(other.size()).append('\t').append(other.modifiedMillis()).append('\t').append(other.path()).append('\n');
+            }
+            return sb.toString();
         }
 
         /** The record {@link #serialize} wrote, or {@code null} for text it did not write. */
         static LaunchRecord parse(String text) {
             var lines = text.lines().toList();
-            if (lines.size() != 5 || lines.get(1).isEmpty() || lines.get(4).length() != 64 || !text.endsWith("\n")) {
+            if (lines.size() < 5 || lines.get(1).isEmpty() || lines.get(4).length() != 64 || !text.endsWith("\n")) {
                 return null;
             }
             try {
+                var sameBytes = new ArrayList<LauncherIdentity>();
+                for (var line : lines.subList(5, lines.size())) {
+                    var fields = line.split("\t", 3);
+                    if (fields.length != 3 || fields[2].isEmpty()) return null;
+                    sameBytes.add(new LauncherIdentity(fields[2], Long.parseLong(fields[0]), Long.parseLong(fields[1]), ""));
+                }
                 return new LaunchRecord(Long.parseLong(lines.get(0)), new LauncherIdentity(lines.get(1),
-                        Long.parseLong(lines.get(2)), Long.parseLong(lines.get(3)), lines.get(4)));
+                        Long.parseLong(lines.get(2)), Long.parseLong(lines.get(3)), lines.get(4)), List.copyOf(sameBytes));
             } catch (NumberFormatException e) {
                 return null;
             }
@@ -1456,7 +1500,7 @@ public final class VmManager {
         try {
             // Replaced whole: two isx processes may refresh it at once. Remade when lost: a record
             // a power loss empties is not one isx wrote, so the launcher is then not known.
-            dev.incusspawn.util.HostFile.at(record).remadeWhenLost().notFollowingLinks().readable()
+            HostFile.at(record).remadeWhenLost().notFollowingLinks().readable()
                     .replace(launch.serialize());
         } catch (IOException e) {
             dev.incusspawn.ClientLog.debug("Could not record " + LAUNCHER + " in " + record + ": " + e.getMessage());
@@ -1471,8 +1515,8 @@ public final class VmManager {
      */
     static void refreshRecord(Path record, String read, LaunchRecord launch) {
         try {
-            if (!Files.readString(record).equals(read)) return;
-        } catch (IOException gone) {
+            if (!HostFile.readStringIfPresent(record).map(read::equals).orElse(false)) return;
+        } catch (IOException unreadable) {
             return;
         }
         writeRecord(record, launch);

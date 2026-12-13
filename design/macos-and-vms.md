@@ -733,7 +733,7 @@ A check takes the record as the running VM's only when its pid is the one `vm.pi
 A check compares that record with what `findLauncher` finds now (`launcherCheck`).
 The same path, size and time are taken as the same binary, with no read of its bytes.
 Otherwise the bytes decide, and a match at the recorded path rewrites the record so the next check is cheap again.
-A match at another path, the same build installed twice, leaves the record naming the binary the VM runs.
+A match at another path, the same build installed twice, leaves the record naming the binary the VM runs, and is remembered beside it (`LaunchRecord.sameBytes`, the latest four), so neither install hashes again.
 The rewrite happens only while the record still holds what the check read, so a stop that removed it during the hash, or a start that replaced it, wins.
 `install.sh` copies `isx-vm` into place on every install, which gives an unchanged build a new modification time, and a Homebrew install and an `install.sh` one of the same build hold the same bytes at two paths: neither is a hint.
 The check reads files alone, with no Incus request and no process started.

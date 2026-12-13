@@ -697,11 +697,28 @@ class VmManagerTest {
         Files.writeString(brew, "one build");
         Files.writeString(local, "one build");
         VmManager.recordLauncher(record, PID, brew);
-        var written = Files.readString(record);
         assertEquals(VmManager.LauncherState.CURRENT, VmManager.launcherCheck(record, PID, local).state());
-        assertEquals(written, Files.readString(record),
-                "the record keeps naming the binary the VM runs, so the next check by brew's isx stays cheap");
+        var after = VmManager.LaunchRecord.parse(Files.readString(record));
+        assertEquals(brew.toRealPath().toString(), after.launcher().path(), "the record keeps naming the binary the VM runs");
+        assertEquals(List.of(local.toRealPath().toString()), after.sameBytes().stream().map(VmManager.LauncherIdentity::path).toList(),
+                "and remembers the other install as holding its bytes");
         assertEquals(VmManager.LauncherState.CURRENT, VmManager.launcherCheck(record, PID, brew).state());
+
+        // Other bytes at the remembered attributes: taken as known, unread, so neither install hashes again
+        var time = Files.getLastModifiedTime(local);
+        Files.writeString(local, "one other");
+        Files.setLastModifiedTime(local, time);
+        assertEquals(VmManager.LauncherState.CURRENT, VmManager.launcherCheck(record, PID, local).state());
+    }
+
+    @Test
+    void aRecordKeepsAtMostFourOtherInstalls() {
+        var launch = new VmManager.LaunchRecord(PID, new VmManager.LauncherIdentity("/brew/isx-vm", 1, 2, "a".repeat(64)));
+        for (int i = 0; i < 6; i++) launch = launch.withSameBytes(new VmManager.LauncherIdentity("/i" + i + "/isx\tvm", 1, i, ""));
+        launch = launch.withSameBytes(new VmManager.LauncherIdentity("/i5/isx\tvm", 1, 9, ""));
+        assertEquals(List.of("/i5/isx\tvm", "/i4/isx\tvm", "/i3/isx\tvm", "/i2/isx\tvm"),
+                launch.sameBytes().stream().map(VmManager.LauncherIdentity::path).toList(), "the latest first, one per path");
+        assertEquals(launch, VmManager.LaunchRecord.parse(launch.serialize()), "a path with a tab reads back");
     }
 
     /**

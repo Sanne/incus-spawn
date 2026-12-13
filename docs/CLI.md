@@ -1542,7 +1542,7 @@ In a script format, isx does not offer or apply any fix, and `--bundle` cannot b
 | Field | Meaning |
 |-------|---------|
 | `appliance_pending` | The installed appliance a restart would apply |
-| `launcher_pending` | The installed `isx-vm` a restart would start in place of the one running the VM, when an install replaced it |
+| `launcher_pending` | The installed `isx-vm` a restart would start in place of the one running the VM, when the VM runs another one |
 | `vsock_connections_high` | The in-VM forwarder may be leaking streams; `isx doctor` clears them without a reboot |
 
 It exits 1 when Incus is unreachable.
