@@ -20,7 +20,14 @@ podman run -it -p 8080:8080 -e REPOSILITE_OPTS='--token admin:secret' dzikoysk/r
 ```
 
 That serves Reposilite at `http://localhost:8080`, and its dashboard takes the name `admin` and the secret `secret`.
+
+Use that command for a quick experiment only.
+It is not secure: anyone who reaches the port can sign in with that secret.
+It has no persistence either: its data lives in the container and is lost when the container is removed.
+Reposilite's own guides cover both: [Docker](https://reposilite.com/guide/docker) for storage and [Tokens](https://reposilite.com/guide/tokens) for access.
+
 A server on another machine is best served over HTTPS, with a certificate from a CA your host trusts, as [Who confirms what](#who-confirms-what) explains.
+Reposilite's [SSL](https://reposilite.com/guide/ssl) guide sets that up.
 
 ## Set up a repository that proxies Central
 
