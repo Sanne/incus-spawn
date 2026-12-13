@@ -319,18 +319,15 @@ public class IncusClient {
 
     /**
      * The exec behind a {@link GuestExec} that no entry point above runs: {@code stdin} forwarded
-     * when it is not null, the streams the terminal's when {@code terminal}, killed at
-     * {@code limit} when it is not null, throwing {@link ExecTimeLimitException}, and failing once
-     * either stream carries more than {@code maxBytes} when that is positive.
+     * when it is not null, killed at {@code limit} when it is not null, throwing
+     * {@link ExecTimeLimitException}, and failing once either stream carries more than
+     * {@code maxBytes} when that is positive.
      */
     int guestExec(String container, List<String> command, int uid, int gid, String cwd, Map<String, String> env,
-                  InputStream stdin, OutputStream stdout, OutputStream stderr, boolean terminal,
-                  Duration limit, int maxBytes) {
+                  InputStream stdin, OutputStream stdout, OutputStream stderr, Duration limit, int maxBytes) {
         var cap = boundedExecCap;
         var within = limit == null || cap == null || cap.compareTo(limit) >= 0 ? limit : cap;
-        return http().execGuest(container, command, uid, gid, cwd, env, stdin,
-                terminal ? TerminalStreams.out() : stdout, terminal ? TerminalStreams.err() : stderr,
-                within, maxBytes);
+        return http().execGuest(container, command, uid, gid, cwd, env, stdin, stdout, stderr, within, maxBytes);
     }
 
     /**

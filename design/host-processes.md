@@ -88,9 +88,10 @@ Whether a call waited forever used to be decided call by call: `IncusClient.shel
 **The limit is the first stage, with no default.**
 `GuestExec.in(incus, name)` returns a stage whose only ways on are `within(limit)` and `unbounded(why)`.
 The second stage says what runs and as whom: `root`, `loginShell` (`su -`, with isx's `PATH`) or `as(uid, gid, home)`.
-The third says where the output goes: `capture(maxBytes)`, `captureEnds()` (the start and end of a long stream, `CapturedOutput`), `stream`, `piped` with a stdin, or `terminal`.
+The third says where the output goes: `capture(maxBytes)`, `captureEnds()` (the start and end of a long stream, `CapturedOutput`), `stream`, or `piped` with a stdin.
+An interactive run, which hands the command the terminal, comes with the move of `Container`'s helpers, which are its only callers.
 `unbounded` takes a reason, so a wait with no limit shows in review and can be searched for.
-A build step names itself as the reason: it runs as long as it needs, which is why #3138 rejected a default limit on `shellExec`.
+A build step names itself as the reason, `GuestExec.BUILD_STEP`: it runs as long as it needs, which is why #3138 rejected a default limit on `shellExec`.
 The person's own command (`isx exec`, `isx mcp`'s `exec`) and a transfer that its client holds open (`isx ssh-proxy`, the Git remote helper) are unbounded for the same reason: a cancel or the client ends them, not isx.
 
 **What a command ended in is a sealed `Outcome`.**

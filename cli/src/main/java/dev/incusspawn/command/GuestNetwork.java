@@ -63,10 +63,10 @@ final class GuestNetwork {
     /** Why the wait {@code script} makes failed, or null when it did not. */
     private static String run(IncusClient incus, String name, String script) {
         // The script bounds its own waits, and a build waits on its guest throughout
-        var result = GuestExec.in(incus, name).unbounded("a build step runs as long as it needs").root("sh", "-c", script).captureEnds().orThrow();
+        var result = GuestExec.in(incus, name).unbounded(GuestExec.BUILD_STEP).root("sh", "-c", script).captureEnds().orThrow();
         if (result.success()) return null;
         if (result.exitCode() == NO_ADDRESS) {
-            var diag = GuestExec.in(incus, name).unbounded("a build step runs as long as it needs").root("sh", "-c",
+            var diag = GuestExec.in(incus, name).unbounded(GuestExec.BUILD_STEP).root("sh", "-c",
                     "echo '--- systemd-networkd status ---'; "
                     + "systemctl status systemd-networkd 2>&1 || true; "
                     + "echo '--- networkctl ---'; "

@@ -48,7 +48,7 @@ final class GuestUpdate {
 
     static boolean system(IncusClient incus, String name) {
         BuildOutput.stepStart("Running system updates");
-        return finish(GuestExec.in(incus, name).unbounded("a build step runs as long as it needs").root("dnf", "update", "-y").captureEnds().orThrow(), "dnf update -y");
+        return finish(GuestExec.in(incus, name).unbounded(GuestExec.BUILD_STEP).root("dnf", "update", "-y").captureEnds().orThrow(), "dnf update -y");
     }
 
     /**
@@ -57,7 +57,7 @@ final class GuestUpdate {
      */
     static void emptyTmp(IncusClient incus, String name) {
         try {
-            var result = GuestExec.in(incus, name).unbounded("a build step runs as long as it needs").root("sh", "-c", EMPTY_TMP_SCRIPT).captureEnds().orThrow();
+            var result = GuestExec.in(incus, name).unbounded(GuestExec.BUILD_STEP).root("sh", "-c", EMPTY_TMP_SCRIPT).captureEnds().orThrow();
             if (!result.success()) {
                 BuildOutput.warn("Could not empty /tmp in " + name + "; what is left there stays in the template.",
                         result.stderr().strip());
@@ -70,7 +70,7 @@ final class GuestUpdate {
 
     static boolean gitRepos(IncusClient incus, String name) {
         BuildOutput.stepStart("Updating git repositories");
-        return finish(GuestExec.in(incus, name).unbounded("a build step runs as long as it needs").loginShell("agentuser", GIT_FETCH_SCRIPT).captureEnds().orThrow(), "git fetch");
+        return finish(GuestExec.in(incus, name).unbounded(GuestExec.BUILD_STEP).loginShell("agentuser", GIT_FETCH_SCRIPT).captureEnds().orThrow(), "git fetch");
     }
 
     /** Lines of a failed step's stdout, and of its stderr, shown. */
