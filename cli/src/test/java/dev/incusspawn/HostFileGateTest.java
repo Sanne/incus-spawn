@@ -37,8 +37,6 @@ class HostFileGateTest {
 
     private static final String HELPER = "common/src/main/java/dev/incusspawn/util/HostFile.java";
 
-    /** The managed SSH config and public key, which move to {@code HostFile} with the SSH key's read paths. */
-    private static final String SSH = "the SSH config and public key ssh reads, to move with the SSH key's read paths (#3114)";
     /** A root-owned host file staged for sudo, which the Java API cannot write. */
     private static final String ROOT_OWNED = "stages a root-owned host file for sudo, to become a sudo mv beside it (#3114 group E)";
     /** A large or streamed cache, verified on read, where a sync would cost throughput. */
@@ -64,7 +62,6 @@ class HostFileGateTest {
             Map.entry("common/src/main/java/dev/incusspawn/proxy/ApiTrafficLog.java", LOG),
             Map.entry("common/src/main/java/dev/incusspawn/proxy/ProxyConfig.java", ROOT_OWNED),
             Map.entry("common/src/main/java/dev/incusspawn/proxy/ProxyLog.java", LOG),
-            Map.entry("common/src/main/java/dev/incusspawn/ssh/SshKeyManager.java", SSH),
             Map.entry("common/src/main/java/dev/incusspawn/tool/DownloadCache.java", CACHE),
             Map.entry("common/src/main/java/dev/incusspawn/tool/PinnedSkills.java", STAGING),
             Map.entry("common/src/main/java/dev/incusspawn/tool/SkillsCache.java", CACHE),

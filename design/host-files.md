@@ -74,7 +74,32 @@ The init marker, without which the proxy does not start, and the records of what
 The VM's pid file, the launcher's `Info.plist`, the skew warning's stamp and the data disk's reset date take `remadeWhenLost()`: a power loss also ends the VM a pid names, and the others are compared or written again.
 The appliance's version stamps are durable, because their directory's sync also keeps the renames that put the disk or kernel they name in place, whose content is synced before its rename.
 None of these is a link for a reason, so all are `notFollowingLinks()`: a unit or plist a person linked into a dotfiles checkout becomes a file of its own at the next write.
-The managed SSH config and public key move with the SSH key's read paths, and the VM's disk images stay exempt, since they are grown sparse and an unpacked disk is checked before its rename.
+The VM's disk images stay exempt, since they are grown sparse and an unpacked disk is checked before its rename.
+
+**The SSH key, its config and the CA are made again only on proof.**
+Every instance trusts isx's SSH key and its CA, so a new one cuts every instance off, as #3053 did.
+Both are made again only when `isAbsent` proves nothing is at the private key's name.
+A key that is there but cannot be used, unreadable or a link to a missing target, is named with `HostFile`'s advice and kept.
+`ssh-keygen` reads the SSH key, so `requireReadable` checks it first; a key ssh-keygen reads and refuses as damaged is the one proof that lets it go.
+The private key is made with `createOnce`, so a second isx whose lock degraded never puts its key over the first's.
+For the same reason a crash's copies of it are removed only once older than `HostFile.STALE_COPY`.
+What that gives up: a younger copy stays until a later generation finds it stale, which may never come once a key is in place.
+Such a copy is owner-only in the key's own directory, and holds either the key in place or one no instance trusts.
+A public key is written `durable()` and `readable()`, since an empty one would count as present and be handed to every instance.
+Only the private key decides what it holds, so a public key that is a link to a missing target, or to one isx cannot reach, is derived again from the private key, as a missing one is.
+The managed SSH config and `known_hosts` take `durable().notFollowingLinks().ownerOnly()`: one lost to a power loss drops every Host block, or every pin until each instance starts again.
+Each is read with `readIfPresent`, so one that cannot be read is reported, never rewritten holding only the block or pin being added.
+`~/.ssh/config` takes `followingLinks()`, so a dotfiles link stays one, and a link to a missing target is reported rather than replaced by the `Include` line alone.
+Its bytes are written back as they were after the `Include` line, decoded only to look for that line, so a character that is not UTF-8 is never replaced.
+A CA certificate missing beside its key is issued again over that key, never with a new key, so the leaves the proxy signs still verify in instances that hold the old certificate.
+The key and the certificate are each made with `createOnce`, and a process that finds one made meanwhile loads it, so the two on disk always belong together.
+They are made under `ca.lock`, the CLI's and the proxy's alike, since a second maker would delete the certificate the first just made.
+A certificate left without its key is replaced only once the new key has landed, and kept when it is already over that key, as another isx may have made it.
+A certificate over another key than the one beside it, as a crash between the two steps leaves, is issued again over the key there.
+A CA key isx reads but cannot use is kept, and the error names the `rm` that makes a new CA: only the person can decide to make every template's CA stale.
+A certificate isx reads but cannot parse beside a usable key is kept too, as a corrupt CA always was, and the error names the `rm -f` after which isx issues it again over the same key.
+That lock may degrade, so a crash's copies are removed only once older than `HostFile.STALE_COPY`.
+What it gives up: a new certificate has a new fingerprint, so an instance stamped with the old one reads as built against another CA, as it did when the whole CA was made again.
 
 **A read never takes unreadable for missing.**
 `readIfPresent` answers empty only on `NoSuchFileException`, and `isAbsent` is true only then; every other failure is thrown.
@@ -82,7 +107,6 @@ A directory on the path that is a link to a missing target fails too, rather tha
 A link whose target is missing is an error too: its target is a file the person keeps elsewhere, such as in a dotfiles checkout not there yet.
 `Files.exists` answers false when it cannot tell, so it is not proof that a file is gone.
 Code that makes again a file others rely on, such as the CA, the SSH key or a host route secret, must hold that proof first, or a read that succeeded and showed the content broken.
-The CA and SSH key paths do not yet: they still test `Files.exists`, and move onto `HostFile` in the later steps of #3114.
 Where another program does the read, such as `ssh-keygen`, `requireReadable` checks with `access(2)` first, since that program's failure would not say why.
 Where Java reads, its `AccessDeniedException` already answers, and a check beforehand is a race that also says yes under root.
 

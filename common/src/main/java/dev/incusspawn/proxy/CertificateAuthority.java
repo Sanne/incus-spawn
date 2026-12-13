@@ -106,20 +106,43 @@ public class CertificateAuthority {
 
     /**
      * Load existing CA from disk, or generate a new one if none exists.
+     * <p>
+     * Every instance trusts the CA, so it is made again only on proof that nothing is at its
+     * key's name ({@link HostFile#isAbsent}), never because {@link Files#exists} said false, which
+     * it also says for a file it cannot look at. A certificate missing beside its key is issued
+     * again over that key, so leaves signed with it still verify. A key or certificate isx cannot
+     * read is an error naming what fixes it, and is kept.
      */
     public static CertificateAuthority loadOrCreate() {
         try {
-            if (Files.exists(caKeyFile()) && Files.exists(caCertFile())) {
-                return load();
+            if (!HostFile.isAbsent(caKeyFile()) && !HostFile.isAbsent(caCertFile())) {
+                try {
+                    return load();
+                } catch (StaleCertificate stale) {
+                    // replaced below, under the lock
+                } catch (HostFile.Failure gone) {
+                    // The certificate removed since the look, as another isx replacing a stale one does, or the
+                    // key, as a person does: each is made below, under the lock, as when it was absent at the look
+                    if (!(gone.getCause() instanceof java.nio.file.NoSuchFileException)) throw gone;
+                }
             }
-            return generate();
+            // Made under a lock, the CLI's and the proxy's alike: a second maker would delete the
+            // certificate the first just made, and the two would then serve different ones
+            try (var ignored = lockMaking()) {
+                if (HostFile.isAbsent(caKeyFile())) return generate();
+                if (HostFile.isAbsent(caCertFile())) return certify();
+                return loadReplacingStale(CertificateAuthority::certify);
+            }
+        } catch (HostFile.Failure | DamagedKey | DamagedCertificate e) {
+            throw new RuntimeException(e.getMessage(), e);
         } catch (Exception e) {
             throw new RuntimeException("Failed to load or create CA: " + e.getMessage(), e);
         }
     }
 
     /**
-     * Check whether a CA certificate already exists on disk.
+     * Check whether a CA certificate already exists on disk. False also when it cannot be looked
+     * at: only {@link #loadOrCreate()}, which tells the two apart, may make one.
      */
     public static boolean exists() {
         return Files.exists(caKeyFile()) && Files.exists(caCertFile());
@@ -781,7 +804,18 @@ public class CertificateAuthority {
 
     private static CertificateAuthority load() throws Exception {
         var key = loadPrivateKey(caKeyFile());
-        var cert = loadCertificate(caCertFile());
+        X509Certificate cert;
+        try {
+            cert = loadCertificate(caCertFile());
+        } catch (CertificateException e) {
+            throw new DamagedCertificate(caCertFile());
+        }
+        // A crash between a new key landing and the old certificate's removal leaves a certificate
+        // over a key that is gone: it signs nothing, so it is never served beside this key
+        if (key instanceof java.security.interfaces.RSAPrivateCrtKey crt
+                && !(cert.getPublicKey() instanceof RSAPublicKey pub && pub.getModulus().equals(crt.getModulus()))) {
+            throw new StaleCertificate();
+        }
         if (cert.getExtensionValue(SKI_OID) == null && !reissueFailed) {
             cert = reissueWithSki(key, cert);
         }
@@ -880,9 +914,22 @@ public class CertificateAuthority {
     }
 
     private static CertificateAuthority generate() throws Exception {
+        return reported(CertificateAuthority::generateUnreported);
+    }
+
+    /** Issues a certificate again over the key on disk, whose certificate is missing (see {@link #loadOrCreate()}). */
+    private static CertificateAuthority certify() throws Exception {
+        return reported(CertificateAuthority::certifyUnreported);
+    }
+
+    private interface Making {
+        CertificateAuthority make() throws Exception;
+    }
+
+    private static CertificateAuthority reported(Making making) throws Exception {
         BuildOutput.stepStart("Creating the isx proxy's certificate");
         try {
-            var ca = generateUnreported();
+            var ca = making.make();
             BuildOutput.stepDone();
             return ca;
         } catch (Exception e) {
@@ -901,22 +948,103 @@ public class CertificateAuthority {
         keyGen.initialize(2048);
         var keyPair = keyGen.generateKeyPair();
 
+        // Made once, never over a key another isx made meanwhile: its certificate is then made
+        // over that key, so the key and the certificate on disk always belong together
+        if (!createOnce(caKeyFile(), toPem("PRIVATE KEY", keyPair.getPrivate().getEncoded()))) {
+            return HostFile.isAbsent(caCertFile()) ? certifyUnreported() : loadReplacingStale(CertificateAuthority::certifyUnreported);
+        }
+        // A certificate already there is kept only when it is over this key, as one another isx
+        // made since the key landed is; one over a key that is gone, or damaged, signs nothing and
+        // would be kept by the create below. Never deleted before the key landed: under a lock that
+        // degraded, it may be another isx's certificate over the key that then wins
+        if (!HostFile.isAbsent(caCertFile())) {
+            X509Certificate there = null;
+            try {
+                there = loadCertificate(caCertFile());
+            } catch (CertificateException | HostFile.Failure damaged) {
+                // replaced below: one isx cannot read, such as a link to a missing target, signs nothing either
+            }
+            if (there != null && there.getPublicKey().equals(keyPair.getPublic())) {
+                return new CertificateAuthority(keyPair.getPrivate(), there);
+            }
+            Files.deleteIfExists(caCertFile());
+        }
+        // Not reported: the live step around this, in generate(), says it is made (#2542)
+        return withCertificate(keyPair.getPrivate(), keyPair.getPublic());
+    }
+
+    /**
+     * A CA certificate isx reads but cannot parse beside a key it can: kept, as a corrupt CA has
+     * always been, with the one command that makes it again over the same key.
+     */
+    static final class DamagedCertificate extends IOException {
+        DamagedCertificate(Path cert) {
+            super("isx could not use its CA certificate " + cert + ": it is not a certificate isx can read. "
+                    + "Run rm -f " + dev.incusspawn.incus.Container.shellQuote(cert.toString())
+                    + " so isx issues it again over the same key, which every instance keeps trusting.");
+        }
+    }
+
+    /** A certificate on disk that is not over the key beside it. */
+    private static final class StaleCertificate extends Exception {
+        StaleCertificate() {
+            super("the CA certificate is not over the CA key beside it", null, false, false);
+        }
+    }
+
+    /** {@link #load()}, issuing the certificate again over the key when the one there is over another; under the lock. */
+    private static CertificateAuthority loadReplacingStale(Making certifying) throws Exception {
+        try {
+            return load();
+        } catch (StaleCertificate stale) {
+            Files.deleteIfExists(caCertFile());
+            return certifying.make();
+        }
+    }
+
+    private static CertificateAuthority certifyUnreported() throws Exception {
+        var key = loadPrivateKey(caKeyFile());
+        return withCertificate(key, publicKeyOf(key));
+    }
+
+    /**
+     * Writes a new certificate over {@code key} unless one is there, as another isx may have made
+     * over the same key meanwhile; that one is then the CA's, so every process serves the same.
+     */
+    private static CertificateAuthority withCertificate(PrivateKey key, PublicKey pub) throws Exception {
         var notBefore = new Date(System.currentTimeMillis() - BACKDATE_MS);
         var expiry = new Date(notBefore.getTime() + 3650L * 24 * 60 * 60 * 1000);
-        var serial = new BigInteger(128, new SecureRandom());
-        var subject = derDistinguishedName("incus-spawn MITM CA");
-
-        var certDer = selfSignedCaCertDer(keyPair.getPublic(), keyPair.getPrivate(),
-                subject, notBefore, expiry, serial);
-
-        writeAtomically(caKeyFile(), toPem("PRIVATE KEY", keyPair.getPrivate().getEncoded()));
-        writeAtomically(caCertFile(), toPem("CERTIFICATE", certDer));
-
-        // Not reported: the live step around this, in generate(), says it is made (#2542)
-
+        var certDer = selfSignedCaCertDer(pub, key, derDistinguishedName("incus-spawn MITM CA"),
+                notBefore, expiry, new BigInteger(128, new SecureRandom()));
+        if (!createOnce(caCertFile(), toPem("CERTIFICATE", certDer))) return load();
         var cert = (X509Certificate) CertificateFactory.getInstance("X.509")
                 .generateCertificate(new ByteArrayInputStream(certDer));
-        return new CertificateAuthority(keyPair.getPrivate(), cert);
+        return new CertificateAuthority(key, cert);
+    }
+
+    /** The public half of an RSA private key in its CRT form, as both of isx's PEM forms hold it. */
+    private static PublicKey publicKeyOf(PrivateKey key) throws Exception {
+        if (!(key instanceof java.security.interfaces.RSAPrivateCrtKey crt)) {
+            throw new DamagedKey(caKeyFile(), "it holds no RSA public exponent, so its certificate cannot be made again");
+        }
+        return KeyFactory.getInstance("RSA").generatePublic(
+                new java.security.spec.RSAPublicKeySpec(crt.getModulus(), crt.getPublicExponent()));
+    }
+
+    private static boolean createOnce(Path path, String content) throws IOException {
+        // A crash after the link leaves a second name for the file, the CA's private key included;
+        // only an old one is taken, since a lock that degraded lets another maker run beside this one
+        try {
+            HostFile.removeStaleLeftovers(path);
+        } catch (IOException e) {
+            // Left for a later run
+        }
+        return HostFile.at(path).durable().followingLinks().ownerOnly().createOnce(content);
+    }
+
+    private static HostLock lockMaking() {
+        return HostLock.acquireOrDegrade(Environment.lockDir().resolve("ca.lock"),
+                "making the isx proxy's certificate", Warnings::warn, Warnings::warn);
     }
 
     /** The largest private key file isx reads, the CA's and the proxy's leaf keys alike. */
@@ -928,16 +1056,36 @@ public class CertificateAuthority {
             raw = OwnDirectory.readOwnerOnly(path, HostRouteSecret.ownUid(path.getParent()), MAX_KEY_BYTES, "isx");
         } catch (OwnDirectory.NotOwn e) {
             throw new IOException(path + " " + e.getMessage(), e);
+        } catch (IOException e) {
+            throw HostFile.failure("read", path, e);
         }
         var pem = new String(raw, StandardCharsets.UTF_8);
         var base64 = WHITESPACE_CHAR.matcher(PEM_ARMOR.matcher(pem).replaceAll("")).replaceAll("");
-        var der = Base64.getDecoder().decode(base64);
-
-        if (pem.contains("BEGIN RSA PRIVATE KEY")) {
-            // PKCS#1 (legacy openssl genrsa output) — wrap in PKCS#8 envelope
-            der = wrapPkcs1InPkcs8(der);
+        try {
+            var der = Base64.getDecoder().decode(base64);
+            if (pem.contains("BEGIN RSA PRIVATE KEY")) {
+                // PKCS#1 (legacy openssl genrsa output) — wrap in PKCS#8 envelope
+                der = wrapPkcs1InPkcs8(der);
+            }
+            return KeyFactory.getInstance("RSA").generatePrivate(new PKCS8EncodedKeySpec(der));
+        } catch (IllegalArgumentException | java.security.spec.InvalidKeySpecException e) {
+            throw new DamagedKey(path, "it is not an RSA private key isx can read");
         }
-        return KeyFactory.getInstance("RSA").generatePrivate(new PKCS8EncodedKeySpec(der));
+    }
+
+    /**
+     * A CA key isx read but cannot use: the one case where only the person can decide to make a
+     * new CA, since every instance trusts the one this key signs for. The message names the files
+     * to remove and what that costs.
+     */
+    static final class DamagedKey extends IOException {
+        DamagedKey(Path key, String reason) {
+            super("isx could not use its CA key " + key + ": " + reason + ". "
+                    + "Every instance trusts that CA, so isx keeps it rather than making a new one. "
+                    + "Run rm -f " + dev.incusspawn.incus.Container.shellQuote(key.toString()) + " "
+                    + dev.incusspawn.incus.Container.shellQuote(key.resolveSibling("ca.crt").toString())
+                    + " so isx makes a new CA. Templates built before then must be built again with isx build.");
+        }
     }
 
     // Backward compat: existing CAs generated by older versions used openssl genrsa (PKCS#1)
@@ -949,7 +1097,9 @@ public class CertificateAuthority {
     }
 
     private static X509Certificate loadCertificate(Path path) throws Exception {
-        var certPem = Files.readAllBytes(path);
+        // A link whose target is missing is named as one, never as a file that does not exist
+        var certPem = HostFile.readIfPresent(path).orElseThrow(
+                () -> HostFile.failure("read", path, new java.nio.file.NoSuchFileException(path.toString())));
         var certFactory = CertificateFactory.getInstance("X.509");
         return (X509Certificate) certFactory.generateCertificate(
                 new ByteArrayInputStream(certPem));

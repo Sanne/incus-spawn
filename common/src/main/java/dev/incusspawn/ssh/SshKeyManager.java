@@ -6,16 +6,14 @@ import dev.incusspawn.Warnings;
 import dev.incusspawn.incus.CidrUtils;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.HostFile;
 import dev.incusspawn.util.HostLock;
 import dev.incusspawn.util.HostPath;
 import dev.incusspawn.util.Subprocess;
 
 import java.io.IOException;
-import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -44,8 +42,6 @@ public final class SshKeyManager {
             PosixFilePermissions.fromString("rwx------");
     private static final java.util.Set<java.nio.file.attribute.PosixFilePermission> PRIVATE_PERMS =
             PosixFilePermissions.fromString("rw-------");
-    private static final java.util.Set<java.nio.file.attribute.PosixFilePermission> PUBLIC_PERMS =
-            PosixFilePermissions.fromString("rw-r--r--");
     private SshKeyManager() {}
 
     public static boolean exists() {
@@ -99,36 +95,51 @@ public final class SshKeyManager {
             OwnDirectory.create(Environment.sshDir());
             removeStaleStaging();
 
-            if (Files.exists(Environment.sshKeyFile()) && !Files.exists(Environment.sshPubKeyFile())) {
+            var keyFile = Environment.sshKeyFile();
+            var pubFile = Environment.sshPubKeyFile();
+            // Only proof that nothing is at the key's name lets isx make a new pair: Files.exists, which
+            // exists() asks, also says false for a key it cannot look at or a link whose target is missing
+            if (!keyAbsent(keyFile)) {
                 // ssh-keygen fails on a key it cannot read just as on a corrupt one, so an unreadable
                 // key (say root's, left by a sudo isx) is kept: deleting it would cut every instance
-                if (!Files.isReadable(Environment.sshKeyFile())) {
-                    throw new RuntimeException("isx cannot read its SSH key " + Environment.sshKeyFile() + ". "
-                            + "Every instance trusts that key, so isx keeps it rather than making a new one. "
+                if (unreadableKey() != null) {
+                    throw new RuntimeException("isx cannot read its SSH key " + keyFile + ". " + KEPT
                             + unreadableKeyAdvice());
+                }
+                requireUsable(keyFile);
+                // Both are there, though exists() could not tell: the public key is a link whose target is
+                // missing or out of reach (a file permissions refuse to read passes Files.exists and never
+                // gets here). It is derived
+                // again from the private key, as a missing one is, since nothing but that key decides what it holds
+                if (!HostFile.isAbsent(pubFile)) {
+                    try {
+                        HostFile.requireReadable(pubFile);
+                        return;
+                    } catch (HostFile.Failure unusable) {
+                        // derived below
+                    }
                 }
                 // ssh-keygen refuses a key with a passphrase just as a corrupt one when it cannot ask,
                 // so such a key (one a person protected) is kept, with what makes it usable
                 String keyText;
                 try {
-                    keyText = Files.readString(Environment.sshKeyFile(), java.nio.charset.StandardCharsets.ISO_8859_1);
-                } catch (IOException e) {
-                    throw new RuntimeException("isx could not read its SSH key " + Environment.sshKeyFile()
-                            + ": " + e.getMessage() + ". "
-                            + "Every instance trusts that key, so isx keeps it rather than making a new one.", e);
+                    keyText = new String(HostFile.readIfPresent(keyFile)
+                            .orElseThrow(() -> HostFile.failure("read", keyFile, new java.nio.file.NoSuchFileException(keyFile.toString()))),
+                            java.nio.charset.StandardCharsets.ISO_8859_1);
+                } catch (HostFile.Failure e) {
+                    throw new RuntimeException(e.getMessage() + " " + KEPT.strip(), e);
                 }
                 if (hasPassphrase(keyText)) {
-                    var key = Environment.sshKeyFile();
-                    var quoted = Container.shellQuote(key.toString());
-                    throw new RuntimeException("isx's SSH key " + key + " has a passphrase, and isx cannot use a key with one. "
-                            + "Every instance trusts that key, so isx keeps it rather than making a new one. "
-                            + "Run ssh-keygen -p -N '' -f " + quoted + " to remove the passphrase.");
+                    var quoted = Container.shellQuote(keyFile.toString());
+                    throw new RuntimeException("isx's SSH key " + keyFile + " has a passphrase, and isx cannot use a key with one. "
+                            + KEPT + "Run ssh-keygen -p -N '' -f " + quoted + " to remove the passphrase.");
                 }
                 // Private key exists but public key is missing — derive it rather than
                 // regenerating, because containers already have the old public key
                 if (derivePublicKey()) return;
-                // Derivation failed (corrupt/incompatible key) — remove so fresh generation works
-                Files.deleteIfExists(Environment.sshKeyFile());
+                // ssh-keygen read the key and refused it (corrupt or incompatible): the one proof that lets
+                // it go, so a fresh pair can be made
+                Files.deleteIfExists(keyFile);
             }
 
             // As in derivePublicKey: an interrupted caller starts no ssh-keygen
@@ -162,11 +173,22 @@ public final class SshKeyManager {
                     throw new RuntimeException("ssh-keygen failed: " + exited.out().stdout());
                 }
 
-                Files.setPosixFilePermissions(tmpKey, PRIVATE_PERMS);
-                Files.setPosixFilePermissions(tmpPub, PUBLIC_PERMS);
-                Files.deleteIfExists(Environment.sshPubKeyFile());
-                Files.move(tmpKey, Environment.sshKeyFile(), StandardCopyOption.REPLACE_EXISTING);
-                Files.move(tmpPub, Environment.sshPubKeyFile(), StandardCopyOption.REPLACE_EXISTING);
+                // A public key without its private key belongs to no pair: it goes first, so no reader
+                // sees the new private key beside it
+                Files.deleteIfExists(pubFile);
+                // Made once and synced: the key is never put over one that appeared meanwhile, which
+                // only a lock that degraded lets happen, and a power loss never leaves it empty
+                if (!HostFile.at(keyFile).durable().notFollowingLinks().ownerOnly()
+                        .createOnce(Files.readAllBytes(tmpKey))) {
+                    // Another isx made one first: its public key is derived from it, never this one's
+                    if (HostFile.isAbsent(pubFile) && !derivePublicKey()) {
+                        throw new RuntimeException("Another isx made the SSH key " + keyFile
+                                + " meanwhile, and ssh-keygen could not derive its public key. " + KEPT.strip());
+                    }
+                    return;
+                }
+                // Durable too: an empty public key would count as present and be handed to every instance
+                HostFile.at(pubFile).durable().notFollowingLinks().readable().replace(Files.readAllBytes(tmpPub));
             } finally {
                 try { Files.deleteIfExists(tmpKey); } catch (IOException ignoredCleanup) {}
                 try { Files.deleteIfExists(tmpPub); } catch (IOException ignoredCleanup) {}
@@ -178,8 +200,34 @@ public final class SshKeyManager {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("Interrupted while generating SSH key pair", e);
+        } catch (HostFile.Failure e) {
+            throw new RuntimeException(e.getMessage(), e);
         } catch (IOException e) {
             throw new RuntimeException("Failed to generate SSH key pair: " + e.getMessage(), e);
+        }
+    }
+
+    /** What every refusal to make a new pair says: why the key on disk is kept. */
+    private static final String KEPT = "Every instance trusts that key, so isx keeps it rather than making a new one. ";
+
+    /** Whether nothing is at the key's name; one isx cannot look at is named, with why it is kept. */
+    private static boolean keyAbsent(Path keyFile) {
+        try {
+            return HostFile.isAbsent(keyFile);
+        } catch (HostFile.Failure e) {
+            throw new RuntimeException(e.getMessage() + " " + KEPT.strip(), e);
+        }
+    }
+
+    /**
+     * That ssh-keygen and ssh can read {@code file}, which is there: a link whose target is missing
+     * or a file this user cannot read is named with what fixes it, and kept.
+     */
+    private static void requireUsable(Path file) {
+        try {
+            HostFile.requireReadable(file);
+        } catch (HostFile.Failure e) {
+            throw new RuntimeException(e.getMessage() + " " + KEPT.strip(), e);
         }
     }
 
@@ -208,7 +256,6 @@ public final class SshKeyManager {
         } catch (IOException | UnsupportedOperationException e) {
             // ssh-keygen's answer decides, as before
         }
-        Path tmpPub = null;
         boolean derived = false;
         try {
             // -P '': ssh-keygen never asks a terminal for a passphrase, which isx just ruled out
@@ -256,47 +303,18 @@ public final class SshKeyManager {
             if (pubKey.isEmpty()) throw new IOException("ssh-keygen read the key but printed no public key");
             derived = true;
 
-            tmpPub = Files.createTempFile(Environment.sshDir(), ".id_ed25519.pub.", ".tmp");
-            Files.writeString(tmpPub, pubKey + "\n");
-            Files.setPosixFilePermissions(tmpPub, PUBLIC_PERMS);
-            Files.move(tmpPub, Environment.sshPubKeyFile(), StandardCopyOption.REPLACE_EXISTING);
-            tmpPub = null;
-            BuildOutput.note("Wrote the missing SSH public key again, from its private key.");
+            HostFile.at(Environment.sshPubKeyFile()).durable().notFollowingLinks().readable().replace(pubKey + "\n");
+            BuildOutput.note("Wrote the SSH public key again, from its private key.");
             return true;
         } catch (InterruptedException e) {
             throw e;
         } catch (IOException e) {
             // Only ssh-keygen's answer about the key may delete it, never a failure around it
             var key = Environment.sshKeyFile();
-            if (derived && e instanceof AccessDeniedException) {
-                // The .pub is missing on this path, so what refused is the directory, by its owner or its
-                // mode; the exception's own message is only the temporary file's path
-                var dir = Environment.sshDir();
-                var quotedDir = Container.shellQuote(dir.toString());
-                String owner;
-                try { owner = Files.getOwner(dir).getName(); } catch (IOException unknown) { owner = null; }
-                if (System.getProperty("user.name").equals(owner) && !ownerMayWriteIn(dir)) {
-                    // The directory is the person's own and its mode refused: no sudo is needed
-                    throw new RuntimeException("isx kept its SSH key " + key + " but could not write its public key: "
-                            + "permission denied in " + dir + ", which you own. "
-                            + "Run chmod 700 " + quotedDir + " to let isx write in it again.", e);
-                }
-                if (System.getProperty("user.name").equals(owner)) {
-                    // Its mode lets its owner write, so an ACL or a security policy refused: chmod cannot help
-                    throw new RuntimeException("isx kept its SSH key " + key + " but could not write its public key: "
-                            + "permission denied in " + dir + ", which you own and whose mode lets you write in it. "
-                            + "An ACL or a security policy such as SELinux refused the write.", e);
-                }
-                throw new RuntimeException("isx kept its SSH key " + key + " but could not write its public key: "
-                        + "permission denied in " + dir
-                        + (owner != null ? ", which " + owner + " owns. " : ". ")
-                        + "Run sudo chown \"$USER\" " + quotedDir + " && chmod 700 " + quotedDir
-                        + " to make the directory yours again.", e);
-            }
             if (derived) {
-                // ssh-keygen answered: the key is fine, and the disk is not
-                throw new RuntimeException("isx kept its SSH key " + key + " but could not write its public key to "
-                        + Environment.sshPubKeyFile() + ": " + e.getMessage() + ".", e);
+                // ssh-keygen answered: the key is fine, and HostFile's failure says what refused the write
+                throw new RuntimeException("isx kept its SSH key " + key + " but could not write its public key. "
+                        + e.getMessage(), e);
             }
             var quoted = Container.shellQuote(key.toString());
             // The shell creates a redirect's file before ssh-keygen runs, and an empty .pub would count
@@ -307,10 +325,6 @@ public final class SshKeyManager {
                     + " but could not derive its public key: " + e.getMessage() + ". "
                     + "Run ssh-keygen -y -f " + quoted + " > " + tmp + " && mv " + tmp + " " + pub + " || rm -f " + tmp
                     + " to write the public key yourself.", e);
-        } finally {
-            if (tmpPub != null) {
-                try { Files.deleteIfExists(tmpPub); } catch (IOException ignored) {}
-            }
         }
     }
 
@@ -358,10 +372,13 @@ public final class SshKeyManager {
     }
 
     public static String publicKeyContent() {
+        var pub = Environment.sshPubKeyFile();
         try {
-            return Files.readString(Environment.sshPubKeyFile()).strip();
-        } catch (IOException e) {
-            throw new RuntimeException("Failed to read SSH public key: " + e.getMessage(), e);
+            return HostFile.readStringIfPresent(pub)
+                    .orElseThrow(() -> HostFile.failure("read", pub, new java.nio.file.NoSuchFileException(pub.toString())))
+                    .strip();
+        } catch (HostFile.Failure e) {
+            throw new RuntimeException(e.getMessage(), e);
         }
     }
 
@@ -378,19 +395,20 @@ public final class SshKeyManager {
             Files.setPosixFilePermissions(sshDir, DIR_PERMS);
 
             var sshConfig = sshDir.resolve("config");
-            // Resolve symlinks so dotfile-managed configs are updated in place
-            var resolvedConfig = Files.exists(sshConfig)
-                    ? sshConfig.toRealPath()
-                    : sshConfig;
-            String content = "";
-            if (Files.exists(resolvedConfig)) {
-                content = Files.readString(resolvedConfig);
-                if (includedIn(content)) return true;
-            }
+            // Empty only when there is no config: one isx cannot read, or a link whose target is
+            // missing, is the person's and is reported, never replaced by the Include line alone
+            var content = HostFile.readIfPresent(sshConfig).orElse(new byte[0]);
+            // Decoded only to look for the line: the config is the person's, and is written back byte for
+            // byte, so a character that is not UTF-8 is never replaced
+            if (includedIn(new String(content, java.nio.charset.StandardCharsets.UTF_8))) return true;
 
-            // Prepend Include line — must come before Host blocks to take effect
-            var newContent = INCLUDE_LINE + "\n\n" + content;
-            writeAtomically(resolvedConfig, newContent);
+            // Prepend Include line — must come before Host blocks to take effect. A link, as dotfiles
+            // keep it, is followed, so the config is updated in place and stays a link
+            var include = (INCLUDE_LINE + "\n\n").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            HostFile.at(sshConfig).durable().followingLinks().ownerOnly().replace(out -> {
+                out.write(include);
+                out.write(content);
+            });
             return true;
         } catch (IOException e) {
             Warnings.warn("Could not add isx's Include line to ~/.ssh/config, so 'ssh <instance>' does not reach"
@@ -453,21 +471,23 @@ public final class SshKeyManager {
     public static boolean hasSshConfigInclude() {
         try {
             var sshConfig = Environment.home().resolve(".ssh/config");
-            return Files.exists(sshConfig) && includedIn(Files.readString(sshConfig.toRealPath()));
+            // Decoded leniently, as ensureSshConfigInclude does: a config that is not UTF-8 is kept as it
+            // is, so a strict decode would fail on it for good and report the Include missing
+            return Files.exists(sshConfig) && includedIn(
+                    new String(Files.readAllBytes(sshConfig.toRealPath()), java.nio.charset.StandardCharsets.UTF_8));
         } catch (IOException e) {
             return false;
         }
     }
 
     /**
-     * Ensure the managed SSH config file exists (creates it with the header if missing).
-     * Also creates the ssh directory if needed.
+     * The managed SSH config's content, or its header alone when there is none yet; one isx cannot
+     * read is thrown, never taken for none, which would drop every other instance's Host block.
+     * Makes the ssh directory when it is missing.
      */
-    static void ensureManagedConfigExists() throws IOException {
+    private static String managedConfig() throws IOException {
         OwnDirectory.create(Environment.sshDir());
-        if (!Files.exists(Environment.sshConfigFile())) {
-            Files.writeString(Environment.sshConfigFile(), CONFIG_HEADER);
-        }
+        return HostFile.readStringIfPresent(Environment.sshConfigFile()).orElse(CONFIG_HEADER);
     }
 
     /**
@@ -548,8 +568,7 @@ public final class SshKeyManager {
     private static boolean writeHostBlock(String host, String instanceName, String hostname, boolean startIfStopped,
                                           String isxPath) {
         try (var lock = lockManagedConfig()) {
-            ensureManagedConfigExists();
-            var content = Files.readString(Environment.sshConfigFile());
+            var content = managedConfig();
             afterConfigRead.run();
             // Every other block whose isx is gone runs this one: after isx moved (a dev build swapped
             // for a package), the first block written heals the rest, running or not (#2916)
@@ -762,14 +781,15 @@ public final class SshKeyManager {
         var ip = normalizedAddress(address);
         var file = Environment.sshKnownHostsFile();
         try {
-            var content = Files.exists(file) ? Files.readString(file) : "";
+            var content = HostFile.readStringIfPresent(file).orElse("");
             if (pinned(content, instanceName, ip, keys).equals(content)) return true;
         } catch (IOException e) {
             // Taken again under the lock, which reports it
         }
         try (var lock = lockManagedConfig()) {
             OwnDirectory.create(Environment.sshDir());
-            var content = Files.exists(file) ? Files.readString(file) : "";
+            // A known_hosts isx cannot read is reported, never taken for none: that would drop every other pin
+            var content = HostFile.readStringIfPresent(file).orElse("");
             afterConfigRead.run();
             writeIfChanged(file, content, pinned(content, instanceName, ip, keys));
             return true;
@@ -854,18 +874,24 @@ public final class SshKeyManager {
     public static void removeHostEntry(String instanceName) {
         var config = Environment.sshConfigFile();
         var knownHosts = Environment.sshKnownHostsFile();
-        if (!Files.exists(config) && !Files.exists(knownHosts)) return;
+        try {
+            // Neither there, which only a look that succeeded says: nothing to remove, and no lock taken
+            if (HostFile.isAbsent(config) && HostFile.isAbsent(knownHosts)) return;
+        } catch (HostFile.Failure e) {
+            // Read again under the lock, which reports it
+        }
         try (var lock = lockManagedConfig()) {
-            if (Files.exists(config)) {
-                var content = Files.readString(config);
+            var managed = HostFile.readStringIfPresent(config);
+            if (managed.isPresent()) {
+                var content = managed.get();
                 afterConfigRead.run();
                 var blocks = parseWithoutHostBlocks(content, instanceName, startAlias(instanceName));
                 writeIfChanged(content, String.join("\n", blocks));
             }
             // Its pinned keys go with it: a later instance of that name has its own (#1863)
-            if (Files.exists(knownHosts)) {
-                var content = Files.readString(knownHosts);
-                writeIfChanged(knownHosts, content, unpinned(content, instanceName));
+            var pins = HostFile.readStringIfPresent(knownHosts);
+            if (pins.isPresent()) {
+                writeIfChanged(knownHosts, pins.get(), unpinned(pins.get(), instanceName));
             }
         } catch (IOException | HostLock.HostLockException e) {
             Warnings.warn("Could not remove " + instanceName + " from isx's SSH config, so 'ssh " + instanceName
@@ -884,7 +910,7 @@ public final class SshKeyManager {
     private static void writeIfChanged(Path file, String content, String updated) throws IOException {
         // Removing drops the trailing newline adding writes, which is no change to ssh.
         if (!updated.stripTrailing().equals(content.stripTrailing())) {
-            writeAtomically(file, updated);
+            writeManaged(file, updated);
         }
     }
 
@@ -899,10 +925,20 @@ public final class SshKeyManager {
      * Removes what a generation or a derivation that was killed left in the key directory, a
      * private key without a passphrase among it. Called under {@code ssh-key.lock}, so no other
      * isx process is writing them, unless the lock degraded, when concurrent generations race
-     * anyway. Not by age: a key generated right after a kill would leave the killed run's staging
-     * for good. Best effort: what cannot be removed does not stop a new key being generated.
+     * anyway. The key-generation staging is removed whatever its age: a key generated right after
+     * a kill would leave the killed run's staging for good. A copy of the private key HostFile was
+     * linking into place is removed only once older than {@link HostFile#STALE_COPY}, since
+     * another isx's may be under way; one younger stays until a later generation finds it stale.
+     * Best effort: what cannot be removed does not stop a new key being generated.
      */
     private static void removeStaleStaging() {
+        try {
+            // A private key HostFile was linking into place when the run was killed. Only an old one:
+            // the lock may have degraded, and another isx's copy may be on its way into place now
+            HostFile.removeStaleLeftovers(Environment.sshKeyFile());
+        } catch (IOException e) {
+            // Left for a later run, as below
+        }
         List<Path> entries;
         try (var listing = Files.list(Environment.sshDir())) {
             entries = listing.toList();
@@ -923,20 +959,6 @@ public final class SshKeyManager {
             } catch (IOException e) {
                 // Left for a later run; the new key is staged in a directory of its own
             }
-        }
-    }
-
-    /**
-     * Whether {@code dir}'s mode lets its owner make a file in it; false when the mode cannot be
-     * read, so that the chmod stays the advice.
-     */
-    private static boolean ownerMayWriteIn(Path dir) {
-        try {
-            var mode = Files.getPosixFilePermissions(dir);
-            return mode.contains(PosixFilePermission.OWNER_WRITE)
-                    && mode.contains(PosixFilePermission.OWNER_EXECUTE);
-        } catch (IOException | UnsupportedOperationException unknown) {
-            return false;
         }
     }
 
@@ -1029,15 +1051,12 @@ public final class SshKeyManager {
         return HostPath.isOnPath("ssh-keygen");
     }
 
-    private static void writeAtomically(Path target, String content) throws IOException {
-        var tmp = Files.createTempFile(target.getParent(), ".isx-ssh-", ".tmp");
-        try {
-            Files.writeString(tmp, content);
-            Files.setPosixFilePermissions(tmp, PRIVATE_PERMS);
-            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-        } catch (Exception e) {
-            Files.deleteIfExists(tmp);
-            throw e;
-        }
+    /**
+     * Writes the managed SSH config or {@code known_hosts}, whole and synced: a power loss that left
+     * either empty would drop every Host block or every pin, and isx writes a block again only when
+     * an instance next starts. Never through a link: both are isx's own, in its own directory.
+     */
+    private static void writeManaged(Path target, String content) throws IOException {
+        HostFile.at(target).durable().notFollowingLinks().ownerOnly().replace(content);
     }
 }
