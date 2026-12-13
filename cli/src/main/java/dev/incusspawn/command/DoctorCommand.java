@@ -264,7 +264,8 @@ public class DoctorCommand extends BaseCommand {
     /**
      * The remediation to offer for each of {@code actionable}, in order: its own, except that
      * the VM restart is offered once, by the first finding that has it, and a later one is told
-     * it is covered. Accepting a second offer would restart the VM, and stop every running
+     * accepting that one also fixes it (never that it is fixed: the person may decline, or the
+     * restart fail). Accepting a second offer would restart the VM, and stop every running
      * instance, twice, whichever pair of findings both offered it.
      */
     static List<Remediation> offered(List<Finding> actionable) {
@@ -273,7 +274,7 @@ public class DoctorCommand extends BaseCommand {
         for (var f : actionable) {
             var r = f.remediation();
             if (r.action() == RESTART_VM) {
-                if (vmRestart) r = new Remediation("The VM restart offered above covers it", false, null);
+                if (vmRestart) r = new Remediation("Accepting the VM restart above also fixes it", false, null);
                 vmRestart = true;
             }
             offers.add(r);
