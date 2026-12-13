@@ -641,7 +641,10 @@ The pieces, and why each is the way it is:
   What it gives up: the ids in `isx mcp`'s own log are not the ones the client sent.
 - *One process per instance.*
   A new `initialize` from an instance ends its previous process first (SIGTERM, then SIGKILL after 10 s) and only then starts the next.
+  A process the bridge already ended, by a `DELETE`, a lost `mcp-caller` stamp or a client that left its `initialize`, may still be releasing its instances, so the next waits for it to exit too.
   Two processes serving one instance session would each count only the instances in their own registry against `max-instances`: a coordinator could multiply its cap by opening connections.
+  What it gives up: an `initialize` after an ended session can wait the grace and a few seconds more before it is answered.
+  A session ended just before an `initialize` takes the start lock is waited for under it, so other instances' `initialize` and the proxy's stop wait too.
 - *The session is the instance -- this one, not its name.*
   `mcp-caller` holds a random grant id (`Metadata.newMcpCallerGrant()`, 128 bits), and `SessionId.ofInstance()` stamps `instance:<name>:<grant>` as the holder.
   The name alone would let a coordinator destroyed and recreated under the same name take over its predecessor's workers: hold them again, stop their orphan clocks and count them against its cap.

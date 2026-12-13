@@ -101,6 +101,11 @@ final class McpBridge {
     private final Supplier<InstanceRegistry> registry;
     private final Function<String, List<String>> command;
     private final Map<String, Session> sessions = new ConcurrentHashMap<>();
+    /**
+     * Sessions {@link #end} stopped whose process may still be releasing what it held, by instance:
+     * the instance's next session waits for it ({@link #startSession}).
+     */
+    private final Map<String, Session> ending = new ConcurrentHashMap<>();
     /** Held while a session starts: initializes are rare, so one lock for all instances. */
     private final Object startLock = new Object();
     private volatile boolean stopped;
@@ -146,6 +151,7 @@ final class McpBridge {
         synchronized (startLock) {
             sessions.values().forEach(McpBridge::stopProcess);
             sessions.clear();
+            ending.clear();
         }
     }
 
@@ -321,12 +327,29 @@ final class McpBridge {
 
     /** End the instance's previous session, if any, and start its process. Blocks. */
     Session startSession(String instance) throws IOException {
+        // Waited for before the lock, so another instance's session and stop() do not wait behind it.
+        // One ended between this read and the lock is still waited for in full under the lock.
+        var releasing = ending.get(instance);
+        var outlived = releasing != null && releasing.process.exitWithin(ENDED_WAIT).isEmpty()
+                && !Thread.currentThread().isInterrupted();
         synchronized (startLock) {
             if (stopped) throw new IOException("MCP bridge stopped");
+            // Gone before the next one starts: both would hold the same instances.
             var previous = sessions.remove(instance);
-            if (previous != null) {
-                // Gone before the next one starts: both would hold the same instances.
-                previous.process.stop(RELEASE_GRACE);
+            if (previous != null) previous.process.stop(RELEASE_GRACE);
+            // Already sent SIGTERM, and killed after its grace by stopProcess: waited for, and
+            // killed here only if it outlived that too. An interrupted wait leaves it to stopProcess,
+            // and back in ending, so the next session still waits for it.
+            var ended = ending.remove(instance);
+            // One that outlived the wait before the lock is not waited for again while every instance waits behind it
+            var gone = ended == null || (ended == releasing && outlived
+                    ? !ended.process.handle().isAlive()
+                    : ended.process.exitWithin(ENDED_WAIT).isPresent());
+            if (!gone) {
+                if (!Thread.currentThread().isInterrupted()) ended.process.stop(Duration.ZERO);
+                else if (ended.process.handle().isAlive()) ending.putIfAbsent(instance, ended);
+            }
+            if (previous != null || ended != null) {
                 if (Thread.currentThread().isInterrupted()) throw new IOException("interrupted while ending the previous session");
                 if (stopped) throw new IOException("MCP bridge stopped");
             }
@@ -342,12 +365,29 @@ final class McpBridge {
     }
 
     private void end(Session session) {
-        sessions.remove(session.instance, session);
+        // Only the instance's current session is recorded: one no longer in sessions has exited, or
+        // startSession replaced it and waited for it, so recording it could only displace one still releasing.
+        // Moved in one step, so a startSession that removes the instance's session finds it in one map or the other
+        var recorded = new boolean[1];
+        sessions.computeIfPresent(session.instance, (instance, current) -> {
+            if (current != session) return current;
+            ending.put(instance, session);
+            recorded[0] = true;
+            return null;
+        });
+        // Exited already, maybe before the put, so exited() could not take it out: nothing to wait for
+        if (recorded[0] && !session.process.handle().isAlive()) ending.remove(session.instance, session);
         stopProcess(session);
     }
 
     /** {@link ProxyService#MCP_RELEASE_GRACE}, which a foreground proxy's exit also gives its sessions. */
     static final Duration RELEASE_GRACE = ProxyService.MCP_RELEASE_GRACE;
+
+    /**
+     * How long the next session waits for one {@link #end} stopped: its grace, then a margin for
+     * the SIGKILL {@link #stopProcess} sends after it to take effect.
+     */
+    private static final Duration ENDED_WAIT = RELEASE_GRACE.plusSeconds(5);
 
     /**
      * How long the ended-session log waits for the exit code: the handle's exit can be seen before
@@ -733,6 +773,7 @@ final class McpBridge {
             // Blocked on the queue otherwise, holding this session for the proxy's lifetime.
             stdinPump.interrupt();
             sessions.remove(instance, this);
+            ending.remove(instance, this);
             ProxyLog.info("MCP session for " + instance + " ended (isx mcp exit "
                     + exitCode + ")");
             pending.values().forEach(p -> answer(p.resp(), error(p.id(), "isx mcp ended before answering; initialize again")));
