@@ -193,9 +193,11 @@ public class DoctorCommand extends BaseCommand {
 
             var prompts = Prompts.terminal();
             try (var group = BuildOutput.group("What to do about " + actionable.size() + (actionable.size() == 1 ? " issue" : " issues"), null)) {
-                for (var f : actionable) {
+                var offers = offered(actionable);
+                for (int i = 0; i < actionable.size(); i++) {
+                    var f = actionable.get(i);
                     BuildOutput.step(f.status().symbol + " " + f.label());
-                    applyOrSuggest(f.remediation(), prompts);
+                    applyOrSuggest(offers.get(i), prompts);
                 }
             }
             return exitFor(findings);
@@ -257,6 +259,26 @@ public class DoctorCommand extends BaseCommand {
             }
         }
         return imageDefsLoad;
+    }
+
+    /**
+     * The remediation to offer for each of {@code actionable}, in order: its own, except that
+     * the VM restart is offered once, by the first finding that has it, and a later one is told
+     * it is covered. Accepting a second offer would restart the VM, and stop every running
+     * instance, twice, whichever pair of findings both offered it.
+     */
+    static List<Remediation> offered(List<Finding> actionable) {
+        var offers = new ArrayList<Remediation>();
+        boolean vmRestart = false;
+        for (var f : actionable) {
+            var r = f.remediation();
+            if (r.action() == RESTART_VM) {
+                if (vmRestart) r = new Remediation("The VM restart offered above covers it", false, null);
+                vmRestart = true;
+            }
+            offers.add(r);
+        }
+        return offers;
     }
 
     /** Prompt to apply a remediation (TTY), or print the suggestion when non-interactive. */
@@ -1519,13 +1541,16 @@ public class DoctorCommand extends BaseCommand {
 
     // ---- Layer 3: VM/tunnel (macOS) ----
 
+    /** A VM an isx before the launcher started under vfkit, which a restart moves to isx-vm. */
+    static Finding legacyHypervisorFinding() {
+        return Finding.warn("VM running under vfkit", "(an older isx started it; a restart runs it under isx-vm)",
+                new Remediation("Restart the VM under isx-vm, which stops the running instances", true, RESTART_VM));
+    }
+
     private Finding checkVmRunning(boolean running) {
         if (running) {
             // A VM an isx before the launcher started keeps running after the upgrade (#2031).
-            if (VmManager.runsUnderLegacyHypervisor()) {
-                return Finding.warn("VM running under vfkit", "(an older isx started it; a restart runs it under isx-vm)",
-                        new Remediation("Restart the VM under isx-vm, which stops the running instances", true, RESTART_VM));
-            }
+            if (VmManager.runsUnderLegacyHypervisor()) return legacyHypervisorFinding();
             return Finding.ok("VM running", "");
         }
         try {
