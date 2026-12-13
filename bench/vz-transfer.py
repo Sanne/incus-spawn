@@ -95,7 +95,7 @@ def vsock_buffer(sock):
     if sock.family != AF_VSOCK:
         return None
     try:
-        return int.from_bytes(sock.getsockopt(AF_VSOCK, SO_VM_SOCKETS_BUFFER_SIZE, 8), sys.byteorder)
+        return sock.getsockopt(AF_VSOCK, SO_VM_SOCKETS_BUFFER_SIZE)
     except OSError:
         return None
 
@@ -149,7 +149,7 @@ def serve(args):
             # Set on the listener: an accepted socket takes its sizes (af_vsock.c, __vsock_create).
             # The maximum first, since the size is clamped to it.
             for option in (SO_VM_SOCKETS_BUFFER_MAX_SIZE, SO_VM_SOCKETS_BUFFER_SIZE):
-                listener.setsockopt(AF_VSOCK, option, args.vsock_buffer.to_bytes(8, sys.byteorder))
+                listener.setsockopt(AF_VSOCK, option, args.vsock_buffer)
         listener.bind((socket.VMADDR_CID_ANY, args.vsock))
         where = "vsock port %d" % args.vsock
     else:
