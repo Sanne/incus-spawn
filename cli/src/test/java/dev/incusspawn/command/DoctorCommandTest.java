@@ -319,9 +319,8 @@ class DoctorCommandTest {
 
     @Test
     void unreachableIncusOffersTheVmRestartWhenTheForwarderDoesNot() {
-        // A launcher leak, a healthy forwarder, or one that cannot be measured: the VM restart is the fix.
+        // A healthy forwarder, or one that cannot be measured: the VM restart is the fix.
         for (var forwarder : List.of(
-                DoctorCommand.forwarderLeakFinding(300, () -> OptionalInt.of(5), AGENT_NOT_ASKED),
                 DoctorCommand.forwarderLeakFinding(1, GUEST_NOT_ASKED, AGENT_NOT_ASKED),
                 DoctorCommand.forwarderLeakFinding(-1, OptionalInt::empty, AGENT_NOT_ASKED))) {
             var f = DoctorCommand.incusReachableFinding(false, 3.0, () -> "timed out", forwarder);
@@ -333,6 +332,24 @@ class DoctorCommandTest {
         var slow = DoctorCommand.incusReachableFinding(true, 6.0, CONNECTIVITY_NOT_ASKED,
                 DoctorCommand.forwarderLeakFinding(1, GUEST_NOT_ASKED, AGENT_NOT_ASKED));
         assertTrue(slow.remediation().description().startsWith("Restart the VM"));
+    }
+
+    /**
+     * A leak in the launcher, the old isx-vm of #2851: the forwarder finding offers the VM restart,
+     * so the Incus finding offers none, and accepting both no longer restarts the VM twice.
+     */
+    @Test
+    void unreachableIncusDefersToALauncherLeaksVmRestart() {
+        var forwarder = DoctorCommand.forwarderLeakFinding(300, () -> OptionalInt.of(5), AGENT_NOT_ASKED);
+        assertSame(DoctorCommand.RESTART_VM, forwarder.remediation().action(), "the launcher leak's fix is the VM restart");
+        var f = DoctorCommand.incusReachableFinding(false, 3.0, () -> "timed out", forwarder);
+        assertEquals(DoctorCommand.Status.FAIL, f.status());
+        assertNull(f.remediation(), "the forwarder finding holds the restart");
+        assertTrue(f.detail().startsWith("(timed out; ") && f.detail().contains("the VM restart offered for the leak"), f.detail());
+        var slow = DoctorCommand.incusReachableFinding(true, 6.0, CONNECTIVITY_NOT_ASKED, forwarder);
+        assertEquals(DoctorCommand.Status.WARN, slow.status());
+        assertNull(slow.remediation());
+        assertTrue(DoctorCommand.offersVmRestart(List.of(f, forwarder)), "still offered once");
     }
 
     @Test
