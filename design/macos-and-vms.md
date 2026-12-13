@@ -928,6 +928,15 @@ Three places where `writeback` or `unsafe` might still pay were measured, and no
 
 NVMe is worth measuring again on bare metal or on ZFS, which #810 did not cover.
 
+### Other framework settings on the transfer path (#3198)
+
+The audit of how `isx-vm` uses Virtualization.framework on the transfer path found one cap, the framework's descriptor's send buffer, which the relay now sets ("The launcher's relay").
+The rest were measured on a Mac and left as they are (docs/dev/PERFORMANCE-NOTES.md "How `isx-vm` uses Virtualization.framework on the transfer path (issue #3198)"):
+- A guest vsock window of 1 MiB instead of the kernel's default (`VSOCK_DEFAULT_BUFFER_SIZE`) moved neither direction, so the forwarder does not set one.
+- The guest's 4 KiB receive buffers, a constant of the kernel's source, did not saturate a guest CPU on an upload, so no kernel patch is carried for them.
+- `.automatic` caching on the data disk and 4 vCPUs instead of 2 measured the same as today's.
+- macOS 27's custom virtio devices could carry a transfer with no vsock and no socket on the Mac's side; they need macOS 27 and a guest driver of isx's own, so they belong with the decision on bypassing the tunnel, as does staging an upload in the read-only home share, which the guest reads at about four times a vsock download.
+
 ### Other copy loops for the guest forwarder (#3113)
 
 Three variants of the forwarder's copy loop were measured against it, each passing its test suite and built against musl as the appliance's forwarder is, on Unix sockets inside the Mac's VM (docs/dev/PERFORMANCE-NOTES.md "The guest forwarder's copy loop: a kept pending buffer, edge-triggered epoll, splice (issue #3113)").
