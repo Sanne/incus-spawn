@@ -1552,10 +1552,22 @@ public class DoctorCommand extends BaseCommand {
             if (!reachable) return Finding.fail("Incus not reachable", "(the Incus API did not answer; " + cause + ")", null);
             if (seconds > 5.0) return Finding.warn("Incus reachable but slow", String.format("(%.1fs; %s)", seconds, cause), null);
         }
+        // A leak in the launcher, or one that cannot be located: the forwarder finding below offers
+        // the VM restart, and a second offer here would restart the VM, and stop every instance, twice.
+        boolean restartBelow = forwarder.remediation() != null && forwarder.remediation().action() == RESTART_VM;
+        if (!reachable && restartBelow) {
+            var detail = connectivity.get();
+            return Finding.fail("Incus not reachable",
+                    "(" + (detail == null ? "" : detail + "; ") + "the VM restart offered for the leak restores it)", null);
+        }
         if (!reachable) {
             var detail = connectivity.get();
             return Finding.fail("Incus not reachable", detail == null ? "" : "(" + detail + ")",
                     new Remediation("Restart the VM, which restores the tunnel and stops the running instances", true, RESTART_VM));
+        }
+        if (seconds > 5.0 && restartBelow) {
+            return Finding.warn("Incus reachable but slow",
+                    String.format("(%.1fs; the VM restart offered for the leak clears it)", seconds), null);
         }
         if (seconds > 5.0) {
             return Finding.warn("Incus reachable but slow",
