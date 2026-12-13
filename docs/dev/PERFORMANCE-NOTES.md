@@ -2371,7 +2371,7 @@ Reading it:
   The short-connection cost is the two pipes each connection makes and closes: 21.4 against 16.5 ms over 2000 connections one at a time, with overlapping ranges, and 15.5 against 11.0 ms 32 at a time, without; either is nothing beside an Incus API call of milliseconds.
   Its bulk wall time also falls here, from about 120 to 70 ms, though the ranges reach 100 and 118 ms: the load generator shares the guest's two CPUs.
 - **The forwarder is a small part of a transfer's cost.** Through `vm.incus.sock` a GiB takes about 1.7 s down and 2.2 s up ("The Mac relay's Unix-socket buffers"), and the forwarder's 80 ms of CPU in this harness is about 5% of that, so splice can save little of it if the real path costs the forwarder the same; the launcher's relay, at about 30% of one core, is not CPU-bound.
-  A hybrid that moves a connection to splice only after it has carried some data was not tried; it would pay no pipe cost on a short call.
+  A hybrid that moves a connection to splice only after it has carried some data was not tried; it would pay no pipe cost on a short call, but through the real path splice saved nothing for it to keep ("What caps a transfer through the Mac's tunnel (issue #3173)").
 - **What splice would save on the appliance's real path is not known.** There one side is vsock, which these sockets do not stand in for, and a connection to Incus's API is short far more often than it carries a GiB.
   Through the real path it saved nothing ("What caps a transfer through the Mac's tunnel (issue #3173)").
 
