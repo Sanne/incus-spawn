@@ -1331,8 +1331,8 @@ public final class VmManager {
      * and modification time is the same binary, with no read of its bytes. Otherwise its content
      * decides: {@code install.sh} copies an unchanged build into place with a new modification
      * time, and two installs of one release have the same bytes at two paths. When the bytes
-     * match, the record is rewritten with the installed binary's attributes, so the next check
-     * is cheap again, unless it changed or went away meanwhile (a start, or a stop).
+     * match at the recorded path, the record is rewritten with its new attributes, so the next
+     * check is cheap again, unless it changed or went away meanwhile (a start, or a stop).
      */
     static LauncherCheck launcherCheck(Path record, long pid, Path installed) {
         return launcherCheck(record, pid, () -> installed);
@@ -1360,7 +1360,9 @@ public final class VmManager {
             if (current.size() == recorded.size()) {
                 current = current.withDigest(LauncherIdentity.digest(Path.of(current.path())));
                 if (current.digest().equals(recorded.digest())) {
-                    refreshRecord(record, text, new LaunchRecord(pid, current));
+                    // Only the same path: the record keeps naming the binary the VM runs, and a
+                    // second install of the same build does not undo the first one's refresh.
+                    if (current.path().equals(recorded.path())) refreshRecord(record, text, new LaunchRecord(pid, current));
                     return LauncherCheck.CURRENT;
                 }
             }
