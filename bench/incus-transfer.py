@@ -30,6 +30,7 @@ Needs only Python 3.9's standard library, as on macOS.
 """
 import os
 import shlex
+import shutil
 import socket
 import statistics
 import struct
@@ -70,6 +71,9 @@ def read_head(s):
 
 
 def drain_body(s, headers, rest):
+    """Reads the response body to its end and returns its length, without chunk framing."""
+    if "chunked" in headers.get("transfer-encoding", "").lower():
+        return drain_chunked(s, rest)
     if "content-length" in headers:
         left = int(headers["content-length"]) - len(rest)
         while left > 0:
@@ -84,6 +88,27 @@ def drain_body(s, headers, rest):
         if not chunk:
             return total
         total += len(chunk)
+
+
+def drain_chunked(s, buf):
+    total = 0
+    while True:
+        while b"\r\n" not in buf:
+            chunk = s.recv(READ)
+            if not chunk:
+                raise IOError("connection closed in a chunk header")
+            buf += chunk
+        line, buf = buf.split(b"\r\n", 1)
+        size = int(line.split(b";")[0], 16)
+        if size == 0:
+            return total
+        while len(buf) < size + 2:
+            chunk = s.recv(max(READ, size + 2 - len(buf)))
+            if not chunk:
+                raise IOError("connection closed in the body")
+            buf += chunk
+        total += size
+        buf = buf[size + 2:]
 
 
 def files_path(instance):
@@ -166,7 +191,9 @@ class Sftp:
     def string(b):
         return struct.pack(">I", len(b)) + b
 
-    def status_ok(self, payload):
+    def status_ok(self, kind, payload):
+        if kind != 101:
+            raise IOError("SFTP answered %d where a status was expected" % kind)
         code = struct.unpack(">I", payload[4:8])[0]
         if code != 0:
             raise IOError("SFTP status %d" % code)
@@ -182,7 +209,7 @@ class Sftp:
     def close_handle(self, handle):
         self.send(4, self.string(handle))
         kind, payload = self.recv()
-        self.status_ok(payload)
+        self.status_ok(kind, payload)
         self.s.close()
 
     def put(self, source, window, packet):
@@ -201,7 +228,7 @@ class Sftp:
                 if inflight == 0:
                     break
                 kind, payload = self.recv()
-                self.status_ok(payload)
+                self.status_ok(kind, payload)
                 inflight -= 1
         self.close_handle(handle)
 
@@ -225,8 +252,8 @@ class Sftp:
             if kind != 103:
                 raise IOError("SFTP read failed at %d" % start)
             k = struct.unpack(">I", payload[4:8])[0]
-            if k == 0:
-                raise IOError("SFTP read returned nothing at %d" % start)
+            if k == 0 or k > n:
+                raise IOError("SFTP read returned %d bytes for %d at %d" % (k, n, start))
             got += k
             if k < n:
                 rid = self.send(5, self.string(handle) + struct.pack(">QI", start + k, n - k))
@@ -248,12 +275,37 @@ def exec_route(sock_path, instance, source, put):
                            check=True)
 
 
+SFTP_ROUTES = ("sftp-put", "sftp-get")
+
+
+def canonical(route):
+    """The route as one name: an SFTP route with its requests in flight and packet KiB spelled
+    out, any other route bare, since only SFTP routes take options."""
+    name, *opts = route.split(":")
+    if name not in SFTP_ROUTES + ("post", "post-chunked", "get", "exec-put", "exec-get"):
+        raise SystemExit("unknown route " + name)
+    if name not in SFTP_ROUTES:
+        if opts:
+            raise SystemExit("route %s takes no options" % name)
+        if name.startswith("exec-") and shutil.which("incus") is None:
+            raise SystemExit("route %s needs the incus client on PATH" % name)
+        return name
+    if len(opts) > 2:
+        raise SystemExit("route %s takes at most requests in flight and packet KiB" % route)
+    try:
+        window = int(opts[0]) if opts else 1
+        packet_kib = int(opts[1]) if len(opts) > 1 else 32
+    except ValueError:
+        raise SystemExit("route %s needs whole numbers" % route)
+    if window < 1 or packet_kib < 1:
+        raise SystemExit("route %s needs at least one request in flight and a packet" % route)
+    return "%s:%d:%d" % (name, window, packet_kib)
+
+
 def run(route, sock_path, instance, source):
     name, *opts = route.split(":")
     window = int(opts[0]) if opts else 1
     packet = int(opts[1]) * 1024 if len(opts) > 1 else 32 * 1024
-    if window < 1 or packet < 1:
-        raise SystemExit("route %s needs at least one request in flight and a packet" % route)
     if name == "post":
         return lambda: post(sock_path, instance, source, False)
     if name == "post-chunked":
@@ -301,8 +353,9 @@ def main():
     if TRANSFERS < 2 or ROUNDS < 1:
         raise SystemExit("TRANSFERS must be at least 2, since the first of each round is dropped, "
                          "and ROUNDS at least 1")
-    routes = sys.argv[3:] or ["post", "get", "sftp-put:1:32", "sftp-put:16:32", "sftp-get:1:32",
-                              "sftp-get:16:32"]
+    # A route named twice, in any spelling, would run twice a round into the one list of rates.
+    routes = list(dict.fromkeys(canonical(r) for r in sys.argv[3:])) or [
+        "post", "get", "sftp-put:1:32", "sftp-put:16:32", "sftp-get:1:32", "sftp-get:16:32"]
     fd, source = tempfile.mkstemp(prefix="isx-transfer-")
     try:
         with os.fdopen(fd, "wb") as f:
