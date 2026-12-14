@@ -101,6 +101,25 @@ A certificate isx reads but cannot parse beside a usable key is kept too, as a c
 That lock may degrade, so a crash's copies are removed only once older than `HostFile.STALE_COPY`.
 What it gives up: a new certificate has a new fingerprint, so an instance stamped with the old one reads as built against another CA, as it did when the whole CA was made again.
 
+**Root-owned host files are renamed into place by root.**
+These are the files `isx init`, `isx proxy uninstall` and `isx reset` write through sudo: UFW's `before.rules`, firewalld's `direct.xml`, the sysctl, NetworkManager and KSM drop-ins, the user namespace drop-in and the btrfs sudoers rule.
+UFW, firewalld, systemd and sudo read them at boot with no isx in between, so a `before.rules` a power loss emptied leaves the firewall without its rules.
+`HostFile` cannot write them, since isx does not run as root, so `RootFile` (`common/util`) stages the content in a directory only this user can enter, written through `HostFile`.
+One sudo then runs a fixed script: it installs the copy as `.<name>.isx-new` beside the target, syncs it, renames it over the target and syncs the directory.
+A failure of any step fails the write, the last sync included, and removes the copy, and so does a signal that stops the script, such as a time limit's.
+Its advice is what `install`, `mv` or `sync` printed, since only root's own tools see why root could not write: a read-only or full file system, or a policy such as SELinux.
+`isx init` shows that output as notes under the step's warning; `isx proxy uninstall` and `isx reset` do not show it, and say only which file they could not write.
+A failure, a time limit or a refusal under `--no-sudo` names the command as `sudo isx-write-root-file <file>`, never the script's lines.
+The copy's name starts with a dot and ends in `.isx-new`, so the readers of `*.conf` drop-ins skip it, and sudo skips a name in `sudoers.d` that holds a dot.
+isx's own drop-ins and the sudoers rule are given their mode whatever an earlier release left, so a 0600 file from before #821 is read back on the next run.
+A file of the system's, `before.rules` and `direct.xml`, keeps its owner and mode, and is root's 0600 when it is not there yet.
+What it gives up: a link at the target's name becomes a file, as it did when `install` wrote it, though `cp` wrote `before.rules` through one.
+The new file takes the label SELinux gives a new file in its directory, which `restorecon` would also give it, never a label set on the old file by hand.
+It does not keep the old file's POSIX ACLs or other extended attributes either.
+The script uses GNU options (`install -T`, `mv -T`, `chown --reference`), which every Linux distribution isx sets up has.
+The script `isx init --no-sudo` hands to root still writes these files in place, with `install` and `sed -i`.
+`/etc/subuid` and `/etc/subgid` are not on `RootFile` yet: both the run and that script write them beside and rename them with `mv`, but sync neither.
+
 **A read never takes unreadable for missing.**
 `readIfPresent` answers empty only on `NoSuchFileException`, and `isAbsent` is true only then; every other failure is thrown.
 A directory on the path that is a link to a missing target fails too, rather than reading as absence.
@@ -122,14 +141,15 @@ The `chmod` adds the owner's bits and removes none, so the advice never widens o
 A caller whose path cannot stop the command, such as the start path, warns with the same message through its `Output` rather than swallowing it.
 
 **A gate keeps new code on it.**
-`HostFileGateTest` fails a `Files.writeString`, `Files.write`, `Files.newOutputStream`, `Files.newBufferedWriter`, `Files.createLink`, `ATOMIC_MOVE`, `FileOutputStream`, `FileWriter`, `RandomAccessFile`, or a `PrintWriter` or `PrintStream` given a file anywhere but in `HostFile` and the files its `EXEMPT` map names, each with why.
+`HostFileGateTest` fails a `Files.writeString`, `Files.write`, `Files.newOutputStream`, `Files.newBufferedWriter`, `Files.createLink`, `Files.copy`, `ATOMIC_MOVE`, `FileOutputStream`, `FileWriter`, `RandomAccessFile`, or a `PrintWriter` or `PrintStream` given a file anywhere but in `HostFile` and the files its `EXEMPT` map names, each with why.
+It fails a `FileChannel.open` or `Files.newByteChannel` too, when its statement names an option that writes, such as `WRITE`, `APPEND` or `CREATE`.
 Every site that existed before `HostFile` is listed there under the group of #3114 it belongs to and moves to the API by area; an entry that no longer writes a file fails the gate, so the list only shrinks.
-Large or streamed caches stay exempt, since they are verified on read and a sync would cost throughput, and so do append-only logs and staging directories published whole by a rename.
-Root-owned host files, such as firewalld's `direct.xml`, are written by sudo and cannot go through the Java API.
+Large or streamed caches stay exempt, since they are verified on read and a sync would cost throughput, and so do append-only logs, staging directories published whole by a rename, and lock files nothing reads.
+The gate cannot see a write through sudo, so a root-owned file written another way than `RootFile` needs review to catch it.
 
 **What it gives up.**
 A `durable()` write waits for two syncs, which is why a file its reader makes again may skip them.
 The advice matches the C library's English messages for a full or read-only file system; under a locale that translates them, the message is shown as it is, with no command.
 The gate reads source text, so a write through a helper of another library is not seen, and review still has to catch it.
 For the same reason it sees a `PrintWriter` or `PrintStream` write a file only when its first argument is a literal name, a `new File` or a `toFile()`, since one built on a stream looks the same.
-It does not match `FileChannel.open`, `Files.newByteChannel` or `Files.copy` yet, which some files still write with.
+A channel whose options are held in a constant, such as the event log appender's, is not seen either.

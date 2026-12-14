@@ -137,7 +137,7 @@ public final class SudoPrompt {
         var output = stages.choose(Subprocess.command(command));
         var ready = merged ? output.merged(RUN_OUTPUT) : output.capture(READ_OUTPUT, READ_ERRORS);
         if (cLocale) ready.env("LC_ALL", "C");
-        var name = String.join(" ", command);
+        var name = RootFile.shown(command.toArray(String[]::new));
         return switch (ready.run()) {
             case Subprocess.Outcome.Exited exited -> {
                 var out = exited.out();

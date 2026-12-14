@@ -39,7 +39,7 @@ Other sandboxes for coding agents make it differently, and `docs/SANDBOXES.md`, 
   Init completion is tracked by a versioned sentinel (`~/.config/incus-spawn/.init-complete` containing `INIT_VERSION`).
   When `INIT_VERSION` is bumped (new infrastructure step added), existing installations automatically re-run init on the next command.
   On Linux, init writes sysctl overrides (`/etc/sysctl.d/99-incus-spawn.conf`) to raise per-UID inotify limits (`max_user_instances=8192`, `max_user_watches=524288`), preventing inotify exhaustion when running many containers.
-  Files init places under `/etc` are installed with `sudo install -m 0644`, not `sudo cp` from a `0600` temp file, so a re-run can read them back to check whether they changed.
+  Files init places under `/etc` are given mode `0644` whatever an earlier release left, so a re-run can read them back to check whether they changed (design/host-files.md "Root-owned host files are renamed into place by root").
   A file it cannot read counts as needing a rewrite, which repairs the `0600` files older releases wrote (#821).
   Init finishes in one run on a fresh Linux host, though its first step adds the user to `incus-admin` and a process gets its groups only at login (#1436).
   When the socket then refuses this process and the group database lists the user, `InitCommand.groupContinuation` runs the same command line again under `sg incus-admin`, marked by `ISX_INIT_CONTINUED`, and exits with its code.

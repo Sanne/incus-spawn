@@ -487,16 +487,11 @@ public final class ProxyConfig {
                     .filter(line -> !FirewalldCheck.isRedirectRule(line, DEFAULT_MITM_PORT))
                     .collect(Collectors.joining("\n")) + "\n";
 
-            var tempFile = Files.createTempFile("isx-direct-xml-", ".tmp");
-            try {
-                Files.writeString(tempFile, filtered);
-                if (!ProxyService.runQuiet("sudo", "cp", tempFile.toString(),
-                        FIREWALLD_DIRECT_XML.toString())) {
+            try (var staged = dev.incusspawn.util.RootFile.stage(filtered)) {
+                if (!ProxyService.runQuiet(staged.replaceKeepingMode(FIREWALLD_DIRECT_XML.toString()))) {
                     BuildOutput.stepFail("failed to write cleaned " + FIREWALLD_DIRECT_XML);
                     return false;
                 }
-            } finally {
-                Files.deleteIfExists(tempFile);
             }
             BuildOutput.stepDone();
             return true;
@@ -526,15 +521,11 @@ public final class ProxyConfig {
             } else {
                 updated = UfwCheck.removeBlock(beforeRules, UfwCheck.MARKER_NAT_BEGIN, UfwCheck.MARKER_NAT_END);
             }
-            var tempFile = Files.createTempFile("isx-before-rules-", ".tmp");
-            try {
-                Files.writeString(tempFile, updated);
-                if (!ProxyService.runQuiet("sudo", "cp", tempFile.toString(), UfwCheck.BEFORE_RULES.toString())) {
+            try (var staged = dev.incusspawn.util.RootFile.stage(updated)) {
+                if (!ProxyService.runQuiet(staged.replaceKeepingMode(UfwCheck.BEFORE_RULES.toString()))) {
                     BuildOutput.stepFail("failed to write cleaned UFW before.rules.");
                     return false;
                 }
-            } finally {
-                Files.deleteIfExists(tempFile);
             }
             if (!ProxyService.runQuiet("sudo", "ufw", "reload")) {
                 BuildOutput.stepFail("failed to reload UFW.");

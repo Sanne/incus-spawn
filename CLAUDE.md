@@ -503,7 +503,7 @@ Its first stage is `within(limit)` or `unbounded(why)`, with no default, since r
 **isx writes and reads its own host files through `HostFile`** (#3114).
 Its staged builder makes durability, links, mode and replace-or-create each a choice, and every failure names the file and the command that fixes it.
 A read answers empty only when the file is absent, and code that makes again a file others rely on must hold that proof first.
-`HostFileGateTest` fails a write through `Files.write*`, an output stream or writer, `createLink` or `ATOMIC_MOVE` anywhere else, though not yet one through `FileChannel.open`, `Files.newByteChannel` or `Files.copy`.
+`HostFileGateTest` fails a write through `Files.write*`, `Files.copy`, an output stream or writer, a channel opened to write, `createLink` or `ATOMIC_MOVE` anywhere else.
 A file that cannot move yet is in its `EXEMPT` with why (design/host-files.md).
 
 **A test waits through `Eventually`, never a loop of its own that sleeps** (#2686).

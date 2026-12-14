@@ -6,6 +6,7 @@ import dev.incusspawn.proxy.ProxyConfig;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
+import dev.incusspawn.util.RootFile;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -42,7 +43,7 @@ class FollowBridgeMoveTest {
     private static final String OLD_RULES = UfwCheck.insertNatBlock(STOCK_RULES, UfwCheck.generateNatBlock(
             OLD_GATEWAY, "10.166.11.0/24", ProxyConfig.CONTAINER_FACING_PORT, ProxyConfig.DEFAULT_MITM_PORT));
 
-    /** Records each host command, keeps what a {@code sudo cp} would write, and fails the one named. */
+    /** Records each host command, keeps what a root write would put in place, and fails the one named. */
     static final class RecordingInit extends InitCommand {
         final List<List<String>> commands = new ArrayList<>();
         String firewalldRules = "";
@@ -59,9 +60,9 @@ class FollowBridgeMoveTest {
             var args = List.of(command);
             commands.add(args);
             if (args.contains(failing)) return 1;
-            if (args.size() == 4 && args.get(1).equals("cp")) {
+            if (args.contains(RootFile.NAME)) {
                 try {
-                    written = Files.readString(Path.of(args.get(2)));
+                    written = Files.readString(RootFile.stagedIn(args));
                 } catch (IOException e) {
                     throw new AssertionError(e);
                 }
@@ -85,7 +86,7 @@ class FollowBridgeMoveTest {
     @Test
     void ufwWriteFailureIsAFailedMove() throws Exception {
         var init = new RecordingInit();
-        init.failing = "cp";
+        init.failing = RootFile.NAME;
         var moved = new boolean[] {true};
         capture(() -> moved[0] = init.host().redirectToMovedGateway(NEW_GATEWAY, UFW, () -> OLD_RULES));
         assertFalse(moved[0]);

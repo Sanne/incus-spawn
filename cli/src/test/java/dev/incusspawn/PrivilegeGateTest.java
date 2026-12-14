@@ -22,7 +22,8 @@ class PrivilegeGateTest {
     private static final Map<String, String> THROUGH_A_GUARDED_RUNNER = Map.of(
             "HostSetup.java", "InitCommand's runHost, runHostQuiet, ran and captureOutput, and CowPoolBacking.runCapturingStderr",
             "DoctorCommand.java", "CowPoolBacking.runCapturingStderr",
-            "Privilege.java", "the guard itself, which names the commands that elevate");
+            "Privilege.java", "the guard itself, which names the commands that elevate",
+            "RootFile.java", "InitCommand's runHostQuiet and ProxyService.runQuiet, which run the command it builds");
 
     @Test
     void everyFileThatRunsSudoAsksPrivilege() throws IOException {

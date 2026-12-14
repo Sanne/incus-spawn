@@ -315,7 +315,8 @@ class InitPlanTest {
 
     // ── AppArmor's user namespace restriction (#3010) ──────────────────────────────
 
-    private static final String USERNS_INSTALL = "sudo install -m 0644 ";
+    /** The end of the root write of the drop-in: the script's name, the staged copy, then the target and mode. */
+    private static final String USERNS_INSTALL = " " + HostSetup.USERNS_CONF + " 0644 set";
     private static final String USERNS_APPLY = "sudo sysctl -p " + HostSetup.USERNS_CONF;
 
     private static void restriction(Path root, String value) throws Exception {
@@ -370,7 +371,8 @@ class InitPlanTest {
 
         RecordingOutput.during(() -> init.host().offerUserNamespaces(ScriptedPrompts.lines("y")));
         assertEquals(2, init.ran.size(), init.ran.toString());
-        assertTrue(init.ran.getFirst().startsWith(USERNS_INSTALL) && init.ran.getFirst().endsWith(" " + HostSetup.USERNS_CONF),
+        assertTrue(init.ran.getFirst().startsWith("sudo sh -c ") && init.ran.getFirst().contains(" " + dev.incusspawn.util.RootFile.NAME + " ")
+                        && init.ran.getFirst().endsWith(USERNS_INSTALL),
                 init.ran.toString());
         assertEquals(USERNS_APPLY, init.ran.getLast());
     }
@@ -429,7 +431,7 @@ class InitPlanTest {
         init.liftUserNamespaces = true;
         RecordingOutput.during(() -> init.host().applyAgreedUserNamespaces());
         assertEquals(2, init.ran.size(), init.ran.toString());
-        assertTrue(init.ran.getFirst().endsWith(" " + HostSetup.USERNS_CONF), init.ran.toString());
+        assertTrue(init.ran.getFirst().endsWith(USERNS_INSTALL), init.ran.toString());
         assertEquals(USERNS_APPLY, init.ran.getLast());
     }
 

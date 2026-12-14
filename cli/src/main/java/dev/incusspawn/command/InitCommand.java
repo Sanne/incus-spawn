@@ -5074,7 +5074,7 @@ public class InitCommand extends BaseCommand {
                     .noInput(), command);
             var output = ran.output();
             var exit = ran.exit();
-            ClientLog.debug("$ " + String.join(" ", command) + " (exit " + exit + ")");
+            ClientLog.debug("$ " + dev.incusspawn.util.RootFile.shown(command) + " (exit " + exit + ")");
             var lines = output.lines().map(String::strip).filter(l -> !l.isEmpty()).toList();
             lines.forEach(ClientLog::debug);
             if (exit != 0) {
@@ -5085,7 +5085,7 @@ public class InitCommand extends BaseCommand {
             return exit;
         } catch (IOException | InterruptedException e) {
             if (e instanceof InterruptedException) Thread.currentThread().interrupt();
-            BuildOutput.warn("Failed to run: " + String.join(" ", command) + ": " + failure(e));
+            BuildOutput.warn("Failed to run: " + dev.incusspawn.util.RootFile.shown(command) + ": " + failure(e));
             return 1;
         }
     }
@@ -5120,7 +5120,7 @@ public class InitCommand extends BaseCommand {
      */
     boolean ran(String... command) {
         if (runHostQuiet(command) == 0) return true;
-        BuildOutput.warn("Failed: " + String.join(" ", command));
+        BuildOutput.warn("Failed: " + dev.incusspawn.util.RootFile.shown(command));
         return false;
     }
 
@@ -5148,7 +5148,7 @@ public class InitCommand extends BaseCommand {
             return exitCode;
         } catch (IOException | InterruptedException e) {
             if (e instanceof InterruptedException) Thread.currentThread().interrupt();
-            BuildOutput.warn("Failed to run: " + String.join(" ", command) + ": " + failure(e));
+            BuildOutput.warn("Failed to run: " + dev.incusspawn.util.RootFile.shown(command) + ": " + failure(e));
             return 1;
         }
     }

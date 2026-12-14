@@ -146,7 +146,7 @@ class InitFirewallOutputTest {
 
     @Test
     void ufwBeforeRulesCopyFailureIsNotReportedAsConfigured() throws Exception {
-        assertFailureReported(ufw("cp"), "/etc/ufw/before.rules");
+        assertFailureReported(ufw(dev.incusspawn.util.RootFile.NAME), "/etc/ufw/before.rules");
     }
 
     /**
@@ -226,7 +226,7 @@ class InitFirewallOutputTest {
 
     @Test
     void mitmUfwBeforeRulesCopyFailureIsReported() throws Exception {
-        assertRedirectFailureReported(mitmUfw("cp"), "/etc/ufw/before.rules");
+        assertRedirectFailureReported(mitmUfw(dev.incusspawn.util.RootFile.NAME), "/etc/ufw/before.rules");
     }
 
     @Test
