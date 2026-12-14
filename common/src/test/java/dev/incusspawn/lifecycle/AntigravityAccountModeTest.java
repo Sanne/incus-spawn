@@ -162,13 +162,13 @@ class AntigravityAccountModeTest {
         Files.writeString(configDir.resolve("config.yaml"), CONFIG);
 
         var withAgy = stubIncus(true);
-        var restart = new GeminiSetup().rebakeForAccount(new Container(withAgy, NAME), "home");
+        var restart = new GeminiSetup().rebakeForAccount(Container.forBuildSteps(withAgy, NAME), "home");
         assertNotNull(restart, "an instance with agy is told what to restart");
         assertTrue(restart.contains("a Google account") && restart.contains("isx shell " + NAME), restart);
         verify(withAgy).shellExec(eq(NAME), eq("sh"), eq("-c"), contains("isx-zz-antigravity.sh"));
 
         var withoutAgy = stubIncus(false);
-        assertNull(new GeminiSetup().rebakeForAccount(new Container(withoutAgy, NAME), "home"),
+        assertNull(new GeminiSetup().rebakeForAccount(Container.forBuildSteps(withoutAgy, NAME), "home"),
                 "Gemini CLI alone reads its key at launch: nothing to restart");
         verify(withoutAgy, never()).shellExec(eq(NAME), eq("sh"), eq("-c"), contains("isx-zz-antigravity.sh"));
     }

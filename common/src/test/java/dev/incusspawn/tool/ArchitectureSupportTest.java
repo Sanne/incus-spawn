@@ -56,7 +56,7 @@ class ArchitectureSupportTest {
 
         var setup = new YamlToolSetup(def, downloadCache);
         try {
-            setup.install(new Container(incus, CONTAINER), Map.of());
+            setup.install(Container.forBuildSteps(incus, CONTAINER), Map.of());
         } catch (RuntimeException ignored) {
             // extraction fails with fake archive
         }
@@ -96,7 +96,7 @@ class ArchitectureSupportTest {
 
         var setup = new YamlToolSetup(def, downloadCache);
         try {
-            setup.install(new Container(incus, CONTAINER), Map.of());
+            setup.install(Container.forBuildSteps(incus, CONTAINER), Map.of());
         } catch (RuntimeException ignored) {
             // extraction fails with fake archive
         }
@@ -143,7 +143,7 @@ class ArchitectureSupportTest {
 
         var setup = new YamlToolSetup(def, mock(DownloadCache.class));
         var exception = assertThrows(IncusException.class,
-                () -> setup.install(new Container(incus, CONTAINER), Map.of()));
+                () -> setup.install(Container.forBuildSteps(incus, CONTAINER), Map.of()));
         assertTrue(exception.getMessage().contains("Failed to get architecture"));
     }
 
@@ -152,7 +152,7 @@ class ArchitectureSupportTest {
         var incus = mock(IncusClient.class);
         when(incus.getInstanceArchitecture(CONTAINER)).thenReturn("x86_64");
 
-        var container = new Container(incus, CONTAINER);
+        var container = Container.forBuildSteps(incus, CONTAINER);
 
         // Call getArchitecture multiple times
         container.getArchitecture();

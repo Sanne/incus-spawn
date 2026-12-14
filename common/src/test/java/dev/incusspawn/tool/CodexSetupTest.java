@@ -61,7 +61,7 @@ class CodexSetupTest {
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
         when(incus.execInContainer(anyString(), anyString(), anyString())).thenReturn(OK);
 
-        new CodexSetup().install(new Container(incus, CONTAINER), Map.of());
+        new CodexSetup().install(Container.forBuildSteps(incus, CONTAINER), Map.of());
 
         verify(incus).shellExec(eq(CONTAINER),
                 eq("npm"), eq("install"), eq("-g"), eq("--ignore-scripts"), eq("--loglevel=verbose"), eq("@openai/codex"));
@@ -73,7 +73,7 @@ class CodexSetupTest {
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
         when(incus.execInContainer(anyString(), anyString(), anyString())).thenReturn(OK);
 
-        new CodexSetup().install(new Container(incus, CONTAINER), Map.of());
+        new CodexSetup().install(Container.forBuildSteps(incus, CONTAINER), Map.of());
 
         var order = inOrder(incus);
         order.verify(incus).shellExec(eq(CONTAINER),
@@ -94,7 +94,7 @@ class CodexSetupTest {
 
         try (var ignored = new NpmWaits()) {
             var e = assertThrows(dev.incusspawn.incus.IncusException.class,
-                    () -> new CodexSetup().install(new Container(incus, CONTAINER), Map.of()));
+                    () -> new CodexSetup().install(Container.forBuildSteps(incus, CONTAINER), Map.of()));
             assertTrue(e.getMessage().contains("@openai/codex-linux-x64"), e.getMessage());
             verify(incus, never()).shellExec(eq(CONTAINER),
                     eq("sh"), eq("-c"), argThat(arg -> arg.contains(CodexSetup.CONFIG_PATH)));
@@ -107,7 +107,7 @@ class CodexSetupTest {
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
         when(incus.execInContainer(anyString(), anyString(), anyString())).thenReturn(OK);
 
-        new CodexSetup().install(new Container(incus, CONTAINER), Map.of());
+        new CodexSetup().install(Container.forBuildSteps(incus, CONTAINER), Map.of());
 
         verify(incus).shellExec(eq(CONTAINER),
                 eq("sh"), eq("-c"), argThat(arg ->
@@ -133,7 +133,7 @@ class CodexSetupTest {
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
         when(incus.execInContainer(anyString(), anyString(), anyString())).thenReturn(OK);
 
-        new CodexSetup().install(new Container(incus, CONTAINER), Map.of());
+        new CodexSetup().install(Container.forBuildSteps(incus, CONTAINER), Map.of());
 
         verify(incus).shellExec(eq(CONTAINER),
                 eq("sh"), eq("-c"), argThat(arg ->
@@ -148,7 +148,7 @@ class CodexSetupTest {
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
         when(incus.execInContainer(anyString(), anyString(), anyString())).thenReturn(OK);
 
-        new CodexSetup().install(new Container(incus, CONTAINER),
+        new CodexSetup().install(Container.forBuildSteps(incus, CONTAINER),
                 Map.of("model", "gpt-6-sol"));
 
         verify(incus).shellExec(eq(CONTAINER),
@@ -164,7 +164,7 @@ class CodexSetupTest {
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
         when(incus.execInContainer(anyString(), anyString(), anyString())).thenReturn(OK);
 
-        new CodexSetup().install(new Container(incus, CONTAINER),
+        new CodexSetup().install(Container.forBuildSteps(incus, CONTAINER),
                 Map.of("effort", "low"));
 
         verify(incus).shellExec(eq(CONTAINER),
@@ -179,7 +179,7 @@ class CodexSetupTest {
         var incus = mock(IncusClient.class);
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
 
-        new CodexSetup().reconfigure(new Container(incus, CONTAINER),
+        new CodexSetup().reconfigure(Container.forBuildSteps(incus, CONTAINER),
                 Map.of("model", "gpt-6-sol", "effort", "xhigh"));
 
         verify(incus).shellExec(eq(CONTAINER),
@@ -246,7 +246,7 @@ class CodexSetupTest {
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
         when(incus.execInContainer(anyString(), anyString(), anyString())).thenReturn(OK);
 
-        new CodexSetup().install(new Container(incus, CONTAINER), Map.of());
+        new CodexSetup().install(Container.forBuildSteps(incus, CONTAINER), Map.of());
 
         verify(incus).shellExec(eq(CONTAINER),
                 eq("sh"), eq("-c"), argThat(arg ->

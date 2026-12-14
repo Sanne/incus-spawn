@@ -84,6 +84,7 @@ A `KeepAliveConnection` keeps its one read-ahead for life, since bytes read past
   Any other exit before the command finished (a `/wait` overrunning its slack, a lost op, an interrupt) sends the kill too, from `waitForExecOp`'s `finally`.
   `IncusApiLossyTunnelTest` pins all three.
   A command isx runs in a guest goes through `GuestExec` (#3193), never `IncusClient`'s older exec entry points (`GuestExecGateTest`): one it waits on in a running guest takes `within(limit)`, and only a build step, a person's own command or a transfer its client holds open takes `unbounded(why)`.
+  A `Container` is made `forBuildSteps` only for a build's or a template update's own steps; anything else, such as the start path's account re-derive, makes it `within(limit)`, since a tool's setup code calls the same helpers on either.
   A caller that must tell a guest that misbehaved from a dead VM agent matches `GuestExec.Outcome.TimedOut`, or catches `ExecTimeLimitException` after `orThrow()`, and catches `ExecOutputTooLargeException`.
   A new `GuestExec` choice that no older entry point runs goes through `IncusClient.guestExec`, which honours `capBoundedExecs`.
   A bounded exec (`execStreamWithin`) waits for a slot in `IncusApi.BOUNDED_EXECS` before it is posted (#2527, `ExecAdmissionTest`).

@@ -1718,7 +1718,7 @@ public class BuildCommand extends BaseCommand {
         // such a failure printed after its report (#2542). The status is the diagnostics' reading
         if (!diagnosedStatus.isEmpty() && !"Running".equalsIgnoreCase(diagnosedStatus)) return true;
         try {
-            new Container(incus, buildName).writeFile(INBOX_FAILURE_PATH, report);
+            Container.forBuildSteps(incus, buildName).writeFile(INBOX_FAILURE_PATH, report);
             savedFailureSummary = true;
         } catch (Exception e) {
             BuildOutput.warn("Could not write " + INBOX_FAILURE_PATH + " inside the build's instance: "
@@ -1815,7 +1815,7 @@ public class BuildCommand extends BaseCommand {
         var started = startBuild(buildName, imageDef, defs);
         awaitBuildReady(buildName, machineType, started);
 
-        var container = new Container(incus, buildName, BuildOutput.bound(), commandLog());
+        var container = Container.forBuildSteps(incus, buildName, BuildOutput.bound(), commandLog());
         var flushes = new GuestFlushes(incus, container, machineType);
         if (machineType == MachineType.CONTAINER) {
             prepareContainerForPackageInstall(container);
@@ -2019,7 +2019,7 @@ public class BuildCommand extends BaseCommand {
         var dnfCacheWarning = launched.dnfCacheWarning();
         awaitBuildReady(buildName, machineType, started);
 
-        var container = new Container(incus, buildName, BuildOutput.bound(), commandLog());
+        var container = Container.forBuildSteps(incus, buildName, BuildOutput.bound(), commandLog());
         var flushes = new GuestFlushes(incus, container, machineType);
         if (machineType == MachineType.CONTAINER) {
             prepareContainerForPackageInstall(container);
@@ -3126,7 +3126,7 @@ public class BuildCommand extends BaseCommand {
     void stopBuild(String buildName, BuildAccounts.Started started) {
         BuildAccounts.revoke(incus, buildName);
         ProxyService.signalAccountRefresh();
-        BuildAccounts.clearGuestProofs(new Container(incus, buildName));
+        BuildAccounts.clearGuestProofs(Container.forBuildSteps(incus, buildName));
         BuildOutput.stepStart("Stopping the build");
         incus.stop(buildName);
         BuildOutput.stepDone();

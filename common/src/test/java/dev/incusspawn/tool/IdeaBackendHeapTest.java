@@ -34,7 +34,7 @@ class IdeaBackendHeapTest {
         var downloads = mock(DownloadCache.class);
         when(downloads.download(anyString(), anyString())).thenThrow(new AssertionError("reconfigure downloaded the IDE again"));
 
-        new YamlToolSetup(definition(), downloads).reconfigure(new Container(incus, CONTAINER), params("8g"));
+        new YamlToolSetup(definition(), downloads).reconfigure(Container.forBuildSteps(incus, CONTAINER), params("8g"));
 
         verifyNoInteractions(downloads);
         verify(incus, never()).shellExec(anyString(), any(String[].class));
@@ -71,14 +71,14 @@ class IdeaBackendHeapTest {
         var def = definition();
         def.setDownloads(List.of());
         var incus = guest();
-        new YamlToolSetup(def).install(new Container(incus, CONTAINER), params(memory));
+        new YamlToolSetup(def).install(Container.forBuildSteps(incus, CONTAINER), params(memory));
         return userScripts(incus).stream().filter(s -> s.contains("-Xmx")).findFirst().orElseThrow();
     }
 
     /** The heap step reconfigure() hands the guest with {@code memory}. */
     private String reconfigure(String memory) throws Exception {
         var incus = guest();
-        new YamlToolSetup(definition(), mock(DownloadCache.class)).reconfigure(new Container(incus, CONTAINER), params(memory));
+        new YamlToolSetup(definition(), mock(DownloadCache.class)).reconfigure(Container.forBuildSteps(incus, CONTAINER), params(memory));
         return userScripts(incus).getFirst();
     }
 

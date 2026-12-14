@@ -55,7 +55,7 @@ class GhSetupTest {
         ghApiUserReturns(incus, "octocat\tThe Octocat\t\n");
         ghApiEmailsReturns(incus, "12345+testuser@users.noreply.github.com\n");
 
-        new GhSetup().install(new Container(incus, CONTAINER), java.util.Map.of());
+        new GhSetup().install(Container.forBuildSteps(incus, CONTAINER), java.util.Map.of());
 
         verify(incus).execInContainer(eq(CONTAINER), eq("agentuser"),
                 contains("The Octocat"));
@@ -69,7 +69,7 @@ class GhSetupTest {
         existingConfig(incus);
         existingIdentity(incus);
 
-        new GhSetup().install(new Container(incus, CONTAINER), java.util.Map.of());
+        new GhSetup().install(Container.forBuildSteps(incus, CONTAINER), java.util.Map.of());
 
         verify(incus, never()).execInContainer(eq(CONTAINER), eq("agentuser"),
                 contains("push.default"));
@@ -83,7 +83,7 @@ class GhSetupTest {
         noExistingConfig(incus);
         existingIdentity(incus);
 
-        new GhSetup().install(new Container(incus, CONTAINER), java.util.Map.of());
+        new GhSetup().install(Container.forBuildSteps(incus, CONTAINER), java.util.Map.of());
 
         verify(incus, never()).shellExec(eq(CONTAINER),
                 eq("sh"), eq("-c"), contains("gh api user"));
@@ -96,7 +96,7 @@ class GhSetupTest {
         noExistingConfig(incus);
         existingIdentity(incus);
 
-        new GhSetup().install(new Container(incus, CONTAINER), java.util.Map.of());
+        new GhSetup().install(Container.forBuildSteps(incus, CONTAINER), java.util.Map.of());
 
         var scripts = ArgumentCaptor.forClass(String.class);
         verify(incus, atLeastOnce()).execInContainer(eq(CONTAINER), eq("agentuser"), scripts.capture());
@@ -123,7 +123,7 @@ class GhSetupTest {
         when(incus.shellExec(eq(CONTAINER), eq("sh"), eq("-c"), contains("gh api user")))
                 .thenReturn(FAIL);
 
-        new GhSetup().install(new Container(incus, CONTAINER), java.util.Map.of());
+        new GhSetup().install(Container.forBuildSteps(incus, CONTAINER), java.util.Map.of());
 
         // gitConfigGet calls contain "--get"; identity writes do not
         verify(incus, never()).execInContainer(eq(CONTAINER), eq("agentuser"),
@@ -143,11 +143,11 @@ class GhSetupTest {
         var incus = stubIncus();
         when(incus.execInContainer(eq(CONTAINER), eq("agentuser"), contains("command -v gh")))
                 .thenReturn(FAIL);
-        assertTrue(new GhSetup().lacksBakedIdentity(new Container(incus, CONTAINER)));
+        assertTrue(new GhSetup().lacksBakedIdentity(Container.forBuildSteps(incus, CONTAINER)));
 
         when(incus.execInContainer(eq(CONTAINER), eq("agentuser"), contains("command -v gh")))
                 .thenReturn(OK);
-        assertFalse(new GhSetup().lacksBakedIdentity(new Container(incus, CONTAINER)));
+        assertFalse(new GhSetup().lacksBakedIdentity(Container.forBuildSteps(incus, CONTAINER)));
     }
 
     @Test
@@ -184,7 +184,7 @@ class GhSetupTest {
             var gh = new GhSetup();
             gh.retryDelaysMs = new long[0];
             assertThrows(dev.incusspawn.incus.IncusException.class,
-                    () -> gh.install(new Container(incus, CONTAINER), java.util.Map.of()));
+                    () -> gh.install(Container.forBuildSteps(incus, CONTAINER), java.util.Map.of()));
         } finally {
             System.setProperty("user.home", prev);
         }
@@ -218,7 +218,7 @@ class GhSetupTest {
         var setup = new GhSetup();
         setup.retryDelaysMs = new long[]{0, 0, 0, 0};
         withTokenConfig(home, () ->
-                setup.install(new Container(incus, CONTAINER), java.util.Map.of()));
+                setup.install(Container.forBuildSteps(incus, CONTAINER), java.util.Map.of()));
 
         verify(incus, times(2)).shellExec(eq(CONTAINER), eq("sh"), eq("-c"), contains("gh api user --jq"));
         verify(incus).execInContainer(eq(CONTAINER), eq("agentuser"), contains("The Octocat"));
@@ -236,7 +236,7 @@ class GhSetupTest {
         setup.retryDelaysMs = new long[]{0, 0, 0, 0};
         assertThrows(IncusException.class, () ->
                 withTokenConfig(home, () ->
-                        setup.install(new Container(incus, CONTAINER), java.util.Map.of())));
+                        setup.install(Container.forBuildSteps(incus, CONTAINER), java.util.Map.of())));
     }
 
     @Test
@@ -247,7 +247,7 @@ class GhSetupTest {
         when(incus.shellExec(eq(CONTAINER), eq("sh"), eq("-c"), contains("gh api user --jq")))
                 .thenReturn(FAIL);
 
-        new GhSetup().install(new Container(incus, CONTAINER), java.util.Map.of());
+        new GhSetup().install(Container.forBuildSteps(incus, CONTAINER), java.util.Map.of());
 
         verify(incus, times(1)).shellExec(eq(CONTAINER), eq("sh"), eq("-c"), contains("gh api user --jq"));
     }
@@ -260,7 +260,7 @@ class GhSetupTest {
         ghApiUserReturns(incus, "octocat\tThe Octocat\t\n");
         ghApiEmailsReturns(incus, "12345+testuser@users.noreply.github.com\n");
 
-        new GhSetup().install(new Container(incus, CONTAINER), java.util.Map.of());
+        new GhSetup().install(Container.forBuildSteps(incus, CONTAINER), java.util.Map.of());
 
         verify(incus).execInContainer(eq(CONTAINER), eq("agentuser"),
                 contains("12345+testuser@users.noreply.github.com"));
@@ -274,7 +274,7 @@ class GhSetupTest {
         ghApiUserReturns(incus, "octocat\tThe Octocat\tpublic@example.com\n");
         ghApiEmailsReturns(incus, "primary@example.com\n");
 
-        new GhSetup().install(new Container(incus, CONTAINER), java.util.Map.of());
+        new GhSetup().install(Container.forBuildSteps(incus, CONTAINER), java.util.Map.of());
 
         verify(incus).execInContainer(eq(CONTAINER), eq("agentuser"),
                 contains("primary@example.com"));
@@ -291,7 +291,7 @@ class GhSetupTest {
         when(incus.shellExec(eq(CONTAINER), eq("sh"), eq("-c"), contains("gh api user/emails")))
                 .thenReturn(FAIL);
 
-        new GhSetup().install(new Container(incus, CONTAINER), java.util.Map.of());
+        new GhSetup().install(Container.forBuildSteps(incus, CONTAINER), java.util.Map.of());
 
         verify(incus).execInContainer(eq(CONTAINER), eq("agentuser"),
                 contains("public@example.com"));
@@ -307,7 +307,7 @@ class GhSetupTest {
 
         var setup = new GhSetup();
         withNameConfig(home, "Custom Name", () ->
-                setup.install(new Container(incus, CONTAINER), java.util.Map.of()));
+                setup.install(Container.forBuildSteps(incus, CONTAINER), java.util.Map.of()));
 
         verify(incus).execInContainer(eq(CONTAINER), eq("agentuser"),
                 contains("Custom Name"));
@@ -324,7 +324,7 @@ class GhSetupTest {
         when(incus.shellExec(eq(CONTAINER), eq("sh"), eq("-c"), contains("gh api user/emails")))
                 .thenReturn(FAIL);
 
-        new GhSetup().install(new Container(incus, CONTAINER), java.util.Map.of());
+        new GhSetup().install(Container.forBuildSteps(incus, CONTAINER), java.util.Map.of());
 
         verify(incus).execInContainer(eq(CONTAINER), eq("agentuser"),
                 and(contains("user.name"), contains("octocat")));
@@ -339,7 +339,7 @@ class GhSetupTest {
         when(incus.shellExec(eq(CONTAINER), eq("sh"), eq("-c"), contains("gh api user/emails")))
                 .thenReturn(FAIL);
 
-        new GhSetup().install(new Container(incus, CONTAINER), java.util.Map.of());
+        new GhSetup().install(Container.forBuildSteps(incus, CONTAINER), java.util.Map.of());
 
         verify(incus).execInContainer(eq(CONTAINER), eq("agentuser"),
                 contains("octocat@users.noreply.github.com"));
@@ -356,7 +356,7 @@ class GhSetupTest {
         var setup = new GhSetup();
         setup.retryDelaysMs = new long[0];
         withGitHubConfig(home, "github:\n  token: ghp_x\n  name: CI\n  email: ci@x.example\n", () ->
-                setup.install(new Container(incus, CONTAINER), java.util.Map.of()));
+                setup.install(Container.forBuildSteps(incus, CONTAINER), java.util.Map.of()));
 
         verify(incus).execInContainer(eq(CONTAINER), eq("agentuser"), contains("ci@x.example"));
         verify(incus, never()).shellExec(eq(CONTAINER), eq("sh"), eq("-c"), contains("gh api user"));
@@ -369,7 +369,7 @@ class GhSetupTest {
         noExistingIdentity(incus);
 
         withGitHubConfig(home, "github:\n  name: CI\n  email: ci@x.example\n", () ->
-                new GhSetup().install(new Container(incus, CONTAINER), java.util.Map.of()));
+                new GhSetup().install(Container.forBuildSteps(incus, CONTAINER), java.util.Map.of()));
 
         verify(incus).execInContainer(eq(CONTAINER), eq("agentuser"), contains("ci@x.example"));
     }
@@ -416,7 +416,7 @@ class GhSetupTest {
         var setup = new GhSetup();
         setup.retryDelaysMs = new long[0];
         assertThrows(IncusException.class, () ->
-                setup.rebakeForAccount(new Container(incus, CONTAINER), "acme"));
+                setup.rebakeForAccount(Container.forBuildSteps(incus, CONTAINER), "acme"));
 
         verify(incus, never()).execInContainer(eq(CONTAINER), eq("agentuser"),
                 contains("--unset"));
@@ -432,7 +432,7 @@ class GhSetupTest {
         ghApiUserReturns(incus, "acme-bot\tAcme Bot\t\n");
         ghApiEmailsReturns(incus, "bot@acme.example\n");
 
-        new GhSetup().rebakeForAccount(new Container(incus, CONTAINER), "acme");
+        new GhSetup().rebakeForAccount(Container.forBuildSteps(incus, CONTAINER), "acme");
 
         verify(incus).execInContainer(eq(CONTAINER), eq("agentuser"), contains("Acme Bot"));
         verify(incus).execInContainer(eq(CONTAINER), eq("agentuser"), contains("bot@acme.example"));
@@ -448,7 +448,7 @@ class GhSetupTest {
         when(incus.shellExec(eq(CONTAINER), eq("sh"), eq("-c"), contains(dev.incusspawn.git.RepoRemotes.RECORD + " ]")))
                 .thenReturn(new IncusClient.ExecResult(0, "isx-repo-remotes\n", ""));
 
-        withTokenConfig(home, () -> new GhSetup().rebakeForAccount(new Container(incus, CONTAINER), "default"));
+        withTokenConfig(home, () -> new GhSetup().rebakeForAccount(Container.forBuildSteps(incus, CONTAINER), "default"));
 
         verify(incus).execInContainer(eq(CONTAINER), eq("agentuser"),
                 and(contains("login='acme-bot'"), contains(dev.incusspawn.git.RepoRemotes.RECORD)));
@@ -467,9 +467,91 @@ class GhSetupTest {
 
         var setup = new GhSetup();
         setup.retryDelaysMs = new long[0];
-        assertThrows(IncusException.class, () -> setup.rebakeForAccount(new Container(incus, CONTAINER), "acme"));
+        assertThrows(IncusException.class, () -> setup.rebakeForAccount(Container.forBuildSteps(incus, CONTAINER), "acme"));
 
         verify(incus).execInContainer(eq(CONTAINER), eq("agentuser"),
+                and(contains("login=''"), contains(dev.incusspawn.git.RepoRemotes.RECORD)));
+    }
+
+    /**
+     * A lookup killed in a guest that did not answer the kill removes nothing more: that exec
+     * would be held too, and the next start tries again. One whose kill was answered, as when
+     * GitHub is slow, still removes the previous account's login remotes (#343).
+     */
+    @Test
+    void aRepointWhoseLookupTimedOutInAGuestThatDidNotAnswerRunsNothingMoreAndFails() {
+        var incus = stubIncus();
+        existingIdentity(incus);
+        when(incus.shellExec(eq(CONTAINER), eq("sh"), eq("-c"), contains("gh api user --jq")))
+                .thenThrow(new dev.incusspawn.incus.ExecTimeLimitException("held", false));
+
+        var setup = new GhSetup();
+        setup.retryDelaysMs = new long[0];
+        assertThrows(dev.incusspawn.incus.ExecTimeLimitException.class,
+                () -> setup.rebakeForAccount(Container.forBuildSteps(incus, CONTAINER), "acme"));
+
+        verify(incus, never()).shellExec(eq(CONTAINER), eq("sh"), eq("-c"), contains(dev.incusspawn.git.RepoRemotes.RECORD + " ]"));
+        verify(incus, never()).execInContainer(eq(CONTAINER), eq("agentuser"), contains(dev.incusspawn.git.RepoRemotes.RECORD));
+    }
+
+    @Test
+    void aRepointWhoseLookupTimedOutButWasEndedStillRemovesTheLoginRemotes() {
+        var incus = stubIncus();
+        existingIdentity(incus);
+        when(incus.shellExec(eq(CONTAINER), eq("sh"), eq("-c"), contains("gh api user --jq")))
+                .thenThrow(new dev.incusspawn.incus.ExecTimeLimitException("slow", true));
+        when(incus.shellExec(eq(CONTAINER), eq("sh"), eq("-c"), contains(dev.incusspawn.git.RepoRemotes.RECORD + " ]")))
+                .thenReturn(new IncusClient.ExecResult(0, "isx-repo-remotes\n", ""));
+
+        var setup = new GhSetup();
+        setup.retryDelaysMs = new long[0];
+        assertThrows(dev.incusspawn.incus.ExecTimeLimitException.class,
+                () -> setup.rebakeForAccount(Container.forBuildSteps(incus, CONTAINER), "acme"));
+
+        verify(incus).execInContainer(eq(CONTAINER), eq("agentuser"),
+                and(contains("login=''"), contains(dev.incusspawn.git.RepoRemotes.RECORD)));
+    }
+
+    /** A fill that times out after the login lookup did is kept beside it: the lookup's timeout is the one reported. */
+    @Test
+    void aLoginLookupTimeoutKeepsTheFillsTimeoutBesideIt(@TempDir Path home) throws IOException {
+        var incus = stubIncus();
+        existingIdentity(incus);
+        when(incus.shellExec(eq(CONTAINER), eq("sh"), eq("-c"), contains(dev.incusspawn.git.RepoRemotes.RECORD + " ]")))
+                .thenReturn(new IncusClient.ExecResult(0, "isx-repo-remotes\n", ""));
+        when(incus.shellExec(eq(CONTAINER), eq("sh"), eq("-c"), contains("gh api user --jq .login")))
+                .thenThrow(new dev.incusspawn.incus.ExecTimeLimitException("lookup", true));
+        when(incus.execInContainer(eq(CONTAINER), eq("agentuser"), and(contains("login=''"), contains(dev.incusspawn.git.RepoRemotes.RECORD))))
+                .thenThrow(new dev.incusspawn.incus.ExecTimeLimitException("fill", false));
+
+        var setup = new GhSetup();
+        setup.retryDelaysMs = new long[0];
+        var thrown = new java.util.concurrent.atomic.AtomicReference<dev.incusspawn.incus.ExecTimeLimitException>();
+        withGitHubConfig(home, "github:\n  token: ghp_x\n  name: CI\n  email: ci@x.example\n", () ->
+                thrown.set(assertThrows(dev.incusspawn.incus.ExecTimeLimitException.class,
+                        () -> setup.rebakeForAccount(Container.forBuildSteps(incus, CONTAINER), "default"))));
+
+        assertEquals("lookup", thrown.get().getMessage());
+        assertEquals(java.util.List.of("fill"), java.util.Arrays.stream(thrown.get().getSuppressed()).map(Throwable::getMessage).toList());
+    }
+
+    /** A login lookup a held guest timed out fails the re-point, so it is not stamped and the next start asks again. */
+    @Test
+    void aRepointWhoseLoginLookupTimedOutFails(@TempDir Path home) throws IOException {
+        var incus = stubIncus();
+        existingIdentity(incus);
+        when(incus.shellExec(eq(CONTAINER), eq("sh"), eq("-c"), contains(dev.incusspawn.git.RepoRemotes.RECORD + " ]")))
+                .thenReturn(new IncusClient.ExecResult(0, "isx-repo-remotes\n", ""));
+        when(incus.shellExec(eq(CONTAINER), eq("sh"), eq("-c"), contains("gh api user --jq .login")))
+                .thenThrow(new dev.incusspawn.incus.ExecTimeLimitException("held", false));
+
+        var setup = new GhSetup();
+        setup.retryDelaysMs = new long[0];
+        withGitHubConfig(home, "github:\n  token: ghp_x\n  name: CI\n  email: ci@x.example\n", () ->
+                assertThrows(dev.incusspawn.incus.ExecTimeLimitException.class,
+                        () -> setup.rebakeForAccount(Container.forBuildSteps(incus, CONTAINER), "default")));
+
+        verify(incus, never()).execInContainer(eq(CONTAINER), eq("agentuser"),
                 and(contains("login=''"), contains(dev.incusspawn.git.RepoRemotes.RECORD)));
     }
 
@@ -491,7 +573,7 @@ class GhSetupTest {
         var recorded = dev.incusspawn.util.RecordingOutput.during(() -> {
             try {
                 withGitHubConfig(home, "github:\n  token: ghp_x\n  name: CI\n  email: ci@x.example\n", () ->
-                        setup.rebakeForAccount(new Container(incus, CONTAINER), "default"));
+                        setup.rebakeForAccount(Container.forBuildSteps(incus, CONTAINER), "default"));
             } catch (IOException e) {
                 throw new java.io.UncheckedIOException(e);
             }
@@ -513,7 +595,7 @@ class GhSetupTest {
         ghApiUserReturns(incus, "acme-bot\tAcme Bot\t\n");
         ghApiEmailsReturns(incus, "bot@acme.example\n");
 
-        new GhSetup().rebakeForAccount(new Container(incus, CONTAINER), "acme");
+        new GhSetup().rebakeForAccount(Container.forBuildSteps(incus, CONTAINER), "acme");
 
         verify(incus, never()).shellExec(eq(CONTAINER), eq("sh"), eq("-c"), contains("gh api user --jq .login"));
         // The fill reads the record itself, so no exec asks first whether there is one
@@ -528,7 +610,7 @@ class GhSetupTest {
         ghApiEmailsReturns(incus, "bot@acme.example\n");
 
         withNameConfig(home, "Override Name", () ->
-                new GhSetup().rebakeForAccount(new Container(incus, CONTAINER), "default"));
+                new GhSetup().rebakeForAccount(Container.forBuildSteps(incus, CONTAINER), "default"));
 
         verify(incus).execInContainer(eq(CONTAINER), eq("agentuser"), contains("Override Name"));
         verify(incus, never()).execInContainer(eq(CONTAINER), eq("agentuser"), contains("Acme Bot"));
@@ -545,7 +627,7 @@ class GhSetupTest {
         ghApiUserReturns(incus, "acme-bot\tAcme Bot\t\n");
         ghApiEmailsReturns(incus, "bot@acme.example\n");
 
-        new GhSetup().rebakeForAccount(new Container(incus, CONTAINER), "acme");
+        new GhSetup().rebakeForAccount(Container.forBuildSteps(incus, CONTAINER), "acme");
 
         var captor = ArgumentCaptor.forClass(String.class);
         verify(incus, atLeastOnce()).shellExec(eq(CONTAINER), eq("sh"), eq("-c"), captor.capture());
@@ -593,7 +675,7 @@ class GhSetupTest {
         var incus = stubIncus();
         when(incus.shellExec(eq(CONTAINER), eq("sh"), eq("-c"), eq("command -v gh"))).thenReturn(FAIL);
 
-        new GhSetup().rebakeForAccount(new Container(incus, CONTAINER), "acme");
+        new GhSetup().rebakeForAccount(Container.forBuildSteps(incus, CONTAINER), "acme");
 
         verify(incus, never()).shellExec(eq(CONTAINER), eq("sh"), eq("-c"), contains("gh api"));
         verify(incus, never()).execInContainer(eq(CONTAINER), eq("agentuser"), contains("git config --global"));

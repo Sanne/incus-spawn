@@ -68,7 +68,7 @@ class BobSetupTest {
     void negativeTurnsFailBeforeInstallingBob() {
         var incus = mock(IncusClient.class);
         var exception = assertThrows(IllegalArgumentException.class,
-                () -> new BobSetup().install(new Container(incus, CONTAINER), Map.of("max-session-turns", "-1")));
+                () -> new BobSetup().install(Container.forBuildSteps(incus, CONTAINER), Map.of("max-session-turns", "-1")));
 
         assertEquals("Bob max-session-turns must be nonnegative. Use 0 for unlimited turns.",
                 exception.getMessage());
@@ -140,7 +140,7 @@ class BobSetupTest {
             when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
 
             var setup = new BobSetup();
-            setup.configureSettings(new Container(incus, CONTAINER),
+            setup.configureSettings(Container.forBuildSteps(incus, CONTAINER),
                     Map.of("max-session-turns", "1000"));
 
             var captor = org.mockito.ArgumentCaptor.forClass(String.class);
@@ -169,7 +169,7 @@ class BobSetupTest {
             when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
 
             var setup = new BobSetup();
-            setup.reconfigure(new Container(incus, CONTAINER),
+            setup.reconfigure(Container.forBuildSteps(incus, CONTAINER),
                     Map.of("compression-threshold", "0.6"));
 
             var captor = org.mockito.ArgumentCaptor.forClass(String.class);
@@ -195,7 +195,7 @@ class BobSetupTest {
             when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
 
             var setup = new BobSetup();
-            setup.configureSettings(new Container(incus, CONTAINER), Map.of());
+            setup.configureSettings(Container.forBuildSteps(incus, CONTAINER), Map.of());
 
             var captor = org.mockito.ArgumentCaptor.forClass(String.class);
             verify(incus, atLeastOnce()).shellExec(eq(CONTAINER),
@@ -220,7 +220,7 @@ class BobSetupTest {
             when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
 
             var setup = new BobSetup();
-            setup.configureSettings(new Container(incus, CONTAINER), Map.of());
+            setup.configureSettings(Container.forBuildSteps(incus, CONTAINER), Map.of());
 
             var captor = org.mockito.ArgumentCaptor.forClass(String.class);
             verify(incus, atLeastOnce()).shellExec(eq(CONTAINER),

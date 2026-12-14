@@ -31,11 +31,8 @@ class GuestExecGateTest {
             "common/src/main/java/dev/incusspawn/incus/IncusClient.java",
             "common/src/main/java/dev/incusspawn/incus/GuestExec.java");
 
-    /** Who may still call them, each with why. */
-    static final Map<String, String> EXEMPT = Map.of(
-            "common/src/main/java/dev/incusspawn/incus/Container.java",
-            "its helpers are how build steps run, and the start path's account re-derive runs through them too:"
-                    + " they move once each says which it is (#3193's remaining step)");
+    /** Who may still call them, each with why: empty since every caller moved, and none may be added. */
+    static final Map<String, String> EXEMPT = Map.of();
 
     @Test
     void guestCommandsStartThroughGuestExec() throws IOException {

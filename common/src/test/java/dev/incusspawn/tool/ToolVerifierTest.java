@@ -27,7 +27,7 @@ class ToolVerifierTest {
                 .thenReturn(new IncusClient.ExecResult(0, "Apache Maven 3.10.1\n", ""));
         when(incus.shellExec(eq(CONTAINER), any(String[].class))).thenReturn(new IncusClient.ExecResult(1, "", "no zmx\n"));
         var recorded = new java.util.ArrayList<String>();
-        var container = new Container(incus, CONTAINER, RecordingOutput.QUIET,
+        var container = Container.forBuildSteps(incus, CONTAINER, RecordingOutput.QUIET,
                 (step, command, result, took) -> recorded.add(step + " | " + command + " | " + result.exitCode()));
 
         RecordingOutput.during(() -> ToolVerifier.verifyAll(container, List.of(
@@ -43,7 +43,7 @@ class ToolVerifierTest {
         when(incus.execInContainer(CONTAINER, "agentuser", "mvn --version"))
                 .thenReturn(new IncusClient.ExecResult(0, "Apache Maven 3.10.1\nMaven home: /opt\n", ""));
 
-        var out = RecordingOutput.during(() -> ToolVerifier.verifyAll(new Container(incus, CONTAINER),
+        var out = RecordingOutput.during(() -> ToolVerifier.verifyAll(Container.forBuildSteps(incus, CONTAINER),
                 List.of(new ToolVerifier.Check("maven-3", "mvn --version"))));
 
         // As the image's user in a login shell, which sources isx-env.sh (JAVA_HOME from another
@@ -68,7 +68,7 @@ class ToolVerifierTest {
         when(incus.execInContainer(eq(CONTAINER), eq("agentuser"), anyString()))
                 .thenReturn(new IncusClient.ExecResult(0, "v1\n", ""));
 
-        RecordingOutput.during(() -> ToolVerifier.verifyAll(new Container(incus, CONTAINER),
+        RecordingOutput.during(() -> ToolVerifier.verifyAll(Container.forBuildSteps(incus, CONTAINER),
                 List.of(new ToolVerifier.Check("a", "a --version"),
                         new ToolVerifier.Check("b", "b --version", true))));
 
@@ -93,7 +93,7 @@ class ToolVerifierTest {
         });
 
         try (var bound = BuildOutput.bind(recorder)) {
-            ToolVerifier.verifyAll(new Container(incus, CONTAINER), List.of(new ToolVerifier.Check("maven-3", "mvn --version")));
+            ToolVerifier.verifyAll(Container.forBuildSteps(incus, CONTAINER), List.of(new ToolVerifier.Check("maven-3", "mvn --version")));
         }
 
         assertTrue(reportedWhenVerifying.get().stream().noneMatch(e -> e.kind() == Kind.STEP_DONE),
@@ -121,7 +121,7 @@ class ToolVerifierTest {
     void nothingToVerifyReportsNothing() throws Exception {
         var incus = mock(IncusClient.class);
         assertEquals(List.of(), RecordingOutput.during(() ->
-                ToolVerifier.verifyAll(new Container(incus, CONTAINER), List.of())).events());
+                ToolVerifier.verifyAll(Container.forBuildSteps(incus, CONTAINER), List.of())).events());
         verifyNoInteractions(incus);
     }
 }

@@ -21,7 +21,7 @@ final class NpmUpdate {
     static boolean run(IncusClient incus, String name) {
         if (!GuestExec.in(incus, name).unbounded(GuestExec.BUILD_STEP).root("which", "npm").captureEnds().orThrow().success()) return true;
         BuildOutput.stepStart("Updating npm packages");
-        var container = new Container(incus, name);
+        var container = Container.forBuildSteps(incus, name);
         var update = NpmGlobalInstall.update(container);
         if (!update.success()) return GuestUpdate.finish(update, "npm update -g");
         var problems = NpmGlobalInstall.repairAfterUpdate(container);

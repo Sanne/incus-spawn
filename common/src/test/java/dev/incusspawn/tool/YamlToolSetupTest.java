@@ -86,7 +86,7 @@ class YamlToolSetupTest {
         def.setVerify("test-tool --version");
 
         var setup = new YamlToolSetup(def);
-        setup.install(new Container(incus, CONTAINER), java.util.Map.of());
+        setup.install(Container.forBuildSteps(incus, CONTAINER), java.util.Map.of());
 
         InOrder order = inOrder(incus);
 
@@ -132,7 +132,7 @@ class YamlToolSetupTest {
         file.setContent("content");
         def.setFiles(List.of(file));
         var recorded = new java.util.ArrayList<String>();
-        var container = new Container(incus, CONTAINER, dev.incusspawn.util.RecordingOutput.QUIET,
+        var container = Container.forBuildSteps(incus, CONTAINER, dev.incusspawn.util.RecordingOutput.QUIET,
                 (step, command, result, took) -> recorded.add(step + " | " + command + " | " + result.stdout() + result.stderr()));
 
         new YamlToolSetup(def).install(container, Map.of("version", "21"));
@@ -203,7 +203,7 @@ class YamlToolSetupTest {
         def.setRun(List.of("echo hi"));
 
         var e = assertThrows(IllegalStateException.class,
-                () -> new YamlToolSetup(def).install(new Container(incus, CONTAINER), Map.of()));
+                () -> new YamlToolSetup(def).install(Container.forBuildSteps(incus, CONTAINER), Map.of()));
         assertEquals("Tool 'arm-only' supports only aarch64, and this instance is x86_64", e.getMessage());
         verify(incus, only()).getInstanceArchitecture(CONTAINER);
     }
@@ -216,7 +216,7 @@ class YamlToolSetupTest {
         def.setName("empty");
 
         var setup = new YamlToolSetup(def);
-        setup.install(new Container(incus, CONTAINER), java.util.Map.of());
+        setup.install(Container.forBuildSteps(incus, CONTAINER), java.util.Map.of());
 
         // Only getArchitecture is called for an empty tool (to filter downloads)
         verify(incus, only()).getInstanceArchitecture(CONTAINER);
@@ -233,7 +233,7 @@ class YamlToolSetupTest {
         var setup = new YamlToolSetup(def);
         assertEquals(List.of("vim"), setup.packages());
 
-        setup.install(new Container(incus, CONTAINER), java.util.Map.of());
+        setup.install(Container.forBuildSteps(incus, CONTAINER), java.util.Map.of());
 
         // Packages are installed in bulk by BuildCommand — only getArchitecture is called
         verify(incus, only()).getInstanceArchitecture(CONTAINER);
@@ -266,7 +266,7 @@ class YamlToolSetupTest {
         // install() will fail at the extractOnHost step since fakeArchive isn't a real archive,
         // but we can verify that downloadCache.download() was called before any run commands
         try {
-            setup.install(new Container(incus, CONTAINER), java.util.Map.of());
+            setup.install(Container.forBuildSteps(incus, CONTAINER), java.util.Map.of());
         } catch (RuntimeException expected) {
             // Extraction of the fake archive will fail
         }
@@ -298,7 +298,7 @@ class YamlToolSetupTest {
         def.setName("maven-completion");
         def.setDownloads(List.of(dl));
 
-        new YamlToolSetup(def, downloadCache).install(new Container(incus, CONTAINER), Map.of());
+        new YamlToolSetup(def, downloadCache).install(Container.forBuildSteps(incus, CONTAINER), Map.of());
 
         var destination = "/home/agentuser/.bashrc.d/maven-bash-completion.sh";
         InOrder order = inOrder(incus);
@@ -327,7 +327,7 @@ class YamlToolSetupTest {
         def.setDownloads(List.of(dl));
 
         assertThrows(RuntimeException.class,
-                () -> new YamlToolSetup(def, downloadCache).install(new Container(incus, CONTAINER), Map.of()));
+                () -> new YamlToolSetup(def, downloadCache).install(Container.forBuildSteps(incus, CONTAINER), Map.of()));
     }
 
     /**
@@ -386,7 +386,7 @@ class YamlToolSetupTest {
         def.setName("raw-and-expanded");
         def.setDownloads(List.of(dl));
 
-        new YamlToolSetup(def, downloadCache).install(new Container(incus, CONTAINER), Map.of());
+        new YamlToolSetup(def, downloadCache).install(Container.forBuildSteps(incus, CONTAINER), Map.of());
 
         verify(incus).filePush(downloaded.toString(), CONTAINER, "/opt/downloads/tool.tar.gz");
         verify(incus).filePush(downloaded.toString(), CONTAINER, "/tmp/tool.tar.gz");
@@ -434,7 +434,7 @@ class YamlToolSetupTest {
             return null;
         }).when(incus).deviceAdd(eq(CONTAINER), eq("dl-vm-tool"), eq("disk"), any(String[].class));
 
-        new YamlToolSetup(extractingTool("vm-tool"), downloadCache).install(new Container(incus, CONTAINER), Map.of());
+        new YamlToolSetup(extractingTool("vm-tool"), downloadCache).install(Container.forBuildSteps(incus, CONTAINER), Map.of());
 
         // On Fedora /tmp is a tmpfs: a multi-GB IDE extracted there would sit in the host's memory
         assertEquals(cacheDir, mounted.get().getParent());
@@ -451,7 +451,7 @@ class YamlToolSetupTest {
         var downloadCache = mock(DownloadCache.class);
         when(downloadCache.download(anyString(), any())).thenReturn(downloaded);
 
-        new YamlToolSetup(extractingTool("ct-tool"), downloadCache).install(new Container(incus, CONTAINER), Map.of());
+        new YamlToolSetup(extractingTool("ct-tool"), downloadCache).install(Container.forBuildSteps(incus, CONTAINER), Map.of());
 
         var pushed = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(incus).filePushRecursive(pushed.capture(), eq(CONTAINER), eq("/opt"));
@@ -478,7 +478,7 @@ class YamlToolSetupTest {
         var downloadCache = mock(DownloadCache.class);
         when(downloadCache.download(anyString(), any())).thenReturn(downloaded);
 
-        new YamlToolSetup(extractingTool("ct-tool"), downloadCache).install(new Container(incus, CONTAINER), Map.of());
+        new YamlToolSetup(extractingTool("ct-tool"), downloadCache).install(Container.forBuildSteps(incus, CONTAINER), Map.of());
 
         try (var left = Files.list(cacheDir)) {
             assertEquals(List.of(downloaded), left.toList());
@@ -510,7 +510,7 @@ class YamlToolSetupTest {
             return null;
         }).when(incus).deviceAdd(eq(CONTAINER), eq("dl-file-vm-file"), eq("disk"), any(String[].class));
 
-        new YamlToolSetup(def, downloadCache).install(new Container(incus, CONTAINER), Map.of());
+        new YamlToolSetup(def, downloadCache).install(Container.forBuildSteps(incus, CONTAINER), Map.of());
 
         assertEquals(Boolean.TRUE, linked.get(), "the same file, not a second copy of it");
         assertEquals(mode, Files.getPosixFilePermissions(downloaded));
@@ -552,7 +552,7 @@ class YamlToolSetupTest {
             return null;
         }).when(incus).deviceAdd(eq(CONTAINER), eq("dl-file-vm-file"), eq("disk"), any(String[].class));
 
-        new YamlToolSetup(def, downloadCache).install(new Container(incus, CONTAINER), Map.of());
+        new YamlToolSetup(def, downloadCache).install(Container.forBuildSteps(incus, CONTAINER), Map.of());
 
         verify(incus).deviceAdd(eq(CONTAINER), eq("dl-file-vm-file"), eq("disk"), any(String[].class));
         // The directory, the copy and the permissions are one checked exec
@@ -602,7 +602,7 @@ class YamlToolSetupTest {
 
         try {
             assertThrows(dev.incusspawn.incus.IncusException.class,
-                    () -> new YamlToolSetup(def, downloadCache).install(new Container(incus, CONTAINER), Map.of()));
+                    () -> new YamlToolSetup(def, downloadCache).install(Container.forBuildSteps(incus, CONTAINER), Map.of()));
             assertEquals(Boolean.FALSE, interruptedAtRemove.get(), "the device is detached on a thread free to ask Incus");
             assertTrue(Thread.currentThread().isInterrupted(), "the interrupt is kept for the caller");
         } finally {
@@ -632,7 +632,7 @@ class YamlToolSetupTest {
         System.setProperty("user.home", tempDir.toString());
         try (var platform = mockStatic(Platform.class)) {
             platform.when(Platform::isMacOS).thenReturn(true);
-            new YamlToolSetup(def, downloadCache).install(new Container(incus, CONTAINER), Map.of());
+            new YamlToolSetup(def, downloadCache).install(Container.forBuildSteps(incus, CONTAINER), Map.of());
         } finally {
             System.setProperty("user.home", originalHome);
         }
@@ -672,7 +672,7 @@ class YamlToolSetupTest {
         def.setName("idea-backend");
         def.setDownloads(List.of(dl));
 
-        new YamlToolSetup(def, downloadCache).install(new Container(incus, CONTAINER), Map.of());
+        new YamlToolSetup(def, downloadCache).install(Container.forBuildSteps(incus, CONTAINER), Map.of());
 
         var pushedTo = "/tmp/" + name;
         InOrder order = inOrder(incus);
@@ -730,7 +730,7 @@ class YamlToolSetupTest {
 
         var setup = new YamlToolSetup(def, downloadCache);
         try {
-            setup.install(new Container(incus, CONTAINER), Map.of());
+            setup.install(Container.forBuildSteps(incus, CONTAINER), Map.of());
         } catch (RuntimeException ignored) {
             // extraction of fake archive fails
         }
@@ -758,7 +758,7 @@ class YamlToolSetupTest {
         def.setArchitectures(List.of("x86_64", "aarch64"));
 
         var setup = new YamlToolSetup(def, downloadCache);
-        setup.install(new Container(incus, CONTAINER), Map.of());
+        setup.install(Container.forBuildSteps(incus, CONTAINER), Map.of());
 
         verify(downloadCache, never()).download(anyString(), any());
     }
@@ -786,7 +786,7 @@ class YamlToolSetupTest {
 
         var setup = new YamlToolSetup(def, downloadCache);
         try {
-            setup.install(new Container(incus, CONTAINER), Map.of());
+            setup.install(Container.forBuildSteps(incus, CONTAINER), Map.of());
         } catch (RuntimeException ignored) {
             // extraction of fake archive fails
         }
@@ -809,7 +809,7 @@ class YamlToolSetupTest {
         def.setFiles(List.of(file));
 
         var setup = new YamlToolSetup(def);
-        setup.install(new Container(incus, CONTAINER), java.util.Map.of());
+        setup.install(Container.forBuildSteps(incus, CONTAINER), java.util.Map.of());
 
         // writeFile is called, but chown is not
         verify(incus).shellExec(eq(CONTAINER), eq("sh"), eq("-c"), contains("/tmp/test"));

@@ -357,7 +357,7 @@ public final class InstanceLifecycle {
                     : AccountSelection.identityReconcile(config, incus, name, knownSetups);
             if (plan.isEmpty()) return restarts;
 
-            var container = new Container(incus, name, out);
+            var container = Container.within(incus, name, out, IDENTITY_STEP_LIMIT);
             var setups = knownSetups != null ? knownSetups : AccountSelection.rederivableSetups();
             var stale = new LinkedHashMap<>(plan.stale());
             var updates = new LinkedHashMap<String, String>();
@@ -1266,6 +1266,13 @@ public final class InstanceLifecycle {
 
     /** How long {@link #probeAgent}'s few file tests may take, as other reads of a guest isx waits on. */
     static final Duration PROBE_LIMIT = Duration.ofSeconds(10);
+
+    /**
+     * How long each command of an account re-derive on a start is waited on: gh's asks GitHub
+     * through the proxy, and a guest that holds one must not hold the shell that waits for it
+     * (#3193). Past it, the re-derive is given up on with a warning and tried again next time.
+     */
+    static final Duration IDENTITY_STEP_LIMIT = Duration.ofSeconds(60);
 
     /** What either keeps of the guest's output: each prints one line at most. */
     static final int GUEST_OUTPUT_BYTES = IncusClient.GUEST_OUTPUT_BYTES;

@@ -1,5 +1,7 @@
 package dev.incusspawn.incus;
 
+import dev.incusspawn.util.TerminalStreams;
+
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
@@ -81,6 +83,9 @@ public final class GuestExec {
 
         /** {@link #stream}, with {@code stdin} forwarded to the command. */
         Outcome piped(InputStream stdin, OutputStream stdout, OutputStream stderr);
+
+        /** {@link #stream} to the terminal's own streams, for a command whose output the person watches. */
+        Outcome terminal();
     }
 
     /** How a guest command ended. */
@@ -114,7 +119,7 @@ public final class GuestExec {
 
     private enum As { ROOT, LOGIN, IDS }
 
-    private enum Output { CAPTURE, ENDS, STREAM }
+    private enum Output { CAPTURE, ENDS, STREAM, TERMINAL }
 
     private static final class Builder implements LimitStage, CommandStage, OutputStage {
         private final IncusClient incus;
@@ -199,6 +204,11 @@ public final class GuestExec {
             return run(Output.STREAM, 0, Objects.requireNonNull(stdin), stdout, stderr);
         }
 
+        @Override
+        public Outcome terminal() {
+            return run(Output.TERMINAL, 0, null, null, null);
+        }
+
         private Outcome run(Output output, int maxBytes, InputStream stdin, OutputStream stdout, OutputStream stderr) {
             try {
                 var older = throughOlderEntryPoint(output, maxBytes, stdin, stdout, stderr);
@@ -225,11 +235,13 @@ public final class GuestExec {
                     case ENDS -> exited(env.isEmpty() ? incus.shellExec(instance, argv) : incus.shellExec(instance, env, argv));
                     case STREAM -> env.isEmpty() && stdin == null
                             ? exitedWith(incus.shellExecStreaming(instance, stdout, stderr, argv)) : null;
+                    case TERMINAL -> env.isEmpty() ? exitedWith(incus.shellExecInteractive(instance, argv)) : null;
                     case CAPTURE -> null;
                 };
                 case LOGIN -> switch (output) {
                     case ENDS -> exited(incus.execInContainer(instance, user, scriptOf(command)));
                     case STREAM -> exitedWith(incus.execScriptAsUser(instance, user, scriptOf(command), stdin, stdout, stderr));
+                    case TERMINAL -> exitedWith(incus.shellExecInteractiveAsUser(instance, user, scriptOf(command)));
                     case CAPTURE -> null;
                 };
                 case IDS -> output == Output.STREAM
@@ -246,6 +258,8 @@ public final class GuestExec {
             return switch (output) {
                 case STREAM -> exitedWith(incus.guestExec(instance, command, u, g, cwd, env, stdin, stdout, stderr,
                         limit, 0));
+                case TERMINAL -> exitedWith(incus.guestExec(instance, command, u, g, cwd, env, null,
+                        TerminalStreams.out(), TerminalStreams.err(), limit, 0));
                 case CAPTURE, ENDS -> {
                     var out = output == Output.ENDS ? new CapturedOutput() : new java.io.ByteArrayOutputStream();
                     var err = output == Output.ENDS ? new CapturedOutput() : new java.io.ByteArrayOutputStream();

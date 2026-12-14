@@ -88,8 +88,7 @@ Whether a call waited forever used to be decided call by call: `IncusClient.shel
 **The limit is the first stage, with no default.**
 `GuestExec.in(incus, name)` returns a stage whose only ways on are `within(limit)` and `unbounded(why)`.
 The second stage says what runs and as whom: `root`, `loginShell` (`su -`, with isx's `PATH`) or `as(uid, gid, home)`.
-The third says where the output goes: `capture(maxBytes)`, `captureEnds()` (the start and end of a long stream, `CapturedOutput`), `stream`, or `piped` with a stdin.
-An interactive run, which hands the command the terminal, comes with the move of `Container`'s helpers, which are its only callers.
+The third says where the output goes: `capture(maxBytes)`, `captureEnds()` (the start and end of a long stream, `CapturedOutput`), `stream`, `piped` with a stdin, or `terminal()`, which writes it to the terminal for a command the person watches.
 `unbounded` takes a reason, so a wait with no limit shows in review and can be searched for.
 A build step names itself as the reason, `GuestExec.BUILD_STEP`: it runs as long as it needs, which is why #3138 rejected a default limit on `shellExec`.
 The person's own command (`isx exec`, `isx mcp`'s `exec`) and a transfer that its client holds open (`isx ssh-proxy`, the Git remote helper) are unbounded for the same reason: a cancel or the client ends them, not isx.
@@ -102,15 +101,22 @@ An exec Incus cannot run, and output past `capture`'s bound, still throw, as the
 **Each choice runs through the older entry point that does the same.**
 `GuestExec` calls `shellExec`, `shellExecWithin`, `execInContainer` and the rest where one matches, so the tests that stub them answer it too.
 A stub must return a result, since `GuestExec` reads it even where the caller does not.
-A choice none of them makes, such as a bounded `stream` or `piped`, runs through `IncusClient.guestExec`, which takes the same limit and the tests' cap (`capBoundedExecs`).
+A choice none of them makes, such as a bounded `stream`, `piped` or `terminal()`, runs through `IncusClient.guestExec`, which takes the same limit and the tests' cap (`capBoundedExecs`).
 A limit is a deadline in the client, so it adds no request to the branch, start or shell path.
 A bounded run through `IncusClient.guestExec` takes no slot of `IncusApi.BOUNDED_EXECS`, as a bounded capture takes none: only probes, which fan out, are admitted, so a fan-out of guest commands uses `IncusClient.execProbe`.
 
+**A `Container` makes the choice once, when it is made.**
+Its helpers (`exec`, `sh`, `runQuiet`, `shAsUser`, `runAsUser` and the rest) run every build step, and a tool's setup code calls them on whatever `Container` it is given.
+`ToolSetup.rebakeForAccount` and `lacksBakedIdentity` run in a build and on a start's account re-derive alike, so the helper cannot say which it is; the `Container` does.
+`Container.forBuildSteps` waits on each command as long as it runs, with `GuestExec.BUILD_STEP` as the reason.
+`Container.within(limit)` kills each command at the limit and bounds its captured output, for work outside a build: the start path's account re-derive uses it (`InstanceLifecycle.IDENTITY_STEP_LIMIT`).
+There is no constructor, so a new `Container` names one of the two.
+
 **A gate keeps new code on it.**
 `GuestExecGateTest` fails a call of an older entry point anywhere but `IncusClient`, `GuestExec` and the files its `EXEMPT` map names, each with why; an entry that no longer calls one fails too.
+`EXEMPT` is empty, and no caller may be added to it.
 `IncusClient.execProbe` takes its limit already, and the gate does not count it.
 
 **What it gives up.**
-`Container`'s helpers are still exempt: they run every build step, and the start path's account re-derive runs through them too, so moving them means each helper says which it is.
-Until then a command run through a `Container` helper outside a build is unbounded, as before.
+A `Container` has one limit for every command, not one per command: a re-derive whose step must wait longer than the others raises the limit of them all.
 A limit bounds how long isx waits, not what the guest keeps running: a command the guest's root moved out of the exec's reach outlives the kill.

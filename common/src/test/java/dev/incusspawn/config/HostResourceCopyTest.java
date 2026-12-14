@@ -28,7 +28,7 @@ class HostResourceCopyTest {
         var incus = mock(IncusClient.class);
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(new IncusClient.ExecResult(0, "", ""));
 
-        HostResourceSetup.applyForBuild(incus, new Container(incus, "b"),
+        HostResourceSetup.applyForBuild(incus, Container.forBuildSteps(incus, "b"),
                 List.of(new ImageDef.HostResource(source.toString(), "~/.dotfiles", "copy")), MachineType.CONTAINER);
 
         // Pushed into the parent instead, it would sit at ~/mydotfiles and the chown of ~/.dotfiles would fail

@@ -113,17 +113,18 @@ class RawOutputGateTest {
      * Who may take the terminal's own streams from {@code TerminalStreams}, each with why: the gate
      * is exempt, so without this list any code could print raw through it.
      */
-    private static final Map<String, String> MAY_USE_TERMINAL_STREAMS = Map.of(
-            "common/src/main/java/dev/incusspawn/incus/IncusClient.java", "hands the terminal to an interactive guest command",
-            "common/src/main/java/dev/incusspawn/incus/IncusApi.java", "writes an interactive shell's raw bytes",
-            "common/src/main/java/dev/incusspawn/incus/InteractiveShell.java", "draws the shell's status bar on the terminal it hands the guest",
-            "common/src/main/java/dev/incusspawn/util/TerminalOutput.java", "writes a window title only where TerminalStreams.terminal() finds one",
-            "common/src/main/java/dev/incusspawn/util/TerminalProgress.java", "the live renderer, which draws on the terminal whole",
-            "cli/src/main/java/dev/incusspawn/command/Prompts.java", "its terminal() asks only when stdin and stdout are a terminal",
-            "cli/src/main/java/dev/incusspawn/command/GitRemoteHelperCommand.java", "a git remote helper: stdin and stdout are git's protocol, stderr what git shows",
-            "cli/src/main/java/dev/incusspawn/command/SshProxyCommand.java", "an ssh ProxyCommand: stdin and stdout are the connection, stderr what ssh shows",
-            "cli/src/main/java/dev/incusspawn/command/ExecCommand.java", "isx exec: the guest command's stdout, stderr and stdin are isx's own",
-            "cli/src/main/java/dev/incusspawn/command/SetupTokenCapture.java", "relays 'claude setup-token''s screen byte for byte while it reads the token");
+    private static final Map<String, String> MAY_USE_TERMINAL_STREAMS = Map.ofEntries(
+            Map.entry("common/src/main/java/dev/incusspawn/incus/IncusClient.java", "hands the terminal to an interactive guest command"),
+            Map.entry("common/src/main/java/dev/incusspawn/incus/GuestExec.java", "its terminal() hands the terminal to a guest command run within a limit"),
+            Map.entry("common/src/main/java/dev/incusspawn/incus/IncusApi.java", "writes an interactive shell's raw bytes"),
+            Map.entry("common/src/main/java/dev/incusspawn/incus/InteractiveShell.java", "draws the shell's status bar on the terminal it hands the guest"),
+            Map.entry("common/src/main/java/dev/incusspawn/util/TerminalOutput.java", "writes a window title only where TerminalStreams.terminal() finds one"),
+            Map.entry("common/src/main/java/dev/incusspawn/util/TerminalProgress.java", "the live renderer, which draws on the terminal whole"),
+            Map.entry("cli/src/main/java/dev/incusspawn/command/Prompts.java", "its terminal() asks only when stdin and stdout are a terminal"),
+            Map.entry("cli/src/main/java/dev/incusspawn/command/GitRemoteHelperCommand.java", "a git remote helper: stdin and stdout are git's protocol, stderr what git shows"),
+            Map.entry("cli/src/main/java/dev/incusspawn/command/SshProxyCommand.java", "an ssh ProxyCommand: stdin and stdout are the connection, stderr what ssh shows"),
+            Map.entry("cli/src/main/java/dev/incusspawn/command/ExecCommand.java", "isx exec: the guest command's stdout, stderr and stdin are isx's own"),
+            Map.entry("cli/src/main/java/dev/incusspawn/command/SetupTokenCapture.java", "relays 'claude setup-token''s screen byte for byte while it reads the token"));
 
     @Test
     void onlyTheNamedPassthroughsTakeTheTerminalsStreams() throws IOException {

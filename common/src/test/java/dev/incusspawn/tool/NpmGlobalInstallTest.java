@@ -81,7 +81,7 @@ class NpmGlobalInstallTest {
         var incus = incus();
         stubCheck(incus, "@openai/codex", CODEX_MISSING, OK);
 
-        NpmGlobalInstall.install(new Container(incus, CONTAINER), CODEX);
+        NpmGlobalInstall.install(Container.forBuildSteps(incus, CONTAINER), CODEX);
 
         verifyNpmInstalls(incus, "@openai/codex", 2);
     }
@@ -92,7 +92,7 @@ class NpmGlobalInstallTest {
         stubCheck(incus, "@openai/codex", CODEX_MISSING);
 
         var e = assertThrows(IncusException.class,
-                () -> NpmGlobalInstall.install(new Container(incus, CONTAINER), CODEX));
+                () -> NpmGlobalInstall.install(Container.forBuildSteps(incus, CONTAINER), CODEX));
 
         assertTrue(e.getMessage().contains("@openai/codex-linux-x64"), e.getMessage());
         assertEquals(NpmGlobalInstall.REGISTRY_RETRY_DELAYS, waits.waited());
@@ -107,7 +107,7 @@ class NpmGlobalInstallTest {
         var incus = incus();
         stubCheck(incus, "@openai/codex", CODEX_MISSING, CODEX_MISSING, CODEX_MISSING, OK);
 
-        NpmGlobalInstall.install(new Container(incus, CONTAINER), CODEX);
+        NpmGlobalInstall.install(Container.forBuildSteps(incus, CONTAINER), CODEX);
 
         assertEquals(List.of(Duration.ofSeconds(15), Duration.ofSeconds(30)), waits.waited());
         verifyNpmInstalls(incus, "@openai/codex", 4);
@@ -118,7 +118,7 @@ class NpmGlobalInstallTest {
         var incus = incus();
         stubNpm(incus, "@openai/codex", NPM_404, OK);
 
-        NpmGlobalInstall.install(new Container(incus, CONTAINER), CODEX);
+        NpmGlobalInstall.install(Container.forBuildSteps(incus, CONTAINER), CODEX);
 
         assertEquals(List.of(Duration.ofSeconds(15)), waits.waited());
         verifyNpmInstalls(incus, "@openai/codex", 2);
@@ -130,7 +130,7 @@ class NpmGlobalInstallTest {
         stubNpm(incus, "@google/gemini-cli", new IncusClient.ExecResult(1, "",
                 "npm error code ETARGET\nnpm error notarget No matching version found for @google/gemini-cli@0.99.0.\n"), OK);
 
-        NpmGlobalInstall.install(new Container(incus, CONTAINER), "Gemini CLI", "@google/gemini-cli");
+        NpmGlobalInstall.install(Container.forBuildSteps(incus, CONTAINER), "Gemini CLI", "@google/gemini-cli");
 
         assertEquals(List.of(Duration.ofSeconds(15)), waits.waited());
         verifyNpmInstalls(incus, "@google/gemini-cli", 2);
@@ -142,7 +142,7 @@ class NpmGlobalInstallTest {
         stubNpm(incus, "@openai/codex", NPM_404);
 
         var e = assertThrows(IncusException.class,
-                () -> NpmGlobalInstall.install(new Container(incus, CONTAINER), CODEX));
+                () -> NpmGlobalInstall.install(Container.forBuildSteps(incus, CONTAINER), CODEX));
 
         assertEquals("Failed to install Codex CLI (exit code 1)", e.getMessage());
         assertEquals(NpmGlobalInstall.REGISTRY_RETRY_DELAYS, waits.waited());
@@ -159,7 +159,7 @@ class NpmGlobalInstallTest {
                 """));
 
         assertThrows(IncusException.class,
-                () -> NpmGlobalInstall.install(new Container(incus, CONTAINER), CODEX));
+                () -> NpmGlobalInstall.install(Container.forBuildSteps(incus, CONTAINER), CODEX));
 
         assertEquals(List.of(), waits.waited());
         verifyNpmInstalls(incus, "@openai/codex", 1);
@@ -172,7 +172,7 @@ class NpmGlobalInstallTest {
         stubCheck(incus, "@openai/codex", CODEX_MISSING);
 
         assertThrows(IncusException.class,
-                () -> NpmGlobalInstall.install(new Container(incus, CONTAINER), CODEX));
+                () -> NpmGlobalInstall.install(Container.forBuildSteps(incus, CONTAINER), CODEX));
 
         assertEquals(NpmGlobalInstall.REGISTRY_RETRY_DELAYS, waits.waited());
     }
@@ -183,7 +183,7 @@ class NpmGlobalInstallTest {
         stubNpm(incus, "@openai/codex", new IncusClient.ExecResult(1, "", "npm error code EACCES"));
 
         var e = assertThrows(IncusException.class,
-                () -> NpmGlobalInstall.install(new Container(incus, CONTAINER), CODEX));
+                () -> NpmGlobalInstall.install(Container.forBuildSteps(incus, CONTAINER), CODEX));
 
         assertEquals("Failed to install Codex CLI (exit code 1)", e.getMessage());
         assertEquals(List.of(), waits.waited());
@@ -198,7 +198,7 @@ class NpmGlobalInstallTest {
                 .thenReturn(new IncusClient.ExecResult(1, "\033]0;pwned\007out\n", "\033[31mnpm error\033[0m\n"));
         var thrown = new IncusException[1];
         var err = warnedLinesOf(() -> thrown[0] = assertThrows(IncusException.class,
-                () -> NpmGlobalInstall.install(new Container(incus, CONTAINER), CODEX)));
+                () -> NpmGlobalInstall.install(Container.forBuildSteps(incus, CONTAINER), CODEX)));
         assertEquals("out\nnpm error\n", err);
         // The failure report gets it from the exception, all of it, as text
         assertEquals("npm printed:\nout\nnpm error\n\n", thrown[0].stepOutput());
@@ -210,7 +210,7 @@ class NpmGlobalInstallTest {
         stubCheck(incus, "@openai/codex", NOT_INSTALLED);
 
         var e = assertThrows(IncusException.class,
-                () -> NpmGlobalInstall.install(new Container(incus, CONTAINER), CODEX));
+                () -> NpmGlobalInstall.install(Container.forBuildSteps(incus, CONTAINER), CODEX));
 
         assertTrue(e.getMessage().contains("not in npm's global root"), e.getMessage());
     }
@@ -222,7 +222,7 @@ class NpmGlobalInstallTest {
                 .thenReturn(new IncusClient.ExecResult(1, "", ""));
 
         var e = assertThrows(IncusException.class,
-                () -> NpmGlobalInstall.install(new Container(incus, CONTAINER), CODEX));
+                () -> NpmGlobalInstall.install(Container.forBuildSteps(incus, CONTAINER), CODEX));
 
         assertTrue(e.getMessage().contains("not on agentuser's PATH"), e.getMessage());
         assertFalse(e.getMessage().contains("platform package"), e.getMessage());
@@ -234,7 +234,7 @@ class NpmGlobalInstallTest {
         stubCheck(incus, "@openai/codex", new IncusClient.ExecResult(127, "", "node: not found"));
 
         var e = assertThrows(IncusException.class,
-                () -> NpmGlobalInstall.install(new Container(incus, CONTAINER), CODEX));
+                () -> NpmGlobalInstall.install(Container.forBuildSteps(incus, CONTAINER), CODEX));
 
         assertTrue(e.getMessage().startsWith("Could not check Codex CLI's platform package"), e.getMessage());
     }
@@ -244,7 +244,7 @@ class NpmGlobalInstallTest {
         // Running the CLI would write into the template (copilot unpacks ~165 MB into ~/.cache).
         var incus = incus();
 
-        NpmGlobalInstall.install(new Container(incus, CONTAINER), CODEX);
+        NpmGlobalInstall.install(Container.forBuildSteps(incus, CONTAINER), CODEX);
 
         verify(incus, never()).execInContainer(anyString(), anyString(),
                 argThat((String arg) -> arg.contains("--version")));
@@ -257,7 +257,7 @@ class NpmGlobalInstallTest {
         stubCheck(incus, "@openai/codex", NOT_INSTALLED);
         stubCheck(incus, "@github/copilot", NOT_INSTALLED);
 
-        assertEquals(List.of(), NpmGlobalInstall.repairAfterUpdate(new Container(incus, CONTAINER)));
+        assertEquals(List.of(), NpmGlobalInstall.repairAfterUpdate(Container.forBuildSteps(incus, CONTAINER)));
 
         verify(incus, never()).shellExec(eq(CONTAINER), eq("npm"), any(), any(), any(), any(), any());
     }
@@ -268,7 +268,7 @@ class NpmGlobalInstallTest {
         stubCheck(incus, "@openai/codex", CODEX_MISSING, CODEX_MISSING, OK);
         stubCheck(incus, "@github/copilot", OK);
 
-        assertEquals(List.of(), NpmGlobalInstall.repairAfterUpdate(new Container(incus, CONTAINER)));
+        assertEquals(List.of(), NpmGlobalInstall.repairAfterUpdate(Container.forBuildSteps(incus, CONTAINER)));
 
         assertEquals(List.of(Duration.ofSeconds(15)), waits.waited());
         verifyNpmInstalls(incus, "@openai/codex", 2);
@@ -280,7 +280,7 @@ class NpmGlobalInstallTest {
         stubCheck(incus, "@openai/codex", CODEX_MISSING, OK);
         stubCheck(incus, "@github/copilot", OK);
 
-        assertEquals(List.of(), NpmGlobalInstall.repairAfterUpdate(new Container(incus, CONTAINER)));
+        assertEquals(List.of(), NpmGlobalInstall.repairAfterUpdate(Container.forBuildSteps(incus, CONTAINER)));
 
         verifyNpmInstalls(incus, "@openai/codex", 1);
         verifyNpmInstalls(incus, "@github/copilot", 0);
@@ -293,7 +293,7 @@ class NpmGlobalInstallTest {
         stubCheck(incus, "@github/copilot", OK);
         stubNpm(incus, "@openai/codex", NPM_SKIPPED_IT);
 
-        var problems = NpmGlobalInstall.repairAfterUpdate(new Container(incus, CONTAINER));
+        var problems = NpmGlobalInstall.repairAfterUpdate(Container.forBuildSteps(incus, CONTAINER));
 
         assertEquals(1, problems.size());
         assertTrue(problems.getFirst().contains("@openai/codex-linux-x64"), problems.getFirst());
@@ -333,10 +333,10 @@ class NpmGlobalInstallTest {
         stubCheck(incus, "@github/copilot", OK);
         stubNpm(incus, "@openai/codex", npm);
         var err = warnedLinesOf(() -> assertThrows(IncusException.class,
-                () -> NpmGlobalInstall.install(new Container(incus, CONTAINER), CODEX)));
+                () -> NpmGlobalInstall.install(Container.forBuildSteps(incus, CONTAINER), CODEX)));
         assertEquals("npm error skipped\n", err);
 
-        var problems = NpmGlobalInstall.repairAfterUpdate(new Container(incus, CONTAINER));
+        var problems = NpmGlobalInstall.repairAfterUpdate(Container.forBuildSteps(incus, CONTAINER));
         assertEquals(1, problems.size());
         assertTrue(problems.getFirst().endsWith("\n  npm error skipped"), problems.getFirst());
     }

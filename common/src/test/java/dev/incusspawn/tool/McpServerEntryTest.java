@@ -234,7 +234,7 @@ class McpServerEntryTest {
         var ok = new IncusClient.ExecResult(0, "", "");
         var incus = Mockito.mock(IncusClient.class, invocation ->
                 invocation.getMethod().getReturnType() == IncusClient.ExecResult.class ? ok : null);
-        McpClients.BOB.apply(new Container(incus, "c"), List.of(STDIO), List.of());
+        McpClients.BOB.apply(Container.forBuildSteps(incus, "c"), List.of(STDIO), List.of());
         var scripts = new ArrayList<String>();
         for (var call : Mockito.mockingDetails(incus).getInvocations()) {
             for (var argument : call.getArguments()) {

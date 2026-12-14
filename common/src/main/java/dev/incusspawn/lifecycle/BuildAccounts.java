@@ -189,7 +189,7 @@ public final class BuildAccounts {
             failure = cleanup(failure, ProxyService::signalAccountRefresh);
             boolean stopped = !startAttempted;
             if (startAttempted) {
-                failure = cleanup(failure, () -> clearGuestProofs(new Container(incus, name)));
+                failure = cleanup(failure, () -> clearGuestProofs(Container.forBuildSteps(incus, name)));
                 try {
                     incus.stop(name);
                     stopped = true;

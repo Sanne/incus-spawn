@@ -222,7 +222,7 @@ public class UpdateAllCommand extends BaseCommand {
         }
         if (!answered) return failed;
         try {
-            BuildAccounts.clearGuestProofs(new Container(incus, name));
+            BuildAccounts.clearGuestProofs(Container.forBuildSteps(incus, name));
         } catch (RuntimeException e) {
             BuildOutput.warn("Could not clear " + name + "'s update credentials from the guest: " + e.getMessage(),
                     "The update is discarded, so no branch copies them.");
@@ -292,7 +292,7 @@ public class UpdateAllCommand extends BaseCommand {
             if (!repo.hasPrime()) continue;
             if (prime) {
                 BuildOutput.stepStart("Priming " + repo.getPath());
-                var run = RepoCloner.runPrime(new Container(incus, name), repo,
+                var run = RepoCloner.runPrime(Container.forBuildSteps(incus, name), repo,
                         () -> BuildOutput.stepProgress("binding new runtimes to the isx CA, priming again"));
                 if (run.success()) {
                     BuildOutput.stepDone();
@@ -322,7 +322,7 @@ public class UpdateAllCommand extends BaseCommand {
     private static void bindDownloadedRuntimes(IncusClient incus, String name) {
         String why;
         try {
-            var runs = GuestProvisioning.runTrustHelper(new Container(incus, name));
+            var runs = GuestProvisioning.runTrustHelper(Container.forBuildSteps(incus, name));
             var unbound = runs.stream().filter(r -> r.exitCode() == GuestProvisioning.TRUST_LEFT_UNBOUND)
                     .flatMap(r -> GuestProvisioning.leftUnbound(r).stream()).toList();
             if (!unbound.isEmpty()) GuestProvisioning.warnLeftUnbound("in " + name, unbound,

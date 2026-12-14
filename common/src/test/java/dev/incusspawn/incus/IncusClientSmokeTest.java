@@ -387,7 +387,7 @@ class IncusClientSmokeTest {
         if (skip()) return;
         // Container.runAsUser uses shellExecInteractiveAsUser → 'su - user -c script'.
         // This is the primary path for all tool-installation steps during isx build.
-        var container = new Container(client, CONTAINER);
+        var container = Container.forBuildSteps(client, CONTAINER);
 
         // Run a script as agentuser that writes its uid to a file.
         container.runAsUser("agentuser",
@@ -407,7 +407,7 @@ class IncusClientSmokeTest {
     void containerRunAsUserFailureThrowsIncusException() {
         if (skip()) return;
         // Verify that a non-zero exit from the script propagates as IncusException.
-        var container = new Container(client, CONTAINER);
+        var container = Container.forBuildSteps(client, CONTAINER);
         assertThrows(IncusException.class,
                 () -> container.runAsUser("agentuser", "exit 1", "expected failure"),
                 "runAsUser should throw IncusException on non-zero exit");

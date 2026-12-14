@@ -35,7 +35,7 @@ class GuestProvisioningOutputTest {
         imageDef.setRepos(List.of(repo));
 
         var recorded = RecordingOutput.during(() ->
-                GuestProvisioning.updateClaudeJsonTrust(new Container(incus, "test"), imageDef, Map.of()));
+                GuestProvisioning.updateClaudeJsonTrust(Container.forBuildSteps(incus, "test"), imageDef, Map.of()));
 
         var warnings = recorded.events(RecordingOutput.Kind.WARN);
         assertEquals(1, warnings.size(), recorded.events().toString());
@@ -52,7 +52,7 @@ class GuestProvisioningOutputTest {
         var imageDef = new ImageDef();
         imageDef.setMaskServices(List.of("dnf-makecache.timer"));
 
-        var recorded = RecordingOutput.during(() -> GuestProvisioning.maskServices(new Container(incus, "test"), imageDef));
+        var recorded = RecordingOutput.during(() -> GuestProvisioning.maskServices(Container.forBuildSteps(incus, "test"), imageDef));
 
         assertEquals(List.of(new RecordingOutput.Event(RecordingOutput.Kind.STEP_START, "Masking unnecessary services"),
                 new RecordingOutput.Event(RecordingOutput.Kind.STEP_DONE, null)), recorded.events());
@@ -80,7 +80,7 @@ class GuestProvisioningOutputTest {
             }
         };
 
-        var recorded = RecordingOutput.during(() -> GuestProvisioning.setLoginRemotes(new Container(incus, "test"),
+        var recorded = RecordingOutput.during(() -> GuestProvisioning.setLoginRemotes(Container.forBuildSteps(incus, "test"),
                 imageDef, Map.of(), List.of(new BuildTools.ResolvedTool("gh", gh, Map.of()))));
 
         var warnings = recorded.events(RecordingOutput.Kind.WARN);
@@ -106,7 +106,7 @@ class GuestProvisioningOutputTest {
         imageDef.setName("tpl-quarkus");
         imageDef.setRepos(List.of(repo));
 
-        var recorded = RecordingOutput.during(() -> GuestProvisioning.setLoginRemotes(new Container(incus, "test"),
+        var recorded = RecordingOutput.during(() -> GuestProvisioning.setLoginRemotes(Container.forBuildSteps(incus, "test"),
                 imageDef, Map.of(), List.of()));
 
         var warnings = recorded.events(RecordingOutput.Kind.WARN);

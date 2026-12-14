@@ -38,7 +38,7 @@ class ContainerTest {
     @Test
     void ordinaryContentUsesThePlainMarker() {
         var incus = mockClient();
-        new Container(incus, "test").writeFile("/etc/thing.conf", "key = value");
+        Container.forBuildSteps(incus, "test").writeFile("/etc/thing.conf", "key = value");
 
         var script = scriptFor(incus);
         assertTrue(script.contains("<< 'INCUS_EOF'\n"));
@@ -53,7 +53,7 @@ class ContainerTest {
         // heredoc early, truncating the file and running the rest as shell.
         var incus = mockClient();
         var content = "before\nINCUS_EOF\nafter";
-        new Container(incus, "test").writeFile("/etc/thing.conf", content);
+        Container.forBuildSteps(incus, "test").writeFile("/etc/thing.conf", content);
 
         var script = scriptFor(incus);
         assertTrue(script.contains("<< 'INCUS_EOF_'\n"), "delimiter should be extended");
@@ -64,7 +64,7 @@ class ContainerTest {
     void markerIsExtendedUntilItIsUnambiguous() {
         var incus = mockClient();
         var content = "a\nINCUS_EOF\nb\nINCUS_EOF_\nc";
-        new Container(incus, "test").writeFile("/etc/thing.conf", content);
+        Container.forBuildSteps(incus, "test").writeFile("/etc/thing.conf", content);
 
         var script = scriptFor(incus);
         assertTrue(script.contains("<< 'INCUS_EOF__'\n"));
@@ -75,7 +75,7 @@ class ContainerTest {
     void markerMentionedInlineDoesNotTriggerExtension() {
         // Only a line equal to the delimiter closes a heredoc.
         var incus = mockClient();
-        new Container(incus, "test").writeFile("/etc/thing.conf", "the marker is INCUS_EOF here");
+        Container.forBuildSteps(incus, "test").writeFile("/etc/thing.conf", "the marker is INCUS_EOF here");
 
         var script = scriptFor(incus);
         assertTrue(script.contains("<< 'INCUS_EOF'\n"));
@@ -131,7 +131,7 @@ class ContainerTest {
         when(incus.shellExec(eq("test"), org.mockito.ArgumentMatchers.<String>any())).thenReturn(hostile);
         when(incus.execInContainer("test", "agentuser", "setup")).thenReturn(hostile);
         var recorded = new dev.incusspawn.util.RecordingOutput();
-        var container = new Container(incus, "test", recorded);
+        var container = Container.forBuildSteps(incus, "test", recorded);
         org.junit.jupiter.api.Assertions.assertThrows(IncusException.class,
                 () -> container.runQuiet("failed", "setup"));
         org.junit.jupiter.api.Assertions.assertThrows(IncusException.class,
@@ -152,7 +152,7 @@ class ContainerTest {
                 .thenReturn(new IncusClient.ExecResult(1, output.toString(), ""));
         var recorded = new dev.incusspawn.util.RecordingOutput();
         var thrown = org.junit.jupiter.api.Assertions.assertThrows(IncusException.class,
-                () -> new Container(incus, "test", recorded).runQuiet("failed", "setup"));
+                () -> Container.forBuildSteps(incus, "test", recorded).runQuiet("failed", "setup"));
         // The failure report keeps it all, from the exception the build is handed
         assertEquals("The failed command printed:\n" + output + "\n", thrown.stepOutput());
         var details = recorded.events().getFirst().details();
@@ -168,7 +168,7 @@ class ContainerTest {
         var incus = org.mockito.Mockito.mock(IncusClient.class);
         org.mockito.Mockito.when(incus.execInContainer("c", "agentuser", "true")).thenReturn(new IncusClient.ExecResult(0, "", ""));
         var codes = new java.util.ArrayList<Integer>();
-        var container = new Container(incus, "c", dev.incusspawn.util.RecordingOutput.QUIET, (step, command, result, took) -> {
+        var container = Container.forBuildSteps(incus, "c", dev.incusspawn.util.RecordingOutput.QUIET, (step, command, result, took) -> {
             codes.add(result.exitCode());
             throw new IllegalStateException("disk full");
         });
@@ -185,7 +185,7 @@ class ContainerTest {
         var incus = mock(IncusClient.class);
         when(incus.shellExec("test", "chown", "-R", "agentuser:agentuser", "/home/agentuser/.claude")).thenReturn(OK);
 
-        new Container(incus, "test").chown("/home/agentuser/.claude", "agentuser:agentuser");
+        Container.forBuildSteps(incus, "test").chown("/home/agentuser/.claude", "agentuser:agentuser");
 
         verify(incus).shellExec("test", "chown", "-R", "agentuser:agentuser", "/home/agentuser/.claude");
         org.mockito.Mockito.verifyNoMoreInteractions(incus);
@@ -198,7 +198,7 @@ class ContainerTest {
         when(incus.shellExec("test", "sh", "-c",
                 Container.chownOutsideMounts("/home/agentuser/.claude", "agentuser:agentuser"))).thenReturn(OK);
 
-        new Container(incus, "test").chown("/home/agentuser/.claude", "agentuser:agentuser");
+        Container.forBuildSteps(incus, "test").chown("/home/agentuser/.claude", "agentuser:agentuser");
     }
 
     @Test
@@ -209,7 +209,7 @@ class ContainerTest {
                 Container.chownOutsideMounts("/home/agentuser/.claude", "agentuser:agentuser"))).thenReturn(FAILED);
 
         var e = org.junit.jupiter.api.Assertions.assertThrows(IncusException.class,
-                () -> new Container(incus, "test").chown("/home/agentuser/.claude", "agentuser:agentuser"));
+                () -> Container.forBuildSteps(incus, "test").chown("/home/agentuser/.claude", "agentuser:agentuser"));
         assertTrue(e.getMessage().contains("/home/agentuser/.claude"), e.getMessage());
     }
 

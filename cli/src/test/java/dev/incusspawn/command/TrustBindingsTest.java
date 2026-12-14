@@ -36,7 +36,7 @@ class TrustBindingsTest {
 
     private static Container recordingContainer(IncusClient incus) {
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
-        return new Container(incus, "test");
+        return Container.forBuildSteps(incus, "test");
     }
 
     private static List<String> writtenScripts(IncusClient incus) {
@@ -219,7 +219,7 @@ class TrustBindingsTest {
             var exit = process.waitFor();
             return new IncusClient.ExecResult(exit, out, Files.readString(errFile));
         });
-        var container = new Container(incus, "test");
+        var container = Container.forBuildSteps(incus, "test");
         var imageDef = new ImageDef();
         imageDef.setName("tpl-x");
 
@@ -432,7 +432,7 @@ class TrustBindingsTest {
         var incus = mock(IncusClient.class);
         when(incus.shellExec(anyString(), any(String[].class)))
                 .thenReturn(new IncusClient.ExecResult(0, "\n0", "su: user agentuser does not exist\n1"));
-        var trust = new GuestProvisioning.TrustBinding(new Container(incus, "test"));
+        var trust = new GuestProvisioning.TrustBinding(Container.forBuildSteps(incus, "test"));
 
         var said = RecordingOutput.during(trust::bindTrustStores);
 

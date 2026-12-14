@@ -172,7 +172,11 @@ public class GhSetup implements ToolSetup {
         try {
             identity = resolveIdentity(container, config, accountName, true);
         } catch (RuntimeException e) {
-            removeLoginRemotes(container, e);
+            // A guest that did not even answer the kill would hold the removal too, and the next
+            // start tries again; one that answered it (GitHub slow, say) gets the removal (#343)
+            if (!(e instanceof dev.incusspawn.incus.ExecTimeLimitException held) || held.finished()) {
+                removeLoginRemotes(container, e);
+            }
             throw e;
         }
         // Written before the login lookup: an identity config.yaml fixes needs no GitHub answer (#2396)
@@ -188,6 +192,18 @@ public class GhSetup implements ToolSetup {
             String login = null;
             try {
                 login = githubLogin(container, config, accountName);
+            } catch (dev.incusspawn.incus.ExecTimeLimitException held) {
+                // Not GitHub's answer: left unstamped, so the next start asks again. A guest that
+                // answered the kill still loses the previous account's login remotes (#343)
+                if (held.finished()) {
+                    try {
+                        fillLoginRemotes(container, null);
+                    } catch (RuntimeException fill) {
+                        // The lookup's timeout is the one to report
+                        held.addSuppressed(fill);
+                    }
+                }
+                throw held;
             } catch (IncusException e) {
                 dev.incusspawn.Warnings.warn("Could not read the GitHub account's login, so the remotes whose URL names it"
                         + " keep " + dev.incusspawn.git.RepoRemotes.LOGIN + ": "
@@ -208,6 +224,9 @@ public class GhSetup implements ToolSetup {
     private static void fillLoginRemotes(Container container, String login) {
         try {
             dev.incusspawn.git.RepoRemotes.fill(container, login);
+        } catch (dev.incusspawn.incus.ExecTimeLimitException held) {
+            // A guest that held it: left unstamped, so the next start fills them again
+            throw held;
         } catch (IncusException e) {
             dev.incusspawn.Warnings.warn("Could not set the remotes whose URL names the GitHub account's login: "
                     + dev.incusspawn.util.OutputFormat.oneLine(e.getMessage()));

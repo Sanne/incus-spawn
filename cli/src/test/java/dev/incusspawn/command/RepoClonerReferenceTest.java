@@ -129,7 +129,7 @@ class RepoClonerReferenceTest {
         doReturn(count).when(cmd).repoConcurrency(anyInt()); // every clone at once: the most slot pressure
         var shown = RepoClonerTest.shown(() -> assertTimeoutPreemptively(java.time.Duration.ofSeconds(30),
                 () -> {
-                    cmd.cloneRepos(new Container(incus, VM), imageDef, java.util.Map.of(), MachineType.VM);
+                    cmd.cloneRepos(Container.forBuildSteps(incus, VM), imageDef, java.util.Map.of(), MachineType.VM);
                     cloned.run();
                 }));
         return new Build(daemon, clones, primes, primesWhileAttached, shown, deviceNames);
@@ -301,7 +301,7 @@ class RepoClonerReferenceTest {
         doReturn(3).when(cmd).repoConcurrency(anyInt());
 
         assertThrows(RuntimeException.class, () ->
-                cmd.cloneRepos(new Container(incus, VM), imageDef, Map.of(), MachineType.VM));
+                cmd.cloneRepos(Container.forBuildSteps(incus, VM), imageDef, Map.of(), MachineType.VM));
         assertFalse(removed.contains("ref-boom0"),
                 "repo 0 threw before attach and must never call deviceRemove: " + removed);
         assertEquals(List.of(), referenceDevices(new Build(daemon, List.of(), new AtomicInteger(),

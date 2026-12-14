@@ -66,7 +66,7 @@ class HostResourceBuildDevicesTest {
         var attach = assertThrows(IllegalStateException.class, () ->
                 HostResourceSetup.attachBuildDevices(incus, "b", overlay, MachineType.VM));
         var apply = assertThrows(IllegalStateException.class, () ->
-                HostResourceSetup.applyForBuild(incus, new Container(incus, "b"), overlay, MachineType.VM));
+                HostResourceSetup.applyForBuild(incus, Container.forBuildSteps(incus, "b"), overlay, MachineType.VM));
 
         assertTrue(attach.getMessage().contains("not yet supported on macOS"), attach.getMessage());
         assertTrue(apply.getMessage().contains("not yet supported on macOS"), apply.getMessage());
@@ -256,7 +256,7 @@ class HostResourceBuildDevicesTest {
         var incus = mock(IncusClient.class);
         when(incus.shellExec(eq("b"), any(String[].class))).thenReturn(OK);
 
-        HostResourceSetup.applyForBuild(incus, new Container(incus, "b"), List.of(
+        HostResourceSetup.applyForBuild(incus, Container.forBuildSteps(incus, "b"), List.of(
                 new ImageDef.HostResource(ro.toString(), "/home/agentuser/ro", "readonly"),
                 new ImageDef.HostResource(ov.toString(), "/home/agentuser/ov", "overlay")), MachineType.VM);
 
@@ -274,7 +274,7 @@ class HostResourceBuildDevicesTest {
         var ov = Files.createDirectories(tmp.resolve("ov"));
         var incus = mock(IncusClient.class);
         when(incus.shellExec(eq("b"), any(String[].class))).thenReturn(OK);
-        HostResourceSetup.applyForBuild(incus, new Container(incus, "b"), List.of(
+        HostResourceSetup.applyForBuild(incus, Container.forBuildSteps(incus, "b"), List.of(
                 new ImageDef.HostResource(ov.toString(), "/opt/ov", "overlay")), MachineType.VM);
         var captor = ArgumentCaptor.forClass(String[].class);
         verify(incus, atLeastOnce()).shellExec(eq("b"), captor.capture());
@@ -311,7 +311,7 @@ class HostResourceBuildDevicesTest {
         var ov = Files.createDirectories(tmp.resolve("ov"));
         var incus = mock(IncusClient.class);
         when(incus.shellExec(eq("b"), any(String[].class))).thenReturn(OK);
-        HostResourceSetup.applyForBuild(incus, new Container(incus, "b"), List.of(
+        HostResourceSetup.applyForBuild(incus, Container.forBuildSteps(incus, "b"), List.of(
                 new ImageDef.HostResource(ov.toString(), "/opt/ov", "overlay")), MachineType.VM);
         var captor = ArgumentCaptor.forClass(String[].class);
         verify(incus, atLeastOnce()).shellExec(eq("b"), captor.capture());
@@ -334,7 +334,7 @@ class HostResourceBuildDevicesTest {
     void overlayServiceWaitsForIncusAgentMounts() {
         var incus = mock(IncusClient.class);
         when(incus.shellExec(eq("b"), any(String[].class))).thenReturn(OK);
-        var container = spy(new Container(incus, "b"));
+        var container = spy(Container.forBuildSteps(incus, "b"));
         doNothing().when(container).writeFile(anyString(), anyString());
         var ov = System.getProperty("java.io.tmpdir");
 
