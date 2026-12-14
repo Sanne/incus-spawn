@@ -105,10 +105,38 @@ public final class McpClientRegistration {
                 + CONFIG_READ_BYTES + " " + config + " 2>/dev/null | " + filter + "; }";
     }
 
-    // A custom server may use the same endpoint. Check the table written by codex mcp add.
+    /** The header of the table {@code codex mcp add} writes for the server, in Codex's {@code config.toml}. */
+    private static final String CODEX_TABLE = "[mcp_servers." + SERVER_NAME + "]";
+
+    // A custom server may use the same endpoint. Check the table written by codex mcp add, and the timeout added to it.
     private static final String CODEX_CONFIG_HAS_ENTRY = configHasEntry(CodexSetup.CONFIG_PATH,
-            "awk '/^\\[/{managed=($0==\"[mcp_servers." + SERVER_NAME + "]\")} "
-            + "managed && index($0,\"https://" + ProxyConfig.MCP_DOMAIN + "/mcp\\\"\") {found=1; exit} END{exit !found}'");
+            "awk '/^\\[/{managed=($0==\"" + CODEX_TABLE + "\")} "
+            + "managed && index($0,\"https://" + ProxyConfig.MCP_DOMAIN + "/mcp\\\"\") {found=1} "
+            + "managed && /^[ \\t]*tool_timeout_sec[ \\t]*=/ {timed=1} END{exit !(found && timed)}'");
+
+    /**
+     * How long Codex waits for one call to the server, in seconds: a day. Codex ends every MCP
+     * call after its own default of 300 seconds, a deadline progress notifications do not extend,
+     * so its clock, which starts first, fired before {@code wait_any} or {@code wait_task} gave
+     * their answer at 300 seconds, and a foreground {@code exec}, which has no limit, was killed
+     * when Codex cancelled it. A day outlasts any wait and covers long commands; a hung call is
+     * still ended by cancelling it. Set explicitly, it also stops depending on Codex's default.
+     */
+    public static final int CODEX_TOOL_TIMEOUT_SECONDS = 86400;
+
+    /**
+     * Shell that writes {@code tool_timeout_sec} into the server's table of Codex's
+     * {@code config.toml} ({@code CODEX_HOME}, else {@code ~/.codex}, as Codex finds it), right
+     * after the table's header, unless the table already has the key: {@code codex mcp add} has no
+     * option for it, and an add rewrites the table without it, so it runs after every add, in an
+     * instance as on the host. The file is replaced by a rename from a copy that keeps its mode; a
+     * file without the table fails, and changes nothing.
+     */
+    public static final String CODEX_TOOL_TIMEOUT_SCRIPT = "f=${CODEX_HOME:-$HOME/.codex}/config.toml; t=$f.isx-$$; "
+            + "cp -p \"$f\" \"$t\" && awk -v n=" + CODEX_TOOL_TIMEOUT_SECONDS + " '"
+            + "FNR==NR { if (/^\\[/) m=($0==\"" + CODEX_TABLE + "\"); else if (m && /^[ \\t]*tool_timeout_sec[ \\t]*=/) k=1; next } "
+            + "{ print } $0==\"" + CODEX_TABLE + "\" { h=1; if (!k) print \"tool_timeout_sec = \" n } END { exit !h }"
+            + "' \"$f\" \"$f\" > \"$t\" && mv -f \"$t\" \"$f\" || { rm -f \"$t\"; exit 1; }";
 
     /** The same per-config checks used by start, combined for the branch diagnostic. */
     static final String ANY_CONFIG_HAS_ENTRY = "{ " + String.join(" || ",
@@ -118,7 +146,9 @@ public final class McpClientRegistration {
     private static final String CODEX_ADD = "codex mcp add " + SERVER_NAME + " -- node --use-openssl-ca "
             + McpStdioBridge.PATH + " --url https://" + ProxyConfig.MCP_DOMAIN + "/mcp --header " + InstanceSecret.HEADER
             + " --header-file " + InstanceSecret.GUEST_PATH;
-    private static final String CODEX_ENTRY_VERSION = ToolDef.sha256hex(CODEX_ADD).substring(0, 16);
+    /** The add, then the timeout it cannot set: one step, so a failed edit leaves the marker for the next start. */
+    private static final String CODEX_ADD_WITH_TIMEOUT = CODEX_ADD + " && isx_as_agent sh -c " + Container.shellQuote(CODEX_TOOL_TIMEOUT_SCRIPT);
+    private static final String CODEX_ENTRY_VERSION = ToolDef.sha256hex(CODEX_ADD_WITH_TIMEOUT).substring(0, 16);
 
     /**
      * The value of Pi's header: Pi runs a value that starts with {@code !} as a command, per
@@ -253,7 +283,7 @@ public final class McpClientRegistration {
                     "claude mcp add-json --scope user " + SERVER_NAME + " " + Container.shellQuote(SERVER_JSON))
             + reconcile(onAgentPath("codex") + " && " + onAgentPath("node") + " && [ -f " + McpStdioBridge.PATH + " ]",
                     CODEX_MARKER, CODEX_ENTRY_VERSION, CODEX_CONFIG_HAS_ENTRY, false,
-                    "codex mcp remove " + SERVER_NAME, CODEX_ADD)
+                    "codex mcp remove " + SERVER_NAME, CODEX_ADD_WITH_TIMEOUT)
             // pi mcp add replaces an entry of the same name, so only a copy removes it
             + reconcile(onAgentPath("pi"), PI_MARKER, PI_ENTRY_VERSION, configHasEntry(PI_CONFIG), false,
                     "pi mcp remove " + SERVER_NAME,

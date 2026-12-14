@@ -80,12 +80,14 @@ public class McpCommand extends BaseCommand {
         CLAUDE("claude", "Claude Code", List.of("claude", "mcp", "add", "--scope", "user", McpClientRegistration.SERVER_NAME, "--"),
                 // A local-scope entry, the default of a bare 'claude mcp add', overrides the user one in its directory
                 List.of(List.of("claude", "mcp", "remove", "--scope", "user", McpClientRegistration.SERVER_NAME),
-                        List.of("claude", "mcp", "remove", "--scope", "local", McpClientRegistration.SERVER_NAME)), false),
+                        List.of("claude", "mcp", "remove", "--scope", "local", McpClientRegistration.SERVER_NAME)), false, List.of()),
+        // Its add cannot set how long Codex waits for a call, so the same edit as in an instance follows it
         CODEX("codex", "Codex", List.of("codex", "mcp", "add", McpClientRegistration.SERVER_NAME, "--"),
-                List.of(List.of("codex", "mcp", "remove", McpClientRegistration.SERVER_NAME)), false),
+                List.of(List.of("codex", "mcp", "remove", McpClientRegistration.SERVER_NAME)), false,
+                List.of("sh", "-c", McpClientRegistration.CODEX_TOOL_TIMEOUT_SCRIPT)),
         // opencode's add replaces an entry of that name in its user-wide opencode.json(c), and it has no remove.
         // It also rewrites the opencode.json of the directory it runs in, so it runs from the home directory.
-        OPENCODE("opencode", "opencode", List.of("opencode", "mcp", "add", McpClientRegistration.SERVER_NAME, "--"), List.of(), true);
+        OPENCODE("opencode", "opencode", List.of("opencode", "mcp", "add", McpClientRegistration.SERVER_NAME, "--"), List.of(), true, List.of());
 
         final String tool;
         final String label;
@@ -95,13 +97,16 @@ public class McpCommand extends BaseCommand {
         final List<List<String>> remove;
         /** Whether its commands run from the home directory rather than the caller's, which they would change. */
         final boolean fromHome;
+        /** The command that sets the call timeout in the entry the add wrote, or none where the add sets everything. */
+        final List<String> timeout;
 
-        Client(String tool, String label, List<String> add, List<List<String>> remove, boolean fromHome) {
+        Client(String tool, String label, List<String> add, List<List<String>> remove, boolean fromHome, List<String> timeout) {
             this.tool = tool;
             this.label = label;
             this.add = add;
             this.remove = remove;
             this.fromHome = fromHome;
+            this.timeout = timeout;
         }
 
         static Client named(String name) {
@@ -159,6 +164,12 @@ public class McpCommand extends BaseCommand {
             } else if (launch.sessionRefused(form)) {
                 BuildOutput.warn("sg is not installed, so isx mcp runs with the groups of " + client.label + "'s session, which lacks "
                         + McpLaunch.GROUP + ".", "Start " + client.label + " again from a new login, or log out and in, before using isx over MCP.");
+            }
+            if (!client.timeout.isEmpty() && run(client.timeout, directory).exit() != 0) {
+                BuildOutput.warn("The entry works, but " + client.label + " still ends any isx call after its own default time limit,"
+                                + " so a long wait or command through isx will time out.",
+                        "Add 'tool_timeout_sec = " + McpClientRegistration.CODEX_TOOL_TIMEOUT_SECONDS + "' under ["
+                                + "mcp_servers." + McpClientRegistration.SERVER_NAME + "] in " + client.label + "'s config.toml, or run this again.");
             }
             BuildOutput.stepNote(client.label + " may load it only in a new session.");
             return 0;

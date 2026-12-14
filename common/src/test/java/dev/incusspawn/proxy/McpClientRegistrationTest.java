@@ -618,23 +618,36 @@ class McpClientRegistrationTest {
         Files.writeString(agyConfig(), "{\"mcpServers\": {\"mine\": {\"command\": \"m\"}}}\n");
     }
 
-    @Test
-    void codexRegistersRepairsAndRemovesOnlyTheCoordinatorEntry() throws Exception {
+    /**
+     * A {@code codex} that keeps one {@code isx} table at the end of its {@code config.toml}, as
+     * the real one does: {@code add} writes it afresh, without {@code tool_timeout_sec}, and
+     * {@code remove} takes the whole table out. Both write the file in place, never beside it.
+     */
+    private Path installCodex() throws Exception {
         var bin = Files.createDirectories(home.resolve(".local/bin"));
         var codex = bin.resolve("codex");
         Files.writeString(codex, """
                 #!/bin/sh
                 config="$HOME/.codex/config.toml"
+                if grep -q '^\\[mcp_servers.isx\\]' "$config"; then
+                  kept=$(sed '/^\\[mcp_servers.isx\\]/,$d' "$config"); printf '%s\\n' "$kept" > "$config"
+                fi
                 case "$2" in
                   add) printf '[mcp_servers.%s]\\nargs = ["%s"]\\n' "$3" "${9}" >> "$config" ;;
-                  remove) sed '/^\\[mcp_servers.isx\\]/,$d' "$config" > "$config.tmp" && mv "$config.tmp" "$config" ;;
                 esac
                 """);
         Files.setPosixFilePermissions(codex, PosixFilePermissions.fromString("rwxr-xr-x"));
         Files.setPosixFilePermissions(Files.createFile(bin.resolve("node")), PosixFilePermissions.fromString("rwxr-xr-x"));
-        var config = Files.createDirectories(home.resolve(".codex")).resolve("config.toml");
-        var custom = "[mcp_servers.custom]\nurl = \"https://mcp.isx.internal/mcp\"\n";
-        Files.writeString(config, custom);
+        return Files.createDirectories(home.resolve(".codex")).resolve("config.toml");
+    }
+
+    private static final String CODEX_CUSTOM = "[mcp_servers.custom]\nurl = \"https://mcp.isx.internal/mcp\"\n";
+    private static final String CODEX_TIMEOUT = "tool_timeout_sec = " + McpClientRegistration.CODEX_TOOL_TIMEOUT_SECONDS + "\n";
+
+    @Test
+    void codexRegistersRepairsAndRemovesOnlyTheCoordinatorEntry() throws Exception {
+        var config = installCodex();
+        Files.writeString(config, CODEX_CUSTOM);
         start("1");
         assertTrue(agentRuns().isEmpty(), "an old image waits for its bridge");
         var bridge = Files.createDirectories(root.resolve("usr/local/lib/isx")).resolve("mcp-bridge.cjs");
@@ -644,19 +657,58 @@ class McpClientRegistrationTest {
         assertTrue(agentRuns().getFirst().endsWith("codex mcp add isx -- node --use-openssl-ca " + bridge
                 + " --url https://mcp.isx.internal/mcp --header X-Isx-Instance-Secret --header-file "
                 + root + "/run/isx/instance-secret"));
+        assertTrue(agentRuns().get(1).contains("sh -c "), agentRuns()::toString);
+        var registered = CODEX_CUSTOM + "[mcp_servers.isx]\n" + CODEX_TIMEOUT + "args = [\"https://mcp.isx.internal/mcp\"]\n";
+        assertEquals(registered, Files.readString(config), "the timeout lands inside the isx table, the custom one untouched");
         start("1");
-        assertEquals(1, agentRuns().size(), "an unchanged start runs no agent");
-        Files.writeString(config, custom);
+        assertEquals(2, agentRuns().size(), "an unchanged start runs no agent");
+
+        Files.writeString(config, CODEX_CUSTOM);
         start("1");
-        assertEquals(2, agentRuns().size(), "the custom server cannot mask a missing coordinator entry");
-        Files.writeString(config, custom + "[mcp_servers.isx]\nargs = [\"https://mcp.isx.internal/mcp2\"]\n");
+        assertEquals(4, agentRuns().size(), "the custom server cannot mask a missing coordinator entry");
+        assertEquals(registered, Files.readString(config));
+
+        Files.writeString(config, CODEX_CUSTOM + "[mcp_servers.isx]\nargs = [\"https://mcp.isx.internal/mcp\"]\n");
         start("1");
-        assertEquals(3, agentRuns().size(), "an endpoint with a matching prefix needs repair");
+        assertEquals(6, agentRuns().size(), "an entry whose timeout was lost, by a hand-run add, is repaired");
+        assertEquals(registered, Files.readString(config));
+
+        Files.writeString(config, CODEX_CUSTOM + "[mcp_servers.isx]\n" + CODEX_TIMEOUT + "args = [\"https://mcp.isx.internal/mcp2\"]\n");
+        start("1");
+        assertEquals(8, agentRuns().size(), "an endpoint with a matching prefix needs repair");
+        assertEquals(registered, Files.readString(config));
+
         start("0");
         assertTrue(agentRuns().getLast().endsWith("codex mcp remove isx"));
-        assertEquals(custom, Files.readString(config));
+        assertEquals(CODEX_CUSTOM, Files.readString(config), "the removal leaves nothing of the entry or its timeout");
         start("0");
+        assertEquals(9, agentRuns().size());
+    }
+
+    /** A timeout that could not be written leaves the marker as it was, so the next start registers again. */
+    @Test
+    void aCodexTimeoutThatFailsIsTriedAgainOnTheNextStart() throws Exception {
+        // Root writes into a read-only directory, so the edit would not fail
+        org.junit.jupiter.api.Assumptions.assumeFalse("root".equals(System.getProperty("user.name")), "root ignores the directory's mode");
+        var config = installCodex();
+        Files.writeString(config, CODEX_CUSTOM);
+        Files.createDirectories(root.resolve("usr/local/lib/isx")).resolve("mcp-bridge.cjs").toFile().createNewFile();
+        var codexDir = config.getParent();
+        // The file stays writable, so the add succeeds; the edit's copy beside it cannot be made
+        Files.setPosixFilePermissions(codexDir, PosixFilePermissions.fromString("r-xr-xr-x"));
+        try {
+            start("1");
+        } finally {
+            Files.setPosixFilePermissions(codexDir, PosixFilePermissions.fromString("rwxr-xr-x"));
+        }
+        assertEquals(2, agentRuns().size(), agentRuns()::toString);
+        assertFalse(Files.exists(root.resolve("var/lib/isx/mcp-client-registered-codex")));
+        assertFalse(Files.readString(config).contains("tool_timeout_sec"));
+
+        start("1");
         assertEquals(4, agentRuns().size());
+        assertTrue(Files.readString(config).contains("[mcp_servers.isx]\n" + CODEX_TIMEOUT), Files.readString(config));
+        assertTrue(Files.exists(root.resolve("var/lib/isx/mcp-client-registered-codex")));
     }
 
     @Test

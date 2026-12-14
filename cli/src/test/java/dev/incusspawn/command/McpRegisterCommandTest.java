@@ -23,6 +23,7 @@ class McpRegisterCommandTest {
         final List<File> directories = new ArrayList<>();
         int removeExit = 1;
         int addExit = 0;
+        int timeoutExit = 0;
         boolean installed = true;
         boolean socketDenied = false;
 
@@ -49,6 +50,7 @@ class McpRegisterCommandTest {
         Ran run(List<String> command, File directory) {
             ran.add(command);
             directories.add(directory);
+            if (command.getFirst().equals("sh")) return new Ran(timeoutExit, "");
             return command.contains("remove") ? new Ran(removeExit, "") : new Ran(addExit, addExit == 0 ? "" : "boom\n");
         }
     }
@@ -65,14 +67,59 @@ class McpRegisterCommandTest {
         assertTrue(recorded.events(RecordingOutput.Kind.WARN).isEmpty(), recorded::toString);
     }
 
+    /** Codex's add cannot set its call timeout, so the instance's edit of its config.toml follows it. */
     @Test
-    void codexGetsTheSameLaunchThroughItsOwnCli() {
+    void codexGetsTheSameLaunchThroughItsOwnCliAndThenItsTimeout() {
         var host = new Host(McpLaunch.Form.SG);
-        RecordingOutput.during(() -> assertEquals(0, host.register("codex", ISX)));
+        var recorded = RecordingOutput.during(() -> assertEquals(0, host.register("codex", ISX)));
         assertEquals(List.of(
                 List.of("codex", "mcp", "remove", "isx"),
-                List.of("codex", "mcp", "add", "isx", "--", "sg", "incus-admin", "-c", "exec " + ISX + " mcp")),
+                List.of("codex", "mcp", "add", "isx", "--", "sg", "incus-admin", "-c", "exec " + ISX + " mcp"),
+                List.of("sh", "-c", dev.incusspawn.proxy.McpClientRegistration.CODEX_TOOL_TIMEOUT_SCRIPT)),
                 host.ran);
+        assertTrue(recorded.events(RecordingOutput.Kind.WARN).isEmpty(), recorded::toString);
+    }
+
+    @Test
+    void aCodexTimeoutThatCouldNotBeSetIsSaidPlainly() {
+        var host = new Host(McpLaunch.Form.SG);
+        host.timeoutExit = 1;
+        var recorded = RecordingOutput.during(() -> assertEquals(0, host.register("codex", ISX)));
+        var warnings = recorded.events(RecordingOutput.Kind.WARN);
+        assertEquals(1, warnings.size(), recorded::toString);
+        assertTrue(warnings.toString().contains("tool_timeout_sec = 86400"), warnings::toString);
+    }
+
+    @Test
+    void onlyCodexGetsATimeoutStep() {
+        for (var agent : new String[] {"claude", "opencode"}) {
+            var host = new Host(McpLaunch.Form.SG);
+            RecordingOutput.during(() -> assertEquals(0, host.register(agent, ISX)));
+            assertTrue(host.ran.stream().noneMatch(c -> c.getFirst().equals("sh")), host.ran::toString);
+        }
+    }
+
+    /** The edit, run here against a config.toml in Codex's layout, as Codex finds it through CODEX_HOME. */
+    @Test
+    void theTimeoutEditLandsInTheIsxTableOnce(@org.junit.jupiter.api.io.TempDir java.nio.file.Path codexHome) throws Exception {
+        var config = codexHome.resolve("config.toml");
+        var table = "[mcp_servers.isx]\ncommand = \"node\"\n";
+        java.nio.file.Files.writeString(config, "[mcp_servers.custom]\nurl = \"u\"\n\n" + table);
+        for (int i = 0; i < 2; i++) {
+            var pb = new ProcessBuilder("sh", "-c", dev.incusspawn.proxy.McpClientRegistration.CODEX_TOOL_TIMEOUT_SCRIPT);
+            pb.environment().put("CODEX_HOME", codexHome.toString());
+            assertEquals(0, pb.inheritIO().start().waitFor());
+        }
+        assertEquals("[mcp_servers.custom]\nurl = \"u\"\n\n[mcp_servers.isx]\ntool_timeout_sec = 86400\ncommand = \"node\"\n",
+                java.nio.file.Files.readString(config));
+        java.nio.file.Files.writeString(config, "[mcp_servers.custom]\n");
+        var pb = new ProcessBuilder("sh", "-c", dev.incusspawn.proxy.McpClientRegistration.CODEX_TOOL_TIMEOUT_SCRIPT);
+        pb.environment().put("CODEX_HOME", codexHome.toString());
+        assertNotEquals(0, pb.inheritIO().start().waitFor(), "a config without the table fails");
+        assertEquals("[mcp_servers.custom]\n", java.nio.file.Files.readString(config));
+        try (var left = java.nio.file.Files.list(codexHome)) {
+            assertEquals(List.of(config), left.toList(), "no temporary file is left behind");
+        }
     }
 
     /**
