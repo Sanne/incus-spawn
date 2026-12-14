@@ -17,7 +17,9 @@ import dev.incusspawn.proxy.CertificateAuthority;
 import dev.incusspawn.proxy.ProxyConfig;
 import dev.incusspawn.proxy.ProxyService;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.HostFile;
 import dev.incusspawn.util.OutputFormat;
+import dev.incusspawn.util.RootFile;
 import dev.incusspawn.util.TerminalLink;
 import dev.incusspawn.vm.VmManager;
 import dev.incusspawn.Platform;
@@ -762,12 +764,10 @@ class HostSetup {
 
     /** Whether the new rules reached {@code before.rules}. */
     private boolean writeBeforeRules(String content) {
-        try {
-            var tempFile = java.nio.file.Files.createTempFile("isx-before-rules-", ".tmp");
-            java.nio.file.Files.writeString(tempFile, content);
-            var copied = ran("sudo", "cp", tempFile.toString(), UfwCheck.BEFORE_RULES.toString());
-            java.nio.file.Files.deleteIfExists(tempFile);
-            return copied;
+        try (var staged = RootFile.stage(content)) {
+            if (runHostQuiet(staged.replaceKeepingMode(UfwCheck.BEFORE_RULES.toString())) == 0) return true;
+            BuildOutput.warn("isx could not write /etc/ufw/before.rules.");
+            return false;
         } catch (java.io.IOException e) {
             BuildOutput.warn("isx could not write /etc/ufw/before.rules.", fit(BaseCommand.failure(e) + "."));
             return false;
@@ -809,11 +809,8 @@ class HostSetup {
         if (!Files.isDirectory(readDir)) return;
         var confFile = confDir.resolve(NM_CONF_FILE);
         if (Files.exists(readDir.resolve(NM_CONF_FILE))) return;
-        Path tempFile = null;
         try {
-            tempFile = Files.createTempFile("isx-nm-veth-", ".conf");
-            Files.writeString(tempFile, NM_CONF);
-            if (installHostFile(tempFile, confFile.toString()) != 0) return;
+            if (installHostFile(NM_CONF, confFile.toString()) != 0) return;
             if (runHostQuiet("sudo", "nmcli", "general", "reload") != 0) {
                 BuildOutput.warn("New NetworkManager settings apply at the next reboot.",
                         fit("They keep NetworkManager off the network devices of " + init.machines() + ". isx wrote them to "
@@ -824,20 +821,18 @@ class HostSetup {
         } catch (IOException e) {
             BuildOutput.warn("NetworkManager may take over " + init.machines() + "' devices.",
                     fit("isx could not write the settings that keep it off them: " + BaseCommand.failure(e) + "."));
-        } finally {
-            if (tempFile != null) {
-                try { Files.deleteIfExists(tempFile); } catch (IOException ignored) {}
-            }
         }
     }
 
     /**
-     * Put a config file in place as root, world-readable like the rest of {@code /etc}. Not
-     * {@code cp}: the source is a {@code 0600} temp file, and {@code cp} gives a new file the
-     * source's mode, so the next run could not read it back to see whether it changed (#821).
+     * Put a config file of isx's own in place as root, world-readable like the rest of {@code /etc}
+     * whatever mode an earlier release gave it, so the next run can read it back to see whether it
+     * changed (#821). It is renamed into place whole by root (design/host-files.md).
      */
-    private int installHostFile(Path source, String destination) {
-        return runHostQuiet("sudo", "install", "-m", "0644", source.toString(), destination);
+    private int installHostFile(String content, String destination) throws IOException {
+        try (var staged = RootFile.stage(content)) {
+            return runHostQuiet(staged.replace(destination, "0644"));
+        }
     }
 
     /**
@@ -878,9 +873,7 @@ class HostSetup {
             if (content.equals(readIfReadable(sysctlPath))) {
                 return;
             }
-            var tempFile = Files.createTempFile("isx-sysctl-", ".conf");
-            Files.writeString(tempFile, content);
-            if (installHostFile(tempFile, sysctlConf) != 0) {
+            if (installHostFile(content, sysctlConf) != 0) {
                 BuildOutput.warn(LIMITS_UNCHANGED, fit("isx could not write " + sysctlConf + "."));
             } else if (runHostQuiet("sudo", "sysctl", "-p", sysctlConf) != 0) {
                 BuildOutput.warn("File-watch and perf limits change at the next reboot.",
@@ -888,7 +881,6 @@ class HostSetup {
             } else {
                 BuildOutput.step(InitCommand.capitalized(init.machines()) + " may watch more files, and use perf.");
             }
-            Files.deleteIfExists(tempFile);
         } catch (IOException e) {
             BuildOutput.warn(LIMITS_UNCHANGED, fit("isx could not write " + sysctlConf + ": " + BaseCommand.failure(e) + "."));
         }
@@ -1102,15 +1094,9 @@ class HostSetup {
     /** Lifts the restriction a person agreed to lift: isx's file, then applied now. */
     void liftUserNamespaces() {
         try {
-            var tempFile = Files.createTempFile("isx-userns-", ".conf");
-            try {
-                Files.writeString(tempFile, USERNS_CONTENT);
-                if (installHostFile(tempFile, USERNS_CONF) != 0) {
-                    BuildOutput.warn(USERNS_KEPT, fit("isx could not write " + USERNS_CONF + "."));
-                    return;
-                }
-            } finally {
-                Files.deleteIfExists(tempFile);
+            if (installHostFile(USERNS_CONTENT, USERNS_CONF) != 0) {
+                BuildOutput.warn(USERNS_KEPT, fit("isx could not write " + USERNS_CONF + "."));
+                return;
             }
         } catch (IOException e) {
             BuildOutput.warn(USERNS_KEPT, fit("isx could not write " + USERNS_CONF + ": " + BaseCommand.failure(e) + "."));
@@ -1185,16 +1171,13 @@ class HostSetup {
         }
         var content = KSM_CONTENT;
         var confPath = init.hostFile(KSM_TMPFILES);
-        Path tempFile = null;
         try {
             // Also check the live value: a written config whose apply failed must be retried
             if (content.equals(readIfReadable(confPath))
                     && "1".equals(Files.readString(run).strip())) {
                 return;
             }
-            tempFile = Files.createTempFile("isx-ksm-", ".conf");
-            Files.writeString(tempFile, content);
-            if (installHostFile(tempFile, KSM_TMPFILES) != 0) {
+            if (installHostFile(content, KSM_TMPFILES) != 0) {
                 BuildOutput.warn("Kernel same-page merging stays off.",
                         fit("It saves memory for VMs (KSM). isx could not write " + KSM_TMPFILES + "."));
             } else if (runHostQuiet("sudo", "systemd-tmpfiles", "--create", KSM_TMPFILES) != 0) {
@@ -1206,10 +1189,6 @@ class HostSetup {
         } catch (IOException e) {
             BuildOutput.warn("Kernel same-page merging stays off.",
                     fit("It saves memory for VMs (KSM). isx could not turn it on: " + BaseCommand.failure(e) + "."));
-        } finally {
-            if (tempFile != null) {
-                try { Files.deleteIfExists(tempFile); } catch (IOException ignored) {}
-            }
         }
     }
 
@@ -2064,20 +2043,15 @@ class HostSetup {
             // unreadable (root-owned 0440) — fall through and (re)install
         }
 
-        try {
-            var tempFile = Files.createTempFile("isx-btrfs-sudoers-", ".tmp");
-            Files.writeString(tempFile, content);
+        try (var staged = RootFile.stage(content)) {
             // Validate before installing: a malformed sudoers file can lock the user out of sudo.
-            if (runHostQuiet("visudo", "-cf", tempFile.toString()) != 0) {
+            if (runHostQuiet("visudo", "-cf", staged.staged().toString()) != 0) {
                 BuildOutput.warn(DISK_USE_PARTIAL, fit("visudo refused the sudoers rule isx wrote to read the full disk use."));
-                Files.deleteIfExists(tempFile);
                 return;
             }
-            if (runHostQuiet("sudo", "install", "-m", "0440", "-o", "root", "-g", "root",
-                    tempFile.toString(), BTRFS_SUDOERS) == 0) {
+            if (runHostQuiet(staged.replace(BTRFS_SUDOERS, "0440")) == 0) {
                 BuildOutput.step("isx reads the disk use of templates without a password.");
             }
-            Files.deleteIfExists(tempFile);
         } catch (IOException e) {
             BuildOutput.warn(DISK_USE_PARTIAL, fit("isx could not write the sudoers rule that reads the full disk use: " + BaseCommand.failure(e) + "."));
         }
@@ -2230,7 +2204,7 @@ class HostSetup {
             var file = Environment.initBridgeMovedFile();
             Files.createDirectories(file.getParent());
             // An older move still unmade stays the one to undo: the redirect is still on that gateway
-            if (!Files.exists(file)) Files.writeString(file, from + "\n");
+            HostFile.at(file).durable().notFollowingLinks().ownerOnly().createOnce(from + "\n");
         } catch (IOException e) {
             BuildOutput.warn("Could not keep the bridge's old gateway: " + BaseCommand.failure(e),
                     "If this run stops before the redirect is moved, move it yourself from " + from + ".");

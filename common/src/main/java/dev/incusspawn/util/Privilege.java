@@ -48,7 +48,7 @@ public final class Privilege {
 
     /** Refuses {@code command} when it would elevate and this process may not. */
     public static void check(String... command) {
-        if (forbidden && elevates(List.of(command))) throw new Refused(String.join(" ", command));
+        if (forbidden && elevates(List.of(command))) throw new Refused(RootFile.shown(command));
     }
 
     /** {@link #check(String...)} for a command held as a list. */

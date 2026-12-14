@@ -41,6 +41,7 @@ Modules: `common` (shared code), `cli` (the `isx` binary), `proxy` (the `isx-pro
 - A command in a guest runs through `GuestExec`, which asks for `within(limit)` or `unbounded(why)` (`GuestExecGateTest`).
 - isx writes its own host files through `HostFile` (`HostFileGateTest`).
   Code that makes again a file others rely on must first prove it gone with `HostFile.isAbsent` or `readIfPresent`, never `Files.exists`.
+  A root-owned file goes through `RootFile`, never `sudo cp`, `sudo install` or `sudo tee` onto the target.
 - A test waits through `Eventually`, never a loop of its own that sleeps (`PollingLoopGateTest`).
 - Never write a model ID in source; it is declared in `common/src/main/resources/models.yaml`.
 - Base-image and tool checksums are taken from the publisher, never from a build log or another PR.
