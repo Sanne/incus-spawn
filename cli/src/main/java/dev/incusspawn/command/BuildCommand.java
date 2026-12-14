@@ -2965,6 +2965,13 @@ public class BuildCommand extends BaseCommand {
      */
     private void warnUnbranchable(Collection<String> templates, Map<String, ImageDef> defs) {
         if (!warnMissingAccounts) return;
+        warnMissing(templates, defs);
+        // Not again for a classic token the GitHub step just saved and warned of itself
+        if (!warnedOfClassicToken) warnOfAccounts(templates, defs);
+    }
+
+    /** {@link #warnUnbranchable}'s accounts that are missing, after asking for them. */
+    private void warnMissing(Collection<String> templates, Map<String, ImageDef> defs) {
         var missing = missingCredentials(templates, defs);
         if (missing == null) return;
         if (!missing.isEmpty() && asksForAccounts() && askedForMissing(missing)) {
@@ -2978,6 +2985,30 @@ public class BuildCommand extends BaseCommand {
                     .forEach(line -> lines.addAll(Lines.wrap(line, Lines.WIDTH - 2)));
             BuildOutput.warn(lines.getFirst(), lines.subList(1, lines.size()).toArray(String[]::new));
         });
+    }
+
+    /**
+     * Says what a tool of {@code templates} cannot do with an account it is given, though the
+     * build and the branch go ahead (#3211): Copilot CLI on a GitHub account holding a classic
+     * token. Each warning once, naming the templates it is said for.
+     */
+    private void warnOfAccounts(Collection<String> templates, Map<String, ImageDef> defs) {
+        Map<ToolSetup.CredentialWarning, List<String>> warnings;
+        try {
+            warnings = CredentialCheck.warningsByTemplate(SpawnConfig.load(), templates, defs, toolDefLoader.allToolSetups());
+        } catch (RuntimeException e) {
+            // Only advice, as the missing-credential check
+            ClientLog.warn("Account warning check skipped: " + e);
+            return;
+        }
+        warnAccounts(warnings);
+    }
+
+    /** Each of {@code warnings}, naming the templates it is said for, wrapped to init's frame. */
+    static void warnAccounts(Map<ToolSetup.CredentialWarning, List<String>> warnings) {
+        warnings.forEach((warning, names) -> Lines.warnWrapped(warning.message(),
+                Stream.concat(Stream.of("Templates that use it: " + String.join(", ", names) + "."),
+                        warning.details().stream()).toArray(String[]::new)));
     }
 
     /** Each credential {@code templates} lack, with the templates that need it; null when it cannot be told. */
@@ -2994,15 +3025,21 @@ public class BuildCommand extends BaseCommand {
 
     /** Asks for {@code missing}: whether any account was set up. A failed step does not stop the build. */
     private boolean askedForMissing(Map<CredentialCheck.Missing, List<String>> missing) {
+        var setup = accountSetup();
         try {
-            return accountSetup().askForMissing(missing);
+            return setup.askForMissing(missing);
         } catch (Exception e) {
             BuildOutput.warn("Account setup failed: " + e.getMessage(),
                     "The build goes on; 'isx account add' sets the account up later.");
             // Something may have been written before it failed
             return true;
+        } finally {
+            warnedOfClassicToken |= setup.credentials.warnedOfClassicToken;
         }
     }
+
+    /** Whether the GitHub step {@link #askedForMissing} ran warned of the classic token it saved. */
+    private boolean warnedOfClassicToken;
 
     /**
      * That {@code isx branch} refuses {@code refused} while {@code credential} is not configured,

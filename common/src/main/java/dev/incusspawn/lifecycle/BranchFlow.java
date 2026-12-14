@@ -431,6 +431,15 @@ public final class BranchFlow {
          * @return whether any account was set up, so the check is worth making again
          */
         boolean ask(String template, List<CredentialCheck.Missing> missing);
+
+        /**
+         * Whether asking already warned that a tool cannot use the credential it set up, as the
+         * GitHub step does for a classic token with Copilot CLI as the agent: the branch then
+         * does not say it again (#3211).
+         */
+        default boolean warnedOfAccounts() {
+            return false;
+        }
     }
 
     /**
@@ -533,6 +542,11 @@ public final class BranchFlow {
         }
         if (!credError.isEmpty()) {
             config = requireAccountsAfterAsking(missingAccounts, config, served, accounts, defs, loader);
+        }
+        // Once nothing else refuses the branch, and with what was just set up: an airgapped one
+        // reaches no account, so it is not checked
+        if (req.networkMode() != NetworkMode.AIRGAP && (missingAccounts == null || !missingAccounts.warnedOfAccounts())) {
+            warnOfAccounts(config, accounts, defs, loader.allToolSetups());
         }
         var defaults = defaultsFor(req.source(), sourceInstance, defs);
         return new Preflight(withMcpClient(req, defaults), defs, accounts.accounts(), accounts.origins(), config,
@@ -839,6 +853,42 @@ public final class BranchFlow {
         var template = definitions.get(inherited.template());
         if (template == null) return "";
         return CredentialCheck.check(config, template, definitions, selection, allTools, served);
+    }
+
+    /**
+     * Says what a tool of the branch cannot do with an account it is given, though nothing
+     * refuses it (#3211): Copilot CLI on a GitHub account holding a classic token.
+     */
+    private static void warnOfAccounts(SpawnConfig config, ResolvedAccounts accounts, Map<String, ImageDef> defs,
+                                       Map<String, ToolSetup> allTools) {
+        var inherited = accounts.inherited();
+        // The selection the branch is stamped with: --account on top of what it inherits
+        var branch = new Inherited(inherited.template(), accounts.accounts(), accounts.origins(), inherited.builtFrom());
+        List<ToolSetup.CredentialWarning> warnings;
+        try {
+            warnings = accountWarnings(config, branch, defs, allTools);
+        } catch (RuntimeException e) {
+            // Only advice, as at build and account change: it never refuses the branch
+            dev.incusspawn.ClientLog.warn("Account warning check skipped: " + e);
+            return;
+        }
+        for (var warning : warnings) {
+            BuildOutput.warn(lines(warning.message()),
+                    warning.details().stream().map(TerminalText::lines).toArray(TerminalText[]::new));
+        }
+    }
+
+    /**
+     * What the tools of the template {@code inherited} names, as it was built, say of the
+     * accounts {@code inherited} selects ({@link CredentialCheck#warnings}); empty when nothing.
+     */
+    public static List<ToolSetup.CredentialWarning> accountWarnings(SpawnConfig config, Inherited inherited,
+                                                                    Map<String, ImageDef> defs,
+                                                                    Map<String, ToolSetup> allTools) {
+        var definitions = builtFrom(inherited, defs);
+        var template = definitions.get(inherited.template());
+        if (template == null) return List.of();
+        return CredentialCheck.warnings(config, template, definitions, inherited.accounts(), allTools);
     }
 
     /**

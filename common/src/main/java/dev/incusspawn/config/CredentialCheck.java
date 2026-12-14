@@ -300,20 +300,66 @@ public final class CredentialCheck {
         };
     }
 
-    /** What is missing, and the namespaces that are the parent instance's instead. */
-    private record Gaps(List<Missing> missing, List<String> inherited) {}
-
-    private static Gaps gaps(JqValue tree, Map<String, ToolSetup> owners, SpawnConfig config, ImageDef template, Map<String, ImageDef> allDefs,
-                             Map<String, String> selection, Map<String, ToolSetup> allTools,
-                             Map<String, ToolSetup> served, java.util.function.Supplier<Map<String, ToolSetup>> trusted) {
-        // Every tool the chain lists, leaf first; their parameters are folded below (ChainParameters)
+    /**
+     * Every tool the chain lists, leaf first, with what each requires; their parameters are
+     * folded by the caller (ChainParameters).
+     */
+    private static LinkedHashSet<String> chainTools(ImageDef template, Map<String, ImageDef> allDefs,
+                                                    Map<String, ToolSetup> allTools) {
         var toolRefs = new LinkedHashSet<String>();
         for (var layer : ImageDef.chain(template, allDefs).reversed()) {
             for (var toolRef : layer.getTools()) toolRefs.add(toolRef.getName());
         }
         var tools = new LinkedHashSet<String>();
         toolRefs.forEach(name -> ToolSetup.addWithRequires(name, allTools, tools));
+        return tools;
+    }
 
+    /**
+     * What the template's tools say of the accounts {@code selection} resolves to, though nothing
+     * refuses them ({@link ToolSetup#credentialWarning}), each once; empty when nothing.
+     */
+    public static List<ToolSetup.CredentialWarning> warnings(SpawnConfig config, ImageDef template,
+                                                             Map<String, ImageDef> allDefs,
+                                                             Map<String, String> selection,
+                                                             Map<String, ToolSetup> allTools) {
+        var warnings = new LinkedHashSet<ToolSetup.CredentialWarning>();
+        for (var name : chainTools(template, allDefs, allTools)) {
+            var tool = allTools.get(name);
+            if (tool == null) continue;
+            var warning = tool.credentialWarning(config, selection);
+            if (warning != null) warnings.add(warning);
+        }
+        return List.copyOf(warnings);
+    }
+
+    /**
+     * {@link #warnings} for each of {@code templates}, at the accounts its definition selects,
+     * mapped to the templates it is said for, in the order given.
+     */
+    public static Map<ToolSetup.CredentialWarning, List<String>> warningsByTemplate(SpawnConfig config,
+                                                                                    Collection<String> templates,
+                                                                                    Map<String, ImageDef> allDefs,
+                                                                                    Map<String, ToolSetup> allTools) {
+        var byWarning = new LinkedHashMap<ToolSetup.CredentialWarning, List<String>>();
+        for (var name : templates) {
+            var template = allDefs.get(name);
+            if (template == null) continue;
+            var selection = ImageDef.resolveAccounts(template, allDefs);
+            for (var warning : warnings(config, template, allDefs, selection, allTools)) {
+                byWarning.computeIfAbsent(warning, w -> new ArrayList<>()).add(name);
+            }
+        }
+        return byWarning;
+    }
+
+    /** What is missing, and the namespaces that are the parent instance's instead. */
+    private record Gaps(List<Missing> missing, List<String> inherited) {}
+
+    private static Gaps gaps(JqValue tree, Map<String, ToolSetup> owners, SpawnConfig config, ImageDef template, Map<String, ImageDef> allDefs,
+                             Map<String, String> selection, Map<String, ToolSetup> allTools,
+                             Map<String, ToolSetup> served, java.util.function.Supplier<Map<String, ToolSetup>> trusted) {
+        var tools = chainTools(template, allDefs, allTools);
         var secretsOf = new LinkedHashSet<>(tools);
         // Each missing credential once, with the notes of the tools that need it
         var missing = new LinkedHashMap<Missing, List<String>>();

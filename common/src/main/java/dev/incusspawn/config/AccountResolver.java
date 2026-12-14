@@ -181,6 +181,19 @@ public final class AccountResolver {
         return effectiveAccount(config.tree(), namespace, shapeOf(config, namespace), selected);
     }
 
+    /**
+     * As {@link #effectiveAccount(SpawnConfig, String, String)}, with {@code ""} for a pin that
+     * no longer resolves as well as for none: for advice comparing two states, which must not
+     * fail on a stale pin the refusing checks report themselves.
+     */
+    public static String effectiveAccountOrNone(SpawnConfig config, String namespace, String selected) {
+        try {
+            return effectiveAccount(config, namespace, selected);
+        } catch (UnknownAccountException e) {
+            return "";
+        }
+    }
+
     /** @see #accountNames(JqValue, String, AccountShape) */
     public static List<String> accountNames(SpawnConfig config, String namespace) {
         return accountNames(config.tree(), namespace, shapeOf(config, namespace));

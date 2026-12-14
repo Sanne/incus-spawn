@@ -252,6 +252,23 @@ public interface ToolSetup {
     record Remedy(String command, java.util.List<String> notes) {}
 
     /**
+     * What this tool cannot do with the account {@code selection} resolves its credential to,
+     * when other tools can and so nothing refuses it; {@code null} when nothing. Copilot CLI does
+     * not take a classic GitHub token, which Git and gh do (#3211). Said at build, branch and
+     * account change, never a refusal: the account stays in use.
+     */
+    default CredentialWarning credentialWarning(dev.incusspawn.config.SpawnConfig config,
+                                                java.util.Map<String, String> selection) {
+        return null;
+    }
+
+    /**
+     * A warning about an account of {@code namespace}: its line and its advice, one sentence
+     * each, as {@code BuildOutput.warn} takes them.
+     */
+    record CredentialWarning(String namespace, String message, java.util.List<String> details) {}
+
+    /**
      * Why this tool, for a template that sets {@code resolvedParams}, needs the credential
      * {@link #credentialProblem} names, and what would do instead; an empty list when that goes
      * without saying (a blank sentence counts as none). Pi spends Claude's account only because of its provider, so it says so and

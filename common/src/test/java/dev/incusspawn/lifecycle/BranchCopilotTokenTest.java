@@ -1,0 +1,121 @@
+package dev.incusspawn.lifecycle;
+
+import dev.incusspawn.config.ImageDef;
+import dev.incusspawn.config.NetworkMode;
+import dev.incusspawn.config.SpawnConfig;
+import dev.incusspawn.incus.FakeIncusDaemon;
+import dev.incusspawn.incus.Metadata;
+import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.RecordingOutput;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+
+import java.nio.file.Files;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * A branch whose template has Copilot CLI, on a GitHub account holding a classic token, is
+ * warned about and still made (#3211): Git and gh take the token, Copilot CLI does not.
+ */
+@ExtendWith({TempHome.class, LinuxBranching.class})
+class BranchCopilotTokenTest {
+
+    @BeforeEach
+    void setUp() throws Exception {
+        var configDir = SpawnConfig.configDir();
+        Files.createDirectories(configDir);
+        Files.writeString(configDir.resolve("config.yaml"), """
+                github:
+                  accounts:
+                    classic: { token: "ghp_classic" }
+                    fine: { token: "github_pat_fine" }
+                  default: classic
+                """);
+    }
+
+    /** The warnings that name Copilot CLI, from a preflight of a full-network branch of {@code tpl-cop}. */
+    private static List<String> copilotWarnings(List<String> accountOverrides) throws Exception {
+        return copilotWarnings(accountOverrides, null);
+    }
+
+    private static List<String> copilotWarnings(List<String> accountOverrides,
+                                                BranchFlow.MissingAccounts missingAccounts) throws Exception {
+        var daemon = new FakeIncusDaemon().container("tpl-cop",
+                Map.of(Metadata.TYPE, Metadata.TYPE_BASE, Metadata.PROFILE, "tpl-cop"));
+        var defs = Map.of("tpl-cop", ImageDef.parseYaml("name: tpl-cop\ntools: [copilot]\n"));
+        var request = new BranchFlow.Request("tpl-cop", "cop-1", false, false, NetworkMode.FULL,
+                null, null, null, null, accountOverrides, false, Map.of());
+        var out = new RecordingOutput();
+        var original = BranchFlow.proxyHealthCheck;
+        BranchFlow.proxyHealthCheck = (i, bridge) -> true;
+        try (var ignored = BuildOutput.bind(out)) {
+            BranchFlow.preflight(daemon.client(), request, defs, missingAccounts);
+        } finally {
+            BranchFlow.proxyHealthCheck = original;
+        }
+        return out.events(RecordingOutput.Kind.WARN).stream()
+                .map(RecordingOutput.Event::msg).filter(m -> m.contains("Copilot CLI")).toList();
+    }
+
+    @Test
+    void aBranchOnAClassicTokenIsWarnedAbout() throws Exception {
+        var warnings = copilotWarnings(List.of());
+        assertEquals(1, warnings.size(), warnings.toString());
+        assertTrue(warnings.getFirst().contains("'classic'"), warnings.getFirst());
+    }
+
+    @Test
+    void aBranchMovedOffTheClassicTokenIsNotWarnedAbout() throws Exception {
+        assertEquals(List.of(), copilotWarnings(List.of("github=fine")));
+    }
+
+    @Test
+    void aBranchMovedOntoTheClassicTokenIsWarnedAbout() throws Exception {
+        Files.writeString(SpawnConfig.configDir().resolve("config.yaml"), """
+                github:
+                  accounts:
+                    classic: { token: "ghp_classic" }
+                    fine: { token: "github_pat_fine" }
+                  default: fine
+                """);
+        assertEquals(1, copilotWarnings(List.of("github=classic")).size());
+    }
+
+    /** A stand-in for the GitHub step a branch asks for its missing account: it saves a classic token. */
+    private static BranchFlow.MissingAccounts givingAClassicToken(boolean stepWarned) {
+        return new BranchFlow.MissingAccounts() {
+            @Override
+            public boolean ask(String template, List<dev.incusspawn.config.CredentialCheck.Missing> missing) {
+                try {
+                    Files.writeString(SpawnConfig.configDir().resolve("config.yaml"), "github:\n  token: \"ghp_given\"\n");
+                } catch (java.io.IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
+                return true;
+            }
+
+            @Override
+            public boolean warnedOfAccounts() {
+                return stepWarned;
+            }
+        };
+    }
+
+    /** The step that set the account up warned of its classic token: the branch does not say it again. */
+    @Test
+    void aClassicTokenTheAskingWarnedOfIsNotWarnedOfAgain() throws Exception {
+        Files.writeString(SpawnConfig.configDir().resolve("config.yaml"), "{}\n");
+        assertEquals(List.of(), copilotWarnings(List.of(), givingAClassicToken(true)));
+    }
+
+    @Test
+    void aClassicTokenTheAskingDidNotWarnOfIsWarnedOf() throws Exception {
+        Files.writeString(SpawnConfig.configDir().resolve("config.yaml"), "{}\n");
+        assertEquals(1, copilotWarnings(List.of(), givingAClassicToken(false)).size());
+    }
+}

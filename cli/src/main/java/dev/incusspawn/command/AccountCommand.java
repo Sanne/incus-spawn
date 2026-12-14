@@ -468,6 +468,10 @@ public class AccountCommand extends BaseCommand {
      * credential. Declining is not an error.
      */
     static int remove(CredentialSetup setup, SpawnConfig config, String spec, boolean yes, Prompts prompts) {
+        return warningOfMoves(() -> removeAsked(setup, config, spec, yes, prompts));
+    }
+
+    private static int removeAsked(CredentialSetup setup, SpawnConfig config, String spec, boolean yes, Prompts prompts) {
         var named = named(config, spec);
         if (named == null) return 1;
         if (prompts == null && !yes) {
@@ -505,6 +509,22 @@ public class AccountCommand extends BaseCommand {
      * changing whose account they spend is never done unasked.
      */
     static int makeDefault(CredentialSetup setup, SpawnConfig config, String spec, Prompts prompts) {
+        return warningOfMoves(() -> makeDefaultAsked(setup, config, spec, prompts));
+    }
+
+    /**
+     * Runs {@code change}, then names the templates whose tool cannot use the account the change
+     * moved them onto, as {@code isx account add} does (#3211): moving or removing the default
+     * moves every template and instance that follows it.
+     */
+    private static int warningOfMoves(java.util.function.IntSupplier change) {
+        var before = SpawnConfig.load();
+        var exit = change.getAsInt();
+        InitCommand.warnOfChangedAccounts(before);
+        return exit;
+    }
+
+    private static int makeDefaultAsked(CredentialSetup setup, SpawnConfig config, String spec, Prompts prompts) {
         var named = named(config, spec);
         if (named == null) return 1;
         var namespace = named.namespace();

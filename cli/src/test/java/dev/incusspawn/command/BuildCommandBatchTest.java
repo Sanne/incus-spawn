@@ -684,6 +684,55 @@ class BuildCommandBatchTest {
         assertFalse(ran.getFirst().warnMissingAccounts);
     }
 
+    /**
+     * A build of a Copilot CLI template at a terminal, whose missing GitHub account is "set up"
+     * with a classic token by a stand-in for the GitHub step, which says whether it warned of it.
+     */
+    private void copilotTemplateGivenAClassicToken(boolean stepWarned) throws Exception {
+        allToolSetups = builtInTools();
+        extraDefs.put("tpl-cop", ImageDef.parseYaml("name: tpl-cop\nparent: tpl-base\ntools: [gh, copilot]\n"));
+        builtAt(Map.of("tpl-base", "2026-10-01T09:00:00"));
+        var setup = new InitCommand() {
+            @Override
+            Prompts prompts() {
+                return new ScriptedPrompts();
+            }
+
+            @Override
+            boolean askForMissing(Map<dev.incusspawn.config.CredentialCheck.Missing, List<String>> missing) throws Exception {
+                IsolatedHome.seed("github:\n  token: \"ghp_classic\"\n");
+                credentials.warnedOfClassicToken = stepWarned;
+                return true;
+            }
+        };
+        onLoader = c -> {
+            c.yes = false;
+            doReturn(setup).when(c).accountSetup();
+        };
+    }
+
+    /** The GitHub step warned of the classic token it just saved: the build does not say it again (#3211). */
+    @Test
+    void aClassicTokenTheGitHubStepWarnedOfIsNotWarnedOfAgain() throws Exception {
+        copilotTemplateGivenAClassicToken(true);
+
+        assertEquals(0, build("tpl-cop"));
+
+        assertEquals(List.of("tpl-cop"), built);
+        assertTrue(warnings.stream().noneMatch(w -> w.contains("Copilot CLI")), warnings::toString);
+    }
+
+    /** Otherwise the build names the templates whose Copilot CLI cannot use the token (#3211). */
+    @Test
+    void aClassicTokenTheGitHubStepDidNotWarnOfIsWarnedOf() throws Exception {
+        copilotTemplateGivenAClassicToken(false);
+
+        assertEquals(0, build("tpl-cop"));
+
+        assertEquals(1, warnings.stream().filter(w -> w.contains("Copilot CLI does not take the token of GitHub account 'default'")).count(),
+                warnings::toString);
+    }
+
     /** {@code --yes} is a build nobody watches: nothing is asked. */
     @Test
     void withYesNothingIsAsked() throws Exception {

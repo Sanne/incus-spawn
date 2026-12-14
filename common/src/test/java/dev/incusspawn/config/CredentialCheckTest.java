@@ -725,4 +725,51 @@ class CredentialCheckTest {
         withSecretFile(dir, true, () ->
                 assertEquals("", check("{}", piTemplate("vertex"), Map.of("claude", "inherit"))));
     }
+
+    // --- Copilot CLI on a GitHub account holding a classic token (#3211): warned, never refused
+
+    private static final String GITHUB_CLASSIC_AND_FINE = """
+            github:
+              accounts:
+                classic: { token: "ghp_classic" }
+                fine: { token: "github_pat_fine" }
+              default: classic
+            """;
+
+    private static List<String> warnings(String templateYaml, Map<String, String> selection) throws Exception {
+        var config = Jjq.spawnConfig(GITHUB_CLASSIC_AND_FINE);
+        return CredentialCheck.warnings(config, ImageDef.parseYaml(templateYaml), Map.of(), selection, tools())
+                .stream().map(ToolSetup.CredentialWarning::message).toList();
+    }
+
+    @Test
+    void copilotOnAClassicTokenIsWarnedAboutNamingTheAccount() throws Exception {
+        var warnings = warnings(template("[copilot]"), Map.of());
+        assertEquals(1, warnings.size(), warnings.toString());
+        assertTrue(warnings.getFirst().contains("'classic'"), warnings.getFirst());
+        assertEquals("", check(GITHUB_CLASSIC_AND_FINE, template("[copilot]")), "the token stays in use: nothing refuses it");
+    }
+
+    @Test
+    void copilotIsWarnedAboutTheAccountTheSelectionPins() throws Exception {
+        assertEquals(List.of(), warnings(template("[copilot]"), Map.of("github", "fine")));
+    }
+
+    @Test
+    void aClassicTokenWithoutCopilotIsNotWarnedAbout() throws Exception {
+        assertEquals(List.of(), warnings(template("[gh]"), Map.of()));
+    }
+
+    @Test
+    void warningsByTemplateNamesEachTemplateItIsSaidFor() throws Exception {
+        var config = Jjq.spawnConfig(GITHUB_CLASSIC_AND_FINE);
+        var defs = new LinkedHashMap<String, ImageDef>();
+        defs.put("tpl-a", ImageDef.parseYaml("name: tpl-a\ntools: [copilot]\n"));
+        defs.put("tpl-b", ImageDef.parseYaml("name: tpl-b\ntools: [copilot]\naccounts: {github: fine}\n"));
+        defs.put("tpl-c", ImageDef.parseYaml("name: tpl-c\ntools: [copilot]\n"));
+        var byWarning = CredentialCheck.warningsByTemplate(config, defs.keySet(), defs, tools());
+        assertEquals(1, byWarning.size(), byWarning.toString());
+        assertEquals(List.of("tpl-a", "tpl-c"), byWarning.values().iterator().next());
+        assertEquals("github", byWarning.keySet().iterator().next().namespace());
+    }
 }
