@@ -1,5 +1,7 @@
 package dev.incusspawn.incus;
 
+import static dev.incusspawn.util.TerminalText.lines;
+
 import dev.incusspawn.config.Jjq;
 import io.hyperfoil.tools.jjq.value.JqArray;
 import io.hyperfoil.tools.jjq.value.JqObject;
@@ -2135,7 +2137,7 @@ class IncusApi {
                     }
                     var lost = lostOperation(exec, waitResp.statusCode());
                     LAST_EXEC_FAILURE.set(lost);
-                    BuildOutput.warn(lost);
+                    BuildOutput.warn(lines(lost));
                     return -1;
                 }
                 var meta = waitResp.body().getField("metadata");
@@ -2150,7 +2152,7 @@ class IncusApi {
             var timedOut = "exec operation timed out after "
                     + MAX_EXEC_WAIT_SECONDS + "s on " + opPath + " — exit code unknown";
             LAST_EXEC_FAILURE.set(timedOut);
-            BuildOutput.warn(timedOut);
+            BuildOutput.warn(lines(timedOut));
             return -1;
         } finally {
             // Bounded, whatever ends the wait before the command was reported finished -- a /wait

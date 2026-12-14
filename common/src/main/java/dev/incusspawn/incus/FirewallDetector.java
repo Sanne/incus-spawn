@@ -1,5 +1,7 @@
 package dev.incusspawn.incus;
 
+import static dev.incusspawn.util.TerminalText.lines;
+
 import dev.incusspawn.util.BuildOutput;
 
 import java.io.IOException;
@@ -81,7 +83,7 @@ public final class FirewallDetector {
      * long-running TUI stops being told it is stopped, and so does one whose probe could not run.
      */
     public static boolean warnIfNotRunning() {
-        return warnIfNotRunning(BuildOutput::warnBanner);
+        return warnIfNotRunning((title, diagnostic) -> BuildOutput.warnBanner(lines(title), lines(diagnostic)));
     }
 
     /**

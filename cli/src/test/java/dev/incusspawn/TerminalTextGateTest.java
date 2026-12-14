@@ -62,6 +62,11 @@ class TerminalTextGateTest {
     static final List<String> MIGRATED = List.of(
             "../common/src/main/java/dev/incusspawn/vm/",
             "../common/src/main/java/dev/incusspawn/lifecycle/",
+            "../common/src/main/java/dev/incusspawn/incus/",
+            "../common/src/main/java/dev/incusspawn/git/",
+            "../common/src/main/java/dev/incusspawn/ssh/",
+            "../common/src/main/java/dev/incusspawn/config/",
+            "../common/src/main/java/dev/incusspawn/tool/",
             "src/main/java/dev/incusspawn/command/VmCommand.java");
 
     /** The methods of {@code Output} and {@code BuildOutput} that draw a message they are given. */

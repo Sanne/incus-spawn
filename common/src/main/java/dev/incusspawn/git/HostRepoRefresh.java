@@ -1,9 +1,15 @@
 package dev.incusspawn.git;
 
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.lines;
+import static dev.incusspawn.util.TerminalText.number;
+
 import dev.incusspawn.config.GitTransferConfig;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.util.TerminalProgress;
 
 import java.nio.file.Files;
@@ -43,7 +49,8 @@ public final class HostRepoRefresh {
         var toFetch = checkoutsToFetch(repos, depths, config);
         if (toFetch.isEmpty()) return;
 
-        try (var ignored = BuildOutput.section("Refreshing " + toFetch.size() + " host " + (toFetch.size() == 1 ? "repo:" : "repos:"))) {
+        try (var ignored = BuildOutput.section(format(toFetch.size() == 1 ? "Refreshing %s host repo:" : "Refreshing %s host repos:",
+                number(toFetch.size())))) {
             fetchInParallel(toFetch, config.gitTransfer());
         }
     }
@@ -62,7 +69,7 @@ public final class HostRepoRefresh {
             try {
                 hostPath = GitRemoteUtils.resolveHostRepoPath(repoName, repo.getUrl(), config);
             } catch (IllegalStateException e) {
-                BuildOutput.warn(e.getMessage());
+                BuildOutput.warn(lines(e.getMessage()));
                 continue;
             }
 
@@ -71,7 +78,7 @@ public final class HostRepoRefresh {
                 if (remoteName != null) {
                     toFetch.add(new FetchTask(repoName, hostPath, remoteName, managedDepth(hostPath), depth));
                 } else {
-                    BuildOutput.note("Host repo " + hostPath + " has no remote matching " + repo.getUrl() + ", skipping.");
+                    BuildOutput.note(format("Host repo %s has no remote matching %s, skipping.", line(hostPath), line(repo.getUrl())));
                 }
             }
         }
@@ -104,7 +111,7 @@ public final class HostRepoRefresh {
                             if (!live && now >= nextHeartbeat[0]) {
                                 nextHeartbeat[0] = now + HEARTBEAT_NANOS; // after a gap, one line rather than a burst
                                 synchronized (reporting) {
-                                    BuildOutput.step("Still fetching " + task.repoName() + " (" + shown + ")");
+                                    BuildOutput.step(format("Still fetching %s (%s)", line(task.repoName()), line(shown)));
                                 }
                             }
                         });
@@ -161,8 +168,8 @@ public final class HostRepoRefresh {
     /** How a fetch ended, off a terminal: nothing animated said it. */
     static void reportPlain(FetchTask task, TaskProgress progress) {
         if (progress.state() == FetchState.DONE) {
-            BuildOutput.step("Fetched " + task.repoName() + " (" + task.hostPath() + ")"
-                    + (progress.detail() == null ? "" : " in " + progress.detail()));
+            var fetched = format("Fetched %s (%s)", line(task.repoName()), line(task.hostPath()));
+            BuildOutput.step(progress.detail() == null ? fetched : format("%s in %s", fetched, line(progress.detail())));
         } else {
             warnFailed(task, progress);
         }
@@ -171,8 +178,9 @@ public final class HostRepoRefresh {
     /** isx's reason on the warning's line, its explanation and Git's quoted output under it. */
     static void warnFailed(FetchTask task, TaskProgress progress) {
         var detail = progress.detail() == null || progress.detail().isEmpty() ? "" : " (" + progress.detail() + ")";
-        BuildOutput.warn("Could not fetch " + task.repoName() + " at " + task.hostPath() + detail
-                + ", so its checkout stays as it was", progress.details().toArray(String[]::new));
+        BuildOutput.warn(format("Could not fetch %s at %s%s, so its checkout stays as it was",
+                        line(task.repoName()), line(task.hostPath()), line(detail)),
+                progress.details().stream().map(TerminalText::line).toArray(TerminalText[]::new));
     }
 
     static List<ImageDef.RepoEntry> deduplicateByUrl(List<ImageDef.RepoEntry> repos) {

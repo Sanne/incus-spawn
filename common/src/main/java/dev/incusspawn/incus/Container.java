@@ -3,6 +3,7 @@ package dev.incusspawn.incus;
 import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Output;
+import dev.incusspawn.util.TerminalText;
 
 import java.time.Duration;
 import java.util.function.Supplier;
@@ -89,15 +90,15 @@ public class Container {
      * keeps what the warning's {@link BuildOutput#FAILED_OUTPUT_LINES} leave out, scrubbed as the
      * output was printed and as it is shown ({@link SecretRedactor#scrubGuest}, #1878).
      */
-    public static IncusException failed(Output out, String title, String message, IncusClient.ExecResult result) {
-        var lines = BuildOutput.guestLines(result.stdout(), result.stderr());
+    public static IncusException failed(Output out, TerminalText title, String message, IncusClient.ExecResult result) {
+        var lines = TerminalText.guestLines(result.stdout(), result.stderr());
         var failure = new IncusException(message);
         if (lines.length == 0) return failure;
-        out.warn(title, BuildOutput.lastOf(lines));
+        out.warn(title, TerminalText.lastOf(lines));
         // Under its title, and set apart from the diagnostics the failure report adds after it
         var streams = BuildOutput.guestStreams(result.stdout(), result.stderr());
         var printed = new String[streams.length + 1];
-        printed[0] = title + "\n";
+        printed[0] = title.text() + "\n";
         System.arraycopy(streams, 0, printed, 1, streams.length);
         return failure.withStepOutput(SecretRedactor.scrubGuest(printed) + "\n");
     }
@@ -179,7 +180,7 @@ public class Container {
     /** Throws {@link #failed} for a result that did not succeed. */
     private void requireSuccess(IncusClient.ExecResult result, String failureMessage) {
         if (!result.success()) {
-            throw failed(out, "The failed command printed:", failureMessage + " (exit code " + result.exitCode() + ")", result);
+            throw failed(out, TerminalText.literal("The failed command printed:"), failureMessage + " (exit code " + result.exitCode() + ")", result);
         }
     }
 

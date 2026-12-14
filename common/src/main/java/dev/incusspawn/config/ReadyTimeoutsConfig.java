@@ -1,5 +1,9 @@
 package dev.incusspawn.config;
 
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.number;
+
 import dev.incusspawn.Warnings;
 import dev.incusspawn.incus.IncusClient.ReadyTimeouts;
 
@@ -65,8 +69,8 @@ public record ReadyTimeoutsConfig(String container, String vm, String proxy) {
         if (proxy == null) return defaultSeconds;
         var parsed = ArtifactCacheConfig.parseDuration(proxy);
         if (parsed == null) {
-            Warnings.warn("ready-timeouts.proxy in config.yaml is '" + dev.incusspawn.util.OutputFormat.oneLine(String.valueOf(proxy)) + "', which is not a duration,"
-                    + " so isx waits the default " + defaultSeconds + "s. Write it with a unit: 30s, 1m or 2h.");
+            Warnings.warn(format("ready-timeouts.proxy in config.yaml is '%s', which is not a duration,"
+                    + " so isx waits the default %ss. Write it with a unit: 30s, 1m or 2h.", line(proxy), number(defaultSeconds)));
             return defaultSeconds;
         }
         long seconds = parsed.toSeconds();

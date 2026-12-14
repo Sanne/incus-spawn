@@ -1,5 +1,9 @@
 package dev.incusspawn.incus;
 
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.lines;
+
 import dev.incusspawn.Platform;
 import dev.incusspawn.util.BuildOutput;
 
@@ -73,8 +77,8 @@ public final class PoolSpace {
                     + (consequence != null ? ", and " + consequence : "") + ". " + remedy(macOS) + "."
                     + (macOS ? " The space a delete frees can take up to about five minutes to show as free." : "");
         }
-        BuildOutput.warn("The storage pool '" + pool + "' has only " + free(usage) + ".",
-                remedy(macOS) + (consequence != null ? ", before it fills: " + consequence + "." : ", before it fills."));
+        BuildOutput.warn(format("The storage pool '%s' has only %s.", line(pool), line(free(usage))),
+                lines(remedy(macOS) + (consequence != null ? ", before it fills: " + consequence + "." : ", before it fills.")));
         return null;
     }
 

@@ -11,6 +11,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
 import static dev.incusspawn.incus.Container.shellQuote;
 
 public class GhSetup implements ToolSetup {
@@ -205,9 +207,8 @@ public class GhSetup implements ToolSetup {
                 }
                 throw held;
             } catch (IncusException e) {
-                dev.incusspawn.Warnings.warn("Could not read the GitHub account's login, so the remotes whose URL names it"
-                        + " keep " + dev.incusspawn.git.RepoRemotes.LOGIN + ": "
-                        + dev.incusspawn.util.OutputFormat.oneLine(e.getMessage()));
+                dev.incusspawn.Warnings.warn(format("Could not read the GitHub account's login, so the remotes whose URL names it"
+                        + " keep " + dev.incusspawn.git.RepoRemotes.LOGIN + ": %s", line(e.getMessage())));
             }
             fillLoginRemotes(container, login);
         }
@@ -228,8 +229,8 @@ public class GhSetup implements ToolSetup {
             // A guest that held it: left unstamped, so the next start fills them again
             throw held;
         } catch (IncusException e) {
-            dev.incusspawn.Warnings.warn("Could not set the remotes whose URL names the GitHub account's login: "
-                    + dev.incusspawn.util.OutputFormat.oneLine(e.getMessage()));
+            dev.incusspawn.Warnings.warn(format("Could not set the remotes whose URL names the GitHub account's login: %s",
+                    line(e.getMessage())));
         }
     }
 

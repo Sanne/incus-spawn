@@ -1,5 +1,9 @@
 package dev.incusspawn.config;
 
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.lines;
+
 import dev.incusspawn.Warnings;
 import dev.incusspawn.incus.InstanceNames;
 import dev.incusspawn.incus.MachineType;
@@ -683,7 +687,7 @@ public class ImageDef extends DefinitionOrigin {
     public static List<ImageDef> ancestors(ImageDef start, Map<String, ImageDef> defs) {
         var result = new ArrayList<ImageDef>();
         var cycle = walkParents(start, defs, result);
-        if (cycle != null) Warnings.warn(cycle + "; every chain through it stops before repeating a layer");
+        if (cycle != null) Warnings.warn(format("%s; every chain through it stops before repeating a layer", line(cycle)));
         return result;
     }
 
@@ -1063,11 +1067,16 @@ public class ImageDef extends DefinitionOrigin {
         return loadAll(SpawnConfig.load().getSearchPaths(), warnings);
     }
 
+    /** A warning of loading definitions, which quotes file names and their contents. */
+    private static void warn(String warning) {
+        Warnings.warn(lines(warning));
+    }
+
     /**
      * Load all image definitions with explicit search paths.
      */
     static Map<String, ImageDef> loadAll(List<String> searchPaths) {
-        return loadAll(searchPaths, Warnings::warn);
+        return loadAll(searchPaths, ImageDef::warn);
     }
 
     static Map<String, ImageDef> loadAll(List<String> searchPaths, Consumer<String> warnings) {
@@ -1098,7 +1107,7 @@ public class ImageDef extends DefinitionOrigin {
      * aborts on a conflict; the TUI shows a warning but still lists templates).
      */
     public static LayeredDefinitions<ImageDef> loadAllWithConflicts() {
-        return loadAllWithConflicts(SpawnConfig.load().getSearchPaths(), Warnings::warn);
+        return loadAllWithConflicts(SpawnConfig.load().getSearchPaths(), ImageDef::warn);
     }
 
     /**
@@ -1109,8 +1118,8 @@ public class ImageDef extends DefinitionOrigin {
      * parent of an approved template.
      */
     public static Map<String, ImageDef> loadTrusted() {
-        // Warnings.warn: a long-lived isx mcp loads these on every call, and a conflict is news once.
-        return loadAllWithConflicts(SpawnConfig.load().getSearchPaths(), Warnings::warn, false, true).defs();
+        // ImageDef::warn, through Warnings.warn: a long-lived isx mcp loads these on every call, and a conflict is news once.
+        return loadAllWithConflicts(SpawnConfig.load().getSearchPaths(), ImageDef::warn, false, true).defs();
     }
 
     /** {@link #loadTrusted()}, with what it would warn of handed to {@code warnings}: init plans while a question is on screen. */
@@ -1123,7 +1132,7 @@ public class ImageDef extends DefinitionOrigin {
      * what {@code isx update-base} pins a release of.
      */
     public static Map<String, ImageDef> loadTrustedUnpinned() {
-        return loadAllWithConflicts(SpawnConfig.load().getSearchPaths(), Warnings::warn, false, false).defs();
+        return loadAllWithConflicts(SpawnConfig.load().getSearchPaths(), ImageDef::warn, false, false).defs();
     }
 
     static LayeredDefinitions<ImageDef> loadAllWithConflicts(List<String> searchPaths, Consumer<String> warnings) {

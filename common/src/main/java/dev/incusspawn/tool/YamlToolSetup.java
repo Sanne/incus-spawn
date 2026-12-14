@@ -1,5 +1,8 @@
 package dev.incusspawn.tool;
 
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+
 import dev.incusspawn.FileTrees;
 import dev.incusspawn.config.EnvEntry;
 import dev.incusspawn.config.HostResourceSetup;
@@ -170,8 +173,8 @@ public class YamlToolSetup implements ToolSetup {
             if (exported.contains(placeholder.env())) {
                 own.add(placeholder);
             } else {
-                dev.incusspawn.Warnings.warn("The tool " + name() + " declares " + placeholder.env()
-                        + " as a credential placeholder but does not export it, so the proxy does not add that credential.");
+                dev.incusspawn.Warnings.warn(format("The tool %s declares %s as a credential placeholder but does not export it,"
+                        + " so the proxy does not add that credential.", line(name()), line(placeholder.env())));
             }
         }
         return own;
@@ -196,7 +199,7 @@ public class YamlToolSetup implements ToolSetup {
     public void install(Container container, java.util.Map<String, String> resolvedParams) {
         // The name, as the build's Tools line and its Verifying lines show it: a description is a
         // sentence of its own ("Terminal multiplexer with ..."), which read as a second name (#2542)
-        BuildOutput.stepStart("Installing " + def.getName());
+        BuildOutput.stepStart(format("Installing %s", line(def.getName())));
 
         // Packages are installed in bulk by BuildCommand before tool.install() is called.
 
@@ -214,7 +217,7 @@ public class YamlToolSetup implements ToolSetup {
             if (dl.getArch() != null && !dl.getArch().equals(containerArch)) {
                 continue;
             }
-            BuildOutput.stepProgress("downloading " + fileName(dl.getUrl()));
+            BuildOutput.stepProgress(format("downloading %s", line(fileName(dl.getUrl()))));
             processDownload(dl, container);
         }
 
@@ -227,10 +230,10 @@ public class YamlToolSetup implements ToolSetup {
             var path = ParameterSubstitutor.substitute(file.getPath(), resolvedParams);
             var content = ParameterSubstitutor.substitute(file.getContent(), resolvedParams);
             if (file.mergesJson()) {
-                BuildOutput.stepProgress("merging into " + path);
+                BuildOutput.stepProgress(format("merging into %s", line(path)));
                 content = JsonFileMerge.contentFor(container, def.getName(), path, content);
             } else {
-                BuildOutput.stepProgress("writing " + path);
+                BuildOutput.stepProgress(format("writing %s", line(path)));
             }
             container.writeFile(path, content);
             if (file.getOwner() != null && !file.getOwner().isEmpty()) {
@@ -260,7 +263,7 @@ public class YamlToolSetup implements ToolSetup {
             install(container, resolvedParams);
             return;
         }
-        BuildOutput.stepStart("Configuring " + def.getName());
+        BuildOutput.stepStart(format("Configuring %s", line(def.getName())));
         runScripts(container, "reconfigure.", steps.getRun(), steps.getRunAsUser(), resolvedParams);
         BuildOutput.stepDone();
     }
@@ -270,13 +273,13 @@ public class YamlToolSetup implements ToolSetup {
                             java.util.List<String> runAsUser, java.util.Map<String, String> resolvedParams) {
         for (var script : run) {
             var substituted = ParameterSubstitutor.substitute(script, resolvedParams);
-            BuildOutput.stepProgress(firstLine(substituted));
+            BuildOutput.stepProgress(line(firstLine(substituted)));
             container.runDeclared("tool '" + def.getName() + "' " + section + "run", substituted,
                     "Failed to run setup for " + def.getName());
         }
         for (var script : runAsUser) {
             var substituted = ParameterSubstitutor.substitute(script, resolvedParams);
-            BuildOutput.stepProgress(firstLine(substituted));
+            BuildOutput.stepProgress(line(firstLine(substituted)));
             container.runDeclaredAsUser("tool '" + def.getName() + "' " + section + "run_as_user", "agentuser", substituted,
                     "Failed to run user setup for " + def.getName());
         }

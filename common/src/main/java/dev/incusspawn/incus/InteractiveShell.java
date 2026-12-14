@@ -1,5 +1,8 @@
 package dev.incusspawn.incus;
 
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.number;
+
 import dev.incusspawn.incus.IncusClient.ShellPrep;
 import dev.incusspawn.tool.ShellMenu;
 import dev.incusspawn.util.BuildOutput;
@@ -297,7 +300,7 @@ final class InteractiveShell {
                 TerminalStreams.out().println();
                 BuildOutput.warn("The connection to the instance dropped. Reconnecting.");
             } else {
-                BuildOutput.note("Reconnecting, attempt " + (attempt + 1) + " of " + MAX_RECONNECT_ATTEMPTS);
+                BuildOutput.note(format("Reconnecting, attempt %s of %s", number(attempt + 1), number(MAX_RECONNECT_ATTEMPTS)));
             }
             if (!pause.sleep(Math.min(1000L << attempt, LONGEST_WAIT_MS))) return;
             attempt++;

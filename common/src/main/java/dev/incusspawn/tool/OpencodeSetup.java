@@ -1,5 +1,7 @@
 package dev.incusspawn.tool;
 
+import static dev.incusspawn.util.TerminalText.literal;
+
 import dev.incusspawn.config.ModelIds;
 import dev.incusspawn.config.EnvEntry;
 import dev.incusspawn.config.SpawnConfig;
@@ -315,7 +317,7 @@ public class OpencodeSetup implements ToolSetup {
         var result = c.sh(LINK_SCRIPT);
         if (!result.success()) {
             c.out().stepBreak();
-            throw Container.failed(c.out(), "The postinstall printed:", "Failed to install opencode's binary"
+            throw Container.failed(c.out(), literal("The postinstall printed:"), "Failed to install opencode's binary"
                     + " (exit code " + result.exitCode() + ")", result);
         }
         if (!c.shAsUser("agentuser", "command -v opencode").success()) {

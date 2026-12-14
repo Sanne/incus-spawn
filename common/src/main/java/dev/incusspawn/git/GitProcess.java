@@ -65,7 +65,6 @@ final class GitProcess {
      * stall. Quiet work such as resolving deltas runs near 100%.
      */
     static final double BUSY_CPU_SHARE = 0.05;
-    private static final Pattern CSI = Pattern.compile("\u001B\\[[0-9;?]*[ -/]*[@-~]"); // raw ANSI: matches escapes, writes none
 
     /**
      * What Git runs: {@code args} with {@code environment} as its whole environment, reading
@@ -360,7 +359,7 @@ final class GitProcess {
 
         static String clean(CharSequence raw) {
             // Scrubbed before the cut: a credential cut short of its '@' no longer looks like one.
-            var line = GitCommandException.scrub(OutputFormat.oneLine(CSI.matcher(raw).replaceAll(""))).strip();
+            var line = GitCommandException.scrub(OutputFormat.oneLine(BuildOutput.guestText(raw.toString()))).strip();
             return line.length() > MAX_LINE ? line.substring(0, MAX_LINE - 1) + "…" : line;
         }
 

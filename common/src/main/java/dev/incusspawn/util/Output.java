@@ -264,6 +264,10 @@ public interface Output {
         stepDone(detail == null ? null : detail.text());
     }
 
+    default Group group(TerminalText title, TerminalText detail) {
+        return group(title.text(), detail == null ? null : detail.text());
+    }
+
     /** What {@link #results()} is off a terminal. */
     PrintStream DISCARD = new PrintStream(OutputStream.nullOutputStream());
 

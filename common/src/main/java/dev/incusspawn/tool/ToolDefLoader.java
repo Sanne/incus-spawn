@@ -1,5 +1,8 @@
 package dev.incusspawn.tool;
 
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.lines;
+
 import dev.incusspawn.Warnings;
 import dev.incusspawn.config.HostResourceSetup;
 import dev.incusspawn.config.LayeredDefinitions;
@@ -368,7 +371,7 @@ public class ToolDefLoader {
                 map.put(entry.getKey(), new YamlToolSetup(entry.getValue()));
                 if (fromProject) projectFallbacks.add(entry.getKey());
             } else {
-                Warnings.warn("A tool definition stored in a template is skipped: " + refused);
+                Warnings.warn(format("A tool definition stored in a template is skipped: %s", lines(refused)));
             }
         }
     }
@@ -393,7 +396,7 @@ public class ToolDefLoader {
                 }
                 warnings = List.copyOf(loadedWarnings);
                 loadFailures = List.copyOf(loadedFailures);
-                if (reportWarnings) warnings.forEach(Warnings::warn);
+                if (reportWarnings) warnings.forEach(w -> Warnings.warn(lines(w)));
                 published = loaded;
             }
             return published;

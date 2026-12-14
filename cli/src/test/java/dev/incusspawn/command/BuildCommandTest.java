@@ -546,7 +546,7 @@ class BuildCommandTest {
             doReturn("  LXC log: TOKEN=sk-ant-oat01-isx_" + lxcHalf + "\u001b[m" + lxcHalf + "\n"
                     + "    https://u:lxc-pw\u0001lxc-secret@host\n")
                     .when(cmd).printBuildDiagnostics(anyString(), anyBoolean());
-            var cause = Container.failed(new RecordingOutput(), "The failed command printed:", "prime failed",
+            var cause = Container.failed(new RecordingOutput(), dev.incusspawn.util.TerminalText.literal("The failed command printed:"), "prime failed",
                     new IncusClient.ExecResult(1, "fetching https://u:hunter2\u0001secretpw@host/repo\n",
                             armour + "BEGIN PRIVATE KEY" + armour + "\rcloning...\nfake-key-body\n" + armour + "END PRIVATE KEY" + armour + "\n"));
 

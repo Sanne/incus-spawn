@@ -1,5 +1,8 @@
 package dev.incusspawn.incus;
 
+import static dev.incusspawn.util.TerminalText.lines;
+import static dev.incusspawn.util.TerminalText.literal;
+
 import dev.incusspawn.Platform;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Subprocess;
@@ -155,7 +158,7 @@ public final class BridgeSubnetCheck {
         try {
             var diagnostic = detectConflictDiagnostic(bridge);
             if (diagnostic == null) return null;
-            BuildOutput.warnBanner("Bridge subnet conflict detected:", diagnostic);
+            BuildOutput.warnBanner(literal("Bridge subnet conflict detected:"), lines(diagnostic));
             return diagnostic;
         } catch (Exception e) {
             return null;

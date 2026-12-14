@@ -1,5 +1,9 @@
 package dev.incusspawn.ssh;
 
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.lines;
+
 import dev.incusspawn.Environment;
 import dev.incusspawn.OwnDirectory;
 import dev.incusspawn.Warnings;
@@ -411,8 +415,8 @@ public final class SshKeyManager {
             });
             return true;
         } catch (IOException e) {
-            Warnings.warn("Could not add isx's Include line to ~/.ssh/config, so 'ssh <instance>' does not reach"
-                    + " isx's instances: " + e.getMessage());
+            Warnings.warn(format("Could not add isx's Include line to ~/.ssh/config, so 'ssh <instance>' does not reach"
+                    + " isx's instances: %s", lines(e.getMessage())));
             return false;
         }
     }
@@ -599,8 +603,8 @@ public final class SshKeyManager {
             writeIfChanged(content, String.join("\n", blocks));
             return true;
         } catch (IOException | HostLock.HostLockException e) {
-            Warnings.warn("Could not write the SSH entry for " + host + ", so 'ssh " + host + "' does not reach it: "
-                    + e.getMessage());
+            Warnings.warn(format("Could not write the SSH entry for %s, so 'ssh %s' does not reach it: %s",
+                    line(host), line(host), lines(e.getMessage())));
             return false;
         }
     }
@@ -794,8 +798,8 @@ public final class SshKeyManager {
             writeIfChanged(file, content, pinned(content, instanceName, ip, keys));
             return true;
         } catch (IOException | HostLock.HostLockException e) {
-            Warnings.warn("Could not record the SSH host key of " + instanceName + ", so ssh trusts whatever key "
-                    + instanceName + " offers when it first connects: " + e.getMessage());
+            Warnings.warn(format("Could not record the SSH host key of %s, so ssh trusts whatever key"
+                    + " %s offers when it first connects: %s", line(instanceName), line(instanceName), lines(e.getMessage())));
             return false;
         }
     }
@@ -894,8 +898,8 @@ public final class SshKeyManager {
                 writeIfChanged(knownHosts, pins.get(), unpinned(pins.get(), instanceName));
             }
         } catch (IOException | HostLock.HostLockException e) {
-            Warnings.warn("Could not remove " + instanceName + " from isx's SSH config, so 'ssh " + instanceName
-                    + "' still names it: " + e.getMessage());
+            Warnings.warn(format("Could not remove %s from isx's SSH config, so 'ssh %s' still names it: %s",
+                    line(instanceName), line(instanceName), lines(e.getMessage())));
         }
     }
 
@@ -964,7 +968,7 @@ public final class SshKeyManager {
 
     private static HostLock lockKeyPair() {
         return HostLock.acquireOrDegrade(Environment.lockDir().resolve("ssh-key.lock"),
-                "generating the SSH key pair", Warnings::warn, Warnings::warn,
+                "generating the SSH key pair", waiting -> Warnings.warn(lines(waiting)), degraded -> Warnings.warn(lines(degraded)),
                 // Outlasts a holder's ssh-keygen run (30 s) and the wait for its kill (5 s)
                 java.time.Duration.ofSeconds(60));
     }
@@ -976,7 +980,7 @@ public final class SshKeyManager {
      */
     private static HostLock lockManagedConfig() {
         return HostLock.acquireOrDegrade(Environment.lockDir().resolve("ssh-config.lock"),
-                "updating the SSH config", Warnings::warn, Warnings::warn);
+                "updating the SSH config", waiting -> Warnings.warn(lines(waiting)), degraded -> Warnings.warn(lines(degraded)));
     }
 
     /**

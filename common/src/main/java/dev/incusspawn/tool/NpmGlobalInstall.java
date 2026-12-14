@@ -1,10 +1,16 @@
 package dev.incusspawn.tool;
 
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.literal;
+import static dev.incusspawn.util.TerminalText.number;
+
 import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.TerminalText;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -159,7 +165,7 @@ public final class NpmGlobalInstall {
         var npm = npmInstall(c, cli.npmPackage(), retries);
         while (npm.success()) {
             check = checkPlatformPackage(c, cli);
-            if (check.missing() == null || !retries.waitBefore("npm skipped " + check.missing())) break;
+            if (check.missing() == null || !retries.waitBefore(format("npm skipped %s", line(check.missing())))) break;
             npm = npmInstall(c, cli.npmPackage(), retries);
         }
         return new Reinstall(npm, check);
@@ -170,10 +176,10 @@ public final class NpmGlobalInstall {
         private final Iterator<Duration> delays = REGISTRY_RETRY_DELAYS.iterator();
 
         /** Waits the next delay, showing why on the live step; false when none is left. */
-        boolean waitBefore(String why) {
+        boolean waitBefore(TerminalText why) {
             if (!delays.hasNext()) return false;
             var delay = delays.next();
-            BuildOutput.stepProgress(why + ", retrying in " + delay.toSeconds() + "s");
+            BuildOutput.stepProgress(format("%s, retrying in %ss", why, number(delay.toSeconds())));
             try {
                 pause.sleep(delay);
             } catch (InterruptedException e) {
@@ -196,7 +202,7 @@ public final class NpmGlobalInstall {
             default -> {
                 c.out().stepBreak();
                 // Its stdout is the check's answer, so only what went wrong is shown
-                throw Container.failed(c.out(), "The check printed:", "Could not check " + cli.displayName()
+                throw Container.failed(c.out(), literal("The check printed:"), "Could not check " + cli.displayName()
                         + "'s platform package (exit code " + result.exitCode() + ")",
                         new IncusClient.ExecResult(result.exitCode(), "", result.stderr()));
             }
@@ -235,7 +241,7 @@ public final class NpmGlobalInstall {
         while (true) {
             var npm = c.exec(command);
             if (npm.success() || !registryMiss(npm)
-                    || !retries.waitBefore("The npm registry does not serve " + what + " yet")) {
+                    || !retries.waitBefore(format("The npm registry does not serve %s yet", line(what)))) {
                 return npm;
             }
         }
@@ -247,7 +253,7 @@ public final class NpmGlobalInstall {
 
     private static IncusException npmFailed(Container c, String displayName, IncusClient.ExecResult npm) {
         c.out().stepBreak();
-        return Container.failed(c.out(), "npm printed:",
+        return Container.failed(c.out(), literal("npm printed:"),
                 "Failed to install " + displayName + " (exit code " + npm.exitCode() + ")", npm);
     }
 
@@ -265,7 +271,7 @@ public final class NpmGlobalInstall {
     private static IncusException withSkipReasons(Container c, IncusException skipped, IncusClient.ExecResult npm) {
         var reasons = skipReasons(npm);
         if (reasons.isEmpty()) return skipped;
-        c.out().warn("npm's log says why:", BuildOutput.lastOf(reasons.toArray(String[]::new)));
+        c.out().warn(literal("npm's log says why:"), TerminalText.lastOf(TerminalText.guestLines(reasons.toArray(String[]::new))));
         return skipped.withStepOutput("npm's log says why:\n" + String.join("\n", reasons) + "\n\n");
     }
 
