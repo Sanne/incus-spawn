@@ -97,11 +97,11 @@ final class UfwScript {
         if (keepMasquerading) lines.add("if [ \"$hasnat\" = 1 ] && awk -v subnet=\"$subnet\" '" + MASQUERADING + "' \"$rules\"; then : > \"$nat\"; fi");
         lines.add("awk -v nat=\"$nat\" -v fwd=\"$fwd\" -v hasnat=\"$hasnat\" -v hasfwd=\"$hasfwd\" '" + AWK + "' \"$rules\" > \"$edited\"");
         lines.add("cp -p \"$rules\" \"$rules.isx-bak\"");
-        // Written in place: the file keeps its owner and mode
-        lines.add("cat \"$edited\" > \"$rules\"");
+        // Renamed into place whole, keeping the file's owner and mode, as the run's RootFile.replaceKeepingMode
+        lines.add(dev.incusspawn.util.RootFile.FUNCTION + " \"$rules\" 0600 keep - < \"$edited\"");
         lines.add("rm -f \"$nat\" \"$fwd\" \"$edited\"");
         // The old file back; and if UFW refuses that too, its rules may be out of the kernel: say so
-        lines.add("if ! ufw reload; then cp -p \"$rules.isx-bak\" \"$rules\";"
+        lines.add("if ! ufw reload; then " + dev.incusspawn.util.RootFile.FUNCTION + " \"$rules\" 0600 keep - < \"$rules.isx-bak\";"
                 + " if ufw reload; then echo \"UFW refused the new $rules; the old one is back.\" >&2;"
                 + " else echo \"UFW refused the new $rules, and reloading the old one failed too: UFW's rules may not be loaded. Check: sudo ufw status verbose\" >&2; fi;"
                 + " exit 1; fi");

@@ -59,11 +59,11 @@ class InitNoSudoTest {
                 init.privilegedStepsLeft().getResultValue()));
         var script = Files.readString(Environment.privilegedInitScript());
         var order = List.of("dnf install -y openssl openssh-clients btrfs-progs", "dnf install -y incus",
-                "systemctl enable --now incus", "usermod -aG incus-admin", "mv /etc/subuid.isx-tmp /etc/subuid",
+                "systemctl enable --now incus", "usermod -aG incus-admin", "isx_write_root_file /etc/subuid 0600 keep -",
                 "systemctl restart incus", "incus admin init --minimal", "incus storage create cow btrfs",
-                "visudo -cf", "dnf install -y firewalld", "firewall-cmd --zone=trusted --change-interface=incusbr0",
+                "isx_write_root_file /etc/sudoers.d/incus-spawn-btrfs 0440 set visudo", "dnf install -y firewalld", "firewall-cmd --zone=trusted --change-interface=incusbr0",
                 "gw=$(incus network get incusbr0 ipv4.address)", "-d \"$gw\" -p tcp --dport 443",
-                "install -m 0644 -o root -g root /dev/stdin /etc/sysctl.d/99-incus-spawn.conf", "cat >> /var/lib/isx/init-applied");
+                "isx_write_root_file /etc/sysctl.d/99-incus-spawn.conf 0644 set -", "cat >> /var/lib/isx/init-applied");
         var at = -1;
         for (var line : order) {
             var next = script.indexOf(line, at + 1);
@@ -131,6 +131,9 @@ class InitNoSudoTest {
         assertFalse(planned.isEmpty());
         planned = planned.stream().filter(l -> !l.isEmpty()).toList();
         // Between the root check and the record, the script's own lines are comments alone
+        // and the function that writes a file, defined once before every step's lines
+        assertTrue(script.contains("\n" + InitPlan.WRITE_FUNCTION + "\n"), script);
+        script = script.replace(InitPlan.WRITE_FUNCTION + "\n", "");
         var start = script.indexOf("{ echo \"Run this as root");
         var end = script.indexOf("\n# Record what ran");
         var titles = init.planSteps(false).stream().map(step -> "# " + step.title() + ": ").toList();
@@ -184,7 +187,7 @@ class InitNoSudoTest {
         Files.writeString(root.resolve("var/lib/isx/init-applied"), InitPlan.key(List.of("systemctl restart incus")) + "\n");
         RecordingOutput.during(init::privilegedStepsLeft);
         var script = Files.readString(Environment.privilegedInitScript());
-        assertTrue(script.indexOf("systemctl restart incus") > script.indexOf("mv /etc/subgid.isx-tmp /etc/subgid"), script);
+        assertTrue(script.indexOf("systemctl restart incus") > script.indexOf("isx_write_root_file /etc/subgid 0600 keep -"), script);
     }
 
     /** Rules a fresh host's script made one by one count as made when a later plan lists them as one change. */
@@ -238,13 +241,15 @@ class InitNoSudoTest {
     @Test
     void theBtrfsRuleNamesBtrfsWhereTheRunWillFindIt(@TempDir Path dir) throws Exception {
         var out = dir.resolve("rule");
-        var lines = HostSetup.btrfsAccess("cow").script().stream()
-                .filter(l -> !l.startsWith("visudo ") && !l.startsWith("rm -f "))
-                .map(l -> l.startsWith("install -m 0440") ? "cat \"$tmp\" > " + out : l).toList();
-        var process = new ProcessBuilder("sh", "-euc", String.join("\n", lines)).redirectErrorStream(true).start();
+        var args = dir.resolve("args");
+        // The file's write stands in for the script's function, which RootFileTest runs: what it is given and how
+        var write = dev.incusspawn.util.RootFile.FUNCTION + "() { echo \"$*\" > " + args + "; cat > " + out + "; }\n";
+        var process = new ProcessBuilder("sh", "-euc", write + String.join("\n", HostSetup.btrfsAccess("cow").script()))
+                .redirectErrorStream(true).start();
         var said = new String(process.getInputStream().readAllBytes());
         assertEquals(0, process.waitFor(), said);
         assertEquals(HostSetup.btrfsSudoersContent("cow"), Files.readString(out));
+        assertEquals("/etc/sudoers.d/incus-spawn-btrfs 0440 set visudo\n", Files.readString(args), "checked by visudo as the copy that lands");
         assertFalse(String.join("\n", HostSetup.btrfsAccess("cow").script()).contains(HostSetup.btrfsSudoersContent("cow").strip()),
                 "the path is read as the script runs, not written into it");
     }

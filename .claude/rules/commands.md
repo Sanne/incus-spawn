@@ -255,9 +255,10 @@ A step that runs several commands runs each through `ran()`, which names the one
 *Each host change is a live step* (`BuildOutput.liveStep`, #1791): a ✓ once its commands succeeded, and a ✗ when one failed, below the output and warning that command's failure printed.
 `runHost` captures a command's output too, into the client log, and shows a failed command's last lines under its step.
 A `sudo` through either releases the terminal only when sudo asks (`SudoPrompt.run`, #2595), since a password prompt on the tty bypasses the stream guard.
-The subid write is a `sh -c` script whose sudos `sudo -n` cannot reach, so it asks first through `sudoReady`.
+The subid write is a `RootFile` write like the others below, so its one sudo asks through `SudoPrompt.run` as well.
 A root-owned file the run writes goes through `RootFile`: `stage` the content, then run its `replace` (a file of isx's own, given its mode), `replaceKeepingMode` (a file of the system's) or `replaceSudoers` (a sudoers rule, checked by `visudo` as the copy that lands) through the step's runner, never `sudo cp`, `sudo install` or `sudo tee` onto the target, which leave it half written on a power loss (design/host-files.md "Root-owned host files are renamed into place by root").
 `InitStepOutputTest` pins all three; `InitFirewallOutputTest` pins the firewall steps.
+A `--no-sudo` script line that writes a root-owned file calls `RootFile.FUNCTION` with the same arguments, its content on stdin, never `install`, `cp`, `tee` or a redirect onto the target; `InitPlan.script` defines the function in the header.
 
 **`isx init --plan`** (#2073) lists the same `InitStep`s (`planSteps`, in the run's order, with the unnumbered dependencies or VM, and the git remote helper), each assessed by its planner.
 A planner only reads: no sudo in any form (`query` refuses it; Sanne on #2091), no prompt, Incus GETs alone, and on macOS no VM start.

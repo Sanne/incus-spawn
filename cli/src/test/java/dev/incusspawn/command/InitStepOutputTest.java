@@ -157,6 +157,67 @@ class InitStepOutputTest {
         assertTrue(output.err().contains("/etc/sudoers.d/incus-spawn-btrfs"), output.err());
     }
 
+    /** Init whose host files are under {@code dir}, recording what each root write would put where. */
+    static class SubidInit extends FakeInit {
+        final Path dir;
+        final java.util.Map<String, String> written = new java.util.LinkedHashMap<>();
+
+        SubidInit(Path dir) throws java.io.IOException {
+            this.dir = dir;
+            java.nio.file.Files.createDirectories(dir.resolve("etc"));
+            for (var f : List.of("etc/subuid", "etc/subgid")) java.nio.file.Files.writeString(dir.resolve(f), "user:100000:65536\n");
+        }
+
+        @Override Path hostFile(String path) { return dir.resolve(path.substring(1)); }
+
+        @Override
+        int runHostQuiet(String... command) {
+            var args = List.of(command);
+            if (args.contains(dev.incusspawn.util.RootFile.NAME)) {
+                try {
+                    var target = dev.incusspawn.util.RootFile.targetOf(args);
+                    var content = java.nio.file.Files.readString(dev.incusspawn.util.RootFile.stagedIn(args));
+                    written.put(target + " " + String.join(" ", args.subList(args.size() - 3, args.size())), content);
+                    // As root's write would leave it, for the next entry's read
+                    if (!List.of(command).contains(failing)) java.nio.file.Files.writeString(hostFile(target), content);
+                } catch (java.io.IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
+            }
+            return super.runHostQuiet(command);
+        }
+
+        @Override
+        int runShown(String... command) {
+            commands.add(String.join(" ", command));
+            return 0;
+        }
+    }
+
+    /** The user ID files are written whole by root, renamed into place with their owner and mode kept (#3114). */
+    @Test
+    void theUserIdFilesAreRenamedIntoPlaceByRootKeepingTheirMode(@TempDir Path dir) throws Exception {
+        var init = new SubidInit(dir);
+        var output = capture(() -> init.host().configureSubuidSubgid());
+
+        var expected = "user:100000:65536\n" + String.join("", HostSetup.SUBID_ENTRIES.stream().map(e -> e[0] + "\n").toList());
+        assertEquals(java.util.Map.of("/etc/subuid 0600 keep -", expected, "/etc/subgid 0600 keep -", expected), init.written);
+        assertEquals("sudo systemctl restart incus", init.commands.getLast());
+        assertEquals("", output.err());
+    }
+
+    /** A user ID file root could not write is warned about with its name, and Incus is not restarted for it. */
+    @Test
+    void aUserIdFileThatCouldNotBeWrittenIsWarned(@TempDir Path dir) throws Exception {
+        var init = new SubidInit(dir);
+        init.failing = dev.incusspawn.util.RootFile.NAME;
+        var output = capture(() -> init.host().configureSubuidSubgid());
+
+        assertTrue(output.err().contains("isx could not write /etc/subuid."), output.err());
+        assertTrue(output.err().contains("isx could not write /etc/subgid."), output.err());
+        assertFalse(init.commands.contains("sudo systemctl restart incus"), init.commands.toString());
+    }
+
     /** firewall-cmd warns on stderr and exits 0 when it removes a rule that is not there. */
     @Test
     void aHostCommandThatSucceedsPrintsNothing() throws Exception {

@@ -4531,16 +4531,6 @@ public class InitCommand extends BaseCommand {
         }
     }
 
-    /** {@link #runHostCapturingExit}, for a step of this init; tests record it instead. */
-    int runForExit(String... command) {
-        return runHostCapturingExit(command);
-    }
-
-    /** {@link #sudoReady}, for a step of this init; tests answer it. */
-    boolean sudoIsReady() {
-        return sudoReady();
-    }
-
     static int runHostCapturingExit(String... command) {
         dev.incusspawn.util.Privilege.check(command);
         var outcome = Subprocess.command(List.of(command))
@@ -5145,22 +5135,6 @@ public class InitCommand extends BaseCommand {
             BuildOutput.warn("Failed to run: " + dev.incusspawn.util.RootFile.shown(command) + ": " + failure(e));
             return 1;
         }
-    }
-
-    /**
-     * Whether a script that runs sudo can run without asking for a password where a live step
-     * would draw over the prompt: sudo's credentials are still cached, or the person gave the
-     * password again, asked with the terminal released.
-     */
-    static boolean sudoReady() {
-        if (runHostCapturingExit("sudo", "-n", "true") == 0) return true;
-        BuildOutput.releaseTerminal();
-        var outcome = StdoutOnStderr.terminal(Subprocess.interactive(List.of("sudo", "-v"))
-                .unbounded("sudo waits for the person to type their password")).run();
-        if (outcome instanceof Subprocess.Outcome.FailedToStart f) {
-            BuildOutput.warn("Failed to run: sudo -v: " + failure(f.cause()));
-        }
-        return outcome instanceof Subprocess.Outcome.Exited exited && exited.code() == 0;
     }
 
     String captureOutput(String... command) {

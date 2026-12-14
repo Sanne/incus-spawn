@@ -102,7 +102,7 @@ That lock may degrade, so a crash's copies are removed only once older than `Hos
 What it gives up: a new certificate has a new fingerprint, so an instance stamped with the old one reads as built against another CA, as it did when the whole CA was made again.
 
 **Root-owned host files are renamed into place by root.**
-These are the files `isx init`, `isx proxy uninstall` and `isx reset` write through sudo: UFW's `before.rules`, firewalld's `direct.xml`, the sysctl, NetworkManager and KSM drop-ins, the user namespace drop-in and the btrfs sudoers rule.
+These are the files `isx init`, `isx proxy uninstall` and `isx reset` write through sudo: UFW's `before.rules`, firewalld's `direct.xml`, `/etc/subuid` and `/etc/subgid`, the sysctl, NetworkManager and KSM drop-ins, the user namespace drop-in and the btrfs sudoers rule.
 UFW, firewalld, systemd and sudo read them at boot with no isx in between, so a `before.rules` a power loss emptied leaves the firewall without its rules.
 `HostFile` cannot write them, since isx does not run as root, so `RootFile` (`common/util`) stages the content in a directory only this user can enter, written through `HostFile`.
 One sudo then runs a fixed script: it installs the copy beside the target under a name `mktemp -u` picks, `.<name>.<random>.isx-new`, so two writes of one target never share a copy, syncs it, renames it over the target and syncs the directory.
@@ -116,13 +116,18 @@ A copy a power loss leaves keeps its random name, so the next write does not rep
 isx's own drop-ins and the sudoers rule are given their mode whatever an earlier release left, so a 0600 file from before #821 is read back on the next run.
 The sudoers rule is checked by `visudo -cf` as the root-owned copy beside its target, before the rename, so the rule checked is the rule that lands, and a rule it refuses never does.
 What `visudo` said is shown as notes under the step's warning, which names the file.
-A file of the system's, `before.rules` and `direct.xml`, keeps its owner and mode, and is root's 0600 when it is not there yet.
+A file of the system's, `before.rules`, `direct.xml` and the two subid files, keeps its owner and mode, and is root's 0600 when it is not there yet.
 What it gives up: a link at the target's name becomes a file, as it did when `install` wrote it, though `cp` wrote `before.rules` through one.
 The new file takes the label SELinux gives a new file in its directory, which `restorecon` would also give it, never a label set on the old file by hand.
 It does not keep the old file's POSIX ACLs or other extended attributes either.
 The script uses GNU options (`install -T`, `mv -T`, `chown --reference`), which every Linux distribution isx sets up has.
-The script `isx init --no-sudo` hands to root still writes these files in place, with `install` and `sed -i`.
-`/etc/subuid` and `/etc/subgid` are not on `RootFile` yet: both the run and that script write them beside and rename them with `mv`, but sync neither.
+The script `isx init --no-sudo` hands to root writes them the same way.
+It defines `isx_write_root_file` once at its top (`RootFile.SHELL_FUNCTION`), which runs the same fixed script on its input, without sudo since the script already runs as root.
+`install` reads that input from `/dev/stdin`, so the function stages nothing that a stopped script could leave in `/tmp`.
+Each step's lines call it with the arguments the run gives the sudo command, and so does UFW's edit, both for the edited file and for the copy it puts back when UFW refuses the edit.
+The function is defined in the script's header, not in a step's lines, so a step's key in the script's record does not change when the function does.
+What it gives up: the steps that write a file were given new lines, so a host whose record holds an older script's keys for the btrfs rule or a UFW edit sees them as not recorded.
+The next script makes them again, which changes nothing.
 
 **A read never takes unreadable for missing.**
 `readIfPresent` answers empty only on `NoSuchFileException`, and `isAbsent` is true only then; every other failure is thrown.

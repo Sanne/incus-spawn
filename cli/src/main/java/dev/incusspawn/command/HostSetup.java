@@ -1561,15 +1561,13 @@ class HostSetup {
         return asks ? plan.asking() : plan;
     }
 
-    /** The root lines writing {@code content} to {@code path} as {@link #writeSubidFile} does: its mode kept, swapped in whole. */
+    /** The root lines writing {@code content} to {@code path} as {@link #writeSubidFile} does: its owner and mode kept, renamed into place whole. */
     private static List<String> subidWrite(String path, String content) {
         var delimiter = InitPlan.Change.delimiter(content);
         var lines = new ArrayList<String>();
-        lines.add("cat > " + path + ".isx-tmp <<'" + delimiter + "'");
+        lines.add(RootFile.FUNCTION + " " + path + " 0600 keep - <<'" + delimiter + "'");
         lines.addAll(content.lines().toList());
         lines.add(delimiter);
-        lines.add("chmod --reference=" + path + " " + path + ".isx-tmp");
-        lines.add("mv " + path + ".isx-tmp " + path);
         return lines;
     }
 
@@ -1673,24 +1671,16 @@ class HostSetup {
         };
     }
 
+    /** Puts {@code content} at {@code path} whole, its owner and mode kept, renamed into place by root (design/host-files.md). */
     private boolean writeSubidFile(String path, String content) {
-        var tmpPath = path + ".isx-tmp";
-        // Its sudo runs inside sh, beyond sudo -n's reach, so an expired sudo asks first, with the
-        // terminal released (#2528): runHost captures the script's output, and a live step goes on drawing
-        if (!init.sudoIsReady()) {
+        try (var staged = RootFile.stage(content)) {
+            if (runHostQuiet(staged.replaceKeepingMode(path)) == 0) return true;
             BuildOutput.warn(subidsLeft(), "isx could not write " + path + ".");
             return false;
-        }
-        int exitCode = init.runShown("sh", "-c",
-                "printf '%s' '" + content.replace("'", "'\\''") + "' | sudo tee " + tmpPath + " > /dev/null"
-                        + " && sudo chmod --reference=" + path + " " + tmpPath
-                        + " && sudo mv " + tmpPath + " " + path);
-        if (exitCode != 0) {
-            BuildOutput.warn(subidsLeft(), "isx could not write " + path + ".");
-            init.runForExit("sudo", "rm", "-f", tmpPath);
+        } catch (java.io.IOException e) {
+            BuildOutput.warn(subidsLeft(), fit("isx could not write " + path + ": " + BaseCommand.failure(e) + "."));
             return false;
         }
-        return true;
     }
 
     static boolean subidRangeCovers(String line, String user, long base, long count) {
@@ -1925,14 +1915,11 @@ class HostSetup {
         // Only a UUID goes into the rule, as thresholdEntry() holds it
         lines.add("case $fsid in *[!0-9a-f-]*|'') threshold_entry= ;; ????????-????-????-????-????????????) threshold_entry=\", "
                 + BtrfsUsage.TEE + " /sys/fs/btrfs/$fsid/qgroups/drop_subtree_threshold\" ;; *) threshold_entry= ;; esac");
-        lines.add("tmp=$(mktemp)");
+        // Checked by visudo as the copy that lands, as RootFile.replaceSudoers does.
         // Unquoted: the expansions are ${btrfs} and ${threshold_entry}; the user and the pool's mount hold no shell syntax
-        lines.add("cat > \"$tmp\" <<" + delimiter);
+        lines.add(RootFile.FUNCTION + " " + BTRFS_SUDOERS + " 0440 set visudo <<" + delimiter);
         lines.addAll(content.lines().toList());
         lines.add(delimiter);
-        lines.add("visudo -cf \"$tmp\"");
-        lines.add("install -m 0440 -o root -g root \"$tmp\" " + BTRFS_SUDOERS);
-        lines.add("rm -f \"$tmp\"");
         return new InitPlan.Change("Let isx read the pool's btrfs disk usage without a password",
                 InitPlan.Who.SUDO, null, BTRFS_SUDOERS).scripted(lines);
     }

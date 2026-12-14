@@ -226,4 +226,38 @@ class RootFileTest {
         }
         assertFalse(Files.exists(dir));
     }
+
+    /**
+     * The shell function a root script calls, such as {@code isx init --no-sudo}'s, writes its input
+     * as the sudo command does: whole, with the mode given or the target's kept, from a here-document,
+     * a pipe or a file, as UFW's edit gives it, and on a failure leaves no copy beside the target.
+     */
+    @Test
+    void theShellFunctionWritesItsInputAsTheCommandDoes() throws Exception {
+        var conf = etc.resolve("99-incus-spawn.conf");
+        var edited = tmp.resolve("edited");
+        Files.writeString(edited, "edited rules\n");
+        var kept = etc.resolve("kept.rules");
+        Files.writeString(kept, "old\n");
+        Files.setPosixFilePermissions(kept, PosixFilePermissions.fromString("rw-------"));
+        var rules = etc.resolve("before.rules");
+        Files.writeString(rules, "old\n");
+        Files.setPosixFilePermissions(rules, PosixFilePermissions.fromString("rw-r-----"));
+        var script = RootFile.SHELL_FUNCTION + "\n"
+                + RootFile.FUNCTION + " " + conf + " 0644 set - <<'EOF'\nnew conf\nEOF\n"
+                + "printf 'new rules\\n' | " + RootFile.FUNCTION + " " + rules + " 0600 keep -\n"
+                + RootFile.FUNCTION + " " + kept + " 0600 keep - < " + edited + "\n"
+                + "if " + RootFile.FUNCTION + " " + etc.resolve("missing/x.conf") + " 0644 set - </dev/null; then exit 3; fi\n";
+        var outcome = assertInstanceOf(Subprocess.Outcome.Exited.class, Subprocess.command(List.of("sh", "-euc", script))
+                .timeout(Duration.ofSeconds(30)).noInput().merged(64 * 1024)
+                .env("PATH", bin + ":" + System.getenv("PATH")).run());
+        assertEquals(0, outcome.code(), outcome.out().stdout());
+        assertEquals("new conf\n", Files.readString(conf));
+        assertEquals("rw-r--r--", PosixFilePermissions.toString(Files.getPosixFilePermissions(conf)));
+        assertEquals("new rules\n", Files.readString(rules));
+        assertEquals("rw-r-----", PosixFilePermissions.toString(Files.getPosixFilePermissions(rules)));
+        assertEquals("edited rules\n", Files.readString(kept));
+        assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(kept)));
+        assertEquals(List.of(), leftovers());
+    }
 }

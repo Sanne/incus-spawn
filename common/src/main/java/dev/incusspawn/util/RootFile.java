@@ -51,6 +51,20 @@ public final class RootFile implements AutoCloseable {
             "mv -fT -- \"$new\" \"$2\"",
             "sync -- \"$dir\"");
 
+    /** The shell function {@link #SHELL_FUNCTION} defines, for a script that already runs as root. */
+    public static final String FUNCTION = "isx_write_root_file";
+
+    /**
+     * A shell function for a script run as root, such as the one {@code isx init --no-sudo} hands the
+     * person: {@code isx_write_root_file <target> <mode> <set|keep> <visudo|->} writes its input to
+     * {@code target} as {@link #SCRIPT} does under sudo. Its {@code install} reads the input from
+     * {@code /dev/stdin}, so nothing is staged that a stopped script could leave behind. The
+     * arguments after the target are the script's: {@link #replace}, {@link #replaceKeepingMode} and
+     * {@link #replaceSudoers} pass {@code <mode> set -}, {@code 0600 keep -} and {@code 0440 set visudo}.
+     */
+    public static final String SHELL_FUNCTION = FUNCTION + "() {\n  sh -c '" + SCRIPT.replace("'", "'\"'\"'")
+            + "' " + NAME + " /dev/stdin \"$@\"\n}";
+
     private final Path dir;
     private final Path staged;
 
