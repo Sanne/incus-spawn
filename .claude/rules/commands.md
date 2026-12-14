@@ -256,7 +256,7 @@ A step that runs several commands runs each through `ran()`, which names the one
 `runHost` captures a command's output too, into the client log, and shows a failed command's last lines under its step.
 A `sudo` through either releases the terminal only when sudo asks (`SudoPrompt.run`, #2595), since a password prompt on the tty bypasses the stream guard.
 The subid write is a `sh -c` script whose sudos `sudo -n` cannot reach, so it asks first through `sudoReady`.
-A root-owned file the run writes goes through `RootFile`: `stage` the content, then run its `replace` (a file of isx's own, given its mode) or `replaceKeepingMode` (a file of the system's) through the step's runner, never `sudo cp`, `sudo install` or `sudo tee` onto the target, which leave it half written on a power loss (design/host-files.md "Root-owned host files are renamed into place by root").
+A root-owned file the run writes goes through `RootFile`: `stage` the content, then run its `replace` (a file of isx's own, given its mode), `replaceKeepingMode` (a file of the system's) or `replaceSudoers` (a sudoers rule, checked by `visudo` as the copy that lands) through the step's runner, never `sudo cp`, `sudo install` or `sudo tee` onto the target, which leave it half written on a power loss (design/host-files.md "Root-owned host files are renamed into place by root").
 `InitStepOutputTest` pins all three; `InitFirewallOutputTest` pins the firewall steps.
 
 **`isx init --plan`** (#2073) lists the same `InitStep`s (`planSteps`, in the run's order, with the unnumbered dependencies or VM, and the git remote helper), each assessed by its planner.

@@ -155,10 +155,42 @@ class RootFileTest {
         }
     }
 
+    /**
+     * A sudoers rule is checked by {@code visudo} as the root-owned copy beside the target, the
+     * very file the rename puts in place, and a rule it refuses never lands.
+     */
+    @Test
+    void aSudoersRuleIsCheckedAsTheCopyThatLands() throws Exception {
+        var checked = tmp.resolve("checked");
+        var visudo = bin.resolve("visudo");
+        Files.writeString(visudo, "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + checked + "\ngrep -q '^ok' \"$2\"\n");
+        Files.setPosixFilePermissions(visudo, PosixFilePermissions.fromString("rwxr-xr-x"));
+        var target = etc.resolve("incus-spawn-btrfs");
+        Files.writeString(target, "ok old\n");
+
+        try (var staged = RootFile.stage("broken\n")) {
+            assertNotEquals(0, run(staged.replaceSudoers(target.toString())).code());
+        }
+        assertEquals("ok old\n", Files.readString(target), "a refused rule never lands");
+        var args = Files.readAllLines(checked);
+        assertEquals("-cf", args.getFirst(), args.toString());
+        var copy = Path.of(args.get(1));
+        assertEquals(etc, copy.getParent(), args.toString());
+        assertTrue(copy.getFileName().toString().startsWith(".incus-spawn-btrfs.") && copy.getFileName().toString().endsWith(RootFile.NEW),
+                args.toString());
+        assertEquals(List.of(), leftovers());
+
+        try (var staged = RootFile.stage("ok new\n")) {
+            assertEquals(0, run(staged.replaceSudoers(target.toString())).code());
+        }
+        assertEquals("ok new\n", Files.readString(target));
+        assertEquals("r--r-----", PosixFilePermissions.toString(Files.getPosixFilePermissions(target)));
+    }
+
     /** The copy beside the target is named so that no reader of a {@code *.conf} or sudoers drop-in takes it. */
     @Test
     void theCopyBesideTheTargetIsHiddenFromItsReaders() {
-        assertTrue(RootFile.SCRIPT.contains("new=$dir/.$(basename -- \"$2\")" + RootFile.NEW), RootFile.SCRIPT);
+        assertTrue(RootFile.SCRIPT.contains("\"$dir/.$(basename -- \"$2\").XXXXXXXX" + RootFile.NEW + "\""), RootFile.SCRIPT);
         assertFalse(RootFile.NEW.endsWith(".conf"));
         assertTrue(RootFile.NEW.contains("."), "sudo skips a sudoers.d name holding a dot");
     }

@@ -105,13 +105,17 @@ What it gives up: a new certificate has a new fingerprint, so an instance stampe
 These are the files `isx init`, `isx proxy uninstall` and `isx reset` write through sudo: UFW's `before.rules`, firewalld's `direct.xml`, the sysctl, NetworkManager and KSM drop-ins, the user namespace drop-in and the btrfs sudoers rule.
 UFW, firewalld, systemd and sudo read them at boot with no isx in between, so a `before.rules` a power loss emptied leaves the firewall without its rules.
 `HostFile` cannot write them, since isx does not run as root, so `RootFile` (`common/util`) stages the content in a directory only this user can enter, written through `HostFile`.
-One sudo then runs a fixed script: it installs the copy as `.<name>.isx-new` beside the target, syncs it, renames it over the target and syncs the directory.
+One sudo then runs a fixed script: it installs the copy beside the target under a name `mktemp -u` picks, `.<name>.<random>.isx-new`, so two writes of one target never share a copy, syncs it, renames it over the target and syncs the directory.
+`mktemp -u` only names the copy and `install` creates it, so the script holds the name before the file exists and a signal at any point removes it; that is safe because only root may write in these directories.
 A failure of any step fails the write, the last sync included, and removes the copy, and so does a signal that stops the script, such as a time limit's.
 Its advice is what `install`, `mv` or `sync` printed, since only root's own tools see why root could not write: a read-only or full file system, or a policy such as SELinux.
 `isx init` shows that output as notes under the step's warning; `isx proxy uninstall` and `isx reset` do not show it, and say only which file they could not write.
 A failure, a time limit or a refusal under `--no-sudo` names the command as `sudo isx-write-root-file <file>`, never the script's lines.
 The copy's name starts with a dot and ends in `.isx-new`, so the readers of `*.conf` drop-ins skip it, and sudo skips a name in `sudoers.d` that holds a dot.
+A copy a power loss leaves keeps its random name, so the next write does not replace it; readers skip it, and it holds only what root was about to write.
 isx's own drop-ins and the sudoers rule are given their mode whatever an earlier release left, so a 0600 file from before #821 is read back on the next run.
+The sudoers rule is checked by `visudo -cf` as the root-owned copy beside its target, before the rename, so the rule checked is the rule that lands, and a rule it refuses never does.
+isx checks the staged copy with `visudo` first too, only so that a refusal is named as such.
 A file of the system's, `before.rules` and `direct.xml`, keeps its owner and mode, and is root's 0600 when it is not there yet.
 What it gives up: a link at the target's name becomes a file, as it did when `install` wrote it, though `cp` wrote `before.rules` through one.
 The new file takes the label SELinux gives a new file in its directory, which `restorecon` would also give it, never a label set on the old file by hand.

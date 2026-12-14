@@ -28,20 +28,25 @@ public final class RootFile implements AutoCloseable {
     static final String NEW = ".isx-new";
 
     /**
-     * Installs {@code $1} as {@code .<name>.isx-new} beside the target {@code $2}, root-owned with
+     * Installs {@code $1} as {@code .<name>.<random>.isx-new} beside the target {@code $2}, a name
+     * {@code mktemp} makes so that two writes of one target never share a copy, root-owned with
      * mode {@code $3}, or with the target's own owner and mode when {@code $4} is {@code keep} and
-     * the target is there; syncs it, renames it over the target, and syncs the directory. The copy
+     * the target is there; checks it with {@code visudo -cf} when {@code $5} is {@code visudo}; syncs it, renames it over the target, and syncs the directory. The copy
      * is removed when a step fails or the script is stopped by a signal, such as a time limit's. {@code -T} keeps a directory at either name from taking the file.
      */
     static final String SCRIPT = String.join("\n",
             "set -eu",
             "dir=$(dirname -- \"$2\")",
-            "new=$dir/.$(basename -- \"$2\")" + NEW,
-            "trap 'rm -f -- \"$new\"' EXIT",
+            "new=",
+            "trap '[ -z \"$new\" ] || rm -f -- \"$new\"' EXIT",
             // dash, Debian's and Ubuntu's sh, skips the EXIT trap on a fatal signal it does not trap
             "trap 'exit 1' HUP INT TERM",
+            // Only a name: install creates the file, after new holds it, so a signal at any point removes it.
+            // Safe in every directory this writes, which only root may write to
+            "new=$(mktemp -u -- \"$dir/.$(basename -- \"$2\").XXXXXXXX" + NEW + "\")",
             "install -T -m \"$3\" -o root -g root -- \"$1\" \"$new\"",
             "if [ \"$4\" = keep ] && [ -e \"$2\" ]; then chown --reference=\"$2\" -- \"$new\"; chmod --reference=\"$2\" -- \"$new\"; fi",
+            "if [ \"$5\" = visudo ]; then visudo -cf \"$new\"; fi",
             "sync -- \"$new\"",
             "mv -fT -- \"$new\" \"$2\"",
             "sync -- \"$dir\"");
@@ -88,8 +93,21 @@ public final class RootFile implements AutoCloseable {
         return command(target, "0600", "keep");
     }
 
+    /**
+     * The sudo command that puts the staged content at {@code target} as a sudoers rule, root's
+     * 0440, once {@code visudo -cf} has checked the root-owned copy beside it: the file checked is
+     * the file the rename puts in place, never one this user could change in between.
+     */
+    public String[] replaceSudoers(String target) {
+        return command(target, "0440", "set", "visudo");
+    }
+
     private String[] command(String target, String mode, String keep) {
-        return List.of("sudo", "sh", "-c", SCRIPT, NAME, staged.toString(), target, mode, keep).toArray(String[]::new);
+        return command(target, mode, keep, "-");
+    }
+
+    private String[] command(String target, String mode, String keep, String check) {
+        return List.of("sudo", "sh", "-c", SCRIPT, NAME, staged.toString(), target, mode, keep, check).toArray(String[]::new);
     }
 
     /** The staged copy, for a program that checks it first, such as {@code visudo -cf}. */
