@@ -186,7 +186,7 @@ Either way exit status 1 comes from `BaseCommand.execute` (#1027).
 # Init and Versioned Completion
 
 `InitCommand` runs first-time setup (dependencies, Incus, firewall, CA, proxy service, etc.).
-On Linux it also installs a tightly-scoped NOPASSWD sudoers rule (`configureBtrfsUsageAccess` -> `/etc/sudoers.d/incus-spawn-btrfs`) permitting only read-only `btrfs qgroup show`/`subvolume list` plus `btrfs quota rescan` (rebuilds accounting counters, never touches data — the auto-repair for inconsistent qgroups, see `BtrfsUsage`) against the CoW pool mount, so the non-root TUI/build can read referenced sizes for per-template disk accounting and repair them when btrfs flags them stale (validated with `visudo -cf` before install).
+On Linux it also installs a tightly-scoped NOPASSWD sudoers rule (`configureBtrfsUsageAccess` -> `/etc/sudoers.d/incus-spawn-btrfs`) permitting only read-only `btrfs qgroup show`/`subvolume list` plus `btrfs quota rescan` (rebuilds accounting counters, never touches data — the auto-repair for inconsistent qgroups, see `BtrfsUsage`) against the CoW pool mount, so the non-root TUI/build can read referenced sizes for per-template disk accounting and repair them when btrfs flags them stale (checked by `visudo -cf` as root, as the copy beside the target, before the rename).
 Commands that need a working environment call `InitCommand.requireInit()`, which auto-launches init if it hasn't completed.
 Completion is tracked by a sentinel file `~/.config/incus-spawn/.init-complete` containing `INIT_VERSION` -- a version integer defined in `Environment` (in `common`, so `isx-proxy` reads it too).
 Every init step is idempotent, so re-running is safe.

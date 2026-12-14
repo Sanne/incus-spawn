@@ -110,10 +110,6 @@ public final class RootFile implements AutoCloseable {
         return List.of("sudo", "sh", "-c", SCRIPT, NAME, staged.toString(), target, mode, keep, check).toArray(String[]::new);
     }
 
-    /** The staged copy, for a program that checks it first, such as {@code visudo -cf}. */
-    public Path staged() {
-        return staged;
-    }
 
     /**
      * {@code command} as a person reads it in a failure: a command of this class as its name and

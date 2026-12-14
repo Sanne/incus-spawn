@@ -2048,12 +2048,8 @@ class HostSetup {
         }
 
         try (var staged = RootFile.stage(content)) {
-            // Validate before installing: a malformed sudoers file can lock the user out of sudo.
-            if (runHostQuiet("visudo", "-cf", staged.staged().toString()) != 0) {
-                BuildOutput.warn(DISK_USE_PARTIAL, fit("visudo refused the sudoers rule isx wrote to read the full disk use."));
-                return;
-            }
-            // visudo checks it again as the root-owned copy the rename puts in place
+            // A malformed sudoers file can lock the user out of sudo: visudo checks it as root, as
+            // the copy the rename puts in place, and one it refuses never lands, its words shown as notes
             if (runHostQuiet(staged.replaceSudoers(BTRFS_SUDOERS)) == 0) {
                 BuildOutput.step("isx reads the disk use of templates without a password.");
             } else {
