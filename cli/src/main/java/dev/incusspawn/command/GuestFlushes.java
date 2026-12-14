@@ -20,6 +20,8 @@ import dev.incusspawn.util.OutputFormat;
  * before its stop, its metadata and its swap. Every way a build ends without {@link #restore},
  * a failure kept as an instance included, goes through {@link #clearPreload}, so no instance a
  * person uses inherits the key.
+ *
+ * <p>A template update's system update drops them the same way ({@link GuestUpdate#system}, #3207).
  */
 final class GuestFlushes {
 
@@ -120,17 +122,29 @@ final class GuestFlushes {
      * count as built with writes that may not have reached the disk.
      */
     void restore(java.util.Set<String> requested) {
+        restore(requested, "build");
+    }
+
+    /**
+     * {@link #restore(java.util.Set)} for {@code work}, the word the step and its failure call
+     * what wrote: {@code build}, or {@code update} for a template update's copy (#3207).
+     */
+    void restore(java.util.Set<String> requested, String work) {
         if (!dropped) return;
-        BuildOutput.stepStart("Flushing the build to disk");
+        BuildOutput.stepStart("Flushing the " + work + " to disk");
         incus.configUnset(container.name(), PRELOAD_KEY);
         dropped = false;
         // A new exec, so without the preload. In a container, syncfs on its root reaches the
         // pool's filesystem; in a VM, the guest kernel's sync ends in a flush of its disks.
         // A package the template asks for stays, though this build installed it first
         var remove = installed && !asksForLibrary(requested);
-        var script = (remove ? "rpm -e --quiet " + PACKAGE + " 2>/dev/null; " : "")
+        // With the copy dnf kept of it: an update's cache is the template's own (#3207), never the
+        // build's shared volume, left alone should a VM's unmount not have happened yet
+        var script = (remove ? "rpm -e --quiet " + PACKAGE + " 2>/dev/null; mountpoint -q "
+                + GuestProvisioning.DNF_CACHE_PATH + " || rm -f "
+                + GuestProvisioning.DNF_CACHE_PATH + "/*/packages/" + PACKAGE + "-*.rpm; " : "")
                 + (machineType == MachineType.VM ? "sync" : "sync -f /");
-        container.sh(script).assertSuccess("Failed to flush the build to disk");
+        container.sh(script).assertSuccess("Failed to flush the " + work + " to disk");
         BuildOutput.stepDone();
     }
 

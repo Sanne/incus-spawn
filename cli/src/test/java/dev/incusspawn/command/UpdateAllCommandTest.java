@@ -290,6 +290,43 @@ class UpdateAllCommandTest {
         assertFalse(incus.exists(COPY));
     }
 
+    /**
+     * #3207: the system update runs without the guest's flushes, as a build's package installs do,
+     * and the update gives them back and flushes once before its copy replaces the template.
+     */
+    @Test
+    void theSystemUpdateSkipsTheGuestsFlushesAndTheTemplateGetsThemBack() {
+        var incus = incus();
+        doReturn(new IncusClient.ExecResult(0, "installed\n", ""))
+                .when(incus).shellExec(COPY, "sh", "-c", GuestFlushes.INSTALL);
+
+        RecordingOutput.during(() -> assertEquals(0, update(incus)));
+
+        var order = inOrder(incus);
+        order.verify(incus).configSet(COPY, GuestFlushes.PRELOAD_KEY, GuestFlushes.LIBRARY);
+        order.verify(incus).shellExec(COPY, "dnf", "update", "-y");
+        order.verify(incus).configUnset(COPY, GuestFlushes.PRELOAD_KEY);
+        order.verify(incus).shellExec(COPY, "sh", "-c", "rpm -e --quiet libeatmydata 2>/dev/null; mountpoint -q /var/cache/libdnf5 || rm -f /var/cache/libdnf5/*/packages/libeatmydata-*.rpm; sync -f /");
+        order.verify(incus).stop(COPY);
+        assertFalse(daemon.instance(NAME).path("config").has(GuestFlushes.PRELOAD_KEY),
+                "the template every branch copies keeps its flushes");
+    }
+
+    /** #3207: a flush that fails is a failed step, so the copy that skipped flushes is never swapped in. */
+    @Test
+    void anUpdateWhoseFlushFailsLeavesTheTemplateAsItWas() {
+        var incus = markedTemplate();
+        doReturn(new IncusClient.ExecResult(0, "present\n", ""))
+                .when(incus).shellExec(COPY, "sh", "-c", GuestFlushes.INSTALL);
+        doReturn(new IncusClient.ExecResult(1, "", "sync: I/O error"))
+                .when(incus).shellExec(COPY, "sh", "-c", "sync -f /");
+
+        RecordingOutput.during(() -> assertEquals(1, update(incus)));
+
+        assertEquals("built", daemon.instance(NAME).path("config").pathText(MARK, ""));
+        assertFalse(incus.exists(COPY), "the failed update is discarded");
+    }
+
     /** One step that fails discards the whole update: the template stays as it was built. */
     @Test
     void anUpdateWithAFailedStepLeavesTheTemplateAsItWas() {
@@ -565,6 +602,25 @@ class UpdateAllCommandTest {
         assertFalse(warnings(said).contains("re-run"), "a re-run is refused the same way: " + warnings(said));
     }
 
+    /**
+     * #3207 review: Incus failing to set the preload fails that template's system update, and the
+     * next template is still updated; the copy, which may hold the preload, is discarded.
+     */
+    @Test
+    void aPreloadIncusRefusedDoesNotStopTheNextOnesUpdate() {
+        var incus = incus();
+        doReturn(new IncusClient.ExecResult(0, "present\n", ""))
+                .when(incus).shellExec(COPY, "sh", "-c", GuestFlushes.INSTALL);
+        doThrow(new IncusException("config write failed"))
+                .when(incus).configSet(COPY, GuestFlushes.PRELOAD_KEY, GuestFlushes.LIBRARY);
+
+        RecordingOutput.during(() -> assertEquals(1, updateBothWith(incus)));
+
+        verify(incus, never()).shellExec(COPY, "dnf", "update", "-y");
+        assertFalse(incus.exists(COPY), "the failed update is discarded");
+        verify(incus).shellExec(NEXT_COPY, "dnf", "update", "-y");
+    }
+
     /** A guest that did not take its pinned address has no network at all: its update fails, the next one runs. */
     @Test
     void aTemplateThatDidNotTakeItsAddressDoesNotStopTheNextOnesUpdate() {
@@ -724,7 +780,8 @@ class UpdateAllCommandTest {
         assertTrue(rootCommands.size() > 1, rootCommands.toString());
         assertTrue(rootCommands.getFirst().contains("mirrors.fedoraproject.org"),
                 "the first exec must wait for the network: " + rootCommands);
-        assertEquals("dnf update -y", rootCommands.get(1));
+        // Only the preparation that drops the guest's flushes before it (#3207)
+        assertEquals(List.of("sh -c " + GuestFlushes.INSTALL, "dnf update -y"), rootCommands.subList(1, 3));
     }
 
     /** A VM's NIC is not eth0 (#997), and its guest may not run systemd-networkd. */

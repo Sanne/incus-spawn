@@ -53,7 +53,7 @@ class GuestFlushesTest {
         var order = inOrder(incus, container);
         order.verify(incus).configUnset("build", GuestFlushes.PRELOAD_KEY);
         // After the unset, so its own exec runs without the preload; the package this build added goes too
-        order.verify(container).sh("rpm -e --quiet libeatmydata 2>/dev/null; sync -f /");
+        order.verify(container).sh("rpm -e --quiet libeatmydata 2>/dev/null; mountpoint -q /var/cache/libdnf5 || rm -f /var/cache/libdnf5/*/packages/libeatmydata-*.rpm; sync -f /");
     }
 
     @Test

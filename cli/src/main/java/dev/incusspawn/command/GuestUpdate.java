@@ -1,5 +1,6 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.GuestExec;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.MachineType;
@@ -46,9 +47,46 @@ final class GuestUpdate {
         return true;
     }
 
-    static boolean system(IncusClient incus, String name) {
+    /**
+     * The flushes of an update's copy, dropped by {@link #system} and given back by
+     * {@link #restoreFlushes} (#3207): the copy replaces the template only once every step
+     * succeeded ({@link TemplateUpdate}), so one that fails is thrown away as a failed build is.
+     */
+    static GuestFlushes flushes(IncusClient incus, String name, MachineType machineType) {
+        return new GuestFlushes(incus, new Container(incus, name), machineType);
+    }
+
+    /**
+     * Drops the copy's flushes for every command isx runs in it as root from here to
+     * {@link #restoreFlushes}, then runs the system update. A preparation that throws is a failed
+     * step, so {@code update-all} goes on to its other templates, and never one run with the
+     * flushes assumed kept: its preload may have reached Incus, and the discarded copy takes it.
+     */
+    static boolean system(IncusClient incus, String name, GuestFlushes flushes) {
+        try {
+            flushes.beforeTransaction();
+        } catch (RuntimeException e) {
+            BuildOutput.stepFail("Could not prepare package installs: " + e.getMessage());
+            return false;
+        }
         BuildOutput.stepStart("Running system updates");
         return finish(GuestExec.in(incus, name).unbounded(GuestExec.BUILD_STEP).root("dnf", "update", "-y").captureEnds().orThrow(), "dnf update -y");
+    }
+
+    /**
+     * Gives the copy its flushes back and flushes what the update wrote, as its last command in
+     * the guest ({@link GuestFlushes#restore}). Only for an update whose every step succeeded: a
+     * failed one is discarded, preload and all. The update's copy asks for no package of its own,
+     * so the library goes when this update installed it, which leaves the template as it had it.
+     */
+    static boolean restoreFlushes(GuestFlushes flushes) {
+        try {
+            flushes.restore(java.util.Set.of(), "update");
+            return true;
+        } catch (RuntimeException e) {
+            BuildOutput.stepFail(e.getMessage());
+            return false;
+        }
     }
 
     /**
