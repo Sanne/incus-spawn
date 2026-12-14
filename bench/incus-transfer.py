@@ -298,6 +298,9 @@ def main():
     if len(sys.argv) < 3:
         raise SystemExit(__doc__)
     sock_path, instance = sys.argv[1], sys.argv[2]
+    if TRANSFERS < 2 or ROUNDS < 1:
+        raise SystemExit("TRANSFERS must be at least 2, since the first of each round is dropped, "
+                         "and ROUNDS at least 1")
     routes = sys.argv[3:] or ["post", "get", "sftp-put:1:32", "sftp-put:16:32", "sftp-get:1:32",
                               "sftp-get:16:32"]
     fd, source = tempfile.mkstemp(prefix="isx-transfer-")
