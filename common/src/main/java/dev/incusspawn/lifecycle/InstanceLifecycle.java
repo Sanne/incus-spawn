@@ -8,6 +8,7 @@ import dev.incusspawn.Environment;
 import dev.incusspawn.Platform;
 import dev.incusspawn.config.AccountSelection;
 import dev.incusspawn.config.HostResourceSetup;
+import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.git.AutoRemoteService;
@@ -423,7 +424,19 @@ public final class InstanceLifecycle {
     public static void checkAccountChange(IncusClient incus, String instance, SpawnConfig config,
                                           Map<String, dev.incusspawn.tool.ToolSetup> setups,
                                           Map<String, String> changes) {
-        checkAccountChange(incus, instance, config, setups, changes, AccountSelection.read(incus, instance));
+        var instanceMeta = readForAccountChange(incus, instance);
+        checkAccountChange(instance, instanceMeta, config, setups, changes,
+                AccountSelection.fromConfig(instanceMeta.path("config")));
+    }
+
+    /**
+     * The one read of an instance an account change makes before its write: its pins, their
+     * origins, its baked identities and the template it was built from all come from it.
+     */
+    private static JqValue readForAccountChange(IncusClient incus, String instance) {
+        var instanceMeta = incus.instanceMetadata(instance);
+        if (!instanceMeta.isObject()) throw new IncusException("Failed to read config from " + instance);
+        return instanceMeta;
     }
 
     /**
@@ -433,7 +446,7 @@ public final class InstanceLifecycle {
      *
      * @return the pins the change would leave
      */
-    private static Map<String, String> checkAccountChange(IncusClient incus, String instance, SpawnConfig config,
+    private static Map<String, String> checkAccountChange(String instance, JqValue instanceMeta, SpawnConfig config,
                                                           Map<String, dev.incusspawn.tool.ToolSetup> setups,
                                                           Map<String, String> changes,
                                                           Map<String, String> current) {
@@ -443,7 +456,7 @@ public final class InstanceLifecycle {
 
         // The check reads a null account as "the default": the default may be a Claude auth
         // mode the build did not bake, so unpinning is refused on the same grounds as pinning.
-        var reason = AccountSelection.incompatibilityReason(config, incus, instance,
+        var reason = AccountSelection.incompatibilityReason(config, instance, instanceMeta,
                 new LinkedHashMap<>(changes), setups);
         if (!reason.isEmpty()) throw new AccountSelection.InvalidSelectionException(reason);
 
@@ -467,8 +480,8 @@ public final class InstanceLifecycle {
      * than surfacing later as a failing request inside.
      *
      * @param setups the credential namespaces' tools ({@link AccountSelection#namespaceSetups});
-     *               the TUI passes those it already loaded, so nothing here re-reads the tool
-     *               definitions from disk
+     *               the TUI passes those it already loaded; only the account warning of a
+     *               change that went through reads the template and tool definitions again
      * @return the instance's pins afterwards, and what a person has to restart inside it for the
      *         change to reach a program already running there
      * @throws AccountSelection.InvalidSelectionException  when the built instance cannot honour it
@@ -479,13 +492,15 @@ public final class InstanceLifecycle {
                                                Map<String, dev.incusspawn.tool.ToolSetup> setups,
                                                Map<String, String> changes,
                                                Output out) {
-        var current = AccountSelection.read(incus, instance);
-        var merged = checkAccountChange(incus, instance, config, setups, changes, current);
+        var instanceMeta = readForAccountChange(incus, instance);
+        var instanceConfig = instanceMeta.path("config");
+        var current = AccountSelection.fromConfig(instanceConfig);
+        var merged = checkAccountChange(instance, instanceMeta, config, setups, changes, current);
 
         // Untouched pins keep who chose them; every pin made here is an explicit choice --
         // including re-choosing the account a template pinned, which from now on is the user's
         // and no longer the template's.
-        var currentOrigins = AccountSelection.readOrigins(incus, instance);
+        var currentOrigins = AccountSelection.originsFromConfig(instanceConfig);
         var origins = new LinkedHashMap<>(currentOrigins);
         changes.forEach((ns, account) -> {
             if (account == null) origins.remove(ns); else origins.put(ns, dev.incusspawn.config.AccountOrigin.EXPLICIT);
@@ -495,15 +510,62 @@ public final class InstanceLifecycle {
         // Only who chose it changed: nothing to re-derive
         if (merged.equals(current)) return new AccountChange(merged, List.of());
         dev.incusspawn.proxy.ProxyService.signalAccountRefresh();
+        warnOfAccounts(instanceMeta, instance, config, merged, movedNamespaces(config, changes.keySet(), current, merged), out);
 
         // The token swaps live, but anything the build *baked* from the old account -- the
         // git identity -- would still be the old one, so the instance would push with one
         // account and commit as another.
         // A stopped one is reconciled by its next start, before anything in it runs again
+        // Asked after the stamp, not taken from the read before it: a start in between read the
+        // old pins, so the instance is reconciled whenever it may be running now
         if (!"Stopped".equalsIgnoreCase(incus.getInstanceStatus(instance))) {
             return new AccountChange(merged, reconcileAccountIdentities(incus, instance, config, setups, out));
         }
         return new AccountChange(merged, List.of());
+    }
+
+    /**
+     * The namespaces of {@code changed} whose account the instance now resolves to differs from
+     * the one it resolved to before: pinning an instance to the account it already followed, as
+     * {@code isx account add} keeping instances on the old default does, moves nothing.
+     */
+    private static Set<String> movedNamespaces(SpawnConfig config, Set<String> changed,
+                                               Map<String, String> before, Map<String, String> after) {
+        var moved = new java.util.LinkedHashSet<String>();
+        for (var namespace : changed) {
+            if (!dev.incusspawn.config.AccountResolver.effectiveAccountOrNone(config, namespace, before.get(namespace))
+                    .equals(dev.incusspawn.config.AccountResolver.effectiveAccountOrNone(config, namespace, after.get(namespace)))) {
+                moved.add(namespace);
+            }
+        }
+        return moved;
+    }
+
+    /**
+     * Says what a tool of the instance cannot do with an account of a namespace just changed,
+     * though nothing refuses it (#3211): Copilot CLI on a GitHub account holding a classic token.
+     * Read from the template the instance was built from, at the instance's {@code pins} after the change.
+     * Only advice, so a failure to tell is logged and the change stands.
+     */
+    private static void warnOfAccounts(JqValue instanceMeta, String instance, SpawnConfig config,
+                                       Map<String, String> pins, Set<String> changed, Output out) {
+        // Nothing moved: no definitions or instance to read
+        if (changed.isEmpty()) return;
+        try {
+            var defs = ImageDef.loadAll(warning -> { });
+            // Only the template and what it was built from: the accounts are the instance's pins
+            // alone, since a namespace it does not pin follows the default, not the template
+            var built = BranchFlow.inheritedAccounts(instanceMeta, instance, defs);
+            var inherited = new BranchFlow.Inherited(built.template(), pins, built.origins(), built.builtFrom());
+            var tools = new dev.incusspawn.tool.ToolDefLoader(config.getSearchPaths()).allToolSetups();
+            for (var warning : BranchFlow.accountWarnings(config, inherited, defs, tools)) {
+                if (!changed.contains(warning.namespace())) continue;
+                out.warn(lines(warning.message()),
+                        warning.details().stream().map(TerminalText::lines).toArray(TerminalText[]::new));
+            }
+        } catch (RuntimeException e) {
+            dev.incusspawn.ClientLog.warn("Account warning check skipped for " + instance + ": " + e);
+        }
     }
 
     /**

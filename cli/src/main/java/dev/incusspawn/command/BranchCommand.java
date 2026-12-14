@@ -358,7 +358,17 @@ public class BranchCommand extends BaseCommand {
 
         BranchFlow.Preflight preflight;
         try {
-            preflight = BranchFlow.preflight(incus, request, ImageDef.loadAll(), asksForAccounts() ? this::askForMissing : null);
+            preflight = BranchFlow.preflight(incus, request, ImageDef.loadAll(), asksForAccounts() ? new BranchFlow.MissingAccounts() {
+                @Override
+                public boolean ask(String template, List<CredentialCheck.Missing> missing) {
+                    return askForMissing(template, missing);
+                }
+
+                @Override
+                public boolean warnedOfAccounts() {
+                    return warnedOfClassicToken;
+                }
+            } : null);
         } catch (BranchFlow.BranchException e) {
             if (!e.reported()) BuildOutput.error(failure(e));
             return null;
@@ -406,15 +416,21 @@ public class BranchCommand extends BaseCommand {
     boolean askForMissing(String template, List<CredentialCheck.Missing> missing) {
         var needing = new LinkedHashMap<CredentialCheck.Missing, List<String>>();
         missing.forEach(credential -> needing.put(credential, List.of(template)));
+        var setup = accountSetup();
         try {
-            return accountSetup().askForMissing(needing);
+            return setup.askForMissing(needing);
         } catch (Exception e) {
             BuildOutput.warn("Account setup failed: " + e.getMessage(),
                     "'isx account add' sets the account up later.");
             // Something may have been written before it failed, and the check says what is still missing
             return true;
+        } finally {
+            warnedOfClassicToken |= setup.credentials.warnedOfClassicToken;
         }
     }
+
+    /** Whether the GitHub step {@link #askForMissing} ran warned of the classic token it saved. */
+    private boolean warnedOfClassicToken;
 
     /** {@code named}, the source given or {@linkplain #detectSource detected}, if it exists. */
     private String resolveSource(String named) {

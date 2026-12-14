@@ -564,6 +564,9 @@ GitHub Copilot CLI signs in with the same GitHub token as the `gh` tool; no sepa
 A fine-grained token also needs the Copilot Requests permission, which the pre-filled token page of `isx init` and `isx account add github` does not add.
 Copilot CLI ignores a classic token, so a `gh` login's token works when `gh` signed in through the browser, and not when it was given a classic token.
 
+isx warns when a template or instance with Copilot CLI uses a GitHub account that holds a classic token.
+It warns at a build, at a branch and when the instance's GitHub account changes, and keeps the token for Git and gh.
+
 Add Copilot CLI to a template with `tools: [copilot]`:
 
 ```yaml

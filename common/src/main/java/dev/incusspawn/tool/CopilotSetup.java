@@ -1,10 +1,13 @@
 package dev.incusspawn.tool;
 
+import dev.incusspawn.config.AccountResolver;
 import dev.incusspawn.config.ModelIds;
+import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.config.EnvEntry;
 import dev.incusspawn.config.Jjq;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.OutputFormat;
 import io.hyperfoil.tools.jjq.value.JqObject;
 import io.hyperfoil.tools.jjq.value.JqString;
 import io.hyperfoil.tools.jjq.value.JqValues;
@@ -74,6 +77,25 @@ public class CopilotSetup implements ToolSetup {
         proxy.setAuth(List.of(bearerAuth));
         proxy.setPlaceholders(List.of(new ToolDef.PlaceholderDef("COPILOT_GITHUB_TOKEN", "gho_")));
         return proxy;
+    }
+
+    /**
+     * Copilot CLI does not take a classic token ({@code ghp_}), which Git and gh do, so an account
+     * holding one is kept and warned about. Read from the prefix, as the GitHub step reads it
+     * ({@code CredentialSetup.warnIfCopilotCannotUse}); a fine-grained token's permissions are
+     * not visible from here.
+     */
+    @Override
+    public CredentialWarning credentialWarning(SpawnConfig config, Map<String, String> selection) {
+        // A pin that no longer resolves is the selection's own check to refuse
+        var account = AccountResolver.effectiveAccountOrNone(config, GhSetup.NAMESPACE, selection.get(GhSetup.NAMESPACE));
+        if (account.isEmpty()) return null;
+        if (!AccountResolver.value(config, GhSetup.NAMESPACE, account, "token").startsWith("ghp_")) return null;
+        return new CredentialWarning(GhSetup.NAMESPACE,
+                "Copilot CLI does not take the token of GitHub account '" + OutputFormat.oneLine(account) + "': it is a classic token.",
+                List.of("Git and gh still use it.",
+                        "Replace it with 'isx account add github': with a fine-grained token that has the 'Copilot Requests' permission,"
+                                + " or with gh's token once gh signs in through the browser ('gh auth login --web')."));
     }
 
     @Override

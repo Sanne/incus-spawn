@@ -128,6 +128,13 @@ class CredentialSetup {
     /** Whether the GitHub account is for GitHub Copilot CLI, which needs more of the token than isx does (#2537). */
     boolean forCopilot;
 
+    /**
+     * Whether the GitHub step warned that Copilot CLI does not take a classic token it saved, so
+     * {@code isx account add} does not say it again for the same token (#3211). Changing the
+     * default or removing an account saves no token, so it warns of nothing.
+     */
+    boolean warnedOfClassicToken;
+
     /** Whether GitHub Copilot CLI is signed in on this computer already. */
     boolean copilotSignedInHere;
 
@@ -1818,7 +1825,7 @@ class CredentialSetup {
             return GhTokenOutcome.FAILED;
         }
         saveGitHubToken(config, account, token, result, true);
-        if (forCopilot) warnIfCopilotCannotUse(token);
+        if (forCopilot && warnIfCopilotCannotUse(token)) warnedOfClassicToken = true;
         return GhTokenOutcome.SAVED;
     }
 
@@ -1930,28 +1937,34 @@ class CredentialSetup {
      * browser sign-in's OAuth token ({@code gho_}) works, a classic PAT ({@code ghp_}) is ignored
      * by Copilot CLI, and a fine-grained one needs the Copilot Requests permission. The token is
      * still saved, since the {@code gh} tool can use it either way.
+     *
+     * @return whether it said the token is a classic one
      */
-    static void warnIfCopilotCannotUse(String token) {
+    static boolean warnIfCopilotCannotUse(String token) {
         if (token.startsWith("ghp_")) {
             Lines.warnWrapped("Copilot CLI does not take this gh login's token: it is a classic token.",
                     "Replace it with 'isx account add github': with gh's token once gh signs in through the browser"
                             + " ('gh auth login --web'), or with a fine-grained token that has the 'Copilot Requests' permission.");
+            return true;
         } else if (token.startsWith("github_pat_")) {
             Lines.warnWrapped("Copilot CLI runs on this gh login's token only if it has the 'Copilot Requests' permission.",
                     "Add it to the token on GitHub, under Permissions.");
         }
+        return false;
     }
 
     /**
      * Says when Copilot CLI will not run on a pasted token: a classic one ({@code ghp_}), which the
      * guide does not ask for but a person may paste. A fine-grained one's missing permission the
      * guide named already. The token is still saved, since the {@code gh} tool can use it.
+     *
+     * @return whether it warned
      */
-    static void warnIfCopilotCannotUsePasted(String token) {
-        if (token.startsWith("ghp_")) {
-            Lines.warnWrapped("Copilot CLI does not take this token: it is a classic token.",
-                    "Give the agent a fine-grained token with the 'Copilot Requests' permission ('isx account add github').");
-        }
+    static boolean warnIfCopilotCannotUsePasted(String token) {
+        if (!token.startsWith("ghp_")) return false;
+        Lines.warnWrapped("Copilot CLI does not take this token: it is a classic token.",
+                "Give the agent a fine-grained token with the 'Copilot Requests' permission ('isx account add github').");
+        return true;
     }
 
     /**
@@ -2807,7 +2820,7 @@ class CredentialSetup {
                     }
                     case SAVE_UNVERIFIED -> {
                         saveGitHubToken(config, account, token, null, false);
-                        if (forCopilot) warnIfCopilotCannotUsePasted(token);
+                        if (forCopilot && warnIfCopilotCannotUsePasted(token)) warnedOfClassicToken = true;
                         return GitHubOutcome.SAVED;
                     }
                     case RETRY -> {
@@ -2818,7 +2831,7 @@ class CredentialSetup {
             // Same target for every save in this flow, so a re-minted PAT lands in the account
             // the user picked rather than back in the flat field.
             saveGitHubToken(config, account, token, result, true);
-            if (forCopilot) warnIfCopilotCannotUsePasted(token);
+            if (forCopilot && warnIfCopilotCannotUsePasted(token)) warnedOfClassicToken = true;
             return GitHubOutcome.SAVED;
         }
     }

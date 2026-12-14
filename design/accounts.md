@@ -681,6 +681,23 @@ The build names whom agents commit as and the file it came from, and `GhSetup`'s
 `isx doctor` names the key on the host, and inside an instance the identity Git resolves with its source (`git config --show-origin`).
 A change to the key reaches a template at its next build, never a running branch.
 
+## An account a tool cannot use is warned about, never refused (#3211)
+
+Copilot CLI does not take a classic GitHub token, which Git and gh do, so a `github` account holding one is right for some tools of an instance and wrong for another.
+A tool says so through `ToolSetup.credentialWarning`, read from the account the instance's selection resolves to, and `CredentialCheck.warnings` collects it over the template chain's tools.
+It is a warning, not a credential problem: refusing the account would take Git and gh away from an instance that needs them.
+It is said where the account and Copilot CLI first meet: at the build of a template and at a branch (with its `--account`).
+It is also said at `isx account set` or `unset` and the TUI's account change.
+At `isx account add`, `isx account default` and `isx account remove` it names each template whose account the command moved or changed.
+That one is checked against the templates whose definitions select the account, since an instance pinned to the account by hand is not listed without an Incus read.
+It compares each template's account and that account's values, so adding another account beside an unchanged default says nothing.
+Deprecated templates are not named, as init's plan does not offer them.
+At `isx account add`, and at a build or branch that asked for a missing account, it is left out only when the GitHub step itself warned of the classic token it saved.
+So a default moved onto a classic account is still warned about.
+An account change reads the instance's pins after it, not the template's `accounts:`, since a namespace it does not pin follows the default.
+It warns only when the instance's account moved, so `isx account add` keeping instances on the old default says nothing of them.
+The token's kind is read from its prefix, as the GitHub step of `isx init` reads it, so a fine-grained token without "Copilot Requests" is not warned about here.
+
 ## The help assistant (`isx ask`)
 
 **AI help credentials (`isx ask` / `?` in the TUI):** `AiHelpClient.targets()` lists the accounts satisfying `ClaudeAccount::servesDirectApi` (the default account first), then every `openai` and `gemini` account holding an `apiKey`, each namespace's default first; the first is the one used when no account is named or recorded.

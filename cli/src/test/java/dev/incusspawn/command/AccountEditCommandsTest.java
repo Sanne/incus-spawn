@@ -297,4 +297,28 @@ class AccountEditCommandsTest {
         assertEquals(1, AccountCommand.rename(init, config, "github=personal", "a".repeat(129)));
         assertUnchanged(TWO_ACCOUNTS);
     }
+
+    /** Moving the default onto a classic token names the Copilot CLI templates that follow it (#3211). */
+    @Test
+    void defaultOntoAClassicTokenWarnsForCopilotTemplates() throws Exception {
+        var config = seed("""
+                github:
+                  accounts:
+                    fine: { token: "github_pat_fine" }
+                    classic: { token: "ghp_classic" }
+                  default: fine
+                """);
+        var images = java.nio.file.Files.createDirectories(dev.incusspawn.Environment.configDir().resolve("images"));
+        java.nio.file.Files.writeString(images.resolve("tpl-copilot.yaml"), "name: tpl-copilot\ntools: [copilot]\n");
+        var out = new RecordingOutput();
+
+        try (var bound = dev.incusspawn.util.BuildOutput.bind(out)) {
+            assertEquals(0, AccountCommand.makeDefault(new AccountMenuTest.StubbedInit(), config, "github=classic", null));
+        }
+
+        assertEquals("classic", saved("github.default"));
+        var warned = out.warnings().stream().filter(w -> w.contains("Copilot CLI")).toList();
+        assertEquals(1, warned.size(), out.warnings().toString());
+        assertTrue(warned.getFirst().contains("'classic'"), warned.getFirst());
+    }
 }

@@ -174,4 +174,34 @@ class AccountAddTest {
         assertTrue(run.err().contains("needs a terminal"), run.err());
         assertNothingSaved();
     }
+
+    /**
+     * With Copilot CLI as the preferred agent, 'd' moving the GitHub default onto a classic token
+     * saves no token, so the GitHub step does not warn; the templates now on it are named, a
+     * deprecated one left out as init's plan leaves it out (#3211).
+     */
+    @Test
+    void movingTheDefaultOntoAClassicTokenWarnsForCopilotTemplates() throws Exception {
+        seed("""
+                preferred-agent: copilot
+                github:
+                  accounts:
+                    fine: { token: "github_pat_fine" }
+                    classic: { token: "ghp_classic" }
+                  default: fine
+                """);
+        var images = Files.createDirectories(Environment.configDir().resolve("images"));
+        Files.writeString(images.resolve("tpl-copilot.yaml"), "name: tpl-copilot\ntools: [copilot]\n");
+        Files.writeString(images.resolve("tpl-old-copilot.yaml"),
+                "name: tpl-old-copilot\ntools: [copilot]\ndeprecated: \"use tpl-copilot\"\n");
+        var prompts = ScriptedPrompts.lines("d", "classic", "");
+
+        var run = add("github", prompts);
+
+        assertEquals(0, run.exit(), run.err());
+        assertEquals("classic", saved("github.default"));
+        assertTrue(run.err().contains("Copilot CLI does not take the token of GitHub account 'classic'"), run.err());
+        assertTrue(run.err().contains("tpl-copilot"), run.err());
+        assertFalse(run.err().contains("tpl-old-copilot"), "a deprecated template is not named: " + run.err());
+    }
 }

@@ -189,6 +189,7 @@ Measurements, with the conditions they were taken under, are in [docs/dev/PERFOR
   - Credential accounts
   - A GitHub Enterprise Server is a namespace of its own (#2835)
   - A Git identity no account supplies (#2410)
+  - An account a tool cannot use is warned about, never refused (#3211)
   - The help assistant (`isx ask`)
 - [Host resources](design/host-resources.md)
   - Host Resources

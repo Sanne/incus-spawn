@@ -11,6 +11,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import dev.incusspawn.config.Jjq;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -183,5 +184,124 @@ class ChangeAccountsTest {
         changes.put("github", null);
         change(daemon, changes);
         assertNull(get(daemon, Metadata.accountKey("github")));
+    }
+
+    /**
+     * Moving an instance whose template has Copilot CLI onto a GitHub account holding a classic
+     * token warns, naming the account, and still makes the move (#3211).
+     */
+    @Test
+    void movingACopilotInstanceOntoAClassicTokenWarns() throws Exception {
+        var images = dev.incusspawn.config.ImageDef.userImagesDir();
+        java.nio.file.Files.createDirectories(images);
+        java.nio.file.Files.writeString(images.resolve("tpl-copilot.yaml"), "name: tpl-copilot\ntools: [copilot]\n");
+        var daemon = daemon(Map.of(Metadata.PROFILE, "tpl-copilot"));
+        var config = Jjq.spawnConfig(CONFIG);
+        var out = new RecordingOutput();
+
+        var after = InstanceLifecycle.changeAccounts(daemon.client(), NAME, config,
+                AccountSelection.namespaceSetups(config), Map.of("github", "bot"), out).pins();
+
+        assertEquals("bot", after.get("github"), "the token stays in use: the move is made");
+        var warnings = out.events(RecordingOutput.Kind.WARN);
+        assertEquals(1, warnings.size(), out.events().toString());
+        assertTrue(warnings.getFirst().msg().contains("Copilot CLI") && warnings.getFirst().msg().contains("'bot'"),
+                warnings.getFirst().msg());
+    }
+
+    @Test
+    void movingAnotherNamespaceDoesNotRepeatTheClassicTokenWarning() throws Exception {
+        var images = dev.incusspawn.config.ImageDef.userImagesDir();
+        java.nio.file.Files.createDirectories(images);
+        java.nio.file.Files.writeString(images.resolve("tpl-copilot.yaml"), "name: tpl-copilot\ntools: [copilot, claude]\n");
+        var daemon = daemon(Map.of(Metadata.PROFILE, "tpl-copilot"));
+        var config = Jjq.spawnConfig(CONFIG);
+        var out = new RecordingOutput();
+
+        InstanceLifecycle.changeAccounts(daemon.client(), NAME, config,
+                AccountSelection.namespaceSetups(config), Map.of("claude", "other-sub"), out);
+
+        assertEquals(List.of(), out.events(RecordingOutput.Kind.WARN));
+    }
+
+    /** As {@code isx account add} keeping an instance on the default it follows: nothing moved, so nothing is said. */
+    @Test
+    void pinningTheAccountAlreadyFollowedDoesNotWarn() throws Exception {
+        var images = dev.incusspawn.config.ImageDef.userImagesDir();
+        java.nio.file.Files.createDirectories(images);
+        java.nio.file.Files.writeString(images.resolve("tpl-copilot.yaml"), "name: tpl-copilot\ntools: [copilot]\n");
+        var daemon = daemon(Map.of(Metadata.PROFILE, "tpl-copilot"));
+        var config = Jjq.spawnConfig(CONFIG);
+        var out = new RecordingOutput();
+
+        InstanceLifecycle.changeAccounts(daemon.client(), NAME, config,
+                AccountSelection.namespaceSetups(config), Map.of("github", "me"), out);
+
+        assertEquals("me", get(daemon, Metadata.accountKey("github")));
+        assertEquals(List.of(), out.events(RecordingOutput.Kind.WARN));
+    }
+
+    /** {@code github} accounts 'classic' and 'fine', with {@code defaultAccount} the default. */
+    private static dev.incusspawn.config.SpawnConfig githubDefault(String defaultAccount) throws Exception {
+        return Jjq.spawnConfig("""
+                github:
+                  accounts:
+                    classic: { token: "ghp_classic" }
+                    fine: { token: "github_pat_fine" }
+                  default: %s
+                """.formatted(defaultAccount));
+    }
+
+    /**
+     * An unset leaves the instance on the default, whatever its template's {@code accounts:} say:
+     * the warning reads the pins after the change, not the template's layer under them.
+     */
+    private static List<RecordingOutput.Event> unsetGithub(String templateAccount, String pinned,
+                                                          String defaultAccount) throws Exception {
+        var images = dev.incusspawn.config.ImageDef.userImagesDir();
+        java.nio.file.Files.createDirectories(images);
+        java.nio.file.Files.writeString(images.resolve("tpl-copilot.yaml"),
+                "name: tpl-copilot\ntools: [copilot]\naccounts:\n  github: " + templateAccount + "\n");
+        var daemon = daemon(Map.of(Metadata.PROFILE, "tpl-copilot", Metadata.accountKey("github"), pinned));
+        var config = githubDefault(defaultAccount);
+        var out = new RecordingOutput();
+        var changes = new HashMap<String, String>();
+        changes.put("github", null);
+        InstanceLifecycle.changeAccounts(daemon.client(), NAME, config,
+                AccountSelection.namespaceSetups(config), changes, out);
+        return out.events(RecordingOutput.Kind.WARN);
+    }
+
+    @Test
+    void unsettingOntoAClassicDefaultWarnsThoughTheTemplateChoosesAnother() throws Exception {
+        var warnings = unsetGithub("fine", "fine", "classic");
+        assertEquals(1, warnings.size(), warnings.toString());
+        assertTrue(warnings.getFirst().msg().contains("'classic'"), warnings.getFirst().msg());
+    }
+
+    @Test
+    void unsettingOntoAFineGrainedDefaultDoesNotWarnThoughTheTemplateChoosesAClassicOne() throws Exception {
+        assertEquals(List.of(), unsetGithub("classic", "classic", "fine"));
+    }
+
+    /**
+     * An account change reads the instance once before its write, for its pins, their origins and
+     * the template the warning checks, and once after it, for its status: a start in between must
+     * not be missed. A stopped one is then read no more.
+     */
+    @Test
+    void anAccountChangeReadsTheInstanceOnceBeforeItsWriteAndOnceAfter() throws Exception {
+        var images = dev.incusspawn.config.ImageDef.userImagesDir();
+        java.nio.file.Files.createDirectories(images);
+        java.nio.file.Files.writeString(images.resolve("tpl-copilot.yaml"), "name: tpl-copilot\ntools: [copilot]\n");
+        var daemon = new FakeIncusDaemon().instance(NAME, "container", "Stopped", Map.of(Metadata.PROFILE, "tpl-copilot"));
+        var config = Jjq.spawnConfig(CONFIG);
+
+        InstanceLifecycle.changeAccounts(daemon.client(), NAME, config,
+                AccountSelection.namespaceSetups(config), Map.of("github", "bot"), new RecordingOutput());
+
+        var instance = "/1.0/instances/" + NAME;
+        assertEquals(List.of("GET " + instance, "PATCH " + instance, "GET " + instance),
+                daemon.requests().stream().filter(r -> r.endsWith(" " + instance)).toList());
     }
 }

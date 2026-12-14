@@ -6,6 +6,7 @@ import dev.incusspawn.OwnDirectory;
 import dev.incusspawn.proxy.HostRouteSecret;
 import dev.incusspawn.config.CredentialCheck;
 import dev.incusspawn.config.HostResourceSetup;
+import dev.incusspawn.config.AccountResolver;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.McpConfig;
 import dev.incusspawn.config.McpScope;
@@ -3347,12 +3348,65 @@ public class InitCommand extends BaseCommand {
             steps = List.of(credentialStep(toolName, tools.get(toolName), tools, SpawnConfig.load()));
         }
         totalSteps = currentStep + steps.size();
+        var before = SpawnConfig.load();
         try {
             for (var step : steps) begin(step);
         } finally {
             credentials.closeHttpClient();
         }
+        // Not again for a classic token the GitHub step saved and warned of itself
+        if (!credentials.warnedOfClassicToken) warnOfChangedAccounts(before);
         return 0;
+    }
+
+    /**
+     * Says what a template's tool cannot do with an account this command changed, though nothing
+     * refuses it (#3211): Copilot CLI on a GitHub account now holding a classic token. A template
+     * is named only when the account it resolves to, or that account's entry, differs from
+     * {@code before}: adding another account beside an unchanged default is not this command's
+     * to warn about. Only advice, so a failure to tell is logged.
+     */
+    static void warnOfChangedAccounts(SpawnConfig before) {
+        try {
+            var config = SpawnConfig.load();
+            var defs = ImageDef.loadAll(warning -> { });
+            var tools = new ToolDefLoader(config.getSearchPaths()).allToolSetups();
+            var byWarning = new LinkedHashMap<ToolSetup.CredentialWarning, List<String>>();
+            for (var name : defs.keySet()) {
+                var template = defs.get(name);
+                // As init's plan: a deprecated template is not offered, so it is not named
+                if (template.isDeprecated()) continue;
+                var selection = ImageDef.resolveAccounts(template, defs);
+                for (var warning : CredentialCheck.warnings(config, template, defs, selection, tools)) {
+                    if (accountChanged(before, config, warning.namespace(), selection.get(warning.namespace()))) {
+                        byWarning.computeIfAbsent(warning, w -> new ArrayList<>()).add(name);
+                    }
+                }
+            }
+            BuildCommand.warnAccounts(byWarning);
+        } catch (RuntimeException e) {
+            ClientLog.warn("Account warning check skipped: " + e);
+        }
+    }
+
+    /**
+     * Whether {@code selected} resolves to another account of {@code namespace} in {@code after}
+     * than in {@code before}, or to the same one holding different values.
+     */
+    static boolean accountChanged(SpawnConfig before, SpawnConfig after, String namespace, String selected) {
+        var account = AccountResolver.effectiveAccountOrNone(after, namespace, selected);
+        if (!account.equals(AccountResolver.effectiveAccountOrNone(before, namespace, selected))) return true;
+        return !accountValues(before, namespace, account).equals(accountValues(after, namespace, account));
+    }
+
+    /**
+     * The values of the account's keys, as its namespace's shape declares them: read from its entry
+     * under {@code accounts:} or from a flat credential alike, so moving a flat credential into
+     * {@code accounts.default} changes nothing, and neither does another key of the namespace.
+     */
+    private static List<String> accountValues(SpawnConfig config, String namespace, String account) {
+        return AccountResolver.shapeOf(config, namespace).flatKeys().stream()
+                .map(key -> AccountResolver.value(config, namespace, account, key)).toList();
     }
 
     /**
