@@ -166,12 +166,13 @@ The address is in the step that uses it: printed under the steps, with "The addr
 Under the steps, the guide says when to create a classic token instead, by what it does: a fine-grained token cannot write to a repository the account only collaborates on (docs/GITHUB.md).
 It names the `repo` scope, since GitHub's classic form starts with no scope selected, and a token without it cannot write there either.
 It gives the reason and not "if you already have one", since which kind fits depends on what the agent must reach, and it says isx accepts both.
+It also says that Copilot CLI does not take a classic token, since `isx account add github` leaves Copilot's lines out unless Copilot CLI is the preferred agent, and Copilot CLI may be used anyway.
 When Copilot CLI is set up, which does not take a classic token, the guide leaves those lines out.
 Its opening lines then say that Copilot CLI needs the pasted token to be fine-grained, and that a classic one, which isx accepts for Git and gh, does not work for it.
 They name the pasted token, since Copilot CLI also takes the token a browser sign-in of `gh` gets (docs/GITHUB.md).
 A person who made a token for Git and gh learned that isx accepts both kinds, so a recommendation alone would not tell them that this time one kind is required.
 What this gives up: many terminals make a plain address clickable anyway, and a click opens it in the person's own account, so only the line above it keeps the person from clicking.
-The address is longer than the frame, so on a terminal narrower than about 175 columns it wraps in the middle of step 2.
+The address is longer than the frame, so on a terminal narrower than the step's indent plus the length of `GH_PAT_NEW_URL` it wraps in the middle of step 2.
 The prompt names every answer it takes: the token, `c` to copy the address to the clipboard, and Enter.
 It calls it the step 2 address, since the classic-token lines can stand between that step and the prompt.
 `c` is offered only where a clipboard command reaches the person's own screen (`Clipboard.command`, which tool actions use too: `pbcopy`, `wl-copy`, `xclip` or `xsel`, and never over SSH), which gives up copying for a person on a remote terminal.
