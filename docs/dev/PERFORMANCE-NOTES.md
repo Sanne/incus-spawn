@@ -2665,11 +2665,11 @@ Reading it, item by item:
   `fileSFTPPost` opens the path with `O_TRUNC`, copies, and sets the mode and owner only when the file did not exist; the `forkfile` server writes in place.
   The appliance mounts its data disk `noatime,commit=300,compress=zstd:1,discard=async` (`appliance/root/etc/init.d/rcS`), as this host's pool is mounted.
   Zeros, which btrfs compresses, pushed at 2589 and 2167 MiB/s in two runs against 2064 and 2133 for random bytes, at the same incusd CPU, with `0028`: writeback compresses after the push returns.
-  On a two-vCPU VM that writeback competes with the next transfer, which this host's 32 cores cannot show.
+  In the Mac's VM, whose vCPUs `VmManager.detectCpus` sets (the Mac's performance cores, or `ISX_VM_CPUS`), that writeback competes with the next transfer, which this host's 32 cores cannot show.
 - **4. The appliance's incusd has no setting that changes the file path.**
   Incus has no server option for the file API's packet size or concurrency.
   `rcS` starts `incusd` without `--verbose` or `--debug`, so a file request logs nothing, and its lifecycle event goes only to event listeners.
-  Go sizes `GOMAXPROCS` to the VM's two vCPUs by itself.
+  Go sizes `GOMAXPROCS` to the VM's vCPUs by itself, whose count `VmManager.detectCpus` sets.
 - **5. No newer Incus changes the file path.**
   From 7.0.2 to 7.7.0, `instance_file.go` only gained bounds on a directory listing and a symlink target, pkg/sftp moved from 1.13.11 to 1.13.13, and `main` on 2026-12-13 still makes the client with the default packet.
   The `forkfile` server of `appliance/incus/0024` already sends 128 KiB, so `0028` applies to it as it stands.
