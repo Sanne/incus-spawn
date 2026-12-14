@@ -72,17 +72,26 @@ If `getAccessibleAtlassianResources` succeeds but leaves out your site, check th
 
 ## Jira REST API
 
-Add `atlassian-jira` to your template's `tools:` list to let your agent call the Jira REST API of your Atlassian sites.
-It works beside `atlassian-mcp`, which reaches Jira through Atlassian's MCP server.
+Add `atlassian-jira` to your template's `tools:` list to let your agent call the Jira REST API of your Jira Cloud sites.
+Choose it when your organisation allows API tokens on your site but not on Atlassian's MCP server.
+Choose it also when your agent needs a Jira operation that the MCP server does not offer.
+
+Otherwise prefer [`atlassian-mcp`](#atlassian-mcp), whose token is limited to the scopes you select.
 
 Create an [API token](https://id.atlassian.com/manage-profile/security/api-tokens) for your Atlassian account.
 Choose "Create API token" there, not "Create API token with scopes".
 A token with scopes works only through `api.atlassian.com`, so Jira refuses it at your site's address.
 Give this tool a token of its own: the one you made for `atlassian-mcp` is for the MCP server alone.
 
+A token without scopes can do whatever your account can, on every Atlassian site your account can open.
+The proxy limits where the token is sent, not what it can do there.
+
 Run `isx account add atlassian-jira` on the host.
 For each site it asks for a short name, the site's address without `https://`, such as `example.atlassian.net`, your account email and the token.
 You can add several sites, each with its own email and token.
+
+To change the sites, run the command again and answer No to "Keep current?".
+The sites you enter then replace the saved ones, so enter again every site you want to keep.
 
 In the instance, the agent sends `$ATLASSIAN_JIRA_AUTH` where the token would go:
 
@@ -92,6 +101,17 @@ curl -H "Authorization: Bearer $ATLASSIAN_JIRA_AUTH" https://example.atlassian.n
 
 The proxy replaces it with that site's email and token, for paths under `/rest` on a site you added.
 A request without the variable goes out as it is, so Jira treats it as not signed in.
+
+isx does not check a site's email and token when you enter them.
+A wrong email, token or address shows only in the instance, where Jira answers 401.
+The proxy skips an address that is not a plain host name, such as one starting with `https://`, and logs a warning.
+
+The tool has these limits.
+
+- It serves Jira Cloud alone.
+  Jira Data Center takes a different kind of token, which this tool does not send.
+- It does not serve Confluence, whose REST API is under `/wiki`, outside `/rest`.
+  Use `atlassian-mcp` for Confluence.
 
 ## Custom Tools
 
