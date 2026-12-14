@@ -217,4 +217,15 @@ class GuestExecDeadlineTest {
         assertTrue(said.getFirst().startsWith("Could not update " + NAME + " for the accounts it now uses"), said.getFirst());
         assertEquals("", config(daemon, Metadata.ACCOUNT_IDENTITY_VERIFIED), "unstamped, so the next shell asks again");
     }
+
+    @Test
+    void clearingABuildsProofsThatNeverEndsIsKilledSoTheBuildCanStopAndFail() {
+        var daemon = new FakeIncusDaemon().instance(NAME, "container", "Running", Map.of())
+                .execHangs("isx-zz-claude-auth.sh");
+
+        assertTimeoutPreemptively(HELD, () -> assertThrows(dev.incusspawn.incus.ExecTimeLimitException.class,
+                () -> BuildAccounts.clearGuestProofs(daemon.clientWithBoundedExecsCappedAt(CAP), NAME)));
+
+        assertEquals(1, daemon.killedExecs(), "the guest's command is killed, never left running");
+    }
 }

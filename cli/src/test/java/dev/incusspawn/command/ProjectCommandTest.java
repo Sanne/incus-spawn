@@ -73,6 +73,8 @@ class ProjectCommandTest {
         doReturn("").when(incus).waitForReady(anyString(), any(), anyString(), anyMap());
         doReturn(OK).when(incus).shellExec(anyString(), any(String[].class));
         doReturn(OK).when(incus).execInContainer(anyString(), eq("agentuser"), anyString());
+        // The build's proofs are cleared within a limit (BuildAccounts.clearGuestProofs)
+        doReturn(OK).when(incus).shellExecWithin(anyString(), any(java.time.Duration.class), anyInt(), any(String[].class));
         doAnswer(inv -> List.of(daemon.instance(inv.getArgument(0)).path("config").path(Metadata.STATIC_IP).asText()))
                 .when(incus).ipv4Addresses(anyString());
         return incus;
@@ -109,6 +111,8 @@ class ProjectCommandTest {
             doReturn("").when(incus).waitForReady(anyString(), any(), anyString(), anyMap());
             doReturn(OK).when(incus).shellExec(anyString(), any(String[].class));
             doReturn(OK).when(incus).execInContainer(anyString(), eq("agentuser"), anyString());
+            // The build's proofs are cleared within a limit (BuildAccounts.clearGuestProofs)
+            doReturn(OK).when(incus).shellExecWithin(anyString(), any(java.time.Duration.class), anyInt(), any(String[].class));
             doAnswer(inv -> List.of(daemon.instance(inv.getArgument(0)).path("config").path(Metadata.STATIC_IP).asText()))
                     .when(incus).ipv4Addresses(anyString());
             var deleted = new java.util.concurrent.atomic.AtomicBoolean();
@@ -249,6 +253,8 @@ class ProjectCommandTest {
         doReturn("").when(incus).waitForReady(anyString(), any(), anyString(), anyMap());
         doReturn(OK).when(incus).shellExec(anyString(), any(String[].class));
         doReturn(OK).when(incus).execInContainer(anyString(), eq("agentuser"), anyString());
+        // The build's proofs are cleared within a limit (BuildAccounts.clearGuestProofs)
+        doReturn(OK).when(incus).shellExecWithin(anyString(), any(java.time.Duration.class), anyInt(), any(String[].class));
         doAnswer(inv -> List.of(daemon.instance(inv.getArgument(0)).path("config").path(Metadata.STATIC_IP).asText()))
                 .when(incus).ipv4Addresses(anyString());
         var update = new ProjectCommand.Update();
@@ -270,6 +276,8 @@ class ProjectCommandTest {
         doReturn("").when(incus).waitForReady(anyString(), any(), anyString(), anyMap());
         doReturn(OK).when(incus).shellExec(anyString(), any(String[].class));
         doReturn(OK).when(incus).execInContainer(anyString(), eq("agentuser"), anyString());
+        // The build's proofs are cleared within a limit (BuildAccounts.clearGuestProofs)
+        doReturn(OK).when(incus).shellExecWithin(anyString(), any(java.time.Duration.class), anyInt(), any(String[].class));
         doAnswer(inv -> List.of(daemon.instance(inv.getArgument(0)).path("config").path(Metadata.STATIC_IP).asText()))
                 .when(incus).ipv4Addresses(anyString());
         var update = new ProjectCommand.Update();
@@ -284,7 +292,8 @@ class ProjectCommandTest {
     @Test
     void aCleanupFailureStillRevokesAndStopsWithoutPublishing() {
         var incus = preparedClient(false);
-        doReturn(FAILED).when(incus).execInContainer(eq(BUILD), eq("agentuser"), startsWith("export ANTHROPIC_API_KEY="));
+        doReturn(FAILED).when(incus).shellExecWithin(eq(BUILD), any(java.time.Duration.class), anyInt(),
+                eq("su"), eq("-"), eq("agentuser"), eq("-c"), contains("export ANTHROPIC_API_KEY="));
         assertThrows(IncusException.class, () -> create(incus, config(null)));
         verify(incus).stop(BUILD);
         verify(incus, never()).rename(anyString(), anyString());

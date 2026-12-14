@@ -63,6 +63,12 @@ class UpdateAllCommandTest {
             if (!((String) inv.getArgument(2)).startsWith("export ANTHROPIC_API_KEY=")) guestScripts.add(inv.getArgument(2));
             return OK;
         }).when(incus).execInContainer(eq(COPY), eq("agentuser"), anyString());
+        doAnswer(inv -> {
+            // The cleanup of the update's proofs, which every update ends with, killed at its limit
+            var command = (String[]) inv.getRawArguments()[3];
+            if (COPY.equals(inv.getArgument(0)) && !"su".equals(command[0])) rootCommands.add(String.join(" ", command));
+            return OK;
+        }).when(incus).shellExecWithin(anyString(), any(java.time.Duration.class), anyInt(), any(String[].class));
         rootCommands.clear();
         return incus;
     }
@@ -147,6 +153,20 @@ class UpdateAllCommandTest {
         return script.startsWith("export ANTHROPIC_API_KEY=");
     }
 
+    /** The scripts that clear the update's proof caches as agentuser, run within their limit, as they are run. */
+    private static List<String> clearedProofCaches(IncusClient incus) {
+        var cleared = new ArrayList<String>();
+        doAnswer(inv -> {
+            var command = (String[]) inv.getRawArguments()[3];
+            if (COPY.equals(inv.getArgument(0)) && command.length == 5 && "su".equals(command[0])
+                    && "agentuser".equals(command[2]) && command[4].contains("export ANTHROPIC_API_KEY=")) {
+                cleared.add(command[4]);
+            }
+            return OK;
+        }).when(incus).shellExecWithin(anyString(), any(java.time.Duration.class), anyInt(), any(String[].class));
+        return cleared;
+    }
+
     /**
      * A template's prime commands are served its own accounts, as a build's are (#1743): fresh
      * proofs and a secret with its pinned address, delivered as the guest answers, never a grant it
@@ -173,11 +193,7 @@ class UpdateAllCommandTest {
             delivered.add(inv.getArgument(3));
             return null;
         }).when(incus).waitForReady(eq(COPY), any(), eq(InstanceSecret.GUEST_SCRIPT), anyMap());
-        var cleared = new ArrayList<String>();
-        doAnswer(inv -> {
-            if (clearsProofCaches(inv.getArgument(2))) cleared.add(inv.getArgument(2));
-            return OK;
-        }).when(incus).execInContainer(eq(COPY), eq("agentuser"), anyString());
+        var cleared = clearedProofCaches(incus);
 
         assertEquals(0, update(incus));
 
@@ -451,11 +467,7 @@ class UpdateAllCommandTest {
     void aFailedUpdateRevokesItsGrant() {
         var incus = incus();
         doThrow(new IncusException("exec failed")).when(incus).shellExec(COPY, "dnf", "update", "-y");
-        var cleared = new ArrayList<String>();
-        doAnswer(inv -> {
-            if (clearsProofCaches(inv.getArgument(2))) cleared.add(inv.getArgument(2));
-            return OK;
-        }).when(incus).execInContainer(eq(COPY), eq("agentuser"), anyString());
+        var cleared = clearedProofCaches(incus);
 
         assertThrows(IncusException.class, () -> update(incus));
 
@@ -474,6 +486,7 @@ class UpdateAllCommandTest {
 
         assertRevoked(NAME);
         verify(incus, never()).execInContainer(eq(COPY), eq("agentuser"), anyString());
+        verify(incus, never()).shellExecWithin(eq(COPY), any(java.time.Duration.class), anyInt(), any(String[].class));
     }
 
     /** With no template to update, why the command failed is an error, never a raw print the TUI would lose (#1703). */
