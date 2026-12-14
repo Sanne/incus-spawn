@@ -115,7 +115,7 @@ The copy's name starts with a dot and ends in `.isx-new`, so the readers of `*.c
 A copy a power loss leaves keeps its random name, so the next write does not replace it; readers skip it, and it holds only what root was about to write.
 isx's own drop-ins and the sudoers rule are given their mode whatever an earlier release left, so a 0600 file from before #821 is read back on the next run.
 The sudoers rule is checked by `visudo -cf` as the root-owned copy beside its target, before the rename, so the rule checked is the rule that lands, and a rule it refuses never does.
-isx checks the staged copy with `visudo` first too, only so that a refusal is named as such.
+What `visudo` said is shown as notes under the step's warning, which names the file.
 A file of the system's, `before.rules` and `direct.xml`, keeps its owner and mode, and is root's 0600 when it is not there yet.
 What it gives up: a link at the target's name becomes a file, as it did when `install` wrote it, though `cp` wrote `before.rules` through one.
 The new file takes the label SELinux gives a new file in its directory, which `restorecon` would also give it, never a label set on the old file by hand.

@@ -219,8 +219,9 @@ class RootFileTest {
     void theStagedCopyIsRemovedOnClose() throws Exception {
         Path dir;
         try (var staged = RootFile.stage("x")) {
-            dir = staged.staged().getParent();
-            assertEquals("x", Files.readString(staged.staged()));
+            var copy = RootFile.stagedIn(List.of(staged.replace("/etc/x.conf", "0644")));
+            dir = copy.getParent();
+            assertEquals("x", Files.readString(copy));
             assertEquals("rwx------", PosixFilePermissions.toString(Files.getPosixFilePermissions(dir)));
         }
         assertFalse(Files.exists(dir));
