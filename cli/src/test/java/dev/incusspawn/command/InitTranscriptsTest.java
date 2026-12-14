@@ -230,8 +230,6 @@ class InitTranscriptsTest {
         @Override int runShown(String... command) { return ranOnHost(command); }
         @Override int runHostQuiet(String... command) { return ranOnHost(command); }
         @Override int runSilently(String... command) { return ranOnHost(command); }
-        @Override int runForExit(String... command) { return ranOnHost(command); }
-        @Override boolean sudoIsReady() { return true; }
         @Override String captureOutput(String... command) {
             ranOnHost(command);
             return command[0].equals("id") ? "agentuser" + (inIncusAdmin ? " incus-admin" : "") : "";

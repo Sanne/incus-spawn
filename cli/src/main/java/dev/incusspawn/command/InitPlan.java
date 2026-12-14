@@ -86,11 +86,12 @@ final class InitPlan {
 
         /**
          * A file root writes, as {@code isx init} writes it: {@code content} with {@code mode},
-         * owned by root, then {@code after}, as the script's lines.
+         * owned by root, renamed into place whole ({@link #WRITE_FUNCTION}), then {@code after}, as
+         * the script's lines.
          */
         static Change rootFile(String what, String path, String mode, String content, String... after) {
             var lines = new ArrayList<String>();
-            lines.add("install -m " + mode + " -o root -g root /dev/stdin " + path + " <<'" + delimiter(content) + "'");
+            lines.add(dev.incusspawn.util.RootFile.FUNCTION + " " + path + " " + mode + " set - <<'" + delimiter(content) + "'");
             lines.addAll(content.lines().toList());
             lines.add(delimiter(content));
             lines.addAll(List.of(after));
@@ -358,6 +359,15 @@ final class InitPlan {
      */
     static final String DETACH_STDIN = "exec </dev/null";
 
+    /**
+     * The script's function writing a root-owned file whole, as {@code isx init} with sudo writes
+     * it (design/host-files.md "Root-owned host files are renamed into place by root"): a copy
+     * beside the file, synced, renamed over it, and the directory synced. Defined in the script's
+     * header, never in a change's lines, so a change's record key does not hang on its text.
+     */
+    static final String WRITE_FUNCTION = "# Writes its input to the file $1 whole: a copy beside it, synced, renamed over it, its directory synced.\n"
+            + dev.incusspawn.util.RootFile.SHELL_FUNCTION;
+
     /** A change's key in {@link #APPLIED_RECORD}: what its lines do, so a different script is a different key. */
     static String key(Change change) {
         return key(change.script());
@@ -449,6 +459,7 @@ final class InitPlan {
         out.append("set -eu\n");
         out.append("[ \"$(id -u)\" = 0 ] || { echo \"Run this as root: sudo sh $0\" >&2; exit 1; }\n");
         out.append(DETACH_STDIN).append("\n");
+        out.append(WRITE_FUNCTION).append("\n");
         Entry step = null;
         for (var p : changes) {
             if (p.entry() != step) {

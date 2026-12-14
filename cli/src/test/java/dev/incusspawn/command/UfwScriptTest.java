@@ -84,7 +84,10 @@ class UfwScriptTest {
         var script = String.join("\n", lines.stream()
                 .filter(l -> !l.startsWith("incus network") && !l.startsWith("gw=$(incus"))
                 .map(l -> l.equals("rules=" + UfwScript.RULES) ? "rules=" + rules : l).toList());
-        var pb = new ProcessBuilder("sh", "-euc", "gw=" + GATEWAY + "\n" + script).redirectErrorStream(true);
+        // A stand-in for the script's function writing a file, which says how it was called: the real
+        // one uses GNU options and runs only on Linux (RootFileTest), and these lines run with macOS's awk too
+        var write = dev.incusspawn.util.RootFile.FUNCTION + "() { echo \"" + dev.incusspawn.util.RootFile.FUNCTION + " $*\"; cat > \"$1\"; }\n";
+        var pb = new ProcessBuilder("sh", "-euc", write + "gw=" + GATEWAY + "\n" + script).redirectErrorStream(true);
         pb.environment().put("PATH", bin + ":" + System.getenv("PATH"));
         var process = pb.start();
         var output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
@@ -97,6 +100,8 @@ class UfwScriptTest {
         assertEquals(0, ran.exit(), ran.output());
         assertEquals(javaFirewall(stock()), ran.rules());
         assertTrue(ran.output().contains("ufw allow in on incusbr0"), ran.output());
+        // Written whole by the script's function, its owner and mode kept, as the run's RootFile.replaceKeepingMode
+        assertTrue(ran.output().contains(dev.incusspawn.util.RootFile.FUNCTION + " <rules> 0600 keep -"), ran.output());
     }
 
     @Test
@@ -145,6 +150,8 @@ class UfwScriptTest {
         assertNotEquals(0, ran.exit(), ran.output());
         assertEquals(stock(), ran.rules());
         assertTrue(ran.output().contains("the old one is back"), ran.output());
+        // The copy goes back the same way
+        assertEquals(2, ran.output().lines().filter(l -> l.startsWith(dev.incusspawn.util.RootFile.FUNCTION + " <rules> 0600 keep -")).count(), ran.output());
     }
 
     /** A host whose UFW refuses the old file too is told its rules may not be loaded, never that all is back. */
@@ -155,6 +162,7 @@ class UfwScriptTest {
         assertEquals(stock(), ran.rules());
         assertTrue(ran.output().contains("may not be loaded"), ran.output());
         assertFalse(ran.output().contains("the old one is back"), ran.output());
+        assertEquals(2, ran.output().lines().filter(l -> l.startsWith(dev.incusspawn.util.RootFile.FUNCTION + " <rules> 0600 keep -")).count(), ran.output());
     }
 
     /** Marked blocks that are not whole, as an edit by hand can leave them, stop the script with the file untouched. */
