@@ -564,7 +564,6 @@ public final class BranchFlow {
         var source = req.source();
         var networkMode = req.networkMode();
 
-        BuildOutput.branchHeader(line(name), line(source));
         // Read while the copy runs, as every start does: the tools preflight loaded may include
         // the current directory's own, which must not decide what the branch is given
         var placeholders = ProofToken.declaredInBackground();

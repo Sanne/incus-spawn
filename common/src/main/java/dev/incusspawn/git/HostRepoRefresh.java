@@ -43,8 +43,9 @@ public final class HostRepoRefresh {
         var toFetch = checkoutsToFetch(repos, depths, config);
         if (toFetch.isEmpty()) return;
 
-        BuildOutput.section("Refreshing " + toFetch.size() + " host " + (toFetch.size() == 1 ? "repo:" : "repos:"));
-        fetchInParallel(toFetch, config.gitTransfer());
+        try (var ignored = BuildOutput.section("Refreshing " + toFetch.size() + " host " + (toFetch.size() == 1 ? "repo:" : "repos:"))) {
+            fetchInParallel(toFetch, config.gitTransfer());
+        }
     }
 
     private static List<FetchTask> checkoutsToFetch(List<ImageDef.RepoEntry> repos, Map<String, Integer> depths,

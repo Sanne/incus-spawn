@@ -1076,21 +1076,22 @@ public final class VmManager {
         }
 
         // The same start and wait as 'isx vm start', under a header of its own, a download first
-        BuildOutput.header("Starting isx's Linux VM", null);
-        if (!Files.exists(Environment.applianceKernel())
-                || (!Files.exists(Environment.applianceDiskImage())
-                    && !Files.exists(Environment.vmDiskImage()))) {
-            BuildOutput.step("Downloading the Linux VM");
-            try {
-                downloadArtifacts();
-            } catch (IOException e) {
-                BuildOutput.error(format("Failed to download the Linux VM: %s", lines(e.getMessage())));
-                return false;
+        try (var ignored = BuildOutput.header("Starting isx's Linux VM", null)) {
+            if (!Files.exists(Environment.applianceKernel())
+                    || (!Files.exists(Environment.applianceDiskImage())
+                        && !Files.exists(Environment.vmDiskImage()))) {
+                BuildOutput.step("Downloading the Linux VM");
+                try {
+                    downloadArtifacts();
+                } catch (IOException e) {
+                    BuildOutput.error(format("Failed to download the Linux VM: %s", lines(e.getMessage())));
+                    return false;
+                }
             }
-        }
 
-        if (startLocked() == StartResult.FAILED) return false;
-        return awaitReady();
+            if (startLocked() == StartResult.FAILED) return false;
+            return awaitReady();
+        }
     }
 
     private static final long SKEW_WARN_INTERVAL_MS = 60_000;

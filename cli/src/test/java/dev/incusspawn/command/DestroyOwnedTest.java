@@ -65,7 +65,7 @@ class DestroyOwnedTest {
     void anInstanceAlreadyGoneIsSuccessSoADestroyCanBeRepeated() {
         var recorded = new RecordingOutput[1];
         assertEquals(0, run(owned(GRANTED, "orca", null), daemon(), "gone", recorded));
-        assertEquals(List.of("gone is already gone"), recorded[0].events(RecordingOutput.Kind.SUCCESS).stream()
+        assertEquals(List.of("gone is already gone"), recorded[0].events(RecordingOutput.Kind.OK).stream()
                 .map(RecordingOutput.Event::msg).toList());
     }
 

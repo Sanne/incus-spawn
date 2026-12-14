@@ -357,22 +357,30 @@ public class BranchCommand extends BaseCommand {
                 stamps(), mcpClient ? Boolean.TRUE : noMcpClient ? Boolean.FALSE : null);
 
         BranchFlow.Preflight preflight;
-        RuntimeSetup.RuntimeConfig prefetched;
         try {
             preflight = BranchFlow.preflight(incus, request, ImageDef.loadAll(), asksForAccounts() ? this::askForMissing : null);
-            prefetched = BranchFlow.create(incus, preflight);
         } catch (BranchFlow.BranchException e) {
             if (!e.reported()) BuildOutput.error(failure(e));
             return null;
         }
 
+        RuntimeSetup.RuntimeConfig prefetched;
         McpScope mcpScope = null;
-        if (preflight.request().grantsMcpClient()) {
-            mcpScope = McpClientGrant.scope(preflight);
-            McpClientGrant.reportScope(mcpScope);
-            if (!noStart) McpClientGrant.check(incus, name);
+        try (var block = BuildOutput.branchHeader(OutputFormat.oneLine(name), OutputFormat.oneLine(resolvedSource))) {
+            try {
+                prefetched = BranchFlow.create(incus, preflight);
+            } catch (BranchFlow.BranchException e) {
+                if (!e.reported()) BuildOutput.error(failure(e));
+                return null;
+            }
+
+            if (preflight.request().grantsMcpClient()) {
+                mcpScope = McpClientGrant.scope(preflight);
+                McpClientGrant.reportScope(mcpScope);
+                if (!noStart) McpClientGrant.check(incus, name);
+            }
+            block.success(name + " ready");
         }
-        BuildOutput.success(name + " ready");
         return new Created(resolvedSource, preflight, prefetched, mcpScope);
     }
 

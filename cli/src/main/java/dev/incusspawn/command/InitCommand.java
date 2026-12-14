@@ -486,11 +486,7 @@ public class InitCommand extends BaseCommand {
         if (hasBeenInitialized()) return true;
 
         // The continuation under sg (#1436) carries on from the header its parent printed
-        if (!isContinuation()) {
-            BuildOutput.header("First-time setup required.", "Running 'isx init'...");
-        }
-
-        try {
+        try (var ignored = isContinuation() ? Output.Block.noop() : BuildOutput.header("First-time setup required.", "Running 'isx init'...")) {
             var init = new InitCommand();
             init.automatic = true;
             var result = init.doExecute();
@@ -1354,20 +1350,21 @@ public class InitCommand extends BaseCommand {
         if (prompts == null) return;
         while (true) {
             var entries = planEntries(deferred().stream().map(this::deferredStep).toList());
-            BuildOutput.section("More setup, each step also run alone as 'isx init <step>'");
-            for (int i = 0; i < entries.size(); i++) menuLines(i + 1, entries.get(i)).forEach(prompts::say);
-            var answer = readInput(prompts.ask("Step to run, by number or name, or Enter to finish: "));
-            if (answer.isEmpty()) return;
-            var id = menuChoice(answer, deferred());
-            if (id == null) {
-                prompts.say("Type a number from 1 to " + entries.size() + ", or a step's name.");
-                continue;
-            }
-            try {
-                runOne(id);
-            } catch (Exception e) {
-                // One step failing leaves init done and the menu open for the others
-                BuildOutput.error(failure(e));
+            try (var ignored = BuildOutput.section("More setup, each step also run alone as 'isx init <step>'")) {
+                for (int i = 0; i < entries.size(); i++) menuLines(i + 1, entries.get(i)).forEach(prompts::say);
+                var answer = readInput(prompts.ask("Step to run, by number or name, or Enter to finish: "));
+                if (answer.isEmpty()) return;
+                var id = menuChoice(answer, deferred());
+                if (id == null) {
+                    prompts.say("Type a number from 1 to " + entries.size() + ", or a step's name.");
+                    continue;
+                }
+                try {
+                    runOne(id);
+                } catch (Exception e) {
+                    // One step failing leaves init done and the menu open for the others
+                    BuildOutput.error(failure(e));
+                }
             }
         }
     }

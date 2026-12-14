@@ -53,6 +53,9 @@ A decorated label (`"Launching x..."`) is right for neither: the ✓ line would 
   Distinct from `warn()` which is a single inline yellow line within step output.
 - **Success** (green checkmark, bold, at the header's column): `  ✓ tpl-dev built` — the line that closes the block, preceded by a blank line.
   The header opens a block at column 2 with `●`, so its close belongs at column 2 with `✓`, worded like every ✓ line: no period, no "successfully".
+  `header`, `buildHeader`, `branchHeader` and `section` return an `Output.Block` (`AutoCloseable`), and `success` lives only on `Block`: a command cannot emit a column-2 closing line without first opening a block, and calling `success` twice or after `close` throws.
+  Closing a block abandons any live step left open; a command wrapping a shared helper that opens the same header standalone passes `Output.underHeader` so the header is not printed twice.
+  A command with a single instant result and no steps (such as `isx purpose`, or `isx destroy --owner` on an instance already gone) prints `ok()` instead of opening a block.
 
 `isx init`'s host changes follow the same kinds: each is a live step (`BuildOutput.liveStep`), whose ✗ follows the output and warning of a command that failed, and `InitCommand.runHost` and `runHostQuiet` capture a command's output and release the terminal only when its `sudo` asks, as `ProxyService.runQuiet` does.
 
@@ -91,7 +94,7 @@ The distinction: a note is "this is fine, FYI"; a warning is "you should look at
 This prevents leaked output (e.g. systemd's "Created symlink" lines) from breaking alignment.
 `runInteractive` is reserved for commands that genuinely need live terminal output (e.g. interactive shells).
 
-**Adding new output:** use `BuildOutput.section()` to introduce a block of work, `header()` to frame a named multi-step operation within it, `group()` for a batch of related steps, `step()`/`ok()` for quick actions, `stepStart()`/`stepDone()`/ `stepDone(detail)` for slow ones (with `stepProgress()` when a phase can take a while), `stepNote()`/`stepWarn()` for detail about the step above, `note()` for informational dim messages, `warnBanner()` for bordered stderr warnings, and `success()` for the final confirmation.
+**Adding new output:** use `BuildOutput.section()` to introduce a block of work, `header()` to frame a named multi-step operation within it (try-with-resources on the returned `Output.Block`), `group()` for a batch of related steps, `step()`/`ok()` for quick actions, `stepStart()`/`stepDone()`/ `stepDone(detail)` for slow ones (with `stepProgress()` when a phase can take a while), `stepNote()`/`stepWarn()` for detail about the step above, `note()` for informational dim messages, `warnBanner()` for bordered stderr warnings, and `block.success()` for the final confirmation.
 Never print to the raw streams or indent a line with leading spaces (a `group` indents its children), and write labels bare: a `Doing X` that did work is a live step, never a `Doing X...` step left dangling.
 A report or a table is not a step sequence: it is laid out with `Report`, by the rules of "Reports" below.
 Interactive prompts and the TUI have their own rules.

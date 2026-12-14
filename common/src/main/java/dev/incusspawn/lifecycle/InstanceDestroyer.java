@@ -39,12 +39,28 @@ public final class InstanceDestroyer {
     }
 
     /**
-     * Say which host tools {@code name} was removed from, as its first start said it was added:
-     * after the caller's live step, which a step printed inside it would break.
+     * Say which host tools an instance was removed from, under a block whose header already names
+     * the instance: each tool gets an {@code ok} line after the delete step ends.
+     */
+    public static void saidRemoved(List<String> removedFrom, Output out) {
+        for (var tool : removedFrom) out.ok(format("Removed from %s", line(tool)));
+    }
+
+    /**
+     * Say which host tools an instance was removed from under a per-instance live step (such as a
+     * bulk destroy): each tool sits as a {@code stepNote} nested under that step.
+     */
+    public static void saidRemovedUnderStep(List<String> removedFrom, Output out) {
+        for (var tool : removedFrom) out.stepNote(format("Removed from %s", line(tool)));
+    }
+
+    /**
+     * Say which host tools {@code name} was removed from under a block that covers several
+     * instances without per-instance steps (such as {@code isx vm reset}).
      */
     public static void saidRemoved(String name, List<String> removedFrom, Output out) {
         var shown = line(name);
-        for (var tool : removedFrom) out.step(format("Removed %s from %s.", shown, line(tool)));
+        for (var tool : removedFrom) out.ok(format("Removed %s from %s", shown, line(tool)));
     }
 
     /**

@@ -63,8 +63,9 @@ public class VmCommand extends BaseCommand {
         @Override
         protected CommandResult doExecute() throws Exception {
             if (!Platform.isMacOS()) return CommandResult.FAILURE;
-            BuildOutput.header("Starting VM");
-            return VmManager.start() ? CommandResult.SUCCESS : CommandResult.valueOf(1);
+            try (var ignored = BuildOutput.header("Starting VM")) {
+                return VmManager.start() ? CommandResult.SUCCESS : CommandResult.valueOf(1);
+            }
         }
     }
 
@@ -84,8 +85,9 @@ public class VmCommand extends BaseCommand {
         @Override
         protected CommandResult doExecute() throws Exception {
             if (!Platform.isMacOS()) return CommandResult.FAILURE;
-            BuildOutput.header("Stopping VM");
-            return CommandResult.valueOf(exitCode(VmManager.stop(), requireClean));
+            try (var ignored = BuildOutput.header("Stopping VM")) {
+                return CommandResult.valueOf(exitCode(VmManager.stop(), requireClean));
+            }
         }
 
         /** A failed stop exits 1 always; a signalled one exits {@value #EXIT_SIGNALLED} only with --require-clean. */
@@ -115,9 +117,10 @@ public class VmCommand extends BaseCommand {
             // ends with the VM up. A vfkit VM an upgrade lost track of counts as running, and is
             // moved to isx-vm (#2031).
             if (!VmManager.runningOrAdopted()) {
-                BuildOutput.header("Starting VM");
-                BuildOutput.note("The VM was not running, so restart starts it.");
-                return VmManager.start() ? CommandResult.SUCCESS : CommandResult.valueOf(1);
+                try (var ignored = BuildOutput.header("Starting VM")) {
+                    BuildOutput.note("The VM was not running, so restart starts it.");
+                    return VmManager.start() ? CommandResult.SUCCESS : CommandResult.valueOf(1);
+                }
             }
             var skew = VmManager.applianceSkew();
             if (skew != null) {
@@ -127,8 +130,9 @@ public class VmCommand extends BaseCommand {
             if (!confirm("Restart the VM?", yes)) {
                 return CommandResult.SUCCESS;
             }
-            BuildOutput.header("Restarting VM");
-            return VmManager.restart() ? CommandResult.SUCCESS : CommandResult.valueOf(1);
+            try (var ignored = BuildOutput.header("Restarting VM")) {
+                return VmManager.restart() ? CommandResult.SUCCESS : CommandResult.valueOf(1);
+            }
         }
     }
 
@@ -265,51 +269,51 @@ public class VmCommand extends BaseCommand {
 
             var currentH = line(VmManager.humanSize(current));
             var targetH = line(VmManager.humanSize(target));
-            BuildOutput.header(literal("Resizing VM data disk"), format("%s → %s", currentH, targetH));
-
-            if (wasRunning && VmManager.stop() == VmManager.StopResult.FAILED) {
-                // stop() has already printed why as an error.
-                return CommandResult.valueOf(1);
-            }
-
-            BuildOutput.stepStart(format("Growing disk image to %s (sparse)", targetH));
-            VmManager.resizeDataDisk(size);
-            BuildOutput.stepDone();
-
-            // start() prints its own steps (root-disk replacement, launch, readiness); the boot is
-            // only needed so the guest can expand btrfs and we can verify. Wrap in try/finally so a
-            // previously-stopped VM is restored even when start fails after launching (readiness timeout).
-            try {
-                if (!VmManager.start()) {
-                    BuildOutput.error("Failed to start VM after resize.");
+            try (var block = BuildOutput.header(literal("Resizing VM data disk"), format("%s → %s", currentH, targetH))) {
+                if (wasRunning && VmManager.stop() == VmManager.StopResult.FAILED) {
+                    // stop() has already printed why as an error.
                     return CommandResult.valueOf(1);
                 }
-                // Verify the guest actually grew the pool to fill the larger device.
-                var incus = RuntimeServices.incus();
-                var pool = incus.findUsablePool();
-                var usage = pool == null ? null : incus.getPoolUsageBytes(pool);
-                if (usage != null && usage.totalBytes() > 0) {
-                    // btrfs reports a total somewhat below the raw device size (fs overhead), so
-                    // don't compare against the requested `target` directly. A pool that grew sits
-                    // near `target`; one that didn't sits near `current`. The midpoint separates the
-                    // two cleanly and is immune to that overhead.
-                    if (usage.totalBytes() >= (current + target) / 2) {
-                        BuildOutput.success(format("Storage pool is now %s (%s%% used)",
-                                line(VmManager.humanSize(usage.totalBytes())), line(usage.percent())));
-                    } else {
-                        BuildOutput.warn("The data disk image was grown, but the storage pool did not expand.",
-                                "Your appliance may predate automatic data-disk expansion.",
-                                "Upgrade isx (so it re-downloads the appliance) to pick up the change.");
+
+                BuildOutput.stepStart(format("Growing disk image to %s (sparse)", targetH));
+                VmManager.resizeDataDisk(size);
+                BuildOutput.stepDone();
+
+                // start() prints its own steps (root-disk replacement, launch, readiness); the boot is
+                // only needed so the guest can expand btrfs and we can verify. Wrap in try/finally so a
+                // previously-stopped VM is restored even when start fails after launching (readiness timeout).
+                try {
+                    if (!VmManager.start()) {
+                        BuildOutput.error("Failed to start VM after resize.");
+                        return CommandResult.valueOf(1);
                     }
-                }
-                return CommandResult.SUCCESS;
-            } finally {
-                // Best-effort: the resize already succeeded, so a stop failure must not mask it.
-                if (!wasRunning) {
-                    BuildOutput.note("VM was stopped before the resize — stopping it again.");
-                    if (VmManager.stop() == VmManager.StopResult.FAILED) {
-                        BuildOutput.warn("Could not stop the VM again.",
-                                "The resize succeeded; stop it manually with 'isx vm stop'.");
+                    // Verify the guest actually grew the pool to fill the larger device.
+                    var incus = RuntimeServices.incus();
+                    var pool = incus.findUsablePool();
+                    var usage = pool == null ? null : incus.getPoolUsageBytes(pool);
+                    if (usage != null && usage.totalBytes() > 0) {
+                        // btrfs reports a total somewhat below the raw device size (fs overhead), so
+                        // don't compare against the requested `target` directly. A pool that grew sits
+                        // near `target`; one that didn't sits near `current`. The midpoint separates the
+                        // two cleanly and is immune to that overhead.
+                        if (usage.totalBytes() >= (current + target) / 2) {
+                            block.success(format("Storage pool is now %s (%s%% used)",
+                                    line(VmManager.humanSize(usage.totalBytes())), line(usage.percent())));
+                        } else {
+                            BuildOutput.warn("The data disk image was grown, but the storage pool did not expand.",
+                                    "Your appliance may predate automatic data-disk expansion.",
+                                    "Upgrade isx (so it re-downloads the appliance) to pick up the change.");
+                        }
+                    }
+                    return CommandResult.SUCCESS;
+                } finally {
+                    // Best-effort: the resize already succeeded, so a stop failure must not mask it.
+                    if (!wasRunning) {
+                        BuildOutput.note("VM was stopped before the resize — stopping it again.");
+                        if (VmManager.stop() == VmManager.StopResult.FAILED) {
+                            BuildOutput.warn("Could not stop the VM again.",
+                                    "The resize succeeded; stop it manually with 'isx vm stop'.");
+                        }
                     }
                 }
             }
@@ -339,54 +343,56 @@ public class VmCommand extends BaseCommand {
             }
             var lost = survey(incus);
 
-            BuildOutput.section(format("This deletes the VM's data disk (%s),"
+            try (var ignored = BuildOutput.section(format("This deletes the VM's data disk (%s),"
                     + " which holds everything Incus knows: its database, the storage pool and all it contains.",
-                    line(Environment.vmDataImage())));
-            BuildOutput.note("The appliance itself is kept, so nothing needs to be downloaded again.");
-            if (lost == null) {
-                BuildOutput.warn("Incus is not reachable, so what is on the disk cannot be listed.");
-            } else {
-                lost.print();
-            }
-            if (!confirmDestructive("Wipe the data disk?", yes, "--yes")) {
-                return CommandResult.SUCCESS;
-            }
-
-            BuildOutput.header("Resetting VM data disk");
-            var result = VmManager.resetDataDisk();
-            if (result == VmManager.ResetResult.NOT_RESET) {
-                BuildOutput.error("The data disk was not reset; nothing was deleted.");
-                return CommandResult.valueOf(1);
-            }
-            // The instances are gone with the disk, whether or not the VM came back: drop what the
-            // host keeps for them and let the proxy forget their addresses.
-            var gone = lost == null ? List.<String>of() : lost.all();
-            for (var name : gone) {
-                try {
-                    InstanceDestroyer.saidRemoved(name, InstanceLifecycle.removeHostIntegration(name, BuildOutput.bound()),
-                            BuildOutput.bound());
-                } catch (Exception e) {
-                    BuildOutput.warn(format("Could not remove host integration for %s: %s", line(name), lines(e.getMessage())));
+                    line(Environment.vmDataImage())))) {
+                BuildOutput.note("The appliance itself is kept, so nothing needs to be downloaded again.");
+                if (lost == null) {
+                    BuildOutput.warn("Incus is not reachable, so what is on the disk cannot be listed.");
+                } else {
+                    lost.print();
+                }
+                if (!confirmDestructive("Wipe the data disk?", yes, "--yes")) {
+                    return CommandResult.SUCCESS;
                 }
             }
-            if (!gone.isEmpty()) InstanceDestroyer.refreshProxy();
-            if (lost == null) {
-                BuildOutput.warn("The instances on the old disk could not be listed, so the host still"
-                        + " holds their SSH config entries and git remotes.", "Remove those by hand if they get in the way.");
-            }
-            if (result == VmManager.ResetResult.VM_DOWN) {
-                BuildOutput.error("The data disk was reset, but the VM did not come back.", "Check 'isx vm console'.");
-                return CommandResult.valueOf(1);
-            }
 
-            var problem = verifyEmpty(incus);
-            if (problem != null) {
-                BuildOutput.error(format("The VM restarted, but %s.", line(problem)), literal("Check 'isx vm status'."));
-                return CommandResult.valueOf(1);
+            try (var block = BuildOutput.header("Resetting VM data disk")) {
+                var result = VmManager.resetDataDisk();
+                if (result == VmManager.ResetResult.NOT_RESET) {
+                    BuildOutput.error("The data disk was not reset; nothing was deleted.");
+                    return CommandResult.valueOf(1);
+                }
+                // The instances are gone with the disk, whether or not the VM came back: drop what the
+                // host keeps for them and let the proxy forget their addresses.
+                var gone = lost == null ? List.<String>of() : lost.all();
+                for (var name : gone) {
+                    try {
+                        InstanceDestroyer.saidRemoved(name, InstanceLifecycle.removeHostIntegration(name, BuildOutput.bound()),
+                                BuildOutput.bound());
+                    } catch (Exception e) {
+                        BuildOutput.warn(format("Could not remove host integration for %s: %s", line(name), lines(e.getMessage())));
+                    }
+                }
+                if (!gone.isEmpty()) InstanceDestroyer.refreshProxy();
+                if (lost == null) {
+                    BuildOutput.warn("The instances on the old disk could not be listed, so the host still"
+                            + " holds their SSH config entries and git remotes.", "Remove those by hand if they get in the way.");
+                }
+                if (result == VmManager.ResetResult.VM_DOWN) {
+                    BuildOutput.error("The data disk was reset, but the VM did not come back.", "Check 'isx vm console'.");
+                    return CommandResult.valueOf(1);
+                }
+
+                var problem = verifyEmpty(incus);
+                if (problem != null) {
+                    BuildOutput.error(format("The VM restarted, but %s.", line(problem)), literal("Check 'isx vm status'."));
+                    return CommandResult.valueOf(1);
+                }
+                block.success("Data disk reset: Incus is up and its storage pool is empty");
+                BuildOutput.step("Recreate your templates with: isx build --all");
+                return CommandResult.SUCCESS;
             }
-            BuildOutput.success("Data disk reset: Incus is up and its storage pool is empty");
-            BuildOutput.step("Recreate your templates with: isx build --all");
-            return CommandResult.SUCCESS;
         }
 
         record Survey(List<String> instances, List<String> templates, List<String> others,

@@ -95,10 +95,18 @@ public final class TerminalOutput implements Output {
         blankLineEnded = false;
     }
 
+    private Block openBlock() {
+        return Block.of(msg -> {
+            abandonStep();
+            printSuccess(msg);
+        }, this::abandonStep);
+    }
+
     @Override
-    public void section(String msg) {
+    public Block section(String msg) {
         blankLine();
         out.get().println(msg);
+        return openBlock();
     }
 
     @Override
@@ -462,15 +470,16 @@ public final class TerminalOutput implements Output {
     }
 
     @Override
-    public void header(String msg, String detail) {
+    public Block header(String msg, String detail) {
         depth = 0;
         blankLine();
         var line = HEADER_INDENT + styled(BOLD, "● " + msg);
         out.get().println(detail == null ? line : line + " " + styled(DIM, detail));
+        return openBlock();
     }
 
     @Override
-    public void buildHeader(String name, int index, int total) {
+    public Block buildHeader(String name, int index, int total) {
         name = OutputFormat.oneLine(name);
         depth = 0;
         if (total > 1) {
@@ -480,16 +489,18 @@ public final class TerminalOutput implements Output {
             int gap = Math.max(2, 62 - 4 - label.length() - counter.length());
             out.get().println(HEADER_INDENT + styled(BOLD, "● " + label)
                     + " ".repeat(gap) + styled(DIM, counter));
-        } else {
-            header("Building " + name, null);
+            return openBlock();
         }
+        return header("Building " + name, null);
     }
 
     @Override
-    public void branchHeader(String name, String source) {
+    public Block branchHeader(String name, String source) {
         depth = 0;
         blankLine();
-        out.get().println(HEADER_INDENT + styled(BOLD, "● " + name) + " " + styled(DIM, "← " + source));
+        out.get().println(HEADER_INDENT + styled(BOLD, "● " + OutputFormat.oneLine(name))
+                + " " + styled(DIM, "← " + OutputFormat.oneLine(source)));
+        return openBlock();
     }
 
     @Override
@@ -543,8 +554,7 @@ public final class TerminalOutput implements Output {
         err.get().println(indent() + styled(DIM, line));
     }
 
-    @Override
-    public void success(String msg) {
+    private void printSuccess(String msg) {
         blankLine();
         out.get().println(HEADER_INDENT + styled(GREEN, "✓") + " " + styled(BOLD, msg));
     }

@@ -103,6 +103,29 @@ class DetailsLoggedOutputTest {
         assertEquals(List.of("Container status: Running", "LXC log (last 8 lines):"), log);
     }
 
+    @Test
+    void aBlockSuccessClearsHeldDetailsAndAllowsItsStepNoteThrough() {
+        try (var block = out.header("Building tpl-minimal", null)) {
+            out.step("detail logged");
+            block.success("tpl-minimal built");
+            out.stepNote("ready to use");
+        }
+
+        assertEquals(List.of(HEADER, SUCCESS, STEP_NOTE), shown().stream().map(RecordingOutput.Event::kind).toList());
+        assertEquals(List.of("detail logged"), log);
+    }
+
+    @Test
+    void closingABlockWhileAStepIsLiveReplaysHeldDetailsAfterAbandoning() {
+        try (var ignored = out.header("Building tpl-minimal", null)) {
+            out.stepStart("Installing packages");
+            out.stepNote("dnf exited 1");
+        }
+
+        assertEquals(List.of(HEADER, STEP_START, STEP_NOTE), shown().stream()
+                .map(RecordingOutput.Event::kind).toList());
+    }
+
     /** An output that shows everything draws a failure's detail as the note it always was. */
     @Test
     void aFailureDetailIsANoteWhereThePersonReadsTheWholeReport() {

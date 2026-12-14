@@ -45,7 +45,7 @@ class StepLabelGateTest {
                     void f() {
                         BuildOutput.step("Configuring network...");
                         out.stepStart("Launching " + name + "…");
-                        BuildOutput.success(name + " built successfully.");
+                        block.success(name + " built successfully.");
                         output.ok(String.format("%s (%d)", a, b) + ".");
                         // BuildOutput.step("in a comment...");
                         BuildOutput.step("Base image is up to date.");
@@ -53,7 +53,7 @@ class StepLabelGateTest {
                         BuildOutput.stepStart("Waiting for network");
                         BuildOutput.step(join(x, "..."), "label");
                         BuildOutput.note("a (paren) in it" + x + "\\u2026 ");
-                        BuildOutput.success(
+                        block.success(
                                 "two lines" +
                                 "...");
                         BuildOutput.ok("x" + y.replace('.', '_'));

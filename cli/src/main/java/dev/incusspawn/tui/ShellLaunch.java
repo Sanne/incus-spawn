@@ -11,6 +11,7 @@ import dev.incusspawn.lifecycle.GuiPassthrough;
 import dev.incusspawn.lifecycle.RuntimeSetup;
 import dev.incusspawn.lifecycle.TemplateLock;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.proxy.ProxyHealthCheck;
 import dev.incusspawn.tool.ActionContext;
 import dev.incusspawn.tool.ActionResolver;
@@ -90,15 +91,18 @@ final class ShellLaunch {
         // The shell draws over what the branch printed; the TUI's binding keeps its warnings in the log.
         try (var held = TemplateLock.reading(source, BuildOutput.bound())) {
             preflight = BranchFlow.preflight(tui.incus, request, tui.imageDefs);
-            prefetched = BranchFlow.create(tui.incus, preflight);
-        }
+            try (var block = BuildOutput.branchHeader(TerminalText.line(name), TerminalText.line(source))) {
+                prefetched = BranchFlow.create(tui.incus, preflight);
+                held.close();
 
-        // As isx branch --mcp-client does: the terminal is released, so the user sees what it found
-        if (preflight.request().grantsMcpClient()) {
-            McpClientGrant.reportScope(McpClientGrant.scope(preflight));
-            McpClientGrant.check(tui.incus, name);
+                // As isx branch --mcp-client does: the terminal is released, so the user sees what it found
+                if (preflight.request().grantsMcpClient()) {
+                    McpClientGrant.reportScope(McpClientGrant.scope(preflight));
+                    McpClientGrant.check(tui.incus, name);
+                }
+                block.success(name + " ready");
+            }
         }
-        BuildOutput.success(name + " ready");
         var shellPrep = prefetched.toShellPrep();
         var defaultCmd = new ActionResolver(tui.incus, tui.toolDefLoader, tui.cdiTools, preflight.defs())
                 .defaultCommandForBranch(preflight.template(), preflight.sourceInstance());

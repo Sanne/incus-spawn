@@ -69,8 +69,9 @@ class BuildOutputTest {
         BuildOutput.step("answer");
         BuildOutput.gap();
         BuildOutput.step("question");
-        BuildOutput.header("Block", null);
-        BuildOutput.success("done");
+        try (var block = BuildOutput.header("Block", null)) {
+            block.success("done");
+        }
         BuildOutput.gap();
         BuildOutput.step("next");
         assertEquals("    answer\n\n    question\n\n  ● Block\n\n  ✓ done\n\n    next\n", text());
@@ -93,10 +94,57 @@ class BuildOutputTest {
     void successClosesTheBlockAtTheHeadersColumn() {
         BuildOutput.forceAnsi = false;
         BuildOutput.step("before");
-        BuildOutput.header("Building t", null);
-        BuildOutput.step("x");
-        BuildOutput.success("t built");
+        try (var block = BuildOutput.header("Building t", null)) {
+            BuildOutput.step("x");
+            block.success("t built");
+        }
         assertEquals("    before\n\n  ● Building t\n    x\n\n  ✓ t built\n", text());
+    }
+
+    @Test
+    void blockRefusesSecondSuccessAndSuccessAfterClose() {
+        var block = BuildOutput.header("Building t");
+        block.success("t built");
+        assertThrows(IllegalStateException.class, () -> block.success("t built again"));
+        block.close(); // idempotent after success
+
+        var closed = BuildOutput.header("Stopping t");
+        closed.close();
+        assertThrows(IllegalStateException.class, () -> closed.success("t stopped"));
+    }
+
+    @Test
+    void underHeaderOmitsOnlyTheMatchingHeaderAndForwardsOtherHeaders() {
+        BuildOutput.forceAnsi = false;
+        var nested = Output.underHeader(BuildOutput.bound(), "Starting dev");
+        try (var outer = BuildOutput.header("Starting dev")) {
+            try (var ignored = nested.header("Starting dev", null)) {
+                nested.step("Starting container");
+            }
+            try (var ignored = nested.header("Restarting dev", "VM agent not responding")) {
+                nested.step("Waiting");
+            }
+            outer.success("dev ready");
+        }
+        assertEquals("""
+
+                  ● Starting dev
+                    Starting container
+
+                  ● Restarting dev VM agent not responding
+                    Waiting
+
+                  ✓ dev ready
+                """, text());
+    }
+
+    @Test
+    void closingABlockAbandonsALiveStepLeftOpen() {
+        BuildOutput.forceAnsi = true;
+        try (var ignored = BuildOutput.header("Destroying dev")) {
+            BuildOutput.stepStart("Deleting instance");
+        }
+        assertTrue(BuildOutput.stripAnsi(text()).contains("✗ Deleting instance"), text());
     }
 
     /** A slow step's time is in a plain terminal's log too, as on the ✓ line. */
@@ -300,15 +348,19 @@ class BuildOutputTest {
 
     @Test
     void consecutiveGroupsAreSeparatedByOneBlankLine() {
-        try (var packages = BuildOutput.group("Packages", null)) {
-            BuildOutput.step("p");
+        try (var block = BuildOutput.header("Building t")) {
+            try (var packages = BuildOutput.group("Packages", null)) {
+                BuildOutput.step("p");
+            }
+            try (var tools = BuildOutput.group("Tools", null)) {
+                BuildOutput.step("t");
+                BuildOutput.stepNote("version 1");
+            }
+            block.success("built");
         }
-        try (var tools = BuildOutput.group("Tools", null)) {
-            BuildOutput.step("t");
-            BuildOutput.stepNote("version 1");
-        }
-        BuildOutput.success("built");
         assertEquals("""
+
+                  ● Building t
 
                     ▸ Packages
                       p
@@ -358,18 +410,19 @@ class BuildOutputTest {
     @Test
     void plainOutputHasNoEscapes() {
         BuildOutput.forceAnsi = false;
-        BuildOutput.header("Building tpl-dev");
-        BuildOutput.header("Resizing", "1G → 2G");
-        BuildOutput.buildHeader("tpl-dev", 1, 2);
-        BuildOutput.branchHeader("dev-1", "tpl-dev");
-        try (var group = BuildOutput.group("Tools", "maven-3")) {
-            BuildOutput.stepNote("version 1");
-            BuildOutput.stepWarn("broken");
+        try (var ignored = BuildOutput.header("Building tpl-dev")) {}
+        try (var ignored = BuildOutput.header("Resizing", "1G → 2G")) {}
+        try (var ignored = BuildOutput.buildHeader("tpl-dev", 1, 2)) {}
+        try (var block = BuildOutput.branchHeader("dev-1", "tpl-dev")) {
+            try (var group = BuildOutput.group("Tools", "maven-3")) {
+                BuildOutput.stepNote("version 1");
+                BuildOutput.stepWarn("broken");
+            }
+            BuildOutput.ok("verified");
+            BuildOutput.note("a note");
+            BuildOutput.warn("careful", "what to do");
+            block.success("built");
         }
-        BuildOutput.ok("verified");
-        BuildOutput.note("a note");
-        BuildOutput.warn("careful", "what to do");
-        BuildOutput.success("built");
         BuildOutput.warnBanner("Subnet conflict", "body");
         assertEquals(BuildOutput.stripAnsi(text()), text(), "no escape off an ANSI terminal");
         assertTrue(text().contains("● Building tpl-dev"));

@@ -68,7 +68,7 @@ public class PurposeCommand extends BaseCommand {
         }
         if (clear) {
             incus.update(name, read, new InstanceUpdate().unset(Metadata.PURPOSE));
-            BuildOutput.success("Cleared the purpose of " + shown);
+            BuildOutput.ok("Cleared the purpose of " + shown);
             return CommandResult.SUCCESS;
         }
         var purpose = String.join(" ", text).strip();
@@ -78,7 +78,7 @@ public class PurposeCommand extends BaseCommand {
             return CommandResult.valueOf(1);
         }
         incus.update(name, read, new InstanceUpdate().config(Metadata.PURPOSE, purpose));
-        BuildOutput.success("Set the purpose of " + shown);
+        BuildOutput.ok("Set the purpose of " + shown);
         return CommandResult.SUCCESS;
     }
 }

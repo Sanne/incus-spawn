@@ -50,50 +50,53 @@ public class StopCommand extends BaseCommand {
             BuildOutput.error("no instance named '" + shown + "' found.", "Run 'isx list' to see available instances.");
             return CommandResult.valueOf(1);
         }
-        try (var held = InstanceStart.lock(locks, name, Metadata.OP_STOPPING, BuildOutput.bound(), wait)) {
-            BuildOutput.stepStart("Stopping " + shown);
-            boolean stopped;
-            // The status as the marked read saw it: no request of its own
-            var status = new java.util.concurrent.atomic.AtomicReference<String>("");
-            var incarnation = new java.util.concurrent.atomic.AtomicReference<String>("");
-            var lastUsed = new java.util.concurrent.atomic.AtomicReference<String>("");
-            try {
-                stopped = InstanceDestroyer.stopMarkedIf(incus, name, instance -> {
-                    status.set(instance.path("status").asText(""));
-                    incarnation.set(instance.path("created_at").asText(""));
-                    lastUsed.set(instance.path("last_used_at").asText(""));
-                    return "Running".equals(status.get());
-                    // A tool that would start it again is told first, under the mark (#2041)
-                }, () -> {
-                    HostIntegration.stoppingAll(name, BuildOutput.bound());
-                    kept.get().beforeStop(incus, name, incarnation.get(), lastUsed.get());
-                },
-                        () -> HostIntegration.stopFailedAll(incus, name, BuildOutput.bound()));
-            } catch (RuntimeException e) {
-                BuildOutput.stepBreak();
-                BuildOutput.error("could not stop " + shown + ": " + failure(e));
+        try (var block = BuildOutput.header("Stopping " + shown)) {
+            try (var held = InstanceStart.lock(locks, name, Metadata.OP_STOPPING, BuildOutput.bound(), wait)) {
+                boolean stopped;
+                // The status as the marked read saw it: no request of its own
+                var status = new java.util.concurrent.atomic.AtomicReference<String>("");
+                var incarnation = new java.util.concurrent.atomic.AtomicReference<String>("");
+                var lastUsed = new java.util.concurrent.atomic.AtomicReference<String>("");
+                var shuttingDown = new java.util.concurrent.atomic.AtomicBoolean();
+                try {
+                    stopped = InstanceDestroyer.stopMarkedIf(incus, name, instance -> {
+                        status.set(instance.path("status").asText(""));
+                        incarnation.set(instance.path("created_at").asText(""));
+                        lastUsed.set(instance.path("last_used_at").asText(""));
+                        return "Running".equals(status.get());
+                        // A tool that would start it again is told first, under the mark (#2041)
+                    }, () -> {
+                        BuildOutput.stepStart("Shutting down instance");
+                        shuttingDown.set(true);
+                        HostIntegration.stoppingAll(name, BuildOutput.bound());
+                        kept.get().beforeStop(incus, name, incarnation.get(), lastUsed.get());
+                    },
+                            () -> HostIntegration.stopFailedAll(incus, name, BuildOutput.bound()));
+                } catch (RuntimeException e) {
+                    if (shuttingDown.get()) BuildOutput.stepBreak();
+                    BuildOutput.error("could not stop " + shown + ": " + failure(e));
+                    return CommandResult.valueOf(1);
+                }
+                if (!stopped && !"Stopped".equals(status.get())) {
+                    // A frozen guest cannot shut down, and isx does not decide to force it
+                    BuildOutput.error(shown + " is " + OutputFormat.oneLine(status.get()).toLowerCase(java.util.Locale.ROOT)
+                            + ", not running, so it cannot shut down.", "Resume it first, then stop it.");
+                    return CommandResult.valueOf(1);
+                }
+                if (!stopped) {
+                    block.success(shown + " is already stopped");
+                    return CommandResult.SUCCESS;
+                }
+                BuildOutput.stepDone();
+            } catch (InstancePrep.Refused e) {
+                InstancePrep.reportRefusal(e.getMessage());
+                return CommandResult.valueOf(1);
+            } catch (UncheckedIOException e) {
+                BuildOutput.error("could not lock " + shown + ": " + failure(e.getCause()));
                 return CommandResult.valueOf(1);
             }
-            if (!stopped && !"Stopped".equals(status.get())) {
-                // A frozen guest cannot shut down, and isx does not decide to force it
-                BuildOutput.stepBreak();
-                BuildOutput.error(shown + " is " + OutputFormat.oneLine(status.get()).toLowerCase(java.util.Locale.ROOT)
-                        + ", not running, so it cannot shut down.", "Resume it first, then stop it.");
-                return CommandResult.valueOf(1);
-            }
-            BuildOutput.stepDone();
-            if (!stopped) {
-                BuildOutput.success(shown + " is already stopped");
-                return CommandResult.SUCCESS;
-            }
-        } catch (InstancePrep.Refused e) {
-            InstancePrep.reportRefusal(e.getMessage());
-            return CommandResult.valueOf(1);
-        } catch (UncheckedIOException e) {
-            BuildOutput.error("could not lock " + shown + ": " + failure(e.getCause()));
-            return CommandResult.valueOf(1);
+            block.success("Stopped " + shown);
+            return CommandResult.SUCCESS;
         }
-        BuildOutput.success("Stopped " + shown);
-        return CommandResult.SUCCESS;
     }
 }

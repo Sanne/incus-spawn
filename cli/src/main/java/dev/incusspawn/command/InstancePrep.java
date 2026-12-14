@@ -285,13 +285,14 @@ public class InstancePrep {
         InstanceLifecycle.UseStart started = null;
         if (stopped) {
             // A header, as ensureReady's start has: the start's own steps go under it
-            out.output().header("Starting " + container, null);
-            // A moved instance is started from a fresh read: the old one names the old address,
-            // which the readiness wait would pin SSH to
-            started = moved ? InstanceLifecycle.startForUseReporting(incus, container, machineType, out.output())
-                    : InstanceLifecycle.startForUseReporting(incus, container, instance, machineType, out.output());
-            if (started.instance() == null) {
-                started = new InstanceLifecycle.UseStart(incus.instanceMetadata(container), started.nameserver());
+            try (var ignored = out.output().header("Starting " + container, null)) {
+                // A moved instance is started from a fresh read: the old one names the old address,
+                // which the readiness wait would pin SSH to
+                started = moved ? InstanceLifecycle.startForUseReporting(incus, container, machineType, out.output())
+                        : InstanceLifecycle.startForUseReporting(incus, container, instance, machineType, out.output());
+                if (started.instance() == null) {
+                    started = new InstanceLifecycle.UseStart(incus.instanceMetadata(container), started.nameserver());
+                }
             }
         }
 

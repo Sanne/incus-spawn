@@ -88,181 +88,188 @@ public class ResetCommand extends BaseCommand {
 
         // --- Show the plan ---
 
-        BuildOutput.header("Reset plan");
-
         // On macOS whatever Incus holds, the overrides included, lives in the VM's state, on its
         // data disk if anywhere, which the reset deletes
         var overridesLiveInTheVm = Platform.isMacOS();
-        if (!incusReachable && overridesLiveInTheVm) {
-            BuildOutput.step("(Incus daemon unreachable — its containers, templates, pool and bridge DNS overrides"
-                    + " go with the VM's data disk, which the reset deletes)");
-        } else if (!incusReachable) {
-            BuildOutput.step("(Incus daemon unreachable — containers, templates, and pool will be skipped;"
-                    + " its bridge DNS overrides cannot be cleared, so the reset fails for them)");
-        }
 
-        groupOfSteps("Destroy " + clones.size() + " instance(s)", clones);
-        groupOfSteps("Destroy " + builtTemplates.size() + " built template(s)", builtTemplates);
-
-        if (hasPoolArtifacts) {
-            BuildOutput.step("Clean storage pool artifacts (failed builds, unused and cached base images, DNF cache)");
-        }
-
-        if (proxyInstalled) {
-            BuildOutput.step("Uninstall proxy service, DNS overrides, and redirect rules");
-        } else {
-            BuildOutput.step("Clear any remaining DNS overrides and redirect rules");
-        }
-
-        if (vmRunning) {
-            BuildOutput.step("Stop the running VM appliance");
-        }
-        if (vmDisksExist) {
-            long diskSize = 0;
-            try {
-                if (Files.exists(Environment.vmDiskImage()))
-                    diskSize += Files.size(Environment.vmDiskImage());
-                if (Files.exists(Environment.vmDataImage()))
-                    diskSize += Files.size(Environment.vmDataImage());
-            } catch (Exception ignored) {}
-            BuildOutput.step("DELETE VM disk images (" + CleanCommand.formatSize(diskSize)
-                    + ") — the VM will need to be recreated from scratch");
-        }
-
-        groupOfSteps("Remove host data", hostDirInfos.stream()
-                .map(info -> String.format("%-50s %s", info.path(), CleanCommand.formatSize(info.size())))
-                .toList());
-        CleanCommand.sayKept(kept);
-        KeptPaths.warnIfSearchPathsUnknown(hostDirs);
-        if (archive != null) archive.announce();
-
-        BuildOutput.section("This returns incus-spawn to a freshly-installed state. Run 'isx init' afterwards to set up again.");
-
-        if (!confirmDestructive("This will destroy all containers, built templates, VM disk images and configuration listed above. Proceed?",
-                skipConfirmation, "--skip-confirmation")) {
-            return CommandResult.SUCCESS;
-        }
-
-        // --- Execute ---
-
-        // Before anything is destroyed: a backup that could not be written whole stops the reset here
-        if (archive != null) archive.write();
-
-        boolean failed = false;
-
-        // 1. Instances first (they depend on templates)
-        if (!clones.isEmpty()) {
-            BuildOutput.header("Destroying instances");
-            var dr = DestroyCommand.destroyNames(incus, clones);
-            if (dr.failed() > 0 || dr.skipped() > 0) failed = true;
-        }
-
-        // 2. Templates (reverse order, derived first)
-        if (!builtTemplates.isEmpty()) {
-            BuildOutput.header("Destroying templates");
-            var dr = DestroyCommand.destroyNames(incus, builtTemplates);
-            if (dr.failed() > 0 || dr.skipped() > 0) failed = true;
-        }
-
-        // 3. Pool artifacts
-        if (hasPoolArtifacts) {
-            BuildOutput.header("Cleaning storage pool");
-            var result = CleanCommand.cleanPool(incus);
-            if (result != null) {
-                if (result.failedBuildsDeleted() > 0)
-                    BuildOutput.step("Removed " + result.failedBuildsDeleted() + " failed build(s)");
-                if (result.unusedImagesDeleted() > 0)
-                    BuildOutput.step("Removed " + result.unusedImagesDeleted() + " unused image(s)");
-                if (result.baseImagesDeleted() > 0)
-                    BuildOutput.step("Removed " + result.baseImagesDeleted() + " cached base image(s)");
-                if (result.dnfCacheDeleted())
-                    BuildOutput.step("Removed DNF cache volume");
-                if (!result.warnings().isEmpty()) {
-                    BuildOutput.warn("Some of what isx left in the storage pool is still there:", result.warnings().toArray(String[]::new));
-                    failed = true;
-                }
+        try (var plan = BuildOutput.header("Reset plan")) {
+            if (!incusReachable && overridesLiveInTheVm) {
+                BuildOutput.step("(Incus daemon unreachable — its containers, templates, pool and bridge DNS overrides"
+                        + " go with the VM's data disk, which the reset deletes)");
+            } else if (!incusReachable) {
+                BuildOutput.step("(Incus daemon unreachable — containers, templates, and pool will be skipped;"
+                        + " its bridge DNS overrides cannot be cleared, so the reset fails for them)");
             }
-        }
 
-        // 4. Proxy service, DNS overrides, and redirect rules
-        if (proxyInstalled) {
-            BuildOutput.header("Uninstalling proxy service");
-            try {
-                if (!ProxyService.uninstallService()) failed = true;
-            } catch (Exception e) {
-                BuildOutput.warn("Could not remove the proxy service: " + e.getMessage());
-                failed = true;
+            groupOfSteps("Destroy " + clones.size() + " instance(s)", clones);
+            groupOfSteps("Destroy " + builtTemplates.size() + " built template(s)", builtTemplates);
+
+            if (hasPoolArtifacts) {
+                BuildOutput.step("Clean storage pool artifacts (failed builds, unused and cached base images, DNF cache)");
             }
-        } else {
-            BuildOutput.header("Clearing DNS overrides and redirect rules");
-        }
-        // Whatever became of the service: `isx proxy uninstall` keeps them for one that stays,
-        // but reset goes on to delete the CA and config it runs on, and nothing later would
-        // remove them.
-        if (!clearProxyRouting(incusReachable, overridesLiveInTheVm,
-                () -> ProxyConfig.clearBridgeDns(incus), ProxyConfig::clearRedirectRules)) {
-            failed = true;
-        }
-        // The proxy-only ACL (#1137); Incus keeps it while an instance that was not reset uses it
-        if (incusReachable && !incus.deleteNetworkAcl(ProxyOnlyAcl.NAME)) {
-            BuildOutput.note("Network ACL " + ProxyOnlyAcl.NAME + " could not be removed;"
-                    + " Incus keeps it while a proxy-only instance that was not reset uses it.");
-        }
 
-        // 5. Stop the VM (must happen before host dir deletion removes disk images)
-        // VmManager.stop() swallows VmException internally, so check isRunning() afterward
-        boolean vmStillRunning = false;
-        if (vmRunning) {
-            BuildOutput.header("Stopping VM appliance");
-            VmManager.stopToDelete();
-            if (VmManager.isRunning()) {
-                BuildOutput.warn("The VM is still running after isx asked it to stop.");
-                vmStillRunning = true;
-                failed = true;
+            if (proxyInstalled) {
+                BuildOutput.step("Uninstall proxy service, DNS overrides, and redirect rules");
+            } else {
+                BuildOutput.step("Clear any remaining DNS overrides and redirect rules");
             }
-        }
 
-        // 6. Host directories (skip vmStateDir if the VM is still running)
-        if (!hostDirInfos.isEmpty()) {
-            BuildOutput.header("Removing host data");
-            // Read now, after the destroys: an instance that survived them still runs on its zmx directory (#2926)
-            var zmxKept = CleanCommand.zmxInUse(hostDirs, Platform.isMacOS() ? null : incus);
-            CleanCommand.sayKept(zmxKept);
-            // What still runs, or an Incus that could not say, leaves host data behind
-            if (!zmxKept.isEmpty()) failed = true;
-            var keepNow = new ArrayList<>(keep);
-            keepNow.addAll(KeptPaths.paths(zmxKept));
-            for (var info : hostDirInfos) {
-                if (vmStillRunning && info.path().equals(Environment.vmStateDir())) {
-                    BuildOutput.warn("Kept " + info.path() + ": the VM is still running, so its disks cannot be deleted safely.");
-                    continue;
-                }
-                BuildOutput.stepStart("Deleting " + info.path());
+            if (vmRunning) {
+                BuildOutput.step("Stop the running VM appliance");
+            }
+            if (vmDisksExist) {
+                long diskSize = 0;
                 try {
-                    FileTrees.deleteGivingOwnerWrite(info.path(), keepNow);
-                    BuildOutput.stepDone();
-                } catch (Exception e) {
-                    BuildOutput.stepFail(e.getMessage());
-                    failed = true;
+                    if (Files.exists(Environment.vmDiskImage()))
+                        diskSize += Files.size(Environment.vmDiskImage());
+                    if (Files.exists(Environment.vmDataImage()))
+                        diskSize += Files.size(Environment.vmDataImage());
+                } catch (Exception ignored) {}
+                BuildOutput.step("DELETE VM disk images (" + CleanCommand.formatSize(diskSize)
+                        + ") — the VM will need to be recreated from scratch");
+            }
+
+            groupOfSteps("Remove host data", hostDirInfos.stream()
+                    .map(info -> String.format("%-50s %s", info.path(), CleanCommand.formatSize(info.size())))
+                    .toList());
+            CleanCommand.sayKept(kept);
+            KeptPaths.warnIfSearchPathsUnknown(hostDirs);
+            if (archive != null) archive.announce();
+        }
+
+        try (var reset = BuildOutput.section("This returns incus-spawn to a freshly-installed state. Run 'isx init' afterwards to set up again.")) {
+            if (!confirmDestructive("This will destroy all containers, built templates, VM disk images and configuration listed above. Proceed?",
+                    skipConfirmation, "--skip-confirmation")) {
+                return CommandResult.SUCCESS;
+            }
+
+            // --- Execute ---
+
+            // Before anything is destroyed: a backup that could not be written whole stops the reset here
+            if (archive != null) archive.write();
+
+            boolean failed = false;
+
+            // 1. Instances first (they depend on templates)
+            if (!clones.isEmpty()) {
+                try (var ignored = BuildOutput.header("Destroying instances")) {
+                    var dr = DestroyCommand.destroyNames(incus, clones);
+                    if (dr.failed() > 0 || dr.skipped() > 0) failed = true;
                 }
             }
-        }
 
-        // Their disk deleted, the overrides an unreachable Incus could not clear are gone too
-        // A VM that would not stop already failed the reset, its state skipped with it
-        if (!incusReachable && overridesLiveInTheVm && !vmStillRunning && overridesStayOn(Environment.vmDataImage())) {
-            failed = true;
-        }
+            // 2. Templates (reverse order, derived first)
+            if (!builtTemplates.isEmpty()) {
+                try (var ignored = BuildOutput.header("Destroying templates")) {
+                    var dr = DestroyCommand.destroyNames(incus, builtTemplates);
+                    if (dr.failed() > 0 || dr.skipped() > 0) failed = true;
+                }
+            }
 
-        if (failed) {
-            BuildOutput.error("Reset did not remove everything.",
-                    "The warnings above say what is left.");
-        } else {
-            BuildOutput.success("Reset complete: isx is back to how it was when installed");
-            BuildOutput.note("Run 'isx init' to set up again.");
-        }
+            // 3. Pool artifacts
+            if (hasPoolArtifacts) {
+                try (var ignored = BuildOutput.header("Cleaning storage pool")) {
+                    var result = CleanCommand.cleanPool(incus);
+                    if (result != null) {
+                        if (result.failedBuildsDeleted() > 0)
+                            BuildOutput.step("Removed " + result.failedBuildsDeleted() + " failed build(s)");
+                        if (result.unusedImagesDeleted() > 0)
+                            BuildOutput.step("Removed " + result.unusedImagesDeleted() + " unused image(s)");
+                        if (result.baseImagesDeleted() > 0)
+                            BuildOutput.step("Removed " + result.baseImagesDeleted() + " cached base image(s)");
+                        if (result.dnfCacheDeleted())
+                            BuildOutput.step("Removed DNF cache volume");
+                        if (!result.warnings().isEmpty()) {
+                            BuildOutput.warn("Some of what isx left in the storage pool is still there:", result.warnings().toArray(String[]::new));
+                            failed = true;
+                        }
+                    }
+                }
+            }
 
-        return failed ? CommandResult.valueOf(1) : CommandResult.SUCCESS;
+            // 4. Proxy service, DNS overrides, and redirect rules
+            try (var ignored = BuildOutput.header(proxyInstalled
+                    ? "Uninstalling proxy service"
+                    : "Clearing DNS overrides and redirect rules")) {
+                if (proxyInstalled) {
+                    try {
+                        if (!ProxyService.uninstallService()) failed = true;
+                    } catch (Exception e) {
+                        BuildOutput.warn("Could not remove the proxy service: " + e.getMessage());
+                        failed = true;
+                    }
+                }
+                // Whatever became of the service: `isx proxy uninstall` keeps them for one that stays,
+                // but reset goes on to delete the CA and config it runs on, and nothing later would
+                // remove them.
+                if (!clearProxyRouting(incusReachable, overridesLiveInTheVm,
+                        () -> ProxyConfig.clearBridgeDns(incus), ProxyConfig::clearRedirectRules)) {
+                    failed = true;
+                }
+                // The proxy-only ACL (#1137); Incus keeps it while an instance that was not reset uses it
+                if (incusReachable && !incus.deleteNetworkAcl(ProxyOnlyAcl.NAME)) {
+                    BuildOutput.note("Network ACL " + ProxyOnlyAcl.NAME + " could not be removed;"
+                            + " Incus keeps it while a proxy-only instance that was not reset uses it.");
+                }
+            }
+
+            // 5. Stop the VM (must happen before host dir deletion removes disk images)
+            // VmManager.stop() swallows VmException internally, so check isRunning() afterward
+            boolean vmStillRunning = false;
+            if (vmRunning) {
+                try (var ignored = BuildOutput.header("Stopping VM appliance")) {
+                    VmManager.stopToDelete();
+                    if (VmManager.isRunning()) {
+                        BuildOutput.warn("The VM is still running after isx asked it to stop.");
+                        vmStillRunning = true;
+                        failed = true;
+                    }
+                }
+            }
+
+            // 6. Host directories (skip vmStateDir if the VM is still running)
+            if (!hostDirInfos.isEmpty()) {
+                try (var ignored = BuildOutput.header("Removing host data")) {
+                    // Read now, after the destroys: an instance that survived them still runs on its zmx directory (#2926)
+                    var zmxKept = CleanCommand.zmxInUse(hostDirs, Platform.isMacOS() ? null : incus);
+                    CleanCommand.sayKept(zmxKept);
+                    // What still runs, or an Incus that could not say, leaves host data behind
+                    if (!zmxKept.isEmpty()) failed = true;
+                    var keepNow = new ArrayList<>(keep);
+                    keepNow.addAll(KeptPaths.paths(zmxKept));
+                    for (var info : hostDirInfos) {
+                        if (vmStillRunning && info.path().equals(Environment.vmStateDir())) {
+                            BuildOutput.warn("Kept " + info.path() + ": the VM is still running, so its disks cannot be deleted safely.");
+                            continue;
+                        }
+                        BuildOutput.stepStart("Deleting " + info.path());
+                        try {
+                            FileTrees.deleteGivingOwnerWrite(info.path(), keepNow);
+                            BuildOutput.stepDone();
+                        } catch (Exception e) {
+                            BuildOutput.stepFail(e.getMessage());
+                            failed = true;
+                        }
+                    }
+                }
+            }
+
+            // Their disk deleted, the overrides an unreachable Incus could not clear are gone too
+            // A VM that would not stop already failed the reset, its state skipped with it
+            if (!incusReachable && overridesLiveInTheVm && !vmStillRunning && overridesStayOn(Environment.vmDataImage())) {
+                failed = true;
+            }
+
+            if (failed) {
+                BuildOutput.error("Reset did not remove everything.",
+                        "The warnings above say what is left.");
+            } else {
+                reset.success("Reset complete: isx is back to how it was when installed");
+                BuildOutput.note("Run 'isx init' to set up again.");
+            }
+
+            return failed ? CommandResult.valueOf(1) : CommandResult.SUCCESS;
+        }
     }
 
     /**

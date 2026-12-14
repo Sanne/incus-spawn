@@ -86,30 +86,31 @@ public class UpdateAllCommand extends BaseCommand {
 
     /** Updates each template in {@code resolved} and returns the command's exit code. */
     int updateTemplates(IncusClient incus, Map<String, ImageDef> resolved) {
-        BuildOutput.section("Updating " + resolved.size() + " template(s).");
+        try (var section = BuildOutput.section("Updating " + resolved.size() + " template(s).")) {
+            boolean primesSkipped = false;
+            boolean refused = false;
+            var failedSteps = new LinkedHashSet<String>();
+            for (var entry : resolved.entrySet()) {
+                try (var ignored = BuildOutput.header("Updating " + entry.getKey())) {
+                    var result = updateImage(incus, entry.getKey(), entry.getValue());
+                    primesSkipped |= result.primesSkipped();
+                    refused |= result.refused();
+                    failedSteps.addAll(result.failedSteps());
+                }
+            }
 
-        boolean primesSkipped = false;
-        boolean refused = false;
-        var failedSteps = new LinkedHashSet<String>();
-        for (var entry : resolved.entrySet()) {
-            BuildOutput.header("Updating " + entry.getKey());
-            var result = updateImage(incus, entry.getKey(), entry.getValue());
-            primesSkipped |= result.primesSkipped();
-            refused |= result.refused();
-            failedSteps.addAll(result.failedSteps());
+            if (!failedSteps.isEmpty()) {
+                BuildOutput.warn("Some " + String.join(", ", failedSteps)
+                        + " failed; re-run 'isx update-all" + (prime ? " --prime" : "") + "' to retry them.");
+            }
+            // A re-run is refused the same way: each refused template was reported on its own
+            if (!failedSteps.isEmpty() || refused) return 1;
+            section.success("All templates updated");
+            if (primesSkipped) {
+                BuildOutput.note("Use --prime to re-run prime commands.");
+            }
+            return 0;
         }
-
-        if (!failedSteps.isEmpty()) {
-            BuildOutput.warn("Some " + String.join(", ", failedSteps)
-                    + " failed; re-run 'isx update-all" + (prime ? " --prime" : "") + "' to retry them.");
-        }
-        // A re-run is refused the same way: each refused template was reported on its own
-        if (!failedSteps.isEmpty() || refused) return 1;
-        BuildOutput.success("All templates updated");
-        if (primesSkipped) {
-            BuildOutput.note("Use --prime to re-run prime commands.");
-        }
-        return 0;
     }
 
     private void refreshHostRepos(Map<String, ImageDef> resolved, Map<String, ImageDef> defs) {

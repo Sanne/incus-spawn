@@ -594,7 +594,7 @@ public class ProxyCommand extends BaseCommand {
                 // Something answering is not enough: it may be another proxy on the ports (#1570).
                 if (!ProxyService.answeringIsTheService()) return CommandResult.FAILURE;
                 // Only an answer says the restart took: a unit systemd is still starting counts as restarted (#2619)
-                if (reinstalled) BuildOutput.success("Proxy service restarted with updated binary");
+                if (reinstalled) BuildOutput.ok("Proxy service restarted with updated binary");
                 return CommandResult.SUCCESS;
             }
             if (!ProxyService.install()) {

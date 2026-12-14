@@ -21,10 +21,10 @@ abstract class ForwardingOutput implements Output {
     @Override public void warnBanner(String title, String... lines) { delegate().warnBanner(title, lines); }
     @Override public void stepFail(String msg) { delegate().stepFail(msg); }
     @Override public void note(String msg) { delegate().note(msg); }
-    @Override public void header(String msg, String detail) { delegate().header(msg, detail); }
-    @Override public void buildHeader(String name, int index, int total) { delegate().buildHeader(name, index, total); }
-    @Override public void branchHeader(String name, String source) { delegate().branchHeader(name, source); }
-    @Override public void section(String msg) { delegate().section(msg); }
+    @Override public Block header(String msg, String detail) { return delegate().header(msg, detail); }
+    @Override public Block buildHeader(String name, int index, int total) { return delegate().buildHeader(name, index, total); }
+    @Override public Block branchHeader(String name, String source) { return delegate().branchHeader(name, source); }
+    @Override public Block section(String msg) { return delegate().section(msg); }
     @Override public Group group(String title, String detail) { return delegate().group(title, detail); }
     @Override public String indent() { return delegate().indent(); }
     @Override public void step(String msg) { delegate().step(msg); }
@@ -38,7 +38,6 @@ abstract class ForwardingOutput implements Output {
     @Override public void stepNote(String msg) { delegate().stepNote(msg); }
     @Override public void failureDetail(String msg) { delegate().failureDetail(msg); }
     @Override public void ok(String msg) { delegate().ok(msg); }
-    @Override public void success(String msg) { delegate().success(msg); }
     @Override public void list(Collection<String> items) { delegate().list(items); }
     @Override public void stepStart(String msg) { delegate().stepStart(msg); }
     @Override public void stepProgress(java.util.function.Supplier<String> detail) { delegate().stepProgress(detail); }
