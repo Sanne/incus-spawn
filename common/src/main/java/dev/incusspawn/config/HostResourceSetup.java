@@ -1,5 +1,9 @@
 package dev.incusspawn.config;
 
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.lines;
+
 import dev.incusspawn.incus.GuestExec;
 import io.hyperfoil.tools.jjq.value.JqArray;
 import io.hyperfoil.tools.jjq.value.JqValues;
@@ -564,8 +568,8 @@ public final class HostResourceSetup {
                     applyOverlay(container, hr);
                     overlayEntries.add(hr);
                 }
-                default -> BuildOutput.warn("The host resource " + shown(hr.getSource()) + " is skipped: its mode '"
-                        + shown(hr.getMode()) + "' is not one isx knows.",
+                default -> BuildOutput.warn(format("The host resource %s is skipped: its mode '%s' is not one isx knows.",
+                                line(hr.getSource()), line(hr.getMode())),
                         "Set its mode to copy, readonly or overlay in the template's definition.");
             }
         }
@@ -594,14 +598,14 @@ public final class HostResourceSetup {
                 verifyConfined(hr);
             } catch (HostPathOutsideProjectException e) {
                 stale.addAll(names.stale(hr, instanceMetadata));
-                warnings.add(() -> out.warn(e.getMessage(), container + " starts without it."));
+                warnings.add(() -> out.warn(lines(e.getMessage()), format("%s starts without it.", line(container))));
                 continue;
             }
             var expandedSource = expandHostTilde(hr.getSource());
             if (!Files.exists(Path.of(expandedSource))) {
                 stale.addAll(names.stale(hr, instanceMetadata));
-                warnings.add(() -> out.warn("The host resource " + shown(hr.getSource())
-                                + " is no longer on the host, so " + container + " starts without it.",
+                warnings.add(() -> out.warn(format("The host resource %s is no longer on the host, so %s starts without it.",
+                                line(hr.getSource()), line(container)),
                         "A branch made after it is back mounts it again."));
             }
         }
@@ -657,7 +661,7 @@ public final class HostResourceSetup {
                     verifyConfined(hr);
                 } catch (HostPathOutsideProjectException e) {
                     replaced.addAll(names.held(hr));
-                    after.add(() -> BuildOutput.warn(e.getMessage(), container + " is made without it."));
+                    after.add(() -> BuildOutput.warn(lines(e.getMessage()), format("%s is made without it.", line(container))));
                     continue;
                 }
             }
@@ -713,8 +717,8 @@ public final class HostResourceSetup {
                     var containerPath = resolveContainerPath(hr.getSource(), hr.getPath());
                     GuestExec.in(incus, container).unbounded(GuestExec.BUILD_STEP).root("umount", containerPath).captureEnds();
                 } catch (Exception e) {
-                    BuildOutput.warn("Could not unmount the host resource " + shown(hr.getSource()) + " from the build: "
-                            + shown(e.getMessage()));
+                    BuildOutput.warn(format("Could not unmount the host resource %s from the build: %s",
+                            line(hr.getSource()), line(e.getMessage())));
                 }
             }
             toRemove.put(names.of(hr), hr);
@@ -742,8 +746,8 @@ public final class HostResourceSetup {
     }
 
     private static void warnNotDetached(ImageDef.HostResource hr, Exception e) {
-        BuildOutput.warn("Could not detach the host resource " + shown(hr.getSource()) + " from the build: "
-                + shown(e.getMessage()));
+        BuildOutput.warn(format("Could not detach the host resource %s from the build: %s",
+                line(hr.getSource()), line(e.getMessage())));
     }
 
     public static String serialize(List<ImageDef.HostResource> resources) {
@@ -770,8 +774,8 @@ public final class HostResourceSetup {
             }
             return result;
         } catch (RuntimeException e) {
-            out.warn("Could not read the host resources the template recorded, so they are skipped: "
-                    + shown(e.getMessage()));
+            out.warn(format("Could not read the host resources the template recorded, so they are skipped: %s",
+                    line(e.getMessage())));
             return List.of();
         }
     }
@@ -791,13 +795,13 @@ public final class HostResourceSetup {
 
     private static void noteVmCopyFallback(ImageDef.HostResource hr) {
         if (!"copy".equals(hr.getMode())) {
-            BuildOutput.note("VM: falling back to copy mode for file " + shown(hr.getSource()));
+            BuildOutput.note(format("VM: falling back to copy mode for file %s", line(hr.getSource())));
         }
     }
 
     private static void noteReadonlyMounted(ImageDef.HostResource hr) {
-        BuildOutput.note("Mounted " + shown(hr.getSource()) + " -> "
-                + shown(resolveContainerPath(hr.getSource(), hr.getPath())) + " (readonly)");
+        BuildOutput.note(format("Mounted %s -> %s (readonly)",
+                line(hr.getSource()), line(resolveContainerPath(hr.getSource(), hr.getPath()))));
     }
 
     private static boolean sourceExists(ImageDef.HostResource hr) {
@@ -807,7 +811,7 @@ public final class HostResourceSetup {
     /** Warns and returns true when the resource's host source is gone, so the caller skips it. */
     private static boolean warnIfMissing(ImageDef.HostResource hr) {
         if (sourceExists(hr)) return false;
-        BuildOutput.warn("The host resource " + shown(hr.getSource()) + " is not on the host, so it is skipped.");
+        BuildOutput.warn(format("The host resource %s is not on the host, so it is skipped.", line(hr.getSource())));
         return true;
     }
 
@@ -837,10 +841,10 @@ public final class HostResourceSetup {
                 container.filePush(downloaded.toString(), containerPath);
                 container.chown(containerPath, "agentuser:agentuser");
                 chownHomeParents(container, containerPath);
-                BuildOutput.note("Copied " + shown(hr.getSource()) + " -> " + shown(containerPath));
+                BuildOutput.note(format("Copied %s -> %s", line(hr.getSource()), line(containerPath)));
             } catch (IOException e) {
-                BuildOutput.warn("Could not download the host resource " + shown(hr.getSource()) + ", so it is skipped: "
-                        + shown(e.getMessage()));
+                BuildOutput.warn(format("Could not download the host resource %s, so it is skipped: %s",
+                        line(hr.getSource()), line(e.getMessage())));
             }
         } else {
             if (warnIfMissing(hr)) return;
@@ -854,7 +858,7 @@ public final class HostResourceSetup {
             }
             container.chown(containerPath, "agentuser:agentuser");
             chownHomeParents(container, containerPath);
-            BuildOutput.note("Copied " + shown(hr.getSource()) + " -> " + shown(containerPath));
+            BuildOutput.note(format("Copied %s -> %s", line(hr.getSource()), line(containerPath)));
         }
     }
 
@@ -906,12 +910,12 @@ public final class HostResourceSetup {
                 + "mount -t overlay overlay -o \"lowerdir=$1,upperdir=$2,workdir=$3,metacopy=off\" \"$4\"",
                 "sh", lowerDir, upperDir, workDir, containerPath);
         if (!mountResult.success()) {
-            BuildOutput.warn("Could not mount the host resource " + shown(hr.getSource()) + " as an overlay, so it is skipped: "
-                    + shown(mountResult.stderr().strip()));
+            BuildOutput.warn(format("Could not mount the host resource %s as an overlay, so it is skipped: %s",
+                    line(hr.getSource()), line(BuildOutput.guestText(mountResult.stderr().strip()))));
             return;
         }
 
-        BuildOutput.note("Mounted " + shown(hr.getSource()) + " -> " + shown(containerPath) + " (overlay)");
+        BuildOutput.note(format("Mounted %s -> %s (overlay)", line(hr.getSource()), line(containerPath)));
     }
 
     private static void chownHomeParents(Container container, String containerPath) {

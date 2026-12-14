@@ -1,5 +1,8 @@
 package dev.incusspawn.tool;
 
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+
 import dev.incusspawn.Warnings;
 
 import java.util.ArrayList;
@@ -50,15 +53,14 @@ public record ShellMenu(List<ToolAction> actions, ActionContext context) {
         for (var action : chosen.values()) {
             var key = action.shortcut().filter(s -> s.length() == 1 && s.charAt(0) > ' ' && s.charAt(0) < 0x7F);
             if (key.isEmpty()) {
-                Warnings.warn("Action '" + action.label() + "' of " + action.toolName()
-                        + " is left out of the shell menu: its shortcut must be one printable ASCII key");
+                Warnings.warn(format("Action '%s' of %s is left out of the shell menu: its shortcut must be one printable ASCII key",
+                        line(action.label()), line(action.toolName())));
                 continue;
             }
             var previous = byKey.putIfAbsent(Character.toLowerCase(key.get().charAt(0)), action);
             if (previous != null) {
-                Warnings.warn("Action '" + action.label() + "' of " + action.toolName()
-                        + " is left out of the shell menu: '" + previous.label() + "' already uses the key "
-                        + key.get());
+                Warnings.warn(format("Action '%s' of %s is left out of the shell menu: '%s' already uses the key %s",
+                        line(action.label()), line(action.toolName()), line(previous.label()), line(key.get())));
             }
         }
         return new ShellMenu(new ArrayList<>(byKey.values()), context);

@@ -1,5 +1,9 @@
 package dev.incusspawn.tool;
 
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.literal;
+
 import dev.incusspawn.config.ModelIds;
 import dev.incusspawn.config.EnvEntry;
 import dev.incusspawn.config.Jjq;
@@ -403,7 +407,7 @@ public class ClaudeSetup implements ToolSetup {
             c.chown("/home/agentuser/.local", "agentuser:agentuser");
             c.chown("/home/agentuser/.cache", "agentuser:agentuser");
             BuildOutput.stepDone();
-            BuildOutput.stepNote("Claude Code " + version);
+            BuildOutput.stepNote(format("Claude Code %s", line(version)));
         } catch (IOException e) {
             throw new RuntimeException("Failed to install Claude Code: " + e.getMessage(), e);
         }
@@ -638,7 +642,7 @@ public class ClaudeSetup implements ToolSetup {
                 why = Jjq.brief(e);
             }
         }
-        BuildOutput.warn(why, "The file is written anew, so it drops what the templates this one is built on put there.");
+        BuildOutput.warn(line(why), literal("The file is written anew, so it drops what the templates this one is built on put there."));
         return isxJson;
     }
 

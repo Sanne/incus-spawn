@@ -24,6 +24,18 @@ class TerminalTextTest {
     }
 
     @Test
+    void aFailedCommandsLinesAreShownAsGuestTextAndOnlyTheirEnd() {
+        assertEquals(List.of("red", "kept"), List.of(TerminalText.guestLines("\u001b[31mred\u001b[0m\n", "  \n", "gone\rkept"))
+                .stream().map(TerminalText::text).toList(), "escapes dropped whole, blank output left out");
+        var many = new String[BuildOutput.FAILED_OUTPUT_LINES + 5];
+        for (int i = 0; i < many.length; i++) many[i] = "line " + i;
+        var shown = TerminalText.lastOf(TerminalText.guestLines(String.join("\n", many)));
+        assertEquals(BuildOutput.FAILED_OUTPUT_LINES + 1, shown.length);
+        assertEquals("(5 earlier lines not shown)", shown[0].text());
+        assertEquals("line " + (many.length - 1), shown[shown.length - 1].text());
+    }
+
+    @Test
     void formatFillsOnlyItsPlaceholdersWithSafeText() {
         assertEquals("Added web x to hc (100%).",
                 format("Added %s to hc (%s%%).", line("web\nx"), number(100)).text());

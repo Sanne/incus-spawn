@@ -1,8 +1,13 @@
 package dev.incusspawn.tool;
 
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.lines;
+import static dev.incusspawn.util.TerminalText.literal;
+
 import dev.incusspawn.util.MemorySize;
 import dev.incusspawn.util.Output;
-import dev.incusspawn.util.OutputFormat;
+import dev.incusspawn.util.TerminalText;
 import io.hyperfoil.tools.jjq.value.JqObject;
 import io.hyperfoil.tools.jjq.value.JqValues;
 
@@ -137,13 +142,15 @@ public record MemoryNeed(long baseline, List<Part> parts) {
     public void warnIfShort(Output out, String what, long given, String givenShown, String why, boolean memoryFlag) {
         var total = total();
         if (given < 0 || given >= total) return;
-        var details = new ArrayList<String>();
-        details.add("Asking the most: " + String.join(", ", largest(3).stream()
-                .map(p -> OutputFormat.oneLine(p.tool()) + " " + MemorySize.shown(p.most())).toList()) + ".");
-        if (why != null) details.add(why);
-        if (memoryFlag) details.add("Pass --memory " + MemorySize.wholeGib(total) + " to give it what they are expected to need.");
-        details.add("The figure is an estimate from what each tool declares, measured with its defaults.");
-        out.warn(what + " gets " + givenShown + " of memory, but its tools are expected to need about "
-                + MemorySize.shown(total) + ".", details.toArray(String[]::new));
+        var details = new ArrayList<TerminalText>();
+        details.add(format("Asking the most: %s.", line(String.join(", ", largest(3).stream()
+                .map(p -> p.tool() + " " + MemorySize.shown(p.most())).toList()))));
+        if (why != null) details.add(lines(why));
+        if (memoryFlag) {
+            details.add(format("Pass --memory %s to give it what they are expected to need.", line(MemorySize.wholeGib(total))));
+        }
+        details.add(literal("The figure is an estimate from what each tool declares, measured with its defaults."));
+        out.warn(format("%s gets %s of memory, but its tools are expected to need about %s.",
+                line(what), line(givenShown), line(MemorySize.shown(total))), details.toArray(TerminalText[]::new));
     }
 }

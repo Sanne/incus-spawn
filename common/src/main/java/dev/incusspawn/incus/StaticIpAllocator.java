@@ -1,5 +1,8 @@
 package dev.incusspawn.incus;
 
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.lines;
+
 import io.hyperfoil.tools.jjq.value.JqObject;
 import io.hyperfoil.tools.jjq.value.JqValue;
 import dev.incusspawn.Environment;
@@ -67,7 +70,7 @@ public final class StaticIpAllocator {
         // Nesting would hand the inner claim the outer's still unwritten address: HostLock
         // refuses it
         try (var lock = HostLock.acquireOrDegrade(lockFile, "assigning a static IP",
-                output::step, output::warn)) {
+                waiting -> output.step(line(waiting)), degraded -> output.warn(lines(degraded)))) {
             var claimed = getClaimedIps(incus);
             claimed.add(CidrUtils.ipToLong(bridge.gateway()));
             alsoTaken.forEach(ip -> claimed.add(CidrUtils.ipToLong(ip)));

@@ -739,6 +739,15 @@ public final class BuildOutput {
         bound.stepDone(detail);
     }
 
+    public static Output.Group group(TerminalText title, TerminalText detail) {
+        return bound.group(title, detail);
+    }
+
+    public static void stepProgress(TerminalText detail) {
+        var shown = detail.text();
+        bound.stepProgress(() -> shown);
+    }
+
     /** {@link #liveStep(String, java.util.function.BooleanSupplier)} with a label that is safe to draw. */
     public static boolean liveStep(TerminalText label, java.util.function.BooleanSupplier work) {
         return liveStep(label.text(), work);

@@ -1,5 +1,9 @@
 package dev.incusspawn.tool;
 
+import static dev.incusspawn.util.TerminalText.guest;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.literal;
+
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.util.BuildOutput;
@@ -41,7 +45,7 @@ public final class ToolVerifier {
     public static void verifyAll(Container container, List<Check> checks) {
         if (checks.isEmpty()) return;
         var names = String.join(", ", checks.stream().map(Check::toolName).toList());
-        try (var group = BuildOutput.group("Verifying", names)) {
+        try (var group = BuildOutput.group(literal("Verifying"), line(names))) {
             for (var check : checks) {
                 verify(container, check);
             }
@@ -53,8 +57,8 @@ public final class ToolVerifier {
      * seconds, and a line already saying "done" would leave that time unexplained.
      */
     static void verify(Container container, Check check) {
-        BuildOutput.stepStart(check.toolName());
-        BuildOutput.stepProgress(check.command());
+        BuildOutput.stepStart(line(check.toolName()));
+        BuildOutput.stepProgress(line(check.command()));
         // As the user through a login shell, which sources /etc/profile.d (isx-env.sh included):
         // the image as the person using it sees it. A root check gets root's own environment
         // instead: isx-env.sh points tools into agentuser's home (zmx's ZMX_DIR), where a root
@@ -66,9 +70,9 @@ public final class ToolVerifier {
                 : container.shDeclaredAsUser(step, USER, check.command());
         BuildOutput.stepDone();
         if (result.success()) {
-            BuildOutput.stepNote(result.stdout().lines().findFirst().orElse(""));
+            BuildOutput.stepNote(guest(result.stdout().lines().findFirst().orElse("")));
         } else {
-            BuildOutput.stepWarn(failure(check.command(), result));
+            BuildOutput.stepWarn(guest(failure(check.command(), result)));
         }
     }
 
@@ -86,7 +90,8 @@ public final class ToolVerifier {
 
     private static String joinedLines(String text) {
         if (text == null) return "";
-        var joined = String.join(" ", text.lines().map(String::strip).filter(l -> !l.isEmpty()).toList());
+        // Made safe before the cut: an escape must not count toward the length, nor be cut in two
+        var joined = String.join(" ", BuildOutput.guestText(text).lines().map(String::strip).filter(l -> !l.isEmpty()).toList());
         return joined.length() > MAX_REASON ? joined.substring(0, MAX_REASON - 1) + "…" : joined;
     }
 }

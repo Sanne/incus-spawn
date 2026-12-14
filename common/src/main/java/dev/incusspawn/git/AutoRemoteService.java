@@ -1,10 +1,12 @@
 package dev.incusspawn.git;
 
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.util.Output;
-import dev.incusspawn.util.OutputFormat;
 import io.hyperfoil.tools.jjq.value.JqValue;
 
 import java.nio.file.Path;
@@ -44,7 +46,7 @@ public final class AutoRemoteService {
                 HostRepoSources.remember(instanceName, host);
                 addRemoteInHostRepo(host, instanceName, source.getKey(), out, cache);
             } catch (Exception e) {
-                out.warn(OutputFormat.oneLine("could not set up host-source remote: " + e.getMessage()));
+                out.warn(format("could not set up host-source remote: %s", line(e.getMessage())));
             }
         }
         if (config.getHostPaths().isEmpty() && config.getRepoPaths().isEmpty()) return;
@@ -67,7 +69,7 @@ public final class AutoRemoteService {
                     addRemoteInHostRepo(hostPath, instanceName, repo.getPath(), out, cache);
                 }
             } catch (Exception e) {
-                out.warn(OutputFormat.oneLine("could not set up git remote for " + repo.getUrl() + ": " + e.getMessage()));
+                out.warn(format("could not set up git remote for %s: %s", line(repo.getUrl()), line(e.getMessage())));
             }
         }
     }
@@ -80,13 +82,13 @@ public final class AutoRemoteService {
                 .anyMatch(r -> r.name().equals(instanceName));
         if (hasRemote) {
             // A template, project-local included, decides the repository path in the URL (#1624).
-            out.warn(OutputFormat.oneLine("remote '" + instanceName + "' already exists in " + hostPath
-                    + "; to add it manually: git -C " + hostPath + " remote add <name> " + isxUrl));
+            out.warn(format("remote '%s' already exists in %s; to add it manually: git -C %s remote add <name> %s",
+                    line(instanceName), line(hostPath), line(hostPath), line(isxUrl)));
             return;
         }
 
         if (GitRemoteUtils.hostGitExec(hostPath, "remote", "add", instanceName, isxUrl) != null) {
-            out.step("Added git remote '" + instanceName + "' in " + hostPath);
+            out.step(format("Added git remote '%s' in %s", line(instanceName), line(hostPath)));
         }
     }
 
@@ -99,7 +101,7 @@ public final class AutoRemoteService {
             HostRepoSources.remembered(instanceName).values().stream().map(Path::of).forEach(candidates::add);
         } catch (Exception e) {
             failed = true;
-            out.warn(OutputFormat.oneLine("could not read host-source remote cleanup record: " + e.getMessage()));
+            out.warn(format("could not read host-source remote cleanup record: %s", line(e.getMessage())));
         }
         var isxPrefix = "isx://" + instanceName + "/";
 
@@ -108,12 +110,12 @@ public final class AutoRemoteService {
                 removeMatchingRemotes(dir, isxPrefix, out);
             } catch (Exception e) {
                 failed = true;
-                out.warn(OutputFormat.oneLine("remote cleanup failed for " + dir + ": " + e.getMessage()));
+                out.warn(format("remote cleanup failed for %s: %s", line(dir), line(e.getMessage())));
             }
         }
         if (!failed) {
             try { java.nio.file.Files.deleteIfExists(HostRepoSources.cleanupFile(instanceName)); }
-            catch (java.io.IOException e) { out.warn(OutputFormat.oneLine("could not remove remote cleanup record: " + e.getMessage())); }
+            catch (java.io.IOException e) { out.warn(format("could not remove remote cleanup record: %s", line(e.getMessage()))); }
         }
     }
 
@@ -123,7 +125,7 @@ public final class AutoRemoteService {
                 if (GitRemoteUtils.hostGitExec(repoDir, "remote", "remove", remote.name()) == null) {
                     throw new IllegalStateException("could not remove remote '" + remote.name() + "'");
                 }
-                out.step("Removed git remote '" + remote.name() + "' from " + repoDir);
+                out.step(format("Removed git remote '%s' from %s", line(remote.name()), line(repoDir)));
             }
         }
     }

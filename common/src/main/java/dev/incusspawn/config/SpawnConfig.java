@@ -1,5 +1,7 @@
 package dev.incusspawn.config;
 
+import static dev.incusspawn.util.TerminalText.lines;
+
 import io.hyperfoil.tools.jjq.mapper.JqAccess;
 import io.hyperfoil.tools.jjq.mapper.JqInclude;
 import io.hyperfoil.tools.jjq.mapper.JqEnum;
@@ -750,7 +752,7 @@ public class SpawnConfig extends UnreadableFile {
     public GitIdentity gitIdentity(java.util.function.Consumer<String> warn) { return GitIdentity.of(gitIdentity, warn); }
 
     /** {@link #gitIdentity(java.util.function.Consumer)}, a wrong section said through {@code Warnings}. */
-    public GitIdentity gitIdentity() { return gitIdentity(dev.incusspawn.Warnings::warn); }
+    public GitIdentity gitIdentity() { return gitIdentity(w -> dev.incusspawn.Warnings.warn(lines(w))); }
 
     /** Sets {@code git-identity:}; only after a person's explicit yes ({@link GitIdentity}). */
     public void useGitIdentity(GitIdentity identity) { this.gitIdentity = identity == null ? null : identity.toYaml(); }
@@ -1026,7 +1028,7 @@ public class SpawnConfig extends UnreadableFile {
         } catch (IOException e) {
             var reason = YamlErrors.friendly("config.yaml", e);
             ClientLog.warn(reason);
-            dev.incusspawn.Warnings.warn(notReadWarning(reason));
+            dev.incusspawn.Warnings.warn(lines(notReadWarning(reason)));
             var empty = new SpawnConfig();
             empty.unreadable = reason;
             return empty;

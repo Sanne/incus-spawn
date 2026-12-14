@@ -27,6 +27,13 @@ class GitCommandExceptionTest {
     }
 
     @Test
+    void aRemotesEscapeIsDroppedWhole() {
+        // A remote's server writes what Git prints; a window title must not leave "]0;pwned" behind
+        assertEquals(List.of("Git's output:", "  | remote: bad", "  | fatal: red"),
+                GitCommandException.details(null, "remote: \u001b]0;pwned\u0007bad\nfatal: \u001b[31mred\u001b[0m"));
+    }
+
+    @Test
     void forwardedOutputLosesUrlCredentials() {
         var details = String.join("\n", GitCommandException.details(null,
                 "fatal: unable to access 'https://user:s3cr3t-token@example.com/r.git/': 403\n"

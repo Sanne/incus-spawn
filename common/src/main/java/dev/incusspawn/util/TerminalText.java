@@ -55,6 +55,21 @@ public final class TerminalText {
         return new TerminalText(BuildOutput.guestText(output));
     }
 
+    /** Each line of what guests or other programs printed, as {@link BuildOutput#guestLines} shows them. */
+    public static TerminalText[] guestLines(String... outputs) {
+        return wrap(BuildOutput.guestLines(outputs));
+    }
+
+    /** The end of {@code lines}, as {@link BuildOutput#lastOf} keeps it for a failure's warning. */
+    public static TerminalText[] lastOf(TerminalText[] lines) {
+        return wrap(BuildOutput.lastOf(texts(lines)));
+    }
+
+    /** Text already made safe here, or isx's own wording. */
+    private static TerminalText[] wrap(String[] safe) {
+        return Arrays.stream(safe).map(TerminalText::new).toArray(TerminalText[]::new);
+    }
+
     /** A number, which a format's {@code %s} shows as {@link String#valueOf(long)} does. */
     public static TerminalText number(long value) {
         return new TerminalText(Long.toString(value));

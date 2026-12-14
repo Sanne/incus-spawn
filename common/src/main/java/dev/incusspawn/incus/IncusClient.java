@@ -1,5 +1,8 @@
 package dev.incusspawn.incus;
 
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+
 import io.hyperfoil.tools.jjq.value.JqObject;
 import io.hyperfoil.tools.jjq.value.JqValue;
 import dev.incusspawn.ClientLog;
@@ -833,7 +836,7 @@ public class IncusClient {
     public void waitForSystemd(String name) {
         if (!pollUntilReady(name, 30,
                 "sh", "-c", "systemctl is-system-running 2>/dev/null | grep -qE 'running|degraded'")) {
-            BuildOutput.warn("systemd in " + name + " did not reach running/degraded state — continuing anyway");
+            BuildOutput.warn(format("systemd in %s did not reach running/degraded state — continuing anyway", line(name)));
         }
     }
 

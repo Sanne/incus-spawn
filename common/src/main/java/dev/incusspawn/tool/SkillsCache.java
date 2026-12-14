@@ -1,5 +1,8 @@
 package dev.incusspawn.tool;
 
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+
 import dev.incusspawn.Environment;
 import dev.incusspawn.RuntimeConstants;
 import dev.incusspawn.config.Jjq;
@@ -132,8 +135,8 @@ public class SkillsCache {
                     .decode(java.nio.ByteBuffer.wrap(tree.body()));
         } catch (IOException e) {
             if (previous == null) throw e;
-            BuildOutput.warn("Could not refresh " + repo + " on " + branch + ", so the build uses its cached tree.",
-                    dev.incusspawn.util.OutputFormat.oneLine(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
+            BuildOutput.warn(format("Could not refresh %s on %s, so the build uses its cached tree.", line(repo), line(branch)),
+                    line(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
             return previous.substring(newline + 1);
         }
         Files.createDirectories(root);
