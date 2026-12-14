@@ -527,7 +527,7 @@ public class YamlToolSetup implements ToolSetup {
     private void extractOnHostAndMountCopy(ToolDef.DownloadEntry dl, Path cached, Container container)
             throws IOException {
         var extractDir = DownloadCache.stagingDirectory(cached, "extract");
-        var deviceName = DerivedName.HOTPLUG_DEVICE.of("dl-" + def.getName());
+        var deviceName = DerivedName.HOTPLUG_DEVICE.of("dl-dir-" + def.getName());
         var mountPath = "/mnt/isx-download";
         try {
             extractOnHost(cached, extractDir);

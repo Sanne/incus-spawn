@@ -432,7 +432,7 @@ class YamlToolSetupTest {
             mounted.set(source);
             assertTrue(Files.exists(source.resolve("tool/bin/run")), "extracted before the mount");
             return null;
-        }).when(incus).deviceAdd(eq(CONTAINER), eq("dl-vm-tool"), eq("disk"), any(String[].class));
+        }).when(incus).deviceAdd(eq(CONTAINER), eq("dl-dir-vm-tool"), eq("disk"), any(String[].class));
 
         new YamlToolSetup(extractingTool("vm-tool"), downloadCache).install(Container.forBuildSteps(incus, CONTAINER), Map.of());
 

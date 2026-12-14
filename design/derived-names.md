@@ -38,7 +38,8 @@ The inventory below found a handful of derivations, and a gate cannot tell a der
 The inventory taken for #3196, with what each site does now.
 
 **Moved to `DerivedName`, since nothing outlives a build or a copy under these names:**
-- A tool download's hot-plugged device (`YamlToolSetup`, `dl-` and `dl-file-` with the tool's name), attached for one copy and removed after it.
+- A tool download's hot-plugged device (`YamlToolSetup`, `dl-dir-` or `dl-file-` and the tool's name), attached for one copy and removed after it.
+  Neither prefix starts the other, so a tool named `file-x` and a tool named `x` keep two devices.
 - A Git reference's hot-plugged device and its mount point in the guest (`GitRemoteUtils.referenceDeviceName` and `referenceContainerPath`), attached for one clone.
   Both hashed the URL with `String.hashCode`, so two URLs could share a device and a mount: `https://github.com/aan/repo` and `https://github.com/ac0/repo` did.
   The repo's name is part of the device's input, and a second entry for the same repo and URL hashes its index in too (`RepoCloner`).
