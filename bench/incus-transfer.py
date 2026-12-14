@@ -206,8 +206,8 @@ class Sftp:
         self.close_handle(handle)
 
     def get(self, window, packet):
-        # The server may answer a read with less than it asked for (pkg/sftp's caps a read at
-        # 32 KiB), so the rest of a short read is asked for again.
+        # The server may answer a read with less than was asked for, up to its own packet size,
+        # so the rest of a short read is asked for again.
         handle = self.open(DEST, 0x01)
         pending = {}
         offset = 0
