@@ -1973,13 +1973,11 @@ class CredentialSetup {
         // requirement, said as one, since a person who made a token for Git and gh learned that
         // isx accepts both kinds
         if (forCopilot) {
-            BuildOutput.step("Copilot CLI needs the token you paste here to be");
-            BuildOutput.step("fine-grained. A classic token, which isx accepts for Git");
-            BuildOutput.step("and gh, does not work for Copilot CLI. These steps create");
-            BuildOutput.step("a fine-grained one.");
+            Lines.step("Copilot CLI needs the token you paste here to be fine-grained.");
+            Lines.step("A classic token, which isx accepts for Git and gh, does not work for Copilot CLI.");
+            Lines.step("These steps create a fine-grained one.");
         } else {
-            BuildOutput.step("A fine-grained token can change only the repositories");
-            BuildOutput.step("you pick, so these steps create one.");
+            Lines.step("A fine-grained token can change only the repositories you pick, so these steps create one.");
         }
         BuildOutput.gap();
         prompts.say("  1. Sign in to GitHub as " + account + " account, in a");
