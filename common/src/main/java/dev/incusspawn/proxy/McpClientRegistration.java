@@ -129,14 +129,15 @@ public final class McpClientRegistration {
      * {@code config.toml} ({@code CODEX_HOME}, else {@code ~/.codex}, as Codex finds it), right
      * after the table's header, unless the table already has the key: {@code codex mcp add} has no
      * option for it, and an add rewrites the table without it, so it runs after every add, in an
-     * instance as on the host. The file is replaced by a rename from a copy that keeps its mode; a
-     * file without the table fails, and changes nothing.
+     * instance as on the host. The file is written in place, so its mode stays and a symlink to it,
+     * such as a dotfiles manager makes on a host, is kept; a file without the table fails, and
+     * changes nothing.
      */
     public static final String CODEX_TOOL_TIMEOUT_SCRIPT = "f=${CODEX_HOME:-$HOME/.codex}/config.toml; t=$f.isx-$$; "
-            + "cp -p \"$f\" \"$t\" && awk -v n=" + CODEX_TOOL_TIMEOUT_SECONDS + " '"
+            + "awk -v n=" + CODEX_TOOL_TIMEOUT_SECONDS + " '"
             + "FNR==NR { if (/^\\[/) m=($0==\"" + CODEX_TABLE + "\"); else if (m && /^[ \\t]*tool_timeout_sec[ \\t]*=/) k=1; next } "
             + "{ print } $0==\"" + CODEX_TABLE + "\" { h=1; if (!k) print \"tool_timeout_sec = \" n } END { exit !h }"
-            + "' \"$f\" \"$f\" > \"$t\" && mv -f \"$t\" \"$f\" || { rm -f \"$t\"; exit 1; }";
+            + "' \"$f\" \"$f\" > \"$t\" && cat \"$t\" > \"$f\"; r=$?; rm -f \"$t\"; exit $r";
 
     /** The same per-config checks used by start, combined for the branch diagnostic. */
     static final String ANY_CONFIG_HAS_ENTRY = "{ " + String.join(" || ",

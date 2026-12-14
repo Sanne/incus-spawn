@@ -27,7 +27,8 @@ Codex installation and credential isolation already exist in `common/.../tool/Co
 The template's `openai` account is injected by the proxy for `api.openai.com`.
 The login script refreshes `~/.codex/auth.json` from the instance's current proof token.
 The initial implementation supports that existing API-key route.
-ChatGPT subscription authentication and automatic registration of a Codex coordinator are separate work.
+ChatGPT subscription authentication is separate work.
+A Codex coordinator has since been registered on every start, through the stdio bridge (design/mcp.md "MCP server: delegating work to isx instances").
 
 ## MCP contract and agent selection
 
