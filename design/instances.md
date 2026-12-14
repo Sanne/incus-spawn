@@ -337,6 +337,8 @@ What an action gives up is keeping branch progress lines on screen once the agen
 
 **Shell status bar**: `ShellStatusBar` pins a bar at the bottom of the terminal during every `isx shell` session, showing instance name, template, IP and network mode.
 Its `setup` clears the screen only for an action's session, as above; for a plain shell it scrolls up by the bar's rows (`ShellStatusBar.BAR_LINES`) only where the cursor stands on them, so what was above the prompt stays.
+A terminal size query in characters (CSI 18 t) gets the same dimensions as the guest PTY.
+Otherwise tmux can replace the PTY height with the host terminal's full height and draw over the bar.
 After each frame of the program's output the bar draws its rows again, and sets its scroll region again only while the program has none of its own.
 A region the program set with a bottom row within its rows lies above the bar, and replacing it would make tmux's panes or apt's progress line scroll in the wrong place.
 The repaint's cost per frame is measured in docs/dev/PERFORMANCE-NOTES.md "The shell status bar's repaint per output frame (PR #2976)".
