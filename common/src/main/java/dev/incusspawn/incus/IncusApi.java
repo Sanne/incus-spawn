@@ -1567,9 +1567,10 @@ class IncusApi {
                     if (statusBar != null) {
                         // Whole frames: the bar repaints after each write, and a frame streamed
                         // in pieces would repaint it once per piece.
+                        ShellStatusBar.TerminalReply reply = ws::sendData;
                         byte[] payload;
                         while ((payload = ws.readPayload()) != null) {
-                            statusBar.writeOutput(payload, 0, payload.length);
+                            statusBar.writeOutput(payload, 0, payload.length, reply);
                         }
                     } else {
                         // Flushed every frame: unread bytes may be only a PING or part of a

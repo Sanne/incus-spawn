@@ -162,10 +162,30 @@ public class ShellStatusBar {
         }
     }
 
-    public void writeOutput(byte[] data, int off, int len) throws IOException {
+    @FunctionalInterface
+    interface TerminalReply {
+        void send(byte[] data, int offset, int length) throws IOException;
+    }
+
+    void writeOutput(byte[] data, int off, int len, TerminalReply reply) throws IOException {
         synchronized (lock) {
-            out.write(data, off, len);
-            childOutput.scan(data, off, len);
+            int end = off + len;
+            while (off < end) {
+                int query = childOutput.scanToSizeQuery(data, off, end);
+                out.write(data, off, query - off);
+                if (query == end) break;
+                if (open && fits(height)) {
+                    // The CSI prefix may already be on the terminal from a previous frame.
+                    // Cancel it before its final byte could ask for the host's full height.
+                    out.write(CANCEL_SEQUENCE);
+                    var size = ("\033[8;" + effectiveHeight(height) + ";" + width + "t")
+                            .getBytes(StandardCharsets.US_ASCII);
+                    reply.send(size, 0, size.length);
+                } else {
+                    out.write(data[query]);
+                }
+                off = query + 1;
+            }
             // Every frame re-asserts the scroll region and the bar, which the child may have
             // reset or scrolled over.
             if (!paintUnsync(false)) flush();
@@ -348,8 +368,8 @@ public class ShellStatusBar {
             return state == State.GROUND && continuationBytes == 0;
         }
 
-        void scan(byte[] data, int off, int len) {
-            for (int i = off; i < off + len; i++) {
+        int scanToSizeQuery(byte[] data, int off, int end) {
+            for (int i = off; i < end; i++) {
                 int b = data[i] & 0xFF;
                 if (state != State.GROUND && (b == 0x18 || b == 0x1A)) {
                     state = State.GROUND; // CAN and SUB abort any sequence
@@ -392,6 +412,7 @@ public class ShellStatusBar {
                             // margins, give the terminal its full screen back too
                             if (b == 'p' && csiQuote) childRegionBottom = 0;
                             if ((b == 'h' || b == 'l') && csiQuestion && csiHas3) childRegionBottom = 0;
+                            if (b == 't' && !csiNotPlain && csiParam == 0 && csiTop == 18) return i;
                             if (b == 'r' && !csiNotPlain) regionSet();
                             // DECSTR, a soft reset, gives the terminal its full screen back
                             if (b == 'p' && csiBang && !csiPrivate) childRegionBottom = 0;
@@ -414,6 +435,7 @@ public class ShellStatusBar {
                     case STRING_ESC -> state = b == '\\' ? State.GROUND : afterEscape(b);
                 }
             }
+            return end;
         }
 
         private void endParameter() {

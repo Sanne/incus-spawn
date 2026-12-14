@@ -24,6 +24,33 @@ class ShellStatusBarTest {
     private final ByteArrayOutputStream terminal = new ByteArrayOutputStream();
     private final ShellStatusBar bar = new ShellStatusBar("dev-1", terminal);
 
+    private final ByteArrayOutputStream replies = new ByteArrayOutputStream();
+
+    @Test
+    void terminalSizeQueryGetsTheGuestRowsEvenAcrossFrames() throws Exception {
+        bar.setup(191, 52, false);
+        drained();
+        byte[] frame = "\033[18t\033[14t".getBytes(StandardCharsets.US_ASCII);
+        bar.writeOutput(frame, 0, 4, replies::write);
+        bar.writeOutput(frame, 4, frame.length - 4, replies::write);
+        assertTrue(drained().contains("\033[18\030\033[14t"));
+        assertEquals("\033[8;50;191t", replies.toString(StandardCharsets.US_ASCII));
+    }
+
+    @Test
+    void sizeQueriesFollowResizesAndPassThroughWhenTheBarDoesNotFit() throws Exception {
+        bar.setup(80, 24, false);
+        bar.resize(100, 40);
+        write(bar, "\033[18t\033[18t");
+        assertEquals("\033[8;38;100t".repeat(2), replies.toString(StandardCharsets.US_ASCII));
+        replies.reset();
+        bar.resize(100, 3);
+        drained();
+        write(bar, "\033[18t");
+        assertEquals("\033[18t", drained());
+        assertEquals(0, replies.size());
+    }
+
     private String drained() {
         var s = terminal.toString(StandardCharsets.UTF_8);
         terminal.reset();
@@ -95,7 +122,7 @@ class ShellStatusBarTest {
         for (int rows : new int[] {0, 1, 2, 3}) {
             assertEquals(rows, bar.effectiveHeight(rows));
             bar.setup(80, rows, false);
-            bar.writeOutput("x".getBytes(StandardCharsets.UTF_8), 0, 1);
+            bar.writeOutput("x".getBytes(StandardCharsets.UTF_8), 0, 1, replies::write);
             bar.showMenu();
             bar.hideMenu();
             bar.cleanup();
@@ -126,7 +153,7 @@ class ShellStatusBarTest {
 
     private void child(String output) throws Exception {
         var bytes = output.getBytes(StandardCharsets.UTF_8);
-        bar.writeOutput(bytes, 0, bytes.length);
+        bar.writeOutput(bytes, 0, bytes.length, replies::write);
     }
 
     @Test
@@ -362,11 +389,11 @@ class ShellStatusBarTest {
         bar.setup(80, 24, true);
         drained();
         var first = "\033[3".getBytes(StandardCharsets.UTF_8);
-        bar.writeOutput(first, 0, first.length);
+        bar.writeOutput(first, 0, first.length, replies::write);
         assertEquals("\033[3", drained(), "nothing may follow an unfinished sequence");
 
         var rest = "1mred".getBytes(StandardCharsets.UTF_8);
-        bar.writeOutput(rest, 0, rest.length);
+        bar.writeOutput(rest, 0, rest.length, replies::write);
         var out = drained();
         assertTrue(out.startsWith("1mred\0337"), "repainted once the sequence ended: " + out);
     }
@@ -376,8 +403,8 @@ class ShellStatusBarTest {
         bar.setup(80, 24, true);
         drained();
         var check = "✓".getBytes(StandardCharsets.UTF_8);
-        bar.writeOutput(check, 0, 1);
-        bar.writeOutput(check, 1, check.length - 1);
+        bar.writeOutput(check, 0, 1, replies::write);
+        bar.writeOutput(check, 1, check.length - 1, replies::write);
         var out = drained();
         assertTrue(out.startsWith("✓\0337"), out);
     }
@@ -387,17 +414,17 @@ class ShellStatusBarTest {
         bar.setup(80, 24, true);
         drained();
         var title = "\033]0;my title\007$ ".getBytes(StandardCharsets.UTF_8);
-        bar.writeOutput(title, 0, 6);
+        bar.writeOutput(title, 0, 6, replies::write);
         assertEquals("\033]0;my", drained());
-        bar.writeOutput(title, 6, title.length - 6);
+        bar.writeOutput(title, 6, title.length - 6, replies::write);
         assertTrue(drained().startsWith(" title\007$ \0337"));
     }
 
     // --- After the session: nothing may bring the bar back ---
 
-    private static void write(ShellStatusBar bar, String s) throws Exception {
+    private void write(ShellStatusBar bar, String s) throws Exception {
         var bytes = s.getBytes(StandardCharsets.UTF_8);
-        bar.writeOutput(bytes, 0, bytes.length);
+        bar.writeOutput(bytes, 0, bytes.length, replies::write);
     }
 
     @Test
