@@ -42,6 +42,7 @@ import dev.incusspawn.tool.ToolDefLoader;
 import dev.incusspawn.tool.ToolSetup;
 import dev.incusspawn.tool.YamlToolSetup;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.Output;
 import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.RuntimeServices;
 import dev.incusspawn.command.BuildProgress.StepProgress;
@@ -303,8 +304,8 @@ public class BuildCommand extends BaseCommand {
         BuildOutput.frame(shownLines.toArray(String[]::new));
     }
 
-    private void buildDone(String name) {
-        BuildOutput.success(name + " built");
+    private void buildDone(Output.Block block, String name) {
+        block.success(name + " built");
     }
 
     /** The Incus a build talks to; a test's build answers its own. */
@@ -607,8 +608,9 @@ public class BuildCommand extends BaseCommand {
                     continue;
                 }
                 if (shouldSkipDueToFailedParent(imageDef, defs, failedBuilds)) {
-                    BuildOutput.buildHeader(templateName, buildIndex, buildTotal);
-                    BuildOutput.step("Skipped: a template it is built on failed to build.");
+                    try (var ignored = BuildOutput.buildHeader(templateName, buildIndex, buildTotal)) {
+                        BuildOutput.step("Skipped: a template it is built on failed to build.");
+                    }
                     failedBuilds.add(templateName);
                     continue;
                 }
@@ -981,57 +983,57 @@ public class BuildCommand extends BaseCommand {
         buildLog = null;  // the last template's: this one's opens once its build goes ahead
         if (reportNameTooLong(canonicalName)) throw new BuildFailedException(canonicalName);
 
-        BuildOutput.buildHeader(canonicalName, buildIndex, buildTotal);
-
-        // Refuse before anything is created: the same check runs again when the resources are
-        // applied, but by then the build container exists and the failure would leave it behind.
-        try {
-            HostResourceSetup.collectEffective(imageDef, defs);
-            HostResourceSetup.requireConfinedBaseImages(imageDef, defs);
-        } catch (HostResourceSetup.HostPathOutsideProjectException
-                 | HostResourceSetup.ForbiddenMountTargetException e) {
-            // Built with the template's text quoted safely; each line is made safe again as it
-            // is printed, so nothing added to these messages later can slip through (#1228).
-            errorOfLines(e.getMessage());
-            throw new BuildFailedException(canonicalName);
-        }
-
-        // Again here: an ancestor the run builds only because it is missing or outdated was not checked up front
-        if (reportUnbuildableTools(List.of(imageDef), defs)) throw new BuildFailedException(canonicalName);
-
-        if (reportStrandedStorage(incus, canonicalName, tempName)) throw new BuildFailedException(canonicalName);
-        boolean vmByOption = imageDef.machineType() != MachineType.VM;
-        if (reportNoVmSupport(incus, canonicalName, effectiveMachineType(imageDef), vmByOption)) {
-            throw new BuildFailedException(canonicalName);
-        }
-        // Before Rebuild? and the account prompts, so nobody answers them for a build that is refused
-        // (#2555, #2405). With a leftover under tempName the check waits for its delete in buildHeld:
-        // its space would otherwise refuse the build that frees it
-        boolean poolJudged = !incus.exists(tempName);
-        if (poolJudged && reportPoolTooFull(incus, canonicalName)) {
-            throw new BuildFailedException(canonicalName);
-        }
-
-        if (!batchConfirmed && incus.exists(canonicalName)) {
-            if (!yes) {
-                BuildOutput.step(canonicalName + " is built already. A new build replaces it only if it succeeds.");
+        try (var block = BuildOutput.buildHeader(canonicalName, buildIndex, buildTotal)) {
+            // Refuse before anything is created: the same check runs again when the resources are
+            // applied, but by then the build container exists and the failure would leave it behind.
+            try {
+                HostResourceSetup.collectEffective(imageDef, defs);
+                HostResourceSetup.requireConfinedBaseImages(imageDef, defs);
+            } catch (HostResourceSetup.HostPathOutsideProjectException
+                     | HostResourceSetup.ForbiddenMountTargetException e) {
+                // Built with the template's text quoted safely; each line is made safe again as it
+                // is printed, so nothing added to these messages later can slip through (#1228).
+                errorOfLines(e.getMessage());
+                throw new BuildFailedException(canonicalName);
             }
-            warnDroppedTools(canonicalName, imageDef, defs);
-            if (!confirm("Rebuild " + canonicalName + "?", canonicalName + " stays as it was.")) return;
-        }
-        askPendingAccounts();
 
-        // Once the build is certain to go ahead: a refused or declined build built nothing on it
-        warnDeprecated(imageDef, defs);
-        // No other isx works under tempName meanwhile: each deletes what it finds there (#1760)
-        var building = TemplateLock.building(canonicalName);
-        if (building.isEmpty()) {
-            BuildOutput.error("Another isx is building or updating " + shown(canonicalName) + ".",
-                    "Build it once that is done.");
-            throw new BuildFailedException(canonicalName);
-        }
-        try (var held = building.get()) {
-            buildHeld(imageDef, defs, canonicalName, tempName, poolJudged);
+            // Again here: an ancestor the run builds only because it is missing or outdated was not checked up front
+            if (reportUnbuildableTools(List.of(imageDef), defs)) throw new BuildFailedException(canonicalName);
+
+            if (reportStrandedStorage(incus, canonicalName, tempName)) throw new BuildFailedException(canonicalName);
+            boolean vmByOption = imageDef.machineType() != MachineType.VM;
+            if (reportNoVmSupport(incus, canonicalName, effectiveMachineType(imageDef), vmByOption)) {
+                throw new BuildFailedException(canonicalName);
+            }
+            // Before Rebuild? and the account prompts, so nobody answers them for a build that is refused
+            // (#2555, #2405). With a leftover under tempName the check waits for its delete in buildHeld:
+            // its space would otherwise refuse the build that frees it
+            boolean poolJudged = !incus.exists(tempName);
+            if (poolJudged && reportPoolTooFull(incus, canonicalName)) {
+                throw new BuildFailedException(canonicalName);
+            }
+
+            if (!batchConfirmed && incus.exists(canonicalName)) {
+                if (!yes) {
+                    BuildOutput.step(canonicalName + " is built already. A new build replaces it only if it succeeds.");
+                }
+                warnDroppedTools(canonicalName, imageDef, defs);
+                if (!confirm("Rebuild " + canonicalName + "?", canonicalName + " stays as it was.")) return;
+            }
+            askPendingAccounts();
+
+            // Once the build is certain to go ahead: a refused or declined build built nothing on it
+            warnDeprecated(imageDef, defs);
+            // No other isx works under tempName meanwhile: each deletes what it finds there (#1760)
+            var building = TemplateLock.building(canonicalName);
+            if (building.isEmpty()) {
+                BuildOutput.error("Another isx is building or updating " + shown(canonicalName) + ".",
+                        "Build it once that is done.");
+                throw new BuildFailedException(canonicalName);
+            }
+            try (var held = building.get()) {
+                buildHeld(block, imageDef, defs, canonicalName, tempName, poolJudged);
+            }
         }
     }
 
@@ -1039,7 +1041,7 @@ public class BuildCommand extends BaseCommand {
      * {@link #buildSingleImage} once this process alone works under {@code tempName} ({@link TemplateLock#building}).
      * {@code poolJudged} says whether it already judged the pool, finding no leftover under {@code tempName}.
      */
-    private void buildHeld(ImageDef imageDef, Map<String, ImageDef> defs, String canonicalName, String tempName,
+    private void buildHeld(Output.Block block, ImageDef imageDef, Map<String, ImageDef> defs, String canonicalName, String tempName,
                            boolean poolJudged) {
         // What a build killed before its swap left behind. The pool is judged after its delete, or
         // a build killed once it filled the pool would refuse every retry (#2555); without one,
@@ -1077,7 +1079,7 @@ public class BuildCommand extends BaseCommand {
             // copies the template only after, and would otherwise keep its taint for good
             TemplateLock.replace(incus, tempName, canonicalName, BuildOutput.bound(), () -> trustBuilt(incus, canonicalName));
             activeBuild = null;
-            buildDone(canonicalName);
+            buildDone(block, canonicalName);
         } catch (Exception e) {
             BuildOutput.abandonStep();
             // Claimed first: when the exit hook owns the failure, its report stands and closed the log

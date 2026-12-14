@@ -38,19 +38,20 @@ public class DumpProxy {
 
     public void start() throws IOException {
         var server = new ServerSocket(port, 50, InetAddress.getLoopbackAddress());
-        BuildOutput.header("API dump proxy listening on http://localhost:" + port, null);
-        BuildOutput.step("Logs: " + log.logDir());
-        BuildOutput.step("Usage:");
-        BuildOutput.stepNote("ANTHROPIC_BASE_URL=http://localhost:" + port + " claude");
-        BuildOutput.step("Press Ctrl+C to stop.");
+        try (var ignored = BuildOutput.header("API dump proxy listening on http://localhost:" + port, null)) {
+            BuildOutput.step("Logs: " + log.logDir());
+            BuildOutput.step("Usage:");
+            BuildOutput.stepNote("ANTHROPIC_BASE_URL=http://localhost:" + port + " claude");
+            BuildOutput.step("Press Ctrl+C to stop.");
 
-        while (true) {
-            try {
-                var client = server.accept();
-                executor.submit(() -> handleConnection(client));
-            } catch (IOException e) {
-                // Beside the flow, on stderr alone: a burst of them must not fill stdout with blank lines
-                BuildOutput.warnAside("Accept error: " + e.getMessage());
+            while (true) {
+                try {
+                    var client = server.accept();
+                    executor.submit(() -> handleConnection(client));
+                } catch (IOException e) {
+                    // Beside the flow, on stderr alone: a burst of them must not fill stdout with blank lines
+                    BuildOutput.warnAside("Accept error: " + e.getMessage());
+                }
             }
         }
     }

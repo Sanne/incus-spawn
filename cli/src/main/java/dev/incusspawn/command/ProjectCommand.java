@@ -121,53 +121,54 @@ public class ProjectCommand extends BaseCommand {
                     return 1;
                 }
 
-                BuildOutput.header("Creating project template " + imageName);
-                BuildOutput.note("Parent: " + parent);
-                deprecation.ifPresent(BuildCommand::warnDeprecation);
+                try (var block = BuildOutput.header("Creating project template " + imageName)) {
+                    BuildOutput.note("Parent: " + parent);
+                    deprecation.ifPresent(BuildCommand::warnDeprecation);
 
-                exists = incus.exists(imageName);
-                if (exists) {
-                    BuildOutput.note("'" + imageName + "' already exists. It will be replaced if the create succeeds.");
-                }
-
-                if (BuildCommand.reportStrandedStorage(incus, imageName, buildName)) return 1;
-                // What a create that died before its swap left behind
-                incus.deleteIfExists(buildName);
-                // After that delete: a create killed once it filled the pool would otherwise refuse every retry (#2555)
-                if (BuildCommand.reportPoolTooFull(incus, "create", imageName)) return 1;
-                try {
-                    var machineType = incus.machineType(parent);
-                    BuildOutput.stepStart("Cloning from " + parent);
-                    // Untrusted from the copy on, and for good: what a project's setup ran is never
-                    // its parent template, done or not (#936)
-                    incus.copy(parent, buildName, PROJECT_BUILD);
-                    // Copied: another isx's rebuild of the parent may go ahead
-                    parentHeld.close();
-                    // The parent's own settings are the project template's, but not its Secure Boot
-                    if (machineType == MachineType.VM) InstanceLifecycle.disableSecureBoot(incus, buildName);
-                    built = build(incus, buildName, imageName, parent, machineType, projectConfig);
-                } catch (RuntimeException e) {
-                    try {
-                        incus.deleteIfExists(buildName);
-                    } catch (RuntimeException deleteFailed) {
-                        e.addSuppressed(deleteFailed);
+                    exists = incus.exists(imageName);
+                    if (exists) {
+                        BuildOutput.note("'" + imageName + "' already exists. It will be replaced if the create succeeds.");
                     }
-                    throw e;
+
+                    if (BuildCommand.reportStrandedStorage(incus, imageName, buildName)) return 1;
+                    // What a create that died before its swap left behind
+                    incus.deleteIfExists(buildName);
+                    // After that delete: a create killed once it filled the pool would otherwise refuse every retry (#2555)
+                    if (BuildCommand.reportPoolTooFull(incus, "create", imageName)) return 1;
+                    try {
+                        var machineType = incus.machineType(parent);
+                        BuildOutput.stepStart("Cloning from " + parent);
+                        // Untrusted from the copy on, and for good: what a project's setup ran is never
+                        // its parent template, done or not (#936)
+                        incus.copy(parent, buildName, PROJECT_BUILD);
+                        // Copied: another isx's rebuild of the parent may go ahead
+                        parentHeld.close();
+                        // The parent's own settings are the project template's, but not its Secure Boot
+                        if (machineType == MachineType.VM) InstanceLifecycle.disableSecureBoot(incus, buildName);
+                        built = build(incus, buildName, imageName, parent, machineType, projectConfig);
+                    } catch (RuntimeException e) {
+                        try {
+                            incus.deleteIfExists(buildName);
+                        } catch (RuntimeException deleteFailed) {
+                            e.addSuppressed(deleteFailed);
+                        }
+                        throw e;
+                    }
+                    if (!built) {
+                        BuildOutput.stepStart("Deleting the incomplete template");
+                        incus.delete(buildName, true);
+                        BuildOutput.stepDone();
+                        BuildOutput.error("project template " + imageName + " was not "
+                                + (exists ? "replaced; the previous one is kept." : "created."),
+                                "Fix the failure above and run 'isx project create' again.");
+                        return 1;
+                    }
+                    // Not deleted if this fails: by then it may be the only build there is
+                    TemplateLock.replace(incus, buildName, imageName, BuildOutput.bound());
+                    block.success("Project template " + imageName + " created");
+                    return 0;
                 }
             }
-            if (!built) {
-                BuildOutput.stepStart("Deleting the incomplete template");
-                incus.delete(buildName, true);
-                BuildOutput.stepDone();
-                BuildOutput.error("project template " + imageName + " was not "
-                        + (exists ? "replaced; the previous one is kept." : "created."),
-                        "Fix the failure above and run 'isx project create' again.");
-                return 1;
-            }
-            // Not deleted if this fails: by then it may be the only build there is
-            TemplateLock.replace(incus, buildName, imageName, BuildOutput.bound());
-            BuildOutput.success("Project template " + imageName + " created");
-            return 0;
         }
 
         /**
@@ -249,22 +250,22 @@ public class ProjectCommand extends BaseCommand {
                 return 1;
             }
 
-            BuildOutput.header("Updating project template " + name);
+            try (var block = BuildOutput.header("Updating project template " + name)) {
+                var failedSteps = new ArrayList<String>();
+                // In a copy that replaces the template only once every step succeeded (#1760)
+                var result = TemplateUpdate.run(incus, name, incus.readInstance(name), copy -> {
+                    runSteps(incus, copy, projectConfig, failedSteps);
+                    return failedSteps.isEmpty();
+                });
 
-            var failedSteps = new ArrayList<String>();
-            // In a copy that replaces the template only once every step succeeded (#1760)
-            var result = TemplateUpdate.run(incus, name, incus.readInstance(name), copy -> {
-                runSteps(incus, copy, projectConfig, failedSteps);
-                return failedSteps.isEmpty();
-            });
-
-            if (!failedSteps.isEmpty()) {
-                BuildOutput.warn("Failed: " + String.join(", ", failedSteps) + ". Re-run 'isx project update " + name + "' to retry.");
-                return 1;
+                if (!failedSteps.isEmpty()) {
+                    BuildOutput.warn("Failed: " + String.join(", ", failedSteps) + ". Re-run 'isx project update " + name + "' to retry.");
+                    return 1;
+                }
+                if (result != TemplateUpdate.Result.UPDATED) return 1;
+                block.success("Project template " + name + " updated");
+                return 0;
             }
-            if (result != TemplateUpdate.Result.UPDATED) return 1;
-            BuildOutput.success("Project template " + name + " updated");
-            return 0;
         }
 
         /** Runs the update's steps in {@code copy}, adding each that failed to {@code failedSteps}. */

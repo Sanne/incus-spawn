@@ -74,6 +74,7 @@ class TerminalTextGateTest {
     static final Set<String> UNFILTERED = Set.of("literal", "format", "styled");
 
     private static final String OUTPUT = "dev.incusspawn.util.Output";
+    private static final String OUTPUT_BLOCK = "dev.incusspawn.util.Output.Block";
     private static final String BUILD_OUTPUT = "dev.incusspawn.util.BuildOutput";
     private static final String TERMINAL_TEXT = "dev.incusspawn.util.TerminalText";
     /** {@code Warnings.warn}, which a terminal prints beside the flow: a sink like the seam's own. */
@@ -82,7 +83,7 @@ class TerminalTextGateTest {
     /** Whether {@code method} of {@code owner} draws a message it is given. */
     private static boolean isSink(String owner, ExecutableElement method) {
         var name = method.getSimpleName().toString();
-        return (owner.equals(OUTPUT) || owner.equals(BUILD_OUTPUT)) && SINKS.contains(name)
+        return (owner.equals(OUTPUT) || owner.equals(OUTPUT_BLOCK) || owner.equals(BUILD_OUTPUT)) && SINKS.contains(name)
                 || owner.equals(WARNINGS) && name.equals("warn");
     }
 
@@ -120,6 +121,9 @@ class TerminalTextGateTest {
                         BuildOutput.note(name);
                         BuildOutput.stepStart("Waiting " + n + "s");
                         BuildOutput.header("Resizing", name);
+                        try (var block = BuildOutput.header("Resizing")) {
+                            block.success("Resized " + name);
+                        }
                         var t = TerminalText.literal(name);
                         var u = TerminalText.format("%s" + name, TerminalText.line(n));
                         out.warn("Could not stop it", new String[] {name});
@@ -133,7 +137,7 @@ class TerminalTextGateTest {
                     }
                 }
                 """)));
-        assertEquals(15, found.size(), String.join("\n", found));
+        assertEquals(16, found.size(), String.join("\n", found));
     }
 
     @Test

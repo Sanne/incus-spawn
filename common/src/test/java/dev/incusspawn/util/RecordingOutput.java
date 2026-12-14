@@ -144,13 +144,27 @@ public final class RecordingOutput implements Output {
     @Override public void stepFail(String msg) { record(Kind.STEP_FAIL, msg); }
     @Override public void note(String msg) { record(Kind.NOTE, msg); }
     @Override public void failureDetail(String msg) { record(Kind.FAILURE_DETAIL, msg); }
-    @Override public void header(String msg, String detail) { record(Kind.HEADER, msg, optional(detail)); }
-    @Override public void buildHeader(String name, int index, int total) {
+    private Block recordBlock() {
+        return Block.of(msg -> record(Kind.SUCCESS, msg), () -> {});
+    }
+
+    @Override public Block header(String msg, String detail) {
+        record(Kind.HEADER, msg, optional(detail));
+        return recordBlock();
+    }
+    @Override public Block buildHeader(String name, int index, int total) {
         // A terminal shows the name as one line of text (TerminalOutput.buildHeader)
         record(Kind.BUILD_HEADER, OutputFormat.oneLine(name), String.valueOf(index), String.valueOf(total));
+        return recordBlock();
     }
-    @Override public void branchHeader(String name, String source) { record(Kind.BRANCH_HEADER, name, source); }
-    @Override public void section(String msg) { record(Kind.SECTION, msg); }
+    @Override public Block branchHeader(String name, String source) {
+        record(Kind.BRANCH_HEADER, name, source);
+        return recordBlock();
+    }
+    @Override public Block section(String msg) {
+        record(Kind.SECTION, msg);
+        return recordBlock();
+    }
     @Override public Group group(String title, String detail) {
         record(Kind.GROUP, title, optional(detail));
         return () -> record(Kind.GROUP_END, null);
@@ -159,7 +173,6 @@ public final class RecordingOutput implements Output {
     @Override public void step(String msg) { record(Kind.STEP, msg); }
     @Override public void stepNote(String msg) { record(Kind.STEP_NOTE, msg); }
     @Override public void ok(String msg) { record(Kind.OK, msg); }
-    @Override public void success(String msg) { record(Kind.SUCCESS, msg); }
     /** Its items as the details, each its own; the message is them as a line reads them. */
     @Override public void list(Collection<String> items) {
         record(Kind.LIST, String.join(", ", items), items.toArray(String[]::new));

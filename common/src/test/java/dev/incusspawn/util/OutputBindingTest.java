@@ -141,8 +141,9 @@ class OutputBindingTest {
             var declared = ForwardingOutput.class.getMethod(method.getName(), method.getParameterTypes());
             assertEquals(ForwardingOutput.class, declared.getDeclaringClass(), method.toString());
         }
-        // The copying and holding terminals, and BuildOutput.bound(), forward through it
+        // The copying, holding and underHeader terminals, and BuildOutput.bound(), forward through it
         assertTrue(Output.copying(BuildOutput.terminal(), Output.diagnosticsTo(m -> {})) instanceof ForwardingOutput);
+        assertTrue(Output.underHeader(BuildOutput.terminal(), "Starting dev") instanceof ForwardingOutput);
         assertTrue(BuildOutput.bound() instanceof ForwardingOutput);
     }
 
@@ -234,14 +235,17 @@ class OutputBindingTest {
         var notes = new ArrayList<String>();
         var warned = new ArrayList<String>();
         try (var ignored = BuildOutput.bind(Output.logTo(info::add, notes::add, warned::add))) {
-            BuildOutput.step("DNS overrides: 3 domains");
-            BuildOutput.stepStart("Waiting...");
-            BuildOutput.stepDone();
-            BuildOutput.note("[debug] GET /v1 -> 1.txt");
-            BuildOutput.warn("Warning: could not persist cert", "disk full");
+            try (var block = BuildOutput.header("Proxy setup")) {
+                BuildOutput.step("DNS overrides: 3 domains");
+                BuildOutput.stepStart("Waiting...");
+                BuildOutput.stepDone();
+                BuildOutput.note("[debug] GET /v1 -> 1.txt");
+                BuildOutput.warn("Warning: could not persist cert", "disk full");
+                block.success("Proxy ready");
+            }
         }
 
-        assertEquals(List.of("DNS overrides: 3 domains", "Waiting..."), info);
+        assertEquals(List.of("Proxy setup", "DNS overrides: 3 domains", "Waiting...", "Proxy ready"), info);
         assertEquals(List.of("[debug] GET /v1 -> 1.txt"), notes);
         assertEquals(List.of("could not persist cert", "disk full"), warned);
     }

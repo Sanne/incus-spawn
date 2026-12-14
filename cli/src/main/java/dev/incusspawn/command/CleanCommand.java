@@ -235,18 +235,20 @@ public class CleanCommand extends BaseCommand {
 
         if (!confirm.test(question)) return false;
 
-        // Before any delete: a backup that could not be written whole deletes nothing
-        if (archive != null) archive.write();
-        // First: Incus may need what the directories hold, such as the config
-        if (dnfCache != null) dnfCache.delete();
-        for (var info : infos) {
-            // A killed build's extraction beside the download cache may hold read-only directories
-            FileTrees.deleteGivingOwnerWrite(info.path, keep);
-        }
-        if (!infos.isEmpty()) {
-            long total = infos.stream().mapToLong(i -> i.size).sum();
-            int totalFiles = infos.stream().mapToInt(i -> i.files).sum();
-            BuildOutput.success("Freed " + formatSize(total) + " from " + totalFiles + " files");
+        try (var block = BuildOutput.header("Cleaning " + category)) {
+            // Before any delete: a backup that could not be written whole deletes nothing
+            if (archive != null) archive.write();
+            // First: Incus may need what the directories hold, such as the config
+            if (dnfCache != null) dnfCache.delete();
+            for (var info : infos) {
+                // A killed build's extraction beside the download cache may hold read-only directories
+                FileTrees.deleteGivingOwnerWrite(info.path, keep);
+            }
+            if (!infos.isEmpty()) {
+                long total = infos.stream().mapToLong(i -> i.size).sum();
+                int totalFiles = infos.stream().mapToInt(i -> i.files).sum();
+                block.success("Freed " + formatSize(total) + " from " + totalFiles + " files");
+            }
         }
         return true;
     }
@@ -780,36 +782,37 @@ public class CleanCommand extends BaseCommand {
                 return CommandResult.SUCCESS;
             }
 
-            BuildOutput.header("Reclaim pool space");
-            var usage = incus.getStoragePoolUsage(pool);
-            BuildOutput.step(usage);
+            try (var block = BuildOutput.header("Reclaim pool space")) {
+                var usage = incus.getStoragePoolUsage(pool);
+                BuildOutput.step(usage);
 
-            boolean found = false;
+                boolean found = false;
 
-            found |= cleanFailedBuilds(incus, dryRun, skipConfirmation);
-            var images = scanImages(incus);
-            found |= cleanImages(incus, images.unused(), "Unused images", "unused image(s)", dryRun, skipConfirmation);
-            if (baseImages) {
-                found |= cleanImages(incus, images.base(), "Cached base images", "cached base image(s)",
-                        dryRun, skipConfirmation);
+                found |= cleanFailedBuilds(incus, dryRun, skipConfirmation);
+                var images = scanImages(incus);
+                found |= cleanImages(incus, images.unused(), "Unused images", "unused image(s)", dryRun, skipConfirmation);
+                if (baseImages) {
+                    found |= cleanImages(incus, images.base(), "Cached base images", "cached base image(s)",
+                            dryRun, skipConfirmation);
+                }
+                found |= cleanDnfCacheFromPool(incus, pool, dryRun, confirmation(skipConfirmation));
+
+                if (!found) {
+                    BuildOutput.step("Nothing to clean — no reclaimable artifacts found.");
+                }
+                if (!baseImages && !images.base().isEmpty()) {
+                    BuildOutput.note("Kept " + images.base().size() + " cached base image(s) (~"
+                            + formatSize(totalSize(images.base())) + "); pass --base-images to remove them"
+                            + " (the next build downloads them again).");
+                }
+
+                if (found && !dryRun) {
+                    var newUsage = incus.getStoragePoolUsage(pool);
+                    block.success("Reclaimed — " + newUsage);
+                }
+
+                return CommandResult.SUCCESS;
             }
-            found |= cleanDnfCacheFromPool(incus, pool, dryRun, confirmation(skipConfirmation));
-
-            if (!found) {
-                BuildOutput.step("Nothing to clean — no reclaimable artifacts found.");
-            }
-            if (!baseImages && !images.base().isEmpty()) {
-                BuildOutput.note("Kept " + images.base().size() + " cached base image(s) (~"
-                        + formatSize(totalSize(images.base())) + "); pass --base-images to remove them"
-                        + " (the next build downloads them again).");
-            }
-
-            if (found && !dryRun) {
-                var newUsage = incus.getStoragePoolUsage(pool);
-                BuildOutput.success("Reclaimed — " + newUsage);
-            }
-
-            return CommandResult.SUCCESS;
         }
 
         private boolean cleanFailedBuilds(IncusClient incus, boolean dryRun, boolean skip) {

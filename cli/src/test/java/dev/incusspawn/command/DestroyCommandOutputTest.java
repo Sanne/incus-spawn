@@ -1,13 +1,22 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.incus.FakeIncusDaemon;
+import dev.incusspawn.incus.Metadata;
+import dev.incusspawn.lifecycle.InstanceDestroyer;
+import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.RecordingOutput;
+import dev.incusspawn.util.TerminalOutput;
 import org.junit.jupiter.api.Test;
 
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-/** What {@code isx destroy} reports when its arguments name nothing it can act on (#1703). */
+/** What {@code isx destroy} reports when its arguments name nothing it can act on, and its block layout (#1703). */
 class DestroyCommandOutputTest {
 
     private static List<String> destroy(String name, boolean allTemplates, boolean allInstances) throws Exception {
@@ -49,7 +58,99 @@ class DestroyCommandOutputTest {
                 summarized(new DestroyCommand.DestroyResult(0, 0, 1)), "no advice about a busy one when none was");
     }
 
+    /**
+     * A single destroy opens a column-2 header, runs its step at column 4 without repeating the
+     * header, and closes at column 2 with {@code ✓ Destroyed <name>}.
+     */
+    @Test
+    void singleDestroyFramesHeaderStepsAndSuccessOnAlignedColumns() {
+        var daemon = new FakeIncusDaemon()
+                .container("isx-destroy", Map.of(Metadata.TYPE, Metadata.TYPE_CLONE))
+                .container("tpl-dev", Map.of(Metadata.TYPE, Metadata.TYPE_BASE));
+        var out = new ByteArrayOutputStream();
+        var err = new ByteArrayOutputStream();
+        var terminal = TerminalOutput.to(
+                new PrintStream(out, true, StandardCharsets.UTF_8),
+                new PrintStream(err, true, StandardCharsets.UTF_8));
+        try (var ignored = BuildOutput.bind(terminal)) {
+            assertEquals(0, new DestroyCommand()
+                    .destroySingle(daemon.client(), new StartStopCommandTest.Locks(), "isx-destroy")
+                    .getResultValue());
+        }
+        assertEquals("""
+
+                  ● Destroying isx-destroy
+                    Deleting instance... done.
+
+                  ✓ Destroyed isx-destroy
+                """, BuildOutput.stripAnsi(out.toString(StandardCharsets.UTF_8)));
+        assertEquals("", err.toString(StandardCharsets.UTF_8));
+
+        out.reset();
+        err.reset();
+        try (var ignored = BuildOutput.bind(terminal)) {
+            assertEquals(0, new DestroyCommand()
+                    .destroySingle(daemon.client(), new StartStopCommandTest.Locks(), "tpl-dev")
+                    .getResultValue());
+        }
+        assertEquals("""
+
+                  ● Destroying tpl-dev
+                    Deleting template... done.
+
+                  ✓ Destroyed tpl-dev
+                """, BuildOutput.stripAnsi(out.toString(StandardCharsets.UTF_8)));
+        assertEquals("""
+                    'tpl-dev' is a template: 'isx branch' cannot copy it again until it is rebuilt.
+                    The instances already branched from it keep working.
+                """, BuildOutput.stripAnsi(err.toString(StandardCharsets.UTF_8)));
+    }
+
+    /** Host-tool removals align as {@code ✓} steps under a single destroy and as notes under a bulk step. */
+    @Test
+    void hostToolRemovalsAlignUnderTheirBlockOrStep() {
+        var out = new ByteArrayOutputStream();
+        var terminal = TerminalOutput.to(
+                new PrintStream(out, true, StandardCharsets.UTF_8),
+                new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
+        try (var ignored = BuildOutput.bind(terminal)) {
+            try (var block = BuildOutput.header("Destroying isx-destroy")) {
+                BuildOutput.stepStart("Deleting instance");
+                BuildOutput.stepDone();
+                InstanceDestroyer.saidRemoved(List.of("herdr"), BuildOutput.bound());
+                block.success("Destroyed isx-destroy");
+            }
+            try (var block = BuildOutput.header("Destroying 2 instances")) {
+                BuildOutput.stepStart("Destroying isx-a");
+                BuildOutput.stepDone();
+                InstanceDestroyer.saidRemovedUnderStep(List.of("herdr"), BuildOutput.bound());
+                BuildOutput.stepStart("Destroying isx-b");
+                BuildOutput.stepDone();
+                block.success("Destroyed 2 instances");
+            }
+        }
+        assertEquals("""
+
+                  ● Destroying isx-destroy
+                    Deleting instance... done.
+                    ✓ Removed from herdr
+
+                  ✓ Destroyed isx-destroy
+
+                  ● Destroying 2 instances
+                    Destroying isx-a... done.
+                      Removed from herdr
+                    Destroying isx-b... done.
+
+                  ✓ Destroyed 2 instances
+                """, BuildOutput.stripAnsi(out.toString(StandardCharsets.UTF_8)));
+    }
+
     private static List<RecordingOutput.Event> summarized(DestroyCommand.DestroyResult result) {
-        return RecordingOutput.during(() -> DestroyCommand.summarize(result, "instance")).events();
+        return RecordingOutput.during(() -> {
+            try (var block = BuildOutput.header("Destroying instances")) {
+                DestroyCommand.summarize(block, result, "instance");
+            }
+        }).events().stream().filter(e -> e.kind() != RecordingOutput.Kind.HEADER).toList();
     }
 }

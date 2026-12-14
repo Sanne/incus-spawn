@@ -6,6 +6,7 @@ import dev.incusspawn.baseimage.BaseImageReleases.Release;
 import dev.incusspawn.config.BaseImagePin;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.Output;
 import dev.incusspawn.util.OutputFormat;
 import org.aesh.command.CommandDefinition;
 import org.aesh.command.CommandResult;
@@ -75,49 +76,50 @@ public class UpdateBaseCommand extends BaseCommand {
             return CommandResult.SUCCESS;
         }
 
-        BuildOutput.header("Checking for base image updates");
-        var currentTag = minimal.getImageTag();
-        var isPinned = minimal.isPinned();
-        BuildOutput.step("Current base image: " + (currentTag != null ? OutputFormat.oneLine(currentTag) : "unknown")
-                + (isPinned ? " [pinned]" : ""));
-        if (BaseImagePin.isLegacyPin(minimal)) {
-            BuildOutput.note(OutputFormat.oneLine(minimal.getSource()) + " is a pin an earlier isx wrote, which hides changes to the built-in "
-                    + BaseImagePin.TEMPLATE + "; pinning again or --latest replaces it.");
-        }
+        try (var block = BuildOutput.header("Checking for base image updates")) {
+            var currentTag = minimal.getImageTag();
+            var isPinned = minimal.isPinned();
+            BuildOutput.step("Current base image: " + (currentTag != null ? OutputFormat.oneLine(currentTag) : "unknown")
+                    + (isPinned ? " [pinned]" : ""));
+            if (BaseImagePin.isLegacyPin(minimal)) {
+                BuildOutput.note(OutputFormat.oneLine(minimal.getSource()) + " is a pin an earlier isx wrote, which hides changes to the built-in "
+                        + BaseImagePin.TEMPLATE + "; pinning again or --latest replaces it.");
+            }
 
-        BuildOutput.stepStart("Fetching available releases");
-        List<Release> available;
-        try {
-            available = releases.fetchReleases();
-        } catch (IOException e) {
-            BuildOutput.stepFail("Could not read the base image's releases: " + e.getMessage());
-            return CommandResult.valueOf(1);
-        }
-        BuildOutput.stepDone();
+            BuildOutput.stepStart("Fetching available releases");
+            List<Release> available;
+            try {
+                available = releases.fetchReleases();
+            } catch (IOException e) {
+                BuildOutput.stepFail("Could not read the base image's releases: " + e.getMessage());
+                return CommandResult.valueOf(1);
+            }
+            BuildOutput.stepDone();
 
-        if (available.isEmpty()) {
-            BuildOutput.warn("The base image's repository does not list any releases.");
-            return CommandResult.SUCCESS;
-        }
+            if (available.isEmpty()) {
+                BuildOutput.warn("The base image's repository does not list any releases.");
+                return CommandResult.SUCCESS;
+            }
 
-        var latest = latestOf(available, unpinned);
-        if (listOnly) {
-            printReleaseList(available, latest, currentTag);
-            return CommandResult.SUCCESS;
-        }
+            var latest = latestOf(available, unpinned);
+            if (listOnly) {
+                printReleaseList(available, latest, currentTag);
+                return CommandResult.SUCCESS;
+            }
 
-        // Explicit tag argument → pin to that version
-        if (targetTag != null) {
-            return pinToTag(targetTag, available, unpinned);
-        }
+            // Explicit tag argument → pin to that version
+            if (targetTag != null) {
+                return pinToTag(block, targetTag, available, unpinned);
+            }
 
-        // --latest flag → track latest, remove any pin
-        if (useLatest) {
-            return trackLatest(latest);
-        }
+            // --latest flag → track latest, remove any pin
+            if (useLatest) {
+                return trackLatest(block, latest);
+            }
 
-        // Interactive mode
-        return interactive(available, latest, isPinned, unpinned, currentTag);
+            // Interactive mode
+            return interactive(block, available, latest, isPinned, unpinned, currentTag);
+        }
     }
 
     /**
@@ -130,6 +132,12 @@ public class UpdateBaseCommand extends BaseCommand {
     }
 
     CommandResult trackLatest(String latestTag) throws IOException {
+        try (var block = BuildOutput.header("Checking for base image updates")) {
+            return trackLatest(block, latestTag);
+        }
+    }
+
+    private CommandResult trackLatest(Output.Block block, String latestTag) throws IOException {
         boolean removed = Files.deleteIfExists(BaseImagePin.file());
         if (removeLegacyPin() || removed) {
             BuildOutput.note("Removed version pin.");
@@ -141,7 +149,7 @@ public class UpdateBaseCommand extends BaseCommand {
                     + OutputFormat.oneLine(stillPinned.getImageTag()) + "; remove it there to track the latest base image.");
             return CommandResult.SUCCESS;
         }
-        BuildOutput.success("Now tracking the latest base image");
+        block.success("Now tracking the latest base image");
         BuildOutput.note("The newest release (" + latestTag
                 + ") will be resolved and installed on the next 'isx build tpl-minimal'.");
         return CommandResult.SUCCESS;
@@ -167,6 +175,12 @@ public class UpdateBaseCommand extends BaseCommand {
     }
 
     CommandResult pinToTag(String tag, List<Release> available, ImageDef current) throws IOException {
+        try (var block = BuildOutput.header("Checking for base image updates")) {
+            return pinToTag(block, tag, available, current);
+        }
+    }
+
+    private CommandResult pinToTag(Output.Block block, String tag, List<Release> available, ImageDef current) throws IOException {
         var selected = available.stream()
                 .filter(r -> r.tag().equals(tag))
                 .findFirst()
@@ -208,17 +222,17 @@ public class UpdateBaseCommand extends BaseCommand {
         BuildOutput.stepDone();
 
         writePin(names, selected.tag(), checksums);
-        BuildOutput.success("Pinned base image to " + selected.tag());
+        block.success("Pinned base image to " + selected.tag());
         BuildOutput.note("The new base image will be downloaded on the next 'isx build tpl-minimal'.");
         return CommandResult.SUCCESS;
     }
 
-    private CommandResult interactive(List<Release> available, String latest, boolean isPinned, ImageDef unpinned,
+    private CommandResult interactive(Output.Block block, List<Release> available, String latest, boolean isPinned, ImageDef unpinned,
                                       String currentTag) throws IOException {
         printReleaseList(available, latest, currentTag);
 
         if (latest.equals(currentTag) && !isPinned) {
-            BuildOutput.success("Already tracking the latest version");
+            block.success("Already tracking the latest version");
             return CommandResult.SUCCESS;
         }
 
@@ -227,11 +241,18 @@ public class UpdateBaseCommand extends BaseCommand {
             BuildOutput.error("'isx update-base' needs a terminal to ask in.", "Pass --latest, or name the release to pin.");
             return CommandResult.valueOf(1);
         }
-        return askWhatToDo(prompts, latest, available, unpinned);
+        return askWhatToDo(block, prompts, latest, available, unpinned);
     }
 
     /** Asks whether to track the latest release or pin one, through {@code prompts}, and does it. */
     CommandResult askWhatToDo(Prompts prompts, String latest, List<Release> available, ImageDef unpinned)
+            throws IOException {
+        try (var block = BuildOutput.header("Checking for base image updates")) {
+            return askWhatToDo(block, prompts, latest, available, unpinned);
+        }
+    }
+
+    private CommandResult askWhatToDo(Output.Block block, Prompts prompts, String latest, List<Release> available, ImageDef unpinned)
             throws IOException {
         // Enter takes the third answer, Cancel
         var choice = prompts.chooseDefault("What should the base image do?", List.of(
@@ -241,14 +262,14 @@ public class UpdateBaseCommand extends BaseCommand {
         if (choice == null) return CommandResult.SUCCESS;
 
         return switch (choice.strip()) {
-            case "1" -> trackLatest(latest);
+            case "1" -> trackLatest(block, latest);
             case "2" -> {
                 var tag = prompts.ask("Enter version tag: ");
                 if (tag == null || tag.isBlank()) {
                     BuildOutput.step("Aborted.");
                     yield CommandResult.SUCCESS;
                 }
-                yield pinToTag(tag.strip(), available, unpinned);
+                yield pinToTag(block, tag.strip(), available, unpinned);
             }
             default -> {
                 BuildOutput.step("Aborted.");

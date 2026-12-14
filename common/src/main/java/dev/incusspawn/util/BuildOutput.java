@@ -347,8 +347,8 @@ public final class BuildOutput {
      * separation. Use this to introduce a block of work (e.g. "Refreshing 8 host repos:")
      * that isn't a bold-bullet {@link #header} for a single named operation.
      */
-    public static void section(String msg) {
-        bound.section(msg);
+    public static Output.Block section(String msg) {
+        return bound.section(msg);
     }
 
     /**
@@ -558,11 +558,12 @@ public final class BuildOutput {
 
     /**
      * Print a bold bullet header for a top-level operation: {@code  ● Resizing VM data disk}.
-     * Preceded by a blank line. Use this to frame any multi-step command; the
+     * Preceded by a blank line. Returns an {@link Output.Block} whose {@link Output.Block#success}
+     * closes the block at the header's column; use with try-with-resources. The
      * build/branch-specific {@link #buildHeader}/{@link #branchHeader} build on the same style.
      */
-    public static void header(String msg) {
-        bound.header(msg, null);
+    public static Output.Block header(String msg) {
+        return bound.header(msg, null);
     }
 
     /**
@@ -570,8 +571,8 @@ public final class BuildOutput {
      * The detail is rendered dim, mirroring {@link #branchHeader}'s source styling, so every
      * header's secondary part reads the same.
      */
-    public static void header(String msg, String detail) {
-        bound.header(msg, detail);
+    public static Output.Block header(String msg, String detail) {
+        return bound.header(msg, detail);
     }
 
     /**
@@ -579,13 +580,13 @@ public final class BuildOutput {
      * which a cloned repository's {@code .incus-spawn/} can choose, so it is shown as one line
      * ({@link OutputFormat#oneLine}, #1228).
      */
-    public static void buildHeader(String name, int index, int total) {
-        bound.buildHeader(name, index, total);
+    public static Output.Block buildHeader(String name, int index, int total) {
+        return bound.buildHeader(name, index, total);
     }
 
     /** Print a bold bullet header for a branch: {@code  ● my-instance  ← tpl-dev} */
-    public static void branchHeader(String name, String source) {
-        bound.branchHeader(name, source);
+    public static Output.Block branchHeader(String name, String source) {
+        return bound.branchHeader(name, source);
     }
 
     /**
@@ -648,14 +649,6 @@ public final class BuildOutput {
     }
 
     /**
-     * The line that closes a block: a green ✓ and the bold message at the header's column, after
-     * a blank line, worded like any ✓ line ({@code "tpl-dev built"}, no period).
-     */
-    public static void success(String msg) {
-        bound.success(msg);
-    }
-
-    /**
      * Print a yellow-bordered warning banner to stderr with a bold title and optional body lines.
      * Use for diagnostic warnings that need to stand out (subnet conflicts, CA mismatches, etc.).
      */
@@ -694,8 +687,8 @@ public final class BuildOutput {
         bound.warnBanner(title, lines);
     }
 
-    public static void branchHeader(TerminalText name, TerminalText source) {
-        bound.branchHeader(name, source);
+    public static Output.Block branchHeader(TerminalText name, TerminalText source) {
+        return bound.branchHeader(name, source);
     }
 
     public static void stepWarn(TerminalText msg) {
@@ -710,16 +703,16 @@ public final class BuildOutput {
         bound.note(msg);
     }
 
-    public static void header(TerminalText msg) {
-        bound.header(msg, null);
+    public static Output.Block header(TerminalText msg) {
+        return bound.header(msg, null);
     }
 
-    public static void header(TerminalText msg, TerminalText detail) {
-        bound.header(msg, detail);
+    public static Output.Block header(TerminalText msg, TerminalText detail) {
+        return bound.header(msg, detail);
     }
 
-    public static void section(TerminalText msg) {
-        bound.section(msg);
+    public static Output.Block section(TerminalText msg) {
+        return bound.section(msg);
     }
 
     public static void step(TerminalText msg) {
@@ -736,10 +729,6 @@ public final class BuildOutput {
 
     public static void ok(TerminalText msg) {
         bound.ok(msg);
-    }
-
-    public static void success(TerminalText msg) {
-        bound.success(msg);
     }
 
     public static void stepStart(TerminalText msg) {

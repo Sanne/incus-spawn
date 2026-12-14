@@ -50,7 +50,10 @@ class StartStopCommandTest {
         command.name = "dev";
         command.preparer = (incus, name, out) -> {
             assertTrue(locks.isHeldByOther(name), "prepared under the lock");
-            prepared.add(name);
+            // Shared start code opens the same header when called standalone; StartCommand suppresses the duplicate
+            try (var ignored = out.header("Starting " + name, null)) {
+                prepared.add(name);
+            }
         };
 
         var recorded = RecordingOutput.during(() -> assertEquals(0,
@@ -59,6 +62,8 @@ class StartStopCommandTest {
         assertEquals(List.of("dev"), prepared);
         assertEquals(List.of("dev:starting"), locks.taken);
         assertFalse(locks.isHeldByOther("dev"), "released after");
+        assertEquals(List.of("Starting dev"), recorded.events(RecordingOutput.Kind.HEADER).stream()
+                .map(RecordingOutput.Event::msg).toList(), "header printed once even when shared code opens the same one");
         assertEquals(List.of("dev ready"), recorded.events(RecordingOutput.Kind.SUCCESS).stream()
                 .map(RecordingOutput.Event::msg).toList());
     }
@@ -106,8 +111,14 @@ class StartStopCommandTest {
         command.name = "dev";
         command.kept = () -> new KeptReads(dir);
 
-        RecordingOutput.during(() -> assertEquals(0, assertDoesNotThrow(() -> command.stop(daemon.client(), locks)).getResultValue()));
+        var recorded = RecordingOutput.during(() -> assertEquals(0, assertDoesNotThrow(() -> command.stop(daemon.client(), locks)).getResultValue()));
 
+        assertEquals(List.of("Stopping dev"), recorded.events(RecordingOutput.Kind.HEADER).stream()
+                .map(RecordingOutput.Event::msg).toList());
+        assertEquals(List.of("Shutting down instance"), recorded.events(RecordingOutput.Kind.STEP_START).stream()
+                .map(RecordingOutput.Event::msg).toList());
+        assertEquals(List.of("Stopped dev"), recorded.events(RecordingOutput.Kind.SUCCESS).stream()
+                .map(RecordingOutput.Event::msg).toList());
         assertEquals("Stopped", daemon.instance("dev").path("status").asText());
         assertEquals(List.of("dev:" + Metadata.OP_STOPPING), locks.taken);
         assertFalse(daemon.instance("dev").path("config").has(Metadata.PENDING_OP), "the mark is cleared");
@@ -148,6 +159,8 @@ class StartStopCommandTest {
 
         assertEquals(List.of(), daemon.stateActions());
         assertFalse(daemon.instance("dev").path("config").has(Metadata.PENDING_OP));
+        assertEquals(List.of(), recorded.events(RecordingOutput.Kind.STEP_START),
+                "no shutdown step when the instance is already stopped");
         assertEquals(List.of("dev is already stopped"), recorded.events(RecordingOutput.Kind.SUCCESS).stream()
                 .map(RecordingOutput.Event::msg).toList());
     }

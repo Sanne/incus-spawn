@@ -17,15 +17,29 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class InstanceDestroyerTest {
 
-    /** What isx destroy says after its step, one line per host tool, as the first start said it added it. */
+    /** What isx destroy says after its step, one line per host tool, depending on its enclosing block. */
     @Test
     void theRemovalIsSaidOnceForEachHostTool() {
-        var recorded = RecordingOutput.during(() ->
+        var single = RecordingOutput.during(() ->
+                InstanceDestroyer.saidRemoved(List.of("herdr", "Rex"), BuildOutput.bound()));
+        assertEquals(List.of(
+                new RecordingOutput.Event(RecordingOutput.Kind.OK, "Removed from herdr"),
+                new RecordingOutput.Event(RecordingOutput.Kind.OK, "Removed from Rex")),
+                single.events());
+
+        var underStep = RecordingOutput.during(() ->
+                InstanceDestroyer.saidRemovedUnderStep(List.of("herdr", "Rex"), BuildOutput.bound()));
+        assertEquals(List.of(
+                new RecordingOutput.Event(RecordingOutput.Kind.STEP_NOTE, "Removed from herdr"),
+                new RecordingOutput.Event(RecordingOutput.Kind.STEP_NOTE, "Removed from Rex")),
+                underStep.events());
+
+        var named = RecordingOutput.during(() ->
                 InstanceDestroyer.saidRemoved("ws", List.of("herdr", "Rex"), BuildOutput.bound()));
         assertEquals(List.of(
-                new RecordingOutput.Event(RecordingOutput.Kind.STEP, "Removed ws from herdr."),
-                new RecordingOutput.Event(RecordingOutput.Kind.STEP, "Removed ws from Rex.")),
-                recorded.events());
+                new RecordingOutput.Event(RecordingOutput.Kind.OK, "Removed ws from herdr"),
+                new RecordingOutput.Event(RecordingOutput.Kind.OK, "Removed ws from Rex")),
+                named.events());
     }
 
     @Test

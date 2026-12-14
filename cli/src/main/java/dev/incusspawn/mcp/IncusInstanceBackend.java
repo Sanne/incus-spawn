@@ -28,6 +28,7 @@ import dev.incusspawn.tool.OpencodeSetup;
 import dev.incusspawn.tool.PiSetup;
 import dev.incusspawn.tui.InstanceLockManager;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.util.HostLock;
 
 import java.io.InputStream;
@@ -217,7 +218,7 @@ final class IncusInstanceBackend implements InstanceBackend {
             throw new ToolError(ToolError.Code.REFUSED, "cannot create an instance from " + template + ": " + e.getMessage());
         }
         RuntimeSetup.RuntimeConfig runtime;
-        try {
+        try (var ignored = BuildOutput.branchHeader(TerminalText.line(name), TerminalText.line(template))) {
             runtime = BranchFlow.create(incus, preflight);
         } catch (RuntimeException e) {
             // A half-made branch is useless to the agent and invisible to the user; take it away.

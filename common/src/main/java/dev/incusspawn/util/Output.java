@@ -65,13 +65,21 @@ public interface Output {
     /** An informational line beside the warnings; not a warning, so not kept off a terminal. */
     default void note(String msg) {}
 
-    default void header(String msg, String detail) {}
+    default Block header(String msg, String detail) {
+        return Block.noop();
+    }
 
-    default void buildHeader(String name, int index, int total) {}
+    default Block buildHeader(String name, int index, int total) {
+        return Block.noop();
+    }
 
-    default void branchHeader(String name, String source) {}
+    default Block branchHeader(String name, String source) {
+        return Block.noop();
+    }
 
-    default void section(String msg) {}
+    default Block section(String msg) {
+        return Block.noop();
+    }
 
     /** Open a titled group of steps, indented under it until the returned group is closed. */
     default Group group(String title, String detail) {
@@ -97,8 +105,6 @@ public interface Output {
     default void failureDetail(String msg) { note(msg); }
 
     default void ok(String msg) {}
-
-    default void success(String msg) {}
 
     default void list(Collection<String> items) {}
 
@@ -210,8 +216,8 @@ public interface Output {
         warnBanner(title.text(), TerminalText.texts(lines));
     }
 
-    default void branchHeader(TerminalText name, TerminalText source) {
-        branchHeader(name.text(), source.text());
+    default Block branchHeader(TerminalText name, TerminalText source) {
+        return branchHeader(name.text(), source.text());
     }
 
     default void stepWarn(TerminalText msg) {
@@ -226,12 +232,12 @@ public interface Output {
         note(msg.text());
     }
 
-    default void header(TerminalText msg, TerminalText detail) {
-        header(msg.text(), detail == null ? null : detail.text());
+    default Block header(TerminalText msg, TerminalText detail) {
+        return header(msg.text(), detail == null ? null : detail.text());
     }
 
-    default void section(TerminalText msg) {
-        section(msg.text());
+    default Block section(TerminalText msg) {
+        return section(msg.text());
     }
 
     default void step(TerminalText msg) {
@@ -250,10 +256,6 @@ public interface Output {
         ok(msg.text());
     }
 
-    default void success(TerminalText msg) {
-        success(msg.text());
-    }
-
     default void stepStart(TerminalText msg) {
         stepStart(msg.text());
     }
@@ -270,6 +272,70 @@ public interface Output {
     interface Group extends AutoCloseable {
         @Override
         void close();
+    }
+
+    /**
+     * A top-level operation block opened by {@link #header}, {@link #buildHeader},
+     * {@link #branchHeader} or {@link #section}. Calling {@link #success} closes the block with a
+     * column-2 {@code ✓} line; closing the block without calling {@code success} ends it cleanly
+     * (on failure, early return, or an operation that prints no closing line).
+     *
+     * <p>Because {@code success} lives only on {@code Block}, a command cannot print a column-2
+     * closing line without first opening a block at column 2 with its header or section.
+     */
+    interface Block extends AutoCloseable {
+
+        /**
+         * Close the block with a green {@code ✓} and bold message at the header's column, after a
+         * blank line, worded like any {@code ✓} line ({@code "tpl-dev built"}, no period).
+         *
+         * @throws IllegalStateException if this block was already closed or already succeeded
+         */
+        void success(String msg);
+
+        /** {@link #success(String)} with text typed as safe to draw ({@link TerminalText}). */
+        default void success(TerminalText msg) {
+            success(msg.text());
+        }
+
+        @Override
+        void close();
+
+        /**
+         * A block backed by a single-use success callback and a close callback. Calling
+         * {@link #success} twice or after {@link #close} throws {@link IllegalStateException};
+         * {@link #close} is idempotent so try-with-resources closes cleanly after {@link #success}.
+         */
+        static Block of(Consumer<String> onSuccess, Runnable onClose) {
+            return new Block() {
+                private final java.util.concurrent.atomic.AtomicBoolean closed =
+                        new java.util.concurrent.atomic.AtomicBoolean();
+
+                @Override
+                public void success(String msg) {
+                    if (!closed.compareAndSet(false, true)) {
+                        throw new IllegalStateException("output block already closed");
+                    }
+                    try {
+                        onSuccess.accept(msg);
+                    } finally {
+                        onClose.run();
+                    }
+                }
+
+                @Override
+                public void close() {
+                    if (closed.compareAndSet(false, true)) {
+                        onClose.run();
+                    }
+                }
+            };
+        }
+
+        /** A no-op block for outputs that drop progress, still enforcing single-use closing. */
+        static Block noop() {
+            return of(msg -> {}, () -> {});
+        }
     }
 
     /**
@@ -319,6 +385,20 @@ public interface Output {
      */
     static Output detailsLogged(Output terminal, Consumer<String> log) {
         return new DetailsLoggedOutput(terminal, log);
+    }
+
+    /**
+     * Everything to {@code target}, omitting a nested {@link #header} that repeats {@code header}
+     * with no detail: for a command that already opened a block with that header around shared code
+     * that opens its own when called standalone (such as {@code isx start}).
+     */
+    static Output underHeader(Output target, String header) {
+        return new ForwardingOutput() {
+            @Override Output delegate() { return target; }
+            @Override public Block header(String msg, String detail) {
+                return detail == null && header.equals(msg) ? Block.noop() : super.header(msg, detail);
+            }
+        };
     }
 
     /** {@code msg} and its {@code details} as one message, each line made safe; null when {@code msg} is blank. */

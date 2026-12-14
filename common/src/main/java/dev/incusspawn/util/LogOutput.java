@@ -31,15 +31,18 @@ final class LogOutput implements Output {
         if (text != null) text.lines().forEach(warn);
     }
 
+    private Block logBlock() {
+        return Block.of(msg -> lines(info, msg), () -> {});
+    }
+
     @Override public void note(String msg) { lines(notes, msg); }
-    @Override public void header(String msg, String detail) { lines(info, detail == null ? msg : msg + " " + detail); }
-    @Override public void buildHeader(String name, int index, int total) { lines(info, "Building " + name); }
-    @Override public void branchHeader(String name, String source) { lines(info, name + " <- " + source); }
-    @Override public void section(String msg) { lines(info, msg); }
+    @Override public Block header(String msg, String detail) { lines(info, detail == null ? msg : msg + " " + detail); return logBlock(); }
+    @Override public Block buildHeader(String name, int index, int total) { lines(info, "Building " + name); return logBlock(); }
+    @Override public Block branchHeader(String name, String source) { lines(info, name + " <- " + source); return logBlock(); }
+    @Override public Block section(String msg) { lines(info, msg); return logBlock(); }
     @Override public void step(String msg) { lines(info, msg); }
     @Override public void stepNote(String msg) { lines(info, msg); }
     @Override public void ok(String msg) { lines(info, msg); }
-    @Override public void success(String msg) { lines(info, msg); }
     @Override public void list(Collection<String> items) { lines(info, String.join(", ", items)); }
     @Override public void stepStart(String msg) { lines(info, msg); }
 }

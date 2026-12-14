@@ -537,8 +537,9 @@ public final class InstanceLifecycle {
         JqValue started = null;
         if (stopped) {
             // A header, as every multi-step operation has: the start's own steps go under it
-            out.header(format("Starting %s", line(name)), null);
-            started = startForUse(incus, name, instance, machineType, out);
+            try (var ignored = out.header(format("Starting %s", line(name)), null)) {
+                started = startForUse(incus, name, instance, machineType, out);
+            }
         } else if (machineType == MachineType.VM) {
             // QEMU may reboot a VM in place, which changes nothing the host can see: only the
             // guest can tell, so the agent probe asks it on the way, for no request of its own

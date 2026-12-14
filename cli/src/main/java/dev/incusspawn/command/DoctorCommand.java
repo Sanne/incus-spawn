@@ -165,41 +165,41 @@ public class DoctorCommand extends BaseCommand {
                 return CommandResult.valueOf(1);
             }
         }
-        BuildOutput.step("Running isx doctor");
+        try (var block = BuildOutput.header("Running isx doctor")) {
+            var findings = Platform.isLinux() ? runLinuxChecks() : runMacChecks();
 
-        var findings = Platform.isLinux() ? runLinuxChecks() : runMacChecks();
+            // The report is the command's answer, at the step indent of the lines around it
+            BuildOutput.results().println();
+            BuildOutput.results().print(formatFindings(findings).indent(BuildOutput.STEP_INDENT.length()));
 
-        // The report is the command's answer, at the step indent of the lines around it
-        BuildOutput.results().println();
-        BuildOutput.results().print(formatFindings(findings).indent(BuildOutput.STEP_INDENT.length()));
-
-        if (bundle || explain) {
-            return reportBundle(findings) ? exitFor(findings) : CommandResult.valueOf(1);
-        }
-
-        var actionable = findings.stream()
-                .filter(f -> f.status().isProblem() && f.remediation() != null)
-                .toList();
-
-        if (actionable.isEmpty()) {
-            boolean anyProblem = findings.stream().anyMatch(f -> f.status().isProblem());
-            if (anyProblem) {
-                // The report went to the results stream, which the step's spacing does not see
-                BuildOutput.results().println();
-                BuildOutput.step("isx cannot offer a fix for the issues above. Their details say what is wrong.");
+            if (bundle || explain) {
+                return reportBundle(findings) ? exitFor(findings) : CommandResult.valueOf(1);
             }
-            else BuildOutput.success("All checks passed");
+
+            var actionable = findings.stream()
+                    .filter(f -> f.status().isProblem() && f.remediation() != null)
+                    .toList();
+
+            if (actionable.isEmpty()) {
+                boolean anyProblem = findings.stream().anyMatch(f -> f.status().isProblem());
+                if (anyProblem) {
+                    // The report went to the results stream, which the step's spacing does not see
+                    BuildOutput.results().println();
+                    BuildOutput.step("isx cannot offer a fix for the issues above. Their details say what is wrong.");
+                }
+                else block.success("All checks passed");
+                return exitFor(findings);
+            }
+
+            var prompts = Prompts.terminal();
+            try (var group = BuildOutput.group("What to do about " + actionable.size() + (actionable.size() == 1 ? " issue" : " issues"), null)) {
+                for (var f : actionable) {
+                    BuildOutput.step(f.status().symbol + " " + f.label());
+                    applyOrSuggest(f.remediation(), prompts);
+                }
+            }
             return exitFor(findings);
         }
-
-        var prompts = Prompts.terminal();
-        try (var group = BuildOutput.group("What to do about " + actionable.size() + (actionable.size() == 1 ? " issue" : " issues"), null)) {
-            for (var f : actionable) {
-                BuildOutput.step(f.status().symbol + " " + f.label());
-                applyOrSuggest(f.remediation(), prompts);
-            }
-        }
-        return exitFor(findings);
     }
 
     /**
@@ -1685,8 +1685,9 @@ public class DoctorCommand extends BaseCommand {
     }
 
     private static void restartVm() {
-        BuildOutput.header("Restarting VM");
-        if (!VmManager.restart()) throw new RuntimeException("VM failed to start");
+        try (var ignored = BuildOutput.header("Restarting VM")) {
+            if (!VmManager.restart()) throw new RuntimeException("VM failed to start");
+        }
     }
 
     // ---- Layer 4: Proxy ----
