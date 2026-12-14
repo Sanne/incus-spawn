@@ -125,7 +125,7 @@ class BuildCommandTest {
     void reportBuildFailureWritesHostLogWhenContainerWriteFails(@TempDir Path tmp) {
         InitCommandTest.withHome(tmp, () -> {
             var incus = mock(IncusClient.class);
-            when(incus.shellExec(anyString(), any(String[].class)))
+            when(incus.shellExecWithin(anyString(), any(java.time.Duration.class), anyInt(), any(String[].class)))
                     .thenThrow(new IncusException("exec channel wedged"));
             when(incus.instanceMetadataOrThrow("tpl-minimal-rebuilding")).thenReturn(instance("container", Map.of()));
             var cmd = new BuildCommand();
@@ -134,7 +134,7 @@ class BuildCommandTest {
             cmd.reportBuildFailure("tpl-minimal-rebuilding", "tpl-minimal",
                     "Build failed for tpl-minimal: boom");
 
-            verify(incus).shellExec(anyString(), any(String[].class));
+            verify(incus).shellExecWithin(anyString(), any(java.time.Duration.class), anyInt(), any(String[].class));
             var log = Environment.buildFailureLogFile("tpl-minimal");
             assertTrue(Files.exists(log), "host log should exist at " + log);
             assertTrue(assertDoesNotThrow(() -> Files.readString(log))
@@ -457,8 +457,8 @@ class BuildCommandTest {
             var incus = mock(IncusClient.class);
             when(incus.instanceMetadataOrThrow("tpl-dev-rebuilding")).thenReturn(instance("container", Map.of()));
             var written = new java.util.ArrayList<String>();
-            when(incus.shellExec(eq("tpl-dev-rebuilding"), any(String[].class))).thenAnswer(inv -> {
-                written.add(String.join(" ", java.util.Arrays.copyOfRange(inv.getArguments(), 1, inv.getArguments().length, String[].class)));
+            when(incus.shellExecWithin(eq("tpl-dev-rebuilding"), any(java.time.Duration.class), anyInt(), any(String[].class))).thenAnswer(inv -> {
+                written.add(String.join(" ", java.util.Arrays.copyOfRange(inv.getArguments(), 3, inv.getArguments().length, String[].class)));
                 return new IncusClient.ExecResult(0, "", "");
             });
             var cmd = spy(new BuildCommand());
@@ -491,8 +491,8 @@ class BuildCommandTest {
             var incus = mock(IncusClient.class);
             when(incus.instanceMetadataOrThrow("tpl-dev-rebuilding")).thenReturn(instance("container", Map.of()));
             var written = new java.util.ArrayList<String>();
-            when(incus.shellExec(eq("tpl-dev-rebuilding"), any(String[].class))).thenAnswer(inv -> {
-                written.add(String.join(" ", java.util.Arrays.copyOfRange(inv.getArguments(), 1, inv.getArguments().length, String[].class)));
+            when(incus.shellExecWithin(eq("tpl-dev-rebuilding"), any(java.time.Duration.class), anyInt(), any(String[].class))).thenAnswer(inv -> {
+                written.add(String.join(" ", java.util.Arrays.copyOfRange(inv.getArguments(), 3, inv.getArguments().length, String[].class)));
                 return new IncusClient.ExecResult(0, "", "");
             });
             var cmd = spy(new BuildCommand());
@@ -534,8 +534,8 @@ class BuildCommandTest {
             var incus = mock(IncusClient.class);
             when(incus.instanceMetadataOrThrow("tpl-dev-rebuilding")).thenReturn(instance("container", Map.of()));
             var written = new java.util.ArrayList<String>();
-            when(incus.shellExec(eq("tpl-dev-rebuilding"), any(String[].class))).thenAnswer(inv -> {
-                written.add(String.join(" ", java.util.Arrays.copyOfRange(inv.getArguments(), 1, inv.getArguments().length, String[].class)));
+            when(incus.shellExecWithin(eq("tpl-dev-rebuilding"), any(java.time.Duration.class), anyInt(), any(String[].class))).thenAnswer(inv -> {
+                written.add(String.join(" ", java.util.Arrays.copyOfRange(inv.getArguments(), 3, inv.getArguments().length, String[].class)));
                 return new IncusClient.ExecResult(0, "", "");
             });
             var cmd = spy(new BuildCommand());
