@@ -315,8 +315,8 @@ class InitPlanTest {
 
     // ── AppArmor's user namespace restriction (#3010) ──────────────────────────────
 
-    /** The end of the root write of the drop-in: the script's name, the staged copy, then the target and mode. */
-    private static final String USERNS_INSTALL = " " + HostSetup.USERNS_CONF + " 0644 set";
+    /** The end of the root write of the drop-in: the script's name, the staged copy, then the target, its mode, and no check. */
+    private static final String USERNS_INSTALL = " " + HostSetup.USERNS_CONF + " 0644 set -";
     private static final String USERNS_APPLY = "sudo sysctl -p " + HostSetup.USERNS_CONF;
 
     private static void restriction(Path root, String value) throws Exception {

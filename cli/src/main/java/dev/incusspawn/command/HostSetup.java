@@ -2053,7 +2053,8 @@ class HostSetup {
                 BuildOutput.warn(DISK_USE_PARTIAL, fit("visudo refused the sudoers rule isx wrote to read the full disk use."));
                 return;
             }
-            if (runHostQuiet(staged.replace(BTRFS_SUDOERS, "0440")) == 0) {
+            // visudo checks it again as the root-owned copy the rename puts in place
+            if (runHostQuiet(staged.replaceSudoers(BTRFS_SUDOERS)) == 0) {
                 BuildOutput.step("isx reads the disk use of templates without a password.");
             } else {
                 BuildOutput.warn(DISK_USE_PARTIAL, fit("isx could not write the sudoers rule that reads the full disk use to " + BTRFS_SUDOERS + "."));
