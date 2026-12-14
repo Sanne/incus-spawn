@@ -2003,12 +2003,14 @@ class CredentialSetup {
         prompts.say("     the token. It starts with github_pat_.");
         BuildOutput.gap();
         if (!forCopilot) {
-            // When to take the other kind, by what it does: Copilot CLI does not take a classic token
+            // When to take the other kind, by what it does: Copilot CLI does not take a classic token.
+            // Said here too, since Copilot CLI may be used where the preferred agent is another one
             prompts.say("  A fine-grained token cannot write to a repository the");
             prompts.say(noAgent ? "  account only collaborates on. If instances need that,"
                     : "  account only collaborates on. If the agent needs that,");
             prompts.say("  create a classic token with the \"repo\" scope instead.");
-            prompts.say("  isx accepts both.");
+            prompts.say("  isx accepts both, but Copilot CLI does not take a");
+            prompts.say("  classic token.");
             BuildOutput.gap();
         }
     }

@@ -257,6 +257,8 @@ class GitHubAuthFlowTest {
         assertTrue(out.contains("A fine-grained token can change only the repositories"), out);
         assertTrue(out.indexOf("A fine-grained token can change") < out.indexOf("  1. Sign in"), "the recommendation comes before the steps:\n" + out);
         assertTrue(out.contains("create a classic token with the \"repo\" scope instead."), "a classic token starts with no scope:\n" + out);
+        assertTrue(out.contains("isx accepts both, but Copilot CLI does not take a"),
+                "Copilot CLI may be used where the preferred agent is another one:\n" + out);
         assertTrue(out.indexOf("create a classic token with") > out.indexOf("It starts with github_pat_."),
                 "when to take a classic token comes under the steps:\n" + out);
         assertEquals(List.of("Paste the token, 'c' to copy the step 2 address, or Enter to skip: "),

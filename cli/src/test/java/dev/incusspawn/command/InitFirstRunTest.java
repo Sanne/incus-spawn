@@ -1120,7 +1120,10 @@ class InitFirstRunTest {
         IsolatedHome.assertNothingSaved();
     }
 
-    /** Another agent's token guide does not mention Copilot. */
+    /**
+     * Another agent's token guide names no Copilot permission and no Copilot opening; it names
+     * Copilot CLI only where it says Copilot CLI does not take a classic token.
+     */
     @Test
     void theTokenGuideNamesNoCopilotPermissionForAnotherAgent() throws Exception {
         var setup = new CredentialSetup();
@@ -1129,8 +1132,10 @@ class InitFirstRunTest {
         var output = RecordingOutput.during(() -> assertFalse(setup.offerGitHubForAgent(SpawnConfig.load(), prompts, null)));
 
         var said = said(prompts);
-        assertFalse(said.contains("Copilot"), said);
-        assertTrue(output.events().stream().noneMatch(e -> e.text().contains("Copilot")), output.events()::toString);
+        assertFalse(said.contains("Copilot Requests"), said);
+        assertTrue(said.contains("but Copilot CLI does not take a\n  classic token."), said);
+        assertTrue(output.events().stream().noneMatch(e -> e.text().contains("Copilot CLI needs")
+                || e.text().contains("does not work for Copilot CLI")), output.events()::toString);
         IsolatedHome.assertNothingSaved();
     }
 
