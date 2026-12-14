@@ -7,9 +7,9 @@ import dev.incusspawn.FileTrees;
 import dev.incusspawn.config.EnvEntry;
 import dev.incusspawn.config.HostResourceSetup;
 import dev.incusspawn.incus.Container;
-import dev.incusspawn.incus.DeviceNames;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.DerivedName;
 import dev.incusspawn.util.Subprocess;
 
 import java.io.IOException;
@@ -393,7 +393,7 @@ public class YamlToolSetup implements ToolSetup {
         var absoluteCached = cached.toAbsolutePath();
         var stagingDir = DownloadCache.stagingDirectory(absoluteCached, "mount");
         var staged = stagingDir.resolve(absoluteCached.getFileName());
-        var deviceName = DeviceNames.hotplug("dl-file-" + toolName);
+        var deviceName = DerivedName.HOTPLUG_DEVICE.of("dl-file-" + toolName);
         var mountPath = "/mnt/isx-download-file";
         try {
             linkOrCopy(absoluteCached, staged);
@@ -533,7 +533,7 @@ public class YamlToolSetup implements ToolSetup {
     private void extractOnHostAndMountCopy(ToolDef.DownloadEntry dl, Path cached, Container container)
             throws IOException {
         var extractDir = DownloadCache.stagingDirectory(cached, "extract");
-        var deviceName = DeviceNames.hotplug("dl-" + def.getName());
+        var deviceName = DerivedName.HOTPLUG_DEVICE.of("dl-" + def.getName());
         var mountPath = "/mnt/isx-download";
         try {
             extractOnHost(cached, extractDir);

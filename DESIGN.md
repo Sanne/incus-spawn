@@ -198,6 +198,9 @@ Measurements, with the conditions they were taken under, are in [docs/dev/PERFOR
   - Guest commands take a time limit too
 - [Host files](design/host-files.md)
   - Host files go through HostFile
+- [Identifiers derived from names](design/derived-names.md)
+  - One encoding that cannot collide
+  - Where isx derives an identifier, and which can collide
 - [Storage and copy-on-write](design/storage.md)
   - Storage and COW
 - [Git: clones, remotes and the remote helper](design/git.md)
