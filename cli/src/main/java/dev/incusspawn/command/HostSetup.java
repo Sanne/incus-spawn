@@ -2029,7 +2029,7 @@ class HostSetup {
      * root). Best-effort: if it can't be installed, rfer stamping simply fails and the TUI falls
      * back to exclusive-usage display.
      */
-    private void configureBtrfsUsageAccess() {
+    void configureBtrfsUsageAccess() {
         // Root's file, which the script wrote under --no-sudo (#2074)
         if (Platform.isMacOS() || init.noSudo()) return;
         var probe = init.incus.probeCowPool();
@@ -2055,6 +2055,8 @@ class HostSetup {
             }
             if (runHostQuiet(staged.replace(BTRFS_SUDOERS, "0440")) == 0) {
                 BuildOutput.step("isx reads the disk use of templates without a password.");
+            } else {
+                BuildOutput.warn(DISK_USE_PARTIAL, fit("isx could not write the sudoers rule that reads the full disk use to " + BTRFS_SUDOERS + "."));
             }
         } catch (IOException e) {
             BuildOutput.warn(DISK_USE_PARTIAL, fit("isx could not write the sudoers rule that reads the full disk use: " + BaseCommand.failure(e) + "."));
