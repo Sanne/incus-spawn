@@ -145,7 +145,7 @@ What the proxy can sign in as:
 | Gemini API key, or a Google account for Antigravity CLI | Gemini CLI (`gemini-cli`), Antigravity CLI (`antigravity`), Pi (`pi`), opencode (`opencode`) | the key, or the session of a sign-in made from an instance |
 | IBM API key | Bob Shell (`bob`) | the key |
 | GitHub token | `gh`, `git`, GitHub Copilot CLI (`copilot`); for [GitHub Enterprise Server](docs/GITHUB.md#github-enterprise-server), `gh-enterprise` | the token; for GitHub Enterprise Server, your server's address too |
-| Atlassian API token | the `atlassian-mcp` tool, for Jira and Confluence; for the [Jira REST API](docs/TOOLS.md#jira-rest-api), `atlassian-jira` | your account email and a [scoped personal token](docs/TOOLS.md#atlassian-mcp); for the Jira REST API, each site's address, your account email and an API token |
+| Atlassian API token | `atlassian-mcp`, for Jira and Confluence through Atlassian's MCP server; `atlassian-jira`, for the [Jira REST API](docs/TOOLS.md#jira-rest-api) of Jira Cloud sites | for `atlassian-mcp`, your account email and a [scoped personal token](docs/TOOLS.md#atlassian-mcp); for `atlassian-jira`, each site's address, your account email and an API token without scopes |
 | TypeSafe API key | the `typesafe` tool, for programs that call TypeSafe's API | the key |
 | A service of your own | whatever your tool YAML installs | its credential, declared in the YAML's `proxy:` block ([Proxy Credentials](docs/TOOLS.md#proxy-credentials)) |
 
