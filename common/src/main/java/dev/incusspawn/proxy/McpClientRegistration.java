@@ -97,19 +97,23 @@ public final class McpClientRegistration {
      * read cut short answers "no entry", which costs a re-registration, never a hang.
      */
     static String configHasEntry(String config) {
-        // A custom Codex server can use the same endpoint. Look within the table codex mcp add writes.
-        var filter = config.equals(CodexSetup.CONFIG_PATH)
-                ? "awk '/^\\[/{managed=($0==\"[mcp_servers." + SERVER_NAME + "]\")} "
-                    + "managed && index($0,\"https://" + ProxyConfig.MCP_DOMAIN + "/mcp\\\"\") {found=1; exit} END{exit !found}'"
-                : "grep -qF '" + ProxyConfig.MCP_DOMAIN + "/mcp\"'";
+        return configHasEntry(config, "grep -qF '" + ProxyConfig.MCP_DOMAIN + "/mcp\"'");
+    }
+
+    private static String configHasEntry(String config, String filter) {
         return "{ [ -f " + config + " ] && timeout -k 1 " + CONFIG_READ_SECONDS + " head -c "
                 + CONFIG_READ_BYTES + " " + config + " 2>/dev/null | " + filter + "; }";
     }
 
+    // A custom server may use the same endpoint. Check the table written by codex mcp add.
+    private static final String CODEX_CONFIG_HAS_ENTRY = configHasEntry(CodexSetup.CONFIG_PATH,
+            "awk '/^\\[/{managed=($0==\"[mcp_servers." + SERVER_NAME + "]\")} "
+            + "managed && index($0,\"https://" + ProxyConfig.MCP_DOMAIN + "/mcp\\\"\") {found=1; exit} END{exit !found}'");
+
     /** The same per-config checks used by start, combined for the branch diagnostic. */
-    static final String ANY_CONFIG_HAS_ENTRY = "{ " + String.join(" || ", List.of(
-            CLAUDE_CONFIG, CodexSetup.CONFIG_PATH, PI_CONFIG, OPENCODE_CONFIG, ANTIGRAVITY_CONFIG)
-            .stream().map(McpClientRegistration::configHasEntry).toList()) + "; }";
+    static final String ANY_CONFIG_HAS_ENTRY = "{ " + String.join(" || ",
+            configHasEntry(CLAUDE_CONFIG), CODEX_CONFIG_HAS_ENTRY, configHasEntry(PI_CONFIG),
+            configHasEntry(OPENCODE_CONFIG), configHasEntry(ANTIGRAVITY_CONFIG)) + "; }";
 
     private static final String CODEX_ADD = "codex mcp add " + SERVER_NAME + " -- node --use-openssl-ca "
             + McpStdioBridge.PATH + " --url https://" + ProxyConfig.MCP_DOMAIN + "/mcp --header " + InstanceSecret.HEADER
@@ -244,25 +248,25 @@ public final class McpClientRegistration {
      */
     static final String GUEST_SCRIPT = "isx_mcp=$" + ENV + "; unset " + ENV + "; { " + AS_AGENT
             // Remove first either way: add-json refuses a name already there, as a hand-made one would be
-            + reconcile(onAgentPath("claude"), MARKER, ENTRY_VERSION, CLAUDE_CONFIG, true,
+            + reconcile(onAgentPath("claude"), MARKER, ENTRY_VERSION, configHasEntry(CLAUDE_CONFIG), true,
                     "claude mcp remove --scope user " + SERVER_NAME,
                     "claude mcp add-json --scope user " + SERVER_NAME + " " + Container.shellQuote(SERVER_JSON))
             + reconcile(onAgentPath("codex") + " && " + onAgentPath("node") + " && [ -f " + McpStdioBridge.PATH + " ]",
-                    CODEX_MARKER, CODEX_ENTRY_VERSION, CodexSetup.CONFIG_PATH, false,
+                    CODEX_MARKER, CODEX_ENTRY_VERSION, CODEX_CONFIG_HAS_ENTRY, false,
                     "codex mcp remove " + SERVER_NAME, CODEX_ADD)
             // pi mcp add replaces an entry of the same name, so only a copy removes it
-            + reconcile(onAgentPath("pi"), PI_MARKER, PI_ENTRY_VERSION, PI_CONFIG, false,
+            + reconcile(onAgentPath("pi"), PI_MARKER, PI_ENTRY_VERSION, configHasEntry(PI_CONFIG), false,
                     "pi mcp remove " + SERVER_NAME,
                     "pi mcp add " + SERVER_NAME + " "
                             + String.join(" ", PI_ADD_ARGS.stream().map(Container::shellQuote).toList()))
             // Set in place, so it is never removed first either; the edit is Node's, which opencode's own
             // binary does not need, so an instance without it is left to try again rather than run a missing command
-            + reconcile(onAgentPath("opencode") + " && " + onAgentPath("node"), OPENCODE_MARKER, OPENCODE_ENTRY_VERSION, OPENCODE_CONFIG, false,
+            + reconcile(onAgentPath("opencode") + " && " + onAgentPath("node"), OPENCODE_MARKER, OPENCODE_ENTRY_VERSION, configHasEntry(OPENCODE_CONFIG), false,
                     "node -e " + Container.shellQuote(OPENCODE_EDIT) + " remove",
                     "node -e " + Container.shellQuote(OPENCODE_EDIT) + " add")
             // The same edit of agy's config; the bridge is root's file from the build, and an image without it waits for a rebuild
             + reconcile(onAgentPath("agy") + " && " + onAgentPath("node") + " && [ -f " + McpStdioBridge.PATH + " ]",
-                    ANTIGRAVITY_MARKER, ANTIGRAVITY_ENTRY_VERSION, ANTIGRAVITY_CONFIG, false,
+                    ANTIGRAVITY_MARKER, ANTIGRAVITY_ENTRY_VERSION, configHasEntry(ANTIGRAVITY_CONFIG), false,
                     "node -e " + Container.shellQuote(ANTIGRAVITY_EDIT) + " remove",
                     "node -e " + Container.shellQuote(ANTIGRAVITY_EDIT) + " add")
             + "} >/dev/null 2>&1; unset isx_mcp isx_have; true";
@@ -274,10 +278,10 @@ public final class McpClientRegistration {
      * {@code isx_as_agent}, only when {@code present}, root's test that what they run is on the
      * agent's PATH ({@link #onAgentPath}), holds.
      */
-    private static String reconcile(String present, String marker, String version, String config,
+    private static String reconcile(String present, String marker, String version, String hasEntry,
                                     boolean removeFirst, String remove, String add) {
         return "if [ \"$isx_mcp\" = 1 ]; then isx_have=; [ -e " + marker + " ] && read -r isx_have < " + marker + "; "
-                + "{ [ \"$isx_have\" = " + version + " ] && " + configHasEntry(config) + "; } || { " + present
+                + "{ [ \"$isx_have\" = " + version + " ] && " + hasEntry + "; } || { " + present
                 + " && { " + (removeFirst ? "isx_as_agent " + remove + "; " : "") + "isx_as_agent " + add
                 + " && install -d -m 755 " + MARKER_DIR + " && printf '%s\\n' " + version + " > " + marker + "; }; }; "
                 + "else [ -e " + marker + " ] && " + present
