@@ -1718,13 +1718,25 @@ public class BuildCommand extends BaseCommand {
         // such a failure printed after its report (#2542). The status is the diagnostics' reading
         if (!diagnosedStatus.isEmpty() && !"Running".equalsIgnoreCase(diagnosedStatus)) return true;
         try {
-            Container.forBuildSteps(incus, buildName).writeFile(INBOX_FAILURE_PATH, report);
+            writeFailureInbox(incus, buildName, report);
             savedFailureSummary = true;
         } catch (Exception e) {
             BuildOutput.warn("Could not write " + INBOX_FAILURE_PATH + " inside the build's instance: "
                     + shown(BaseCommand.failure(e)));
         }
         return true;
+    }
+
+    /** How long the failure report's copy in the guest is waited on. */
+    static final java.time.Duration INBOX_WRITE_LIMIT = java.time.Duration.ofSeconds(15);
+
+    /**
+     * Write the failure report into the failed build's guest, for whoever opens a shell in it.
+     * It is not one of the build's steps: it runs on the failure path before the build is kept
+     * and stopped, so a guest that holds it must not keep the build from ending (#3193).
+     */
+    static void writeFailureInbox(IncusClient incus, String buildName, String report) {
+        Container.within(incus, buildName, BuildOutput.bound(), INBOX_WRITE_LIMIT).writeFile(INBOX_FAILURE_PATH, report);
     }
 
     /**
