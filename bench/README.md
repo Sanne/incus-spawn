@@ -762,6 +762,26 @@ python3 bench/vz-transfer.py client --rounds 5 --transfers 4 --sndbuf 65536 --la
 client's 8 KiB default adds launcher CPU that is not the tunnel's. The guest's CPU comes from `/proc/stat`, which an
 Incus container with lxcfs may show as its own view. Run it on an idle Mac, on mains power.
 
+## Incus's File Transfer Routes (`incus-transfer.py`)
+
+Times 1 GiB moved into and out of a running container through each of Incus's routes (#3199):
+the files API as isx calls it, the same POST chunked, the raw `/sftp` endpoint with a chosen
+number of requests in flight and packet size, and an exec stream when the `incus` client is on
+`PATH`. It talks to the Incus socket you name, so it runs against a Linux host's Incus or, on a
+Mac, against the VM's `vm.incus.sock` through the tunnel. It needs only Python 3.9's standard
+library, as macOS ships it. `CPU_CMD` adds the CPU a command reports around each transfer; on a
+Linux host, `--cpu-ms incusd` reads incusd's and its forkfile helper's.
+
+```shell
+python3 bench/incus-transfer.py /run/incus/unix.socket bench post get sftp-put:16:128
+CPU_CMD="python3 bench/incus-transfer.py --cpu-ms incusd" python3 bench/incus-transfer.py /run/incus/unix.socket bench post
+```
+
+A route is `name[:in-flight[:packet KiB]]`; the script's docstring lists them, and the variables
+for rounds, transfers, size, data and raw values. A write packet of 256 KiB ended the
+connection on Incus 6.23, and the forkfile server answers a read with at most what it sends per
+packet, so the script asks again for the rest.
+
 ## File Layout
 
 ```
@@ -778,6 +798,7 @@ bench/
   forwarder-copy.sh       # The guest forwarder's copy loop and variants of it, over Unix sockets
   forwarder-load.c        # Its load: the target server and the bulk and short-connection clients
   vz-transfer.py          # Transfers through the Mac's tunnel: guest sink and source, Mac client
+  incus-transfer.py       # 1 GiB through each of Incus's file routes: files API, /sftp, exec
   isxbench.py             # Shared helper: run a command to a usable shell prompt or a screen
   proxy-health.hf.yaml    # Constant-rate profile (--load=constant, default)
   proxy-saturate.hf.yaml  # Closed-loop /health ladder (--load=saturate)
