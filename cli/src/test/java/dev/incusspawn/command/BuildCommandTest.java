@@ -191,7 +191,7 @@ class BuildCommandTest {
             cmd.yes = true;
             cmd.verbose = true;
             doAnswer(inv -> {
-                var container = new Container(incus, "tpl-app-rebuilding", BuildOutput.bound(), cmd.commandLog());
+                var container = Container.forBuildSteps(incus, "tpl-app-rebuilding", BuildOutput.bound(), cmd.commandLog());
                 container.runDeclared("tool 'sdkman' run", "curl -sL https://get.sdkman.io | bash", "sdkman failed");
                 container.shDeclaredAsUser("repo 'app' prime", "agentuser", "cd ~/app && ./gradlew dependencies");
                 throw new IncusException("Failed to prepare 1 repo(s)");
@@ -222,7 +222,7 @@ class BuildCommandTest {
             cmd.incus = incus;
             cmd.yes = true;
             doAnswer(inv -> {
-                new Container(incus, "tpl-app-rebuilding", BuildOutput.bound(), cmd.commandLog())
+                Container.forBuildSteps(incus, "tpl-app-rebuilding", BuildOutput.bound(), cmd.commandLog())
                         .runDeclared("tool 'x' run", "echo done", "x failed");
                 throw new IncusException("a later step failed");
             }).when(cmd).buildInto(any(), any(), anyString());

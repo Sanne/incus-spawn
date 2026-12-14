@@ -126,7 +126,7 @@ class GuestProvisioningTest {
                     .stream().map(String::valueOf).toList()));
             return 0;
         });
-        GuestProvisioning.enablePackageRepos(GuestFlushes.KEPT, new Container(incus, "test"), coprImage("jdxcode/mise"),
+        GuestProvisioning.enablePackageRepos(GuestFlushes.KEPT, Container.forBuildSteps(incus, "test"), coprImage("jdxcode/mise"),
                 List.of(), List.of(), Map.of());
         assertEquals("sh -c " + GuestProvisioning.MISSING_COPR_PLUGIN, commands.get(0));
         assertEquals("dnf copr enable -y jdxcode/mise", commands.get(commands.size() - 1));
@@ -164,7 +164,7 @@ class GuestProvisioningTest {
     @Test
     void enablePackageReposSkipsThePluginInstallWhenPresent() {
         var incus = mock(IncusClient.class);
-        var container = new Container(incus, "test");
+        var container = Container.forBuildSteps(incus, "test");
         when(incus.shellExec(eq("test"), any(String[].class))).thenReturn(OK);
 
         GuestProvisioning.enablePackageRepos(GuestFlushes.KEPT, container, coprImage("jdxcode/mise"), List.of(), List.of(), Map.of());
@@ -180,7 +180,7 @@ class GuestProvisioningTest {
         imageDef.getPackageRepos().get(0).setType("ppa");
 
         var said = RecordingOutput.during(() -> GuestProvisioning.enablePackageRepos(GuestFlushes.KEPT,
-                new Container(incus, "test"), imageDef, List.of(), List.of(), Map.of()));
+                Container.forBuildSteps(incus, "test"), imageDef, List.of(), List.of(), Map.of()));
 
         assertEquals(List.of("The package repository owner/project is skipped: its type 'ppa' is not one isx knows.\n" + "Set its type to copr, the one type isx enables, in the template or tool that declares it."), said.warnings());
         verifyNoInteractions(incus);
@@ -193,7 +193,7 @@ class GuestProvisioningTest {
         imageDef.getPackageRepos().get(0).setType(null);
 
         var said = RecordingOutput.during(() -> GuestProvisioning.enablePackageRepos(GuestFlushes.KEPT,
-                new Container(incus, "test"), imageDef, List.of(), List.of(), Map.of()));
+                Container.forBuildSteps(incus, "test"), imageDef, List.of(), List.of(), Map.of()));
 
         assertEquals(List.of("The package repository owner/project is skipped: it does not set a type.\n" + "Set its type to copr, the one type isx enables, in the template or tool that declares it."), said.warnings());
         verifyNoInteractions(incus);
@@ -205,7 +205,7 @@ class GuestProvisioningTest {
         var imageDef = coprImage(null);
 
         var said = RecordingOutput.during(() -> GuestProvisioning.enablePackageRepos(GuestFlushes.KEPT,
-                new Container(incus, "test"), imageDef, List.of(), List.of(), Map.of()));
+                Container.forBuildSteps(incus, "test"), imageDef, List.of(), List.of(), Map.of()));
 
         assertEquals(List.of("A package_repos entry of type 'copr' is skipped: it does not set a name.\n" + "Give it the repository's name in the template or tool that declares it."), said.warnings());
         verifyNoInteractions(incus);
@@ -224,7 +224,7 @@ class GuestProvisioningTest {
         });
         when(incus.shellExec(eq("test"), eq("chown"), anyString(), anyString(), anyString())).thenReturn(OK);
 
-        GuestProvisioning.markClaudeAutocompactNoticeShown(new Container(incus, "test"));
+        GuestProvisioning.markClaudeAutocompactNoticeShown(Container.forBuildSteps(incus, "test"));
 
         var written = io.hyperfoil.tools.jjq.value.JqValues.parseStrict(capturedWrite(incus, ".claude.json"));
         assertEquals(device, written.path("lowerAutoWindowAskedOf").getElement(0).asText());
@@ -253,7 +253,7 @@ class GuestProvisioningTest {
     @Test
     void updateClaudeJsonTrustAddsProjectsAndGithubPaths() throws Exception {
         var incus = mock(IncusClient.class);
-        var container = new Container(incus, "test");
+        var container = Container.forBuildSteps(incus, "test");
 
         // Simulate existing .claude.json with projects section
         var existingJson = """
@@ -311,7 +311,7 @@ class GuestProvisioningTest {
     @Test
     void updateClaudeJsonTrustReadsAFileALoginApprovedAKeyIn() {
         var incus = mock(IncusClient.class);
-        var container = new Container(incus, "test");
+        var container = Container.forBuildSteps(incus, "test");
         // The login script's approval repeats the field on the last line (ClaudeSetup.LOGIN_AUTH_SCRIPT)
         var existingJson = """
                 {
@@ -355,7 +355,7 @@ class GuestProvisioningTest {
     })
     void updateClaudeJsonTrustLeavesAnUnreadableFileAlone(String existingJson) {
         var incus = mock(IncusClient.class);
-        var container = new Container(incus, "test");
+        var container = Container.forBuildSteps(incus, "test");
         when(incus.shellExec(eq("test"), eq("sh"), eq("-c"), eq(Container.READ_IF_PRESENT), eq("sh"), anyString())).thenReturn(
                 new IncusClient.ExecResult(0, existingJson, ""));
         when(incus.shellExec(eq("test"), eq("sh"), eq("-c"), anyString())).thenReturn(OK);
@@ -376,7 +376,7 @@ class GuestProvisioningTest {
     @Test
     void updateClaudeJsonTrustRestoresInheritedReposAfterReconfiguration() throws Exception {
         var incus = mock(IncusClient.class);
-        var container = new Container(incus, "test");
+        var container = Container.forBuildSteps(incus, "test");
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
 
         // A child overriding Claude's model rewrites .claude.json, removing parent repo trust.
@@ -409,7 +409,7 @@ class GuestProvisioningTest {
     @Test
     void updateClaudeJsonTrustSkipsWriteWhenAlreadyTrusted() {
         var incus = mock(IncusClient.class);
-        var container = new Container(incus, "test");
+        var container = Container.forBuildSteps(incus, "test");
         when(incus.shellExec(eq("test"), eq("sh"), eq("-c"), eq(Container.READ_IF_PRESENT), eq("sh"), anyString())).thenReturn(new IncusClient.ExecResult(0, """
                 {
                   "projects": {"/home/agentuser/repo": {"hasTrustDialogAccepted": true}},
@@ -431,7 +431,7 @@ class GuestProvisioningTest {
     @Test
     void updateClaudeJsonTrustNoopWhenNoRepos() {
         var incus = mock(IncusClient.class);
-        var container = new Container(incus, "test");
+        var container = Container.forBuildSteps(incus, "test");
 
         var imageDef = new ImageDef();
         imageDef.setName("tpl-empty");
@@ -445,7 +445,7 @@ class GuestProvisioningTest {
     @Test
     void updateClaudeJsonTrustNoopWhenClaudeNotInstalled() {
         var incus = mock(IncusClient.class);
-        var container = new Container(incus, "test");
+        var container = Container.forBuildSteps(incus, "test");
 
         when(incus.shellExec(eq("test"), eq("sh"), eq("-c"), eq(Container.READ_IF_PRESENT), eq("sh"), anyString()))
                 .thenReturn(new IncusClient.ExecResult(Container.ABSENT, "", ""));
@@ -504,7 +504,7 @@ class GuestProvisioningTest {
         imageDef.setName("tpl-pi");
         var pi = new BuildTools.ResolvedTool("pi", new dev.incusspawn.tool.PiSetup(), Map.of());
 
-        GuestProvisioning.writeAgentContext(new Container(incus, "test"), imageDef, Map.of(), List.of(pi), "tpl-pi");
+        GuestProvisioning.writeAgentContext(Container.forBuildSteps(incus, "test"), imageDef, Map.of(), List.of(pi), "tpl-pi");
 
         assertTrue(shellCalls(incus).stream().noneMatch(call -> call.contains("cat > '/etc/claude-code/CLAUDE.md'")
                         || call.contains("isx_link '/etc/claude-code/CLAUDE.md'")),
@@ -514,7 +514,7 @@ class GuestProvisioningTest {
         var withClaude = mock(IncusClient.class);
         when(withClaude.shellExec(eq("test"), any(String[].class))).thenReturn(OK);
         var claude = new BuildTools.ResolvedTool("claude", new dev.incusspawn.tool.ClaudeSetup(), Map.of());
-        GuestProvisioning.writeAgentContext(new Container(withClaude, "test"), imageDef, Map.of(),
+        GuestProvisioning.writeAgentContext(Container.forBuildSteps(withClaude, "test"), imageDef, Map.of(),
                 List.of(claude, pi), "tpl-pi");
         assertTrue(shellCalls(withClaude).stream().anyMatch(call -> call.contains("isx_link '/etc/claude-code/CLAUDE.md'")
                 && call.contains("isx_link '/AGENTS.md'")), "both are links to the one stored copy");
@@ -525,7 +525,7 @@ class GuestProvisioningTest {
     void writeAgentContextStoresInstructionsOnce() {
         var incus = mock(IncusClient.class);
         when(incus.shellExec(eq("test"), eq("sh"), eq("-c"), anyString())).thenReturn(OK);
-        var container = new Container(incus, "test");
+        var container = Container.forBuildSteps(incus, "test");
 
         var imageDef = new ImageDef();
         imageDef.setName("tpl-solo");
@@ -556,7 +556,7 @@ class GuestProvisioningTest {
         var tools = List.of(new BuildTools.ResolvedTool("gemini-cli",
                 new dev.incusspawn.tool.GeminiSetup(), Map.of()));
 
-        GuestProvisioning.writeAgentContext(new Container(incus, "test"), child,
+        GuestProvisioning.writeAgentContext(Container.forBuildSteps(incus, "test"), child,
                 Map.of("tpl-parent", parent), tools, "tpl-child");
 
         var path = dev.incusspawn.tool.GeminiSetup.CONTEXT_PATH;
@@ -579,7 +579,7 @@ class GuestProvisioningTest {
         imageDef.setAgentNote("pi environment instructions");
         var tools = List.of(new BuildTools.ResolvedTool("pi", new dev.incusspawn.tool.PiSetup(), Map.of()));
 
-        GuestProvisioning.writeAgentContext(new Container(incus, "test"), imageDef, Map.of(), tools, "tpl-pi");
+        GuestProvisioning.writeAgentContext(Container.forBuildSteps(incus, "test"), imageDef, Map.of(), tools, "tpl-pi");
 
         // The root's AGENTS.md, which Pi loads from every working directory, owned by root:
         // the user's own ~/.pi/agent/AGENTS.md is left to them.
@@ -606,7 +606,7 @@ class GuestProvisioningTest {
         imageDef.setAgentNote("codex environment instructions");
         var tools = List.of(new BuildTools.ResolvedTool("codex", new dev.incusspawn.tool.CodexSetup(), Map.of()));
 
-        GuestProvisioning.writeAgentContext(new Container(incus, "test"), imageDef, Map.of(), tools, "tpl-codex");
+        GuestProvisioning.writeAgentContext(Container.forBuildSteps(incus, "test"), imageDef, Map.of(), tools, "tpl-codex");
 
         var script = shellCalls(incus).getLast();
         var opener = "isx_render '/etc/codex/requirements.toml' << '";
@@ -625,7 +625,7 @@ class GuestProvisioningTest {
     void writeAgentContextCollectsNotesFromAncestorsImageAndTools() {
         var incus = mock(IncusClient.class);
         when(incus.shellExec(eq("test"), eq("sh"), eq("-c"), anyString())).thenReturn(OK);
-        var container = new Container(incus, "test");
+        var container = Container.forBuildSteps(incus, "test");
 
         var parent = new ImageDef();
         parent.setName("tpl-parent");
@@ -656,7 +656,7 @@ class GuestProvisioningTest {
         // even though they are absent from the leaf's own repo list.
         var incus = mock(IncusClient.class);
         when(incus.shellExec(eq("test"), eq("sh"), eq("-c"), anyString())).thenReturn(OK);
-        var container = new Container(incus, "test");
+        var container = Container.forBuildSteps(incus, "test");
 
         var parentRepo = new ImageDef.RepoEntry();
         parentRepo.setUrl("https://github.com/openjdk/jdk.git");
@@ -683,7 +683,7 @@ class GuestProvisioningTest {
     void writeAgentContextDerivesRepoPathFromUrlAndSkipsUnclonable() {
         var incus = mock(IncusClient.class);
         when(incus.shellExec(eq("test"), eq("sh"), eq("-c"), anyString())).thenReturn(OK);
-        var container = new Container(incus, "test");
+        var container = Container.forBuildSteps(incus, "test");
 
         var derived = new ImageDef.RepoEntry();
         derived.setUrl("https://github.com/quarkusio/quarkus.git"); // no explicit path
@@ -727,7 +727,7 @@ class GuestProvisioningTest {
     @Test
     void updateAntigravityTrustTrustsTheChainsClonesOnce() {
         var incus = agyGuest("{\"toolPermission\": \"always-proceed\", \"trustedWorkspaces\": [\"/home/agentuser\"]}");
-        var container = new Container(incus, "test");
+        var container = Container.forBuildSteps(incus, "test");
         var parentRepo = new ImageDef.RepoEntry();
         parentRepo.setUrl("https://github.com/owner/parent-repo.git");
         var parent = new ImageDef();
@@ -762,7 +762,7 @@ class GuestProvisioningTest {
         imageDef.setRepos(List.of(repo));
         var incus = agyGuest("{\"trustedWorkspaces\": [\"/home/agentuser\", \"/home/agentuser/app\"]}");
 
-        GuestProvisioning.updateAntigravityTrust(new Container(incus, "test"), imageDef, Map.of());
+        GuestProvisioning.updateAntigravityTrust(Container.forBuildSteps(incus, "test"), imageDef, Map.of());
 
         assertNull(capturedWrite(incus, AGY_SETTINGS));
         verify(incus, never()).shellExec(eq("test"), eq("chown"), anyString(), anyString(), anyString());
@@ -776,13 +776,13 @@ class GuestProvisioningTest {
         withRepo.setName("tpl-app");
         withRepo.setRepos(List.of(repo));
         var noAgy = agyGuest("");
-        GuestProvisioning.updateAntigravityTrust(new Container(noAgy, "test"), withRepo, Map.of());
+        GuestProvisioning.updateAntigravityTrust(Container.forBuildSteps(noAgy, "test"), withRepo, Map.of());
         assertNull(capturedWrite(noAgy, AGY_SETTINGS));
 
         var noRepos = mock(IncusClient.class);
         var empty = new ImageDef();
         empty.setName("tpl-empty");
-        GuestProvisioning.updateAntigravityTrust(new Container(noRepos, "test"), empty, Map.of());
+        GuestProvisioning.updateAntigravityTrust(Container.forBuildSteps(noRepos, "test"), empty, Map.of());
         verifyNoInteractions(noRepos);
     }
 
@@ -796,7 +796,7 @@ class GuestProvisioningTest {
         var incus = agyGuest("[]");
 
         var said = RecordingOutput.during(() ->
-                GuestProvisioning.updateAntigravityTrust(new Container(incus, "test"), imageDef, Map.of()));
+                GuestProvisioning.updateAntigravityTrust(Container.forBuildSteps(incus, "test"), imageDef, Map.of()));
 
         assertNull(capturedWrite(incus, AGY_SETTINGS));
         assertEquals(1, said.warnings().size());
@@ -826,7 +826,7 @@ class GuestProvisioningTest {
     @ValueSource(booleans = {false, true})
     void updateCodexTrustRestoresInheritedReposAfterReconfiguration(boolean childHasRepos) {
         var incus = mock(IncusClient.class);
-        var container = new Container(incus, "test");
+        var container = Container.forBuildSteps(incus, "test");
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
 
         // A child overriding Codex's model rewrites config.toml, removing parent repo trust.
@@ -871,7 +871,7 @@ class GuestProvisioningTest {
     @Test
     void updateCodexTrustEscapesAPathCodexWouldOtherwiseRefuse() {
         var incus = mock(IncusClient.class);
-        var container = new Container(incus, "test");
+        var container = Container.forBuildSteps(incus, "test");
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
         var config = "model = \"m\"\n";
         when(incus.shellExec("test", "sh", "-c", Container.READ_IF_PRESENT, "sh", CodexSetup.CONFIG_PATH))
@@ -914,7 +914,7 @@ class GuestProvisioningTest {
     @Test
     void updateCodexTrustAddsRepoDirectories() {
         var incus = mock(IncusClient.class);
-        var container = new Container(incus, "test");
+        var container = Container.forBuildSteps(incus, "test");
 
         var existingConfig = """
                 model = "o4-mini"
@@ -950,7 +950,7 @@ class GuestProvisioningTest {
     @Test
     void updateCodexTrustNoopWhenNoRepos() {
         var incus = mock(IncusClient.class);
-        var container = new Container(incus, "test");
+        var container = Container.forBuildSteps(incus, "test");
 
         var imageDef = new ImageDef();
         imageDef.setName("tpl-empty");
@@ -963,7 +963,7 @@ class GuestProvisioningTest {
     @Test
     void updateCodexTrustNoopWhenCodexNotInstalled() {
         var incus = mock(IncusClient.class);
-        var container = new Container(incus, "test");
+        var container = Container.forBuildSteps(incus, "test");
 
         when(incus.shellExec(eq("test"), eq("sh"), eq("-c"), eq(Container.READ_IF_PRESENT), eq("sh"), anyString()))
                 .thenReturn(new IncusClient.ExecResult(Container.ABSENT, "", ""));
@@ -985,7 +985,7 @@ class GuestProvisioningTest {
     @Test
     void updateCodexTrustSkipsAlreadyTrustedPath() {
         var incus = mock(IncusClient.class);
-        var container = new Container(incus, "test");
+        var container = Container.forBuildSteps(incus, "test");
 
         var existingConfig = """
                 model = "o4-mini"
@@ -1021,7 +1021,7 @@ class GuestProvisioningTest {
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
         when(incus.shellExec("test", "cat", "/home/agentuser/.gemini/settings.json"))
                 .thenReturn(new IncusClient.ExecResult(0, "{\"model\":{\"name\":\"inherited-model\"}}", ""));
-        var container = new Container(incus, "test");
+        var container = Container.forBuildSteps(incus, "test");
         var ancestors = List.of(new BuildTools.ResolvedTool("gemini-cli",
                 new dev.incusspawn.tool.GeminiSetup(), Map.of()));
         var child = new ImageDef();
@@ -1046,7 +1046,7 @@ class GuestProvisioningTest {
         // The agents' footers read it: a snapshot shows its commit's version, not 0.0.0-SNAPSHOT.
         var incus = mock(IncusClient.class);
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
-        var container = new Container(incus, "test");
+        var container = Container.forBuildSteps(incus, "test");
         var image = new ImageDef();
         image.setName("tpl-plain");
 
@@ -1067,7 +1067,7 @@ class GuestProvisioningTest {
 
         var incus = mock(IncusClient.class);
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
-        var container = new Container(incus, "test");
+        var container = Container.forBuildSteps(incus, "test");
 
         var ancestors = List.of(
                 new BuildTools.ResolvedTool("claude", claudeSetup, Map.of()),
@@ -1088,7 +1088,7 @@ class GuestProvisioningTest {
         var claudeSetup = spy(new ClaudeSetup());
 
         var incus = mock(IncusClient.class);
-        var container = new Container(incus, "test");
+        var container = Container.forBuildSteps(incus, "test");
 
         var resolved = new BuildTools.ResolvedTool("claude", claudeSetup, java.util.Map.of());
         var ancestors = List.of(resolved);
@@ -1104,7 +1104,7 @@ class GuestProvisioningTest {
     @Test
     void refreshInheritedToolsLeavesAToolWithNothingToRefreshAlone() {
         var incus = mock(IncusClient.class);
-        var container = new Container(incus, "test");
+        var container = Container.forBuildSteps(incus, "test");
 
         var mavenSetup = BuildCommandTest.simpleToolSetup("maven");
         var ancestors = List.of(
@@ -1120,7 +1120,7 @@ class GuestProvisioningTest {
     /** The auto-added note opens the Tools group it describes, before any tool's own lines (#1935). */
     @Test
     void runToolSetupNotesAutoAddedToolsInsideTheToolsGroup() {
-        var container = new Container(mock(IncusClient.class), "test");
+        var container = Container.forBuildSteps(mock(IncusClient.class), "test");
         var orca = new ToolSetup() {
             @Override public String name() { return "orca"; }
             @Override public void install(Container c, Map<String, String> params) {
@@ -1150,7 +1150,7 @@ class GuestProvisioningTest {
      */
     @Test
     void runToolSetupHandsAnInheritedToolTheBuildsAccountSelection() {
-        var container = new Container(mock(IncusClient.class), "test");
+        var container = Container.forBuildSteps(mock(IncusClient.class), "test");
         var seen = new java.util.ArrayList<Map<String, String>>();
         var agy = new ToolSetup() {
             @Override public String name() { return "agy"; }
@@ -1335,7 +1335,7 @@ class GuestProvisioningTest {
     @Test
     void selinuxGuardFailsTheBuildWhenTheGuestWouldBootEnforcing() {
         var incus = mock(IncusClient.class);
-        var container = new Container(incus, "b");
+        var container = Container.forBuildSteps(incus, "b");
         var check = GuestProvisioning.selinuxNotEnforcingScript(GuestProvisioning.SELINUX_CONFIG);
 
         when(incus.shellExec("b", "sh", "-c", check)).thenReturn(OK);
@@ -1369,7 +1369,7 @@ class GuestProvisioningTest {
                 new ImageDef.PackageRepo("copr", "owner/r\nERROR: forged\033[2J")));
         var ex = new dev.incusspawn.incus.IncusException[1];
         var said = RecordingOutput.during(() -> ex[0] = assertThrows(dev.incusspawn.incus.IncusException.class,
-                () -> GuestProvisioning.enablePackageRepos(GuestFlushes.KEPT, new Container(incus, "test"), imageDef, List.of(), List.of(), Map.of())));
+                () -> GuestProvisioning.enablePackageRepos(GuestFlushes.KEPT, Container.forBuildSteps(incus, "test"), imageDef, List.of(), List.of(), Map.of())));
         assertTrue(said.warnings().contains("The package repository a b is skipped: its type 'x ]0;pwned ' is not one isx knows.\n" + "Set its type to copr, the one type isx enables, in the template or tool that declares it."), said.warnings().toString());
         // Everything reported, a live step's progress, the failed COPR step and its output included, shows the names as text
         said.events().stream().map(RecordingOutput.Event::text).filter(java.util.Objects::nonNull).forEach(w -> assertEquals(dev.incusspawn.util.TerminalLink.plainText(w), w, w.replace("\033", "ESC")));

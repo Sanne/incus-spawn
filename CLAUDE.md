@@ -498,7 +498,7 @@ Its staged builder makes the time limit, the input and the output each a choice,
 
 **A guest command runs through `GuestExec`** (#3193).
 Its first stage is `within(limit)` or `unbounded(why)`, with no default, since root in an instance can make any command isx runs there never end.
-`GuestExecGateTest` fails a call of `IncusClient`'s older exec entry points anywhere else; `Container`'s build helpers are in its `EXEMPT` with why (design/host-processes.md "Guest commands take a time limit too").
+`GuestExecGateTest` fails a call of `IncusClient`'s older exec entry points anywhere else (design/host-processes.md "Guest commands take a time limit too").
 
 **isx writes and reads its own host files through `HostFile`** (#3114).
 Its staged builder makes durability, links, mode and replace-or-create each a choice, and every failure names the file and the command that fixes it.

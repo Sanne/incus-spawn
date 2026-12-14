@@ -53,7 +53,7 @@ class RepoClonerShallowTest {
         preparation = new dev.incusspawn.git.GitPreparation(dev.incusspawn.config.GitCacheConfig.DEFAULT,
                 dev.incusspawn.config.GitTransferConfig.DEFAULT);
         incus = mock(IncusClient.class);
-        container = new Container(incus, "test");
+        container = Container.forBuildSteps(incus, "test");
         // The guest is this machine; a reference is a plain directory here, so it needs no mount wait.
         when(incus.execInContainer(eq("test"), eq("agentuser"), anyString())).thenAnswer(inv -> {
             String cmd = inv.getArgument(2);

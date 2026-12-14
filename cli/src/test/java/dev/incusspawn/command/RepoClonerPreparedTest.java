@@ -118,7 +118,7 @@ class RepoClonerPreparedTest {
         };
         var cloner = new RepoCloner(incus, preparation);
         try {
-            cloner.prepareOne(new Container(incus, "test"), repo, planned, states, 0,
+            cloner.prepareOne(Container.forBuildSteps(incus, "test"), repo, planned, states, 0,
                     new AtomicBoolean(), new java.util.concurrent.Semaphore(1), new java.util.concurrent.CountDownLatch(0), mounts);
         } finally {
             // As cloneRepos does: a read a denied guest cut may still be releasing its lease in the cache (#2102).

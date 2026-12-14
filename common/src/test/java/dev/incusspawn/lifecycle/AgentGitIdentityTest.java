@@ -23,11 +23,10 @@ class AgentGitIdentityTest {
 
     /** A build container whose Git has no identity: the script prints only {@code git}. */
     private static dev.incusspawn.incus.Container withoutIdentity() {
-        return new dev.incusspawn.incus.Container(null, "b") {
-            @Override public dev.incusspawn.incus.IncusClient.ExecResult sh(String script) {
-                return new dev.incusspawn.incus.IncusClient.ExecResult(0, "git\n", "");
-            }
-        };
+        var incus = org.mockito.Mockito.mock(dev.incusspawn.incus.IncusClient.class);
+        org.mockito.Mockito.when(incus.shellExec(org.mockito.ArgumentMatchers.eq("b"), org.mockito.ArgumentMatchers.any(String[].class)))
+                .thenReturn(new dev.incusspawn.incus.IncusClient.ExecResult(0, "git\n", ""));
+        return dev.incusspawn.incus.Container.forBuildSteps(incus, "b");
     }
 
     @Test

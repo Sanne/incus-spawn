@@ -23,7 +23,7 @@ class CopilotSetupTest {
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
         when(incus.execInContainer(anyString(), anyString(), anyString())).thenReturn(OK);
 
-        new CopilotSetup().install(new Container(incus, CONTAINER), Map.of());
+        new CopilotSetup().install(Container.forBuildSteps(incus, CONTAINER), Map.of());
 
         var order = inOrder(incus);
         order.verify(incus).shellExec(eq(CONTAINER),
@@ -44,7 +44,7 @@ class CopilotSetupTest {
 
         try (var ignored = new NpmWaits()) {
             var e = assertThrows(IncusException.class,
-                    () -> new CopilotSetup().install(new Container(incus, CONTAINER), Map.of()));
+                    () -> new CopilotSetup().install(Container.forBuildSteps(incus, CONTAINER), Map.of()));
             assertTrue(e.getMessage().contains("@github/copilot-linux-x64"), e.getMessage());
             verify(incus, never()).shellExec(eq(CONTAINER), eq("sh"), eq("-c"),
                     argThat(arg -> arg.contains("/home/agentuser/.copilot/settings.json")));
@@ -82,7 +82,7 @@ class CopilotSetupTest {
         var incus = mock(IncusClient.class);
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
 
-        new CopilotSetup().reconfigure(new Container(incus, CONTAINER), Map.of());
+        new CopilotSetup().reconfigure(Container.forBuildSteps(incus, CONTAINER), Map.of());
 
         assertTrue(invocationArguments(incus).anyMatch(
                 a -> a.contains("/home/agentuser/.copilot/settings.json")
@@ -96,7 +96,7 @@ class CopilotSetupTest {
         var incus = mock(IncusClient.class);
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
 
-        new CopilotSetup().reconfigure(new Container(incus, CONTAINER), Map.of("effort", "high"));
+        new CopilotSetup().reconfigure(Container.forBuildSteps(incus, CONTAINER), Map.of("effort", "high"));
 
         assertTrue(invocationArguments(incus).anyMatch(
                 a -> a.contains("/home/agentuser/.copilot/settings.json")
@@ -113,7 +113,7 @@ class CopilotSetupTest {
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
         when(incus.execInContainer(anyString(), anyString(), anyString())).thenReturn(OK);
 
-        new CopilotSetup().install(new Container(incus, CONTAINER), Map.of("model", "auto"));
+        new CopilotSetup().install(Container.forBuildSteps(incus, CONTAINER), Map.of("model", "auto"));
 
         assertTrue(invocationArguments(incus).anyMatch(
                 a -> a.contains("/home/agentuser/.copilot/settings.json")
@@ -131,7 +131,7 @@ class CopilotSetupTest {
         when(incus.shellExec(anyString(), any(String[].class)))
                 .thenReturn(new IncusClient.ExecResult(0, "{\n  \"model\": \"auto\"\n}\n", ""));
 
-        new CopilotSetup().refreshInherited(new Container(incus, CONTAINER));
+        new CopilotSetup().refreshInherited(Container.forBuildSteps(incus, CONTAINER));
 
         assertTrue(invocationArguments(incus).anyMatch(
                 a -> a.contains("cat > '/home/agentuser/.copilot/settings.json'")

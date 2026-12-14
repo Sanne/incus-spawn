@@ -82,7 +82,7 @@ class ClaudeSetupTest {
         var incus = mock(IncusClient.class);
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
 
-        new ClaudeSetup().configureSettings(new Container(incus, CONTAINER), new SpawnConfig.ClaudeConfig(), Map.of());
+        new ClaudeSetup().configureSettings(Container.forBuildSteps(incus, CONTAINER), new SpawnConfig.ClaudeConfig(), Map.of());
 
         verify(incus).shellExec(eq(CONTAINER),
                 eq("sh"), eq("-c"), contains("/etc/claude-code/managed-settings.json"));
@@ -97,7 +97,7 @@ class ClaudeSetupTest {
         var incus = mock(IncusClient.class);
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
 
-        new ClaudeSetup().configureSettings(new Container(incus, CONTAINER),
+        new ClaudeSetup().configureSettings(Container.forBuildSteps(incus, CONTAINER),
                 new SpawnConfig.ClaudeConfig(), Map.of());
 
         var captor = org.mockito.ArgumentCaptor.forClass(String.class);
@@ -120,7 +120,7 @@ class ClaudeSetupTest {
         var incus = mock(IncusClient.class);
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
 
-        new ClaudeSetup().configureSettings(new Container(incus, CONTAINER),
+        new ClaudeSetup().configureSettings(Container.forBuildSteps(incus, CONTAINER),
                 new SpawnConfig.ClaudeConfig(), Map.of());
 
         var captor = org.mockito.ArgumentCaptor.forClass(String.class);
@@ -142,7 +142,7 @@ class ClaudeSetupTest {
         var incus = mock(IncusClient.class);
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
 
-        new ClaudeSetup().configureSettings(new Container(incus, CONTAINER), new SpawnConfig.ClaudeConfig(), Map.of());
+        new ClaudeSetup().configureSettings(Container.forBuildSteps(incus, CONTAINER), new SpawnConfig.ClaudeConfig(), Map.of());
 
         // bypassPermissions should only be in managed settings, not user settings
         // User settings file is ~/.claude/settings.json
@@ -168,7 +168,7 @@ class ClaudeSetupTest {
         var incus = mock(IncusClient.class);
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
 
-        new ClaudeSetup().configureSettings(new Container(incus, CONTAINER), claude, Map.of());
+        new ClaudeSetup().configureSettings(Container.forBuildSteps(incus, CONTAINER), claude, Map.of());
 
         // The login script names the field too, to approve the key of each start (#1108)
         verify(incus, never()).shellExec(eq(CONTAINER), eq("sh"), eq("-c"),
@@ -193,7 +193,7 @@ class ClaudeSetupTest {
                 """;
         var incus = incusWithClaudeJson(existing);
 
-        new ClaudeSetup().reconfigure(new Container(incus, CONTAINER), Map.of("model", "claude-opus-5-5"));
+        new ClaudeSetup().reconfigure(Container.forBuildSteps(incus, CONTAINER), Map.of("model", "claude-opus-5-5"));
 
         var written = JqValues.parseStrict(writtenClaudeJson(incus));
         assertEquals("http://127.0.0.1:29170/index-mcp/streamable-http",
@@ -215,7 +215,7 @@ class ClaudeSetupTest {
                 """;
         var incus = incusWithClaudeJson(existing);
 
-        new ClaudeSetup().configureSettings(new Container(incus, CONTAINER), claude, Map.of());
+        new ClaudeSetup().configureSettings(Container.forBuildSteps(incus, CONTAINER), claude, Map.of());
 
         var written = (JqObject) JqValues.parseStrict(writtenClaudeJson(incus));
         assertFalse(written.has("customApiKeyResponses"));
@@ -226,7 +226,7 @@ class ClaudeSetupTest {
     void configureSettingsWritesAFreshFileWhenTheOldOneIsUnreadable() {
         var incus = incusWithClaudeJson("{not json");
 
-        new ClaudeSetup().configureSettings(new Container(incus, CONTAINER), new SpawnConfig.ClaudeConfig(), Map.of());
+        new ClaudeSetup().configureSettings(Container.forBuildSteps(incus, CONTAINER), new SpawnConfig.ClaudeConfig(), Map.of());
 
         var written = writtenClaudeJson(incus);
         assertTrue(JqValues.parseStrict(written).path("hasCompletedOnboarding").asBoolean(false));
@@ -259,7 +259,7 @@ class ClaudeSetupTest {
         var incus = mock(IncusClient.class);
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
 
-        new ClaudeSetup().configureSettings(new Container(incus, CONTAINER),
+        new ClaudeSetup().configureSettings(Container.forBuildSteps(incus, CONTAINER),
                 new SpawnConfig.ClaudeConfig(), Map.of("model", "claude-sonnet-4-6"));
 
         var captor = org.mockito.ArgumentCaptor.forClass(String.class);
@@ -278,7 +278,7 @@ class ClaudeSetupTest {
         var incus = mock(IncusClient.class);
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
 
-        new ClaudeSetup().configureSettings(new Container(incus, CONTAINER),
+        new ClaudeSetup().configureSettings(Container.forBuildSteps(incus, CONTAINER),
                 new SpawnConfig.ClaudeConfig(), Map.of());
 
         var captor = org.mockito.ArgumentCaptor.forClass(String.class);
@@ -297,7 +297,7 @@ class ClaudeSetupTest {
         var incus = mock(IncusClient.class);
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
 
-        new ClaudeSetup().reconfigure(new Container(incus, CONTAINER),
+        new ClaudeSetup().reconfigure(Container.forBuildSteps(incus, CONTAINER),
                 Map.of("model", "claude-opus-4-6"));
 
         var captor = org.mockito.ArgumentCaptor.forClass(String.class);
@@ -530,7 +530,7 @@ class ClaudeSetupTest {
         when(incus.shellExec(eq(CONTAINER), eq("sh"), eq("-c"), eq(ClaudeSetup.keepGcloudCheck(ClaudeSetup.GCLOUD_STUB_PATH))))
                 .thenReturn(OK);
 
-        new ClaudeSetup().syncGcloudStub(new Container(incus, CONTAINER), true);
+        new ClaudeSetup().syncGcloudStub(Container.forBuildSteps(incus, CONTAINER), true);
 
         verify(incus, never()).shellExec(eq(CONTAINER),
                 eq("sh"), eq("-c"), contains("cat > "));
@@ -544,7 +544,7 @@ class ClaudeSetupTest {
         when(incus.shellExec(eq(CONTAINER), eq("sh"), eq("-c"), eq(ClaudeSetup.keepGcloudCheck(ClaudeSetup.GCLOUD_STUB_PATH))))
                 .thenReturn(new IncusClient.ExecResult(1, "", ""));
 
-        new ClaudeSetup().syncGcloudStub(new Container(incus, CONTAINER), true);
+        new ClaudeSetup().syncGcloudStub(Container.forBuildSteps(incus, CONTAINER), true);
 
         var captor = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(incus, atLeastOnce()).shellExec(eq(CONTAINER),
@@ -560,7 +560,7 @@ class ClaudeSetupTest {
         var incus = mock(IncusClient.class);
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
 
-        new ClaudeSetup().syncGcloudStub(new Container(incus, CONTAINER), false);
+        new ClaudeSetup().syncGcloudStub(Container.forBuildSteps(incus, CONTAINER), false);
 
         var captor = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(incus, atLeastOnce()).shellExec(eq(CONTAINER),
@@ -611,7 +611,7 @@ class ClaudeSetupTest {
         saveKeyAndVertexAccounts("key");
         var incus = guestWithoutGcloud();
 
-        new ClaudeSetup().reconfigure(new Container(incus, CONTAINER), Map.of(), Map.of("claude", "corp"));
+        new ClaudeSetup().reconfigure(Container.forBuildSteps(incus, CONTAINER), Map.of(), Map.of("claude", "corp"));
 
         var written = (JqObject) JqValues.parseStrict(writtenClaudeJson(incus));
         assertFalse(written.has("customApiKeyResponses"),
@@ -626,7 +626,7 @@ class ClaudeSetupTest {
         var setup = spy(new ClaudeSetup());
         doNothing().when(setup).installBinary(any());
 
-        setup.install(new Container(incus, CONTAINER), Map.of(), Map.of("claude", "corp"));
+        setup.install(Container.forBuildSteps(incus, CONTAINER), Map.of(), Map.of("claude", "corp"));
 
         var written = (JqObject) JqValues.parseStrict(writtenClaudeJson(incus));
         assertFalse(written.has("customApiKeyResponses"),
@@ -639,7 +639,7 @@ class ClaudeSetupTest {
         saveKeyAndVertexAccounts("corp");
         var incus = guestWithoutGcloud();
 
-        new ClaudeSetup().reconfigure(new Container(incus, CONTAINER), Map.of(), Map.of("claude", "key"));
+        new ClaudeSetup().reconfigure(Container.forBuildSteps(incus, CONTAINER), Map.of(), Map.of("claude", "key"));
 
         var written = (JqObject) JqValues.parseStrict(writtenClaudeJson(incus));
         assertTrue(written.has("customApiKeyResponses"),
@@ -655,7 +655,7 @@ class ClaudeSetupTest {
         saveKeyAndVertexAccounts("key");
         var incus = guestWithoutGcloud();
 
-        new ClaudeSetup().refreshInherited(new Container(incus, CONTAINER), Map.of("claude", "corp"));
+        new ClaudeSetup().refreshInherited(Container.forBuildSteps(incus, CONTAINER), Map.of("claude", "corp"));
 
         verify(incus).shellExec(eq(CONTAINER), eq("chmod"), eq("+x"), eq(ClaudeSetup.GCLOUD_STUB_PATH));
         verify(incus, never()).shellExec(eq(CONTAINER), eq("sh"), eq("-c"),

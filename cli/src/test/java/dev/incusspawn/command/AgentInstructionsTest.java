@@ -205,7 +205,7 @@ class AgentInstructionsTest {
         when(incus.shellExec(eq("test"), eq("sh"), eq("-c"), anyString()))
                 .thenReturn(new IncusClient.ExecResult(0, AgentInstructions.KEPT + CODEX + "\n", ""));
 
-        var output = RecordingOutput.during(() -> AgentInstructions.install(new Container(incus, "test"),
+        var output = RecordingOutput.during(() -> AgentInstructions.install(Container.forBuildSteps(incus, "test"),
                 "# incus-spawn environment\nv1", List.of(codex("x = 1"))));
 
         var warnings = output.events().stream().filter(e -> e.kind() == RecordingOutput.Kind.WARN).toList();

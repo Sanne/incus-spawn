@@ -192,4 +192,29 @@ class GuestExecDeadlineTest {
                 + "Restart it, or the next 'isx shell " + NAME + "' tries again."), said);
         assertEquals("true", config(daemon, Metadata.NETWORK_PUSH_PENDING), "still owed, so the next shell tries again");
     }
+
+    @Test
+    void anAccountReDeriveThatNeverEndsIsKilledAndTriedAgainNextTime() throws Exception {
+        // A box from an older isx's template, so the start asks the guest whether gh has its identity
+        var daemon = new FakeIncusDaemon().instance(NAME, "container", "Running", Map.of())
+                .execHangs("command -v gh");
+        var config = dev.incusspawn.config.Jjq.spawnConfig("""
+                github:
+                  accounts:
+                    me:
+                      token: "ghp_userA"
+                  default: me
+                """);
+        var said = new ArrayList<String>();
+
+        var restarts = assertTimeoutPreemptively(HELD, () -> InstanceLifecycle.reconcileAccountIdentities(
+                daemon.clientWithBoundedExecsCappedAt(CAP), NAME, config,
+                Map.of("github", new dev.incusspawn.tool.GhSetup()), RecordingOutput.into(said)));
+
+        assertEquals(List.of(), restarts);
+        assertEquals(1, daemon.killedExecs(), "the guest's command is killed, never left running");
+        assertEquals(1, said.size(), said::toString);
+        assertTrue(said.getFirst().startsWith("Could not update " + NAME + " for the accounts it now uses"), said.getFirst());
+        assertEquals("", config(daemon, Metadata.ACCOUNT_IDENTITY_VERIFIED), "unstamped, so the next shell asks again");
+    }
 }

@@ -57,7 +57,7 @@ class PiSetupTest {
         var incus = mock(IncusClient.class);
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
 
-        new PiSetup().install(new Container(incus, CONTAINER), java.util.Map.of());
+        new PiSetup().install(Container.forBuildSteps(incus, CONTAINER), java.util.Map.of());
 
         verify(incus).shellExec(eq(CONTAINER),
                 eq("npm"), eq("install"), eq("-g"), eq("--ignore-scripts"), eq("--loglevel=verbose"), eq("@earendil-works/pi-coding-agent"));
@@ -70,7 +70,7 @@ class PiSetupTest {
         var params = ParameterResolver.resolve(new PiSetup().parameters(), Map.of());
         assertTrue(params.errors().isEmpty(), () -> String.join("; ", params.errors()));
 
-        new PiSetup().install(new Container(incus, CONTAINER), params.resolvedValues());
+        new PiSetup().install(Container.forBuildSteps(incus, CONTAINER), params.resolvedValues());
 
         verify(incus).shellExec(eq(CONTAINER),
                 eq("sh"), eq("-c"), argThat(arg ->
@@ -89,7 +89,7 @@ class PiSetupTest {
         var incus = mock(IncusClient.class);
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
 
-        new PiSetup().install(new Container(incus, CONTAINER), Map.of());
+        new PiSetup().install(Container.forBuildSteps(incus, CONTAINER), Map.of());
 
         verify(incus).shellExec(eq(CONTAINER), eq("sh"), eq("-c"), argThat(arg ->
                 arg.contains("cat > '/etc/isx/pi/isx-status.ts'")
@@ -109,7 +109,7 @@ class PiSetupTest {
         var incus = mock(IncusClient.class);
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
 
-        new PiSetup().reconfigure(new Container(incus, CONTAINER), Map.of("model", "gpt-4.1"));
+        new PiSetup().reconfigure(Container.forBuildSteps(incus, CONTAINER), Map.of("model", "gpt-4.1"));
 
         verify(incus).shellExec(eq(CONTAINER), eq("sh"), eq("-c"), argThat(arg ->
                 arg.contains("cat > '/etc/isx/pi/isx-status.ts'")));
@@ -131,7 +131,7 @@ class PiSetupTest {
             var params = ParameterResolver.resolve(defs, input);
             assertTrue(params.errors().isEmpty(), () -> input + ": " + String.join("; ", params.errors()));
 
-            new PiSetup().reconfigure(new Container(incus, CONTAINER), params.resolvedValues());
+            new PiSetup().reconfigure(Container.forBuildSteps(incus, CONTAINER), params.resolvedValues());
 
             var parsed = io.hyperfoil.tools.jjq.value.JqValues.parseStrict(writtenPiSettings(incus));
             if (input.containsKey("effort")) {
@@ -162,7 +162,7 @@ class PiSetupTest {
                 Map.of("provider", "gateway", "model", "zai-org/glm-5-3"));
         assertTrue(params.errors().isEmpty(), () -> String.join("; ", params.errors()));
 
-        new PiSetup().reconfigure(new Container(incus, CONTAINER), params.resolvedValues());
+        new PiSetup().reconfigure(Container.forBuildSteps(incus, CONTAINER), params.resolvedValues());
 
         verify(incus).shellExec(eq(CONTAINER), eq("sh"), eq("-c"), argThat(arg ->
                 arg.contains("\"defaultProvider\": \"gateway\"")
@@ -180,7 +180,7 @@ class PiSetupTest {
             when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
             var params = ParameterResolver.resolve(new PiSetup().parameters(), Map.of("provider", provider));
 
-            new PiSetup().install(new Container(incus, CONTAINER), params.resolvedValues());
+            new PiSetup().install(Container.forBuildSteps(incus, CONTAINER), params.resolvedValues());
 
             verify(incus).shellExec(eq(CONTAINER), eq("sh"), eq("-c"), argThat(arg ->
                     arg.contains("/home/agentuser/.pi/agent/settings.json")
@@ -198,7 +198,7 @@ class PiSetupTest {
         var params = ParameterResolver.resolve(new PiSetup().parameters(),
                 Map.of("provider", "opencode", "model", "claude-sonnet-4-6"));
 
-        new PiSetup().install(new Container(incus, CONTAINER), params.resolvedValues());
+        new PiSetup().install(Container.forBuildSteps(incus, CONTAINER), params.resolvedValues());
 
         verify(incus).shellExec(eq(CONTAINER), eq("sh"), eq("-c"), argThat(arg ->
                 arg.contains("\"defaultModel\": \"claude-sonnet-4-6\"")));
@@ -209,7 +209,7 @@ class PiSetupTest {
         var incus = mock(IncusClient.class);
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
 
-        new PiSetup().install(new Container(incus, CONTAINER),
+        new PiSetup().install(Container.forBuildSteps(incus, CONTAINER),
                 Map.of("provider", "vertex", "model", "gemini-3.7-flash"));
 
         verify(incus).shellExec(eq(CONTAINER),
@@ -224,7 +224,7 @@ class PiSetupTest {
         for (var provider : java.util.List.of("vertex", "google-vertex")) {
             var incus = mock(IncusClient.class);
             when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
-            new PiSetup().install(new Container(incus, CONTAINER), Map.of("provider", provider));
+            new PiSetup().install(Container.forBuildSteps(incus, CONTAINER), Map.of("provider", provider));
             verify(incus).shellExec(eq(CONTAINER), eq("sh"), eq("-c"),
                     argThat(arg -> arg.contains("\"defaultProvider\": \"google-vertex\"")));
         }
@@ -380,7 +380,7 @@ class PiSetupTest {
         var incus = mock(IncusClient.class);
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
 
-        new PiSetup().install(new Container(incus, CONTAINER),
+        new PiSetup().install(Container.forBuildSteps(incus, CONTAINER),
                 Map.of("provider", "openai", "model", "gpt-4.1"));
 
         verify(incus).shellExec(eq(CONTAINER),
@@ -403,7 +403,7 @@ class PiSetupTest {
         var incus = mock(IncusClient.class);
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
 
-        new PiSetup().reconfigure(new Container(incus, CONTAINER),
+        new PiSetup().reconfigure(Container.forBuildSteps(incus, CONTAINER),
                 Map.of("provider", "google", "model", "gemini-3.5-flash"));
 
         verify(incus, never()).shellExec(eq(CONTAINER),
@@ -471,7 +471,7 @@ class PiSetupTest {
     void providersLeavesTheDefaultProviderAndModelAlone() {
         var incus = mock(IncusClient.class);
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
-        new PiSetup().install(new Container(incus, CONTAINER), Map.of("providers", "openai"));
+        new PiSetup().install(Container.forBuildSteps(incus, CONTAINER), Map.of("providers", "openai"));
         verify(incus).shellExec(eq(CONTAINER), eq("sh"), eq("-c"), argThat(arg ->
                 arg.contains("\"defaultProvider\": \"anthropic\"") && !arg.contains("openai")));
     }

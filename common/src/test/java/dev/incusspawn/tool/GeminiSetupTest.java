@@ -104,7 +104,7 @@ class GeminiSetupTest {
         var incus = mock(IncusClient.class);
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
         var tool = new GeminiSetup();
-        var container = new Container(incus, INSTANCE);
+        var container = Container.forBuildSteps(incus, INSTANCE);
         tool.install(container, Map.of());
         verify(incus).shellExec(eq(INSTANCE), eq("npm"), eq("install"), eq("-g"),
                 eq("--ignore-scripts"), eq("--loglevel=verbose"), eq("@google/gemini-cli"));
@@ -143,7 +143,7 @@ class GeminiSetupTest {
 
         var incus = mock(IncusClient.class);
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
-        new GeminiSetup().install(new Container(incus, INSTANCE), Map.of());
+        new GeminiSetup().install(Container.forBuildSteps(incus, INSTANCE), Map.of());
         verify(incus).shellExec(eq(INSTANCE), eq("sh"), eq("-c"),
                 argThat(cmd -> cmd.contains(GeminiSetup.EXTENSION_MANIFEST_PATH) && cmd.contains("contextFileName")));
     }
@@ -188,7 +188,7 @@ class GeminiSetupTest {
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
         when(incus.shellExec(INSTANCE, "cat", GeminiSetup.CONFIG_PATH))
                 .thenReturn(new IncusClient.ExecResult(0, "{\"model\":{\"name\":\"inherited-model\"}}", ""));
-        new GeminiSetup().refreshInherited(new Container(incus, INSTANCE));
+        new GeminiSetup().refreshInherited(Container.forBuildSteps(incus, INSTANCE));
         verify(incus).shellExec(INSTANCE, "cat", GeminiSetup.CONFIG_PATH);
         verify(incus).shellExec(eq(INSTANCE), eq("sh"), eq("-c"),
                 argThat(cmd -> cmd.contains(GeminiSetup.CONFIG_PATH) && cmd.contains("inherited-model")
@@ -224,7 +224,7 @@ class GeminiSetupTest {
         var incus = mock(IncusClient.class);
         when(incus.shellExec(anyString(), any(String[].class)))
                 .thenReturn(new IncusClient.ExecResult(1, "", "npm failed"));
-        assertThrows(IncusException.class, () -> new GeminiSetup().install(new Container(incus, INSTANCE), Map.of()));
+        assertThrows(IncusException.class, () -> new GeminiSetup().install(Container.forBuildSteps(incus, INSTANCE), Map.of()));
         verify(incus, never()).shellExec(eq(INSTANCE), eq("sh"), eq("-c"), anyString());
     }
 

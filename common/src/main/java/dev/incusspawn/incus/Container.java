@@ -9,7 +9,9 @@ import java.util.function.Supplier;
 
 /**
  * A handle to a specific Incus container, providing a convenient API
- * for running commands and managing files inside it.
+ * for running commands and managing files inside it. How long its commands are waited on is
+ * chosen when it is made: {@link #forBuildSteps} for a build's own steps, {@link #within} a limit
+ * for anything else (#3193, design/host-processes.md "Guest commands take a time limit too").
  */
 public class Container {
 
@@ -20,22 +22,59 @@ public class Container {
     private String architecture;
     private MachineType machineType;
 
-    /** A container whose failed commands' output goes to whoever owns the terminal. */
-    public Container(IncusClient incus, String name) {
-        this(incus, name, BuildOutput.bound());
-    }
+    /**
+     * How long each command waits, or {@code null} for a build step's, which runs as long as it
+     * needs ({@link GuestExec#BUILD_STEP}). Chosen once, by the factory that names it, so every
+     * helper below runs its command through {@link GuestExec} with that choice (#3193).
+     */
+    private final Duration limit;
 
-    /** A container whose failed commands' output is reported to {@code out}. */
-    public Container(IncusClient incus, String name, Output out) {
-        this(incus, name, out, CommandLog.NONE);
-    }
-
-    /** A build's container, which keeps the commands its definitions declared in {@code log}. */
-    public Container(IncusClient incus, String name, Output out, CommandLog log) {
+    private Container(IncusClient incus, String name, Output out, CommandLog log, Duration limit) {
         this.incus = incus;
         this.name = name;
         this.out = out;
         this.log = log;
+        this.limit = limit;
+    }
+
+    /**
+     * A container whose commands are a build's or a template update's own steps, each waited on
+     * for as long as it runs, with failed commands' output going to whoever owns the terminal.
+     */
+    public static Container forBuildSteps(IncusClient incus, String name) {
+        return forBuildSteps(incus, name, BuildOutput.bound());
+    }
+
+    /** {@link #forBuildSteps(IncusClient, String)}, reporting failed commands' output to {@code out}. */
+    public static Container forBuildSteps(IncusClient incus, String name, Output out) {
+        return forBuildSteps(incus, name, out, CommandLog.NONE);
+    }
+
+    /** A build's container, which also keeps the commands its definitions declared in {@code log}. */
+    public static Container forBuildSteps(IncusClient incus, String name, Output out, CommandLog log) {
+        return new Container(incus, name, out, log, null);
+    }
+
+    /**
+     * A container whose every command is killed once {@code limit} has passed, failing with
+     * {@link ExecTimeLimitException}: for work outside a build, such as a start's account
+     * re-derive, that a guest's root must not be able to hold forever. Captured output is bounded
+     * at what a build step's keeps of each stream ({@code CapturedOutput.KEPT}), so a guest file a
+     * tool's setup reads whole on a build, such as a settings file it merges into, is read whole here too.
+     */
+    public static Container within(IncusClient incus, String name, Output out, Duration limit) {
+        return new Container(incus, name, out, CommandLog.NONE, java.util.Objects.requireNonNull(limit));
+    }
+
+    /** The first two stages of every command here: this container's limit, then the command. */
+    private GuestExec.CommandStage guest() {
+        var exec = GuestExec.in(incus, name);
+        return limit == null ? exec.unbounded(GuestExec.BUILD_STEP) : exec.within(limit);
+    }
+
+    /** What {@code command} printed, whole for a bounded one, its ends for a build step's. */
+    private IncusClient.ExecResult captured(GuestExec.OutputStage command) {
+        return (limit == null ? command.captureEnds() : command.capture(CapturedOutput.KEPT)).orThrow();
     }
 
     /** Where this container reports what a failed command printed. */
@@ -102,12 +141,12 @@ public class Container {
 
     /** Run a command as root. Returns the result for inspection. */
     public IncusClient.ExecResult exec(String... command) {
-        return incus.shellExec(name, command);
+        return captured(guest().root(command));
     }
 
     /** Run a shell snippet (sh -c) as root. */
     public IncusClient.ExecResult sh(String script) {
-        return incus.shellExec(name, "sh", "-c", script);
+        return captured(guest().root("sh", "-c", script));
     }
 
     /** The exit of {@link #readIfPresent} when nothing is at the path, which {@code cat} never returns. */
@@ -121,12 +160,12 @@ public class Container {
      * than a check and a read. The path is an argument, never written into the script.
      */
     public IncusClient.ExecResult readIfPresent(String path) {
-        return incus.shellExec(name, "sh", "-c", READ_IF_PRESENT, "sh", path);
+        return captured(guest().root("sh", "-c", READ_IF_PRESENT, "sh", path));
     }
 
     /** Run a command as root with inherited IO (visible output). Fails on non-zero exit. */
     public void runInteractive(String failureMessage, String... command) {
-        int exitCode = incus.shellExecInteractive(name, command);
+        int exitCode = guest().root(command).terminal().orThrow().exitCode();
         if (exitCode != 0) {
             throw new IncusException(failureMessage + " (exit code " + exitCode + ")");
         }
@@ -134,7 +173,7 @@ public class Container {
 
     /** Run a command as root, suppressing output. On failure, reports the captured output before throwing. */
     public void runQuiet(String failureMessage, String... command) {
-        requireSuccess(incus.shellExec(name, command), failureMessage);
+        requireSuccess(exec(command), failureMessage);
     }
 
     /** Throws {@link #failed} for a result that did not succeed. */
@@ -198,18 +237,18 @@ public class Container {
     public int execLines(java.util.function.Consumer<String> lineSink, String... command) {
         try (var out = new dev.incusspawn.util.LineOutputStream(lineSink);
              var err = new dev.incusspawn.util.LineOutputStream(lineSink)) {
-            return incus.shellExecStreaming(name, out, err, command);
+            return guest().root(command).stream(out, err).orThrow().exitCode();
         }
     }
 
     /** Run a shell snippet as a specific user with a login shell. Returns the result for inspection. */
     public IncusClient.ExecResult shAsUser(String user, String script) {
-        return incus.execInContainer(name, user, script);
+        return captured(guest().loginShell(user, script));
     }
 
     /** Run a shell snippet as a specific user with a login shell. Fails on non-zero exit. */
     public void runAsUser(String user, String script, String failureMessage) {
-        int exitCode = incus.shellExecInteractiveAsUser(name, user, script);
+        int exitCode = guest().loginShell(user, script).terminal().orThrow().exitCode();
         if (exitCode != 0) {
             throw new IncusException(failureMessage + " (exit code " + exitCode + ")");
         }
@@ -217,7 +256,7 @@ public class Container {
 
     /** Run a shell snippet as a specific user, suppressing output. On failure, reports the captured output before throwing. */
     public void runAsUserQuiet(String user, String script, String failureMessage) {
-        requireSuccess(incus.execInContainer(name, user, script), failureMessage);
+        requireSuccess(shAsUser(user, script), failureMessage);
     }
 
     /** Install packages via dnf. */

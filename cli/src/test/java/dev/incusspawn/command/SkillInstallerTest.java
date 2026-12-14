@@ -162,7 +162,7 @@ class SkillInstallerTest {
     @Test
     void installSkillsIsANoOpWhenNeitherImageNorToolsDeclareAny() {
         var incus = mock(IncusClient.class);
-        var container = new Container(incus, "test");
+        var container = Container.forBuildSteps(incus, "test");
 
         var imageDef = new ImageDef();
         imageDef.setName("tpl-bare");
@@ -179,7 +179,7 @@ class SkillInstallerTest {
         // in the image. Re-fetching would make a parameter-only rebuild fail whenever the
         // skill source happens to be unreachable.
         var incus = mock(IncusClient.class);
-        var container = new Container(incus, "test");
+        var container = Container.forBuildSteps(incus, "test");
 
         var imageDef = new ImageDef();
         imageDef.setName("tpl-child");
@@ -201,7 +201,7 @@ class SkillInstallerTest {
         var daemon = new dev.incusspawn.incus.FakeIncusDaemon().servesExecs().instance("b", "container", "Running", Map.of());
         var image = new ImageDef();
         image.setSkills(new ImageDef.SkillsDef(null, List.of(catalog.toString())));
-        SkillInstaller.installSkills(new Container(daemon.client(), "b"), image, Map.of(), List.of(),
+        SkillInstaller.installSkills(Container.forBuildSteps(daemon.client(), "b"), image, Map.of(), List.of(),
                 SkillInstaller.ProjectTools.NONE);
         var destination = "/home/agentuser/.agents/skills/hibernate-orm/";
         assertEquals("ORM", daemon.pushedContent("b", destination + "SKILL.md"));
@@ -217,7 +217,7 @@ class SkillInstallerTest {
         var daemon = new dev.incusspawn.incus.FakeIncusDaemon().servesExecs().instance("b", "container", "Running", Map.of());
         var image = new ImageDef();
         image.setSkills(new ImageDef.SkillsDef(null, List.of(link.toString())));
-        SkillInstaller.installSkills(new Container(daemon.client(), "b"), image, Map.of(), List.of(),
+        SkillInstaller.installSkills(Container.forBuildSteps(daemon.client(), "b"), image, Map.of(), List.of(),
                 SkillInstaller.ProjectTools.NONE);
         assertEquals("review", daemon.pushedContent("b", "/home/agentuser/.agents/skills/review/SKILL.md"));
     }
@@ -246,7 +246,7 @@ class SkillInstallerTest {
             var imageDef = new ImageDef();
             imageDef.setName("tpl-x");
 
-            SkillInstaller.installSkills(new Container(incus, "b"), imageDef, Map.of(),
+            SkillInstaller.installSkills(Container.forBuildSteps(incus, "b"), imageDef, Map.of(),
                     List.of(new BuildTools.ResolvedTool("rgctl", toolWithSkills("rgctl", pinned("rgctl")), Map.of())),
                     SkillInstaller.ProjectTools.NONE, github.skills(cache));
 
@@ -267,7 +267,7 @@ class SkillInstallerTest {
             var imageDef = new ImageDef();
             imageDef.setName("tpl-x");
 
-            SkillInstaller.installSkills(new Container(incus, "b"), imageDef, Map.of(),
+            SkillInstaller.installSkills(Container.forBuildSteps(incus, "b"), imageDef, Map.of(),
                     List.of(new BuildTools.ResolvedTool("rgctl", toolWithSkills("rgctl", pinned("rgctl")), Map.of())),
                     SkillInstaller.ProjectTools.NONE, github.skills(cache));
 
@@ -295,7 +295,7 @@ class SkillInstallerTest {
         image.setName("tpl-x");
         image.setSkills(new ImageDef.SkillsDef(null, List.of(catalog.toString())));
 
-        SkillInstaller.installSkills(new Container(incus, "b"), image, Map.of(), List.of(),
+        SkillInstaller.installSkills(Container.forBuildSteps(incus, "b"), image, Map.of(), List.of(),
                 SkillInstaller.ProjectTools.NONE);
 
         // One rm of both, and only then the pushes
@@ -323,7 +323,7 @@ class SkillInstallerTest {
 
             var recording = dev.incusspawn.util.RecordingOutput.during(() ->
                     assertThrows(BuildCommand.BuildFailedException.class, () -> SkillInstaller.installSkills(
-                            new Container(incus, "b"), imageDef, Map.of(),
+                            Container.forBuildSteps(incus, "b"), imageDef, Map.of(),
                             List.of(new BuildTools.ResolvedTool("a", toolWithSkills("a", pinned("rgctl")), Map.of()),
                                     new BuildTools.ResolvedTool("b", toolWithSkills("b", other), Map.of())),
                             SkillInstaller.ProjectTools.NONE, otherGithub.skills(cache))));
@@ -363,7 +363,7 @@ class SkillInstallerTest {
 
         var recording = dev.incusspawn.util.RecordingOutput.during(() ->
                 assertThrows(BuildCommand.BuildFailedException.class, () -> SkillInstaller.installSkills(
-                        new Container(incus, "b"), imageDef, Map.of(),
+                        Container.forBuildSteps(incus, "b"), imageDef, Map.of(),
                         List.of(new BuildTools.ResolvedTool("x", tool, Map.of())),
                         new SkillInstaller.ProjectTools(java.util.Set.of("x"), project))));
         assertTrue(recording.events(dev.incusspawn.util.RecordingOutput.Kind.ERROR).stream()
@@ -385,7 +385,7 @@ class SkillInstallerTest {
 
         var recording = dev.incusspawn.util.RecordingOutput.during(() ->
                 assertThrows(BuildCommand.BuildFailedException.class, () -> SkillInstaller.installSkills(
-                        new Container(incus, "b"), imageDef, Map.of(), List.of(), SkillInstaller.ProjectTools.NONE)));
+                        Container.forBuildSteps(incus, "b"), imageDef, Map.of(), List.of(), SkillInstaller.ProjectTools.NONE)));
         assertTrue(recording.events(dev.incusspawn.util.RecordingOutput.Kind.ERROR).stream()
                 .anyMatch(e -> e.msg().contains("Template 'tpl-project' is project-local")), recording.events().toString());
         verifyNoInteractions(incus);

@@ -172,7 +172,7 @@ class BuildLogTest {
         org.mockito.Mockito.when(incus.execInContainer("c", "agentuser", "./slow"))
                 .thenThrow(new dev.incusspawn.incus.IncusException("exec timed out"));
         var recorded = new java.util.ArrayList<String>();
-        var container = new dev.incusspawn.incus.Container(incus, "c", RecordingOutput.QUIET,
+        var container = dev.incusspawn.incus.Container.forBuildSteps(incus, "c", RecordingOutput.QUIET,
                 (step, command, result, took) -> recorded.add(command + " | " + result.exitCode() + " | " + result.stderr()));
 
         assertThrows(dev.incusspawn.incus.IncusException.class,

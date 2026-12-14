@@ -37,7 +37,7 @@ class HostResourceNotesTest {
     private Path project;
     private MockedStatic<Platform> platform;
     private final IncusClient incus = mock(IncusClient.class);
-    private final Container build = new Container(incus, "b");
+    private final Container build = Container.forBuildSteps(incus, "b");
 
     @BeforeEach
     void setUp() throws IOException {

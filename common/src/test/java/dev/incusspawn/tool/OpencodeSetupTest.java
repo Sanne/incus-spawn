@@ -43,7 +43,7 @@ class OpencodeSetupTest {
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
         when(incus.execInContainer(anyString(), anyString(), anyString())).thenReturn(OK);
 
-        new OpencodeSetup().install(new Container(incus, CONTAINER), resolved(Map.of()));
+        new OpencodeSetup().install(Container.forBuildSteps(incus, CONTAINER), resolved(Map.of()));
 
         var order = inOrder(incus);
         order.verify(incus).shellExec(eq(CONTAINER),
@@ -65,7 +65,7 @@ class OpencodeSetupTest {
                 .thenReturn(new IncusClient.ExecResult(1, "", "It seems your package manager failed"));
 
         var e = assertThrows(IncusException.class,
-                () -> new OpencodeSetup().install(new Container(incus, CONTAINER), resolved(Map.of())));
+                () -> new OpencodeSetup().install(Container.forBuildSteps(incus, CONTAINER), resolved(Map.of())));
         assertTrue(e.getMessage().contains("Failed to install opencode's binary"), e.getMessage());
     }
 
@@ -230,7 +230,7 @@ class OpencodeSetupTest {
         var incus = mock(IncusClient.class);
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
 
-        new OpencodeSetup().reconfigure(new Container(incus, CONTAINER), resolved(Map.of("model", "claude-opus-5-5")));
+        new OpencodeSetup().reconfigure(Container.forBuildSteps(incus, CONTAINER), resolved(Map.of("model", "claude-opus-5-5")));
 
         verify(incus).shellExec(eq(CONTAINER), eq("sh"), eq("-c"), argThat(arg ->
                 arg.contains("/home/agentuser/.config/opencode/opencode.json")

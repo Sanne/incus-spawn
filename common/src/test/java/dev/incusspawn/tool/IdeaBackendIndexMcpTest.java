@@ -110,7 +110,7 @@ class IdeaBackendIndexMcpTest {
         when(incus.getInstanceArchitecture(CONTAINER)).thenReturn("x86_64");
         when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
         when(incus.execInContainer(anyString(), anyString(), anyString())).thenReturn(OK);
-        new YamlToolSetup(def).install(new Container(incus, CONTAINER), params);
+        new YamlToolSetup(def).install(Container.forBuildSteps(incus, CONTAINER), params);
         var scripts = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(incus, atLeastOnce()).execInContainer(eq(CONTAINER), eq("agentuser"), scripts.capture());
         var step = scripts.getAllValues().stream().filter(s -> s.contains("index-mcp")).findFirst().orElseThrow();

@@ -133,7 +133,7 @@ class BuildPipelineSmokeTest {
                 "{ printf '#!/bin/sh\\nexec /bin/sh \"$@\"\\n' > /usr/local/bin/bash " +
                 "&& chmod +x /usr/local/bin/bash; }");
 
-        var container = new Container(client, BASE);
+        var container = Container.forBuildSteps(client, BASE);
         container.runAsUser("agentuser",
                 "echo build-step-ran > /home/agentuser/build-marker.txt",
                 "User-level build step should succeed");
@@ -199,7 +199,7 @@ class BuildPipelineSmokeTest {
 
         // 4. Additional tool setup via runAsUser (simulates derived image tools)
         System.out.println("Step 3: runAsUser (derived tool setup)...");
-        var container = new Container(client, DERIVED);
+        var container = Container.forBuildSteps(client, DERIVED);
         container.runAsUser("agentuser",
                 "echo derived-tool-installed >> /home/agentuser/derived-marker.txt",
                 "Derived user-level setup should succeed");

@@ -95,7 +95,7 @@ class JsonFileMergeTest {
         when(incus.shellExec(eq(CONTAINER), eq("sh"), eq("-c"), eq(Container.READ_IF_PRESENT), eq("sh"), eq(PATH)))
                 .thenReturn(new IncusClient.ExecResult(0, "{\"providers\": {\"theirs\": {}}}", ""));
 
-        new YamlToolSetup(tool()).install(new Container(incus, CONTAINER), Map.of("id", "mine"));
+        new YamlToolSetup(tool()).install(Container.forBuildSteps(incus, CONTAINER), Map.of("id", "mine"));
 
         verify(incus).shellExec(CONTAINER, "sh", "-c", Container.READ_IF_PRESENT, "sh", PATH);
         verify(incus).shellExec(eq(CONTAINER), eq("sh"), eq("-c"), argThat((String script) -> script.startsWith("mkdir -p")
@@ -109,7 +109,7 @@ class JsonFileMergeTest {
         when(incus.shellExec(eq(CONTAINER), eq("sh"), eq("-c"), eq(Container.READ_IF_PRESENT), eq("sh"), eq(PATH)))
                 .thenReturn(new IncusClient.ExecResult(Container.ABSENT, "", ""));
 
-        new YamlToolSetup(tool()).install(new Container(incus, CONTAINER), Map.of("id", "mine"));
+        new YamlToolSetup(tool()).install(Container.forBuildSteps(incus, CONTAINER), Map.of("id", "mine"));
 
         verify(incus).shellExec(eq(CONTAINER), eq("sh"), eq("-c"), argThat((String script) -> script.startsWith("mkdir -p")
                 && !script.contains("theirs") && script.contains("\"mine\"")));
@@ -122,7 +122,7 @@ class JsonFileMergeTest {
                 .thenReturn(new IncusClient.ExecResult(0, "providers = 1\n", ""));
 
         var e = assertThrows(IncusException.class,
-                () -> new YamlToolSetup(tool()).install(new Container(incus, CONTAINER), Map.of("id", "mine")));
+                () -> new YamlToolSetup(tool()).install(Container.forBuildSteps(incus, CONTAINER), Map.of("id", "mine")));
 
         assertTrue(e.getMessage().contains(PATH + ", which it merges into, is not valid JSON"), e.getMessage());
         verify(incus, never()).shellExec(eq(CONTAINER), eq("sh"), eq("-c"), startsWith("mkdir -p"));

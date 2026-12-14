@@ -82,7 +82,7 @@ class RepoClonerHostSourceTest {
             }
         };
         var preparation = new GitPreparation(tmp.resolve("cache"), GitCacheConfig.DEFAULT, GitTransferConfig.DEFAULT);
-        new RepoCloner(incus, preparation).prepareOne(new Container(incus, "test"), repo, planned, states, 0,
+        new RepoCloner(incus, preparation).prepareOne(Container.forBuildSteps(incus, "test"), repo, planned, states, 0,
                 new AtomicBoolean(), new java.util.concurrent.Semaphore(1), new java.util.concurrent.CountDownLatch(0), mounts);
         return states.get(0);
     }
@@ -167,7 +167,7 @@ class RepoClonerHostSourceTest {
         def.setRepos(List.of(repo));
         var incus = RepoClonerTest.guest();
         assertThrows(dev.incusspawn.incus.IncusException.class, () -> new RepoCloner(incus).cloneRepos(
-                new Container(incus, "test"), def, java.util.Map.of(), dev.incusspawn.incus.MachineType.CONTAINER));
+                Container.forBuildSteps(incus, "test"), def, java.util.Map.of(), dev.incusspawn.incus.MachineType.CONTAINER));
         verifyNoInteractions(incus);
     }
 
@@ -206,7 +206,7 @@ class RepoClonerHostSourceTest {
         var def = new ImageDef();
         def.setName("tpl-private");
         def.setRepos(List.of(repo));
-        new RepoCloner(incus).cloneRepos(new Container(incus, "test"), def, java.util.Map.of(), type);
+        new RepoCloner(incus).cloneRepos(Container.forBuildSteps(incus, "test"), def, java.util.Map.of(), type);
         var stamp = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(incus).configSet(eq("test"), eq(dev.incusspawn.incus.Metadata.HOST_REPOSITORIES), stamp.capture());
         assertEquals(java.util.Map.of(guest.toString(), host.toRealPath().toString()),

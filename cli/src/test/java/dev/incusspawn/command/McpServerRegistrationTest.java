@@ -82,7 +82,7 @@ class McpServerRegistrationTest {
                 new BuildTools.ResolvedTool("codex", new CodexSetup(), Map.of()),
                 new BuildTools.ResolvedTool("pi", new PiSetup(), Map.of()));
 
-        McpServerRegistration.register(new Container(incus, "test"), template(), Map.of(), tools);
+        McpServerRegistration.register(Container.forBuildSteps(incus, "test"), template(), Map.of(), tools);
 
         var scripts = asAgent(incus);
         assertEquals(3, scripts.size(), scripts.toString());
@@ -101,7 +101,7 @@ class McpServerRegistrationTest {
         var incus = incus("claude old\nclaude srv\n", "");
         var tools = List.of(server(), new BuildTools.ResolvedTool("claude", new ClaudeSetup(), Map.of()));
 
-        McpServerRegistration.register(new Container(incus, "test"), new ImageDef(), Map.of(), tools);
+        McpServerRegistration.register(Container.forBuildSteps(incus, "test"), new ImageDef(), Map.of(), tools);
 
         var script = asAgent(incus).getFirst();
         assertTrue(script.contains("claude mcp remove --scope user 'old'"), script);
@@ -136,7 +136,7 @@ class McpServerRegistrationTest {
                 new BuildTools.ResolvedTool("claude", new ClaudeSetup(), Map.of()));
 
         var output = dev.incusspawn.util.RecordingOutput.during(() ->
-                McpServerRegistration.register(new Container(incus, "test"), new ImageDef(), Map.of(), tools));
+                McpServerRegistration.register(Container.forBuildSteps(incus, "test"), new ImageDef(), Map.of(), tools));
 
         assertEquals(List.of("[] stale [srv, gone]"), applied, "what isx recorded for it goes, nothing else");
         assertTrue(output.events().stream().anyMatch(e -> e.kind() == dev.incusspawn.util.RecordingOutput.Kind.WARN
@@ -154,7 +154,7 @@ class McpServerRegistrationTest {
         var tools = List.of(server(), new BuildTools.ResolvedTool("claude", new ClaudeSetup(), Map.of()));
 
         var e = assertThrows(IncusException.class,
-                () -> McpServerRegistration.register(new Container(incus, "test"), new ImageDef(), Map.of(), tools));
+                () -> McpServerRegistration.register(Container.forBuildSteps(incus, "test"), new ImageDef(), Map.of(), tools));
         assertTrue(e.getMessage().contains("runs 'srv-bin', which is not on agentuser's PATH"), e.getMessage());
         assertTrue(asAgentOrNone(incus).isEmpty(), "nothing is registered");
     }
@@ -169,14 +169,14 @@ class McpServerRegistrationTest {
     @Test
     void withoutAnAgentNothingRuns() throws Exception {
         var incus = incus(null, "");
-        McpServerRegistration.register(new Container(incus, "test"), new ImageDef(), Map.of(), List.of(server()));
+        McpServerRegistration.register(Container.forBuildSteps(incus, "test"), new ImageDef(), Map.of(), List.of(server()));
         verifyNoInteractions(incus);
     }
 
     @Test
     void aTemplateWithAgentsAndNoServersCostsOneRead() {
         var incus = incus(null, "");
-        McpServerRegistration.register(new Container(incus, "test"), new ImageDef(), Map.of(),
+        McpServerRegistration.register(Container.forBuildSteps(incus, "test"), new ImageDef(), Map.of(),
                 List.of(new BuildTools.ResolvedTool("claude", new ClaudeSetup(), Map.of())));
         verify(incus).shellExec("test", "cat", McpServerRegistration.RECORD);
         verifyNoMoreInteractions(incus);
@@ -242,7 +242,7 @@ class McpServerRegistrationTest {
                     taken: { host: registry.npmjs.org, accessKey: key-taken }
                 """);
         var incus = incus(null, "");
-        McpServerRegistration.register(new Container(incus, "test"), new ImageDef(), Map.of(), List.of(
+        McpServerRegistration.register(Container.forBuildSteps(incus, "test"), new ImageDef(), Map.of(), List.of(
                 new BuildTools.ResolvedTool("develocity", yamlTool(yaml), Map.of()),
                 new BuildTools.ResolvedTool("claude", new ClaudeSetup(), Map.of())));
 
