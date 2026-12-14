@@ -112,6 +112,8 @@ Shared dnf flags live in `DNF_BASE_OPTS` (built via `dnfCommand(...)`): `keepcac
 `runDnf` takes the build's `GuestFlushes`, whose first transaction preloads libeatmydata into every command isx then runs as root, through `environment.LD_PRELOAD` on the build instance.
 Every way a build ends calls `GuestFlushes.restore` as its last command in the guest, or `clearPreload` on an instance it keeps, so no template or instance a person uses keeps the preload.
 A new build path or a new end of one does the same; `GuestFlushesTest` pins the order in both build paths, and `BuildCommandTest` the promotion's.
+`isx update-all` and `isx project update` drop the guest's flushes from their `dnf update` on (`GuestUpdate.system`), for every command they then run as root (#3207).
+They give the guest's flushes back with `GuestUpdate.restoreFlushes` once every step succeeded, so the copy is swapped in only after it (`UpdateAllCommandTest`, `ProjectCommandTest`).
 
 **Shared DNF cache volume**: builds of **both** instance types mount the `dnf-cache` custom volume at `/var/cache/libdnf5` (`mountDnfCache`) -- containers via bind mount, VMs via virtiofs.
 Do not reintroduce a VM exclusion: without the volume every VM build re-downloads full repo metadata.

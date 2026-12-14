@@ -270,13 +270,14 @@ public class ProjectCommand extends BaseCommand {
         /** Runs the update's steps in {@code copy}, adding each that failed to {@code failedSteps}. */
         private static void runSteps(IncusClient incus, String copy, ProjectConfig projectConfig, List<String> failedSteps) {
             var machineType = incus.machineType(copy);
+            var flushes = GuestUpdate.flushes(incus, copy, machineType);
             try (var credentials = BuildAccounts.project(incus, copy)) {
                 credentials.start(machineType);
                 // Every step below needs the network: without one, each would only fail the same way
                 if (!GuestUpdate.network(incus, copy, machineType)) {
                     failedSteps.add("network wait");
                 } else {
-                    if (!GuestUpdate.system(incus, copy)) failedSteps.add("system update");
+                    if (!GuestUpdate.system(incus, copy, flushes)) failedSteps.add("system update");
                     // Update globally installed npm packages (coding tools, etc.)
                     if (!NpmUpdate.run(incus, copy)) failedSteps.add("npm update");
                     // Git fetch in all repos
@@ -288,6 +289,8 @@ public class ProjectCommand extends BaseCommand {
                     }
                 }
                 GuestUpdate.emptyTmp(incus, copy);
+                // The last command in the guest before its cleanup: what the update wrote is on disk before the swap
+                if (failedSteps.isEmpty() && !GuestUpdate.restoreFlushes(flushes)) failedSteps.add("flush to disk");
             }
         }
 

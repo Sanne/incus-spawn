@@ -178,6 +178,27 @@ class ProjectCommandTest {
         order.verify(incus).shellExec(BUILD, "dnf", "update", "-y");
     }
 
+    /** #3207: as update-all's, the system update skips the guest's flushes, given back before the swap. */
+    @Test
+    void updateSkipsTheGuestsFlushesInItsSystemUpdate() {
+        var incus = parentWhoseGuestAnswers(OK);
+        assertEquals(0, create(incus, config(null)));
+        doReturn(new IncusClient.ExecResult(0, "installed\n", ""))
+                .when(incus).shellExec(BUILD, "sh", "-c", GuestFlushes.INSTALL);
+
+        var update = new ProjectCommand.Update();
+        update.name = NAME;
+        RecordingOutput.during(() -> assertEquals(0, update.update(incus, config(null))));
+
+        var order = inOrder(incus);
+        order.verify(incus).configSet(BUILD, GuestFlushes.PRELOAD_KEY, GuestFlushes.LIBRARY);
+        order.verify(incus).shellExec(BUILD, "dnf", "update", "-y");
+        order.verify(incus).configUnset(BUILD, GuestFlushes.PRELOAD_KEY);
+        order.verify(incus).shellExec(BUILD, "sh", "-c", "rpm -e --quiet libeatmydata 2>/dev/null; mountpoint -q /var/cache/libdnf5 || rm -f /var/cache/libdnf5/*/packages/libeatmydata-*.rpm; sync -f /");
+        order.verify(incus).stop(BUILD);
+        assertFalse(incus.instanceMetadata(NAME).path("config").has(GuestFlushes.PRELOAD_KEY));
+    }
+
     @Test
     void projectCreateAndUpdateAuthenticateThenRevokeWithoutLosingAccountRestrictions() {
         var incus = preparedClient(false);

@@ -36,7 +36,7 @@ Some come from isx at build time, some from the `tpl-minimal` template, and some
 | A system Git credential helper for `https://github.com` | Plain Git presents the instance's GitHub proof token, which the proxy swaps for the real token, even outside a login shell | `/etc/gitconfig`, written when isx gives an instance its credentials and by the `gh` tool |
 | With GitHub Enterprise Server, a system Git credential helper for the server, and the server and github.com in gh's hosts | Plain Git presents the instance's proof token to the server its account names, and gh knows both hosts without a token stored for either | `/etc/gitconfig` and `~/.config/gh/hosts.yml`, written by the `gh-enterprise` tool |
 | With `git-identity` in `config.yaml`, a system Git identity | Agents with no GitHub account have a name to commit under; a GitHub account's identity in `~/.gitconfig` overrides it | `/etc/gitconfig`, written by the build |
-| `dnf history` lists `libeatmydata` installed by the build, though the package is gone | The build's package installs skip their disk flushes, and the build removes the library before it ends | build-time `dnf`, removed with `rpm -e` |
+| `dnf history` lists `libeatmydata` installed by the build or an update, though the package is gone | Their package installs skip their disk flushes, and each removes the library it installed before it ends | build-time `dnf`, removed with `rpm -e` |
 | The root is mounted `noatime` | Reading a file in a branch does not write its metadata to the branch's disk | a VM's `/etc/fstab`, a container's `raw.lxc` mount hook, run by the host |
 | A VM's `dnf` refuses kernel packages | The VM boots the image's own kernel | `/etc/dnf/libdnf5.conf.d/isx-kernel.conf` |
 
@@ -282,12 +282,13 @@ So `dnf copr` and the other plugin commands are missing at first.
 When a template enables a COPR repository, isx first installs dnf's copr plugin, from `dnf5-plugins`.
 Inside an instance, `sudo dnf install 'dnf5-command(copr)'` adds it by hand.
 
-## Package installs during a build
+## Package installs during a build or an update
 
 A build installs packages without waiting for each write to reach the disk, which is faster on a slow disk.
 It installs `libeatmydata` for that and loads it only into the commands the build runs.
+`isx update-all` and `isx project update` do the same, from their system update until just before they end.
 
-Before the build ends, it removes the library and flushes the instance's disk.
+Before the build or the update ends, it removes the library and flushes the instance's disk.
 So an instance does not load it, and keeps every flush a stock Fedora makes.
 The library stays when the template asks for it, or a package it installs needs it.
 

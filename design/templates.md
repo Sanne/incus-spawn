@@ -927,12 +927,22 @@ A build that runs no dnf transaction, such as a layer with no packages, does not
 When the library cannot be installed, the build goes on with its flushes and says so in a note.
 
 The build's last command in the guest gives the flushes back.
-It unsets the key, removes the library when this build installed it, and flushes the guest's filesystem from a new command, without the preload: `sync -f /` in a container, which reaches the pool's filesystem, and `sync` in a VM, whose kernel then flushes its disks.
+It unsets the key, removes the library and the copy dnf cached of it when this build installed it, and flushes the guest's filesystem from a new command, without the preload: `sync -f /` in a container, which reaches the pool's filesystem, and `sync` in a VM, whose kernel then flushes its disks.
 A failure of either fails the build, so a template never keeps the preload, and never counts as built with writes that may not be on the disk.
 A failed build kept as an instance has the key taken off too, since a person may use it.
 The library stays when the template's chain or its tools name it in any form: by name, arch, version, glob, path or provide.
 It is removed with `rpm -e`, which leaves it in place when a package installed later needs it, where `dnf remove` would remove that package too.
 dnf installs it without weak dependencies, since its weak dependency, the `eatmydata` script, needs it and so would keep it.
+
+`isx update-all` and `isx project update` drop the guest's flushes the same way, from their `dnf update` on (#3207).
+As in a build, every command isx runs in the update's copy as root from then until the flushes come back skips them: the `dnf update`, npm's global update, root's run of `isx-trust` after the prime commands and the `/tmp` cleanup.
+The update's commands run as the user through `su -`, its `git fetch`, prime commands and a project's pre-build, start from a clean environment and keep their flushes.
+The reason holds for them too: an update runs in a copy that replaces the template only once every step succeeded, so a failed update is thrown away (design/accounts.md "An update builds a new template").
+Once every step succeeded, the update's last command in the guest before its credential cleanup gives the flushes back, as a build's does.
+A failed update's copy is deleted with its preload, never kept as an instance a person uses.
+One whose delete fails stays under the build's temporary name, which listings hide, until the next update deletes it.
+The library goes when the update installed it, since the template it copied did not have it.
+What an update saves depends on how many packages its `dnf update` touches, which has not been measured.
 
 The proposal was a `sync -f` on the pool after the build's stop, which the bench measured at under a tenth of a second.
 isx runs as the user, who cannot open the pool's mount, and on macOS the pool is inside the Incus VM, so the flush runs inside the guest before the stop instead.

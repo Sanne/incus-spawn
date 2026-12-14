@@ -169,6 +169,7 @@ public class UpdateAllCommand extends BaseCommand {
         // Stopped however the update ends, even when its start failed: only a stopped copy is swapped in
         boolean stopped;
         boolean answered = false;
+        var flushes = GuestUpdate.flushes(incus, copy, machineType);
         try {
             // Pinned, filtered and granted its accounts as a build is, since it runs the same prime commands (#1743)
             var started = InstanceLifecycle.startTemplate(incus, copy, read, BuildOutput.bound());
@@ -182,7 +183,7 @@ public class UpdateAllCommand extends BaseCommand {
             } else if (!GuestUpdate.network(incus, copy, machineType)) {
                 failedSteps.add("network waits");
             } else {
-                if (!GuestUpdate.system(incus, copy)) failedSteps.add("system updates");
+                if (!GuestUpdate.system(incus, copy, flushes)) failedSteps.add("system updates");
                 // Update globally installed npm packages (coding tools, etc.)
                 if (!NpmUpdate.run(incus, copy)) failedSteps.add("npm updates");
                 // Git fetch in all repos (for project images)
@@ -192,6 +193,8 @@ public class UpdateAllCommand extends BaseCommand {
                 primesSkipped[0] = primeResult.skipped;
             }
             GuestUpdate.emptyTmp(incus, copy);
+            // The last command in the guest before its cleanup: what the update wrote is on disk before the swap
+            if (failedSteps.isEmpty() && !GuestUpdate.restoreFlushes(flushes)) failedSteps.add("flushes to disk");
         } finally {
             // Before the stop, and whether or not the grant reached Incus: its write may have
             failedSteps.addAll(revokeGrant(incus, copy, answered));
