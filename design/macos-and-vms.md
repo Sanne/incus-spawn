@@ -429,6 +429,8 @@ So the code that decides when a connection ends is the same in both places.
   The relay's own pending buffer is unchanged: it is allocated only while a write would block, and the launcher's memory measured the same at every socket size.
   `testAClientThatIsSlowToReadHasRoomQueuedForIt` holds the direction toward the client to that: a guest gets about 80 KiB out to a client that has stopped reading, where it got 24 KiB at 8 KiB.
   Measured through the tunnel, Incus sets a download's pace, and an upload ran at about half a download's rate before it reached the forwarder (docs/dev/PERFORMANCE-NOTES.md "What caps a transfer through the Mac's tunnel (issue #3173)"), until the framework's descriptor got its chunk of send buffer (#3198).
+  Incus's own share is the CPU its file API spends per SFTP packet, not isx's requests, and the VM has few vCPUs to spend it on.
+  So the appliance's incusd sends larger packets (`appliance/incus/0028`, appliance/DESIGN.md "Incus backports"; docs/dev/PERFORMANCE-NOTES.md "How isx uses Incus on the transfer path (issue #3199)").
   A 64 KiB send buffer on the client saved the launcher 16 to 28% of its CPU on an upload without making it faster through Incus, so isx sets one on its own sockets ("macOS vsock robustness").
 - **The accept loop does not end on an error.**
   It retries `EINTR` and `ECONNABORTED` at once.

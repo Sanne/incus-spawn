@@ -2601,3 +2601,75 @@ Throughput in MiB/s, launcher CPU in ms per GiB, guest CPU as a share of one CPU
 - **Item 4, virtio-fs.**
   A 1 GiB file of random bytes in the home share read in the guest at 5.5 to 6.6 GB/s with `dd bs=1M`, the guest's page cache dropped before each of six reads; the file had just been written, so the Mac's page cache held it.
   That is about four times a download through vsock, for the read-only route around the tunnel that item 4 names.
+
+## How isx uses Incus on the transfer path (issue #3199)
+
+Before anything bypasses Incus, this audit checks whether isx, or the appliance's configuration of Incus, is what costs a transfer through Incus its rate ("What caps a transfer through the Mac's tunnel (issue #3173)").
+The Linux rounds were measured 2026-12-14 in an isx container (32 cores, 51 GiB, Fedora 45, kernel 7.3.8), on a nested Incus whose `default` pool is btrfs on the host's disk, mounted `compress=zstd:1,discard=async,commit=300` as the appliance mounts its data disk.
+The host was shared, with a load average of 2 to 6, so a range's low end is another tenant's work.
+The incusd was Fedora's 6.23 package, then 7.0.2 built from source with the appliance's patches `appliance/incus/0001` to `0027`, the incusd the Mac runs.
+The container was a plain Fedora 45 one, and every transfer moved 1 GiB of random bytes, which btrfs does not compress.
+`bench/incus-transfer.py` drives every route but isx's own: five rounds, the routes' order rotating, four transfers a route and round with the first dropped, so a cell is the median of 15 and their range.
+With `CPU_CMD`, it also reads the CPU of every `incusd` process, the `forkfile` helper included, around each transfer.
+Where two incusd builds are compared, they took turns in five rounds, incusd and the container restarted at each turn.
+The Mac rounds, through the tunnel with and without `0028`, are the macOS handoff on #3199 and are not in this section yet.
+
+Every route, on Fedora's incusd 6.23, MiB/s:
+
+| route | upload | download |
+|---|---|---|
+| files API, `Content-Length` (isx's request) | 1248 (671-1312) | 1318 (972-1353) |
+| files API, chunked | 1228 (641-1275) | |
+| `/sftp`, one 32 KiB request at a time | 897 (565-957) | 1239 (1155-1329) |
+| `/sftp`, 16 requests of 32 KiB in flight | 2375 (939-2652) | 4585 (3792-4902) |
+| `/sftp`, 64 requests of 32 KiB in flight | 2538 (967-2741) | |
+| `/sftp`, 16 requests of 128 KiB in flight | 2911 (1091-3541) | |
+| exec stdin or stdout, `incus exec ... cat` | 1058 (660-1109) | 4473 (4123-4778) |
+
+The appliance's incusd 7.0.2, against the same build with `0028`, which sets the file API's SFTP packet to 128 KiB:
+
+| 1 GiB | 7.0.2 | 7.0.2 and `0028` |
+|---|---|---|
+| files API upload, MiB/s | 1252 (705-1307) | 2049 (1503-2482) |
+| incusd CPU per GiB uploaded, ms | 1490 (1430-1570) | 730 (700-810) |
+| files API download, MiB/s | 1284 (513-1376) | 1241 (706-1379) |
+| incusd CPU per GiB downloaded, ms | 1860 (1780-2160) | 1880 (1790-2130) |
+| `/sftp` upload, 16 of 128 KiB in flight, incusd CPU per GiB, ms | 600 (580-670) | 630 (590-710) |
+| isx's `IncusApi.filePush`, MiB/s | 1066 (468-1243) | 2140 (1139-2434) |
+| isx's `IncusApi.filePushDirectory`, 256 files of 4 MiB, MiB/s | 1342 (1073-1574) | 1426 (655-1542) |
+
+The download and the isx rows are separate runs of the same shape.
+The isx rows ran the JVM build of `main` at `04628e8e5` from a test class, 15 transfers each.
+
+Reading it, item by item:
+
+- **1. isx's requests on the transfer path are not what costs the rate.**
+  `IncusApi.filePush` sends one `POST /1.0/instances/<i>/files` with a `Content-Length` and the ownership and mode headers, and streams the file with `transferTo`, which is `sendfile` on Linux (`UnixSocketTransport.writeRequestFromFile`).
+  A chunked body measured the same, and `filePush` ran at the files API's rate, so neither the request shape nor isx's write size moves it.
+  isx has no pull: it never reads a file back through the files API.
+  A directory push of at least `IncusApi.TAR_MIN_ENTRIES` entries is one exec of `tar` (`IncusApi.pushedAsTar`, "A directory push as one tar stream"); a smaller one is a `mkdir` and then one request per entry.
+  The exec's stdin goes in frames of `STDIN_CHUNK`, chosen on the Mac in #3044.
+- **2. The files API is the slowest way into a container but one, and the cost is inside incusd.**
+  Incus serves a file request through an SFTP client of its own, connected to the container's `forkfile` server (`fileSFTPPost` and `fileSFTPGet` in `cmd/incusd/instance_file.go`).
+  That client is left at pkg/sftp's 32 KiB packet and writes one packet at a time.
+  A profile of the upload showed incusd's time in system call entry, wakeups and socket copies, not in btrfs.
+  The raw `/sftp` endpoint, with several requests in flight, ran about twice as fast as the files API for an upload and three and a half times for a download.
+  The exec stream was slower than the files API for an upload and as fast as `/sftp` for a download.
+  A custom storage volume import (`incus storage volume import default <file> <name> --type=iso`) took 1 GiB at 2313 to 2566 MiB/s in four runs, but it makes a volume to attach, not a file in the container, so it is no route for a push.
+  The packet size is what costs the files API, not the wait for each reply.
+  pkg/sftp's concurrent writes (`UseConcurrentWrites`) in incusd's client measured no change on 6.23: 1264 MiB/s (574-1316) against 1203 (382-1293).
+  128 KiB packets, the size the `forkfile` server already sends and the `incus` client already uses, doubled the upload and halved incusd's CPU per GiB: 2414 MiB/s (1767-2585) against 1202, 700 ms against 1480; concurrent writes on top added nothing (2277 MiB/s).
+  The appliance's incusd now carries that as `appliance/incus/0028` (appliance/DESIGN.md "Incus backports").
+  It changes nothing for a download, whose copy reads 32 KiB at a time through `http.ServeContent`, and nothing for the tar route, which writes through exec.
+- **3. Incus does no `fsync`, temporary file or rename per push, and the pool's options cost nothing measurable here.**
+  `fileSFTPPost` opens the path with `O_TRUNC`, copies, and sets the mode and owner only when the file did not exist; the `forkfile` server writes in place.
+  The appliance mounts its data disk `noatime,commit=300,compress=zstd:1,discard=async` (`appliance/root/etc/init.d/rcS`), as this host's pool is mounted.
+  Zeros, which btrfs compresses, pushed at 2589 and 2167 MiB/s in two runs against 2064 and 2133 for random bytes, at the same incusd CPU, with `0028`: writeback compresses after the push returns.
+  On a two-vCPU VM that writeback competes with the next transfer, which this host's 32 cores cannot show.
+- **4. The appliance's incusd has no setting that changes the file path.**
+  Incus has no server option for the file API's packet size or concurrency.
+  `rcS` starts `incusd` without `--verbose` or `--debug`, so a file request logs nothing, and its lifecycle event goes only to event listeners.
+  Go sizes `GOMAXPROCS` to the VM's two vCPUs by itself.
+- **5. No newer Incus changes the file path.**
+  From 7.0.2 to 7.7.0, `instance_file.go` only gained bounds on a directory listing and a symlink target, pkg/sftp moved from 1.13.11 to 1.13.13, and `main` on 2026-12-13 still makes the client with the default packet.
+  The `forkfile` server of `appliance/incus/0024` already sends 128 KiB, so `0028` applies to it as it stands.

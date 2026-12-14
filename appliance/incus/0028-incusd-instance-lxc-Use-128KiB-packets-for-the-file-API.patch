@@ -1,0 +1,52 @@
+Not a backport: isx's own change, for the appliance (Sanne/incus-spawn#3199). incusd's file API
+reaches a container through an SFTP client left at pkg/sftp's 32 KiB default packet, and each
+packet costs incusd and forkfile several system calls, so a push spent most of its CPU on them.
+With 128 KiB packets, the size the forkfile server already sends and the incus client already
+uses, a 1 GiB push cost incusd 730 ms of CPU instead of 1490 and ran at 2049 MiB/s instead of
+1252, measured on a Linux host with this incusd (docs/dev/PERFORMANCE-NOTES.md "How isx uses
+Incus on the transfer path (issue #3199)"). The VM isx starts has few vCPUs, so that CPU is what
+a push through the Mac's tunnel waits on. Remove this file once INCUS_VERSION is a release that
+sets the packet size itself.
+
+From 21e79a9ab8a274f56ab241712558cee2392f5a6f Mon Sep 17 00:00:00 2001
+From: Sanne's AI assistant <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 07:54:36 +0000
+Subject: [PATCH] incusd/instance/lxc: Use 128KiB packets for the file API's
+ SFTP client
+
+The file API (GET, POST of /1.0/instances/<name>/files) reaches a container's
+filesystem through an SFTP client of its own, connected to the forkfile server.
+That client was left at pkg/sftp's 32KiB default packet, while the server
+already sends up to 128KiB (WithRSMaxTxPacket), and the incus client's own SFTP
+connection already uses 128KiB.
+
+Each packet costs incusd and forkfile several system calls and wakeups, so a
+file push spent most of its time on them: pushing 1GiB took incusd and forkfile
+about 1.5s of CPU. With 128KiB packets it takes about 0.73s, and the push runs
+about 60% faster on an otherwise idle host.
+
+Signed-off-by: Sanne's AI assistant <noreply@anthropic.com>
+---
+ internal/server/instance/drivers/driver_lxc.go | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/internal/server/instance/drivers/driver_lxc.go b/internal/server/instance/drivers/driver_lxc.go
+index 37e22eeb2..9b509f5c0 100644
+--- a/internal/server/instance/drivers/driver_lxc.go
++++ b/internal/server/instance/drivers/driver_lxc.go
+@@ -8208,8 +8208,10 @@ func (d *lxc) FileSFTP() (*sftp.Client, error) {
+ 		return nil, err
+ 	}
+ 
+-	// Get a SFTP client.
+-	client, err := sftp.NewClientPipe(conn, conn)
++	// Get a SFTP client. The forkfile server sends up to 128KiB per packet, and every
++	// packet costs incusd and forkfile several system calls, so the client's packets are
++	// sized to match rather than left at the package's 32KiB default.
++	client, err := sftp.NewClientPipe(conn, conn, sftp.MaxPacketUnchecked(128*1024))
+ 	if err != nil {
+ 		_ = conn.Close()
+ 		return nil, err
+-- 
+2.56.1
+
