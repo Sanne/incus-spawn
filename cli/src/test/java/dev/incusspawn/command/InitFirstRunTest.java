@@ -1095,19 +1095,28 @@ class InitFirstRunTest {
         IsolatedHome.assertNothingSaved();
     }
 
-    /** For Copilot CLI, the token guide says the token page does not add Copilot Requests (#2537). */
+    /**
+     * For Copilot CLI, the token guide says the token page does not add Copilot Requests (#2537),
+     * and says before the steps that a classic token does not work for it: a person who made a
+     * token for Git and gh learned that isx accepts both kinds.
+     */
     @Test
-    void forCopilotTheTokenGuideNamesCopilotRequests() throws Exception {
+    void forCopilotTheTokenGuideRequiresAFineGrainedTokenWithCopilotRequests() throws Exception {
         var setup = new CredentialSetup();
         setup.forCopilot = true;
         // The agent's own token, Enter goes back to the options, then None for now
         var prompts = ScriptedPrompts.lines("1").secret("").line("2");
 
-        RecordingOutput.during(() -> assertFalse(setup.offerGitHubForAgent(SpawnConfig.load(), prompts, null)));
+        var recorded = RecordingOutput.during(() -> assertFalse(setup.offerGitHubForAgent(SpawnConfig.load(), prompts, null)));
 
         var said = said(prompts);
         assertTrue(said.contains("Copilot CLI also needs \"Copilot Requests\""), said);
         assertFalse(said.contains("create a classic token"), said);
+        // Joined by spaces, so the check does not depend on where the lines wrap
+        var reported = String.join(" ", recorded.lines());
+        assertTrue(reported.contains("Copilot CLI needs the token you paste here to be fine-grained."), reported);
+        assertTrue(reported.contains("A classic token, which isx accepts for Git and gh, does not work for Copilot CLI."), reported);
+        assertFalse(reported.contains("A fine-grained token can change only"), reported);
         IsolatedHome.assertNothingSaved();
     }
 

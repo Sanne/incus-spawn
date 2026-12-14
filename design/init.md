@@ -166,7 +166,10 @@ The address is in the step that uses it: printed under the steps, with "The addr
 Under the steps, the guide says when to create a classic token instead, by what it does: a fine-grained token cannot write to a repository the account only collaborates on (docs/GITHUB.md).
 It names the `repo` scope, since GitHub's classic form starts with no scope selected, and a token without it cannot write there either.
 It gives the reason and not "if you already have one", since which kind fits depends on what the agent must reach, and it says isx accepts both.
-The guide leaves those lines out when Copilot CLI is set up, which ignores a classic token.
+When Copilot CLI is set up, which does not take a classic token, the guide leaves those lines out.
+Its opening lines then say that Copilot CLI needs the pasted token to be fine-grained, and that a classic one, which isx accepts for Git and gh, does not work for it.
+They name the pasted token, since Copilot CLI also takes the token a browser sign-in of `gh` gets (docs/GITHUB.md).
+A person who made a token for Git and gh learned that isx accepts both kinds, so a recommendation alone would not tell them that this time one kind is required.
 What this gives up: many terminals make a plain address clickable anyway, and a click opens it in the person's own account, so only the line above it keeps the person from clicking.
 The address is longer than the frame, so on a terminal narrower than about 175 columns it wraps in the middle of step 2.
 The prompt names every answer it takes: the token, `c` to copy the address to the clipboard, and Enter.
