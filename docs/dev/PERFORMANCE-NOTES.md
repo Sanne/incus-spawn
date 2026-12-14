@@ -2612,7 +2612,7 @@ The container was a plain Fedora 45 one, and every transfer moved 1 GiB of rando
 `bench/incus-transfer.py` drives every route but isx's own: five rounds, the routes' order rotating, four transfers a route and round with the first dropped, so a cell is the median of 15 and their range.
 With `CPU_CMD`, it also reads the CPU of every `incusd` process, the `forkfile` helper included, around each transfer.
 Where two incusd builds are compared, they took turns in five rounds, incusd and the container restarted at each turn.
-The Mac rounds, through the tunnel with and without `0028`, are the macOS handoff on #3199 and are not in this section yet.
+The Mac rounds, through the tunnel with and without `0028`, are at the end of this section ("On the Mac").
 
 Every route, on Fedora's incusd 6.23, MiB/s:
 
@@ -2665,7 +2665,7 @@ Reading it, item by item:
   `fileSFTPPost` opens the path with `O_TRUNC`, copies, and sets the mode and owner only when the file did not exist; the `forkfile` server writes in place.
   The appliance mounts its data disk `noatime,commit=300,compress=zstd:1,discard=async` (`appliance/root/etc/init.d/rcS`), as this host's pool is mounted.
   Zeros, which btrfs compresses, pushed at 2589 and 2167 MiB/s in two runs against 2064 and 2133 for random bytes, at the same incusd CPU, with `0028`: writeback compresses after the push returns.
-  In the Mac's VM, whose vCPUs `VmManager.detectCpus` sets (the Mac's performance cores, or `ISX_VM_CPUS`), that writeback competes with the next transfer, which this host's 32 cores cannot show.
+  In the Mac's VM, whose vCPUs `VmManager.detectCpus` sets (the Mac's performance cores, or `ISX_VM_CPUS`), that writeback competes with the next transfer, which this host's 32 cores cannot show; the Mac rounds measured it ("On the Mac").
 - **4. The appliance's incusd has no setting that changes the file path.**
   Incus has no server option for the file API's packet size or concurrency.
   `rcS` starts `incusd` without `--verbose` or `--debug`, so a file request logs nothing, and its lifecycle event goes only to event listeners.
@@ -2673,3 +2673,44 @@ Reading it, item by item:
 - **5. No newer Incus changes the file path.**
   From 7.0.2 to 7.7.0, `instance_file.go` only gained bounds on a directory listing and a symlink target, pkg/sftp moved from 1.13.11 to 1.13.13, and `main` on 2026-12-13 still makes the client with the default packet.
   The `forkfile` server of `appliance/incus/0024` already sends 128 KiB, so `0028` applies to it as it stands.
+
+**On the Mac.**
+Measured 2026-12-14 on the Mac runner: a Mac18,5 (Apple M6, 16 GiB), macOS 27.2.1, the VM at 2 vCPUs, the Mac's performance cores as `VmManager.detectCpus` counts them with `ISX_VM_CPUS` unset, and 6553 MiB, started by isx from this branch's native build at `d29877ffa`, load average about 3 to 4.
+The appliances were two `appliance-aarch64` artifacts of `build-appliance.yml`: `main`'s at `57c050a9c`, whose appliance inputs are those of this branch's base, with `0001` to `0027`, and this branch's at `d29877ffa`, with `0028`; each boot's `/etc/isx-incus` was read to confirm which.
+Every transfer went through the tunnel, `vm.incus.sock`, to a Fedora 45 container branched from `tpl-minimal`, with the same method as the Linux rounds.
+incusd's CPU was read from the appliance's `/proc` through a privileged container that mounts it, with `bench/incus-transfer.py --cpu-ms incusd`; each read is an `incus exec`, which costs incusd about 25 ms, so every CPU cell below includes about 25 ms of that.
+
+Every route on `main`'s appliance, MiB/s, and incusd's CPU per GiB:
+
+| route | MiB/s | incusd CPU per GiB, ms |
+|---|---|---|
+| files API upload, `Content-Length` (isx's request) | 613 (574-651) | 1010 (930-1100) |
+| files API upload, zeros | 799 (741-909) | 1100 (920-1220) |
+| files API download | 788 (748-854) | 1270 (1160-1350) |
+| `/sftp` upload, one 32 KiB request at a time | 242 (233-261) | 1590 (1450-1760) |
+| `/sftp` upload, 16 requests of 128 KiB in flight | 627 (577-714) | 720 (630-750) |
+| `/sftp` download, 16 requests of 128 KiB in flight | 1284 (1259-1308) | 440 (370-500) |
+
+The zeros row is a separate run of the same shape, with `DATA=zero`.
+
+The two appliances taking turns over five rounds, the VM restarted on its own data disk at each turn:
+
+| 1 GiB | `main` | `main` and `0028` |
+|---|---|---|
+| files API upload, MiB/s | 616 (561-680) | 727 (556-817) |
+| incusd CPU per GiB uploaded, ms | 1000 (910-1110) | 590 (540-640) |
+| files API download, MiB/s | 807 (763-845) | 813 (772-884) |
+| incusd CPU per GiB downloaded, ms | 1230 (1150-1350) | 1200 (1100-1290) |
+| isx's `IncusApi.filePush`, MiB/s | 608 (549-680) | 728 (670-836) |
+| incusd CPU per GiB pushed by isx, ms | 1030 (880-1180) | 560 (520-640) |
+
+The isx rows ran a test class against the JVM build of this branch, in the same five alternating rounds.
+
+- **`0028` holds on the Mac, much smaller in rate than on Linux and nearly as large in CPU.**
+  An upload went 18% faster through the files API and 20% through isx's `filePush`, against 64% and 101% on Linux, and incusd's CPU per GiB fell by 41 to 46%, against 51% on Linux; a download did not change.
+  The patched appliance served every push; the `forkfile` server on aarch64 takes 128 KiB writes.
+- **Through the tunnel incusd is not the only cap on an upload.**
+  The launcher was this branch's, whose base carries #3198's send buffer on the framework's descriptor (#3202); with it, the relay and vsock alone carried an upload at about 1040 MiB/s in that audit's rounds ("How `isx-vm` uses Virtualization.framework on the transfer path (issue #3198)").
+  The `/sftp` route with 16 requests of 128 KiB in flight, the upload that cost incusd the least on `main`'s appliance, uploaded at 627 MiB/s, no faster than the files API's 613 in the same run, while it downloaded at 1284 MiB/s.
+  So after `0028` the files API takes about 70% of what the tunnel carried up in those rounds; this run did not measure the tunnel alone, and what holds the rest back on two vCPUs was not measured here.
+- **Compression does not cost an upload on two vCPUs here:** zeros pushed faster than random bytes, 799 against 613 MiB/s, at about the same incusd CPU, on `main`'s appliance; btrfs compresses in kernel threads, whose CPU that cell does not count.
