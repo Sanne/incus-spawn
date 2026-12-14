@@ -128,6 +128,18 @@ class InitStepOutputTest {
         assertTrue(output.err().contains("at the next reboot"), output.err());
     }
 
+    /** A write that failed is said, rather than the step returning with nothing printed. */
+    @Test
+    void aNetworkManagerSettingThatCouldNotBeWrittenIsWarned(@TempDir Path dir) throws Exception {
+        var init = new FakeInit();
+        init.failing = dev.incusspawn.util.RootFile.NAME;
+        var output = capture(() -> init.host().configureNetworkManager(dir));
+
+        assertEquals(1, init.commands.size(), init.commands.toString());
+        assertTrue(output.err().contains("may take over"), output.err());
+        assertTrue(output.err().contains(dir.resolve("99-unmanaged-veth.conf").toString()), output.err());
+    }
+
     /** firewall-cmd warns on stderr and exits 0 when it removes a rule that is not there. */
     @Test
     void aHostCommandThatSucceedsPrintsNothing() throws Exception {

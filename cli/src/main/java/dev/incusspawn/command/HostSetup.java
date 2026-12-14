@@ -810,7 +810,11 @@ class HostSetup {
         var confFile = confDir.resolve(NM_CONF_FILE);
         if (Files.exists(readDir.resolve(NM_CONF_FILE))) return;
         try {
-            if (installHostFile(NM_CONF, confFile.toString()) != 0) return;
+            if (installHostFile(NM_CONF, confFile.toString()) != 0) {
+                BuildOutput.warn("NetworkManager may take over " + init.machines() + "' devices.",
+                        fit("isx could not write the settings that keep it off them to " + confFile + "."));
+                return;
+            }
             if (runHostQuiet("sudo", "nmcli", "general", "reload") != 0) {
                 BuildOutput.warn("New NetworkManager settings apply at the next reboot.",
                         fit("They keep NetworkManager off the network devices of " + init.machines() + ". isx wrote them to "
