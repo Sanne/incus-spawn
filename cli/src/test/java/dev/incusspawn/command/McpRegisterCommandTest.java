@@ -101,8 +101,10 @@ class McpRegisterCommandTest {
 
     /** The edit, run here against a config.toml in Codex's layout, as Codex finds it through CODEX_HOME. */
     @Test
-    void theTimeoutEditLandsInTheIsxTableOnce(@org.junit.jupiter.api.io.TempDir java.nio.file.Path codexHome) throws Exception {
-        var config = codexHome.resolve("config.toml");
+    void theTimeoutEditLandsInTheIsxTableOnce(@org.junit.jupiter.api.io.TempDir java.nio.file.Path codexHome,
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path dotfiles) throws Exception {
+        // A symlink, as a dotfiles manager keeps it: the edit writes through it and leaves it a link
+        var config = java.nio.file.Files.createSymbolicLink(codexHome.resolve("config.toml"), dotfiles.resolve("codex.toml"));
         var table = "[mcp_servers.isx]\ncommand = \"node\"\n";
         java.nio.file.Files.writeString(config, "[mcp_servers.custom]\nurl = \"u\"\n\n" + table);
         for (int i = 0; i < 2; i++) {
@@ -117,6 +119,7 @@ class McpRegisterCommandTest {
         pb.environment().put("CODEX_HOME", codexHome.toString());
         assertNotEquals(0, pb.inheritIO().start().waitFor(), "a config without the table fails");
         assertEquals("[mcp_servers.custom]\n", java.nio.file.Files.readString(config));
+        assertTrue(java.nio.file.Files.isSymbolicLink(config), "the link is kept");
         try (var left = java.nio.file.Files.list(codexHome)) {
             assertEquals(List.of(config), left.toList(), "no temporary file is left behind");
         }

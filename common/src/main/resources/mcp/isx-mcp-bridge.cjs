@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // A stdio MCP server that forwards to a Streamable HTTP one (#2476), for an agent that reads no
-// variable and runs no header helper in its MCP config (Antigravity CLI). A credential in a file
+// variable and runs no header helper in its MCP config (Antigravity CLI), or that cannot read a
+// header from a file (Codex, for the instance secret). A credential in a file
 // (--header-file) is read when each request is sent, so a rotation reaches the next request. One in
 // a variable (--bearer-env) is the bridge's environment as agy started it, and changes only when
 // agy starts the bridge again.
