@@ -318,7 +318,7 @@ Lifecycle script with subcommands: `start`, `stop`, `status`, `console`.
 
 **Configuration** via environment variables (overrides adaptive defaults):
 - `ISX_VM_DISK` -- disk size (default: `60G`)
-- `ISX_VM_CPUS` -- vCPU count (default: host cores - 2, minimum 1)
+- `ISX_VM_CPUS` -- vCPU count (default: `vm.sh`'s `detect_cpus()`)
 - `ISX_VM_MEMORY` -- memory in MiB (default: 60% of host RAM, minimum 2048)
 - `ISX_GATEWAY` -- Incus bridge gateway IP (default: `10.166.11.1`), passed via kernel cmdline
 - `ISX_MITM_PORT` -- MITM proxy port (default: `18443`), passed via kernel cmdline
