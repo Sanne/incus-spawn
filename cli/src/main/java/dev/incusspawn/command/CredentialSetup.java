@@ -1969,9 +1969,18 @@ class CredentialSetup {
         BuildOutput.gap();
         var account = noAgent ? "the separate" : "the agent's";
         BuildOutput.step("You need a token from " + account + " GitHub account.");
-        // The recommendation comes before the steps, which then hold one path only
-        BuildOutput.step("A fine-grained token can change only the repositories");
-        BuildOutput.step("you pick, so these steps create one.");
+        // The kind comes before the steps, which then hold one path only. For Copilot CLI it is a
+        // requirement, said as one, since a person who made a token for Git and gh learned that
+        // isx accepts both kinds
+        if (forCopilot) {
+            BuildOutput.step("Copilot CLI needs the token you paste here to be");
+            BuildOutput.step("fine-grained. A classic token, which isx accepts for Git");
+            BuildOutput.step("and gh, does not work for Copilot CLI. These steps create");
+            BuildOutput.step("a fine-grained one.");
+        } else {
+            BuildOutput.step("A fine-grained token can change only the repositories");
+            BuildOutput.step("you pick, so these steps create one.");
+        }
         BuildOutput.gap();
         prompts.say("  1. Sign in to GitHub as " + account + " account, in a");
         prompts.say("     private window or another browser profile.");
@@ -1996,7 +2005,7 @@ class CredentialSetup {
         prompts.say("     the token. It starts with github_pat_.");
         BuildOutput.gap();
         if (!forCopilot) {
-            // When to take the other kind, by what it does: Copilot CLI ignores a classic token
+            // When to take the other kind, by what it does: Copilot CLI does not take a classic token
             prompts.say("  A fine-grained token cannot write to a repository the");
             prompts.say(noAgent ? "  account only collaborates on. If instances need that,"
                     : "  account only collaborates on. If the agent needs that,");
