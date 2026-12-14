@@ -53,7 +53,7 @@ final class GuestUpdate {
      * succeeded ({@link TemplateUpdate}), so one that fails is thrown away as a failed build is.
      */
     static GuestFlushes flushes(IncusClient incus, String name, MachineType machineType) {
-        return new GuestFlushes(incus, new Container(incus, name), machineType);
+        return new GuestFlushes(incus, Container.forBuildSteps(incus, name), machineType);
     }
 
     /**
