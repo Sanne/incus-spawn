@@ -140,6 +140,23 @@ class InitStepOutputTest {
         assertTrue(output.err().contains(dir.resolve("99-unmanaged-veth.conf").toString()), output.err());
     }
 
+    /** The btrfs sudoers rule's write that failed is said, with the file, rather than the step ending with nothing said. */
+    @Test
+    @org.junit.jupiter.api.condition.DisabledOnOs(org.junit.jupiter.api.condition.OS.MAC)
+    void aSudoersRuleThatCouldNotBeWrittenIsWarned(@TempDir Path dir) throws Exception {
+        var init = new FakeInit() {
+            @Override Path hostFile(String path) { return dir.resolve(path.substring(1)); }
+        };
+        init.incus = org.mockito.Mockito.mock(dev.incusspawn.incus.IncusClient.class);
+        org.mockito.Mockito.when(init.incus.probeCowPool()).thenReturn(new dev.incusspawn.incus.IncusClient.CowPoolProbe(true, "cow", "btrfs"));
+        init.failing = dev.incusspawn.util.RootFile.NAME;
+        var output = capture(() -> init.host().configureBtrfsUsageAccess());
+
+        assertTrue(init.commands.getLast().contains(dev.incusspawn.util.RootFile.NAME), init.commands.toString());
+        assertTrue(output.err().contains("without shared data"), output.err());
+        assertTrue(output.err().contains("/etc/sudoers.d/incus-spawn-btrfs"), output.err());
+    }
+
     /** firewall-cmd warns on stderr and exits 0 when it removes a rule that is not there. */
     @Test
     void aHostCommandThatSucceedsPrintsNothing() throws Exception {
