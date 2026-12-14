@@ -30,9 +30,10 @@ import java.util.List;
  * address, per-start secret and stamp, so a registration left behind, or one a user adds by
  * hand, reaches nothing an instance without the stamp could not.
  *
- * <p>Root runs the script, and the agent can put its own {@code claude}, {@code pi} or {@code node} first on
- * the PATH they are run from ({@code claude} lives in its home anyway): each only ever runs as
- * the agent, never as root. The marker is root's, so nothing in the guest but this script
+ * <p>Root runs the script, and the agent can put its own {@code claude}, {@code codex}, {@code pi},
+ * {@code node} or {@code sh} (the shell of Codex's timeout edit, {@link #CODEX_TOOL_TIMEOUT_SCRIPT})
+ * first on the PATH they are run from ({@code claude} lives in its home anyway): each only ever
+ * runs as the agent, never as root. The marker is root's, so nothing in the guest but this script
  * decides what isx believes it registered.
  */
 public final class McpClientRegistration {
@@ -129,15 +130,18 @@ public final class McpClientRegistration {
      * {@code config.toml} ({@code CODEX_HOME}, else {@code ~/.codex}, as Codex finds it), right
      * after the table's header, unless the table already has the key: {@code codex mcp add} has no
      * option for it, and an add rewrites the table without it, so it runs after every add, in an
-     * instance as on the host. The file is written in place, so its mode stays and a symlink to it,
-     * such as a dotfiles manager makes on a host, is kept; a file without the table fails, and
-     * changes nothing.
+     * instance as on the host. A symlink to the file, such as a dotfiles manager makes on a host,
+     * is followed, so the link is kept. The new text goes to a copy beside the file, made by
+     * {@code cp -p} under {@code umask 077} so it has the file's mode and is never readable by
+     * others, and is renamed over it, so a killed edit never leaves the file cut short. A file
+     * without the table fails, and changes nothing.
      */
-    public static final String CODEX_TOOL_TIMEOUT_SCRIPT = "f=${CODEX_HOME:-$HOME/.codex}/config.toml; t=$f.isx-$$; "
-            + "awk -v n=" + CODEX_TOOL_TIMEOUT_SECONDS + " '"
+    public static final String CODEX_TOOL_TIMEOUT_SCRIPT = "umask 077; f=${CODEX_HOME:-$HOME/.codex}/config.toml; "
+            + "f=$(realpath \"$f\" 2>/dev/null || printf '%s' \"$f\"); t=$f.isx-$$; "
+            + "cp -p \"$f\" \"$t\" && awk -v n=" + CODEX_TOOL_TIMEOUT_SECONDS + " '"
             + "FNR==NR { if (/^\\[/) m=($0==\"" + CODEX_TABLE + "\"); else if (m && /^[ \\t]*tool_timeout_sec[ \\t]*=/) k=1; next } "
             + "{ print } $0==\"" + CODEX_TABLE + "\" { h=1; if (!k) print \"tool_timeout_sec = \" n } END { exit !h }"
-            + "' \"$f\" \"$f\" > \"$t\" && cat \"$t\" > \"$f\"; r=$?; rm -f \"$t\"; exit $r";
+            + "' \"$f\" \"$f\" > \"$t\" && mv -f \"$t\" \"$f\"; r=$?; rm -f \"$t\"; exit $r";
 
     /** The same per-config checks used by start, combined for the branch diagnostic. */
     static final String ANY_CONFIG_HAS_ENTRY = "{ " + String.join(" || ",

@@ -107,6 +107,9 @@ class McpRegisterCommandTest {
         var config = java.nio.file.Files.createSymbolicLink(codexHome.resolve("config.toml"), dotfiles.resolve("codex.toml"));
         var table = "[mcp_servers.isx]\ncommand = \"node\"\n";
         java.nio.file.Files.writeString(config, "[mcp_servers.custom]\nurl = \"u\"\n\n" + table);
+        // A config that may hold a token is kept private: the copy renamed over it has its mode
+        var owner = java.nio.file.attribute.PosixFilePermissions.fromString("rw-------");
+        java.nio.file.Files.setPosixFilePermissions(config, owner);
         for (int i = 0; i < 2; i++) {
             var pb = new ProcessBuilder("sh", "-c", dev.incusspawn.proxy.McpClientRegistration.CODEX_TOOL_TIMEOUT_SCRIPT);
             pb.environment().put("CODEX_HOME", codexHome.toString());
@@ -114,6 +117,7 @@ class McpRegisterCommandTest {
         }
         assertEquals("[mcp_servers.custom]\nurl = \"u\"\n\n[mcp_servers.isx]\ntool_timeout_sec = 86400\ncommand = \"node\"\n",
                 java.nio.file.Files.readString(config));
+        assertEquals(owner, java.nio.file.Files.getPosixFilePermissions(config), "the mode is kept");
         java.nio.file.Files.writeString(config, "[mcp_servers.custom]\n");
         var pb = new ProcessBuilder("sh", "-c", dev.incusspawn.proxy.McpClientRegistration.CODEX_TOOL_TIMEOUT_SCRIPT);
         pb.environment().put("CODEX_HOME", codexHome.toString());
@@ -122,6 +126,9 @@ class McpRegisterCommandTest {
         assertTrue(java.nio.file.Files.isSymbolicLink(config), "the link is kept");
         try (var left = java.nio.file.Files.list(codexHome)) {
             assertEquals(List.of(config), left.toList(), "no temporary file is left behind");
+        }
+        try (var left = java.nio.file.Files.list(dotfiles)) {
+            assertEquals(List.of(dotfiles.resolve("codex.toml")), left.toList(), "no temporary file is left beside the target");
         }
     }
 
