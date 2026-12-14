@@ -4,8 +4,8 @@ packet costs incusd and forkfile several system calls, so a push spent most of i
 With 128 KiB packets, the size the forkfile server already sends and the incus client already
 uses, a 1 GiB push cost incusd 730 ms of CPU instead of 1490 and ran at 2049 MiB/s instead of
 1252, measured on a Linux host with this incusd (docs/dev/PERFORMANCE-NOTES.md "How isx uses
-Incus on the transfer path (issue #3199)"). The VM isx starts has few vCPUs, so that CPU is what
-a push through the Mac's tunnel waits on. Remove this file once INCUS_VERSION is a release that
+Incus on the transfer path (issue #3199)"). The VM isx starts has few vCPUs, so that CPU is part of
+what a push through the Mac's tunnel waits on. Remove this file once INCUS_VERSION is a release that
 sets the packet size itself.
 
 From 21e79a9ab8a274f56ab241712558cee2392f5a6f Mon Sep 17 00:00:00 2001
