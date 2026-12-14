@@ -302,7 +302,13 @@ class RepoClonerReferenceTest {
 
         assertThrows(RuntimeException.class, () ->
                 cmd.cloneRepos(Container.forBuildSteps(incus, VM), imageDef, Map.of(), MachineType.VM));
-        assertFalse(removed.contains("ref-boom0"),
+        var repo0Device = dev.incusspawn.git.GitRemoteUtils.referenceDeviceName(
+                "boom0", "https://github.com/owner/boom0.git");
+        // The names are the planner's: a repo that did attach detaches under one of them.
+        assertTrue(java.util.stream.IntStream.of(1, 2).anyMatch(i -> removed.contains(
+                dev.incusspawn.git.GitRemoteUtils.referenceDeviceName("boom" + i, "https://github.com/owner/boom" + i + ".git"))),
+                "the repos that attached detach: " + removed);
+        assertFalse(removed.contains(repo0Device),
                 "repo 0 threw before attach and must never call deviceRemove: " + removed);
         assertEquals(List.of(), referenceDevices(new Build(daemon, List.of(), new AtomicInteger(),
                 new AtomicInteger(), "", List.of())));
