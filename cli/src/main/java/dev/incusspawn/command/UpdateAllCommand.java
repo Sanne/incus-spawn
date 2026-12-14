@@ -225,7 +225,7 @@ public class UpdateAllCommand extends BaseCommand {
         }
         if (!answered) return failed;
         try {
-            BuildAccounts.clearGuestProofs(Container.forBuildSteps(incus, name));
+            BuildAccounts.clearGuestProofs(incus, name);
         } catch (RuntimeException e) {
             BuildOutput.warn("Could not clear " + name + "'s update credentials from the guest: " + e.getMessage(),
                     "The update is discarded, so no branch copies them.");

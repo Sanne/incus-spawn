@@ -37,11 +37,13 @@ class BuildCommandAccountsWiringTest {
     void watchTheProxySignal() {
         cmd.incus = org.mockito.Mockito.spy(daemon.client());
         org.mockito.Mockito.doAnswer(call -> {
-            assertEquals("", daemon.instance(BUILD).path("config").path(Metadata.INSTANCE_PROOF_SHA256).asText(""),
-                    "proofs are revoked before guest caches are scrubbed");
+            if (String.join(" ", (String[]) call.getRawArguments()[3]).contains("export ANTHROPIC_API_KEY=")) {
+                assertEquals("", daemon.instance(BUILD).path("config").path(Metadata.INSTANCE_PROOF_SHA256).asText(""),
+                        "proofs are revoked before guest caches are scrubbed");
+            }
             return new dev.incusspawn.incus.IncusClient.ExecResult(0, "", "");
-        }).when(cmd.incus).execInContainer(org.mockito.ArgumentMatchers.eq(BUILD),
-                org.mockito.ArgumentMatchers.eq("agentuser"), org.mockito.ArgumentMatchers.anyString());
+        }).when(cmd.incus).shellExecWithin(org.mockito.ArgumentMatchers.eq(BUILD), org.mockito.ArgumentMatchers.any(java.time.Duration.class),
+                org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.any(String[].class));
         org.mockito.Mockito.doReturn(new dev.incusspawn.incus.IncusClient.ExecResult(0, "", ""))
                 .when(cmd.incus).shellExec(org.mockito.ArgumentMatchers.eq(BUILD), org.mockito.ArgumentMatchers.any(String[].class));
         // IsolatedHome swapped the real signal for a counter and puts the real one back after
@@ -124,9 +126,10 @@ class BuildCommandAccountsWiringTest {
         var scripts = new ArrayList<String>();
         org.mockito.Mockito.doAnswer(call -> {
             assertEquals("Running", daemon.instance(BUILD).path("status").asText(), "cleared in the running guest");
-            scripts.add(String.join(" ", (String[]) call.getRawArguments()[1]));
+            scripts.add(String.join(" ", (String[]) call.getRawArguments()[3]));
             return new dev.incusspawn.incus.IncusClient.ExecResult(0, "", "");
-        }).when(cmd.incus).shellExec(org.mockito.ArgumentMatchers.eq(BUILD), org.mockito.ArgumentMatchers.any(String[].class));
+        }).when(cmd.incus).shellExecWithin(org.mockito.ArgumentMatchers.eq(BUILD), org.mockito.ArgumentMatchers.any(java.time.Duration.class),
+                org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.any(String[].class));
 
         cmd.stopBuild(BUILD, started);
 

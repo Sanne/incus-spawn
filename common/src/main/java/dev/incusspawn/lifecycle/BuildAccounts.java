@@ -122,21 +122,40 @@ public final class BuildAccounts {
         return new TemplateGrant(updates, InstanceSecret.guestEnv(secret, false, placeholders));
     }
 
+    /** How long each command of {@link #clearGuestProofs} is waited on. */
+    static final java.time.Duration CLEAR_LIMIT = java.time.Duration.ofSeconds(60);
+
     /**
      * Remove managed tool caches of the build's temporary proof before publishing its rootfs, and
      * the build's machine-id, which a container branch whose push failed, or a VM branch on an image
      * that commits its ID, would otherwise boot with ({@link MachineId#CLEAR_SCRIPT}).
+     * Each command is killed at {@link #CLEAR_LIMIT}: it runs as a build shuts down, and a guest
+     * that holds it must not keep the build from stopping its instance and failing (#3193).
      */
-    public static void clearGuestProofs(dev.incusspawn.incus.Container container) {
-        container.runAsUserQuiet("agentuser", """
-                export ANTHROPIC_API_KEY=sk-ant-placeholder OPENAI_API_KEY=sk-placeholder
-                for script in /etc/profile.d/isx-zz-claude-auth.sh /etc/profile.d/isx-zz-codex-auth.sh; do
-                  if [ -r "$script" ]; then . "$script"; fi
-                done
-                """, "Failed to clear build credential caches");
-        container.sh("rm -f /run/isx/instance-secret /run/isx/credential-secret /run/isx/proof-tokens /run/isx/proof-version /run/isx/proof-generation || exit 1; "
-                        + MachineId.CLEAR_SCRIPT)
-                .assertSuccess("Failed to clear build proofs");
+    public static void clearGuestProofs(IncusClient incus, String name) {
+        var container = Container.within(incus, name, BuildOutput.bound(), CLEAR_LIMIT);
+        RuntimeException caches = null;
+        try {
+            container.runAsUserQuiet("agentuser", """
+                    export ANTHROPIC_API_KEY=sk-ant-placeholder OPENAI_API_KEY=sk-placeholder
+                    for script in /etc/profile.d/isx-zz-claude-auth.sh /etc/profile.d/isx-zz-codex-auth.sh; do
+                      if [ -r "$script" ]; then . "$script"; fi
+                    done
+                    """, "Failed to clear build credential caches");
+        } catch (RuntimeException e) {
+            // The login shell runs the guest's profile scripts, which can hold it or fail; the
+            // secrets and the machine-id are still removed, by a plain root command
+            caches = e;
+        }
+        try {
+            container.sh("rm -f /run/isx/instance-secret /run/isx/credential-secret /run/isx/proof-tokens /run/isx/proof-version /run/isx/proof-generation || exit 1; "
+                            + MachineId.CLEAR_SCRIPT)
+                    .assertSuccess("Failed to clear build proofs");
+        } catch (RuntimeException e) {
+            if (caches == null) throw e;
+            caches.addSuppressed(e);
+        }
+        if (caches != null) throw caches;
     }
 
     /**
@@ -189,7 +208,7 @@ public final class BuildAccounts {
             failure = cleanup(failure, ProxyService::signalAccountRefresh);
             boolean stopped = !startAttempted;
             if (startAttempted) {
-                failure = cleanup(failure, () -> clearGuestProofs(Container.forBuildSteps(incus, name)));
+                failure = cleanup(failure, () -> clearGuestProofs(incus, name));
                 try {
                     incus.stop(name);
                     stopped = true;

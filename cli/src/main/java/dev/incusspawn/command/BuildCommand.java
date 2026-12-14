@@ -3126,7 +3126,7 @@ public class BuildCommand extends BaseCommand {
     void stopBuild(String buildName, BuildAccounts.Started started) {
         BuildAccounts.revoke(incus, buildName);
         ProxyService.signalAccountRefresh();
-        BuildAccounts.clearGuestProofs(Container.forBuildSteps(incus, buildName));
+        BuildAccounts.clearGuestProofs(incus, buildName);
         BuildOutput.stepStart("Stopping the build");
         incus.stop(buildName);
         BuildOutput.stepDone();
