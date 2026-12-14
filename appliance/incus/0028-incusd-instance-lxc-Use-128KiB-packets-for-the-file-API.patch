@@ -23,7 +23,7 @@ connection already uses 128KiB.
 Each packet costs incusd and forkfile several system calls and wakeups, so a
 file push spent most of its time on them: pushing 1GiB took incusd and forkfile
 about 1.5s of CPU. With 128KiB packets it takes about 0.73s, and the push runs
-about 60% faster on an otherwise idle host.
+about 60% faster.
 
 Signed-off-by: Sanne's AI assistant <noreply@anthropic.com>
 ---
