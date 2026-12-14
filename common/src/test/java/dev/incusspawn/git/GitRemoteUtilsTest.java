@@ -1,7 +1,7 @@
 package dev.incusspawn.git;
 
 import dev.incusspawn.config.SpawnConfig;
-import dev.incusspawn.incus.DeviceNames;
+import dev.incusspawn.util.DerivedName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -427,27 +427,30 @@ class GitRemoteUtilsTest {
     @Test
     void referenceDeviceNameHasRefPrefixAndHash() {
         var result = GitRemoteUtils.referenceDeviceName("quarkus", QUARKUS_URL);
-        assertTrue(result.startsWith("ref-quarkus-"), result);
-        assertTrue(result.length() <= 64, result);
+        assertTrue(result.startsWith("ref-"), result);
+        assertEquals(DerivedName.HOTPLUG_DEVICE.maxLength(), result.length(), result);
     }
 
     @Test
-    void referenceDeviceNameSanitizesSpecialChars() {
-        var result = GitRemoteUtils.referenceDeviceName("my-repo.name", QUARKUS_URL);
-        assertTrue(result.startsWith("ref-my-repo-name-"), result);
+    void referenceDeviceNamesDifferingOnlyInPunctuationStayDistinct() {
+        assertNotEquals(GitRemoteUtils.referenceDeviceName("my-repo.name", QUARKUS_URL),
+                GitRemoteUtils.referenceDeviceName("my-repo-name", QUARKUS_URL));
     }
 
     @Test
-    void referenceDeviceNamePreservesDashes() {
-        var result = GitRemoteUtils.referenceDeviceName("incus-spawn", INCUS_SPAWN_URL);
-        assertTrue(result.startsWith("ref-incus-spawn-"), result);
+    void referencesOfUrlsWhose31BitHashesMeetStayDistinct() {
+        // The two URLs' String.hashCode values are equal, which gave them one device and one mount (#3196).
+        var a = "https://github.com/aan/repo";
+        var b = "https://github.com/ac0/repo";
+        assertNotEquals(GitRemoteUtils.referenceDeviceName("repo", a), GitRemoteUtils.referenceDeviceName("repo", b));
+        assertNotEquals(GitRemoteUtils.referenceContainerPath("repo", a), GitRemoteUtils.referenceContainerPath("repo", b));
     }
 
     @Test
     void referenceDeviceNameTruncatesLongNames() {
         var longName = "a".repeat(100);
         var result = GitRemoteUtils.referenceDeviceName(longName, QUARKUS_URL);
-        assertTrue(result.length() <= DeviceNames.VM_HOTPLUG_MAX_LENGTH, result);
+        assertTrue(result.length() <= DerivedName.HOTPLUG_DEVICE.maxLength(), result);
         assertTrue(result.startsWith("ref-"));
     }
 
@@ -456,8 +459,8 @@ class GitRemoteUtilsTest {
         // Longer names get a hashed virtiofs tag that a hot-plugged mount never finds (#1513).
         for (var name : List.of("incus-spawn-templates", "incus-spawn-images", "isx-presentations")) {
             var result = GitRemoteUtils.referenceDeviceName(name, "https://github.com/Sanne/" + name + "/");
-            assertTrue(result.length() <= DeviceNames.VM_HOTPLUG_MAX_LENGTH, result);
-            assertTrue(result.startsWith("ref-" + name.substring(0, 10)), result);
+            assertTrue(result.length() <= DerivedName.HOTPLUG_DEVICE.maxLength(), result);
+            assertTrue(result.startsWith("ref-"), result);
         }
     }
 

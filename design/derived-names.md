@@ -1,0 +1,57 @@
+# Identifiers derived from names
+
+How isx turns a name it is given, such as a path, a URL or a tool's name, into an identifier of its own, and why two names never get one identifier.
+
+## One encoding that cannot collide
+
+isx names devices, files and directories after what it was given, so a person reading `incus config show` can tell which is which.
+Three times, two different inputs became one identifier, or one input could not be found again (#3196).
+Two host resources whose paths differ only in punctuation shared one device, and one mount was lost (#3100).
+A 31-bit hash in the download cache's file names let one URL overwrite another's cached file (#2418).
+An account name holding a dot was listed, but its key was never read (#2700).
+Each was fixed in its own place, with an encoding of its own.
+
+`DerivedName` (`common/util`) is the one encoding for a new derivation.
+Each `DerivedName.Kind` declares its target: what it is, its longest identifier and the punctuation it takes besides letters and digits.
+`Kind.of` keeps what the target takes and escapes everything else, the escape character `_` included, as `_` and two hex digits per UTF-8 byte.
+So `a.b`, `a-b` and `a_b` stay three names wherever the target takes only one of the three.
+A readable form at least as long as the target allows is replaced by the hashed form, which is exactly that long.
+It keeps the start of the readable form, then `-` and the first `DerivedName.HASH_BITS` bits of the SHA-256 of the whole input, in lower-case base32.
+A readable form is always shorter, so it never equals a hashed one.
+The readable form keeps the input's case, so a kind serves only a target that tells case apart, as Incus's names do, and never a file name on a case-insensitive file system such as macOS's default.
+`DerivedName.hash` is the same hash alone, for a name whose readable part is joined by its caller, such as the mount point of a Git reference.
+`DerivedNameTest` holds every kind to its target and feeds it inputs that differ only in punctuation, case, a separator or what lies past the cut.
+
+What it gives up: an escaped name is harder to read than a folded one, and a hashed name keeps only the start of its input.
+A hot-plugged device's limit leaves room for little beside the hash, so a reference's device is `ref-` and a hash, where it once showed the repo's name.
+The hashed form of a hot-plugged device keeps only the first few readable characters, so a tool with a long name has its download device read `dl--` and a hash, and the device no longer names the tool.
+The hashed form keeps its full length even where the cut ends in `-`, since that length is what keeps it apart from every readable form.
+The hash is cut short of SHA-256's full width, because a target as short as a hot-plugged device's has no room for all of it.
+A collision then still needs an astronomical number of inputs, where a 31-bit hash such as `String.hashCode` meets one after tens of thousands.
+
+**No gate enforces it.**
+The inventory below found a handful of derivations, and a gate cannot tell a derived identifier from any other string built by concatenation.
+`.claude/rules/build.md` names the type for a contributor who adds a derivation instead.
+
+## Where isx derives an identifier, and which can collide
+
+The inventory taken for #3196, with what each site does now.
+
+**Moved to `DerivedName`, since nothing outlives a build or a copy under these names:**
+- A tool download's hot-plugged device (`YamlToolSetup`, `dl-` and `dl-file-` with the tool's name), attached for one copy and removed after it.
+- A Git reference's hot-plugged device and its mount point in the guest (`GitRemoteUtils.referenceDeviceName` and `referenceContainerPath`), attached for one clone.
+  Both hashed the URL with `String.hashCode`, so two URLs could share a device and a mount: `https://github.com/aan/repo` and `https://github.com/ac0/repo` did.
+  The repo's name is part of the device's input, and a second entry for the same repo and URL hashes its index in too (`RepoCloner`).
+
+**Kept as they are, because existing instances or files hold these names:**
+- A host resource's device (`HostResourceSetup.deviceName`), which folds every other character to `-` and ends a name too long for Incus with a 31-bit hash.
+  Existing instances hold their devices under these names, and a branch or a start finds a device to replace or remove by its name, so a new encoding would leave the old devices behind.
+  `HostResourceSetup.HostDeviceNames` already gives clashing resources names of their own and refuses a list where two names still meet (design/host-resources.md "Host Resources").
+- A cached download's file name (`DownloadCache.cacheFilename`), which holds the full SHA-256 of the URL since #2418.
+- The proxy's certificate files (`CertStore.fileName`), where `*.d` is stored as `_wildcard.d`.
+  A host name `_wildcard.d` would share its files, but the proxy mints a certificate under an exact name only for a domain it intercepts, which host config names, so no guest can make it.
+
+**Derived from a validated name with a fixed prefix or suffix, or from a full-width hash, so they cannot collide:** account stamps (`Metadata.accountKey`), guest task units (`TaskScripts.unit`), session and preparation cache keys, credential proofs, instance-secret and template locks, and the host-route secret files.
+A name chosen at random, such as an `isx mcp` instance's, does not derive from its input at all.
+
+**Collisions this inventory found that need a change of their own** are tracked as issues rather than moved here: a case-insensitive macOS file system merges file names that differ only in case, and a template's build names a temporary instance and a failed one by adding a fixed suffix, which an instance a person named that way can already hold.

@@ -10,12 +10,12 @@ import dev.incusspawn.git.GitCommandException;
 import dev.incusspawn.git.GitPreparation;
 import dev.incusspawn.git.HostRepoSources;
 import dev.incusspawn.incus.Container;
-import dev.incusspawn.incus.DeviceNames;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.CpuInfo;
+import dev.incusspawn.util.DerivedName;
 import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.util.TerminalProgress;
 import dev.incusspawn.command.BuildProgress.StepProgress;
@@ -378,7 +378,7 @@ class RepoCloner {
                     // Two entries for one URL can prepare different revisions concurrently.
                     // They must not PATCH the same device or remove each other's mount.
                     var r = refs[i];
-                    refs[i] = new RepoReference(DeviceNames.hotplug(r.deviceName(), "-" + i), r.containerPath() + "-" + i,
+                    refs[i] = new RepoReference(DerivedName.HOTPLUG_DEVICE.of(r.deviceName() + "\n" + i), r.containerPath() + "-" + i,
                             r.source(), r.skipReason(), r.request(), r.prepared());
                 }
             }

@@ -20,6 +20,7 @@ paths:
   - "common/src/main/java/dev/incusspawn/incus/**"
   - "common/src/main/java/dev/incusspawn/tool/DownloadCache.java"
   - "common/src/main/java/dev/incusspawn/util/CpuInfo.java"
+  - "common/src/main/java/dev/incusspawn/util/DerivedName.java"
   - "common/src/main/java/dev/incusspawn/util/HttpValidator.java"
   - "common/src/main/java/dev/incusspawn/util/TerminalProgress.java"
   - "common/src/main/resources/images/**"
@@ -242,8 +243,10 @@ Each worker attaches its own just before its clone and detaches it right after (
 A VM has only 8 PCI hotplug slots, so attaches go through `HotplugSlots`: a budget starting at `min(references, 8)` (unbounded for containers), where an attach Incus refuses for want of a slot (`IncusClient.NoHotplugSlotException`) retires a permit for good and waits for another.
 Only when the budget would reach zero does the repo clone from the network, with a `RepoReference.skipped` note on its line.
 A VM's incus-agent mounts the share some time after the device add returns (#1233), so the reference clone's exec starts with `awaitMount` (`mountpoint -q` under `timeout`, at most `MOUNT_WAIT_SECONDS`, no extra request; skipped where the guest has no `mountpoint`); a share that never appears exits `MOUNT_TIMEOUT_EXIT` and the repo clones from the network.
-A disk hot-plugged into a running VM must have a name of at most 30 characters (`DeviceNames.VM_HOTPLUG_MAX_LENGTH`): Incus hashes a longer virtiofs tag `incus_<name>` past 36 bytes, but asks incus-agent to mount the unhashed one, so the share never appears (#1513).
-So `GitRemoteUtils.referenceDeviceName` and the tool download mounts (`dl-*`) build their names with `DeviceNames.hotplug`, which cuts the name and keeps a hash; host resources and other devices attached before start are not affected.
+A disk hot-plugged into a running VM must have a name no longer than `DerivedName.HOTPLUG_DEVICE` allows: Incus hashes a longer virtiofs tag `incus_<name>` past 36 bytes, but asks incus-agent to mount the unhashed one, so the share never appears (#1513).
+So `GitRemoteUtils.referenceDeviceName` and the tool download mounts (`dl-*`) build their names with `DerivedName.HOTPLUG_DEVICE.of`; host resources and other devices attached before start are not affected.
+An identifier derived from a name isx was given (a device, a file or a directory named after a path, URL or tool) is built by a `DerivedName.Kind` declared for its target, never by folding or dropping characters or by a short hash such as `String.hashCode`, which let two inputs share one (design/derived-names.md).
+A derivation whose names existing instances or files already hold keeps its encoding, and says so in that page's inventory.
 A failed clone from a reference also says why on its line (`CloneResult.fallbackReason`): no fallback to the network is silent.
 The `referencesDetached` latch counts *planned raw shallow* references, each counted down once in a `finally` after its attach is resolved and anything attached is detached.
 A failed detach fails the build, before the count-down.

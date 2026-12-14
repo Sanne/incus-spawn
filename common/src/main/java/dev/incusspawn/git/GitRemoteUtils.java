@@ -4,9 +4,9 @@ import dev.incusspawn.config.GitTransferConfig;
 import dev.incusspawn.config.HostResourceSetup;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.SpawnConfig;
-import dev.incusspawn.incus.DeviceNames;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.Metadata;
+import dev.incusspawn.util.DerivedName;
 import dev.incusspawn.util.Subprocess;
 
 import java.io.BufferedReader;
@@ -32,7 +32,6 @@ import java.util.stream.Collectors;
 
 public final class GitRemoteUtils {
     private static final Pattern URL_SCHEME = Pattern.compile("^[a-zA-Z][a-zA-Z0-9+.-]*://");
-    private static final Pattern NOT_ALPHANUMERIC = Pattern.compile("[^a-zA-Z0-9]");
 
     private static final String CONTAINER_HOME = "/home/agentuser";
 
@@ -450,13 +449,15 @@ public final class GitRemoteUtils {
 
     private static final String REPO_REF_BASE = "/var/lib/incus-spawn/repo-ref";
 
+    /**
+     * The device of a reference, hot-plugged into a running VM: {@code ref-} and a hash of the
+     * repo name and the URL, since the two never fit its 30 characters readably (#1513, #3196).
+     */
     public static String referenceDeviceName(String repoName, String cloneUrl) {
         if (repoName == null || repoName.isBlank()) {
             throw new IllegalArgumentException("Repo name must not be blank");
         }
-        var urlHash = Integer.toHexString(normalizeGitUrl(cloneUrl).hashCode() & 0x7fffffff);
-        // Hot-plugged into a running VM, so the repo name is cut to keep the URL hash (#1513).
-        return DeviceNames.hotplug("ref-" + NOT_ALPHANUMERIC.matcher(repoName).replaceAll("-"), "-" + urlHash);
+        return DerivedName.HOTPLUG_DEVICE.of("ref-" + repoName + "\n" + normalizeGitUrl(cloneUrl));
     }
 
     public static String referenceContainerPath(String repoName, String cloneUrl) {
@@ -464,7 +465,6 @@ public final class GitRemoteUtils {
                 || repoName.contains("/") || repoName.equals(".") || repoName.equals("..")) {
             throw new IllegalArgumentException("Invalid repo name for container path: " + repoName);
         }
-        var urlHash = Integer.toHexString(normalizeGitUrl(cloneUrl).hashCode() & 0x7fffffff);
-        return REPO_REF_BASE + "/" + repoName + "-" + urlHash;
+        return REPO_REF_BASE + "/" + repoName + "-" + DerivedName.hash(normalizeGitUrl(cloneUrl));
     }
 }

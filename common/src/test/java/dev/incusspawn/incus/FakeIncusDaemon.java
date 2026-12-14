@@ -1,5 +1,7 @@
 package dev.incusspawn.incus;
 
+import dev.incusspawn.util.DerivedName;
+
 import io.hyperfoil.tools.jjq.value.JqArray;
 import io.hyperfoil.tools.jjq.value.JqNull;
 import io.hyperfoil.tools.jjq.value.JqNumber;
@@ -1630,9 +1632,9 @@ public final class FakeIncusDaemon implements IncusTransport {
         var adding = new ArrayList<String>();
         for (var e : patch.path("devices").asMap().entrySet()) {
             if ("disk".equals(e.getValue().path("type").asText("")) && !instance.path("devices").has(e.getKey())) {
-                if (e.getKey().length() > DeviceNames.VM_HOTPLUG_MAX_LENGTH) {
+                if (e.getKey().length() > DerivedName.HOTPLUG_DEVICE.maxLength()) {
                     return badRequest("Disk device \"" + e.getKey() + "\" is longer than "
-                            + DeviceNames.VM_HOTPLUG_MAX_LENGTH + " characters: a running VM would never mount it");
+                            + DerivedName.HOTPLUG_DEVICE.maxLength() + " characters: a running VM would never mount it");
                 }
                 adding.add(e.getKey());
             }
