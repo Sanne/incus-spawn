@@ -45,6 +45,8 @@ import static org.junit.jupiter.api.Assertions.*;
 class InitTranscriptsTest {
 
     static final Path OUT = Path.of("target", "init-transcripts");
+    /** The directory a branch runs in: a person's project, never the checkout running the test. */
+    static final Path PROJECT_DIRECTORY = Path.of("/home/jane/my-project");
     /** A box is {@link InitCommand#BOX_WIDTH} wide inside its two borders. */
     static final int BOX = InitCommand.BOX_WIDTH + 2;
     /** A line under a step header, its indent included (.claude/rules/interface-text.md "A line fits its frame"). */
@@ -180,6 +182,8 @@ class InitTranscriptsTest {
         boolean servicesThere;
         @Override boolean servicesInstalledAlready() { return servicesThere; }
         @Override Set<String> projectToolsHere() { return inAProject ? Set.of("claude") : Set.of(); }
+        /** A project directory of the test's, so a transcript does not depend on where the checkout lives. */
+        @Override Path workingDirectory() { return PROJECT_DIRECTORY; }
         @Override InitStep gitRemoteHelper() { return realSetup ? super.gitRemoteHelper() : faked("git-remote-helper"); }
         @Override InitStep dnsStep() { return realSetup ? super.dnsStep() : faked("dns"); }
         @Override List<InitStep> linuxSetup() {
@@ -743,6 +747,14 @@ class InitTranscriptsTest {
             assertTrue(text.indexOf("● Building tpl-minimal") < text.indexOf("Setup complete"), text);
             assertFalse(text.contains("Error:"), text);
         }
+    }
+
+    /** A transcript names the test's own project directory, never the checkout's, whose path is wider than the frame on some runners (#3267). */
+    @Test
+    void aProjectDirectoryIsTheTestsOwnNotTheCheckouts() throws Exception {
+        var text = transcriptOf("36-in-a-project-directory");
+        assertTrue(text.contains("The project in " + PROJECT_DIRECTORY + " defines"), text);
+        assertFalse(text.contains(Path.of("").toAbsolutePath().toString()), text);
     }
 
     /** A build that warns goes on, and its warning fits the build's frame (#2588). */
