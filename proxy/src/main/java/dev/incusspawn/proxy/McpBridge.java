@@ -106,9 +106,26 @@ final class McpBridge {
      * the instance's next session waits for it ({@link #startSession}).
      */
     private final Map<String, Session> ending = new ConcurrentHashMap<>();
-    /** Held while a session starts: initializes are rare, so one lock for all instances. */
+    /**
+     * Held while inserting into {@link #sessions} or shutting down. Stopping an instance's previous
+     * session runs outside this lock under {@link #instanceStartLock} so one slow exit never stalls
+     * other instances or {@link #stop()}.
+     */
     private final Object startLock = new Object();
+    private final Object[] instanceStartLocks = createLocks(16);
+    /** Bytes currently being buffered across in-flight POST bodies per instance, capped at {@link #MAX_QUEUED_BYTES}. */
+    private final Map<String, java.util.concurrent.atomic.AtomicLong> inFlightBodyBytes = new ConcurrentHashMap<>();
     private volatile boolean stopped;
+
+    private static Object[] createLocks(int count) {
+        var locks = new Object[count];
+        for (int i = 0; i < count; i++) locks[i] = new Object();
+        return locks;
+    }
+
+    private Object instanceStartLock(String instance) {
+        return instanceStartLocks[Math.floorMod(instance.hashCode(), instanceStartLocks.length)];
+    }
     private long keepaliveTimer = -1;
     /** Tests only: handed each session once its process has started. */
     volatile java.util.function.Consumer<Session> sessionStarted = session -> {};
@@ -219,7 +236,7 @@ final class McpBridge {
     private void serve(HttpServerRequest req, String instance) {
         var method = req.method();
         if (method == HttpMethod.POST) {
-            readBody(req, body -> post(req, instance, body));
+            readBody(req, instance, body -> post(req, instance, body));
             return;
         }
         var session = sessionOf(req, instance);
@@ -243,7 +260,7 @@ final class McpBridge {
         return session != null && session.id.equals(id) ? session : null;
     }
 
-    private void readBody(HttpServerRequest req, java.util.function.Consumer<Buffer> then) {
+    private void readBody(HttpServerRequest req, String instance, java.util.function.Consumer<Buffer> then) {
         var length = req.getHeader("Content-Length");
         try {
             if (length != null && Long.parseLong(length.strip()) > MAX_BODY_BYTES) {
@@ -254,19 +271,52 @@ final class McpBridge {
             refuse(req, 400, "bad Content-Length");
             return;
         }
-        var body = Buffer.buffer();
-        var refused = new boolean[1];
+        var counter = inFlightBodyBytes.computeIfAbsent(instance, k -> new java.util.concurrent.atomic.AtomicLong());
+        var body = new Buffer[] { Buffer.buffer() };
+        var accounted = new long[1];
+        var finished = new java.util.concurrent.atomic.AtomicBoolean();
+        Runnable release = () -> {
+            if (finished.compareAndSet(false, true)) {
+                body[0] = null;
+                if (accounted[0] > 0) {
+                    if (counter.addAndGet(-accounted[0]) <= 0) {
+                        inFlightBodyBytes.remove(instance, counter);
+                    }
+                    accounted[0] = 0;
+                }
+            }
+        };
+        req.response().closeHandler(v -> release.run());
+        req.exceptionHandler(e -> release.run());
         req.handler(chunk -> {
-            if (refused[0]) return;
-            if (body.length() + chunk.length() > MAX_BODY_BYTES) {
-                refused[0] = true;
+            if (finished.get()) return;
+            var current = body[0];
+            if (current == null) return;
+            int added = chunk.length();
+            if (current.length() + added > MAX_BODY_BYTES) {
+                release.run();
+                req.handler(null);
+                var resp = req.response();
+                if (!resp.ended() && !resp.closed()) resp.putHeader("Connection", "close");
                 refuse(req, 413, "a message is limited to " + MAX_BODY_BYTES + " bytes");
                 return;
             }
-            body.appendBuffer(chunk);
+            if (counter.addAndGet(added) > MAX_QUEUED_BYTES) {
+                counter.addAndGet(-added);
+                release.run();
+                req.handler(null);
+                tooMany(req, UNREAD);
+                return;
+            }
+            accounted[0] += added;
+            current.appendBuffer(chunk);
         });
         req.endHandler(v -> {
-            if (!refused[0]) then.accept(body);
+            var completed = body[0];
+            if (finished.get() || completed == null) return;
+            req.response().closeHandler(null);
+            release.run();
+            then.accept(completed);
         });
         req.resume();
     }
@@ -327,12 +377,9 @@ final class McpBridge {
 
     /** End the instance's previous session, if any, and start its process. Blocks. */
     Session startSession(String instance) throws IOException {
-        // Waited for before the lock, so another instance's session and stop() do not wait behind it.
-        // One ended between this read and the lock is still waited for in full under the lock.
-        var releasing = ending.get(instance);
-        var outlived = releasing != null && releasing.process.exitWithin(ENDED_WAIT).isEmpty()
-                && !Thread.currentThread().isInterrupted();
-        synchronized (startLock) {
+        // Serialized per instance (not globally) so tearing down one slow session never blocks
+        // another instance's initialize or stop().
+        synchronized (instanceStartLock(instance)) {
             if (stopped) throw new IOException("MCP bridge stopped");
             // Gone before the next one starts: both would hold the same instances.
             var previous = sessions.remove(instance);
@@ -341,10 +388,7 @@ final class McpBridge {
             // killed here only if it outlived that too. An interrupted wait leaves it to stopProcess,
             // and back in ending, so the next session still waits for it.
             var ended = ending.remove(instance);
-            // One that outlived the wait before the lock is not waited for again while every instance waits behind it
-            var gone = ended == null || (ended == releasing && outlived
-                    ? !ended.process.handle().isAlive()
-                    : ended.process.exitWithin(ENDED_WAIT).isPresent());
+            var gone = ended == null || ended.process.exitWithin(ENDED_WAIT).isPresent();
             if (!gone) {
                 if (!Thread.currentThread().isInterrupted()) ended.process.stop(Duration.ZERO);
                 else if (ended.process.handle().isAlive()) ending.putIfAbsent(instance, ended);
@@ -353,14 +397,17 @@ final class McpBridge {
                 if (Thread.currentThread().isInterrupted()) throw new IOException("interrupted while ending the previous session");
                 if (stopped) throw new IOException("MCP bridge stopped");
             }
-            var process = Subprocess.launch(command.apply(instance)).pipes().inheritStderr().start();
-            // Random and unguessable, though it is only valid from the instance that opened it.
-            var session = new Session(instance, InstanceSecret.generate(), process);
-            sessions.put(instance, session);
-            session.startPumps();
-            ProxyLog.info("MCP session for " + instance + " started (isx mcp pid " + process.handle().pid() + ")");
-            sessionStarted.accept(session);
-            return session;
+            synchronized (startLock) {
+                if (stopped) throw new IOException("MCP bridge stopped");
+                var process = Subprocess.launch(command.apply(instance)).pipes().inheritStderr().start();
+                // Random and unguessable, though it is only valid from the instance that opened it.
+                var session = new Session(instance, InstanceSecret.generate(), process);
+                sessions.put(instance, session);
+                session.startPumps();
+                ProxyLog.info("MCP session for " + instance + " started (isx mcp pid " + process.handle().pid() + ")");
+                sessionStarted.accept(session);
+                return session;
+            }
         }
     }
 
@@ -720,6 +767,7 @@ final class McpBridge {
             }
             var isMethod = message instanceof JqObject obj && obj.keys().contains("method");
             var response = !isMethod && isResponse(message);
+            Pending answered = null;
             synchronized (this) {
                 JqValue askId = null;
                 if (isMethod && message instanceof JqObject ask && ask.keys().contains("id")) {
@@ -738,7 +786,7 @@ final class McpBridge {
                     var waiting = key == null ? null : pending.get(key);
                     if (waiting != null) {
                         forget(waiting);
-                        answer(waiting.resp(), withField((JqObject) message, "id", waiting.id()).toJsonString());
+                        answered = waiting;
                     }
                 } else if (stream != null && !stream.closed() && !stream.ended()) {
                     send(stream, event(line), false);
@@ -748,6 +796,10 @@ final class McpBridge {
                     if (buffered.size() >= MAX_BUFFERED) dropOldest();
                     buffered.add(new Buffered(line, askId));
                 }
+            }
+            if (answered != null) {
+                // Re-serialized outside the lock: a response may be megabytes and the event loop takes this lock too
+                answer(answered.resp(), withField((JqObject) message, "id", answered.id()).toJsonString());
             }
         }
 
@@ -779,6 +831,10 @@ final class McpBridge {
             pending.values().forEach(p -> answer(p.resp(), error(p.id(), "isx mcp ended before answering; initialize again")));
             pending.clear();
             clientIds.clear();
+            asked.clear();
+            buffered.clear();
+            toChild.clear();
+            queuedBytes = 0;
             if (stream != null) send(stream, null, true);
             stream = null;
         }
