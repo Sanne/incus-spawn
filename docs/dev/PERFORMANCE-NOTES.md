@@ -2719,8 +2719,8 @@ The isx rows ran a test class against the JVM build of this branch, in the same 
 
 Measured 2026-12-15 on Linux only, in an isx container (32 cores, 51 GiB, Fedora 45, kernel 7.3.8), on a nested Incus (Fedora's 6.23 package) whose `default` pool is btrfs on the host's disk.
 The download cache is on the same btrfs filesystem as the pool.
-The host was shared, with a load average of about 5 at the end of the run.
-The instance was a plain unprivileged Fedora 43 container with `tmp.mount` masked, so its `/tmp` is on disk as in every isx template.
+The host was shared, with a load average of about 2 during the run.
+The instance was a plain unprivileged Fedora 45 container (gzip 1.14, tar 1.35) with `tmp.mount` masked, so its `/tmp` is on disk as in every isx template.
 Each cell installs one download with `YamlToolSetup.install`, from a file already in the cache, through the JVM build of this change (the mount) and of `main` at `cedf35cdd` (the push).
 Six rounds, the two builds' order alternating, one install a cell and round, the extraction directory removed and the guest synced before each; a cell is the median of six, then their range.
 "And `sync`" adds a `sync` in the guest after the install.
@@ -2728,21 +2728,38 @@ The Mac was not measured: its rounds go through the macOS handoff.
 
 | one install, ms | push (`main`) | mount |
 |---|---|---|
-| GraalVM archive, 302 MiB, `extract_in_container` | 3135 (2967-3537) | 3180 (2891-3268) |
-| the same, and `sync` | 3543 (3397-3957) | 3573 (3250-3701) |
-| IDEA archive, 1664 MiB, `extract_in_container` | 24320 (23502-27225) | 23242 (22230-24745) |
-| the same, and `sync` | 25393 (24943-28596) | 24460 (23384-25983) |
-| GraalVM archive as a `destination_file`, 302 MiB | 473 (368-749) | 149 (132-178) |
+| GraalVM archive, 302 MiB, `extract_in_container` | 1849 (1836-1867) | 1742 (1727-1754) |
+| the same, and `sync` | 2230 (2217-2255) | 2060 (2033-2083) |
+| IDEA archive, 1664 MiB, `extract_in_container` | 13470 (13402-13558) | 12354 (12286-12511) |
+| the same, and `sync` | 13949 (13837-14433) | 13066 (12769-13411) |
+| GraalVM archive as a `destination_file`, 302 MiB | 309 (300-334) | 155 (141-181) |
+
+Where an extraction's time goes, each step alone on the IDEA archive (1664 MiB, 4793 MiB unpacked, 5839 entries), one run each:
+
+| step | s |
+|---|---|
+| read the archive from the mount, in the container | 0.20 |
+| `gzip -dc` to `/dev/null`, gzip 1.14 | 11.55 |
+| `pigz -dc` | 6.67 |
+| `igzip -dc` (`isa-l-tools`) | 4.98 |
+| `zstd -dc` of the same tar recompressed with `zstd -3` (1554 MiB, 12 s to make) | 2.87 |
+| `chmod -R a+rX` of the unpacked tree | 0.02 |
+| `sync` after the extraction | 0.81 |
 
 Reading it:
 
-- **On Linux, extracting sets an archive's time, not the push.**
-  The mount measured the same as the push for the 302 MiB archive, and about 1.1 s or 4% faster for the 1664 MiB one, with the two ranges overlapping.
-  `tar` decompresses on one core, and that is where the 3 and the 24 seconds go.
-- **A file copied whole gains the most:** about 0.3 s of 0.47 for 302 MiB.
+- **The mount saves an archive's push, which is the small part of an install.**
+  It took 6% off the 302 MiB archive (0.1 s) and 8% off the 1664 MiB one (1.1 s), with no overlap between the ranges.
+- **Decompressing sets an archive's time.**
+  `gzip` runs on one core at about 415 MiB/s of output: 11.5 of IDEA's 12.4 seconds, and 1.5 of GraalVM's 1.7.
+  `igzip` did the same work in 5.0 s; isx does not use it, and neither archive is published in another format.
+- **Use the templates' Fedora for a timing.**
+  The first run of these rounds used a Fedora 43 container, whose gzip 1.13 took 2.6 s where 1.14 takes 1.5 on the same file; the host's gzip binary run in that container took 1.5 too.
+  It measured 3.1 s and 24 s for the two archives and hid the mount's gain inside its ranges.
+- **A file copied whole gains the most in proportion:** half of 0.31 s for 302 MiB.
   The cache and the pool share a btrfs filesystem here, so `cp` may have cloned the file instead of copying it; a host with the cache on another filesystem would copy.
 - **The mount's own cost is under 0.15 s.**
-  The whole install of the 302 MiB file through the mount took 132 to 178 ms, device writes and execs included.
+  The whole install of the 302 MiB file through the mount took 141 to 181 ms, device writes and execs included.
   A push of 64 MiB takes about 50 ms at this host's rate, so `YamlToolSetup.MOUNT_MIN_BYTES` is not below where the mount pays back here, and no file between the two sizes was measured.
 - **Not measured:** incusd's CPU, which a push costs about 0.7 to 1.5 s of per GiB ("How isx uses Incus on the transfer path (issue #3199)") and a mount does not, and the Mac.
   On the Mac a push runs at about 730 MiB/s, so the 1664 MiB archive spends about 2.3 s in the tunnel and Incus that the mount would replace with a read of the home share.

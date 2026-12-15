@@ -122,6 +122,10 @@ sg incus-admin -c "java -jar $SCRATCH/base/cli/target/quarkus-app/quarkus-run.ja
 
 ## 5. Time it, when the change is about speed
 
+Time in the Fedora release the templates use (`common/src/main/resources/images/minimal.yaml`), not the
+`fedora/43` of the plain container above: its older gzip decompresses 1.7 times slower, which once
+hid a change's gain (docs/dev/PERFORMANCE-NOTES.md "A large tool download read from a mount").
+
 `bench/trace-branch.sh` records the daemon's events around one `isx branch`. Build native for both
 sides (`mvn package -Dnative -DskipTests -pl cli -am`), each in its own worktree
 (`$SCRATCH/base` as above, `$SCRATCH/head` for the change), and run each tree's own
