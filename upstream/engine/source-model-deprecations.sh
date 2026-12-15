@@ -99,6 +99,7 @@ _parse_google() {
     awk '
         BEGIN { sc = 3; rc = 4 }
         { sub(/^[ \t]+/, ""); sub(/[ \t]+$/, "") }
+        /^<table( [^>]*)?>$/ { sc = 3; rc = 4; next }
         /^<tr( [^>]*)?>$/ { n = 0; split("", cell); next }
         /^<t[dh]( [^>]*)?>.*<\/t[dh]>$/ { n++; c = $0; sub(/^<t[dh][^>]*>/, "", c); sub(/<\/t[dh]>$/, "", c); cell[n] = c; next }
         /^<t[dh]( [^>]*)?>$/ { n++; cell[n] = ""; next }
@@ -112,7 +113,7 @@ _parse_google() {
                 # A header row names the columns, so a table without a release date is read right.
                 sc = rc = 0
                 for (i = 2; i <= n; i++) { if (cell[i] ~ /^Shutdown/) sc = i; if (cell[i] ~ /replacement$/) rc = i }
-                if (!sc || !rc) { sc = 3; rc = 4 }
+                if (!sc) sc = 3; if (!rc) rc = 4
             }
             n = 0; next
         }
