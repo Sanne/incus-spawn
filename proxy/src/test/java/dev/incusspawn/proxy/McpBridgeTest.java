@@ -871,4 +871,29 @@ class McpBridgeTest {
                     "startSession after stop() must refuse without spawning");
         }
     }
+
+    @Test
+    void slowTeardownOfOneInstanceDoesNotBlockAnotherInstance() throws Exception {
+        var bridge = new McpBridge(vertx, () -> null, inst -> inst.equals("slow")
+                ? List.of("sh", "-c", "trap 'sleep 3; exit 0' TERM; while :; do sleep 1; done")
+                : List.of("sleep", "60"));
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var first = bridge.startSession("slow");
+            // Give the shell a moment to install its TERM trap before re-initializing
+            var restarting = pool.submit(() -> bridge.startSession("slow"));
+            var startedAt = System.nanoTime();
+            var other = bridge.startSession("other-instance");
+            var elapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
+            assertNotNull(other);
+            assertTrue(elapsedMs < 2000, "another instance must not wait behind slow teardown (" + elapsedMs + " ms)");
+            bridge.stop();
+            // Wait for background restart to notice stop or finish cleanly
+            try {
+                restarting.get(10, TimeUnit.SECONDS);
+            } catch (java.util.concurrent.ExecutionException ignored) {
+                // Expected when bridge.stop() ran while previous was stopping
+            }
+            assertTrue(first.process.exitWithin(java.time.Duration.ofSeconds(5)).isPresent());
+        }
+    }
 }
