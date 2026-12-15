@@ -15,8 +15,8 @@ import java.util.stream.Stream;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * {@code test-integration.yml} skips a PR that changes only Markdown, {@code docs/} or
- * {@code .claude/} (#1960), so the tests guarding exactly those files would never run on one. The
+ * {@code test-integration.yml} runs no test for a PR that changes only Markdown, {@code docs/},
+ * {@code design/} or {@code .claude/} (#1960, #3245), so the tests guarding exactly those files would never run on one. The
  * {@code docs-gates} workflow runs them on those paths: every test tagged {@value #TAG}. This holds
  * both halves: the workflow triggers on whatever the main one ignores, and every test that reads the
  * repository's docs carries the tag.
@@ -55,16 +55,30 @@ class DocsGatesWorkflowTest {
     }
 
     @Test
-    void theGatesRunOnEveryPathTheMainWorkflowIgnores() throws IOException {
+    void theGatesRunOnEveryPathTheMainWorkflowRunsNoTestFor() throws Exception {
         assertTrue(Files.exists(GATES), "no workflow runs the docs gates on a docs-only change");
         var main = on(MAIN);
         var gates = on(GATES);
+        var ignored = strings(main.path("push").path("paths-ignore"));
+        assertFalse(ignored.isEmpty(), "test-integration.yml's push ignores no paths");
+        assertTrue(main.path("pull_request").path("paths-ignore").isNull(),
+                "every pull request runs test-integration.yml, so its ci-result reports (#3245)");
+        assertEquals(ignored, docsPatterns(), "ci-changes.sh's documentation is what a push ignores");
         for (var event : List.of("push", "pull_request")) {
-            var ignored = strings(main.path(event).path("paths-ignore"));
-            assertFalse(ignored.isEmpty(), "test-integration.yml's " + event + " ignores no paths");
             assertEquals(ignored, strings(gates.path(event).path("paths")),
-                    "docs-gates.yml's " + event + " paths are test-integration.yml's paths-ignore");
+                    "docs-gates.yml's " + event + " paths are test-integration.yml's push paths-ignore");
         }
+    }
+
+    /** The patterns ci-changes.sh counts as documentation, for which a pull request runs no job of test-integration.yml. */
+    private static List<String> docsPatterns() throws Exception {
+        var process = new ProcessBuilder("bash", "--norc", "--noprofile",
+                ROOT.resolve(".github/scripts/ci-changes.sh").toAbsolutePath().toString(), "--docs")
+                .redirectErrorStream(true).start();
+        var output = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(process.waitFor(30, java.util.concurrent.TimeUnit.SECONDS), output);
+        assertEquals(0, process.exitValue(), output);
+        return output.lines().toList();
     }
 
     @Test

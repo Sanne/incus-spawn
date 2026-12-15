@@ -28,8 +28,16 @@ paths:
 # CI Integration Tests
 
 `.github/workflows/test-integration.yml` runs on every push and PR targeting `main`.
-On a push, root jobs are gated so feature-branch pushes only run on forks (not upstream, where the PR trigger covers them).
+On a push, `changes` and `ci-result` are gated so feature-branch pushes only run on forks (not upstream, where the PR trigger covers them), and every other job follows `changes`.
 Key jobs:
+
+- **`changes`**: decides which jobs the run needs (#3245, design/testing.md "CI runs the jobs a change can affect").
+  On a PR it diffs the merge commit against its base (`fetch-depth: 2`, `HEAD^1`), so every run reads the whole PR, never the last push alone, and `.github/scripts/ci-changes.sh` prints `unit` and `full`.
+  A push, a fork's push and a dispatch need every job.
+  Each root job's `if:` names the output it runs on, and the other jobs follow the jobs they need.
+- **`ci-result`**: needs every other job and runs `always()`; `.github/scripts/ci-result.sh` fails unless `changes` passed, every job the selection needed passed (a fallback twin when its job fell back), and no other job failed or was cancelled.
+  It is the check to require and to read: a skipped job's own check looks green.
+  `CiSelectionWorkflowTest` fails when a job is missing from its `needs` or from exactly one of its step's lists, or runs on another output than its list says.
 
 - **`unit-tests`**: `mvn package` (no Incus required), with zsh and sqlite3 installed so `ZshCompletionTest` and `AgentReadersTest`'s opencode read run rather than skip.
   It runs on the project's Linux server, in a fresh isx instance made for the job and destroyed after it, or on `ubuntu-26.04`, as `linux-route` picks (#2519, design/testing.md "A fresh isx instance runs unit-tests for trusted code").
@@ -62,8 +70,8 @@ Key jobs:
   The JVM launchers carry the same options (`install.sh`'s `jvm_options()` on a Graal-JIT JDK, `java-options` on the JBang aliases); `LauncherJitWorkaroundTest` keeps them equal to the `argLine`'s `-XX:CompileCommand` options, so change those in all three together.
   `JitWorkaroundTest` checks it in the proxy module, where the TLS tests are.
   That the excluded method still exists is checked only on a Graal-JIT JVM (`UseJVMCICompiler`), since other JDKs need no exclude and JDK 27 has no `AESCrypt` at all (#1050)
-- **`docs-gates.yml`** (**`docs-gates`**): `test-integration.yml` ignores a change to Markdown, `docs/`, `site/` or `.claude/` alone, so this one runs on exactly those paths, `mvn -pl common,cli -am test -Dgroups=docs` (#1960).
-  A test that reads the repository's docs carries `@Tag("docs")`; `DocsGatesWorkflowTest` fails on one that does not, on one outside `common` and `cli`, and when the two workflows' path lists differ.
+- **`docs-gates.yml`** (**`docs-gates`**): `test-integration.yml` runs no test for a change to root Markdown, `docs/`, `site/`, `design/` or `.claude/` alone (its push ignores them, and `ci-changes.sh` needs no job for them), so this one runs on exactly those paths, `mvn -pl common,cli -am test -Dgroups=docs` (#1960).
+  A test that reads the repository's docs carries `@Tag("docs")`; `DocsGatesWorkflowTest` fails on one that does not, on one outside `common` and `cli`, and when the push paths-ignore, `ci-changes.sh --docs` and docs-gates' paths differ.
 - **`preview.yml`**: builds the PR's `site/build.sh`, whose `render.js` fails on a rendered page title that breaks the rule in `.claude/rules/writing.md` "Documents", so it is the gate for what only the rendered pages show
 - **`uber-jar-smoke`**: builds `-Prelease` and runs both uber-jars on a JVM -- what JBang users get.
   Nothing else in CI executes them, which is how the JBang channel broke unnoticed (issue #701); it also asserts that `proxy start` without an `isx-proxy` sibling exits 78 with install instructions rather than looping.
@@ -156,6 +164,11 @@ The PR is no longer labelled `env:macos`: the Mac runner picks kernel boots from
 A change to how that job prepares Incus belongs in the script too.
 The script also installs `virtiofsd`, which Fedora's `incus` package does not pull in: without it Incus shares VM disks over 9p, which cannot be hot-plugged (#853).
 Nested inside an isx instance it also works around what a user namespace refuses (Incus's bridge firewall rules, the unmapped subordinate-ID range, the iptables redirect); the skill says what it cannot fix there.
+
+**A path may skip a job only by a list of `ci-changes.sh`** (#3245).
+A path no list names runs every job, so a new file needs nothing.
+A file on the unit-only list that a job of `test-integration.yml` or `build-appliance.yml` starts to read, run, source or push into a guest leaves that list in the same change, or that change skips the job that tests it.
+A new job goes in `ci-result`'s `needs` and in one of its lists, and a gate that decides whether CI passed reads `ci-result`, never a count of the other checks.
 
 Each job runs on its own freshly-provisioned runner, so jobs never inherit each other's Incus state.
 A routed unit-tests job on the Linux server runs in an isx instance destroyed after it (#2519), so it keeps that.

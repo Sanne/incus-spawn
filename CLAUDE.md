@@ -129,7 +129,7 @@ Headings, tables (a row stays on one line), code, HTML and front matter are exem
 `DocsOneSentencePerLineTest` enforces this in `mvn test`.
 **A guide is one task per page**, `docs/guides/<slug>.md` at `isx.run/guides/<slug>` (#2682): a landing page for a search, from an installed isx to the working result.
 It links to the reference for every option and mechanism and never restates it, and states its search description in front matter; `.claude/rules/writing.md` "Documents" has the rest, and `GuidesTest` holds the description, `llms.txt` and the deploy paths.
-A docs-only PR runs these docs tests in `docs-gates.yml`, since `test-integration.yml` skips it; a test reading the repository's docs is tagged `@Tag("docs")` (`DocsGatesWorkflowTest`).
+A docs-only PR runs these docs tests in `docs-gates.yml`, since `test-integration.yml` runs no test for it (design/testing.md "CI runs the jobs a change can affect"); a test reading the repository's docs is tagged `@Tag("docs")` (`DocsGatesWorkflowTest`).
 README.md, `docs/*.md` and the guides in `docs/guides/` also keep to the budgets in `.claude/rules/writing.md` (a paragraph of at most four sentences and 60 words, a sentence of at most 40, no dashes, no issue numbers), enforced by `DocsShapeTest`.
 Their lists mirror the code's: every top-level command in the README's CLI table and `docs/CLI.md`, every built-in tool in the Tools page's table, every tool with a proxy credential in the README's credential table (`DocsListsTest`).
 A new command or tool fails that test until its page names it.
