@@ -166,13 +166,20 @@ public class ProxyMain implements QuarkusApplication {
         proxy.setBridgeDnsWriter(reloadDnsWriter(addresses, incus, proxy, exitCode));
         if (addresses.followsBridge()) {
             // Unordered: an Incus read must never queue behind, or ahead of, MITM work.
+            // Single-flight: a hung Incus daemon must not pile up worker-pool jobs every minute.
+            var gatewayCheckInFlight = new java.util.concurrent.atomic.AtomicBoolean();
             vertx.setPeriodic(GATEWAY_CHECK_MILLIS, id -> {
                 if (exitCode.get() != 0) {
                     vertx.cancelTimer(id);
                     return;
                 }
+                if (!gatewayCheckInFlight.compareAndSet(false, true)) return;
                 vertx.executeBlocking(() -> {
-                    addresses.movedTo(incus).ifPresent(moved -> exitForRestart(moved, proxy, exitCode));
+                    try {
+                        addresses.movedTo(incus).ifPresent(moved -> exitForRestart(moved, proxy, exitCode));
+                    } finally {
+                        gatewayCheckInFlight.set(false);
+                    }
                     return null;
                 }, false);
             });

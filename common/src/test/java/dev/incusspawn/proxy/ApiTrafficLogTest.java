@@ -51,4 +51,16 @@ class ApiTrafficLogTest {
         var shown = log.substring(log.indexOf("bytes]\n") + "bytes]\n".length());
         assertEquals(4096, shown.chars().filter(c -> c == 'y').count(), "as much as an uncut raw body shows");
     }
+
+    /** A snapshot handed to another thread keeps what had passed, while the original is still fed. */
+    @Test
+    void aSnapshotIsNotChangedByLaterChunks() {
+        var capture = ApiTrafficLog.Capture.of("first".getBytes(StandardCharsets.UTF_8));
+        var snapshot = capture.snapshot();
+        var more = "second".getBytes(StandardCharsets.UTF_8);
+        capture.accept(more.length, (start, end, dst, at) -> System.arraycopy(more, start, dst, at, end - start));
+        assertEquals("first", new String(snapshot.prefix(), StandardCharsets.UTF_8));
+        assertEquals(5, snapshot.total());
+        assertEquals(11, capture.total());
+    }
 }

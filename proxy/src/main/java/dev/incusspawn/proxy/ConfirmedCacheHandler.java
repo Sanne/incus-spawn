@@ -354,13 +354,14 @@ final class ConfirmedCacheHandler {
                 }
                 // A fill that trickles would hold its slot and its reservation for hours: it is given
                 // up as soon as it falls behind, checked as it goes, so a large object's is too
-                var began = System.currentTimeMillis();
+                var began = System.nanoTime();
                 var deadline = vertx.setPeriodic(Math.max(1, Math.min(1000, fillDeadlineBaseMillis)), t -> {
                     if (fill.over) {
                         vertx.cancelTimer(t);
                         return;
                     }
-                    if (System.currentTimeMillis() - began <= fillDeadlineMillis(fill.written)) return;
+                    if (java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - began)
+                            <= fillDeadlineMillis(fill.written)) return;
                     vertx.cancelTimer(t);
                     ProxyLog.info("Confirmed cache: gave up a background fill for " + host + " past its deadline");
                     filling.remove(object, token);

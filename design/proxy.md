@@ -1603,6 +1603,7 @@ A GitHub operation an instance makes is a line too: a push (`op: push`, the repo
 The log is an observation and never read back by the proxy to decide routing, so "The proxy holds no configuration of its own" stands.
 Writing costs the request path one `offer` onto a bounded queue; one platform thread does the file work, so a slow disk never delays a response.
 When the queue is full or the write fails a line is lost, and the next line written says how many were (`kind: dropped`).
+A clean stop takes no more lines and writes those still queued within the stop's time budget, before the health port closes, so a new proxy never appends beside the old one's writer; a line still being written when that budget runs out may be cut.
 The log gives up completeness under load for a request path that never waits on it.
 Retention is by size alone: the file rolls over at 16 MiB and four older files are kept (`events.jsonl.1` to `.4`), about 80 MiB at most, with no timer and no state beyond the file.
 Before the oldest file is replaced it is folded into `events.jsonl.sums` (`EventLogFold`, #2429), on the writer thread, so lines queued during a fold wait for it.

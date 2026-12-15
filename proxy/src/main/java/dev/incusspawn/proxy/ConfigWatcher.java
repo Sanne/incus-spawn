@@ -108,7 +108,10 @@ public class ConfigWatcher {
                     continue;
                 }
                 for (var event : key.pollEvents()) {
-                    if (event.kind() == StandardWatchEventKinds.OVERFLOW) continue;
+                    if (event.kind() == StandardWatchEventKinds.OVERFLOW) {
+                        relevant = true;
+                        continue;
+                    }
                     var path = (Path) event.context();
                     if (path == null) continue;
                     // host-routes/ itself on the config directory's key, modified only: a chmod of it is

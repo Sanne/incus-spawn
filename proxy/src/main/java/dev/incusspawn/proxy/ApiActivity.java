@@ -58,6 +58,17 @@ final class ApiActivity {
         this.events = events;
     }
 
+    /** Closes the attached event log, if any, writing what is queued until {@code deadlineNanos} (a {@link System#nanoTime()}). */
+    void closeEvents(long deadlineNanos) {
+        var log = events;
+        if (log == null) return;
+        try {
+            log.closeBy(deadlineNanos);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     /** Describes each instance in the event log from {@code describer}, which may return null. */
     void describeWith(java.util.function.Function<String, InstanceRegistry.Description> describer) {
         this.describer = describer;
