@@ -40,35 +40,121 @@ cat > "$WORK/openai.md" <<'Y'
 | **Nov 30, 2026** | Evals dashboard | Read-only | Migrate elsewhere | |
 Y
 cat > "$WORK/google.md" <<'Y'
-## Gemini 3 models  {% id="gemini-3-models" %}
+## Gemini 3 models {#gemini-3-models}
 
-{% table %}
-  * Model
-  * Release date
-  * Shutdown date
-  * Recommended replacement
+<table>
+<thead>
+<tr>
+<th>
 
-  ---
+Model
 
-  * `gemini-3.8-flash`
-  * September 2, 2026
-  * No shutdown date announced
-  * 
+</th>
+<th>
 
-  ---
+Release date
 
-  * `gemini-3.7-flash`
-  * August 13, 2026
-  * N/A
-  * `gemini-3.8-flash` (no longer available)
+</th>
+<th>
 
-  ---
+Shutdown date
 
-  * `gemini-3.5-pro`
-  * June 1, 2026
-  * October 2, 2026
-  * `gemini-3.8-pro`
-{% /table %}
+</th>
+<th>
+
+Recommended replacement
+
+</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<th>
+
+`gemini-3.8-flash`
+
+</th>
+<th>
+
+September 2, 2026
+
+</th>
+<th>
+
+No shutdown date announced
+
+</th>
+<th></th>
+</tr>
+<tr>
+<td>
+
+`gemini-3.7-flash`
+
+</td>
+<td>
+
+August 13, 2026
+
+</td>
+<td>
+
+N/A
+
+</td>
+<td>
+
+`gemini-3.8-flash` (`gemini-3.7-flash` is no longer available)
+
+</td>
+</tr>
+<tr>
+<td>
+
+`gemini-3.5-pro`
+
+</td>
+<td>
+
+June 1, 2026
+
+</td>
+<td>
+
+October 2, 2026
+
+</td>
+<td>
+
+`gemini-3.8-pro`
+
+</td>
+</tr>
+<tr>
+<td>
+
+[`gemini-3.4-pro`](/docs/models/gemini-3.4-pro)
+
+</td>
+<td>May 1, 2026</td>
+<td>November 3, 2026</td>
+<td>`gemini-3.8-pro`</td>
+</tr>
+</tbody>
+</table>
+
+<table>
+<tr>
+<th>Model</th>
+<th>Shutdown date</th>
+<th>Recommended replacement</th>
+</tr>
+<tr>
+<td>`gemini-3.3-flash`</td>
+<td>November 4, 2026</td>
+<td>`gemini-3.8-flash`</td>
+</tr>
+</table>
 Y
 serve "$A" "$WORK/anthropic.md"; serve "$O" "$WORK/openai.md"; serve "$G" "$WORK/google.md"
 
@@ -105,6 +191,8 @@ opus: claude-opus-5-5
 ai-help-openai: gpt-4o-mini
 flash: gemini-3.7-flash
 pro: gemini-3.5-pro
+linked: gemini-3.4-pro
+nodate: gemini-3.3-flash
 Y
 cat > "$REPO/upstream/manifest.yaml" <<Y
 repo: Sanne/incus-spawn
@@ -145,6 +233,8 @@ want="$(printf '%s\n' \
     "[upstream] models: claude-3-5-haiku is retired" \
     "[upstream] models: claude-haiku-4-5 is deprecated" \
     "[upstream] models: claude-sonnet-5-5 has a successor claude-sonnet-5-6" \
+    "[upstream] models: gemini-3.3-flash is deprecated" \
+    "[upstream] models: gemini-3.4-pro is deprecated" \
     "[upstream] models: gemini-3.5-pro is deprecated" \
     "[upstream] models: gemini-3.7-flash has a successor gemini-3.8-flash" \
     "[upstream] models: gpt-4o-mini is deprecated" | sort)"
