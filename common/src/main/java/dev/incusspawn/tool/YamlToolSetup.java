@@ -1,6 +1,7 @@
 package dev.incusspawn.tool;
 
 import dev.incusspawn.FileTrees;
+import dev.incusspawn.Platform;
 import dev.incusspawn.config.EnvEntry;
 import dev.incusspawn.config.HostResourceSetup;
 import dev.incusspawn.incus.Container;
@@ -368,8 +369,12 @@ public class YamlToolSetup implements ToolSetup {
         var destination = expandUserHome(dl.getDestinationFile());
         var parent = Path.of(destination).getParent();
 
-        if (machineType == MachineType.VM) {
-            copyFileViaMount(cached, destination, parent, container);
+        if (readFromMount(cached, container, machineType, "Failed to copy download for " + def.getName(),
+                mounted -> String.join("\n",
+                        "set -e",
+                        parent == null ? "" : "mkdir -p -- " + Container.shellQuote(parent.toString()),
+                        "cp -- " + mounted + " " + Container.shellQuote(destination),
+                        "chmod -- a+r " + Container.shellQuote(destination)))) {
             return;
         }
         // A push needs the directory first, so the steps around it are two checked execs
@@ -382,26 +387,86 @@ public class YamlToolSetup implements ToolSetup {
                 .assertSuccess("Failed to make " + destination + " readable for " + def.getName());
     }
 
-    private void copyFileViaMount(Path cached, String destination, Path parent, Container container) throws IOException {
+    /**
+     * A download of at least this many bytes reaches a container through a read-only mount of the
+     * cached file, which copies nothing; a smaller one is pushed, since the mount costs two device
+     * writes and two execs that a push does not. A VM takes the mount at any size. Measured in
+     * docs/dev/PERFORMANCE-NOTES.md "A large tool download read from a mount (issue #3230)".
+     */
+    static final long MOUNT_MIN_BYTES = 64L << 20;
+
+    private static final String FILE_MOUNT = "/mnt/isx-download-file";
+
+    /** Why a container cannot be given the cached file as a mount; the build pushes the file instead. */
+    private static final class MountUnavailable extends Exception {
+        MountUnavailable(String why) {
+            super(why);
+        }
+    }
+
+    /**
+     * Runs {@code script} in the guest with the cached file mounted read-only, given its quoted
+     * path there, and answers whether it did: false means the caller pushes the file instead. A VM
+     * always takes the mount, and a failure to make it fails the build, since a push through the
+     * agent is no route for a large file. A container takes it for a file of at least
+     * {@link #MOUNT_MIN_BYTES}, and falls back to the push, with a note, when the mount cannot be
+     * made. The script failing fails the build either way.
+     *
+     * <p>The file is staged beside the cache as a hard link ({@link #linkOrCopy}), so the guest sees
+     * a directory holding that one file and nothing else of the cache.
+     */
+    private boolean readFromMount(Path cached, Container container, MachineType machineType, String failure,
+                                  java.util.function.UnaryOperator<String> script) throws IOException {
+        var vm = machineType == MachineType.VM;
+        if (!vm && Files.size(cached) < MOUNT_MIN_BYTES) return false;
         var absoluteCached = cached.toAbsolutePath();
         var stagingDir = DownloadCache.stagingDirectory(absoluteCached, "mount");
         var staged = stagingDir.resolve(absoluteCached.getFileName());
         var deviceName = DeviceNames.hotplug("dl-file-" + def.getName());
-        var mountPath = "/mnt/isx-download-file";
+        var mounted = FILE_MOUNT + "/" + staged.getFileName();
         try {
             linkOrCopy(absoluteCached, staged);
             ensureWorldReadable(stagingDir);
-            container.exec("rm", "-rf", mountPath);
-            container.addDiskDevice(deviceName, HostResourceSetup.translateForVm(stagingDir.toString()), mountPath, true);
-            container.waitForPath(mountPath);
-            container.runQuiet("Failed to copy download for " + def.getName(), "sh", "-c", String.join("\n",
-                    "set -e",
-                    parent == null ? "" : "mkdir -p -- " + Container.shellQuote(parent.toString()),
-                    "cp -- " + Container.shellQuote(mountPath + "/" + staged.getFileName()) + " " + Container.shellQuote(destination),
-                    "chmod -- a+r " + Container.shellQuote(destination)));
+            if (vm) {
+                container.exec("rm", "-rf", FILE_MOUNT);
+                container.addDiskDevice(deviceName, HostResourceSetup.translateForVm(stagingDir.toString()), FILE_MOUNT, true);
+                container.waitForPath(FILE_MOUNT);
+            } else {
+                try {
+                    mountInContainer(container, deviceName, stagingDir, mounted);
+                } catch (MountUnavailable e) {
+                    BuildOutput.note("Pushing " + absoluteCached.getFileName() + " into the instance: " + e.getMessage());
+                    return false;
+                }
+            }
+            container.runQuiet(failure, "sh", "-c", script.apply(Container.shellQuote(mounted)));
+            return true;
         } finally {
-            removeMount(container, deviceName, mountPath);
+            removeMount(container, deviceName, FILE_MOUNT);
             FileTrees.deleteQuietlyGivingOwnerWrite(stagingDir);
+        }
+    }
+
+    /**
+     * Mounts {@code stagingDir} read-only in a running container and checks that {@code mounted},
+     * the staged file's path there, can be read. Incus mounts a container's disk before the device
+     * write answers, so one check is enough, and it names the file, never the mount point, which a
+     * directory left by an earlier download would satisfy.
+     */
+    private static void mountInContainer(Container container, String deviceName, Path stagingDir, String mounted)
+            throws MountUnavailable {
+        var source = HostResourceSetup.translateForVm(stagingDir.toString());
+        // On a Mac the appliance sees the home alone, at another path: an unchanged one is outside it
+        if (Platform.isMacOS() && source.equals(stagingDir.toString())) {
+            throw new MountUnavailable("the download cache is outside the home folder, which is all the VM can read");
+        }
+        try {
+            container.addDiskDevice(deviceName, source, FILE_MOUNT, true);
+        } catch (RuntimeException e) {
+            throw new MountUnavailable("it could not be mounted read-only (" + e.getMessage() + ")");
+        }
+        if (!container.exec("test", "-r", mounted).success()) {
+            throw new MountUnavailable("its read-only mount cannot be read in the instance");
         }
     }
 
@@ -478,10 +543,20 @@ public class YamlToolSetup implements ToolSetup {
         return path;
     }
 
-    private void extractInContainer(ToolDef.DownloadEntry dl, Path cached, Container container) {
+    private void extractInContainer(ToolDef.DownloadEntry dl, Path cached, Container container) throws IOException {
         var filename = cached.getFileName().toString();
         var containerArchive = "/tmp/" + filename;
 
+        // A large archive is read where it is, so the guest never holds a copy of it
+        if (readFromMount(cached, container, MachineType.CONTAINER, "Failed to extract " + filename + " in container",
+                mounted -> String.join("\n",
+                        "set -e",
+                        "mkdir -p -- " + Container.shellQuote(dl.getExtract()),
+                        "tar xf " + mounted + " -C " + Container.shellQuote(dl.getExtract()),
+                        readableOutsideMounts(dl.getExtract()),
+                        linksScript(dl)))) {
+            return;
+        }
         container.filePush(cached.toString(), containerArchive);
         // One exec, checked: the archive goes whether or not tar succeeded
         container.runQuiet("Failed to extract " + filename + " in container", "sh", "-c", String.join("\n",

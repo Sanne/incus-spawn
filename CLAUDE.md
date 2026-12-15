@@ -389,6 +389,7 @@ Without that answer it serves only a digest an anonymous check found public in t
 **YAML tool downloads:** `ToolDef` download entries may set `extract`, `destination_file`, or both.
 Downloads are cached on the host, then either extracted into the target, copied to the exact destination path, or processed both ways.
 VM builds use mount-and-copy rather than slow incus-agent file pushes over vsock.
+A container reads a large download from a read-only mount of the cached file and is pushed a small one (#3230, design/templates.md "Build Flow", the item "Tool downloads").
 A tool that fetches a pinned file declares it in `ToolSetup.pinnedDownloads`, so `BuildDownloads.plan` lists it and `BackgroundDownloads` can fetch it ahead of the build, silently (#2411, design/host-resources.md "A build's downloads can start ahead of it").
 
 **A tool's auth domains may come from `config.yaml`** (#1419): a `${configKey}` in `domains:` resolves like a credential field, a comma separated value naming several domains when the entry is the reference alone.

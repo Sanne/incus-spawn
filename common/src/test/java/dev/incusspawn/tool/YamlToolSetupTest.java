@@ -823,4 +823,187 @@ class YamlToolSetupTest {
         var printed = YamlToolSetup.runProcess("probe", SessionProbe.SH.toArray(String[]::new));
         assertTrue(SessionProbe.leadsItsGroup(printed), "shares the process group of isx, so Ctrl+C reaches it: " + printed);
     }
+
+    /** A sparse file of the size from which a container reads a download through a mount. */
+    private static Path largeDownload(Path cacheDir, String name) throws IOException {
+        var file = cacheDir.resolve(name).toAbsolutePath();
+        try (var raw = new java.io.RandomAccessFile(file.toFile(), "rw")) {
+            raw.setLength(YamlToolSetup.MOUNT_MIN_BYTES);
+        }
+        Files.setPosixFilePermissions(file, java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--"));
+        return file;
+    }
+
+    private static ToolDef largeArchiveTool(String name) {
+        var dl = new ToolDef.DownloadEntry();
+        dl.setUrl("https://example.com/big.tar.gz");
+        dl.setSha256("abc123");
+        dl.setExtract("/opt");
+        dl.setExtractInContainer(true);
+        var def = new ToolDef();
+        def.setName(name);
+        def.setDownloads(List.of(dl));
+        return def;
+    }
+
+    @Test
+    void aLargeArchiveIsExtractedInAContainerFromAReadOnlyMountAndNeverPushed(@TempDir Path tempDir) throws IOException {
+        var incus = mockIncusWithArch();
+        when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
+        var cacheDir = Files.createDirectory(tempDir.resolve("downloads"));
+        var downloaded = largeDownload(cacheDir, "big.tar.gz");
+        var downloadCache = mock(DownloadCache.class);
+        when(downloadCache.download(anyString(), any())).thenReturn(downloaded);
+
+        var linked = new AtomicReference<Boolean>();
+        var source = new AtomicReference<Path>();
+        doAnswer(invocation -> {
+            source.set(Path.of(((String) invocation.getArgument(3)).substring("source=".length())));
+            linked.set(Files.isSameFile(source.get().resolve("big.tar.gz"), downloaded));
+            return null;
+        }).when(incus).deviceAdd(eq(CONTAINER), eq("dl-file-big"), eq("disk"), any(String[].class));
+
+        new YamlToolSetup(largeArchiveTool("big"), downloadCache).install(Container.forBuildSteps(incus, CONTAINER), Map.of());
+
+        InOrder order = inOrder(incus);
+        order.verify(incus).deviceAdd(eq(CONTAINER), eq("dl-file-big"), eq("disk"),
+                startsWith("source="), eq("path=/mnt/isx-download-file"), eq("readonly=true"));
+        order.verify(incus).shellExec(CONTAINER, "test", "-r", "/mnt/isx-download-file/big.tar.gz");
+        order.verify(incus).shellExec(eq(CONTAINER), eq("sh"), eq("-c"),
+                contains("tar xf '/mnt/isx-download-file/big.tar.gz' -C '/opt'"));
+        order.verify(incus).deviceRemove(CONTAINER, "dl-file-big");
+        order.verify(incus).shellExec(CONTAINER, "rm", "-rf", "/mnt/isx-download-file");
+        // What the mount costs beside a push: two device writes and three execs, no more
+        verify(incus, times(3)).shellExec(anyString(), any(String[].class));
+        verify(incus, times(1)).deviceAdd(any(), any(), any(), any(String[].class));
+        verify(incus, never()).filePush(any(), any(), any());
+        verify(incus, never()).filePushRecursive(any(), any(), any());
+        assertEquals(Boolean.TRUE, linked.get(), "the cached file itself, not a second copy of it");
+        assertFalse(Files.exists(source.get()), "the staging directory is removed");
+        try (var left = Files.list(cacheDir)) {
+            assertEquals(List.of(downloaded), left.toList());
+        }
+    }
+
+    @Test
+    void aLargeDestinationFileIsCopiedInAContainerFromAReadOnlyMount(@TempDir Path tempDir) throws IOException {
+        var incus = mockIncusWithArch();
+        when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
+        var cacheDir = Files.createDirectory(tempDir.resolve("downloads"));
+        var downloaded = largeDownload(cacheDir, "tool.bin");
+        var downloadCache = mock(DownloadCache.class);
+        when(downloadCache.download(anyString(), any())).thenReturn(downloaded);
+        var dl = new ToolDef.DownloadEntry();
+        dl.setUrl("https://example.com/tool.bin");
+        dl.setDestinationFile("/opt/tool/tool.bin");
+        var def = new ToolDef();
+        def.setName("big-file");
+        def.setDownloads(List.of(dl));
+
+        new YamlToolSetup(def, downloadCache).install(Container.forBuildSteps(incus, CONTAINER), Map.of());
+
+        verify(incus).shellExec(CONTAINER, "sh", "-c", String.join("\n",
+                "set -e",
+                "mkdir -p -- '/opt/tool'",
+                "cp -- '/mnt/isx-download-file/tool.bin' '/opt/tool/tool.bin'",
+                "chmod -- a+r '/opt/tool/tool.bin'"));
+        verify(incus).deviceRemove(CONTAINER, "dl-file-big-file");
+        verify(incus, never()).filePush(any(), any(), any());
+    }
+
+    @Test
+    void aFileUnderTheMountSizeIsPushedIntoAContainer(@TempDir Path tempDir) throws IOException {
+        var incus = mockIncusWithArch();
+        when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
+        var cacheDir = Files.createDirectory(tempDir.resolve("downloads"));
+        var downloaded = cacheDir.resolve("big.tar.gz").toAbsolutePath();
+        try (var raw = new java.io.RandomAccessFile(downloaded.toFile(), "rw")) {
+            raw.setLength(YamlToolSetup.MOUNT_MIN_BYTES - 1);
+        }
+        var downloadCache = mock(DownloadCache.class);
+        when(downloadCache.download(anyString(), any())).thenReturn(downloaded);
+
+        new YamlToolSetup(largeArchiveTool("big"), downloadCache).install(Container.forBuildSteps(incus, CONTAINER), Map.of());
+
+        verify(incus).filePush(downloaded.toString(), CONTAINER, "/tmp/big.tar.gz");
+        verify(incus, never()).deviceAdd(any(), any(), any(), any(String[].class));
+    }
+
+    @Test
+    void aLargeArchiveIsPushedWhenIncusRefusesItsMount(@TempDir Path tempDir) throws IOException {
+        var incus = mockIncusWithArch();
+        when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
+        doThrow(new dev.incusspawn.incus.IncusException("Failed to add device dl-file-big"))
+                .when(incus).deviceAdd(eq(CONTAINER), eq("dl-file-big"), eq("disk"), any(String[].class));
+        var cacheDir = Files.createDirectory(tempDir.resolve("downloads"));
+        var downloaded = largeDownload(cacheDir, "big.tar.gz");
+        var downloadCache = mock(DownloadCache.class);
+        when(downloadCache.download(anyString(), any())).thenReturn(downloaded);
+
+        new YamlToolSetup(largeArchiveTool("big"), downloadCache).install(Container.forBuildSteps(incus, CONTAINER), Map.of());
+
+        verify(incus).filePush(downloaded.toString(), CONTAINER, "/tmp/big.tar.gz");
+        verify(incus).shellExec(eq(CONTAINER), eq("sh"), eq("-c"), contains("tar xf '/tmp/big.tar.gz' -C '/opt'"));
+        try (var left = Files.list(cacheDir)) {
+            assertEquals(List.of(downloaded), left.toList(), "the staging directory is removed");
+        }
+    }
+
+    @Test
+    void aLargeArchiveIsPushedWhenItsMountCannotBeReadInTheContainer(@TempDir Path tempDir) throws IOException {
+        var incus = mockIncusWithArch();
+        when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
+        when(incus.shellExec(CONTAINER, "test", "-r", "/mnt/isx-download-file/big.tar.gz"))
+                .thenReturn(new IncusClient.ExecResult(1, "", ""));
+        var cacheDir = Files.createDirectory(tempDir.resolve("downloads"));
+        var downloaded = largeDownload(cacheDir, "big.tar.gz");
+        var downloadCache = mock(DownloadCache.class);
+        when(downloadCache.download(anyString(), any())).thenReturn(downloaded);
+
+        new YamlToolSetup(largeArchiveTool("big"), downloadCache).install(Container.forBuildSteps(incus, CONTAINER), Map.of());
+
+        InOrder order = inOrder(incus);
+        // The device goes before the push, so the archive is never both mounted and copied
+        order.verify(incus).deviceRemove(CONTAINER, "dl-file-big");
+        order.verify(incus).filePush(downloaded.toString(), CONTAINER, "/tmp/big.tar.gz");
+    }
+
+    @Test
+    void aFailedExtractionFromTheMountFailsTheBuildAndIsNotPushedInstead(@TempDir Path tempDir) throws IOException {
+        var incus = mockIncusWithArch();
+        when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
+        when(incus.shellExec(eq(CONTAINER), eq("sh"), eq("-c"), contains("tar xf")))
+                .thenReturn(new IncusClient.ExecResult(2, "", "tar: Unexpected EOF in archive"));
+        var cacheDir = Files.createDirectory(tempDir.resolve("downloads"));
+        var downloaded = largeDownload(cacheDir, "big.tar.gz");
+        var downloadCache = mock(DownloadCache.class);
+        when(downloadCache.download(anyString(), any())).thenReturn(downloaded);
+
+        assertThrows(RuntimeException.class, () -> new YamlToolSetup(largeArchiveTool("big"), downloadCache)
+                .install(Container.forBuildSteps(incus, CONTAINER), Map.of()));
+
+        verify(incus).deviceRemove(CONTAINER, "dl-file-big");
+        verify(incus, never()).filePush(any(), any(), any());
+    }
+
+    @Test
+    void onAMacALargeArchiveOutsideTheHomeIsPushedSinceTheVmCannotSeeIt(@TempDir Path tempDir) throws IOException {
+        var incus = mockIncusWithArch();
+        when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
+        var cacheDir = Files.createDirectory(tempDir.resolve("downloads"));
+        var downloaded = largeDownload(cacheDir, "big.tar.gz");
+        var downloadCache = mock(DownloadCache.class);
+        when(downloadCache.download(anyString(), any())).thenReturn(downloaded);
+        var originalHome = System.getProperty("user.home");
+        System.setProperty("user.home", tempDir.resolve("elsewhere").toString());
+        try (var platform = mockStatic(Platform.class)) {
+            platform.when(Platform::isMacOS).thenReturn(true);
+            new YamlToolSetup(largeArchiveTool("big"), downloadCache).install(Container.forBuildSteps(incus, CONTAINER), Map.of());
+        } finally {
+            System.setProperty("user.home", originalHome);
+        }
+
+        verify(incus, never()).deviceAdd(any(), any(), any(), any(String[].class));
+        verify(incus).filePush(downloaded.toString(), CONTAINER, "/tmp/big.tar.gz");
+    }
 }

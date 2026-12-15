@@ -2714,3 +2714,35 @@ The isx rows ran a test class against the JVM build of this branch, in the same 
   The `/sftp` route with 16 requests of 128 KiB in flight, the upload that cost incusd the least on `main`'s appliance, uploaded at 627 MiB/s, no faster than the files API's 613 in the same run, while it downloaded at 1284 MiB/s.
   So after `0028` the files API takes about 70% of what the tunnel carried up in those rounds; this run did not measure the tunnel alone, and what holds the rest back on two vCPUs was not measured here.
 - **Compression does not cost an upload on two vCPUs here:** zeros pushed faster than random bytes, 799 against 613 MiB/s, at about the same incusd CPU, on `main`'s appliance; btrfs compresses in kernel threads, whose CPU that cell does not count.
+
+## A large tool download read from a mount (issue #3230)
+
+Measured 2026-12-15 on Linux only, in an isx container (32 cores, 51 GiB, Fedora 45, kernel 7.3.8), on a nested Incus (Fedora's 6.23 package) whose `default` pool is btrfs on the host's disk.
+The download cache is on the same btrfs filesystem as the pool.
+The host was shared, with a load average of about 5 at the end of the run.
+The instance was a plain unprivileged Fedora 43 container with `tmp.mount` masked, so its `/tmp` is on disk as in every isx template.
+Each cell installs one download with `YamlToolSetup.install`, from a file already in the cache, through the JVM build of this change (the mount) and of `main` at `cedf35cdd` (the push).
+Six rounds, the two builds' order alternating, one install a cell and round, the extraction directory removed and the guest synced before each; a cell is the median of six, then their range.
+"And `sync`" adds a `sync` in the guest after the install.
+The Mac was not measured: its rounds go through the macOS handoff.
+
+| one install, ms | push (`main`) | mount |
+|---|---|---|
+| GraalVM archive, 302 MiB, `extract_in_container` | 3135 (2967-3537) | 3180 (2891-3268) |
+| the same, and `sync` | 3543 (3397-3957) | 3573 (3250-3701) |
+| IDEA archive, 1664 MiB, `extract_in_container` | 24320 (23502-27225) | 23242 (22230-24745) |
+| the same, and `sync` | 25393 (24943-28596) | 24460 (23384-25983) |
+| GraalVM archive as a `destination_file`, 302 MiB | 473 (368-749) | 149 (132-178) |
+
+Reading it:
+
+- **On Linux, extracting sets an archive's time, not the push.**
+  The mount measured the same as the push for the 302 MiB archive, and about 1.1 s or 4% faster for the 1664 MiB one, with the two ranges overlapping.
+  `tar` decompresses on one core, and that is where the 3 and the 24 seconds go.
+- **A file copied whole gains the most:** about 0.3 s of 0.47 for 302 MiB.
+  The cache and the pool share a btrfs filesystem here, so `cp` may have cloned the file instead of copying it; a host with the cache on another filesystem would copy.
+- **The mount's own cost is under 0.15 s.**
+  The whole install of the 302 MiB file through the mount took 132 to 178 ms, device writes and execs included.
+  A push of 64 MiB takes about 50 ms at this host's rate, so `YamlToolSetup.MOUNT_MIN_BYTES` is not below where the mount pays back here, and no file between the two sizes was measured.
+- **Not measured:** incusd's CPU, which a push costs about 0.7 to 1.5 s of per GiB ("How isx uses Incus on the transfer path (issue #3199)") and a mount does not, and the Mac.
+  On the Mac a push runs at about 730 MiB/s, so the 1664 MiB archive spends about 2.3 s in the tunnel and Incus that the mount would replace with a read of the home share.
