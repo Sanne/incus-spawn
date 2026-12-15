@@ -212,7 +212,12 @@ final class HostRouteRelay {
             var pending = upstreamRequest.get();
             if (pending != null) pending.reset();
         });
-        client().request(options).onSuccess(upReq -> {
+        var http = client();
+        if (http == null) {
+            CallerCheck.refuse(req, 503, "the proxy is stopping");
+            return;
+        }
+        http.request(options).onSuccess(upReq -> {
             upstreamRequest.set(upReq);
             if (gone.get()) {
                 upReq.reset();
@@ -267,11 +272,27 @@ final class HostRouteRelay {
      * as {@code X-Isx-Instance} is).
      */
     static String headerKey(String name) {
-        var key = new StringBuilder(name.length());
-        for (var c : name.toLowerCase(Locale.ROOT).toCharArray()) {
-            key.append((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ? c : '-');
+        int len = name.length();
+        char[] out = null;
+        for (int i = 0; i < len; i++) {
+            char c = name.charAt(i);
+            char mapped;
+            if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+                mapped = c;
+            } else if (c >= 'A' && c <= 'Z') {
+                mapped = (char) (c + ('a' - 'A'));
+            } else {
+                mapped = '-';
+            }
+            if (out != null) {
+                out[i] = mapped;
+            } else if (mapped != c) {
+                out = new char[len];
+                name.getChars(0, i, out, 0);
+                out[i] = mapped;
+            }
         }
-        return key.toString();
+        return out == null ? name : new String(out);
     }
 
     /** The headers {@code headers} names in {@code Connection:}, hop-by-hop for that message alone. */
@@ -285,7 +306,10 @@ final class HostRouteRelay {
         return named;
     }
 
+    private boolean stopped;
+
     private synchronized HttpClient client() {
+        if (stopped) return null;
         if (client == null) {
             // Long-polls and event streams each hold a connection: room for several instances at once,
             // and nothing held past the MITM server's own idle timeout, which ends the client side anyway
@@ -297,7 +321,11 @@ final class HostRouteRelay {
         return client;
     }
 
-    void stop() {
-        if (client != null) client.close();
+    synchronized void stop() {
+        stopped = true;
+        if (client != null) {
+            client.close();
+            client = null;
+        }
     }
 }

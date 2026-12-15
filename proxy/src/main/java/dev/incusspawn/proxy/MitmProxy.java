@@ -436,7 +436,7 @@ public class MitmProxy {
         // Populate before serving: an empty snapshot cannot authorize any instance.
         // Off the event loop -- this runs during
         // startup, but keep the blocking call explicit so it stays that way.
-        vertx.executeBlocking(() -> { registry.refresh(); return null; })
+        vertx.executeBlocking(() -> { registry.refresh(); return null; }, false)
                 .onFailure(e -> ProxyLog.warn("Initial instance registry load failed: " + e.getMessage()));
     }
 
@@ -1385,6 +1385,7 @@ public class MitmProxy {
             if (bridge != null) stopStep("MCP bridge", bridge::stop);
             stopStep("Host route relay", hostRouteRelay::stop);
             stopStep("Host port relay", hostPortRelay::stop);
+            stopStep("Event log", () -> apiActivity.closeEvents(deadline));
             awaitClose("Health listener", healthHttpServer, healthDeadline(deadline));
         } finally {
             // Guarantee stopLatch is always counted down, even if an unexpected exception occurs
@@ -1881,9 +1882,13 @@ public class MitmProxy {
      */
     private ApiActivity.Flow countTraffic(HttpServerRequest clientReq, ApiActivity.Flow flow) {
         var resp = clientReq.response();
+        var conn = clientReq.connection();
         io.vertx.core.Handler<Void> ended = v -> flow.end(clientReq.bytesRead(), resp.bytesWritten());
-        resp.bodyEndHandler(ended);
-        clientReq.connection().closeHandler(ended);
+        resp.bodyEndHandler(v -> {
+            ended.handle(null);
+            conn.closeHandler(null);
+        });
+        conn.closeHandler(ended);
         return flow;
     }
 
@@ -2236,14 +2241,12 @@ public class MitmProxy {
             // idle timeout (120s) from killing the connection when no data
             // flows on the client leg (e.g. while the model is reasoning).
             long keepaliveMillis = wsKeepaliveMillis;
-            var upstreamPingTimer = vertx.setPeriodic(keepaliveMillis, id -> {
+            var keepaliveTimer = vertx.setPeriodic(keepaliveMillis, id -> {
                 if (!upstreamWs.isClosed()) {
-                    upstreamWs.writePing(Buffer.buffer("keepalive"));
+                    upstreamWs.writePing(Buffer.buffer(WS_KEEPALIVE_BYTES));
                 }
-            });
-            var clientPingTimer = vertx.setPeriodic(keepaliveMillis, id -> {
                 if (!clientWs.isClosed()) {
-                    clientWs.writePing(Buffer.buffer("keepalive"));
+                    clientWs.writePing(Buffer.buffer(WS_KEEPALIVE_BYTES));
                 }
             });
 
@@ -2252,8 +2255,7 @@ public class MitmProxy {
 
             clientWs.closeHandler(v -> {
                 flow.end();
-                vertx.cancelTimer(upstreamPingTimer);
-                vertx.cancelTimer(clientPingTimer);
+                vertx.cancelTimer(keepaliveTimer);
                 if (!upstreamWs.isClosed()) {
                     var code = clientWs.closeStatusCode();
                     if (code != null) {
@@ -2264,8 +2266,7 @@ public class MitmProxy {
                 }
             });
             upstreamWs.closeHandler(v -> {
-                vertx.cancelTimer(upstreamPingTimer);
-                vertx.cancelTimer(clientPingTimer);
+                vertx.cancelTimer(keepaliveTimer);
                 if (!clientWs.isClosed()) {
                     var code = upstreamWs.closeStatusCode();
                     if (code != null) {
@@ -2277,16 +2278,14 @@ public class MitmProxy {
             });
 
             clientWs.exceptionHandler(err -> {
-                vertx.cancelTimer(upstreamPingTimer);
-                vertx.cancelTimer(clientPingTimer);
+                vertx.cancelTimer(keepaliveTimer);
                 if (!isBenignConnectionError(err)) {
                     ProxyLog.trace("WebSocket client error (" + domain + "): " + err.getMessage());
                 }
                 if (!upstreamWs.isClosed()) upstreamWs.close();
             });
             upstreamWs.exceptionHandler(err -> {
-                vertx.cancelTimer(upstreamPingTimer);
-                vertx.cancelTimer(clientPingTimer);
+                vertx.cancelTimer(keepaliveTimer);
                 if (!isBenignConnectionError(err)) {
                     ProxyLog.trace("WebSocket upstream error (" + domain + "): " + err.getMessage());
                 }
@@ -2319,7 +2318,9 @@ public class MitmProxy {
                 // Both throw once the socket is closed, and its close handler closes the other
                 if (!to.isClosed() && to.writeQueueFull()) {
                     from.pause();
-                    to.drainHandler(v -> from.resume());
+                    to.drainHandler(v -> {
+                        if (!from.isClosed()) from.resume();
+                    });
                 }
             }
         });
@@ -2936,11 +2937,14 @@ public class MitmProxy {
 
     // --- Debug log (--debug) ---
 
+    private static final byte[] WS_KEEPALIVE_BYTES = "keepalive".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+
     /**
      * What {@code --debug} logs of one exchange: the client's head, and a prefix of each body taken as
      * it passed, so logging never holds a body back nor whole (#1315).
      */
     private static final class DebugExchange {
+        private final Vertx vertx;
         private final ApiTrafficLog log;
         private final String originalDump;
         final ApiTrafficLog.Capture original;
@@ -2948,17 +2952,26 @@ public class MitmProxy {
         ApiTrafficLog.Capture forwarded;
         final ApiTrafficLog.Capture response = new ApiTrafficLog.Capture();
 
-        DebugExchange(ApiTrafficLog log, String originalDump, ApiTrafficLog.Capture original) {
+        DebugExchange(Vertx vertx, ApiTrafficLog log, String originalDump, ApiTrafficLog.Capture original) {
+            this.vertx = vertx;
             this.log = log;
             this.originalDump = originalDump;
             this.original = original;
         }
 
-        /** Logs the exchange once the response has ended, or failed. */
+        /** Logs the exchange once the response has ended, or failed, off the event loop. */
         void logAtEnd(HttpClientResponse upResp) {
             var responseDump = dumpResponse(upResp);
-            upResp.end().onComplete(ignored ->
-                    log.logExchange(originalDump, original, null, forwarded, responseDump, response));
+            upResp.end().onComplete(ignored -> {
+                // Copied here: the request may still be uploading, its captures fed on this event loop
+                var originalNow = original.snapshot();
+                var forwardedNow = forwarded == null ? null : forwarded.snapshot();
+                var responseNow = response.snapshot();
+                vertx.executeBlocking(() -> {
+                    log.logExchange(originalDump, originalNow, null, forwardedNow, responseDump, responseNow);
+                    return null;
+                }, false);
+            });
         }
     }
 
@@ -2969,7 +2982,7 @@ public class MitmProxy {
     private DebugExchange debugExchange(HttpServerRequest clientReq, byte[] body) {
         var log = debugLog;
         if (log == null) return null;
-        return new DebugExchange(log, dumpRequest(clientReq),
+        return new DebugExchange(vertx, log, dumpRequest(clientReq),
                 body == null ? new ApiTrafficLog.Capture() : ApiTrafficLog.Capture.of(body));
     }
 
@@ -3193,6 +3206,7 @@ public class MitmProxy {
 
     void setAuthError(String msg, String hint) {
         var detail = authDetail(msg, "Credential injection failed");
+        boolean notify = false;
         synchronized (authLock) {
             if (authError == null) {
                 ProxyLog.trace(VERTEX_AUTH_HINT.equals(hint)
@@ -3203,9 +3217,16 @@ public class MitmProxy {
             long now = System.currentTimeMillis();
             if (now - authNotificationSentMs >= AUTH_NOTIFICATION_COOLDOWN_MS) {
                 authNotificationSentMs = now;
+                notify = true;
+            }
+        }
+        if (notify) {
+            // Subprocess fork must stay off the event loop and outside authLock
+            vertx.executeBlocking(() -> {
                 Platform.sendNotification("isx: Authentication expired",
                         "Run '" + hint + "' to re-authenticate.");
-            }
+                return null;
+            }, false);
         }
     }
 

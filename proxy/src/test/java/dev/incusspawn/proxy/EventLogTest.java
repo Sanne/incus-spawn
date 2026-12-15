@@ -257,4 +257,44 @@ class EventLogTest {
         Files.delete(old); // as the caller does once the fold returned
         assertEquals(1, EventLogReader.read(file).of("w", "i").modelCalls());
     }
+
+    @Test
+    void proxyStopWritesWhatIsQueuedAndThenTakesNoMore() throws Exception {
+        var file = dir.resolve("events.jsonl");
+        var vertx = io.vertx.core.Vertx.vertx();
+        try {
+            var proxy = new MitmProxy(vertx, "127.0.0.1", 0, 0, "127.0.0.1",
+                    new ProxyCredentials("", "", false, "", "", java.util.List.of()));
+            var log = new EventLog(file, 4096);
+            proxy.apiActivity.recordTo(log);
+            log.modelCall(call("before"));
+
+            proxy.stop();
+
+            assertEquals(1, EventLogReader.read(file).of("w", "before").modelCalls(),
+                    "what was queued is written before proxy.stop() returns");
+            log.modelCall(call("after"));
+            log.flush();
+            assertEquals(0, EventLogReader.read(file).of("w", "after").modelCalls(),
+                    "a stopped proxy's log takes no more lines");
+        } finally {
+            vertx.close().toCompletionStage().toCompletableFuture().get(5, java.util.concurrent.TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
+    void closeByWritesEveryQueuedLineBeforeTheWriterEnds() throws Exception {
+        var file = dir.resolve("events.jsonl");
+        var log = new EventLog(file);
+        for (int i = 0; i < 500; i++) log.modelCall(call("burst"));
+
+        log.closeBy(System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(30));
+
+        assertEquals(500, EventLogReader.read(file).of("w", "burst").modelCalls());
+    }
+
+    private static EventLog.ModelCall call(String incarnation) {
+        return new EventLog.ModelCall(Instant.parse("2026-01-01T00:00:00Z"),
+                "w", incarnation, "api.anthropic.com", "claude", 200, 10, 5, 6, 0, 0);
+    }
 }

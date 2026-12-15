@@ -192,6 +192,24 @@ final class EventLog implements AutoCloseable {
         while (pending.get() > 0 && System.nanoTime() < deadline) Thread.sleep(2);
     }
 
+    /**
+     * Takes no more lines and lets the writer write those queued until {@code deadlineNanos} (a
+     * {@link System#nanoTime()}), the clean stop's. The writer is interrupted while it waits for a line,
+     * and in the middle of one only once the deadline has passed.
+     */
+    void closeBy(long deadlineNanos) throws InterruptedException {
+        closed = true;
+        while (writer.isAlive()) {
+            // Nothing pending: the writer waits in take(), never inside a write
+            if (pending.get() == 0 || System.nanoTime() - deadlineNanos >= 0) {
+                writer.interrupt();
+                writer.join(100);
+                return;
+            }
+            writer.join(2);
+        }
+    }
+
     @Override
     public void close() {
         closed = true;
@@ -201,7 +219,8 @@ final class EventLog implements AutoCloseable {
     private void drain() {
         var batch = new java.util.ArrayList<Event>(DRAIN_BATCH);
         var chunk = new java.io.ByteArrayOutputStream(4096);
-        while (!closed) {
+        // Once closed, what is still queued is written before the writer ends
+        while (!closed || !queue.isEmpty()) {
             try {
                 var first = queue.take();
                 batch.clear();

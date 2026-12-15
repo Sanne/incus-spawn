@@ -445,4 +445,11 @@ class HostRouteProxyTest {
         assertEquals(403, send(OPEN, withSecret()).status());
         assertEquals(List.of(), seen);
     }
+
+    @Test
+    void headerKeyFoldsCaseAndNonAlphanumerics() {
+        assertEquals("x-isx-instance", HostRouteRelay.headerKey("X_Isx.Instance"));
+        assertEquals("x-isx-instance", HostRouteRelay.headerKey("X-Isx-Instance"));
+        assertEquals("content-type", HostRouteRelay.headerKey("content-type"));
+    }
 }

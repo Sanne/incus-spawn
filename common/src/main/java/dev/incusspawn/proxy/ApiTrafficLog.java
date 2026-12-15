@@ -71,6 +71,15 @@ public class ApiTrafficLog {
         long total() {
             return total;
         }
+
+        /** A copy of what was taken so far, for another thread to read while this one is still fed. */
+        public Capture snapshot() {
+            var copy = new Capture();
+            copy.prefix = prefix();
+            copy.size = copy.prefix.length;
+            copy.total = total;
+            return copy;
+        }
     }
 
     private final Path logDir;
