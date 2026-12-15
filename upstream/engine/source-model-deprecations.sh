@@ -6,7 +6,7 @@
 #                          regex that says which declared IDs it answers for; <name> is the page's
 #                          format: anthropic (a table of id | state | deprecated | retired),
 #                          openai (tables of shutdown date | models | status | replacement; a row of another status is not a model's) or
-#                          google (a list of id, release, shutdown, replacement).
+#                          google (HTML tables of id | release | shutdown | replacement).
 # The page is third-party text. Only tokens of an ID's shape and a date's shape are taken from it and
 # put in an issue; every other character of it is dropped. A declared ID no vendor's prefix covers,
 # and a page that no longer yields a single row, fail the run rather than read as "all clear".
@@ -93,12 +93,30 @@ _parse_openai() {
 }
 
 _parse_google() {
+    # The page's tables are HTML inside the markdown: a <tr> per row, and each cell's text on its own
+    # lines between a <td> or <th> line and its closing tag, or inside both on one line. A header row
+    # has no ID: it is not a model's, and says which columns hold the shutdown date and replacement.
     awk '
-        /^  \* `[a-z][^`]*`$/ { flush(); id = $0; sub(/^  \* `/, "", id); sub(/`$/, "", id); n = 0; next }
-        /^  \* / && id != "" { n++; sub(/^  \* ?/, ""); cell[n] = $0; next }
-        /^  ---$|^\{% \/table %\}$/ { flush(); next }
-        function flush() { if (id != "") printf "%s\t%s\t%s\n", id, cell[2], cell[3]; id = ""; n = 0; cell[2] = ""; cell[3] = "" }
-        END { flush() }
+        BEGIN { sc = 3; rc = 4 }
+        { sub(/^[ \t]+/, ""); sub(/[ \t]+$/, "") }
+        /^<tr( [^>]*)?>$/ { n = 0; split("", cell); next }
+        /^<t[dh]( [^>]*)?>.*<\/t[dh]>$/ { n++; c = $0; sub(/^<t[dh][^>]*>/, "", c); sub(/<\/t[dh]>$/, "", c); cell[n] = c; next }
+        /^<t[dh]( [^>]*)?>$/ { n++; cell[n] = ""; next }
+        /^<\/t[dh]>$/ { next }
+        /^<\/tr>$/ {
+            # An ID cell is the ID in backticks, or that as a link: [`id`](/docs/models/id).
+            id = cell[1]; sub(/^\[/, "", id); sub(/\]\([^)]*\)$/, "", id)
+            if (id ~ /^`[^`]*`$/) {
+                printf "%s\t%s\t%s\n", substr(id, 2, length(id) - 2), cell[sc], cell[rc]
+            } else if (id ~ /^(Model|Agent)$/) {
+                # A header row names the columns, so a table without a release date is read right.
+                sc = rc = 0
+                for (i = 2; i <= n; i++) { if (cell[i] ~ /^Shutdown/) sc = i; if (cell[i] ~ /replacement$/) rc = i }
+                if (!sc || !rc) { sc = 3; rc = 4 }
+            }
+            n = 0; next
+        }
+        n > 0 && NF { cell[n] = cell[n] == "" ? $0 : cell[n] " " $0 }
     ' "$1" | while IFS=$'\t' read -r id shut repl; do
         [[ "$id" =~ $MODEL_ID_RE ]] || continue
         if [[ -n "$(_date_or_empty "$shut")" ]]; then
