@@ -43,6 +43,7 @@ GitHub should enforce what the bot's merge script also checks, so a PR that fail
 In the `main` ruleset of `Sanne/incus-spawn`:
 - Require status checks to pass: add `upstream-verify` and `kernel-mac-verified`.
   Both run on every PR and pass at once when they do not apply, so they can be required.
+- Require `ci-result` as well: it runs on every PR and passes only when every job of `test-integration.yml` that the PR's change needs passed (design/testing.md "CI runs the jobs a change can affect").
 - Keep "Dismiss stale pull request approvals when new commits are pushed".
 - Bypass list: confirm it names Sanne alone.
   The app must not be there, and neither must the `Sanne-ai-bot` account; the bot's token cannot see this list, so only Sanne can.

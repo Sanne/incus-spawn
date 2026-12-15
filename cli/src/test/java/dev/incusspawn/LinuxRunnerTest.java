@@ -99,7 +99,7 @@ class LinuxRunnerTest {
         assertTrue(route.contains("    continue-on-error: true"));
         assertTrue(route.contains("    runs-on: ubuntu-26.04"));
         var unit = jobs.get("unit-tests");
-        assertTrue(unit.contains("    needs: [linux-route]"));
+        assertTrue(unit.contains("    needs: [changes, linux-route]"));
         assertTrue(unit.contains(ROUTED));
         assertTrue(unit.stream().anyMatch(l -> l.startsWith("    if: ${{ !cancelled() && ")), "unit-tests runs whatever the route did");
     }

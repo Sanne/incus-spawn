@@ -9,17 +9,13 @@ on:
       - 'docs/**'
       - 'site/**'
       - 'LICENSE'
+      - 'design/**'
       - '.claude/**'
       - '.github/workflows/pages.yml'
+  # Every pull request runs, a documentation-only one included, so ci-result always reports on it:
+  # the changes job decides which jobs a pull request needs (#3245).
   pull_request:
     branches: [main]
-    paths-ignore:
-      - '*.md'
-      - 'docs/**'
-      - 'site/**'
-      - 'LICENSE'
-      - '.claude/**'
-      - '.github/workflows/pages.yml'
   workflow_dispatch:
 
 permissions:
@@ -30,12 +26,54 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Which jobs this run needs (#3245, .github/scripts/ci-changes.sh). A pull request needs the jobs its
+  # whole change can affect: the files its merge into the base changes, read again on every run, never
+  # those of the last push alone. A documentation-only one needs none, one that changes only files the
+  # unit tests alone read needs the unit jobs, and anything else needs every job. A push or a dispatch
+  # needs every job. The root jobs name the output they run on, and the others follow the jobs they
+  # need. ci-result says whether every job this run needed passed.
+  changes:
+    if: github.event_name != 'push' || github.ref_name == 'main' || github.event.repository.fork
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      unit: ${{ steps.select.outputs.unit }}
+      full: ${{ steps.select.outputs.full }}
+    steps:
+      - name: Checkout
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The merge GitHub made and its two parents: the base and the pull request's head
+          fetch-depth: 2
+
+      - name: Select the jobs
+        id: select
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != pull_request ]; then
+            printf 'unit=true\nfull=true\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! git rev-parse --verify --quiet 'HEAD^2' >/dev/null; then
+            echo "::error::The checkout is not the pull request's merge into its base"
+            exit 1
+          fi
+          git diff --no-renames --name-only 'HEAD^1' HEAD > "$RUNNER_TEMP/changed"
+          .github/scripts/ci-changes.sh < "$RUNNER_TEMP/changed" > "$RUNNER_TEMP/selected"
+          echo "Changed files:"; cat "$RUNNER_TEMP/changed"
+          echo "Selected:"; cat "$RUNNER_TEMP/selected"
+          cat "$RUNNER_TEMP/selected" >> "$GITHUB_OUTPUT"
+
   # Where unit-tests runs: a fresh isx instance on the project's Linux server for trusted code while
   # its runner is up and free, else GitHub's ubuntu-26.04 (#2519, .github/scripts/runner-route.sh).
   # The instance's own job-started hook, not this job, keeps untrusted code off it. A route that
   # fails leaves no output, and unit-tests then runs on GitHub's runner.
   linux-route:
-    if: github.event_name != 'push' || github.ref_name == 'main' || github.event.repository.fork
+    needs: [changes]
+    if: needs.changes.outputs.unit == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     continue-on-error: true
@@ -64,8 +102,8 @@ jobs:
   # and a primed ~/.m2. So it skips the GraalVM download, the apt installs and GitHub's Maven cache:
   # Maven goes through the isx proxy's cache on the server instead.
   unit-tests:
-    if: ${{ !cancelled() && (github.event_name != 'push' || github.ref_name == 'main' || github.event.repository.fork) }}
-    needs: [linux-route]
+    if: ${{ !cancelled() && needs.changes.outputs.unit == 'true' }}
+    needs: [changes, linux-route]
     runs-on: ${{ needs.linux-route.outputs.runner && fromJSON(needs.linux-route.outputs.runner) || 'ubuntu-26.04' }}
     # About three times its usual run: a hung test must not hold the Linux runner for GitHub's 6 hours
     timeout-minutes: 45
@@ -133,7 +171,8 @@ jobs:
   # else GitHub's macos-15 (#2298, .github/scripts/runner-route.sh). The Mini's own hook, not this
   # job, keeps untrusted code off it, since a pull request's copy of this workflow decides its runs-on.
   mac-route:
-    if: github.event_name != 'push' || github.ref_name == 'main' || github.event.repository.fork
+    needs: [changes]
+    if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
@@ -162,7 +201,6 @@ jobs:
   # starts alongside unit-tests rather than after it, so a Linux failure still cancels it early.
   # 30 minutes: green runs on macos-15 took 16 to 19 minutes, and 20 cancelled passing runs (#1839).
   unit-tests-macos:
-    if: github.event_name != 'push' || github.ref_name == 'main' || github.event.repository.fork
     needs: [mac-route]
     runs-on: ${{ fromJSON(needs.mac-route.outputs.runner) }}
     timeout-minutes: 30
@@ -329,7 +367,8 @@ jobs:
   # the engine both run is tested here on a fixture repository with every publisher faked, its PR
   # mechanics against a local remote with gh faked, and the app token against a fake GitHub (#2036).
   upstream-engine-steps:
-    if: github.event_name != 'push' || github.ref_name == 'main' || github.event.repository.fork
+    needs: [changes]
+    if: needs.changes.outputs.unit == 'true'
     runs-on: ubuntu-26.04
     steps:
       - name: Checkout
@@ -341,7 +380,8 @@ jobs:
   # kernel-mac-verified.yml and the Mac's record of a boot run against GitHub and a Mac, so both
   # are run here on a fixture repository with gh and the Mac faked (#1355).
   kernel-mac-gate-steps:
-    if: github.event_name != 'push' || github.ref_name == 'main' || github.event.repository.fork
+    needs: [changes]
+    if: needs.changes.outputs.unit == 'true'
     runs-on: ubuntu-26.04
     steps:
       - name: Checkout
@@ -354,7 +394,8 @@ jobs:
   # JVM channel can only be found broken by a user: the CLI losing its ability to serve the proxy
   # in-process went unnoticed for six weeks because the released jar was built but never run.
   uber-jar-smoke:
-    if: github.event_name != 'push' || github.ref_name == 'main' || github.event.repository.fork
+    needs: [changes]
+    if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-26.04
     steps:
       - name: Checkout
@@ -431,7 +472,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
 
   build-native-cli:
-    if: github.event_name != 'push' || github.ref_name == 'main' || github.event.repository.fork
+    needs: [changes]
+    if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
@@ -473,7 +515,8 @@ jobs:
           retention-days: 1
 
   build-native-proxy:
-    if: github.event_name != 'push' || github.ref_name == 'main' || github.event.repository.fork
+    needs: [changes]
+    if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
@@ -505,7 +548,8 @@ jobs:
           retention-days: 1
 
   build_appliance:
-    if: github.event_name != 'push' || github.ref_name == 'main' || github.event.repository.fork
+    needs: [changes]
+    if: needs.changes.outputs.full == 'true'
     uses: ./.github/workflows/build-appliance.yml
 
   # The launcher's Swift package (#2031): its tests, and the bridge that integration-tests puts
@@ -514,7 +558,8 @@ jobs:
   # an image carries: 6.1 is what macos-15's Xcode compiles the launcher with. The image is
   # pinned by the digest of its multi-arch index, so it changes when someone changes it.
   launcher-linux:
-    if: github.event_name != 'push' || github.ref_name == 'main' || github.event.repository.fork
+    needs: [changes]
+    if: needs.changes.outputs.full == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -552,7 +597,6 @@ jobs:
   # boots (appliance/test-boot.sh). Nothing waits for this job: a macOS runner that is
   # slow to come does not hold the Linux jobs.
   launcher-macos:
-    if: github.event_name != 'push' || github.ref_name == 'main' || github.event.repository.fork
     needs: [mac-route]
     runs-on: ${{ fromJSON(needs.mac-route.outputs.runner) }}
     timeout-minutes: 15
@@ -1721,7 +1765,8 @@ jobs:
   # "Failed getting root disk: No root device could be found", and was self-latching: once a
   # pool existed, init reported "Incus already initialized" and skipped the repair forever.
   fresh-daemon-init:
-    needs: [unit-tests]
+    needs: [changes, unit-tests]
+    if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -1827,3 +1872,27 @@ jobs:
         run: |
           sg incus-admin -c "incus delete -f fresh-daemon-smoketest" || true
           sg incus-admin -c "incus image delete fresh-daemon-smoke" || true
+
+  # The one check that says whether this run passed (#3245): every job the changes job said the run
+  # needs passed, and no other job failed. A job skipped because the change cannot affect it does not
+  # count against it; one skipped for any other reason does. It needs every other job, and
+  # CiSelectionWorkflowTest holds its lists to the jobs and the outputs they run on.
+  ci-result:
+    if: ${{ always() && (github.event_name != 'push' || github.ref_name == 'main' || github.event.repository.fork) }}
+    needs: [changes, linux-route, unit-tests, mac-route, unit-tests-macos, unit-tests-macos-fallback, upstream-engine-steps, kernel-mac-gate-steps, uber-jar-smoke, cancel-on-unit-failure, build-native-cli, build-native-proxy, build_appliance, launcher-linux, launcher-macos, launcher-macos-fallback, integration-tests, macos-role, isx-integration-tests-native, host-distro, fresh-daemon-init]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github
+
+      - name: Check every needed job passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          UNIT_JOBS: unit-tests upstream-engine-steps kernel-mac-gate-steps
+          FULL_JOBS: unit-tests-macos launcher-macos uber-jar-smoke build-native-cli build-native-proxy build_appliance launcher-linux integration-tests macos-role isx-integration-tests-native host-distro fresh-daemon-init
+          FALLBACKS: unit-tests-macos-fallback:unit-tests-macos launcher-macos-fallback:launcher-macos
+          OTHER_JOBS: linux-route mac-route cancel-on-unit-failure
+        run: .github/scripts/ci-result.sh

@@ -38,12 +38,12 @@ So `unit-tests-macos` and its fallback now have 30 minutes, which still stops a 
 A class added to the concurrent set must share no state between its tests: no bound `Output`, system property or fixed port.
 
 **A docs-only change runs the docs gates** (#1960).
-`test-integration.yml` ignores a change to Markdown, `docs/`, `site/` or `.claude/` alone, which keeps its Incus jobs off such a change.
+`test-integration.yml` runs no test for a change to root Markdown, `docs/`, `site/`, `design/` or `.claude/` alone, which keeps its Incus jobs off such a change ("CI runs the jobs a change can affect").
 So the tests guarding those files would not run on such a change, and one breaking them would merge green.
 The next code PR would then fail on a test it did not touch.
 `docs-gates.yml` runs on exactly those paths and runs only the tests tagged `docs`, in `common` and `cli`, in well under a minute.
 A test that reads the repository's own docs carries `@Tag("docs")`, on its class or on the methods that do.
-`DocsGatesWorkflowTest` holds both halves: the paths equal `test-integration.yml`'s `paths-ignore`, and a test source naming a repository doc is tagged.
+`DocsGatesWorkflowTest` holds both halves: the paths equal those `test-integration.yml` runs no test for, and a test source naming a repository doc is tagged.
 
 **An artifact upload that other jobs need is retried once.**
 A hosted runner now and then times out reaching GitHub's artifact service (`CreateArtifact: ETIMEDOUT`), failing a job whose build had passed, and every job downloading its artifact with it (#1672).
@@ -444,3 +444,30 @@ Unlike the Mini's, it takes no lock and records no turn: nothing shares the inst
 `isx-ci-runner pause` lets a running job finish, destroys an idle runner, and queues a heartbeat that no runner takes, which the route reads as busy, so new jobs go to `ubuntu-26.04` at once.
 Stopping the instance with `isx stop` would leave a job the route had just sent there waiting until the window closed.
 The coordinator runs in a box and cannot reach the host's loop, so how it opens and closes the pause is a later step of #2519.
+
+## CI runs the jobs a change can affect
+
+Every PR used to run the whole of `test-integration.yml`, so a PR that changed only `release.yml` and one test still waited for the native builds, the appliance, the host-distro VMs and the Mac (#3245, PR 3244).
+Now its first job, `changes`, reads the files the PR's merge into its base changes and gives two answers: whether the unit jobs are needed, and whether every job is.
+`.github/scripts/ci-changes.sh` decides, from three lists: documentation, which needs no job; paths only the unit tests read, which need the unit jobs; and everything else, which needs every job.
+
+**A list can only let a job be skipped.**
+A path no list names runs every job, so a new directory, a renamed module or a script a job starts to run is tested in full until someone lists it.
+The cost is that the unit-only list must be kept by hand: a script that a full job starts to run must leave it in the same change, or that change skips the job that would catch it.
+A script name grepped from the workflow was considered instead and lost: scripts source each other and the workflow pushes some into guests, so a name match both missed real uses and matched unrelated text.
+
+**The selection reads the whole PR on every run.**
+It diffs the merge commit GitHub made against its first parent, the base, so a later push that touches only documentation still selects the jobs an earlier Java change needed.
+Diffing the last push alone would let a skipped job show as passing over a failure on an earlier push, the hazard `kernel-pin-signed` guards against for its own check.
+When the base already holds part of the change, the merge changes less, and a run then skips what no longer differs; that is what would land, so it is right.
+
+**One check, `ci-result`, says whether the run passed.**
+It needs every other job and runs whatever they did; it fails when `changes` failed, when a job the selection needed did not pass, when any other job failed or was cancelled, and when it meets a job it does not know.
+So a required check means "everything this change can affect passed", whichever jobs were skipped, and a job left out of its lists fails it rather than passing unseen.
+A skipped job's own check reads as skipped, which looks green to a script that counts conclusions, so a gate reads `ci-result` and never infers success from the job list.
+Every PR runs the workflow, a documentation-only one included, so `ci-result` always reports; `docs-gates.yml` still runs the docs tests on those PRs.
+A push to `main`, a fork's push and a dispatch run every job.
+
+**What it gives up.**
+A failure only a skipped job would catch, such as a test that fails on a Mac alone, is found by `main`'s run after the merge rather than on the PR (Sanne chose this for test-only changes on #3245).
+`CiSelectionWorkflowTest` holds the selection, the summary and that every job is in one of its lists; `DocsGatesWorkflowTest` holds the documentation list to the paths a push ignores and docs-gates runs on.

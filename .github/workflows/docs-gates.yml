@@ -1,8 +1,9 @@
 name: Docs Gates
 
-# test-integration.yml ignores a change to these paths alone, so the tests guarding them would never
-# run on it (#1960). This runs only those: every test tagged `docs`, in common and cli. The paths are
-# test-integration.yml's paths-ignore, which DocsGatesWorkflowTest keeps equal.
+# test-integration.yml runs no test for a change to these paths alone, so the tests guarding them would
+# never run on it (#1960). This runs only those: every test tagged `docs`, in common and cli. The paths
+# are test-integration.yml's push paths-ignore and the documentation patterns of
+# .github/scripts/ci-changes.sh (#3245), which DocsGatesWorkflowTest keeps equal.
 on:
   push:
     branches: [main]
@@ -11,6 +12,7 @@ on:
       - 'docs/**'
       - 'site/**'
       - 'LICENSE'
+      - 'design/**'
       - '.claude/**'
       - '.github/workflows/pages.yml'
   pull_request:
@@ -20,6 +22,7 @@ on:
       - 'docs/**'
       - 'site/**'
       - 'LICENSE'
+      - 'design/**'
       - '.claude/**'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
