@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 public final class ProxyLog {
 
-    private static final DateTimeFormatter FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss");
+    private static final DateTimeFormatter FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.ROOT);
     private static final int ASYNC_QUEUE_CAPACITY = 4096;
     private static final int ASYNC_DRAIN_BATCH = 256;
 

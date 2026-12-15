@@ -75,6 +75,13 @@ public class IncusSpawn {
                     BuildOutput.results().println(withLogo(filterHiddenCommands(help), System::getenv));
                     return 0;
                 }
+            } else if (isSubcommandHelp(args)) {
+                // Colour only where aesh's own runner gave it: not piped, not under NO_COLOR
+                var help = LazyHelp.render(topCommand, args, BuildOutput.ansi());
+                if (help != null) {
+                    BuildOutput.results().println(filterHiddenCommands(help));
+                    return 0;
+                }
             }
             // A session that predates the user's incus-admin membership runs the command under sg (#2167)
             if (!Platform.isMacOS()) {
@@ -117,6 +124,15 @@ public class IncusSpawn {
 
     private static boolean isTopLevelHelp(String[] args) {
         return args.length == 1 && (args[0].equals("--help") || args[0].equals("-h"));
+    }
+
+    private static boolean isSubcommandHelp(String[] args) {
+        if (args.length < 2 || args[0].equals(Completers.REQUEST)) return false;
+        for (var arg : args) {
+            if (arg.equals("--")) return false;
+            if (arg.equals("--help") || arg.equals("-h")) return true;
+        }
+        return false;
     }
 
     /**

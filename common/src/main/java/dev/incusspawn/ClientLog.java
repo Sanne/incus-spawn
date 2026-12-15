@@ -25,7 +25,7 @@ import java.time.format.DateTimeFormatter;
  */
 public final class ClientLog {
 
-    private static final DateTimeFormatter FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS");
+    private static final DateTimeFormatter FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS", java.util.Locale.ROOT);
 
     /**
      * Its largest writer is a first run of {@code isx init}: its setup's details and the whole

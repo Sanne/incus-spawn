@@ -19,7 +19,7 @@ import java.util.Map;
  */
 final class McpAuditLog {
 
-    private static final DateTimeFormatter FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss");
+    private static final DateTimeFormatter FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.ROOT);
     private static final int MAX_DETAIL = 500;
     /** Thousands of calls even of the longest lines (two bounded fields); a call's line is usually under 200 bytes. */
     static final long MAX_FILE_BYTES = 8L * 1024 * 1024;

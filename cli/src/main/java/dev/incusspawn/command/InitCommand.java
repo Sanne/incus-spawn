@@ -174,7 +174,7 @@ public class InitCommand extends BaseCommand {
      */
     static final int BRIDGE_DNS_ATTEMPTS = 3;
 
-    private final HostSetup host = new HostSetup(this);
+    private HostSetup host;
     private int totalSteps;
     /** Whether {@link #totalSteps} is final: until Credential Setup, the credentials chosen may still add to it. */
     private boolean totalKnown = true;
@@ -3809,6 +3809,7 @@ public class InitCommand extends BaseCommand {
 
     /** The Linux host configuration steps; they read this init's Incus client when they run. */
     HostSetup host() {
+        if (host == null) host = new HostSetup(this);
         return host;
     }
 
@@ -3893,7 +3894,7 @@ public class InitCommand extends BaseCommand {
     }
 
     boolean followBridgeMove(String gatewayIp, DetectionResult firewall) {
-        return host.followBridgeMove(gatewayIp, firewall);
+        return host().followBridgeMove(gatewayIp, firewall);
     }
 
     void setupSshKeyPair() {

@@ -70,7 +70,12 @@ public final class Completers {
      */
     public static void answer(Class<? extends Command> topCommand, List<String> words, PrintStream out) {
         try {
-            var registry = AeshCommandRegistryBuilder.builder().command(topCommand).create();
+            var containerBuilder = new org.aesh.command.impl.container.AeshCommandContainerBuilder<org.aesh.command.invocation.CommandInvocation>();
+            containerBuilder.setLazyChildResolution(true);
+            var registry = AeshCommandRegistryBuilder.<org.aesh.command.invocation.CommandInvocation>builder()
+                    .containerBuilder(containerBuilder)
+                    .command(topCommand)
+                    .create();
             String top = registry.getAllCommandNames().iterator().next();
             var buffer = new StringBuilder(top);
             for (var word : words) buffer.append(' ').append(escape(word));

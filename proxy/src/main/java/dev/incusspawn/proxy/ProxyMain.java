@@ -30,17 +30,13 @@ import java.util.regex.Pattern;
 @QuarkusMain
 public class ProxyMain implements QuarkusApplication {
 
-    @Override
-    public int run(String... args) {
-        // Before any virtual thread waits on a socket: the poller mode is read once (#2129)
-        VirtualThreadPollers.usePlatformThreads();
-        // Before the MCP bridge or a relay logs on a virtual thread: a native image cannot look the name up there (#3030)
-        LogHostName.set();
-        int port = ProxyConfig.DEFAULT_MITM_PORT;
-        int healthPort = ProxyConfig.DEFAULT_HEALTH_PORT;
-        String gatewayIpOption = null;
-        boolean debug = false;
+    /** Short-circuit {@code --help} and {@code --version} before booting Quarkus or Vert.x. */
+    public static void main(String[] args) {
+        if (handleImmediateFlags(args)) return;
+        io.quarkus.runtime.Quarkus.run(ProxyMain.class, args);
+    }
 
+    private static boolean handleImmediateFlags(String[] args) {
         for (int i = 0; i < args.length; i++) {
             switch (args[i]) {
                 case "--help", "-h" -> {
@@ -55,14 +51,34 @@ public class ProxyMain implements QuarkusApplication {
                     ProxyLog.option("--debug", "Log every API request and response in full, to inspect the traffic");
                     ProxyLog.option("--version, -V", "Display version info");
                     ProxyLog.option("--help, -h", "Show this help");
-                    return 0;
+                    return true;
                 }
                 case "--version", "-V" -> {
                     var info = BuildInfo.instance();
                     ProxyLog.stdout("isx-proxy " + info.displayVersion() + " (" + info.gitSha() + ")");
                     ProxyLog.stdout(info.runtime());
-                    return 0;
+                    return true;
                 }
+                case "--port", "--health-port", "--gateway-ip", ExitWith.ARG -> i++;
+            }
+        }
+        return false;
+    }
+
+    @Override
+    public int run(String... args) {
+        if (handleImmediateFlags(args)) return 0;
+        // Before any virtual thread waits on a socket: the poller mode is read once (#2129)
+        VirtualThreadPollers.usePlatformThreads();
+        // Before the MCP bridge or a relay logs on a virtual thread: a native image cannot look the name up there (#3030)
+        LogHostName.set();
+        int port = ProxyConfig.DEFAULT_MITM_PORT;
+        int healthPort = ProxyConfig.DEFAULT_HEALTH_PORT;
+        String gatewayIpOption = null;
+        boolean debug = false;
+
+        for (int i = 0; i < args.length; i++) {
+            switch (args[i]) {
                 case "--port" -> { if (i + 1 < args.length) port = Integer.parseInt(args[++i]); }
                 case "--health-port" -> { if (i + 1 < args.length) healthPort = Integer.parseInt(args[++i]); }
                 case "--gateway-ip" -> { if (i + 1 < args.length) gatewayIpOption = args[++i]; }

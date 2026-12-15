@@ -13,6 +13,8 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentSkipListSet;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Build-time guard that fails the native-image build if state belonging to the <em>build
@@ -69,19 +71,35 @@ public class BakedHostStateFeature implements Feature {
     private static final int MIN_SECRET_LENGTH = 8;
 
     /**
-     * Runtime-only host-state types that must never exist as live objects in the image heap.
-     * Matched by class name so checking them never loads or pulls optional platform classes in.
+     * Runtime-only host-state types of {@code common} that must never exist as live objects in the
+     * image heap. Matched by class name so checking them never loads or pulls optional platform
+     * classes in.
      */
-    static final Set<String> FORBIDDEN_HEAP_TYPES = Set.of(
+    static final Set<String> COMMON_FORBIDDEN_HEAP_TYPES = Set.of(
             "dev.incusspawn.incus.IncusClient",
             "dev.incusspawn.incus.IncusApi",
             "dev.incusspawn.incus.UnixSocketTransport",
             "dev.incusspawn.config.SpawnConfig",
+            "dev.incusspawn.config.McpConfig",
+            "dev.incusspawn.config.ProjectConfig",
             "dev.incusspawn.tool.DownloadCache",
+            "dev.incusspawn.tool.SkillsCache",
             "dev.incusspawn.proxy.CertificateAuthority",
-            "dev.incusspawn.util.HostLock",
-            "dev.incusspawn.vm.VmManager",
-            "dev.incusspawn.vm.VmAgentClient");
+            "dev.incusspawn.proxy.CertStore",
+            "dev.incusspawn.proxy.InstanceRegistry",
+            "dev.incusspawn.util.HostLock");
+
+    /**
+     * The CLI's runtime-only host-state types. They are on the CLI's class path, never on
+     * {@code common}'s, so {@code BakedHostStateCliClassesTest} in {@code cli} resolves their names:
+     * a renamed class would otherwise leave the check silently matching nothing.
+     */
+    static final Set<String> CLI_FORBIDDEN_HEAP_TYPES = Set.of(
+            "dev.incusspawn.tui.BackgroundTaskManager",
+            "dev.incusspawn.tui.FlockInstanceLockManager");
+
+    static final Set<String> FORBIDDEN_HEAP_TYPES = Stream.concat(
+            COMMON_FORBIDDEN_HEAP_TYPES.stream(), CLI_FORBIDDEN_HEAP_TYPES.stream()).collect(Collectors.toUnmodifiableSet());
 
     private final String homeCanary;
     private final String userCanary;
