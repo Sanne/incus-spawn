@@ -152,7 +152,7 @@ public final class ProofCarriers {
 
     public Presented read(String domain, Function<String, List<String>> headers) {
         if (domain == null) return new Presented(Map.of(), false);
-        var lower = domain.toLowerCase(Locale.ROOT);
+        var lower = asciiLower(domain);
         var exact = exactCarriers.get(lower);
         Map<String, List<String>> result = null;
         boolean claimsProof = false;
@@ -170,9 +170,18 @@ public final class ProofCarriers {
         return new Presented(result == null ? Map.of() : result, claimsProof);
     }
 
+    private static String asciiLower(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c >= 'A' && c <= 'Z' || c >= 0x80) return s.toLowerCase(Locale.ROOT);
+        }
+        return s;
+    }
+
     private static boolean scanCarrier(Carrier carrier, Function<String, List<String>> headers,
                                        Map<String, List<String>> result, boolean claimsProof) {
-        var found = result.computeIfAbsent(carrier.namespace(), ns -> new ArrayList<>());
+        var existing = result.putIfAbsent(carrier.namespace(), List.of());
+        ArrayList<String> found = existing instanceof ArrayList<String> list ? list : null;
         for (var value : headers.apply(carrier.header())) {
             if (value == null || value.length() > 16384) continue;
             if (carrier.authorizationHeader() && value.regionMatches(true, 0, "Basic ", 0, 6)) {
@@ -194,7 +203,13 @@ public final class ProofCarriers {
             if (hasMarker) {
                 for (var pattern : carrier.tokens()) {
                     var matcher = pattern.matcher(value);
-                    while (matcher.find()) found.add(matcher.group(1));
+                    while (matcher.find()) {
+                        if (found == null) {
+                            found = new ArrayList<>();
+                            result.put(carrier.namespace(), found);
+                        }
+                        found.add(matcher.group(1));
+                    }
                 }
             }
         }

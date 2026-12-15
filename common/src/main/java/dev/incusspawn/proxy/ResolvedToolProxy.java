@@ -19,21 +19,54 @@ import java.util.Set;
  *                   credential is injected ({@link ToolProxyResolver#namespacesOf}); with none it
  *                   never is
  */
-public record ResolvedToolProxy(
-        String toolName,
-        String domain,
-        ToolDef.AuthDef auth,
-        Map<String, String> configValues,
-        Set<String> namespaces
-) {
+public final class ResolvedToolProxy {
+    private final String toolName;
+    private final String domain;
+    private final ToolDef.AuthDef auth;
+    private final Map<String, String> configValues;
+    private final Set<String> namespaces;
+    private final String headerValue;
 
-    public ResolvedToolProxy {
-        namespaces = Set.copyOf(namespaces);
+    public ResolvedToolProxy(String toolName, String domain, ToolDef.AuthDef auth,
+                             Map<String, String> configValues, Set<String> namespaces) {
+        this.toolName = toolName;
+        this.domain = domain;
+        this.auth = auth;
+        this.configValues = configValues;
+        this.namespaces = Set.copyOf(namespaces);
+        this.headerValue = resolveHeaderValue(auth, configValues);
     }
 
     /** An entry no proof authorizes, for lookup alone. */
     public ResolvedToolProxy(String toolName, String domain, ToolDef.AuthDef auth, Map<String, String> configValues) {
         this(toolName, domain, auth, configValues, Set.of());
+    }
+
+    public String toolName() { return toolName; }
+    public String domain() { return domain; }
+    public ToolDef.AuthDef auth() { return auth; }
+    public Map<String, String> configValues() { return configValues; }
+    public Set<String> namespaces() { return namespaces; }
+
+    @Override
+    public boolean equals(Object o) {
+        return o instanceof ResolvedToolProxy other
+                && java.util.Objects.equals(toolName, other.toolName)
+                && java.util.Objects.equals(domain, other.domain)
+                && java.util.Objects.equals(auth, other.auth)
+                && java.util.Objects.equals(configValues, other.configValues)
+                && java.util.Objects.equals(namespaces, other.namespaces);
+    }
+
+    @Override
+    public int hashCode() {
+        return java.util.Objects.hash(toolName, domain, auth, configValues, namespaces);
+    }
+
+    @Override
+    public String toString() {
+        return "ResolvedToolProxy[toolName=" + toolName + ", domain=" + domain
+                + ", auth=" + auth + ", configValues=" + configValues + ", namespaces=" + namespaces + "]";
     }
 
     /**
@@ -253,33 +286,37 @@ public record ResolvedToolProxy(
     }
 
     /**
-     * Compute the header value from the auth rule and configuration values.
-     * Auth fields use ${configKey} template references resolved against configValues.
+     * Return the precomputed HTTP header value from the auth rule and configuration values.
+     * Auth fields use ${configKey} template references resolved against configValues once at construction.
      */
     public String computeHeaderValue() {
+        return headerValue;
+    }
+
+    private static String resolveHeaderValue(ToolDef.AuthDef auth, Map<String, String> configValues) {
         if (auth == null) return null;
         return switch (auth.getType()) {
             case "basic" -> {
-                var user = substituteRefs(auth.getUsername());
-                var pass = substituteRefs(auth.getPassword());
+                var user = substituteRefs(auth.getUsername(), configValues);
+                var pass = substituteRefs(auth.getPassword(), configValues);
                 if (user.isEmpty() && pass.isEmpty()) yield null;
                 var encoded = java.util.Base64.getEncoder()
                         .encodeToString((user + ":" + pass).getBytes(StandardCharsets.UTF_8));
                 yield "Basic " + encoded;
             }
             case "bearer" -> {
-                var token = substituteRefs(auth.getToken());
+                var token = substituteRefs(auth.getToken(), configValues);
                 yield token.isEmpty() ? null : "Bearer " + token;
             }
             case "header" -> {
-                var result = substituteRefs(auth.getValue());
+                var result = substituteRefs(auth.getValue(), configValues);
                 yield result.isEmpty() ? null : result;
             }
             default -> null;
         };
     }
 
-    private String substituteRefs(String template) {
+    private static String substituteRefs(String template, Map<String, String> configValues) {
         if (template == null) return "";
         var result = template;
         for (var entry : configValues.entrySet()) {

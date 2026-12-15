@@ -125,21 +125,33 @@ public class CertStore {
         }
     }
 
-    private static final java.util.regex.Pattern LABEL =
-            java.util.regex.Pattern.compile("[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?");
-
     /**
      * Whether {@code name} is a lower-case DNS hostname of at least two labels: LDH labels
      * (plus {@code _}, which real hosts use) of at most 63 characters, 253 in all.
      */
     public static boolean isHostname(String name) {
-        if (name == null || name.isEmpty() || name.length() > 253) return false;
-        var labels = name.split("\\.", -1);
-        if (labels.length < 2) return false;
-        for (var label : labels) {
-            if (!LABEL.matcher(label).matches()) return false;
+        if (name == null) return false;
+        int len = name.length();
+        if (len == 0 || len > 253) return false;
+        int labels = 0;
+        int labelLen = 0;
+        char last = 0;
+        for (int i = 0; i < len; i++) {
+            char c = name.charAt(i);
+            if (c == '.') {
+                if (labelLen == 0 || last == '-') return false;
+                labels++;
+                labelLen = 0;
+            } else {
+                boolean alnumOrUnderscore = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
+                if (!alnumOrUnderscore && (c != '-' || labelLen == 0)) return false;
+                labelLen++;
+                if (labelLen > 63) return false;
+                last = c;
+            }
         }
-        return true;
+        if (labelLen == 0 || last == '-') return false;
+        return labels >= 1;
     }
 
     private CertEntry loadOrMint(String domain) {

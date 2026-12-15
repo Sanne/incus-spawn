@@ -55,6 +55,7 @@ final class InterceptedCertOptions implements KeyCertOptions {
      */
     static final int MAX_SERVED_NAMES = 4096;
 
+    private static final int MAX_REFUSAL_WARNINGS = 64;
     private static final char[] PASSWORD = "changeit".toCharArray();
 
     private final CertificateAuthority ca;
@@ -63,6 +64,7 @@ final class InterceptedCertOptions implements KeyCertOptions {
     private final KeyManagerFactory defaultFactory;
     private final ConcurrentHashMap<String, KeyManagerFactory> factories = new ConcurrentHashMap<>();
     private final Set<String> served = ConcurrentHashMap.newKeySet();
+    private final AtomicInteger refusalWarnings = new AtomicInteger();
     private final AtomicInteger onDemandStored;
     private final int maxOnDemandCerts;
     private final int maxServedNames;
@@ -77,10 +79,15 @@ final class InterceptedCertOptions implements KeyCertOptions {
 
     InterceptedCertOptions(CertificateAuthority ca, Set<String> interceptedDomains,
                            int maxOnDemandCerts, int maxServedNames) throws Exception {
+        this(ca, new CertStore(ca), interceptedDomains, maxOnDemandCerts, maxServedNames);
+    }
+
+    InterceptedCertOptions(CertificateAuthority ca, CertStore store, Set<String> interceptedDomains,
+                           int maxOnDemandCerts, int maxServedNames) throws Exception {
         this.ca = ca;
         this.maxOnDemandCerts = maxOnDemandCerts;
         this.maxServedNames = maxServedNames;
-        this.store = new CertStore(ca);
+        this.store = store;
         this.domains = interceptedDomains.stream()
                 .map(d -> d.toLowerCase(Locale.ROOT))
                 .filter(d -> {
@@ -129,22 +136,38 @@ final class InterceptedCertOptions implements KeyCertOptions {
     private KeyManagerFactory resolve(String serverName) {
         var certName = certNameFor(serverName, domains);
         if (certName == null) {
-            ProxyLog.warn("Refusing TLS handshake for '" + serverName
+            warnRefusal("Refusing TLS handshake for '" + safeName(serverName)
                     + "': not under any intercepted domain");
             return null;
         }
         var name = serverName.toLowerCase(Locale.ROOT);
         // Racing callers can overshoot by a few; the bound only has to be finite.
-        if (!served.contains(name)) {
-            if (served.size() >= maxServedNames) {
-                ProxyLog.warn("Refusing TLS handshake for '" + serverName + "': already serving "
-                        + maxServedNames + " distinct names; reload the proxy to reset");
-                return null;
-            }
+        if (!served.contains(name) && served.size() >= maxServedNames) {
+            warnRefusal("Refusing TLS handshake for '" + safeName(serverName) + "': already serving "
+                    + maxServedNames + " distinct names; reload the proxy to reset");
+            return null;
+        }
+        // A null from mint() is not stored, so a name refused at the cap stays refused and does
+        // not consume MAX_SERVED_NAMES quota.
+        var factory = factories.computeIfAbsent(certName, this::mint);
+        if (factory != null) {
             served.add(name);
         }
-        // A null from mint() is not stored, so a name refused at the cap stays refused.
-        return factories.computeIfAbsent(certName, this::mint);
+        return factory;
+    }
+
+    private void warnRefusal(String message) {
+        int count = refusalWarnings.incrementAndGet();
+        if (count <= MAX_REFUSAL_WARNINGS) {
+            ProxyLog.warn(message);
+        } else if (count == MAX_REFUSAL_WARNINGS + 1) {
+            ProxyLog.warn("Further TLS handshake refusal warnings suppressed until proxy reload");
+        }
+    }
+
+    private static String safeName(String serverName) {
+        var clean = dev.incusspawn.util.OutputFormat.oneLine(serverName);
+        return clean.length() <= 128 ? clean : clean.substring(0, 128) + "...";
     }
 
     private boolean isPreMinted(String certName) {
@@ -153,14 +176,16 @@ final class InterceptedCertOptions implements KeyCertOptions {
     }
 
     private KeyManagerFactory mint(String certName) {
+        boolean counted = false;
         if (!isPreMinted(certName) && !store.isStored(certName)) {
             if (onDemandStored.incrementAndGet() > maxOnDemandCerts) {
                 onDemandStored.decrementAndGet();
-                ProxyLog.warn("Refusing TLS handshake for '" + certName + "': " + maxOnDemandCerts
+                warnRefusal("Refusing TLS handshake for '" + certName + "': " + maxOnDemandCerts
                         + " on-demand certificates already stored; delete unneeded _wildcard.* files"
                         + " under ~/.config/incus-spawn/certs/ to make room");
                 return null;
             }
+            counted = true;
             ProxyLog.info("Minting certificate for " + certName);
         }
         try {
@@ -168,7 +193,11 @@ final class InterceptedCertOptions implements KeyCertOptions {
             addEntry(keyStore, certName, store.get(certName));
             return factoryFor(keyStore);
         } catch (Exception e) {
-            throw new IllegalStateException("Could not build a key manager for " + certName, e);
+            if (counted) onDemandStored.decrementAndGet();
+            // Never throw out of Netty's SNI mapper: returning null fails the handshake immediately
+            // rather than hanging the connection until the handshake timeout.
+            ProxyLog.warn("Could not build a key manager for " + certName + ": " + e.getMessage());
+            return null;
         }
     }
 
