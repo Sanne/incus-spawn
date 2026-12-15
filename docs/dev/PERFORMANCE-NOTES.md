@@ -2714,3 +2714,64 @@ The isx rows ran a test class against the JVM build of this branch, in the same 
   The `/sftp` route with 16 requests of 128 KiB in flight, the upload that cost incusd the least on `main`'s appliance, uploaded at 627 MiB/s, no faster than the files API's 613 in the same run, while it downloaded at 1284 MiB/s.
   So after `0028` the files API takes about 70% of what the tunnel carried up in those rounds; this run did not measure the tunnel alone, and what holds the rest back on two vCPUs was not measured here.
 - **Compression does not cost an upload on two vCPUs here:** zeros pushed faster than random bytes, 799 against 613 MiB/s, at about the same incusd CPU, on `main`'s appliance; btrfs compresses in kernel threads, whose CPU that cell does not count.
+
+## What a large tool install waits for (issues #3173, #3230)
+
+Measured 2026-12-15 on Linux only, in an isx container (AMD Ryzen 9 9950X3D2, 32 threads, 51 GiB, Fedora 45, kernel 7.3.8), on a nested Incus (Fedora's 6.23 package) whose `default` pool is btrfs on the host's disk.
+The download cache is on the same btrfs filesystem as the pool, and the host was shared, with a load average of 2 to 5.
+The instance was a plain unprivileged Fedora 45 container (gzip 1.14, tar 1.35) with `tmp.mount` masked, so its `/tmp` is on disk as in every isx template.
+The archives are the two large ones the built-in tools extract in the instance: GraalVM (302 MiB, 567 MiB unpacked, 741 entries) and IDEA (1664 MiB, 4794 MiB unpacked, 5839 entries), both `.tar.gz`, already in the cache.
+In short: decompressing on one core is what such an install waits for, not the transfer, and no route measured here was taken.
+
+Each step alone on the IDEA archive, one to three runs each:
+
+| step | s |
+|---|---|
+| read the archive in the container, from a read-only mount of the cache | 0.20 |
+| `gzip -dc` to `/dev/null`, gzip 1.14 (Fedora 45) | 11.5 |
+| the same, gzip 1.13 (Fedora 43) | 20.8 |
+| `pigz -dc` | 6.7 |
+| `igzip -dc` (`isa-l-tools` 2.32.1) | 5.0 |
+| Java's `GZIPInputStream` in a native image built with the CLI's flags | 6.0 |
+| the same on GraalVM's JVM | 5.8 |
+| the same on Fedora's OpenJDK 25 | 10.7 |
+| `zstd -dc` of the same tar recompressed with `zstd -3` (1554 MiB, 12 s to make) | 2.9 |
+| `tar xf` of the tar already decompressed, to btrfs | 2.75 |
+| `chmod -R a+rX` of the unpacked tree | 0.02 |
+| `sync` after the extraction | 0.8 to 1.1 |
+
+Five routes for one extraction into the container, driven by a measurement harness through isx's own Incus client on GraalVM's JVM.
+Five rounds, the routes' order rotating, one extraction a cell and round, the directory removed and the guest synced before each; a cell is the median of five, then their range, in seconds.
+
+| route | GraalVM | IDEA |
+|---|---|---|
+| push the archive, the guest's `tar xf` decompresses, delete it (`main`) | 1.87 (1.86-2.22) | 13.5 (13.4-13.6) |
+| mount the cached archive read-only, the guest's `tar xf` decompresses | 1.74 (1.72-1.81) | 12.4 (12.4-13.2) |
+| isx decompresses, the tar goes to the guest's `tar xB` over exec stdin | 1.08 (1.07-1.22) | 7.5 (7.0-7.6) |
+| isx decompresses into a FIFO in a mounted directory, the guest's `tar xBf` reads it | 1.17 (1.13-1.27) | 8.0 (7.7-8.5) |
+| mount a tar decompressed earlier, the guest's `tar xf` only unpacks | 0.47 (0.46-0.54) | 3.1 (2.8-4.0) |
+| making that tar once, isx decompressing to a file (three runs) | 1.15 | 8.8 |
+
+Reading it:
+
+- **Decompressing sets an archive's time.**
+  gzip runs on one core at about 415 MiB/s of output: 11.5 of IDEA's 13.5 seconds.
+  The push is about 1.1 s of it and the write, the permissions and the rest under a second.
+  A second host, Sanne's, measured the same 11.5 s and 5.0 s for `gzip` and `igzip`.
+- **isx's own decoder is as fast as the host's `libz`.**
+  A native image does not carry zlib: it loads the host's `libz.so.1`, which on Fedora is zlib-ng, and that is the 6.0 s.
+  Fedora's OpenJDK bundles its own zlib and took 10.7 s, so a host whose `libz` is classic zlib is expected near that; Ubuntu's and macOS's were not measured.
+- **The mount alone saves the push and nothing else:** 6 to 8% of an archive's install, and half of a 302 MiB `destination_file` copy (0.31 s to 0.16).
+  It adds a second route for containers beside the push, which stays for small files and for a mount that cannot be made (PR #3231, closed unmerged).
+- **Streaming from isx nearly halves an install on Linux, and sends three times the bytes through Incus.**
+  On a Mac that is 4.7 GiB through the tunnel where the archive is 1.6, at the rates of "How isx uses Incus on the transfer path (issue #3199)"; it was not measured there.
+  The guest's `tar` needs `-B`: without it a pipe's short reads fail it with "Unaligned block".
+- **The FIFO is no faster than the stream**, and a pipe does not cross from macOS into the VM, nor into an Incus VM.
+- **A tar decompressed once is the fastest route per build and the only one that is the same for containers, VMs and the Mac.**
+  It costs the cache about four times the archive: 6.5 GB for IDEA against 1.7, for every version the cache holds, since the cache evicts nothing.
+- **`igzip` reads the same archives unchanged**, gave byte-identical output for IDEA, and exits 1 on a flipped byte or a truncated file.
+  Using it means a package in the instance and a second extraction command beside `tar xf`.
+- **Time in the templates' Fedora.**
+  The first rounds ran in a Fedora 43 container and showed 3.1 s and 24 s for the two archives, twice what a template build sees (#3246).
+
+Nothing here was taken: each route costs a second path, cache space or a dependency, for a few seconds once per template build.
