@@ -70,22 +70,17 @@ UNIT_ONLY=(
     'release.sh'
 )
 
-# A GitHub path pattern as an anchored extended regular expression.
+# A GitHub path pattern as an extended regular expression.
 regex() {
-    local re
-    re=$(printf '%s' "$1" | sed -e 's/[.+^$()|{}\\]/\\&/g' -e 's/\*\*/@@/g' -e 's/\*/[^\/]*/g' -e 's/@@/.*/g')
-    printf '^%s$' "$re"
+    printf '%s' "$1" | sed -e 's/[.+^$()|{}\\]/\\&/g' -e 's/\*\*/@@/g' -e 's/\*/[^\/]*/g' -e 's/@@/.*/g'
 }
 
-# matches PATH PATTERN...
-matches() {
-    local path=$1 pattern re
-    shift
-    for pattern in "$@"; do
-        re=$(regex "$pattern")
-        if [[ "$path" =~ $re ]]; then return 0; fi
-    done
-    return 1
+# PATTERN... as one anchored regular expression that matches a path any of them matches.
+# Built once per list, before the paths are read, so a change of thousands of files reads fast.
+alternation() {
+    local pattern all=
+    for pattern in "$@"; do all="$all${all:+|}$(regex "$pattern")"; done
+    printf '^(%s)$' "$all"
 }
 
 if [ "${1:-}" = --docs ]; then
@@ -97,16 +92,22 @@ if [ $# -gt 0 ]; then
     exit 2
 fi
 
+DOCS_RE=$(alternation "${DOCS[@]}")
+ALWAYS_FULL_RE=$(alternation "${ALWAYS_FULL[@]}")
+UNIT_ONLY_RE=$(alternation "${UNIT_ONLY[@]}")
+
 unit=false
 full=false
 any=false
 while IFS= read -r path || [ -n "$path" ]; do
     [ -n "$path" ] || continue
     any=true
-    if matches "$path" "${DOCS[@]}"; then continue; fi
+    if [[ "$path" =~ $DOCS_RE ]]; then continue; fi
     unit=true
-    if matches "$path" "${ALWAYS_FULL[@]}" || ! matches "$path" "${UNIT_ONLY[@]}"; then
+    if [[ "$path" =~ $ALWAYS_FULL_RE ]] || ! [[ "$path" =~ $UNIT_ONLY_RE ]]; then
         full=true
+        # Nothing a later path holds changes the answer
+        break
     fi
 done
 
