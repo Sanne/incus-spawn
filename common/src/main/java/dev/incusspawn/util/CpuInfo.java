@@ -150,6 +150,7 @@ public final class CpuInfo {
      * apart. Read once per process: the topology does not change while it runs.
      */
     public static int hybridTopTierCores() {
+        dev.incusspawn.graal.RuntimeOnly.requireRuntime("CpuInfo.hybridTopTierCores()");
         try {
             if (Platform.isMacOS()) {
                 int known = macHybridTopTierCores;

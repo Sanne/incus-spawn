@@ -155,7 +155,8 @@ public final class ResourceLimits {
                 // fall through
             }
         }
-        if (Subprocess.probe(List.of("sysctl", "-n", "hw.memsize")).run() instanceof Subprocess.Outcome.Exited e
+        if (dev.incusspawn.Platform.isMacOS()
+                && Subprocess.probe(List.of("sysctl", "-n", "hw.memsize")).run() instanceof Subprocess.Outcome.Exited e
                 && e.code() == 0 && !e.out().stdout().isBlank()) {
             try {
                 return Long.parseLong(e.out().stdout().strip());

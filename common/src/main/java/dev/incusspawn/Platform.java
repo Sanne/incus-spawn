@@ -217,6 +217,7 @@ public final class Platform {
      * command that would otherwise exit before they run, such as {@code isx run} without a terminal.
      */
     public static void awaitMacAppsToFront(Duration limit) {
+        if (!isMacOS()) return;
         var deadline = System.nanoTime() + limit.toNanos();
         for (var thread : List.copyOf(ACTIVATING)) {
             var left = deadline - System.nanoTime();

@@ -404,9 +404,12 @@ public class DoctorCommand extends BaseCommand {
             // With no config.yaml, checkConfigFile already says to run 'isx init', which asks each of them
             if (Files.exists(SpawnConfig.file())) {
                 var config = SpawnConfig.loadStrict();
-                findings.addAll(notSetUp(config, HostSetup.userNamespaces(Path.of(HostSetup.USERNS_RESTRICTION),
-                        Path.of(HostSetup.USERNS_CONF), Path.of(HostSetup.UID_MAP),
-                        HostSetup.CONTAINER_MARKERS.stream().map(Path::of).toArray(Path[]::new))));
+                var userNamespaces = Platform.isLinux()
+                        ? HostSetup.userNamespaces(Path.of(HostSetup.USERNS_RESTRICTION),
+                                Path.of(HostSetup.USERNS_CONF), Path.of(HostSetup.UID_MAP),
+                                HostSetup.CONTAINER_MARKERS.stream().map(Path::of).toArray(Path[]::new))
+                        : HostSetup.UserNamespaces.FREE;
+                findings.addAll(notSetUp(config, userNamespaces));
                 findings.addAll(searchPathFindings(config));
             }
         } catch (IOException e) {

@@ -32,7 +32,7 @@ final class ConfigBackup {
     /** Where the archive goes instead of the working directory, for tests; null outside them. */
     static volatile Path directory;
 
-    private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
+    private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", java.util.Locale.ROOT);
 
     private final Path configDir;
     private final List<Path> members;

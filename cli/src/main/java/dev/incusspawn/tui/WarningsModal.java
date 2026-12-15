@@ -29,7 +29,7 @@ final class WarningsModal {
     /** The browse-mode key that opens this dialog, also named in the header's warning badge. */
     static final String KEY = "w";
 
-    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm:ss");
+    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm:ss", java.util.Locale.ROOT);
     private static final int MAX_WIDTH = 100;
 
     private final ModalRenderer modal;

@@ -61,8 +61,8 @@ class BakedHostStateFeatureTest {
     }
 
     @Test
-    void everyForbiddenHeapTypeExists() throws Exception {
-        for (var className : BakedHostStateFeature.FORBIDDEN_HEAP_TYPES) {
+    void everyCommonForbiddenHeapTypeExists() throws Exception {
+        for (var className : BakedHostStateFeature.COMMON_FORBIDDEN_HEAP_TYPES) {
             assertNotNull(Class.forName(className, false, getClass().getClassLoader()), className);
         }
     }

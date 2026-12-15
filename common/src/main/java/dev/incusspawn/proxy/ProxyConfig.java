@@ -397,6 +397,7 @@ public final class ProxyConfig {
      * firewalld rules are cleaned even when the daemon is down.
      */
     public static boolean clearRedirectRules() {
+        if (!Platform.isLinux()) return true;
         boolean ok = true;
         if (FirewalldCheck.isInstalled()) {
             if (!clearFirewalldRedirect()) ok = false;
