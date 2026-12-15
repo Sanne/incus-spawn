@@ -556,8 +556,10 @@ final class GoogleAuthRoute {
 
     /** {@code binding}'s instance proved itself and its account has no session: a sign-in from it may follow. */
     private void toldToSignIn(Binding binding) {
+        var now = System.currentTimeMillis();
+        signingIn.values().removeIf(s -> s.expiresAt() < now);
         signingIn.put(binding.instance(), new SigningIn(binding.account(), binding.caller().incarnation(),
-                System.currentTimeMillis() + SIGN_IN_WINDOW_MILLIS));
+                now + SIGN_IN_WINDOW_MILLIS));
     }
 
     /** Sends agy's exchange to Google as it came, keeps the answer as {@code account}'s session, and answers with placeholders. */
@@ -645,9 +647,13 @@ final class GoogleAuthRoute {
     /** Google's answer to a token request the proxy sent: its status, body and the headers that say when to try again. */
     private record Answer(int status, Buffer body, List<Map.Entry<String, String>> retryHeaders) {}
 
+    private static final int MAX_AUTH_RESPONSE_BYTES = 64 * 1024;
+    private static final long TOKEN_TIMEOUT_MILLIS = 30_000;
+
     /** Sends {@code body} to Google's token endpoint as the guest's request, less its credential headers. */
     private Future<Answer> send(HttpServerRequest req, Buffer body) {
-        var options = new RequestOptions().setMethod(HttpMethod.POST).setHost(TOKEN).setPort(443).setURI("/token");
+        var options = new RequestOptions().setMethod(HttpMethod.POST).setHost(TOKEN).setPort(443).setURI("/token")
+                .setConnectTimeout(TOKEN_TIMEOUT_MILLIS).setIdleTimeout(TOKEN_TIMEOUT_MILLIS);
         return proxy.upstream.requestWithAsyncDns(options).compose(upReq -> {
             proxy.upstream.copyBufferedRequestHeaders(req, upReq, TOKEN);
             upReq.headers().remove("Authorization");
@@ -656,8 +662,9 @@ final class GoogleAuthRoute {
             upReq.putHeader("Content-Length", String.valueOf(body.length()));
             return upReq.send(body).compose(upResp -> {
                 proxy.upstream.throttles.answered(TOKEN, upResp.statusCode());
-                return upResp.body().map(b -> new Answer(upResp.statusCode(), b,
-                        upResp.statusCode() == 429 ? Upstream.retryHeaders(upResp.headers()) : List.of()));
+                return Upstream.readBoundedBody(upResp, MAX_AUTH_RESPONSE_BYTES)
+                        .map(b -> new Answer(upResp.statusCode(), b,
+                                upResp.statusCode() == 429 ? Upstream.retryHeaders(upResp.headers()) : List.of()));
             });
         });
     }
@@ -734,6 +741,7 @@ final class GoogleAuthRoute {
         var key = sessionKey(session);
         return vertx.executeBlocking(() -> store.beginRefresh(session), false).compose(begun -> {
             if (!begun) return vertx.executeBlocking(() -> current(session), false);
+            pruneOtherSessions(session.account(), key);
             lastUpstream.put(key, System.currentTimeMillis());
             var substituted = new LinkedHashMap<>(guestForm);
             substituted.put("refresh_token", session.tokens().refreshToken());
@@ -835,11 +843,20 @@ final class GoogleAuthRoute {
     }
 
     private void markRefused(SessionStore.Session<GoogleSessionStore.Tokens> session) {
-        refused.compute(key(session), (k, generations) -> {
+        var active = key(session);
+        pruneOtherSessions(session.account(), active);
+        refused.compute(active, (k, generations) -> {
             var marked = new java.util.HashSet<>(generations == null ? Set.of() : generations);
             marked.add(session.generation());
             return Set.copyOf(marked);
         });
+    }
+
+    /** Drops state for superseded session IDs of {@code account}, e.g. after external {@code isx init}. */
+    private void pruneOtherSessions(String account, String activeKey) {
+        var prefix = account + ":";
+        refused.keySet().removeIf(k -> k.startsWith(prefix) && !k.equals(activeKey));
+        lastUpstream.keySet().removeIf(k -> k.startsWith(prefix) && !k.equals(activeKey));
     }
 
     /** Tests only: whether any token of {@code account}'s session is recorded as refused. */
