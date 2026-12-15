@@ -180,6 +180,16 @@ class McpBridgeTest {
         return Path.of(pids + ".answers");
     }
 
+    /**
+     * The answers isx mcp has read, none while the file is absent or the stand-in has created it but not yet written,
+     * and only lines it has finished writing.
+     */
+    private static List<String> answers() throws Exception {
+        if (!Files.exists(answersFile())) return List.of();
+        var text = Files.readString(answersFile());
+        return text.substring(0, text.lastIndexOf('\n') + 1).lines().toList();
+    }
+
     private static Path cancelledFile() {
         return Path.of(pids + ".cancelled");
     }
@@ -517,8 +527,8 @@ class McpBridgeTest {
         assertTrue(refused.body().contains(McpBridge.RESPONSE_REFUSED), refused.body());
         ProcessHandle.of(Long.parseLong(Files.readString(stalled()).strip())).ifPresent(ProcessHandle::destroy);
         Eventually.await("isx mcp is told its request failed", java.time.Duration.ofSeconds(30),
-                () -> Files.exists(answersFile()));
-        var answers = Files.readAllLines(answersFile());
+                () -> !answers().isEmpty());
+        var answers = answers();
         assertEquals(1, answers.size(), "one answer: " + answers);
         var answer = JqValues.parseStrict(answers.getFirst());
         assertEquals("s1", answer.pathText("id", ""));
@@ -527,7 +537,7 @@ class McpBridgeTest {
         // Sent again, it is no longer awaited: accepted and dropped, so a request after it finds one answer still
         assertEquals(202, post(session, "{\"jsonrpc\":\"2.0\",\"id\":\"s1\",\"result\":{}}").status());
         assertEquals(200, post(session, "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"ping\"}").status());
-        assertEquals(answers, Files.readAllLines(answersFile()));
+        assertEquals(answers, answers());
     }
 
     @Test
@@ -536,11 +546,11 @@ class McpBridgeTest {
         assertEquals(202, post(session, "{\"jsonrpc\":\"2.0\",\"id\":\"s1\",\"result\":{\"unasked\":true}}").status());
         assertEquals(200, post(session, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ask\"}").status());
         assertEquals(202, post(session, "{\"jsonrpc\":\"2.0\",\"id\":\"s1\",\"result\":{\"action\":\"accept\"}}").status());
-        Eventually.await("the response reaches isx mcp", () -> Files.exists(answersFile()));
+        Eventually.await("the response reaches isx mcp", () -> !answers().isEmpty());
         // A request after it is read after it, so once answered nothing more is coming
         assertEquals(200, post(session, "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"ping\"}").status());
         assertEquals(List.of("{\"jsonrpc\":\"2.0\",\"id\":\"s1\",\"result\":{\"action\":\"accept\"}}"),
-                Files.readAllLines(answersFile()));
+                answers());
     }
 
     @Test
@@ -551,8 +561,8 @@ class McpBridgeTest {
         for (int i = 0; i < McpBridge.MAX_BUFFERED; i++) {
             assertEquals(200, post(session, "{\"jsonrpc\":\"2.0\",\"id\":" + (10 + i) + ",\"method\":\"notify\"}").status());
         }
-        Eventually.await("isx mcp is told its request was dropped", () -> Files.exists(answersFile()));
-        var answer = JqValues.parseStrict(Files.readAllLines(answersFile()).getFirst());
+        Eventually.await("isx mcp is told its request was dropped", () -> !answers().isEmpty());
+        var answer = JqValues.parseStrict(answers().getFirst());
         assertEquals("s1", answer.pathText("id", ""));
         assertFalse(answer.path("error").isNull(), answer.toJsonString());
     }
