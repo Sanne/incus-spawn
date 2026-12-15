@@ -128,6 +128,44 @@ class InterceptedCertOptionsTest {
         assertNull(InterceptedCertOptions.certNameFor(null, domains));
     }
 
+    @Test
+    void refusedOnDemandCertsDoNotExhaustServedNamesQuota() throws Exception {
+        var ca = CertificateAuthority.loadOrCreate();
+        var store = new CertStore(ca);
+        var opts = new InterceptedCertOptions(ca, store, Set.of("githubusercontent.com"), 0, 2);
+        var mapper = opts.keyManagerFactoryMapper(null);
+        // Refused deep subdomains must not consume the served-names quota
+        for (int i = 0; i < 5; i++) {
+            assertNull(mapper.apply("host.d" + i + ".githubusercontent.com"));
+        }
+        assertNotNull(mapper.apply("a.githubusercontent.com"), "pre-minted wildcard still has served-name quota");
+        assertNotNull(mapper.apply("b.githubusercontent.com"));
+        assertNull(mapper.apply("c.githubusercontent.com"), "served-name cap still holds once 2 real names were served");
+    }
+
+    @Test
+    void mintFailureReturnsNullInsteadOfThrowingFromSniMapper() throws Exception {
+        var ca = CertificateAuthority.loadOrCreate();
+        var attempts = new java.util.concurrent.atomic.AtomicInteger();
+        var failingStore = new CertStore(ca) {
+            @Override
+            public CertificateAuthority.CertEntry get(String domain) {
+                if (domain.endsWith(".sub.githubusercontent.com") || domain.endsWith(".other.githubusercontent.com")) {
+                    attempts.incrementAndGet();
+                    throw new RuntimeException("simulated keystore failure");
+                }
+                return super.get(domain);
+            }
+        };
+        int cap = failingStore.storedNames().size() + 1;
+        var opts = new InterceptedCertOptions(ca, failingStore, Set.of("githubusercontent.com"), cap, 16);
+        var mapper = opts.keyManagerFactoryMapper(null);
+        assertNull(mapper.apply("a.sub.githubusercontent.com"), "mapper returns null on failure instead of throwing");
+        // Failed mint also released its on-demand slot so a second distinct name still attempts minting
+        assertNull(mapper.apply("b.other.githubusercontent.com"));
+        assertEquals(2, attempts.get(), "both attempts reached mint() because the failed first mint released its slot");
+    }
+
     private static Set<String> shippedInterceptedDomains() {
         var toolDomains = new HashSet<String>();
         for (var setup : new ToolDefLoader().allToolSetups().values()) {
