@@ -140,6 +140,19 @@ class MavenCiScriptTest {
         assertTrue(calls >= 6, "found " + calls + " Maven calls in release.yml; the workflow moved");
     }
 
+    /** release.yml's Merge profiles step builds through this script, so its Maven call retries a 429 too (#3243). */
+    @Test
+    void thePgoMergeBuildRetriesA429() throws IOException {
+        var calls = Files.readString(Path.of("../scripts/pgo-merge.sh")).lines().map(String::strip)
+                .filter(l -> !l.startsWith("#") && (l.contains("mvn-ci.sh") || MAVEN_CALL.matcher(l).find()))
+                .toList();
+        assertFalse(calls.isEmpty(), "pgo-merge.sh starts no Maven build; the script moved");
+        for (var line : calls) {
+            assertTrue(line.startsWith("\"$PROJECT_DIR/.github/scripts/mvn-ci.sh\" false "),
+                    "pgo-merge.sh runs Maven without the script's retry: " + line);
+        }
+    }
+
     /** The script against a fake mvn that fails {@code offlineStatus} when offline, and {@code status} online. */
     private Result run(String hit, int onlineFailsWith, int exit) throws Exception {
         var bin = Files.createDirectories(dir.resolve("bin"));

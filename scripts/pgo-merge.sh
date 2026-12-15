@@ -42,8 +42,9 @@ echo "Merging ${#files[@]} $MODULE profiles..."
 # -O3 is what the CLI builds at with a profile (the pgo profile in cli/pom.xml); the proxy's own.
 # The build's output goes to the log and, in CI, to the job's log too: a build that stalls must
 # show where (a release run once spent its whole timeout here with nothing to show for it).
+# Through mvn-ci.sh, online, so a Maven Central 429 is retried as in every Maven call of a release (#3243).
 show() { if [ -n "${CI:-}" ]; then tee "$1"; else cat > "$1"; fi; }
-mvn -q -f "$PROJECT_DIR/pom.xml" package -Dnative -DskipTests -pl "$MODULE" -am -Dnative.optimization=-O3 \
+"$PROJECT_DIR/.github/scripts/mvn-ci.sh" false -q -f "$PROJECT_DIR/pom.xml" package -Dnative -DskipTests -pl "$MODULE" -am -Dnative.optimization=-O3 \
     "-Dnative.pgo.args=,--pgo=$joined,-H:+UnlockExperimentalVMOptions,-H:+PGOPrintProfileQuality,-H:PGODumpLoadedIprofPath=$MERGED,-H:-UnlockExperimentalVMOptions" \
     2>&1 | show "$OUT/$MODULE-merge.log" || die "The merging build failed; see $OUT/$MODULE-merge.log"
 [ -n "${CI:-}" ] || grep -F '[PGO]' "$OUT/$MODULE-merge.log" || true
