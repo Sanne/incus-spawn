@@ -870,6 +870,7 @@ Additional differences:
   What runs in the guest after the archive or the mount arrives (the directory, the extraction or the copy, the permissions and the links) is one checked `sh -c` with every path quoted, so a failed step fails the build and a path with a space or a quote stays one word.
   With `extract_in_container`, that script removes the pushed archive on exit, whether or not `tar` succeeded.
   Its permissions step leaves the mount points below the extraction directory alone, since `chmod -R` fails on a read-only host resource mounted there (`YamlToolSetup.readableOutsideMounts`).
+  With `extract_in_container`, a container's archive is pushed and decompressed by the guest's `tar`, which is the slow step; the faster routes measured, and what each would cost, are in docs/dev/PERFORMANCE-NOTES.md "What a large tool install waits for (issues #3173, #3230)".
   A push to a container needs the directory before it, so a pushed `destination_file` or host-extracted archive gets a checked `mkdir` before the push and its permissions or links in a second checked exec after it.
 
 None of this applies to `type: kvm`, which builds a **container**: `effectiveMachineType()` returns `MachineType.CONTAINER` for `kvm`, since `BuildCommand.InstanceType` maps both `container` and `kvm` to `MachineType.CONTAINER`.
