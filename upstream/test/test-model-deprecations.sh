@@ -155,6 +155,15 @@ October 2, 2026
 <td>`gemini-3.8-flash`</td>
 </tr>
 </table>
+
+<table>
+<tr>
+<td>`gemini-3.2-flash`</td>
+<td>April 1, 2026</td>
+<td>No shutdown date announced</td>
+<td></td>
+</tr>
+</table>
 Y
 serve "$A" "$WORK/anthropic.md"; serve "$O" "$WORK/openai.md"; serve "$G" "$WORK/google.md"
 
@@ -193,6 +202,7 @@ flash: gemini-3.7-flash
 pro: gemini-3.5-pro
 linked: gemini-3.4-pro
 nodate: gemini-3.3-flash
+headerless: gemini-3.2-flash
 Y
 cat > "$REPO/upstream/manifest.yaml" <<Y
 repo: Sanne/incus-spawn
