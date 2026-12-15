@@ -360,7 +360,7 @@ class InstanceLifecycleRequestBudgetTest {
         var requests = daemon.requests();
         var afterStart = requests.subList(requests.indexOf("PUT /1.0/instances/" + NAME + "/state") + 2, requests.size());
         assertEquals(List.of(
-                        "GET /1.0/instances/" + NAME, "GET /1.0/networks/incusbr0",
+                        "GET /1.0/instances/" + NAME,
                         "POST /1.0/instances/" + NAME + "/files?path=%2Fetc%2Fsystemd%2Fnetwork%2F10-eth0.network",
                         "POST /1.0/instances/" + NAME + "/exec", "GET /1.0/operations/exec-1/wait?timeout=<bounded>"),
                 // The setup exec is bounded: its wait asks for what is left of its limit, rounded down
@@ -368,7 +368,7 @@ class InstanceLifecycleRequestBudgetTest {
                         .map(r -> r.startsWith("GET /1.0/operations/exec-1/wait?timeout=")
                                 ? "GET /1.0/operations/exec-1/wait?timeout=<bounded>" : r).toList(),
                 () -> String.join("\n", afterStart));
-        assertEquals(9, afterStart.size(), () -> "after the VM's agent answers, made " + afterStart.size()
+        assertEquals(8, afterStart.size(), () -> "after the VM's agent answers, made " + afterStart.size()
                 + ":\n  " + String.join("\n  ", afterStart)
                 + "\nMore is a latency regression; fewer is an improvement -- lower the budget.");
     }

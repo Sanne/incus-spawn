@@ -937,14 +937,24 @@ public class IncusClient {
             return fromConfig(incus, configByPrefix(instance, ""));
         }
 
+        /** {@link #fromInstance(IncusClient, JqValue)} reusing a bridge subnet diagnostic already probed. */
+        public static ShellPrep fromInstance(JqValue instance, String subnetDiagnostic) {
+            return fromConfig(configByPrefix(instance, ""), subnetDiagnostic);
+        }
+
         /** {@link #from(IncusClient, String)} from the config {@link #configByPrefix} already read. */
         public static ShellPrep fromConfig(IncusClient incus, Map<String, String> config) {
             // subnetDiagnostic is only displayed in tmux's status-right; skip the bridge GET and
             // ip-route subprocess fork when not running inside tmux.
             var subnetDiag = System.getenv("TMUX") != null
                     ? BridgeSubnetCheck.detectConflictDiagnostic(incus) : null;
+            return fromConfig(config, subnetDiag);
+        }
+
+        /** {@link #fromConfig(IncusClient, Map)} with a bridge subnet diagnostic already probed by the caller. */
+        public static ShellPrep fromConfig(Map<String, String> config, String subnetDiagnostic) {
             return fromPrefetched(config.get(Metadata.WORKDIR), config.get(Metadata.SHELL_COMMAND),
-                    config.get(Metadata.BUILD_SOURCE), subnetDiag, false,
+                    config.get(Metadata.BUILD_SOURCE), subnetDiagnostic, false,
                     Metadata.templateOf(config));
         }
 
@@ -2083,9 +2093,11 @@ public class IncusClient {
         delete(name, force, instanceMetadata(name));
     }
 
-    private void delete(String name, boolean force, JqValue meta) {
-        // One read of each, for the storage check, the accounting and the stale volumes below
-        var pools = listPools();
+    /** {@link #delete(String, boolean)} reusing metadata the caller already read. */
+    public void delete(String name, boolean force, JqValue meta) {
+        if (meta == null) meta = instanceMetadata(name);
+        // One read of each (and once per DeleteBatch), for the storage check, the accounting and stale volumes
+        var pools = poolsForDelete();
         // Before the stop: a refused delete must leave a running instance running.
         requireStorageOnDisk(name, meta, pools);
         var rootPool = rootDiskPoolFromDevices(meta.path("expanded_devices"));
@@ -2260,6 +2272,9 @@ public class IncusClient {
     private int deleteBatchDepth;
     /** Each btrfs pool's accounting from its first delete in the open batch, by pool. */
     private final Map<String, DeleteAccounting> batchAccounting = new LinkedHashMap<>();
+    /** Storage pools and initial btrfs subvolume listings cached across an open {@link DeleteBatch}. */
+    private Map<String, String> batchPools;
+    private final Map<String, Set<InstanceSubvolumes.Ref>> batchSubvolumes = new HashMap<>();
 
     /**
      * Deletes made until this closes settle the pool once, at the end, rather than after each one
@@ -2286,10 +2301,37 @@ public class IncusClient {
                 if (--deleteBatchDepth == 0) {
                     settle = List.copyOf(batchAccounting.values());
                     batchAccounting.clear();
+                    batchPools = null;
+                    batchSubvolumes.clear();
                 }
             }
             settle.forEach(IncusClient.this::settleDeletes);
         }
+    }
+
+    private Map<String, String> poolsForDelete() {
+        synchronized (deleteBatchLock) {
+            if (deleteBatchDepth > 0 && batchPools != null) return batchPools;
+        }
+        var pools = listPools();
+        synchronized (deleteBatchLock) {
+            if (deleteBatchDepth > 0 && batchPools == null) batchPools = pools;
+        }
+        return pools;
+    }
+
+    private Set<InstanceSubvolumes.Ref> subvolumesForDelete(String pool) {
+        synchronized (deleteBatchLock) {
+            if (deleteBatchDepth > 0 && batchSubvolumes.containsKey(pool)) {
+                return batchSubvolumes.get(pool);
+            }
+        }
+        var listing = subvolumeLister.apply(pool);
+        var parsed = listing == null ? Set.<InstanceSubvolumes.Ref>of() : InstanceSubvolumes.parse(listing, pool);
+        synchronized (deleteBatchLock) {
+            if (deleteBatchDepth > 0) batchSubvolumes.putIfAbsent(pool, parsed);
+        }
+        return parsed;
     }
 
     public DeleteBatch deleteBatch() {
@@ -2529,9 +2571,7 @@ public class IncusClient {
         var kind = InstanceSubvolumes.Kind.fromApiType(meta.path("type").asText(""));
         var pool = rootDiskPoolFromDevices(meta.path("expanded_devices"));
         if (kind == null || pool == null || !"btrfs".equals(pools.get(pool))) return null;
-        var listing = subvolumeLister.apply(pool);
-        if (listing == null) return null;
-        var onDisk = InstanceSubvolumes.parse(listing, pool);
+        var onDisk = subvolumesForDelete(pool);
         if (onDisk.isEmpty()) return null;              // a listing that failed quietly
         var ref = new InstanceSubvolumes.Ref(kind, name);
         return new StorageLocation(pool, ref, onDisk.contains(ref));

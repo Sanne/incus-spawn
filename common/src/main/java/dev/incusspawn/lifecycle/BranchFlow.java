@@ -448,6 +448,12 @@ public final class BranchFlow {
      */
     public static Preflight preflight(IncusClient incus, Request req, Map<String, ImageDef> defs,
                                       MissingAccounts missingAccounts) {
+        return preflight(incus, req, defs, missingAccounts, null);
+    }
+
+    /** {@link #preflight(IncusClient, Request, Map, MissingAccounts)} reusing a source read the caller already made. */
+    public static Preflight preflight(IncusClient incus, Request req, Map<String, ImageDef> defs,
+                                      MissingAccounts missingAccounts, JqValue prefetchedSource) {
         // Before any Incus request: the request alone says it asks for KVM
         var refusal = kvmUnsupportedOnMacOs(Boolean.TRUE.equals(req.kvm()));
         if (refusal != null) throw new BranchException(refusal);
@@ -457,7 +463,7 @@ public final class BranchFlow {
             if (refusal != null) throw new BranchException(refusal + ".");
         }
         // Then from the source, before any other check, so a VM is not first refused for its name
-        var sourceInstance = incus.instanceMetadata(req.source());
+        var sourceInstance = prefetchedSource != null ? prefetchedSource : incus.instanceMetadata(req.source());
         refusal = vmUnsupportedOnMacOs(req.source(), IncusClient.machineType(sourceInstance));
         if (refusal != null) throw new BranchException(refusal);
         if (incus.exists(req.name())) {
@@ -783,7 +789,7 @@ public final class BranchFlow {
                 return null;
             });
             BuildOutput.stepDone();
-            started = InstanceNetwork.pushDeferredVmFiles(incus, name, networkMode);
+            started = InstanceNetwork.pushDeferredVmFiles(incus, name, networkMode, preflight.bridgeOf(incus));
         }
 
         // The grant is the request's own: a copy never carries its source's (configureBranch)

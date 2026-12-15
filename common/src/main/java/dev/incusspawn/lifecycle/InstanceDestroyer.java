@@ -34,8 +34,13 @@ public final class InstanceDestroyer {
      * ({@link #saidRemoved}).
      */
     public static List<String> deleteHeld(IncusClient incus, String name) {
+        return deleteHeld(incus, name, null);
+    }
+
+    /** {@link #deleteHeld(IncusClient, String)} reusing metadata the caller already read. */
+    public static List<String> deleteHeld(IncusClient incus, String name, JqValue meta) {
         incus.setPendingOperation(name, Metadata.OP_DELETING);
-        return deleteMarked(incus, name);
+        return deleteMarked(incus, name, meta);
     }
 
     /**
@@ -75,8 +80,9 @@ public final class InstanceDestroyer {
      * host tools it was removed from, as {@link #deleteHeld} does.
      */
     public static Optional<List<String>> deleteHeldIf(IncusClient incus, String name, Predicate<JqValue> stillWanted) {
-        if (!markIf(incus, name, Metadata.OP_DELETING, stillWanted)) return Optional.empty();
-        return Optional.of(deleteMarked(incus, name));
+        var instance = markIfRead(incus, name, Metadata.OP_DELETING, stillWanted);
+        if (instance == null) return Optional.empty();
+        return Optional.of(deleteMarked(incus, name, instance));
     }
 
     /**
@@ -86,18 +92,26 @@ public final class InstanceDestroyer {
      * The guard {@link #deleteHeldIf} and the {@code isx mcp} orphan sweep's stop share.
      */
     public static boolean markIf(IncusClient incus, String name, String operation, Predicate<JqValue> stillWanted) {
+        return markIfRead(incus, name, operation, stillWanted) != null;
+    }
+
+    private static JqValue markIfRead(IncusClient incus, String name, String operation, Predicate<JqValue> stillWanted) {
         incus.configSet(name, Metadata.PENDING_OP, operation);
+        JqValue instance;
         boolean wanted;
         try {
-            var instance = incus.instanceMetadataOrThrow(name);
-            if (instance == null) return false;
+            instance = incus.instanceMetadataOrThrow(name);
+            if (instance == null) return null;
             wanted = stillWanted.test(instance);
         } catch (RuntimeException e) {
             incus.clearPendingOperation(name);
             throw e;
         }
-        if (!wanted) incus.configUnset(name, Metadata.PENDING_OP);
-        return wanted;
+        if (!wanted) {
+            incus.configUnset(name, Metadata.PENDING_OP);
+            return null;
+        }
+        return instance;
     }
 
     /**
@@ -122,9 +136,9 @@ public final class InstanceDestroyer {
         return true;
     }
 
-    private static List<String> deleteMarked(IncusClient incus, String name) {
+    private static List<String> deleteMarked(IncusClient incus, String name, JqValue meta) {
         try {
-            incus.delete(name, true);
+            incus.delete(name, true, meta);
             return InstanceLifecycle.removeHostIntegration(name, BuildOutput.bound());
         } catch (RuntimeException e) {
             incus.clearPendingOperation(name);

@@ -329,8 +329,9 @@ public class BranchCommand extends BaseCommand {
     }
 
     private Created create(String named) {
-        var resolvedSource = resolveSource(named);
-        if (resolvedSource == null) return null;
+        var sourceInstance = resolveSource(named);
+        if (sourceInstance == null) return null;
+        var resolvedSource = named;
 
         if (airgap && proxyOnly) {
             BuildOutput.error("--airgap and --proxy-only are mutually exclusive.");
@@ -369,7 +370,7 @@ public class BranchCommand extends BaseCommand {
                 public boolean warnedOfAccounts() {
                     return warnedOfClassicToken;
                 }
-            } : null);
+            } : null, sourceInstance);
         } catch (BranchFlow.BranchException e) {
             if (!e.reported()) BuildOutput.error(failure(e));
             return null;
@@ -433,9 +434,10 @@ public class BranchCommand extends BaseCommand {
     /** Whether the GitHub step {@link #askForMissing} ran warned of the classic token it saved. */
     private boolean warnedOfClassicToken;
 
-    /** {@code named}, the source given or {@linkplain #detectSource detected}, if it exists. */
-    private String resolveSource(String named) {
-        if (!incus.exists(named)) {
+    /** The source's metadata as given or {@linkplain #detectSource detected}, or null once missing is reported. */
+    private io.hyperfoil.tools.jjq.value.JqValue resolveSource(String named) {
+        var meta = incus.instanceMetadataOrThrow(named);
+        if (meta == null) {
             BuildOutput.error(source != null
                     ? "no template or instance named '" + OutputFormat.oneLine(named) + "' found to branch from."
                     : "this project's incus-spawn.yaml names '" + OutputFormat.oneLine(named) + "', which is not built.",
@@ -443,7 +445,7 @@ public class BranchCommand extends BaseCommand {
             return null;
         }
         if (source == null) BuildOutput.step("Branching from " + named + ", which this project's incus-spawn.yaml names");
-        return named;
+        return meta;
     }
 
     /** The source the incus-spawn.yaml in the working directory names, or null once that is reported. */

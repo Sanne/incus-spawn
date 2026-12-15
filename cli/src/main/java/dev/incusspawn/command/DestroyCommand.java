@@ -207,7 +207,7 @@ public class DestroyCommand extends BaseCommand {
             }
 
             BuildOutput.stepStart(isTemplate ? "Deleting template" : "Deleting instance");
-            var removedFrom = InstanceDestroyer.deleteHeld(incus, target);
+            var removedFrom = InstanceDestroyer.deleteHeld(incus, target, instance);
             InstanceDestroyer.refreshProxy();
             BuildOutput.stepDone();
             InstanceDestroyer.saidRemoved(removedFrom, BuildOutput.bound());
