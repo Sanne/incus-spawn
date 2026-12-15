@@ -60,10 +60,14 @@ final class PreparationCache {
         return HostLock.acquire(root.resolve("catalogue.lock"), "updating the Git cache", s -> {});
     }
 
+    private final java.util.concurrent.atomic.AtomicBoolean pruned = new java.util.concurrent.atomic.AtomicBoolean();
+
     Lease lease() throws IOException {
         try (var ignored = catalogue()) {
             Files.createDirectories(root.resolve("work"));
-            prune();
+            if (pruned.compareAndSet(false, true)) {
+                prune();
+            }
             reap();
             var path = Files.createDirectory(root.resolve("work/" + UUID.randomUUID()));
             Files.setPosixFilePermissions(path, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
@@ -87,6 +91,7 @@ final class PreparationCache {
         private final FileChannel channel;
         private final FileLock lock;
         private boolean closed;
+        private boolean handleReleased;
 
         private Lease(Path path, FileChannel channel, FileLock lock) {
             this.path = path;
@@ -94,23 +99,38 @@ final class PreparationCache {
             this.lock = lock;
         }
 
+        private IOException releaseHandle() {
+            if (handleReleased) return null;
+            handleReleased = true;
+            IOException failure = null;
+            try (channel) {
+                lock.release();
+            } catch (IOException e) {
+                failure = e;
+            } finally {
+                synchronized (ACTIVE) { ACTIVE.remove(path); }
+            }
+            return failure;
+        }
+
         @Override
         public synchronized void close() throws IOException {
             if (closed) return;
+            closed = true;
             // Cancellation must still release its lease; restore the interrupt after cleanup.
             boolean interrupted = Thread.interrupted();
+            IOException handleFailure = null;
             try (var ignored = catalogue()) {
-                closed = true;
-                try {
-                    lock.release();
-                    channel.close();
-                } finally {
-                    synchronized (ACTIVE) { ACTIVE.remove(path); }
-                    delete(path);
-                }
+                handleFailure = releaseHandle();
+                delete(path);
+            } catch (Throwable t) {
+                var releaseFailure = releaseHandle();
+                if (releaseFailure != null) t.addSuppressed(releaseFailure);
+                throw t;
             } finally {
                 if (interrupted) Thread.currentThread().interrupt();
             }
+            if (handleFailure != null) throw handleFailure;
         }
     }
 

@@ -24,6 +24,27 @@ class GitProcessTest {
         return GitProcess.run(GitProcess.Command.merged(List.of("sh", "-c", script)), null, PreparationGit.SshScope.CHECKOUT, limits, seen::add);
     }
 
+    /** Stdout that could not be read to its end fails, never reads as a shorter answer. */
+    @Test
+    void stdoutNotReadToItsEndFails() throws Exception {
+        var failing = new java.io.OutputStream() {
+            @Override
+            public void write(int b) throws java.io.IOException {
+                throw new java.io.IOException("sink failed");
+            }
+
+            @Override
+            public void write(byte[] b, int off, int len) throws java.io.IOException {
+                throw new java.io.IOException("sink failed");
+            }
+        };
+        var command = new GitProcess.Command(List.of("sh", "-c", "echo refs/heads/main"), System.getenv(), null, null, failing);
+        var result = GitProcess.run(command, null, PreparationGit.SshScope.CHECKOUT,
+                new GitTransferConfig(Duration.ofMinutes(1), Duration.ofMinutes(1)), p -> {});
+        assertEquals(GitProcess.Status.FAILED, result.status());
+        assertTrue(result.diagnostics().contains("isx could not read Git's output to its end"), result.diagnostics());
+    }
+
     @Test
     void progressWrittenGraduallyIsReportedLiveAndKeepsTheTransferAlive() throws Exception {
         var seen = new CopyOnWriteArrayList<GitProcess.Progress>();

@@ -72,10 +72,14 @@ final class GitProcess {
      * {@code input} (end of file when null). Its stderr is progress; {@code stdout} receives a separate
      * stdout, and when it is null stdout is read with stderr, as progress too.
      */
-    record Command(List<String> args, Map<String, String> environment, Path input, Path stdout) {
+    record Command(List<String> args, Map<String, String> environment, Path input, Path stdout, OutputStream stdoutSink) {
+        Command(List<String> args, Map<String, String> environment, Path input, Path stdout) {
+            this(args, environment, input, stdout, null);
+        }
+
         /** {@code args} with isx's own environment, stdout read with stderr. */
         static Command merged(List<String> args) {
-            return new Command(args, System.getenv(), null, null);
+            return new Command(args, System.getenv(), null, null, null);
         }
     }
 
@@ -100,12 +104,19 @@ final class GitProcess {
         var stages = Subprocess.command(command.args());
         var input = limited(stages, limits.timeout());
         var output = command.input() == null ? input.noInput() : input.input(command.input());
-        var ready = (command.stdout() == null ? output.merged(tail) : output.toFile(command.stdout(), tail))
+        var ready = (command.stdout() != null ? output.toFile(command.stdout(), tail)
+                : command.stdoutSink() != null ? output.stream(command.stdoutSink(), tail)
+                : output.merged(tail))
                 .environment(environment).watch(Duration.ofMillis(POLL_MILLIS), watch);
         if (scope == PreparationGit.SshScope.BUILD) ready.ownSession();
         return switch (ready.run()) {
             case Subprocess.Outcome.Exited exited -> {
                 tail.finish();
+                // Stdout whose reading failed would be read as a shorter answer: a ref missing
+                if (command.stdoutSink() != null && exited.out().cutShort()) {
+                    yield new Result(Status.FAILED, tail.text() + "\nisx could not read Git's output to its end",
+                            null, ssh);
+                }
                 yield new Result(exited.code() == 0 ? Status.OK : Status.FAILED, tail.text(), null, ssh);
             }
             // What Git said up to the stop: Subprocess keeps nothing written after it began (#2114), and a

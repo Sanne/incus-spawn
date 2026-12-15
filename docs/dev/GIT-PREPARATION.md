@@ -163,6 +163,8 @@ A fetch of the selected ref alone, by name, checks incoming objects with `fetch.
 Received objects stay packed; automatic maintenance, commit-graph writes and submodule recursion are disabled.
 New pack/index pairs additionally pass `index-pack --verify --strict`, including checks of links to existing objects.
 Retained pack/index bytes must still match their sealed SHA-256 hashes.
+The new seal takes a retained file's hash from that check, without hashing it again, while its inode, size and modification time still match those read before and after the check.
+A same-size rewrite that also restores the modification time is caught at reuse, which rehashes every owned byte, and by the guest's checksum check.
 
 Reusing the old physical object store is safe only if the previously selected object remains reachable from the new one.
 An unchanged ID needs no walk; otherwise a streamed reachability difference checks the old object's closure against the new ref.

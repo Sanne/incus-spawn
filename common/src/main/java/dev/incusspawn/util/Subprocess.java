@@ -111,6 +111,9 @@ public final class Subprocess {
 
         /** {@link #toFile(Path, int)}, with stderr written to {@code stderr} as it comes, as {@link #merged(OutputStream)} does. */
         Ready toFile(Path file, OutputStream stderr);
+
+        /** Writes stdout to {@code stdout} and stderr to {@code stderr} as they come. */
+        Ready stream(OutputStream stdout, OutputStream stderr);
     }
 
     /** What isx's exit hook does with the rest of a process's tree once the caller's stop returns ({@link Ready#onIsxExit}). */
@@ -306,10 +309,18 @@ public final class Subprocess {
      * when it is read, so what the process wrote just before the stop, still unread in the pipe, is
      * missing too. Empty for
      * {@link OutputStage#discard} and for what went to a caller's stream, and stdout empty for
-     * {@link OutputStage#toFile}.
+     * {@link OutputStage#toFile}. {@code cutShort}: reading stdout, or writing it to the caller's stream,
+     * failed before the stop began, so stdout here or in a caller's stream may lack its end. A descendant still
+     * holding the pipe once the process exited does not set it: when the process exits the JDK hands its reader
+     * what the pipe holds, or the reader already took it, so the process's own output is whole either way.
      */
-    public record Output(String stdout, String stderr, long stdoutBytes, long stderrBytes, boolean truncated) {
+    public record Output(String stdout, String stderr, long stdoutBytes, long stderrBytes, boolean truncated,
+                         boolean cutShort) {
         static final Output NONE = new Output("", "", 0, 0, false);
+
+        public Output(String stdout, String stderr, long stdoutBytes, long stderrBytes, boolean truncated) {
+            this(stdout, stderr, stdoutBytes, stderrBytes, truncated, false);
+        }
     }
 
     /** How a process ended: one case each, so a {@code switch} without a {@code default} handles them all. */
@@ -697,6 +708,14 @@ public final class Subprocess {
         }
 
         @Override
+        public Ready stream(OutputStream stdout, OutputStream stderr) {
+            this.sink = Sink.CAPTURE;
+            this.stdoutSink = Objects.requireNonNull(stdout);
+            this.stderrSink = Objects.requireNonNull(stderr);
+            return this;
+        }
+
+        @Override
         public Ready directory(Path dir) {
             this.directory = dir;
             return this;
@@ -805,11 +824,12 @@ public final class Subprocess {
             var out = stdoutSink == null && (sink == Sink.CAPTURE || sink == Sink.MERGED) ? new TailBuffer(stdoutLimit) : null;
             var err = stderrSink == null && (sink == Sink.CAPTURE || sink == Sink.FILE) ? new TailBuffer(stderrLimit) : null;
             var stopping = new AtomicBoolean();
+            var stdoutFailed = new AtomicBoolean();
             OutputStream outTo = out != null ? out : stdoutSink, errTo = err != null ? err : stderrSink;
             var readers = new Thread[] {
                     // A relay to the terminal passes on what the stop makes it print too: a TUI's or script's restore of the screen
-                    outTo == null ? null : drain(process.getInputStream(), outTo, sink == Sink.RELAYED ? new AtomicBoolean() : stopping),
-                    errTo == null ? null : drain(process.getErrorStream(), errTo, stopping),
+                    outTo == null ? null : drain(process.getInputStream(), outTo, sink == Sink.RELAYED ? new AtomicBoolean() : stopping, stdoutFailed),
+                    errTo == null ? null : drain(process.getErrorStream(), errTo, stopping, new AtomicBoolean()),
                     input == null ? null : feed(process.getOutputStream(), input)};
             var cancelled = new CompletableFuture<Void>();
             Outcome outcome;
@@ -839,11 +859,12 @@ public final class Subprocess {
             }
             interrupted |= join(readers);
             // A daemon it left holds a pipe: give back this end's descriptors rather than keep them for its life
+            boolean cutShort = stdoutFailed.get();
             if (Arrays.stream(readers).anyMatch(t -> t != null && t.isAlive())) closeStreams(process);
             if (interrupted) Thread.currentThread().interrupt();
-            var output = out == null && err == null ? Output.NONE : new Output(out == null ? "" : out.text(),
+            var output = out == null && err == null && !cutShort ? Output.NONE : new Output(out == null ? "" : out.text(),
                     err == null ? "" : err.text(), out == null ? 0 : out.total(), err == null ? 0 : err.total(),
-                    (out != null && out.truncated()) || (err != null && err.truncated()));
+                    (out != null && out.truncated()) || (err != null && err.truncated()), cutShort);
             return switch (outcome) {
                 case Outcome.Exited e -> new Outcome.Exited(e.code(), output);
                 case Outcome.TimedOut t -> new Outcome.TimedOut(t.after(), output);
@@ -945,17 +966,24 @@ public final class Subprocess {
 
     private static final Path DEV_NULL = Path.of("/dev/null");
 
-    /** Copies {@code from} to {@code to}, and once {@code stopping} is set, reads on but keeps nothing more. */
-    private static Thread drain(InputStream from, OutputStream to, AtomicBoolean stopping) {
+    /**
+     * Copies {@code from} to {@code to}, and once {@code stopping} is set, reads on but keeps nothing more.
+     * {@code failed} is set when it ended before the end of {@code from} and before the stop began: reading
+     * or writing failed, the caller's stream threw included, so {@code to} may lack the end.
+     */
+    private static Thread drain(InputStream from, OutputStream to, AtomicBoolean stopping, AtomicBoolean failed) {
         return Thread.ofVirtual().start(() -> {
             var buffer = new byte[8192];
+            boolean reachedEnd = false;
             try (from) {
                 for (int n; (n = from.read(buffer)) != -1;) {
                     if (!stopping.get()) to.write(buffer, 0, n);
                 }
-            } catch (IOException ignored) {
+                reachedEnd = true;
+            } catch (IOException | RuntimeException e) {
                 // The outcome says what happened; what was read is kept
             } finally {
+                if (!reachedEnd && !stopping.get()) failed.set(true);
                 Arrays.fill(buffer, (byte) 0); // it may have held a secret, which a caller clears from its own copy
             }
         });
