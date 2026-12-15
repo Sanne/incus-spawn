@@ -184,6 +184,57 @@ class SubprocessTest {
         }
     }
 
+    /**
+     * A descendant still holding stdout once the process exited leaves its output whole and does not set
+     * {@code cutShort}, whether the process exits before its reader blocks (the JDK hands the reader what the
+     * pipe holds) or after (the reader took it, and is given up after the drain wait).
+     */
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"", "sleep 0.3; "})
+    void aDescendantHoldingStdoutLeavesItWhole(String beforeOutput, @TempDir Path dir) throws Exception {
+        var pidFile = dir.resolve("pid");
+        var stdout = new java.io.ByteArrayOutputStream();
+        var exited = Subprocess.command(sh("sleep 30 & echo $! > " + pidFile + "; " + beforeOutput + "echo started"))
+                .timeout(Duration.ofSeconds(30)).noInput().stream(stdout, java.io.OutputStream.nullOutputStream())
+                .run().orThrow(IllegalStateException::new);
+        try {
+            assertFalse(exited.out().cutShort());
+            assertEquals("started\n", stdout.toString(java.nio.charset.StandardCharsets.UTF_8));
+        } finally {
+            ProcessHandle.of(Long.parseLong(Files.readString(pidFile).strip())).ifPresent(ProcessHandle::destroyForcibly);
+        }
+    }
+
+    /** A caller's stream that throws leaves what it received short, so it says so. */
+    @Test
+    void aStreamThatThrowsIsCutShort() {
+        var throwing = new java.io.OutputStream() {
+            @Override
+            public void write(int b) {
+                throw new IllegalStateException("sink failed");
+            }
+
+            @Override
+            public void write(byte[] b, int off, int len) {
+                throw new IllegalStateException("sink failed");
+            }
+        };
+        var exited = Subprocess.command(sh("echo out"))
+                .timeout(Duration.ofSeconds(30)).noInput().stream(throwing, java.io.OutputStream.nullOutputStream())
+                .run().orThrow(IllegalStateException::new);
+        assertTrue(exited.out().cutShort());
+    }
+
+    @Test
+    void aStreamThatEndedIsNotCutShort() {
+        var stdout = new java.io.ByteArrayOutputStream();
+        var exited = Subprocess.command(sh("echo out; echo err >&2"))
+                .timeout(Duration.ofSeconds(30)).noInput().stream(stdout, java.io.OutputStream.nullOutputStream())
+                .run().orThrow(IllegalStateException::new);
+        assertFalse(exited.out().cutShort());
+        assertEquals("out\n", stdout.toString(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
     @Test
     void aProbeIsBoundedAndMerged() {
         var exited = Subprocess.probe(sh("echo a; echo b >&2")).run().orThrow(IllegalStateException::new);

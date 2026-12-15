@@ -78,6 +78,7 @@ public final class GitPreparation {
         private final String branch;
         /** The tags the host's own reading showed, by name, at their IDs: {@link #withTags} adds no other. */
         private final Map<String, String> hostTags;
+        private volatile String cachedSelection;
 
         private Prepared(PreparationCache.Lease lease, Path repository, String strategy,
                          Map<String, String> checksums, Map<String, Long> timings, String notRetained, String branch,
@@ -100,7 +101,13 @@ public final class GitPreparation {
          */
         public boolean matchesAdvertisement(String advertisement) throws IOException {
             var visible = parseAdvertisement(advertisement, branch);
-            return visible != null && visible.equals(selection(repository));
+            if (visible == null) return false;
+            var current = cachedSelection;
+            if (current == null) {
+                current = selection(repository);
+                cachedSelection = current;
+            }
+            return visible.equals(current);
         }
         /** Relative to the bare repository; checked again on the guest's independent copy. */
         public Map<String, String> checksums() { return checksums; }
@@ -224,7 +231,8 @@ public final class GitPreparation {
                 // Damaged cache bytes or metadata are rebuildable; never use them as a reference.
             }
             var previousRepo = previous.resolve("repo.git");
-            boolean hit = manifest != null && advertised != null && advertised.equals(selection(previousRepo));
+            var previousSelection = manifest != null ? selection(previousRepo) : null;
+            boolean hit = previousSelection != null && advertised != null && advertised.equals(previousSelection);
             elapsed(timings, "check", start);
             if (manifest != null && !hit) {
                 // The early read may predate the access barrier, the limiter wait and this writer lock, and a
@@ -234,7 +242,7 @@ public final class GitPreparation {
                 advertised = reading.selection();
                 hostTags = reading.tags();
                 elapsed(timings, "remote", start);
-                hit = advertised != null && advertised.equals(selection(previousRepo));
+                hit = previousSelection != null && advertised != null && advertised.equals(previousSelection);
             }
             if (hit) {
                 validatePin(previousRepo, request.branch());
@@ -272,10 +280,11 @@ public final class GitPreparation {
             var staged = Files.createDirectory(lease.path.resolve("snapshot"));
             var result = staged.resolve("repo.git");
             boolean incremental = false;
+            var verifiedObjects = new java.util.HashMap<String, VerifiedFile>();
             if (manifest != null) {
                 try {
                     incremental = refreshSnapshot(request.url(), previousRepo, manifest, advertised, false,
-                            lease.path, result, phase, timings) == Refreshed.YES;
+                            lease.path, result, phase, timings, verifiedObjects) == Refreshed.YES;
                 } catch (IOException failedRefresh) {
                     // A stalled remote stalls a full clone too: fail now and let the build clone in the guest.
                     if (Thread.currentThread().isInterrupted() || failedRefresh instanceof TransferStopped) throw failedRefresh;
@@ -283,6 +292,7 @@ public final class GitPreparation {
                 }
             }
             if (!incremental) {
+                verifiedObjects.clear();
                 // Failed fetches can leave unchecked objects behind. Never borrow from this staging tree.
                 delete(result);
                 try {
@@ -308,7 +318,7 @@ public final class GitPreparation {
                     : seededBySibling ? "sibling-seeded clean snapshot"
                     : reference != null ? "reference-seeded clean snapshot"
                     : retried ? "new clean snapshot (reference retry)" : "new clean snapshot",
-                    timings, hostTags, phase);
+                    timings, hostTags, phase, verifiedObjects);
         }
     }
 
@@ -342,12 +352,13 @@ public final class GitPreparation {
         try (var ignored = cache.writer(key)) {
             var staged = Files.createDirectory(lease.path.resolve("snapshot"));
             var result = staged.resolve("repo.git");
+            var verifiedObjects = new java.util.HashMap<String, VerifiedFile>();
             var refreshed = refreshSnapshot(request.url(), prior.repository(), prior.checksums(), guest, true,
-                    lease.path, result, phase, timings);
+                    lease.path, result, phase, timings, verifiedObjects);
             if (refreshed == Refreshed.MOVED) return prior;
             if (refreshed == Refreshed.NO) return null;
             validatePin(result, request.branch());
-            var published = publish(key, request, lease, staged, strategy, timings, prior.hostTags, phase);
+            var published = publish(key, request, lease, staged, strategy, timings, prior.hostTags, phase, verifiedObjects);
             success = true;
             return published;
         } finally {
@@ -596,7 +607,8 @@ public final class GitPreparation {
 
     /** Seal and publish {@code staged}'s repository; the result reads a pinned copy in {@code lease}. */
     private Prepared publish(String key, Request request, PreparationCache.Lease lease, Path staged, String strategy,
-                             Map<String, Long> timings, Map<String, String> hostTags, Phases phase) throws IOException {
+                             Map<String, Long> timings, Map<String, String> hostTags, Phases phase,
+                             Map<String, VerifiedFile> verifiedObjects) throws IOException {
         var result = staged.resolve("repo.git");
         long start = System.nanoTime();
         // Recreate only the selected refs and pack/index pairs in a minimal bare repository.
@@ -605,7 +617,7 @@ public final class GitPreparation {
         sanitize(result, clean);
         delete(result);
         Files.move(clean, result);
-        var manifest = manifest(result);
+        var manifest = manifest(result, verifiedObjects);
         Files.writeString(staged.resolve("seal"), seal(key, manifest));
         elapsed(timings, "verify", start);
 
@@ -988,7 +1000,8 @@ public final class GitPreparation {
      */
     private Refreshed refreshSnapshot(String url, Path previous, Map<String, String> previousManifest,
                                       String target, boolean exact, Path work, Path result,
-                                      Phases phase, Map<String, Long> timings) throws IOException {
+                                      Phases phase, Map<String, Long> timings,
+                                      Map<String, VerifiedFile> verifiedObjects) throws IOException {
         var ref = target.split("\n", 2)[1];
         var name = refName(target);
         long start = System.nanoTime();
@@ -1039,8 +1052,19 @@ public final class GitPreparation {
             // Reuse the old object validation only for exactly the sealed bytes. Check new packs and
             // indexes independently, including object structure and links into the verified old store.
             for (var entry : objectChecksums(previousManifest).entrySet()) {
-                if (!entry.getValue().equals(hash(result.resolve(entry.getKey())))) {
+                var file = result.resolve(entry.getKey());
+                // Read before and after the hash: a write while it ran must not leave its digest cached.
+                var attrs = Files.readAttributes(file, java.nio.file.attribute.BasicFileAttributes.class,
+                        LinkOption.NOFOLLOW_LINKS);
+                if (!entry.getValue().equals(hash(file))) {
                     throw new IOException("Retained Git snapshot bytes changed");
+                }
+                var after = Files.readAttributes(file, java.nio.file.attribute.BasicFileAttributes.class,
+                        LinkOption.NOFOLLOW_LINKS);
+                if (attrs.fileKey() != null && attrs.fileKey().equals(after.fileKey()) && attrs.size() == after.size()
+                        && attrs.lastModifiedTime().equals(after.lastModifiedTime())) {
+                    verifiedObjects.put(entry.getKey(), new VerifiedFile(attrs.fileKey(), attrs.size(),
+                            attrs.lastModifiedTime(), entry.getValue()));
                 }
             }
             for (var pack : packs) {
@@ -1225,15 +1249,30 @@ public final class GitPreparation {
         return PACK_FILE.matcher(p.getFileName().toString()).matches();
     }
 
+    private record VerifiedFile(Object fileKey, long size, java.nio.file.attribute.FileTime modified, String sha256) {}
+
     /** Bind the complete repository, including config, refs, HEAD and all object bytes, to one seal. */
     private static Map<String, String> manifest(Path repo) throws IOException {
+        return manifest(repo, Map.of());
+    }
+
+    private static Map<String, String> manifest(Path repo, Map<String, VerifiedFile> verified) throws IOException {
         var result = new TreeMap<String, String>();
         try (var paths = Files.walk(repo)) {
             for (var file : paths.toList()) {
                 if (Files.isSymbolicLink(file)) throw new IOException("Symbolic link in Git snapshot");
                 if (Files.isDirectory(file)) continue;
-                if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Non-regular Git snapshot file");
-                result.put(repo.relativize(file).toString(), hash(file));
+                var attrs = Files.readAttributes(file, java.nio.file.attribute.BasicFileAttributes.class,
+                        LinkOption.NOFOLLOW_LINKS);
+                if (!attrs.isRegularFile()) throw new IOException("Non-regular Git snapshot file");
+                var rel = repo.relativize(file).toString();
+                var known = verified.get(rel);
+                if (known != null && known.fileKey().equals(attrs.fileKey()) && known.size() == attrs.size()
+                        && known.modified().equals(attrs.lastModifiedTime())) {
+                    result.put(rel, known.sha256());
+                } else {
+                    result.put(rel, hash(file));
+                }
             }
         }
         return result;

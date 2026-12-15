@@ -327,7 +327,7 @@ So it applies to all definitions, trusted or not:
   A body that delivers no bytes for about 60 seconds is cancelled as a connection failure (#2417).
   The timer restarts on each chunk, so a slow link that keeps delivering never trips it, and the retry and resume path above takes over.
   Without it, a connection that went silent would hold the URL's lock for the whole hour, and every waiter with it.
-  Every use of the cache deletes `download-*.tmp` files (an older isx's, or those of a download that could not take its lock) that nobody has written to for an hour, and partial files nobody has continued for a week whose lock is free.
+  The first use of each cache instance deletes `download-*.tmp` files (an older isx's, or those of a download that could not take its lock) that nobody has written to for an hour, and partial files nobody has continued for a week whose lock is free.
   It also deletes a build's staging directories (`isx-extract-<pid>-*`, `isx-mount-<pid>-*`) whose process is no longer running, which a killed build leaves beside the cache.
   Each name also records when that process started, so a pid that a reboot gave to another process does not keep the directory.
   On Linux that start is the boot id and the clock ticks since boot (`DownloadCache.processStart`), because the JDK's reading moves when the clock is stepped, as a VM's is after its host slept.

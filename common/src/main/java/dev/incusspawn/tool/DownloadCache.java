@@ -276,6 +276,8 @@ public class DownloadCache {
         return download(url, sha256, true, listener);
     }
 
+    private final java.util.concurrent.atomic.AtomicBoolean swept = new java.util.concurrent.atomic.AtomicBoolean();
+
     private Path download(String url, String sha256, boolean allowLocalFile, Listener listener) throws IOException {
         var uri = parse(url);
         var localFile = allowLocalFile && "file".equalsIgnoreCase(uri.getScheme());
@@ -289,7 +291,7 @@ public class DownloadCache {
         }
 
         var filename = cacheFilename(url);
-        sweep(filename);
+        if (swept.compareAndSet(false, true)) sweep(filename);
         var cached = cacheDir.resolve(filename);
 
         // Cache hit: file exists and sha256 matches
@@ -556,7 +558,7 @@ public class DownloadCache {
                 }
             }
         } catch (IOException ignored) {
-            // Swept again on the next use
+            // Swept again by the next DownloadCache instance's first use
         }
         var partials = cacheDir.resolve(PARTIAL_DIR);
         if (!Files.isDirectory(partials)) return;
@@ -1094,7 +1096,7 @@ public class DownloadCache {
         }
 
         @Override
-        public void onSubscribe(Flow.Subscription subscription) {
+        public synchronized void onSubscribe(Flow.Subscription subscription) {
             this.subscription = subscription;
             if (report(received)) {
                 delegate.onSubscribe(subscription);
@@ -1147,6 +1149,8 @@ public class DownloadCache {
                 listener.received(bytes, total);
                 return true;
             } catch (RuntimeException e) {
+                ended = true;
+                stopWatching();
                 localFailure = e;
                 subscription.cancel();
                 delegate.onError(e);

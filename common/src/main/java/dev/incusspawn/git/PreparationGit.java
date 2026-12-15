@@ -62,34 +62,45 @@ final class PreparationGit {
                 "-c", "protocol.ssh.allow=always", "-c", "protocol.git.allow=always",
                 "-c", "protocol.file.allow=never", "-C", repo.toString()));
         command.addAll(args);
-        var stdout = output == null ? Files.createTempFile("isx-git-", ".out") : output;
+        var stdoutBuffer = output == null ? new java.io.ByteArrayOutputStream() : null;
+        var env = new HashMap<>(System.getenv());
+        // In particular, do not inherit an alternate, a worktree, replace refs or injected -c options.
+        // Keep the normal host config/credential helpers for authenticating the real remote.
+        env.keySet().removeIf(k -> k.startsWith("GIT_") && !TRANSPORT_ENV.contains(k));
+        // GitProcess makes it non-interactive (prompts, SSH) and kills the whole tree on a stop.
+        env.put("GIT_OPTIONAL_LOCKS", "0");
+        if (limits == LOCAL) env.put("GIT_NO_LAZY_FETCH", "1");
+        env.put("LC_ALL", "C");
+        env.putAll(environment);
+        // Local steps use no SSH, so they skip reading core.sshCommand.
+        var result = GitProcess.run(new GitProcess.Command(command, env, input, output, stdoutBuffer),
+                limits == LOCAL ? null : repo, SshScope.BUILD, limits, progress);
+        // The message never holds the command/URL: it may contain a credential. Git's own words go in
+        // GitCommandException.details(), scrubbed, apart from isx's.
+        return switch (result.status()) {
+            case OK -> stdoutBuffer != null ? strictUtf8(stdoutBuffer.toByteArray()).strip() : "";
+            case FAILED -> throw new GitCommandException("Git preparation failed: " + verb(args),
+                    GitCommandException.promptNote(result.diagnostics(), result.ssh()), result.diagnostics());
+            case INTERRUPTED -> throw new IOException("Git preparation interrupted");
+            // A slow local step is not a stalled remote: the usual fallbacks still apply.
+            case STALLED, TIMED_OUT -> throw limits == LOCAL
+                    ? new IOException("Git preparation timed out: " + verb(args)) : new TransferStopped(
+                    "Git preparation " + verb(args) + " " + result.stopReason(), result.diagnostics());
+        };
+    }
+
+    /**
+     * Git's output as UTF-8, failing on a malformed byte as {@code Files.readString} does: a ref name that
+     * is not UTF-8 must fail preparation, never be read changed or merged with another into one key.
+     */
+    private static String strictUtf8(byte[] bytes) throws IOException {
         try {
-            var env = new HashMap<>(System.getenv());
-            // In particular, do not inherit an alternate, a worktree, replace refs or injected -c options.
-            // Keep the normal host config/credential helpers for authenticating the real remote.
-            env.keySet().removeIf(k -> k.startsWith("GIT_") && !TRANSPORT_ENV.contains(k));
-            // GitProcess makes it non-interactive (prompts, SSH) and kills the whole tree on a stop.
-            env.put("GIT_OPTIONAL_LOCKS", "0");
-            if (limits == LOCAL) env.put("GIT_NO_LAZY_FETCH", "1");
-            env.put("LC_ALL", "C");
-            env.putAll(environment);
-            // Local steps use no SSH, so they skip reading core.sshCommand.
-            var result = GitProcess.run(new GitProcess.Command(command, env, input, stdout),
-                    limits == LOCAL ? null : repo, SshScope.BUILD, limits, progress);
-            // The message never holds the command/URL: it may contain a credential. Git's own words go in
-            // GitCommandException.details(), scrubbed, apart from isx's.
-            return switch (result.status()) {
-                case OK -> output == null ? Files.readString(stdout).strip() : "";
-                case FAILED -> throw new GitCommandException("Git preparation failed: " + verb(args),
-                        GitCommandException.promptNote(result.diagnostics(), result.ssh()), result.diagnostics());
-                case INTERRUPTED -> throw new IOException("Git preparation interrupted");
-                // A slow local step is not a stalled remote: the usual fallbacks still apply.
-                case STALLED, TIMED_OUT -> throw limits == LOCAL
-                        ? new IOException("Git preparation timed out: " + verb(args)) : new TransferStopped(
-                        "Git preparation " + verb(args) + " " + result.stopReason(), result.diagnostics());
-            };
-        } finally {
-            if (output == null) Files.deleteIfExists(stdout);
+            return StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                    .decode(java.nio.ByteBuffer.wrap(bytes)).toString();
+        } catch (java.nio.charset.CharacterCodingException e) {
+            throw new IOException("Git preparation read output that is not UTF-8", e);
         }
     }
 

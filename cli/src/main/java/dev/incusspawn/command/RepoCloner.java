@@ -1355,14 +1355,15 @@ class RepoCloner {
         if (repo.isHostSource()) {
             // Preserve every exported branch as a local branch before removing the temporary origin.
             // No remote points at the host mount or at its corporate upstream in the finished guest.
-            var git = "git -C " + path;
-            command.append(" && { for ref in $(").append(git)
-                    .append(" for-each-ref --format='%(refname)' refs/remotes/origin/); do ")
-                    .append("[ \"$ref\" = refs/remotes/origin/HEAD ] && continue; ")
-                    .append(git).append(" update-ref \"refs/heads/${ref#refs/remotes/origin/}\" \"$ref\"")
-                    // The host still holds these tips; overview excludes them from the unpushed count (#2273).
-                    .append(" && ").append(git).append(" update-ref \"refs/isx/host/${ref#refs/remotes/origin/}\" \"$ref\" || exit 1; done; }")
-                    .append(" && ").append(git).append(" remote remove origin");
+            // One update-ref reads every branch's two refs. The host still holds these tips, so refs/isx/host/
+            // keeps them and overview excludes them from the unpushed count (#2273).
+            // One logical line: each line ending in a backslash joins the next.
+            command.append(" && ").append("""
+                    { refs=$(%1$s for-each-ref --format='%%(refname:lstrip=3) %%(objectname)' refs/remotes/origin/) \
+                    && printf '%%s\\n' "$refs" | while IFS=' ' read -r branch oid; do \
+                    [ -z "$branch" ] || [ "$branch" = HEAD ] && continue; \
+                    printf 'update refs/heads/%%s %%s\\nupdate refs/isx/host/%%s %%s\\n' "$branch" "$oid" "$branch" "$oid"; \
+                    done | %1$s update-ref --stdin; } && %1$s remote remove origin""".formatted("git -C " + path));
         }
         return command.toString();
     }

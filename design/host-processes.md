@@ -9,11 +9,18 @@ Starting a host process correctly takes several decisions, and when one is misse
 `Subprocess` (`common/util`) makes those decisions part of the code that starts the process, so the compiler holds them rather than a reviewer.
 
 **The choices that matter are stages.**
-`Subprocess.command(cmd)` returns the first of three stages: when the process is stopped (`timeout`, `untilCancelled` or `unbounded(why)`), what it reads (`noInput`, `input(bytes)` or `input(file)`), and where its output goes (`capture`, `merged`, `discard` or `toFile`, each bounded in memory).
+`Subprocess.command(cmd)` returns the first of three stages: when the process is stopped (`timeout`, `untilCancelled` or `unbounded(why)`), what it reads (`noInput`, `input(bytes)` or `input(file)`), and where its output goes (`capture`, `discard`, `toFile`, `merged` or `stream`).
 `run()` exists only on the stage after all three, so leaving one out does not compile.
 `toFile` writes stdout to a file the caller made, keeping its permissions, and keeps a bounded tail of stderr, so a backup written for its owner alone is never held in memory.
 `merged` and `toFile` also take a stream of the caller's, which receives the output as it comes, so a caller can show progress while the process runs.
-That stream must bound what it keeps, since `Subprocess` writes to it whatever the process prints and does not limit it.
+`stream` writes stdout and stderr each to a stream of the caller's as they come, so Git preparation reads a Git command's stdout without a temporary file.
+Each such stream must bound what it keeps, since `Subprocess` writes to it whatever the process prints and does not limit it.
+Git preparation's `stream` keeps a Git command's whole stdout, as its reading of the temporary file did before, and fails on output that is not UTF-8.
+When reading stdout fails, or a caller's stream throws, before the stop, `Output.cutShort` says so, and Git preparation fails on it rather than read a shorter list of refs.
+A descendant still holding a pipe after the process exited, such as an SSH `ControlPersist` master, does not set it.
+When the process exits, the JDK hands the reader what the pipe holds, or the reader has already taken it, so the process's own output is whole.
+A reader that such a descendant keeps waiting is stopped after the drain wait, and the process's output is not lost.
+`capture` and `discard` are bounded in memory, and so is what `toFile` keeps of stderr.
 The directory, the environment, `ownSession()`, `cancelOn` and `watch` stay optional, since their defaults are safe.
 `environment(whole)` replaces isx's own environment, for a caller that must not pass on what isx inherited.
 `watch(every, watch)` looks at the running process at a fixed interval, on the waiting thread, and stops its tree when the watch says so: `GitProcess` reports Git's progress and stops a stalled transfer this way.
