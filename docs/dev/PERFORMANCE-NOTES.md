@@ -2888,3 +2888,55 @@ Without the balloon, the pressure left the region's resident size and the footpr
 With the balloon inflated over the freed cache, the same pressure took the region's resident size from 2.6 to 1.7 GB and the footprint from 2678 to 1744 MB within 30 s, and compressed about as much more (0.4 GB): macOS gave back 0.9 GB, about a quarter of the 3.2 GiB the balloon took.
 The memory stayed given back after the pressure ended, and raising the target again returned the guest its memory without the footprint rising until the guest used it; a compile in the instance then ran with no OOM kill or hung task.
 The inflate alone, before the pressure, lowered the footprint by 80 MB, as in the first table.
+
+## Reading the event log
+
+Measured 2026-12-15 in an isx instance (Incus container, AMD Ryzen 9 9950X3D2, Fedora 45, kernel 7.3.8), on the JVM (OpenJDK 25.0.5).
+The file is one full `events.jsonl` in the shape `EventLog` writes: 60,233 lines in 16 MiB, 94% of them model calls, a line 277 bytes on average.
+Harnesses kept outside the repository timed `EventLogReader.read` of that file, and the parts of reading one line.
+Each figure is the median of at least 15 samples after at least 10 warm-up ones.
+
+What one line cost before the change, about 1,040 ns, the parse timed with jjq 0.3.0:
+
+| Part | Per line |
+|---|---|
+| `Instant.parse` of its time | 334 ns |
+| `JqValues.parseStrict` of its bytes | 365 ns |
+| Reading its fields and the rest | about 340 ns |
+
+`EventLogReader.time` now reads the shape `Instant.toString` writes and leaves any other text to `Instant.parse`.
+The build timed as after also read the model line's four counts once each, where they were read twice.
+That second change reached `main` on its own, before this one, so reading the time directly accounts for only part of the difference below; how much was not timed.
+
+| `EventLogReader.read` of the 16 MiB file | Before | After |
+|---|---|---|
+| Two runs | 89.4 and 92.3 ms | 53.6 and 54.7 ms |
+
+Both builds read the same result from the file.
+A log with its four older files full is five such files, so by these figures a first read of it goes from about 450 ms to about 270 ms; that read was not timed.
+
+Other ways to read a line were timed with jjq 0.3.0, which isx did not use at the time.
+The 0.2.4 it used has the first two rows and the cursor, and no compiled keys, no query over bytes and no `JqDocument`.
+The times include the `Instant.parse` of before, so the differences are what a line would gain.
+
+| Way of reading one line | Per line |
+|---|---|
+| A string, parsed to a tree, as today | 1,039 ns |
+| Its bytes, parsed to a tree | 970 ns |
+| Its bytes, parsed to a tree with the model line's keys compiled (`CompiledKeys`) | 784 ns |
+| A projection query, `applyStrict`, repeated keys refused | 1,192 ns |
+| A projection query, `applyStrict`, keys trusted to be unique | 1,013 ns |
+| A projection query, `apply`, the rest of the line not validated | 837 ns |
+| A `JqDocument` and eight field queries | 1,014 ns |
+| A `JqCursor` over the model line's keys, falling back to the tree | 866 ns |
+
+Reading it:
+
+- **A compiled query does not help here.** A line is small and the reader uses most of its fields, so there is no subtree to skip, and a strict query that refuses repeated keys parses the whole line first.
+- **Compiled keys do.** They halve the parse alone, from 365 to 191 ns, and keep every check of the strict parse.
+  That is the one to take when isx moves to a jjq that has them.
+- A JIT-compiled JVM is not the native image isx ships, so these say how much less work a read does, not the time a person waits.
+
+The same was tried on the lines `JsonlSessions` reads, with the six closing candidates of one Claude Code transcript, 2.4 KiB on average.
+A line costs 3.6 to 3.8 µs today, 2.6 µs parsed from its bytes, 2.2 µs as a `JqDocument` with four queries, and 5.4 to 8.1 µs as four queries over its bytes.
+An instance's read parses at most a few dozen such lines after an exec in the guest that takes milliseconds, so nothing was changed there.
