@@ -39,6 +39,10 @@ final class GuestConnections: @unchecked Sendable {
 
     func hold(_ connection: VZVirtioSocketConnection) -> Int32 {
         let descriptor = connection.fileDescriptor
+        guard descriptor >= 0 else {
+            connection.close()
+            return -1
+        }
         lock.withLock { open[descriptor] = connection }
         return descriptor
     }

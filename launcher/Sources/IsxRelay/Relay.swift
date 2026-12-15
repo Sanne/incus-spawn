@@ -689,11 +689,13 @@ private final class Reactor: @unchecked Sendable {
                 }
                 room?.give()
             case .dialCompleted(let client, let guest, let hasRoom):
-                handleDialCompleted(client: client, guest: -1, hasRoom: hasRoom)
+                // Hang up before handleDialCompleted gives back GuestRoom, so the close is queued
+                // ahead of the next connect.
                 if guest >= 0 {
                     shutdown(guest, Int32(SHUT_RDWR))
                     hangUp(guest)
                 }
+                handleDialCompleted(client: client, guest: -1, hasRoom: hasRoom)
             case .drop, .stop:
                 break
             }
