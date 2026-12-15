@@ -176,6 +176,7 @@ It still reads every other workflow's checks, `docs-gates` above all: on a docum
 Each job runs on its own freshly-provisioned runner, so jobs never inherit each other's Incus state.
 A routed unit-tests job on the Linux server runs in an isx instance destroyed after it (#2519), so it keeps that.
 The exception is a routed macOS job on the Mac Mini, which is not thrown away (#2298): the runner user's `~/.m2`, the Swift and Xcode caches and the hook's turn files in `~/.isx-ci/gate` stay between jobs.
+So `unit-tests-macos` restores the Maven cache only on GitHub's runner: an archive saved there restores outside the Mini's home, where the runner user cannot write (`MacRunnerWorkflowTest`).
 A job that changes state other jobs or the agent runner read, such as the System keychain (`KeychainTrustMacTest`), is not run there.
 
 **Every GitHub Action is pinned to a commit, with its release tag beside it** (#2210, design/upstream.md "The github-action source type").

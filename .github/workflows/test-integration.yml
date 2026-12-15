@@ -240,8 +240,10 @@ jobs:
           java-version: '25'
           distribution: 'graalvm'
 
+      # Only on GitHub's runner: the Mac runner keeps its own ~/.m2, and an archive GitHub's runner saved
+      # restores outside the Mac runner's home, where it cannot write (#2298)
       - name: Cache Maven dependencies
-        if: steps.gate.outputs.run == 'true'
+        if: steps.gate.outputs.run == 'true' && runner.environment == 'github-hosted'
         id: maven-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -322,8 +324,10 @@ jobs:
           java-version: '25'
           distribution: 'graalvm'
 
+      # Only on GitHub's runner: the Mac runner keeps its own ~/.m2, and an archive GitHub's runner saved
+      # restores outside the Mac runner's home, where it cannot write (#2298)
       - name: Cache Maven dependencies
-        if: steps.gate.outputs.run == 'true'
+        if: steps.gate.outputs.run == 'true' && runner.environment == 'github-hosted'
         id: maven-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
