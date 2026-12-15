@@ -70,7 +70,7 @@ public class RunCommand extends BaseCommand {
                 // Fall back to shell; a broken reference is a warning
                 if (ref == null) BuildOutput.step(noDefault + ", opening a shell");
                 else BuildOutput.warn(noDefault + ".", "Opening a shell instead.");
-                var prep = dev.incusspawn.incus.IncusClient.ShellPrep.fromInstance(incus, instance);
+                var prep = dev.incusspawn.incus.IncusClient.ShellPrep.fromInstance(instance, prepared.subnetDiagnostic());
                 ZmxSocketForward.interactiveShell(incus, name, "agentuser", prep,
                         resolver.shellMenu(name, instance, parent, prep.workdir()));
                 ShellFarewell.say(name);
@@ -116,7 +116,7 @@ public class RunCommand extends BaseCommand {
         if (cmd.isPresent()) {
             // Action wants to run a shell command
             BuildOutput.step("Connecting to " + name);
-            var prep = dev.incusspawn.incus.IncusClient.ShellPrep.fromInstance(incus, instance);
+            var prep = dev.incusspawn.incus.IncusClient.ShellPrep.fromInstance(instance, prepared.subnetDiagnostic());
             var shellCmd = cmd.get();
             var updatedPrep = new dev.incusspawn.incus.IncusClient.ShellPrep(
                     prep.workdir(), shellCmd, prep.autoAttachTmux(), prep.autoAttachZmx(),

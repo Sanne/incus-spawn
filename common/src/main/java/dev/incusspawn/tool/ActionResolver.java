@@ -402,6 +402,14 @@ public class ActionResolver {
                 shellMenu(instanceName, instance, prep.templateName(), prep.workdir()));
     }
 
+    /** {@link #prepareShell(String, JqValue)} reusing a bridge subnet diagnostic already probed by the caller. */
+    public PreparedShell prepareShell(String instanceName, JqValue instance, String subnetDiagnostic) {
+        var config = IncusClient.configByPrefix(instance, "");
+        var prep = IncusClient.ShellPrep.fromConfig(config, subnetDiagnostic);
+        return new PreparedShell(config, prep,
+                shellMenu(instanceName, instance, prep.templateName(), prep.workdir()));
+    }
+
     /**
      * The instance as one GET returns it, failing like {@code configGet} when Incus refuses it:
      * what a caller resolving several things about one instance reads once and passes on.

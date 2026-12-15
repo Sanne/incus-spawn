@@ -546,9 +546,18 @@ public final class InstanceNetwork {
      *         was read
      */
     public static JqValue pushDeferredVmFiles(IncusClient incus, String name, NetworkMode networkMode) {
+        return pushDeferredVmFiles(incus, name, networkMode, null);
+    }
+
+    /** {@link #pushDeferredVmFiles(IncusClient, String, NetworkMode)} reusing a flow's bridge read. */
+    public static JqValue pushDeferredVmFiles(IncusClient incus, String name, NetworkMode networkMode,
+                                              BridgeRead bridge) {
         if (networkMode == NetworkMode.AIRGAP) return null;
         var instance = incus.instanceMetadata(name);
-        pushVmNetworkConfig(incus, name, instance, bridgePrefixLen(incus), BuildOutput.bound());
+        int prefixLen = bridge != null
+                ? bridge.address().map(BridgeAddress::prefixLen).orElse(24)
+                : bridgePrefixLen(incus);
+        pushVmNetworkConfig(incus, name, instance, prefixLen, BuildOutput.bound());
         return instance.isMissingNode() ? null : instance;
     }
 

@@ -29,8 +29,12 @@ import java.util.function.BiConsumer;
  */
 public class InstancePrep {
 
-    /** Prepared instance metadata alongside the leaf template it descends from. */
-    public record Prepared(String templateName, JqValue instance) {}
+    /** Prepared instance metadata alongside the leaf template it descends from and any bridge subnet diagnostic. */
+    public record Prepared(String templateName, JqValue instance, String subnetDiagnostic) {
+        public Prepared(String templateName, JqValue instance) {
+            this(templateName, instance, null);
+        }
+    }
 
     /**
      * Prepare an instance for use: validate it exists, check proxy/network,
@@ -135,6 +139,7 @@ public class InstancePrep {
 
         var networkMode = config.path(Metadata.NETWORK_MODE).asText("");
         var machineType = IncusClient.machineType(instance);
+        String subnetDiagnostic = null;
         if (!NetworkMode.AIRGAP.name().equals(networkMode)) {
             // One read of the bridge for the health check, the subnet check and resolv.conf
             var bridge = BridgeRead.of(incus);
@@ -142,7 +147,7 @@ public class InstancePrep {
                 // checkOrWarn printed why; the reason may be DNS or a stale gateway as well as a stop.
                 throw new Refused("the isx proxy is not ready to serve this instance; 'isx doctor' says why.", true);
             }
-            BridgeSubnetCheck.warnIfConflict(bridge);
+            subnetDiagnostic = BridgeSubnetCheck.warnIfConflictDiagnostic(bridge);
             FirewallDetector.warnIfNotRunning();
             instance = repairBeforeUse(incus, name, instance, machineType, new Notices(out, out::warnBanner), bridge);
         }
@@ -156,7 +161,7 @@ public class InstancePrep {
             // does a container's whose read failed: read it again for its Running status
             instance = incus.instanceMetadata(name);
         }
-        return new Prepared(templateName, instance);
+        return new Prepared(templateName, instance, subnetDiagnostic);
     }
 
     /**

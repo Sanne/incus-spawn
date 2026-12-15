@@ -73,4 +73,36 @@ class InstanceDestroyerTest {
         // Left behind, the mark would leave the orphan busy for good: never reaped, never adopted.
         assertTrue(daemon.instance("orphan").path("config").path(Metadata.PENDING_OP).asText("").isEmpty());
     }
+
+    @Test
+    void deleteHeldIfReusesTheMetadataReadUnderTheMark() {
+        var daemon = new FakeIncusDaemon().container("orphan", Map.of(Metadata.MCP_SESSION, "2-200"));
+        daemon.clearRequests();
+
+        assertTrue(InstanceDestroyer.deleteHeldIf(daemon.client(), "orphan", instance -> true).isPresent());
+
+        long instanceGets = daemon.requests().stream().filter("GET /1.0/instances/orphan"::equals).count();
+        assertEquals(1, instanceGets, () -> "should read the instance once under the mark:\n  "
+                + String.join("\n  ", daemon.requests()));
+    }
+
+    @Test
+    void deleteBatchListsStoragePoolsOnceAcrossDeletes() {
+        var daemon = new FakeIncusDaemon()
+                .container("a", Map.of())
+                .container("b", Map.of())
+                .container("c", Map.of());
+        var incus = daemon.client();
+        daemon.clearRequests();
+
+        try (var batch = incus.deleteBatch()) {
+            for (var name : List.of("a", "b", "c")) {
+                InstanceDestroyer.deleteHeld(incus, name);
+            }
+        }
+
+        long poolGets = daemon.requests().stream().filter("GET /1.0/storage-pools?recursion=1"::equals).count();
+        assertEquals(1, poolGets, () -> "a delete batch should list storage pools once:\n  "
+                + String.join("\n  ", daemon.requests()));
+    }
 }
