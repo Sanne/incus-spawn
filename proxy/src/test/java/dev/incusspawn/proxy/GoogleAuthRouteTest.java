@@ -67,6 +67,8 @@ class GoogleAuthRouteTest {
     static volatile long mintedTtlSeconds = 3599;
     static volatile boolean mintRefreshToken = true;
     static volatile boolean dropTokenConnection;
+    static volatile boolean oversizedTokenAnswer;
+    static volatile boolean stallTokenAnswer;
 
     @BeforeAll
     static void start() throws Exception {
@@ -124,6 +126,8 @@ class GoogleAuthRouteTest {
         mintedTtlSeconds = 3599;
         mintRefreshToken = true;
         dropTokenConnection = false;
+        oversizedTokenAnswer = false;
+        stallTokenAnswer = false;
         proxy.clearAuthError();
         proxy.googleAuth.forgetMinted();
         proxy.proofIdentifies = (remote, local) -> false;
@@ -212,6 +216,13 @@ class GoogleAuthRouteTest {
                 tokenBodies.add(body.toString());
                 if (dropTokenConnection) {
                     req.connection().close();
+                    return;
+                }
+                if (stallTokenAnswer) {
+                    return;
+                }
+                if (oversizedTokenAnswer) {
+                    resp.end("{\"pad\":\"" + "x".repeat(96 * 1024) + "\"}");
                     return;
                 }
                 if (tokenError != null) {
@@ -1002,5 +1013,27 @@ class GoogleAuthRouteTest {
         assertEquals(403, send(GoogleAccounts.BACKEND, secondHeader, "").status());
         assertEquals(403, send(GoogleAccounts.BACKEND, inQuery, "").status());
         assertEquals(java.util.List.of(), seenOn(GoogleAccounts.BACKEND), "nothing was dialled");
+    }
+
+    @Test
+    void oversizedUpstreamTokenAnswerIsRejectedWith502() throws Exception {
+        oversizedTokenAnswer = true;
+        var reply = token(form(exchangeForm("4/0Abig")));
+        assertEquals(502, reply.status(), reply.body());
+        assertNull(store.read(ACCOUNT), "an oversized answer does not store a session");
+    }
+
+    @Test
+    void stalledBufferedRelayIsCutByWatchdog() throws Exception {
+        int savedBudget = proxy.upstream.clientSilenceBudgetSeconds;
+        proxy.upstream.clientSilenceBudgetSeconds = 1;
+        try {
+            stallTokenAnswer = true;
+            // Independent refresh token (not a placeholder) takes Upstream.relayBuffered
+            var reply = token(form(Map.of("grant_type", "refresh_token", "refresh_token", "1//own-token")));
+            assertEquals(502, reply.status(), "RelayWatchdog cuts a stalled buffered relay");
+        } finally {
+            proxy.upstream.clientSilenceBudgetSeconds = savedBudget;
+        }
     }
 }

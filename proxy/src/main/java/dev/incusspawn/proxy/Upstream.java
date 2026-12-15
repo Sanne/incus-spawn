@@ -1130,23 +1130,56 @@ class Upstream {
 
     /** Relays a request whose body has already been read, as it came. */
     void relayBuffered(HttpServerRequest clientReq, String domain, Buffer body) {
+        var watchdog = watch(clientReq, domain, null);
+        if (watchdog.gone()) return;
         var options = new RequestOptions().setMethod(clientReq.method()).setHost(domain).setPort(443)
                 .setURI(clientReq.uri());
         requestWithAsyncDns(options).onSuccess(upReq -> {
-            copyBufferedRequestHeaders(clientReq, upReq, domain);
-            upReq.putHeader("Content-Length", String.valueOf(body.length()));
+            if (!watchdog.adopt(upReq)) return;
+            try {
+                copyBufferedRequestHeaders(clientReq, upReq, domain);
+                upReq.putHeader("Content-Length", String.valueOf(body.length()));
+            } catch (RuntimeException e) {
+                upReq.reset();
+                if (!watchdog.gone()) {
+                    ProxyLog.warn("Upstream relay header error (" + domain + "): " + e.getMessage());
+                    sendError(clientReq.response(), 502, "Proxy error");
+                }
+                return;
+            }
             upReq.send(body).onSuccess(upResp -> {
+                if (watchdog.cut) return;
                 throttles.answered(domain, relayedStatus(domain, upResp));
                 copyRelayedHead(domain, upResp, clientReq.response());
-                pipeResponse(upResp, clientReq.response(), null);
+                pipeResponse(upResp, clientReq.response(), watchdog);
             }).onFailure(e -> {
+                if (watchdog.gone()) return;
                 ProxyLog.warn("Upstream send error (" + domain + "): " + e.getMessage());
                 sendError(clientReq.response(), 502, "Upstream error");
             });
         }).onFailure(e -> {
+            if (watchdog.cut) return;
             ProxyLog.warn("Upstream connect error (" + domain + "): " + e.getMessage());
             sendError(clientReq.response(), 502, "Upstream connection failed");
         });
+    }
+
+    /** Reads an upstream response body up to {@code maxBytes}, failing and resetting past that. */
+    static Future<Buffer> readBoundedBody(HttpClientResponse resp, int maxBytes) {
+        var promise = Promise.<Buffer>promise();
+        var body = Buffer.buffer();
+        resp.handler(chunk -> {
+            if (body.length() + chunk.length() > maxBytes) {
+                resp.handler(null);
+                promise.tryFail(new java.io.IOException("Upstream response exceeded " + maxBytes + " bytes"));
+                resp.request().reset();
+                return;
+            }
+            body.appendBuffer(chunk);
+        });
+        resp.endHandler(v -> promise.tryComplete(body));
+        resp.exceptionHandler(promise::tryFail);
+        return promise.future();
     }
 
     /**
