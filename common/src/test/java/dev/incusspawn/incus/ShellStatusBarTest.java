@@ -6,6 +6,7 @@ import dev.incusspawn.tool.ToolAction;
 import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
@@ -31,8 +32,8 @@ class ShellStatusBarTest {
         bar.setup(191, 52, false);
         drained();
         byte[] frame = "\033[18t\033[14t".getBytes(StandardCharsets.US_ASCII);
-        bar.writeOutput(frame, 0, 4, replies::write);
-        bar.writeOutput(frame, 4, frame.length - 4, replies::write);
+        bar.writeOutput(frame, 0, 4, replies::writeBytes);
+        bar.writeOutput(frame, 4, frame.length - 4, replies::writeBytes);
         assertTrue(drained().contains("\033[18\030\033[14t"));
         assertEquals("\033[8;50;191t", replies.toString(StandardCharsets.US_ASCII));
     }
@@ -49,6 +50,32 @@ class ShellStatusBarTest {
         write(bar, "\033[18t");
         assertEquals("\033[18t", drained());
         assertEquals(0, replies.size());
+    }
+
+    @Test
+    void screenSizeQueryGetsTheGuestRowsToo() throws Exception {
+        bar.setup(120, 30, false);
+        write(bar, "\033[19t");
+        assertEquals("\033[9;28;120t", replies.toString(StandardCharsets.US_ASCII));
+    }
+
+    @Test
+    void theAnswerIsSentWithoutHoldingTheBar() throws Exception {
+        bar.setup(80, 24, false);
+        var bytes = "\033[18t".getBytes(StandardCharsets.US_ASCII);
+        var resized = new boolean[1];
+        // A guest that stops reading blocks the send; a resize meanwhile must still go through.
+        bar.writeOutput(bytes, 0, bytes.length, answer -> {
+            var resize = new Thread(() -> bar.resize(100, 40));
+            resize.start();
+            try {
+                resize.join(10_000);
+            } catch (InterruptedException e) {
+                throw new IOException(e);
+            }
+            resized[0] = !resize.isAlive();
+        });
+        assertTrue(resized[0], "a resize waited for the answer to be sent");
     }
 
     private String drained() {
@@ -122,7 +149,7 @@ class ShellStatusBarTest {
         for (int rows : new int[] {0, 1, 2, 3}) {
             assertEquals(rows, bar.effectiveHeight(rows));
             bar.setup(80, rows, false);
-            bar.writeOutput("x".getBytes(StandardCharsets.UTF_8), 0, 1, replies::write);
+            bar.writeOutput("x".getBytes(StandardCharsets.UTF_8), 0, 1, replies::writeBytes);
             bar.showMenu();
             bar.hideMenu();
             bar.cleanup();
@@ -153,7 +180,7 @@ class ShellStatusBarTest {
 
     private void child(String output) throws Exception {
         var bytes = output.getBytes(StandardCharsets.UTF_8);
-        bar.writeOutput(bytes, 0, bytes.length, replies::write);
+        bar.writeOutput(bytes, 0, bytes.length, replies::writeBytes);
     }
 
     @Test
@@ -389,11 +416,11 @@ class ShellStatusBarTest {
         bar.setup(80, 24, true);
         drained();
         var first = "\033[3".getBytes(StandardCharsets.UTF_8);
-        bar.writeOutput(first, 0, first.length, replies::write);
+        bar.writeOutput(first, 0, first.length, replies::writeBytes);
         assertEquals("\033[3", drained(), "nothing may follow an unfinished sequence");
 
         var rest = "1mred".getBytes(StandardCharsets.UTF_8);
-        bar.writeOutput(rest, 0, rest.length, replies::write);
+        bar.writeOutput(rest, 0, rest.length, replies::writeBytes);
         var out = drained();
         assertTrue(out.startsWith("1mred\0337"), "repainted once the sequence ended: " + out);
     }
@@ -403,8 +430,8 @@ class ShellStatusBarTest {
         bar.setup(80, 24, true);
         drained();
         var check = "✓".getBytes(StandardCharsets.UTF_8);
-        bar.writeOutput(check, 0, 1, replies::write);
-        bar.writeOutput(check, 1, check.length - 1, replies::write);
+        bar.writeOutput(check, 0, 1, replies::writeBytes);
+        bar.writeOutput(check, 1, check.length - 1, replies::writeBytes);
         var out = drained();
         assertTrue(out.startsWith("✓\0337"), out);
     }
@@ -414,9 +441,9 @@ class ShellStatusBarTest {
         bar.setup(80, 24, true);
         drained();
         var title = "\033]0;my title\007$ ".getBytes(StandardCharsets.UTF_8);
-        bar.writeOutput(title, 0, 6, replies::write);
+        bar.writeOutput(title, 0, 6, replies::writeBytes);
         assertEquals("\033]0;my", drained());
-        bar.writeOutput(title, 6, title.length - 6, replies::write);
+        bar.writeOutput(title, 6, title.length - 6, replies::writeBytes);
         assertTrue(drained().startsWith(" title\007$ \0337"));
     }
 
@@ -424,7 +451,7 @@ class ShellStatusBarTest {
 
     private void write(ShellStatusBar bar, String s) throws Exception {
         var bytes = s.getBytes(StandardCharsets.UTF_8);
-        bar.writeOutput(bytes, 0, bytes.length, replies::write);
+        bar.writeOutput(bytes, 0, bytes.length, replies::writeBytes);
     }
 
     @Test

@@ -7,6 +7,7 @@ import java.io.BufferedOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 
 public class ShellStatusBar {
@@ -162,12 +163,21 @@ public class ShellStatusBar {
         }
     }
 
+    /** Takes an answer to the guest, a fresh array it may keep. */
     @FunctionalInterface
     interface TerminalReply {
-        void send(byte[] data, int offset, int length) throws IOException;
+        void send(byte[] answer) throws IOException;
     }
 
+    /**
+     * Write a frame of the child's output to the terminal, then repaint the bar.
+     * While the bar is open and fits, a size query in characters (CSI 18 t, or CSI 19 t for the
+     * screen) is answered with the guest PTY's size through {@code reply}: its final byte is not
+     * written, and a CAN cancels the prefix the terminal already has. The answers are sent once
+     * the lock is released, so a guest that stops reading its input cannot hold up the bar.
+     */
     void writeOutput(byte[] data, int off, int len, TerminalReply reply) throws IOException {
+        List<byte[]> answers = null;
         synchronized (lock) {
             int end = off + len;
             while (off < end) {
@@ -178,9 +188,9 @@ public class ShellStatusBar {
                     // The CSI prefix may already be on the terminal from a previous frame.
                     // Cancel it before its final byte could ask for the host's full height.
                     out.write(CANCEL_SEQUENCE);
-                    var size = ("\033[8;" + effectiveHeight(height) + ";" + width + "t")
-                            .getBytes(StandardCharsets.US_ASCII);
-                    reply.send(size, 0, size.length);
+                    if (answers == null) answers = new ArrayList<>(1);
+                    answers.add(("\033[" + childOutput.sizeReport() + ";" + effectiveHeight(height)
+                            + ";" + width + "t").getBytes(StandardCharsets.US_ASCII));
                 } else {
                     out.write(data[query]);
                 }
@@ -189,6 +199,9 @@ public class ShellStatusBar {
             // Every frame re-asserts the scroll region and the bar, which the child may have
             // reset or scrolled over.
             if (!paintUnsync(false)) flush();
+        }
+        if (answers != null) {
+            for (byte[] answer : answers) reply.send(answer);
         }
     }
 
@@ -320,6 +333,7 @@ public class ShellStatusBar {
      * Just enough of a terminal's parser to tell whether the child's output stream stands between
      * escape sequences and characters, across frames: ESC, CSI, string sequences (OSC, ended by
      * BEL or ST; DCS, APC, PM and SOS, ended by ST alone) and UTF-8 continuation bytes.
+     * It also stops at each size query in characters (CSI 18 t and CSI 19 t), which the bar answers.
      */
     static final class OutputBoundary {
         private enum State { GROUND, ESC, CSI, OSC, STRING, STRING_ESC }
@@ -368,6 +382,7 @@ public class ShellStatusBar {
             return state == State.GROUND && continuationBytes == 0;
         }
 
+        /** Scan to the final byte of the next size query and return its index, or {@code end} when there is none. */
         int scanToSizeQuery(byte[] data, int off, int end) {
             for (int i = off; i < end; i++) {
                 int b = data[i] & 0xFF;
@@ -412,7 +427,7 @@ public class ShellStatusBar {
                             // margins, give the terminal its full screen back too
                             if (b == 'p' && csiQuote) childRegionBottom = 0;
                             if ((b == 'h' || b == 'l') && csiQuestion && csiHas3) childRegionBottom = 0;
-                            if (b == 't' && !csiNotPlain && csiParam == 0 && csiTop == 18) return i;
+                            if (b == 't' && !csiNotPlain && csiParam == 0 && (csiTop == 18 || csiTop == 19)) return i;
                             if (b == 'r' && !csiNotPlain) regionSet();
                             // DECSTR, a soft reset, gives the terminal its full screen back
                             if (b == 'p' && csiBang && !csiPrivate) childRegionBottom = 0;
@@ -436,6 +451,11 @@ public class ShellStatusBar {
                 }
             }
             return end;
+        }
+
+        /** The report's first parameter for the size query just stopped at: 8 for CSI 18 t, 9 for CSI 19 t. */
+        int sizeReport() {
+            return csiTop - 10;
         }
 
         private void endParameter() {
