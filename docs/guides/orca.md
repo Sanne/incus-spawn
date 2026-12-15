@@ -99,7 +99,9 @@ Orca can also check the recipe without creating an instance:
 orca vm recipe doctor isx --repo-path /absolute/path/to/your/repo --json
 ```
 
-It reports `"ok": true` with a warning for each of the four commands, "Command is not a repo-relative path": the recipe script is on your `PATH`, not in your repository, which is how isx ships it.
+On Linux, Orca's command is `orca-ide`, so run `orca-ide vm recipe doctor` with the same arguments there.
+
+The check reports `"ok": true` with a warning for each of the four commands, "Command is not a repo-relative path": the recipe script is on your `PATH`, not in your repository, which is how isx ships it.
 
 Add `--provision` to run the recipe once: it branches an instance from your template, checks what the recipe returned, and destroys the instance again.
 
