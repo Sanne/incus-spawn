@@ -60,6 +60,9 @@ public enum GuestClock {
         }
 
         noSigPipe(descriptor)
+        // macOS send(2) ignores MSG_DONTWAIT, so put the descriptor in non-blocking mode too.
+        let flags = fcntl(descriptor, F_GETFL)
+        if flags >= 0 { _ = fcntl(descriptor, F_SETFL, flags | O_NONBLOCK) }
         let request = Array(GuestClock.request(nanoseconds: now()).utf8)
         var offset = 0
         while offset < request.count {
