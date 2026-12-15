@@ -640,6 +640,8 @@ public class ClaudeSetup implements ToolSetup {
                 why = CLAUDE_JSON_PATH + " is not a JSON object";
             } catch (IllegalArgumentException e) {
                 why = Jjq.brief(e);
+                // A parser that says nothing still leaves the file unread: the warning must show
+                if (why.isBlank()) why = CLAUDE_JSON_PATH + " is not valid JSON";
             }
         }
         BuildOutput.warn(line(why), literal("The file is written anew, so it drops what the templates this one is built on put there."));
