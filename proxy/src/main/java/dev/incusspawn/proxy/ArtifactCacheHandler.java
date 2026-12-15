@@ -895,7 +895,8 @@ class ArtifactCacheHandler {
         // upstream's last sign of life
         private long clientActive;
         private long upstreamActive = System.nanoTime();
-        private long stallTimer;
+        // Vert.x numbers timers from 0, so -1 means none is set
+        private long stallTimer = -1;
 
         CachingDownload(HttpServerRequest clientReq, String domain, long started, HttpClientResponse first,
                         Path cacheFile, String ref, Verification verification) {
@@ -1079,7 +1080,6 @@ class ArtifactCacheHandler {
                 }
                 current.release();
                 // Checked again now, not an idle period after the pause began
-                vertx.cancelTimer(stallTimer);
                 watchForStalls();
             }
         }
@@ -1115,6 +1115,7 @@ class ArtifactCacheHandler {
          * drops the client silently.
          */
         private void watchForStalls() {
+            cancelStallTimer();
             long wait;
             if (current == null || waitingForDrain || file == null) {
                 wait = idleMillis();
@@ -1141,8 +1142,16 @@ class ArtifactCacheHandler {
                 }
             }
             stallTimer = vertx.setTimer(wait, id -> {
+                stallTimer = -1;
                 if (!failed && !done) watchForStalls();
             });
+        }
+
+        private void cancelStallTimer() {
+            if (stallTimer >= 0) {
+                vertx.cancelTimer(stallTimer);
+                stallTimer = -1;
+            }
         }
 
         private long idleMillis() {
@@ -1161,7 +1170,7 @@ class ArtifactCacheHandler {
 
         private void finish() {
             done = true;
-            vertx.cancelTimer(stallTimer);
+            cancelStallTimer();
         }
 
         private void complete() {
@@ -1309,7 +1318,7 @@ class ArtifactCacheHandler {
         private void fail(String message) {
             if (failed || done) return;
             failed = true;
-            vertx.cancelTimer(stallTimer);
+            cancelStallTimer();
             abandonCurrent();
             upstream.sendError(clientResp, 502, message);
             if (file != null) discardTempFile();

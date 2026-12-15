@@ -2001,6 +2001,52 @@ class ArtifactCacheProxyTest {
     }
 
     @Test
+    void unsupportedContentEncodingDoesNotCancelVertxTimerZero() throws Exception {
+        var freshVertx = Vertx.vertx();
+        MitmProxy freshProxy = null;
+        HttpClient freshClient = null;
+        try {
+            var ticks = new AtomicInteger();
+            long timerId = freshVertx.setPeriodic(25, id -> ticks.incrementAndGet());
+            assertEquals(0L, timerId, "the first Vert.x timer has ID 0");
+
+            freshProxy = new MitmProxy(freshVertx, "127.0.0.1", 0, 0, "127.0.0.1",
+                    new ProxyCredentials("", "", false, "", "", List.of()));
+            freshProxy.upstream.upstreamTrustAll = true;
+            freshProxy.upstream.overrideUpstream(CENTRAL, "127.0.0.1", upstreamPort);
+            ContainerTls.startInBackground(freshProxy);
+
+            var brBytes = "brotli-encoded-bytes".getBytes(StandardCharsets.UTF_8);
+            routes.put(CENTRAL + " " + JAR, new Reply(200, brBytes, null));
+            routes.put(CENTRAL + " " + JAR + ".sha1", new Reply(200, hex("SHA-1", brBytes).getBytes(), null));
+            encoding = "br";
+
+            int port = freshProxy.mitmPort();
+            // Held, not chained: Vert.x closes a client the GC finds unreferenced, and its
+            // pool with it, so a collection mid-request failed this with "Pool closed"
+            freshClient = freshVertx.createHttpClient(new HttpClientOptions()
+                    .setSsl(true).setTrustAll(true).setVerifyHost(false).setKeepAlive(false));
+            var body = freshClient
+                    .request(new RequestOptions()
+                            .setMethod(HttpMethod.GET)
+                            .setServer(io.vertx.core.net.SocketAddress.inetSocketAddress(port, "127.0.0.1"))
+                            .setHost(CENTRAL).setPort(443)
+                            .setURI(JAR))
+                    .compose(req -> req.send().compose(resp -> resp.body().map(b -> resp.statusCode() + ":" + b.toString())))
+                    .toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+            assertEquals("200:brotli-encoded-bytes", body);
+
+            int ticksAfter = ticks.get();
+            await("timer ID 0 continues firing after unsupported-encoding download",
+                    () -> ticks.get() >= ticksAfter + 3);
+        } finally {
+            if (freshClient != null) freshClient.close().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+            if (freshProxy != null) freshProxy.stop();
+            freshVertx.close().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
     void identityEncodingIsNoCodingAndIsNotForwarded() throws Exception {
         var plain = "plain jar payload labelled identity";
         var plainBytes = plain.getBytes(StandardCharsets.UTF_8);
