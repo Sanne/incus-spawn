@@ -81,10 +81,12 @@ jobs:
           # A release builds with a GraalVM downloaded and checked in this run, never a cached one
           cache: 'false'
 
+      # Every Maven call of a release goes through mvn-ci.sh with no cache hit: always online, since
+      # a release keeps no Maven cache, and retrying Maven Central's 429 (#3243).
       - name: Set version
         run: |
           if [ "$GITHUB_EVENT_NAME" = push ]; then VERSION=${GITHUB_REF_NAME#v}; else VERSION=0.0.0-dispatch.$GITHUB_RUN_NUMBER; fi
-          mvn versions:set -DnewVersion=$VERSION -DgenerateBackupPoms=false -DprocessAllModules=true
+          .github/scripts/mvn-ci.sh false versions:set -DnewVersion=$VERSION -DgenerateBackupPoms=false -DprocessAllModules=true
 
       # As isx-integration-tests-native in test-integration.yml prepares it.
       - name: Install Incus
@@ -94,7 +96,7 @@ jobs:
 
       - name: Build instrumented binaries
         run: |
-          mvn package -Dnative -DskipTests -Dnative.pgo.instrument
+          .github/scripts/mvn-ci.sh false package -Dnative -DskipTests -Dnative.pgo.instrument
           mkdir -p "$HOME/.local/bin"
           install -m 755 cli/target/incus-spawn-*-runner "$HOME/.local/bin/isx"
           install -m 755 proxy/target/incus-spawn-proxy-*-runner "$HOME/.local/bin/isx-proxy"
@@ -191,7 +193,7 @@ jobs:
         run: |
           if [ "$GITHUB_EVENT_NAME" = push ]; then VERSION=${GITHUB_REF_NAME#v}; else VERSION=0.0.0-dispatch.$GITHUB_RUN_NUMBER; fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
-          mvn versions:set -DnewVersion=$VERSION -DgenerateBackupPoms=false -DprocessAllModules=true
+          .github/scripts/mvn-ci.sh false versions:set -DnewVersion=$VERSION -DgenerateBackupPoms=false -DprocessAllModules=true
 
       - name: Download PGO profiles
         if: matrix.pgo
@@ -213,7 +215,7 @@ jobs:
       - name: Build uber-jar
         if: matrix.os == 'linux' && matrix.arch == 'amd64'
         run: |
-          mvn package -Prelease -DskipTests
+          .github/scripts/mvn-ci.sh false package -Prelease -DskipTests
           mkdir -p dist-jars
           cp cli/target/incus-spawn-*-runner.jar dist-jars/incus-spawn-runner.jar
           cp proxy/target/incus-spawn-proxy-*-runner.jar dist-jars/isx-proxy-runner.jar
@@ -228,7 +230,7 @@ jobs:
         if: matrix.os == 'linux'
         run: |
           set -o pipefail  # tee must not hide a failed build
-          mvn package -Dnative -DskipTests $PGO_ARGS | tee native-build.log
+          .github/scripts/mvn-ci.sh false package -Dnative -DskipTests $PGO_ARGS | tee native-build.log
           mkdir -p dist
           cp cli/target/incus-spawn-*-runner dist/incus-spawn-linux-${{ matrix.arch }}
           cp proxy/target/incus-spawn-proxy-*-runner dist/isx-proxy-linux-${{ matrix.arch }}
@@ -237,7 +239,7 @@ jobs:
         if: matrix.os == 'macos'
         run: |
           set -o pipefail  # tee must not hide a failed build
-          mvn package -Dnative -DskipTests $PGO_ARGS -Dmacos.info.plist="$(pwd)/cli/src/main/resources/Info.plist" | tee native-build.log
+          .github/scripts/mvn-ci.sh false package -Dnative -DskipTests $PGO_ARGS -Dmacos.info.plist="$(pwd)/cli/src/main/resources/Info.plist" | tee native-build.log
           mkdir -p dist
           cp cli/target/incus-spawn-*-runner dist/incus-spawn-macos-${{ matrix.arch }}
           cp proxy/target/incus-spawn-proxy-*-runner dist/isx-proxy-macos-${{ matrix.arch }}

@@ -317,7 +317,7 @@ Online, the resolver retries 429 as well as 503, up to 8 times with pauses of up
 A `-fallback` twin of a routed macOS job uses its job's key, since it runs the same steps when the Mac Mini gave them up (#2298).
 A job restores only its own caches, never another job's, so its cache holds what it needs and no copy of the others' (each would be a superset of them all, against the repository's cache quota).
 `MavenCiScriptTest` holds the script and that every Maven cache step is its job's own and its build goes through the script.
-`release.yml` keeps no Maven cache and does not use the script.
+`release.yml` keeps no Maven cache, and every one of its Maven calls goes through the script with `false`, so it builds online and retries a 429 (#3243); `MavenCiScriptTest` holds that too.
 
 The kernel-source cache (`/tmp/kernel-cache/`) is keyed `kernel-source-<version>-<sha256>`, both read from `appliance/kernel/build-kernel.sh`.
 That script downloads only from kernel.org and checks `KERNEL_SHA256` on every run, a cache hit included (#1128).
