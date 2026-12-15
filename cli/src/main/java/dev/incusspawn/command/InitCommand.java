@@ -3006,9 +3006,14 @@ public class InitCommand extends BaseCommand {
         // one a listed tool requires included (Antigravity CLI's agent-cli-tools)
         var projectTools = projectToolsHere();
         for (var tool : chainTools(chain, toolsHere())) {
-            if (projectTools.contains(tool)) return Path.of("").toAbsolutePath();
+            if (projectTools.contains(tool)) return workingDirectory();
         }
         return null;
+    }
+
+    /** The directory isx runs in, whose project a build here reads; tests answer a fixed one, so no transcript names the checkout. */
+    Path workingDirectory() {
+        return Path.of("").toAbsolutePath();
     }
 
     /** Every tool a build of {@code chain} installs: each layer's own, and what they require, resolved through {@code tools}. */
@@ -4255,7 +4260,7 @@ public class InitCommand extends BaseCommand {
         // The user scope, then the local one, which Claude Code keys by the directory it runs in
         if (namesIsx(config.path("mcpServers"))) return true;
         var projects = config.path("projects");
-        var cwd = Path.of("").toAbsolutePath().toString();
+        var cwd = workingDirectory().toString();
         return projects.isObject() && projects.asMap().containsKey(cwd) && namesIsx(projects.path(cwd).path("mcpServers"));
     }
 
