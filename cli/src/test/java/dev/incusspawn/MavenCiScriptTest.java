@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -22,6 +23,8 @@ class MavenCiScriptTest {
 
     private static final Path SCRIPT = Path.of("../.github/scripts/mvn-ci.sh").toAbsolutePath();
     private static final Path WORKFLOWS = Path.of("../.github/workflows");
+    /** A line of a step's script that starts Maven, possibly behind {@code set -o pipefail;} or {@code &&}. */
+    private static final Pattern MAVEN_CALL = Pattern.compile("(^|[;&|]\\s*)(\\S*/)?mvn\\s");
 
     @TempDir
     Path dir;
@@ -112,6 +115,29 @@ class MavenCiScriptTest {
             }
         }
         assertTrue(seen >= 7, "found " + seen + " Maven cache steps; the workflows moved");
+    }
+
+    /**
+     * The v0.6.5 release failed three times on one Maven Central 429 (#3243): release.yml keeps no
+     * Maven cache, so every one of its builds is online, and only the script retries a 429.
+     */
+    @Test
+    void everyReleaseBuildRetriesA429() throws IOException {
+        var jobs = JqYaml.parse(Files.readString(WORKFLOWS.resolve("release.yml"))).path("jobs");
+        var calls = 0;
+        for (var name : jobs.asMap().keySet()) {
+            for (var step : jobs.path(name).path("steps").asList()) {
+                for (var line : step.pathText("run", "").lines().map(String::strip).toList()) {
+                    if (line.startsWith("#") || !(line.contains("mvn-ci.sh") || MAVEN_CALL.matcher(line).find())) {
+                        continue;
+                    }
+                    calls++;
+                    assertTrue(line.startsWith(".github/scripts/mvn-ci.sh false "),
+                            "release.yml " + name + ": Maven runs without the script's retry: " + line);
+                }
+            }
+        }
+        assertTrue(calls >= 6, "found " + calls + " Maven calls in release.yml; the workflow moved");
     }
 
     /** The script against a fake mvn that fails {@code offlineStatus} when offline, and {@code status} online. */
