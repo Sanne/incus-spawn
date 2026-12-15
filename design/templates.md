@@ -1222,6 +1222,6 @@ Building a template builds every layer under it that is not known to be current 
 The expected release is never fetched, so doctor and the list work offline; the next build reports tracking a newer published one.
 
 ## Fedora-specific
-The base image and package management are Fedora-specific (`dnf`, `images:fedora/44`).
+The base image and package management are Fedora-specific (`dnf`, and the Fedora release the `image:` of `minimal.yaml` names).
 This is intentional — supporting multiple distros adds complexity for a tool primarily targeting developer workstations where Fedora is a common choice.
 The YAML tool system is distro-agnostic in principle (tools can use any shell commands), but the built-in base image setup assumes Fedora.

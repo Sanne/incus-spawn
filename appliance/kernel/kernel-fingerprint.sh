@@ -18,8 +18,9 @@ set -f
 # file in appliance/kernel/ is listed in NOT_INPUTS; one that is in neither
 # list fails, so a new file is classified before it can change the kernel
 # unseen. The VM fragments are not inputs: the appliance never reads them.
-# Not covered: the compiler, which build.sh takes from the fedora:44 image when
-# it runs; the manual pre-release boot on a Mac still sees a change there.
+# Not covered: the compiler, which build.sh installs from the Fedora image it
+# names (design/macos-and-vms.md "The Mac boot is recorded against what it
+# booted").
 
 INPUTS='build-kernel.sh isx.config isx-*.config'
 NOT_INPUTS='vm.config vm-*.config update-kernel-pin.sh kernel.org-autosigner.asc kernel-fingerprint.sh'
