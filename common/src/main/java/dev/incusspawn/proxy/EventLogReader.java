@@ -436,7 +436,7 @@ public final class EventLogReader {
             Instant at;
             try {
                 line = JqValues.parseStrict(text);
-                at = Instant.parse(line.pathText("t", ""));
+                at = time(line.pathText("t", ""));
             } catch (RuntimeException torn) {
                 unreadable++;
                 return;
@@ -515,8 +515,8 @@ public final class EventLogReader {
                     // A day's sums of a folded file (#2429); first and last are when the calls were
                     Instant first, last;
                     try {
-                        first = Instant.parse(line.pathText("first", ""));
-                        last = Instant.parse(line.pathText("last", ""));
+                        first = time(line.pathText("first", ""));
+                        last = time(line.pathText("last", ""));
                     } catch (RuntimeException noTimes) {
                         first = at;
                         last = at;
@@ -547,6 +547,47 @@ public final class EventLogReader {
             return new Log(Map.copyOf(incarnations), Map.copyOf(names), since, dropped, unreadable, files,
                     Map.copyOf(describedByIncarnation), Map.copyOf(describedByName), runs.done());
         }
+    }
+
+    /**
+     * {@link Instant#parse} of a line's time, which is a third of what reading a line costs when
+     * the general parser reads it (docs/dev/PERFORMANCE-NOTES.md "Reading the event log"). The
+     * shape {@code Instant.toString} writes, {@code 2026-12-01T09:30:00Z} with up to nine digits
+     * of a second's fraction, is read here; any other text, and any field out of its usual range,
+     * is left to {@code Instant.parse}, so what is accepted and what it means stay its own.
+     */
+    static Instant time(String text) {
+        int length = text.length();
+        if (length < 20 || length > 30 || length == 21 || text.charAt(4) != '-' || text.charAt(7) != '-'
+                || text.charAt(10) != 'T' || text.charAt(13) != ':' || text.charAt(16) != ':'
+                || text.charAt(length - 1) != 'Z' || (length > 20 && text.charAt(19) != '.')) {
+            return Instant.parse(text);
+        }
+        int year = digits(text, 0, 4), month = digits(text, 5, 7), day = digits(text, 8, 10);
+        int hour = digits(text, 11, 13), minute = digits(text, 14, 16), second = digits(text, 17, 19);
+        int nanos = length == 20 ? 0 : digits(text, 20, length - 1);
+        if ((year | month | day | hour | minute | second | nanos) < 0 || hour > 23 || minute > 59 || second > 59) {
+            return Instant.parse(text);
+        }
+        long epochDay;
+        try {
+            epochDay = java.time.LocalDate.of(year, month, day).toEpochDay();
+        } catch (java.time.DateTimeException noSuchDay) {
+            return Instant.parse(text);
+        }
+        for (int i = length - 21; i < 9; i++) nanos *= 10;
+        return Instant.ofEpochSecond(epochDay * 86_400L + hour * 3600 + minute * 60 + second, nanos);
+    }
+
+    /** The decimal number at {@code [from, to)} of {@code text}, or -1 when a character there is not an ASCII digit. */
+    private static int digits(String text, int from, int to) {
+        int value = 0;
+        for (int i = from; i < to; i++) {
+            int digit = text.charAt(i) - '0';
+            if (digit < 0 || digit > 9) return -1;
+            value = value * 10 + digit;
+        }
+        return value;
     }
 
     /** A branch's name, {@code refs/heads/} left out; a tag or another ref keeps its full name. */
