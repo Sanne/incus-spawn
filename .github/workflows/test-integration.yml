@@ -594,8 +594,8 @@ jobs:
   # The same tests where the launcher will run, and the only place the launcher itself is
   # compiled: isx-vm needs Virtualization.framework. A hosted Mac cannot start a machine, so
   # the binary is built and signed here; the Mac runner builds its own from the checkout it
-  # boots (appliance/test-boot.sh). Nothing waits for this job: a macOS runner that is
-  # slow to come does not hold the Linux jobs.
+  # boots (appliance/test-boot.sh). No Linux job waits for this one, so a macOS runner that is
+  # slow to come does not hold them; only ci-result does.
   launcher-macos:
     needs: [mac-route]
     runs-on: ${{ fromJSON(needs.mac-route.outputs.runner) }}
