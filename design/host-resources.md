@@ -259,8 +259,8 @@ Trusted ancestors of a project-local template keep their references.
 
 ### Project-local templates cannot swap shared base images
 
-Local image aliases (`fedora-44-base`) are shared by every template on the host.
-Before this, a project-local template could declare `image: fedora-44-base` with its own `image_url` and the genuine `image_tag`.
+Local image aliases (`fedora-<release>-base`) are shared by every template on the host.
+Before this, a project-local template could declare `image: fedora-<release>-base` with its own `image_url` and the genuine `image_tag`.
 The build replaced your image with the attacker's rootfs, and every later trusted build reported it "up to date" and ran on it.
 So every import is stamped with the `incus-spawn.project` image property: the importing project's root, or empty for a trusted definition.
 The stamp is written after import, so a value shipped in the tarball's own metadata never survives, and it is read back before the alias is created, because `setImageProperty` fails silently and an unstamped project import would pass as trusted.

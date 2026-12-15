@@ -12,7 +12,7 @@ Beyond build/branch, this governs the other lifecycle commands too — `vm` (sta
 **Every line under a header is one of five kinds, picked without judgement** (#1791):
 
 1. Work that was done is a **live step** (`stepStart`/`stepDone`, or `ok(label)` when it was already complete when reported).
-2. Work that was skipped is a **note** (dim): `Base image 'fedora-44-base' is up to date (fedora-44-20261021)`.
+2. Work that was skipped is a **note** (dim): `Base image 'fedora-<release>-base' is up to date (fedora-<release>-<date>)`.
 3. The command's own answer is a plain **step**.
 4. Detail about the step above is a **step detail** (`stepNote`, `stepWarn`).
 5. The block's closing line is the **success** line, drawn at the header's column.

@@ -61,7 +61,8 @@ What it cannot fix:
 
 - **Templates do not build.** They add a `tun` device with `mode`, which Incus refuses in a
   nested container. Test on a plain container instead:
-  `incus launch images:fedora/43 <n>`, then push `~/.config/incus-spawn/ca.crt` to
+  `incus launch images:fedora/<release> <n>`, with the release of the `image:` in
+  `common/src/main/resources/images/minimal.yaml`, then push `~/.config/incus-spawn/ca.crt` to
   `/etc/pki/ca-trust/source/anchors/` and run `update-ca-trust`. Its traffic takes the same
   bridge DNS -> redirect -> proxy path as a branch. It has no registered address or proof, so
   credential enforcement relays its own authentication without injecting an account.
@@ -127,6 +128,9 @@ sides (`mvn package -Dnative -DskipTests -pl cli -am`), each in its own worktree
 (`$SCRATCH/base` as above, `$SCRATCH/head` for the change), and run each tree's own
 `bench/trace-branch.sh`: it takes the newest runner in that tree's `cli/target`. Alternate a few
 runs of each; a single run is noise.
+A plain container stands in for a branch only on the templates' own Fedora release (see "Inside an
+isx instance"): an older one times its own tools, and Fedora 43's gzip took 2.6 s to unpack the
+GraalVM archive that Fedora 45's unpacks in 1.5 s.
 Compare the writes before `PUT .../state`, the time of the start request, and any gap after
 "Stopping forkfile" (a push still in flight makes the start wait a full second).
 
