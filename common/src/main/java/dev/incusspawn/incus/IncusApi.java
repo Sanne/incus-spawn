@@ -1562,12 +1562,27 @@ class IncusApi {
                         stdout.flush();
                     } catch (IOException ignored) {}
                 }
+                Thread replyThread = null;
                 try {
                     // Main: WebSocket → the terminal's stdout (exits when watcher closes the connection).
                     if (statusBar != null) {
                         // Whole frames: the bar repaints after each write, and a frame streamed
                         // in pieces would repaint it once per piece.
-                        ShellStatusBar.TerminalReply reply = ws::sendData;
+                        // Answers to the guest's size queries go out from their own thread, in
+                        // order: a send blocked by a guest that is not reading its input must not
+                        // stop this loop reading the output that guest is writing. The queue is
+                        // bounded, and an answer that does not fit is dropped, so a guest that
+                        // floods queries without reading cannot grow this process's memory.
+                        var replies = new java.util.concurrent.ArrayBlockingQueue<byte[]>(16);
+                        replyThread = Thread.ofVirtual().start(() -> {
+                            try {
+                                while (true) {
+                                    byte[] answer = replies.take();
+                                    ws.sendData(answer, 0, answer.length);
+                                }
+                            } catch (InterruptedException | IOException ignored) {}
+                        });
+                        ShellStatusBar.TerminalReply reply = replies::offer;
                         byte[] payload;
                         while ((payload = ws.readPayload()) != null) {
                             statusBar.writeOutput(payload, 0, payload.length, reply);
@@ -1584,6 +1599,7 @@ class IncusApi {
                 } finally {
                     // Interrupting a platform thread blocked in FileChannel.read
                     // closes the channel and aborts the read (InterruptibleChannel contract).
+                    if (replyThread != null) replyThread.interrupt();
                     stdinThread.interrupt();
                     try { stdinThread.join(500); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
                     keepalive.stop();
