@@ -30,6 +30,7 @@ class MacRunnerWorkflowTest {
 
     private static final String ROUTED = "    runs-on: ${{ fromJSON(needs.mac-route.outputs.runner) }}";
     private static final String GATE_PASSED = "steps.gate.outputs.run == 'true'";
+    private static final String HOSTED_ONLY = "runner.environment == 'github-hosted'";
     private static final String KEYCHAIN = "ISX_TEST_MUTATE_SYSTEM_KEYCHAIN";
     private static final String KEYCHAIN_ON_GITHUB_ONLY =
             "ISX_TEST_MUTATE_SYSTEM_KEYCHAIN: ${{ runner.environment == 'github-hosted' && '1' || '' }}";
@@ -138,6 +139,24 @@ class MacRunnerWorkflowTest {
                         name + ": step '" + step.pathText("name", "") + "' runs on a job the Mac runner gave up");
             }
         }
+    }
+
+    /**
+     * A routed job caches nothing on the Mac runner, which keeps its own {@code ~/.m2}: an archive
+     * GitHub's runner saved restores outside the Mac runner's home, where its user cannot write (#2298).
+     */
+    @Test
+    void onlyGitHubsRunnersRestoreACache() throws IOException {
+        var parsed = JqYaml.parse(Files.readString(WORKFLOWS.resolve("test-integration.yml"))).path("jobs");
+        var caches = 0;
+        for (var name : List.of("unit-tests-macos", "launcher-macos")) {
+            for (var step : parsed.path(name).path("steps").asList()) {
+                if (!step.pathText("uses", "").startsWith("actions/cache@")) continue;
+                caches++;
+                assertEquals(GATE_PASSED + " && " + HOSTED_ONLY, step.pathText("if", ""), name + ": " + step.pathText("name", ""));
+            }
+        }
+        assertEquals(1, caches, "unit-tests-macos's Maven cache");
     }
 
     /** The System keychain is the machine's: only a runner thrown away after the job may change it (#1467). */
