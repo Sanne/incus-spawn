@@ -114,11 +114,11 @@ trap cleanup EXIT
 # release publishes (its .sha256 file and latest-releases.yaml), checked against the release's
 # .asc signature by Natanael Copa's key (0482 D840 22F5 2DF1 C4E7 CD43 293A CD09 07D9 495A).
 # Take a new one from there, never from a build log.
-ALPINE_VERSION="3.25.0"
+ALPINE_VERSION="3.25.1"
 ALPINE_URL="https://dl-cdn.alpinelinux.org/alpine/v${ALPINE_VERSION%.*}/releases/${ISX_ARCH}/alpine-minirootfs-${ALPINE_VERSION}-${ISX_ARCH}.tar.gz"
 case "$ISX_ARCH" in
-    x86_64)  ALPINE_SHA256="2ca566adec81d9e0002c2a50366c3a139236bfc9b5763165fd02809613bab568" ;;
-    aarch64) ALPINE_SHA256="d5b86450b26f7c28fd3a9384615e5b7054d1fb16addcabd8444478598dfb7672" ;;
+    x86_64)  ALPINE_SHA256="b1382140c8e6c1b83d2aa7a1e2f1ea96d049110e9e75f79ea64af63ec0fa5a53" ;;
+    aarch64) ALPINE_SHA256="ec3045bc27d4fdb0a6f4405f7f8a71058477832225c03f853f062e949d442964" ;;
     *) echo "ERROR: no Alpine $ALPINE_VERSION minirootfs checksum pinned for $ISX_ARCH" >&2; exit 1 ;;
 esac
 
