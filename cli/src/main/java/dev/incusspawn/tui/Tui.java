@@ -3692,11 +3692,18 @@ public class Tui {
                     if (!readings.isEmpty()) publishOverview(read, r -> r.withGuests(readings));
                     var merger = setup.join().merger();
                     if (merger == null) return;
+                    // One publication for every stopped row, each replacing only its own merge
+                    var merges = new java.util.HashMap<String, dev.incusspawn.command.SessionMerge.Merged>();
                     for (var row : rows) {
                         if (!readings.containsKey(row.name())) continue;
-                        var known = merger.step(row, readings.get(row.name())).known();
-                        publishOverview(read, r -> r.withMerge(row.name(), known));
+                        // One row that cannot be merged keeps what it showed, and the others are still published
+                        try {
+                            merges.put(row.name(), merger.step(row, readings.get(row.name())).known());
+                        } catch (RuntimeException e) {
+                            warningLog.add("Could not merge " + row.name() + "'s sessions: " + e.getMessage());
+                        }
                     }
+                    if (!merges.isEmpty()) publishOverview(read, r -> r.withMerges(merges));
                 });
             }
         });

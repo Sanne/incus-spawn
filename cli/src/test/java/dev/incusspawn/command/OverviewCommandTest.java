@@ -277,4 +277,22 @@ class OverviewCommandTest {
         assertEquals("The proxy's event log has no lines yet, so no tokens, pushes or pull requests are shown.",
                 OverviewCommand.coverage(EventLogReader.Log.EMPTY, ZONE));
     }
+
+    /**
+     * The TUI publishes the stopped instances' merges in one change, while a running instance's
+     * merge arrives on its own: each replaces only its own row's, and a null removes it.
+     */
+    @Test
+    void theStoppedInstancesMergesLeaveARunningInstancesMerge() {
+        var made = java.time.Instant.parse("2026-11-04T12:00:00Z");
+        var running = new SessionMerge.Merged("running", "d", "c", "p", 2, 2, 1, made);
+        var stale = new SessionMerge.Merged("stale", "d", "c", "p", 2, 2, 1, made);
+        var stopped = new SessionMerge.Merged("stopped", "d", "c", "p", 2, 2, 1, made);
+        var reading = new OverviewCommand.Reading(EventLogReader.Log.EMPTY, Map.of(), Map.of())
+                .withMerge("mine", running).withMerge("gone", stale);
+        var merges = new java.util.HashMap<String, SessionMerge.Merged>();
+        merges.put("ws", stopped);
+        merges.put("gone", null);
+        assertEquals(Map.of("mine", running, "ws", stopped), reading.withMerges(merges).merged());
+    }
 }
