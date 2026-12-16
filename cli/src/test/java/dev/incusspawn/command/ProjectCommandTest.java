@@ -167,6 +167,33 @@ class ProjectCommandTest {
         order.verify(incus).rename(BUILD, NAME);
     }
 
+    /**
+     * Create waits for the guest's address before it clones (#1734), and only for that: it runs
+     * no dnf, so a network that blocks the Fedora mirror does not fail it.
+     */
+    @Test
+    void createWaitsForAnAddressBeforeItsClones() {
+        var incus = parentWhoseGuestAnswers(OK);
+
+        assertEquals(0, create(incus, config(null, "https://example.com/repo.git")));
+
+        var order = inOrder(incus);
+        order.verify(incus).shellExec(eq(BUILD), eq("sh"), eq("-c"), contains("ip -4 -o addr show eth0"));
+        order.verify(incus).execInContainer(eq(BUILD), eq("agentuser"), contains("git clone"));
+        verify(incus, never()).shellExec(eq(BUILD), eq("sh"), eq("-c"), contains("mirrors.fedoraproject.org"));
+    }
+
+    @Test
+    void aCreateWhoseGuestGetsNoAddressClonesNothing() {
+        var incus = parentWhoseGuestAnswers(OK);
+        doReturn(new IncusClient.ExecResult(3, "", "")).when(incus)
+                .shellExec(eq(BUILD), eq("sh"), eq("-c"), contains("ip -4 -o addr show eth0"));
+
+        RecordingOutput.during(() -> assertEquals(1, create(incus, config(null, "https://example.com/repo.git"))));
+
+        verify(incus, never()).execInContainer(eq(BUILD), eq("agentuser"), contains("git clone"));
+    }
+
     /** The parent's measured size is not the project template's: the copy does not carry it. */
     @Test
     void aProjectTemplateDoesNotKeepItsParentsReferencedSize() {

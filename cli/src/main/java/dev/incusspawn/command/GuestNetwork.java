@@ -48,7 +48,12 @@ final class GuestNetwork {
 
     /** A build container's address; a VM's build waits for the mirror alone. */
     static String waitForAddress(IncusClient incus, String name) {
-        return run(incus, name, addressLoop(MachineType.CONTAINER) + "exit 0");
+        return waitForAddress(incus, name, MachineType.CONTAINER);
+    }
+
+    /** The guest's address, or a VM's default route, without asking for the mirror. */
+    static String waitForAddress(IncusClient incus, String name, MachineType machineType) {
+        return run(incus, name, addressLoop(machineType) + "exit 0");
     }
 
     static String waitForMirror(IncusClient incus, String name) {

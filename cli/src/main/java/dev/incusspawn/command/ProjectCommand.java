@@ -186,6 +186,15 @@ public class ProjectCommand extends BaseCommand {
             try (var credentials = BuildAccounts.project(incus, buildName)) {
                 credentials.start(machineType);
                 BuildOutput.stepDone();
+                // The clones need the network, and the guest's DHCP lease may not be in place yet
+                // (#1734). An address only: create runs no dnf, so it never needs the Fedora mirror
+                BuildOutput.stepStart("Waiting for network");
+                var offline = GuestNetwork.waitForAddress(incus, buildName, machineType);
+                if (offline != null) {
+                    BuildOutput.stepFail(offline);
+                    return false;
+                }
+                BuildOutput.stepDone();
 
                 // Clone repos
                 for (var repo : projectConfig.getRepos()) {
