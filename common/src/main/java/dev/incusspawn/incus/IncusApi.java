@@ -1452,6 +1452,10 @@ class IncusApi {
             joinQuietly(dataOpen);
             if (dataHolder[0] != null) dataHolder[0].close();
             throw new IncusException("Failed to open control WebSocket", e);
+        } catch (RuntimeException | Error e) {
+            joinQuietly(dataOpen);
+            if (dataHolder[0] != null) dataHolder[0].close();
+            throw e;
         }
         joinQuietly(dataOpen);
         if (dataErr[0] != null || dataHolder[0] == null) {
