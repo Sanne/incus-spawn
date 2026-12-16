@@ -84,10 +84,13 @@ class InterceptedCertOptionsLimitsTest {
 
         assertNull(mapper.apply("r1.a1.githubusercontent.com"));
         assertTrue(warnings.getLast().contains("delete unneeded _wildcard.*"), warnings.getLast());
+        assertNull(mapper.apply("r2.a1.githubusercontent.com"));
         assertNotNull(mapper.apply("r1.githubusercontent.com"));
         assertNotNull(mapper.apply("r2.githubusercontent.com"));
         assertNull(mapper.apply("r3.githubusercontent.com"));
         assertTrue(warnings.getLast().contains("already serving 2 distinct names"), warnings.getLast());
+        assertNull(mapper.apply("r4.githubusercontent.com"));
+        assertEquals(WarningWindow.LIMIT + 2, warnings.size(), "a cap warning is logged once a window, whatever the name");
 
         int logged = warnings.size();
         assertNull(mapper.apply("x0.example.org"));
