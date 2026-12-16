@@ -266,8 +266,8 @@ public final class PinnedSkills {
                 default -> throw new IOException("Skill '" + name + "' in " + description + " holds " + e.path()
                         + ", a " + e.type() + "; isx installs only regular files");
             }
-            if (e.size() > MAX_FILE_BYTES || (budget[0] -= e.size()) < 0) {
-                throw new IOException("Skill '" + name + "' in " + description + " is too large to install ("
+            if (e.size() < 0 || e.size() > MAX_FILE_BYTES || (budget[0] -= e.size()) < 0) {
+                throw new IOException("Skill '" + name + "' in " + description + " has an invalid or oversized file ("
                         + e.path() + ")");
             }
             if (relative.equals("SKILL.md")) hasSkillMd = true;

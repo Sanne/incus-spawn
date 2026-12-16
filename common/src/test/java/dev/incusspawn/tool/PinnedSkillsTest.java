@@ -109,6 +109,15 @@ class PinnedSkillsTest {
     }
 
     @Test
+    void aNegativeSizeInTheTreeIsRefusedBeforeAnythingIsRead(@TempDir Path cache) throws Exception {
+        try (var github = rgctlLike().treeSize("skills/rgctl/references/workflows.md", -1)) {
+            var e = assertThrows(IOException.class, () -> github.skills(cache).fetch(PACK, List.of("rgctl"), HTTP));
+            assertTrue(e.getMessage().contains("invalid or oversized file"), e.getMessage());
+            assertTrue(github.requests().stream().noneMatch(r -> r.startsWith("/raw/")), github.requests().toString());
+        }
+    }
+
+    @Test
     void aSkillNamedLikeTheCachesMarkerIsRefused(@TempDir Path cache) throws Exception {
         try (var github = rgctlLike().file("skills/.all/SKILL.md", "x")) {
             var e = assertThrows(IOException.class, () -> github.skills(cache).fetch(PACK, List.of(), HTTP));
