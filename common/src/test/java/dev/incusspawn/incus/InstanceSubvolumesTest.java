@@ -267,6 +267,28 @@ class InstanceSubvolumesTest {
     }
 
     @Test
+    void aBatchDeleteAfterARenameOnAnotherThreadListsThePoolAfresh() throws Exception {
+        // The batch's own thread listed tpl-x; a rename on another thread then moved its
+        // subvolume to tpl-x-rebuilding, leaving the tpl-x record without one.
+        var daemon = new FakeIncusDaemon().container("dev-1", Map.of()).container("tpl-x", Map.of())
+                .container("old", Map.of());
+        var client = daemon.client();
+        var current = new AtomicReference<>(listing("dev-1", "tpl-x", "old"));
+        client.subvolumeLister = pool -> current.get();
+
+        try (var batch = client.deleteBatch()) {
+            client.delete("dev-1", false);
+            var renamer = Thread.ofPlatform().start(() -> {
+                current.set(listing("tpl-x-rebuilding", "old-2"));
+                client.rename("old", "old-2");
+            });
+            renamer.join();
+            assertThrows(IncusClient.DanglingRecordException.class, () -> client.delete("tpl-x", false));
+        }
+        assertTrue(client.exists("tpl-x"));
+    }
+
+    @Test
     void aRenameDuringAnOpenDeleteBatchListsThePoolAfresh() {
         // The TUI deletes in the background while a rename runs on the same client: the batch's
         // listing predates the rename, so it must not say the renamed record lost its storage.

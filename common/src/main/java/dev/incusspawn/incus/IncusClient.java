@@ -2275,6 +2275,8 @@ public class IncusClient {
     /** Storage pools and the btrfs subvolume listings deletes confirm against, across an open {@link DeleteBatch}. */
     private Map<String, String> batchPools;
     private final Map<String, Set<InstanceSubvolumes.Ref>> batchSubvolumes = new HashMap<>();
+    /** Bumped by every {@link #forgetBatchListings}, so a listing made across one is never kept. */
+    private long batchListingGeneration;
     /**
      * The threads with a {@link DeleteBatch} open, and how many each: only their deletes reuse the
      * batch's listings, since a delete another thread makes on the shared client (the TUI's) may be
@@ -2347,14 +2349,17 @@ public class IncusClient {
      * (failed) listing is never kept, so one failure does not switch the check off for the batch.
      */
     private Set<InstanceSubvolumes.Ref> subvolumesForDelete(String pool, InstanceSubvolumes.Ref ref) {
+        long generation;
         synchronized (deleteBatchLock) {
             var cached = inOwnBatch() ? batchSubvolumes.get(pool) : null;
             if (cached != null && cached.contains(ref)) return cached;
+            generation = batchListingGeneration;
         }
         var parsed = freshSubvolumes(pool);
         if (!parsed.isEmpty()) {
             synchronized (deleteBatchLock) {
-                if (inOwnBatch()) batchSubvolumes.put(pool, parsed);
+                // Not when a rename or move dropped the listings while this one was made: it may be from its middle
+                if (inOwnBatch() && generation == batchListingGeneration) batchSubvolumes.put(pool, parsed);
             }
         }
         return parsed;
@@ -2363,6 +2368,17 @@ public class IncusClient {
     private Set<InstanceSubvolumes.Ref> freshSubvolumes(String pool) {
         var listing = subvolumeLister.apply(pool);
         return listing == null ? Set.of() : InstanceSubvolumes.parse(listing, pool);
+    }
+
+    /**
+     * Drops an open {@link DeleteBatch}'s btrfs listings: a rename or move through this client
+     * moves a subvolume, and a listing from before it could confirm a record whose storage left.
+     */
+    private void forgetBatchListings() {
+        synchronized (deleteBatchLock) {
+            batchSubvolumes.clear();
+            batchListingGeneration++;
+        }
     }
 
     public DeleteBatch deleteBatch() {
@@ -2507,6 +2523,16 @@ public class IncusClient {
      * @return the renamed instance's {@link #instanceMetadata}, as the check read it
      */
     public JqValue rename(String oldName, String newName) {
+        forgetBatchListings();
+        try {
+            return renameChecked(oldName, newName);
+        } finally {
+            // A delete that listed while the rename ran may have kept a listing from its middle
+            forgetBatchListings();
+        }
+    }
+
+    private JqValue renameChecked(String oldName, String newName) {
         var resp = http().requestAndWait("POST", "/1.0/instances/" + oldName,
                 Map.of("name", newName, "migration", false));
         if (!resp.isSuccess()) throw new IncusException("Failed to rename " + oldName + " to " + newName);
@@ -2536,6 +2562,15 @@ public class IncusClient {
      * where a subvolume can be left behind (#717), so this checks what {@link #rename} checks.
      */
     public void moveToPool(String name, String pool) {
+        forgetBatchListings();
+        try {
+            moveToPoolChecked(name, pool);
+        } finally {
+            forgetBatchListings();
+        }
+    }
+
+    private void moveToPoolChecked(String name, String pool) {
         var resp = http().requestAndWait("POST", "/1.0/instances/" + name,
                 Map.of("pool", pool, "migration", true));
         if (!resp.isSuccess()) {
