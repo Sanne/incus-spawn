@@ -34,13 +34,8 @@ public final class InstanceDestroyer {
      * ({@link #saidRemoved}).
      */
     public static List<String> deleteHeld(IncusClient incus, String name) {
-        return deleteHeld(incus, name, null);
-    }
-
-    /** {@link #deleteHeld(IncusClient, String)} reusing metadata the caller already read. */
-    public static List<String> deleteHeld(IncusClient incus, String name, JqValue meta) {
         incus.setPendingOperation(name, Metadata.OP_DELETING);
-        return deleteMarked(incus, name, meta);
+        return deleteMarked(incus, name, null);
     }
 
     /**

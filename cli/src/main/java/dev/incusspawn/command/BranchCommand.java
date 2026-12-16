@@ -22,6 +22,7 @@ import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Headless;
 import dev.incusspawn.util.HostLock;
 import dev.incusspawn.util.OutputFormat;
+import io.hyperfoil.tools.jjq.value.JqValue;
 import org.aesh.command.CommandDefinition;
 import org.aesh.command.CommandResult;
 import org.aesh.command.option.Argument;
@@ -116,7 +117,8 @@ public class BranchCommand extends BaseCommand {
             + " only the new instance's name, json adds how to reach it, and both send progress to stderr and do not open a shell")
     String format;
 
-    private IncusClient incus;
+    /** Package-private so a test can drive {@link #create(String)} against a fake daemon. */
+    IncusClient incus;
 
     /** A branch {@link #create} made, and what opening its shell needs. */
     record Created(String source, BranchFlow.Preflight preflight,
@@ -328,10 +330,10 @@ public class BranchCommand extends BaseCommand {
         }
     }
 
-    private Created create(String named) {
+    /** {@link #create()} from the source it named, read once here for the whole preflight. */
+    Created create(String named) {
         var sourceInstance = resolveSource(named);
         if (sourceInstance == null) return null;
-        var resolvedSource = named;
 
         if (airgap && proxyOnly) {
             BuildOutput.error("--airgap and --proxy-only are mutually exclusive.");
@@ -354,7 +356,7 @@ public class BranchCommand extends BaseCommand {
         }
         Boolean guiChoice = gui ? Boolean.TRUE : noGui ? Boolean.FALSE : null;
         Boolean kvmChoice = kvm ? Boolean.TRUE : noKvm ? Boolean.FALSE : null;
-        var request = new BranchFlow.Request(resolvedSource, name, guiChoice, kvmChoice, networkMode,
+        var request = new BranchFlow.Request(named, name, guiChoice, kvmChoice, networkMode,
                 inbox, cpuLimit, memoryLimit, diskLimit, accounts, !noStart,
                 stamps(), mcpClient ? Boolean.TRUE : noMcpClient ? Boolean.FALSE : null);
 
@@ -378,7 +380,7 @@ public class BranchCommand extends BaseCommand {
 
         RuntimeSetup.RuntimeConfig prefetched;
         McpScope mcpScope = null;
-        try (var block = BuildOutput.branchHeader(OutputFormat.oneLine(name), OutputFormat.oneLine(resolvedSource))) {
+        try (var block = BuildOutput.branchHeader(OutputFormat.oneLine(name), OutputFormat.oneLine(named))) {
             try {
                 prefetched = BranchFlow.create(incus, preflight);
             } catch (BranchFlow.BranchException e) {
@@ -393,7 +395,7 @@ public class BranchCommand extends BaseCommand {
             }
             block.success(name + " ready");
         }
-        return new Created(resolvedSource, preflight, prefetched, mcpScope);
+        return new Created(named, preflight, prefetched, mcpScope);
     }
 
     /** Who asks for the accounts a branch lacks: init's credential steps, at a terminal; overridden by tests. */
@@ -435,7 +437,7 @@ public class BranchCommand extends BaseCommand {
     private boolean warnedOfClassicToken;
 
     /** The source's metadata as given or {@linkplain #detectSource detected}, or null once missing is reported. */
-    private io.hyperfoil.tools.jjq.value.JqValue resolveSource(String named) {
+    private JqValue resolveSource(String named) {
         var meta = incus.instanceMetadataOrThrow(named);
         if (meta == null) {
             BuildOutput.error(source != null
