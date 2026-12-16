@@ -164,10 +164,11 @@ class IncusApi {
         for (var candidate : socketCandidates) {
             if (!Files.exists(Path.of(candidate))) continue;
             try {
-                var probeTransport = new UnixSocketTransport(candidate, PROBE_TIMEOUT_SECONDS);
-                var raw = probeTransport.request("GET", "/1.0", null, Map.of(), new byte[0]);
+                var transport = new UnixSocketTransport(candidate);
+                // Pooled, so the first real request reuses the socket the probe opened
+                var raw = transport.requestPooled("GET", "/1.0", null, Map.of(), new byte[0], PROBE_TIMEOUT_SECONDS);
                 if (raw.isSuccess()) {
-                    return new IncusApi(new UnixSocketTransport(candidate), raw);
+                    return new IncusApi(transport, raw);
                 }
             } catch (IOException | IncusException ignored) {}
         }
