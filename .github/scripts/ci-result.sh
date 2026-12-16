@@ -8,7 +8,8 @@
 #   FALLBACKS    <twin>:<job> pairs: the twin must pass when <job>'s fell-back output is true
 #   OTHER_JOBS   the jobs whose result says nothing alone: a route, and the job that cancels the run
 #
-# It fails when the changes job did not pass, when a job that had to pass did not, and when any
+# It fails when the changes job did not pass or gave no selection (unit and full each true or false,
+# full only with unit), when a job that had to pass did not, and when any
 # other job failed or was cancelled. A job it was not told about fails it too, so a new job is
 # classified before the check can pass (CiSelectionWorkflowTest holds the lists to the workflow).
 #
@@ -34,6 +35,13 @@ fi
 unit=$(output changes unit)
 full=$(output changes full)
 echo "Needed: unit=$unit full=$full"
+# A selection it cannot read requires nothing, so it would pass with every job skipped
+case "$unit/$full" in
+    true/true|true/false|false/false) ;;
+    *)
+        fail "changes said unit='$unit' full='$full', which is no selection, so no job knows whether it was needed"
+        exit 1 ;;
+esac
 
 # required JOB...: each must have passed
 required() {

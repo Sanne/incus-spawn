@@ -131,6 +131,19 @@ class CiSelectionWorkflowTest {
     }
 
     @Test
+    void theSummaryFailsWhenTheSelectionCannotBeRead() throws Exception {
+        // A renamed step or one that stops writing its outputs leaves them empty, which would require nothing
+        for (var outputs : List.of(new String[] {"", ""}, new String[] {"true", ""}, new String[] {"", "false"},
+                new String[] {"yes", "no"}, new String[] {"false", "true"})) {
+            var needs = needs(outputs[0], outputs[1]);
+            unitPassed(needs);
+            var run = summary(needs);
+            assertEquals(1, run.exit(), "unit='" + outputs[0] + "' full='" + outputs[1] + "': " + run.output());
+            assertTrue(run.output().contains("no selection"), run.output());
+        }
+    }
+
+    @Test
     void aJobTheMacGaveUpMustPassOnGitHubsRunner() throws Exception {
         var needs = needs("true", "true");
         allPassed(needs);
