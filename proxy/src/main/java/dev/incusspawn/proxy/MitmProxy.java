@@ -1643,23 +1643,7 @@ public class MitmProxy {
                 : new ArtifactCacheHandler.Credential(namespace, header, value);
     }
 
-    /** A burst can suppress warnings for five minutes, never for the proxy's whole lifetime. */
-    static final class ProofWarningWindow {
-        static final int LIMIT = 256;
-        static final long WINDOW_NANOS = java.util.concurrent.TimeUnit.MINUTES.toNanos(5);
-        private final Set<String> warned = new HashSet<>();
-        private long startedAt;
-
-        synchronized boolean shouldLog(String key, long now) {
-            if (warned.isEmpty() || now - startedAt >= WINDOW_NANOS) {
-                warned.clear();
-                startedAt = now;
-            }
-            return warned.size() < LIMIT && warned.add(key);
-        }
-    }
-
-    private final ProofWarningWindow refusedProofWarnings = new ProofWarningWindow();
+    private final WarningWindow refusedProofWarnings = new WarningWindow();
     /**
      * Guards {@link #proofRefresh}, never {@code this}: the event loop takes it for every proof
      * refresh, and {@link #reload} holds the instance monitor while it lists Incus and waits for

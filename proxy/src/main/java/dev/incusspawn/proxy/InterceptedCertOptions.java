@@ -6,11 +6,15 @@ import io.vertx.core.net.KeyCertOptions;
 import javax.net.ssl.KeyManagerFactory;
 import java.security.KeyStore;
 import java.security.cert.X509Certificate;
+import java.util.EnumMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.LongSupplier;
 
 /**
  * The MITM server's certificates, chosen per SNI name.
@@ -55,7 +59,6 @@ final class InterceptedCertOptions implements KeyCertOptions {
      */
     static final int MAX_SERVED_NAMES = 4096;
 
-    private static final int MAX_REFUSAL_WARNINGS = 64;
     private static final char[] PASSWORD = "changeit".toCharArray();
 
     private final CertificateAuthority ca;
@@ -64,7 +67,16 @@ final class InterceptedCertOptions implements KeyCertOptions {
     private final KeyManagerFactory defaultFactory;
     private final ConcurrentHashMap<String, KeyManagerFactory> factories = new ConcurrentHashMap<>();
     private final Set<String> served = ConcurrentHashMap.newKeySet();
-    private final AtomicInteger refusalWarnings = new AtomicInteger();
+    /**
+     * Why a handshake was refused. Each reason has its own {@link WarningWindow}, so a guest
+     * that floods off-domain names cannot hide the two cap warnings, the only ones that tell
+     * a person what to do (#3280).
+     */
+    enum Refusal { OFF_DOMAIN, SERVED_CAP, ON_DEMAND_CAP }
+
+    private final Map<Refusal, WarningWindow> refusalWarnings = new EnumMap<>(Refusal.class);
+    private final LongSupplier clock;
+    private final Consumer<String> warn;
     private final AtomicInteger onDemandStored;
     private final int maxOnDemandCerts;
     private final int maxServedNames;
@@ -84,7 +96,17 @@ final class InterceptedCertOptions implements KeyCertOptions {
 
     InterceptedCertOptions(CertificateAuthority ca, CertStore store, Set<String> interceptedDomains,
                            int maxOnDemandCerts, int maxServedNames) throws Exception {
+        this(ca, store, interceptedDomains, maxOnDemandCerts, maxServedNames, System::nanoTime, ProxyLog::warn);
+    }
+
+    /** {@code clock} and {@code warn} let a test see which refusals are logged and when. */
+    InterceptedCertOptions(CertificateAuthority ca, CertStore store, Set<String> interceptedDomains,
+                           int maxOnDemandCerts, int maxServedNames,
+                           LongSupplier clock, Consumer<String> warn) throws Exception {
         this.ca = ca;
+        this.clock = clock;
+        this.warn = warn;
+        for (var refusal : Refusal.values()) refusalWarnings.put(refusal, new WarningWindow());
         this.maxOnDemandCerts = maxOnDemandCerts;
         this.maxServedNames = maxServedNames;
         this.store = store;
@@ -136,14 +158,15 @@ final class InterceptedCertOptions implements KeyCertOptions {
     private KeyManagerFactory resolve(String serverName) {
         var certName = certNameFor(serverName, domains);
         if (certName == null) {
-            warnRefusal("Refusing TLS handshake for '" + safeName(serverName)
+            warnRefusal(Refusal.OFF_DOMAIN, serverName, "Refusing TLS handshake for '" + safeName(serverName)
                     + "': not under any intercepted domain");
             return null;
         }
         var name = serverName.toLowerCase(Locale.ROOT);
         // Racing callers can overshoot by a few; the bound only has to be finite.
         if (!served.contains(name) && served.size() >= maxServedNames) {
-            warnRefusal("Refusing TLS handshake for '" + safeName(serverName) + "': already serving "
+            warnRefusal(Refusal.SERVED_CAP, name, "Refusing TLS handshake for '" + safeName(serverName)
+                    + "': already serving "
                     + maxServedNames + " distinct names; reload the proxy to reset");
             return null;
         }
@@ -156,12 +179,10 @@ final class InterceptedCertOptions implements KeyCertOptions {
         return factory;
     }
 
-    private void warnRefusal(String message) {
-        int count = refusalWarnings.incrementAndGet();
-        if (count <= MAX_REFUSAL_WARNINGS) {
-            ProxyLog.warn(message);
-        } else if (count == MAX_REFUSAL_WARNINGS + 1) {
-            ProxyLog.warn("Further TLS handshake refusal warnings suppressed until proxy reload");
+    /** Logs {@code message} once per name and window of its reason (see {@link WarningWindow}). */
+    private void warnRefusal(Refusal reason, String name, String message) {
+        if (refusalWarnings.get(reason).shouldLog(String.valueOf(name), clock.getAsLong())) {
+            warn.accept(message);
         }
     }
 
@@ -180,7 +201,7 @@ final class InterceptedCertOptions implements KeyCertOptions {
         if (!isPreMinted(certName) && !store.isStored(certName)) {
             if (onDemandStored.incrementAndGet() > maxOnDemandCerts) {
                 onDemandStored.decrementAndGet();
-                warnRefusal("Refusing TLS handshake for '" + certName + "': " + maxOnDemandCerts
+                warnRefusal(Refusal.ON_DEMAND_CAP, certName, "Refusing TLS handshake for '" + certName + "': " + maxOnDemandCerts
                         + " on-demand certificates already stored; delete unneeded _wildcard.* files"
                         + " under ~/.config/incus-spawn/certs/ to make room");
                 return null;

@@ -6,7 +6,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -64,5 +66,31 @@ class InterceptedCertOptionsLimitsTest {
         assertNotNull(second.apply("y.a1.githubusercontent.com"),
                 "a cert already on disk is served without counting as new");
         assertFalse(new CertStore(ca).storedNames().contains("*.a4.githubusercontent.com"));
+    }
+
+    @Test
+    void aFloodOfRefusalsSilencesNeitherTheCapWarningsNorLaterWindows() throws Exception {
+        var now = new AtomicLong(1);
+        var warnings = new ArrayList<String>();
+        var mapper = new InterceptedCertOptions(ca, new CertStore(ca), DOMAINS, 0, 2, now::get, warnings::add)
+                .keyManagerFactoryMapper(null);
+        for (int i = 0; i <= WarningWindow.LIMIT; i++) {
+            assertNull(mapper.apply("x" + i + ".example.org"));
+        }
+        assertEquals(WarningWindow.LIMIT, warnings.size(), "a burst of off-domain names is bounded");
+
+        assertNull(mapper.apply("r1.a1.githubusercontent.com"));
+        assertTrue(warnings.getLast().contains("delete unneeded _wildcard.*"), warnings.getLast());
+        assertNotNull(mapper.apply("r1.githubusercontent.com"));
+        assertNotNull(mapper.apply("r2.githubusercontent.com"));
+        assertNull(mapper.apply("r3.githubusercontent.com"));
+        assertTrue(warnings.getLast().contains("already serving 2 distinct names"), warnings.getLast());
+
+        int logged = warnings.size();
+        assertNull(mapper.apply("x0.example.org"));
+        assertEquals(logged, warnings.size(), "a name is warned about once a window");
+        now.addAndGet(WarningWindow.WINDOW_NANOS);
+        assertNull(mapper.apply("x0.example.org"));
+        assertEquals(logged + 1, warnings.size(), "the next window warns again");
     }
 }
