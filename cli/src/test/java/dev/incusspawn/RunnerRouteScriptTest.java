@@ -217,7 +217,7 @@ class RunnerRouteScriptTest {
         return "while [ $# -gt 0 ]; do [ \"$1\" = --jq ] && { jq -r \"$2\" '" + answer + "'; exit; }; shift; done; exit 1";
     }
 
-    private static boolean onPath(String command) {
+    static boolean onPath(String command) {
         for (var dir : System.getenv().getOrDefault("PATH", "").split(java.io.File.pathSeparator)) {
             if (Files.isExecutable(Path.of(dir, command))) {
                 return true;

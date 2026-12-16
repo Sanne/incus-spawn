@@ -350,7 +350,11 @@ GitHub's part is a read-only token and no secret for a fork's run, and the repos
 
 **Up and free is read from a heartbeat, because a fork's run gets no secret.**
 The runner's own status needs a token with administration rights, which the bot's PRs, coming from a fork, would not get.
-`mac-heartbeat.yml` runs on the Mini every 10 minutes, and the route reads its runs through the public API with the run's read-only token.
+`mac-heartbeat.yml` runs on the Mini about every 10 minutes, and the route reads its runs through the public API with the run's read-only token.
+GitHub runs a schedule when it has room, and ran this one only every few hours, so the Mini got no routed job for a night (#3276).
+So each run ends by dispatching the next on `main`, and that run first waits on GitHub's runner, leaving the Mini free; the schedule only restarts a chain that stopped.
+A run that sees a newer run still going starts none, so two chains become one, and a run that cannot ask GitHub starts one anyway, since a spare chain ends at its next turn.
+What this gives up is one of GitHub's hosted runners, held by the wait nearly all the time.
 A heartbeat completed within 25 minutes, with none waiting more than 5 minutes for the runner, means up.
 No job of another run queued for the Mini or running on it, read through the same API, means free: it has one runner, so a second PR's jobs would wait behind the first's where `macos-15` runs them at once.
 The route lists runs only of the workflows with a job that can use the Mini (`test-integration.yml` and `mac-heartbeat.yml`, `MAC_WORKFLOWS`), each in progress and queued, and fetches the jobs of those runs alone.

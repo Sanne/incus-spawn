@@ -22,7 +22,9 @@ The hooks are what refuse untrusted code, so the runner is not registered until 
    Keep the Mini on macOS 15, the version of `macos-15`; every routed job's first step prints the version it ran on.
 3. **Turn the heartbeat on.**
    Under Settings, Secrets and variables, Actions, Variables, add the repository variable `MAC_RUNNER_ENABLED` with the value `true`.
-   Within 10 minutes the "Mac runner heartbeat" workflow shows a run on the Mini, and the next PR's `mac-route` job says the macOS jobs run on the project's Mac runner.
+   Then run the "Mac runner heartbeat" workflow once from the Actions tab: GitHub runs its schedule only every few hours.
+   Within a minute it shows a run on the Mini, and the next PR's `mac-route` job says the macOS jobs run on the project's Mac runner.
+   From then on each run starts the next one.
 
 No secret is needed: the routing reads the heartbeat's runs with the run's own read-only token.
 
@@ -41,5 +43,5 @@ Use "Re-run all jobs" instead, which routes again and puts the jobs on `macos-15
 | A macOS job failed at "Take the Mac runner's turn" with "recorded no turn" | The job reached the Mini without its job-started hook: check the hook in the runner's `.env`. |
 | A macOS job failed before its first step, "Set up job" | The hook refused it: untrusted code, or a home the runner user can read. Its log says which. |
 | A routed job is green with a notice, and its `-fallback` job ran | The agent runner held the Mini, and GitHub's runner ran the job. Nothing to do. |
-| Every macOS job runs on `macos-15` | The heartbeat is off or stale: check the variable and the "Mac runner heartbeat" runs. |
+| Every macOS job runs on `macos-15` | The heartbeat is off or stale: check the variable and the "Mac runner heartbeat" runs, and run it once by hand if its chain stopped. |
 | A rerun macOS job waits for the Mini | A rerun of failed jobs keeps its first route. Cancel it and use "Re-run all jobs". |

@@ -91,11 +91,16 @@ class MacRunnerWorkflowTest {
         }
         assertEquals(List.of("schedule:", "workflow_dispatch:"), triggers);
         var jobs = jobs(file);
-        assertEquals(1, jobs.size());
-        var job = jobs.values().iterator().next();
-        assertFalse(String.join("\n", job).contains("uses:"), "the heartbeat checks nothing out and runs no action");
-        assertTrue(String.join("\n", job).contains("vars.MAC_RUNNER_ENABLED == 'true'"),
-                "the repository variable is the Mac runner's off switch");
+        assertEquals(List.of("pace", "heartbeat", "next"), List.copyOf(jobs.keySet()));
+        var job = String.join("\n", jobs.get("heartbeat"));
+        assertFalse(job.contains("uses:"), "the heartbeat checks nothing out and runs no action");
+        for (var each : jobs.entrySet()) {
+            var text = String.join("\n", each.getValue());
+            assertTrue(text.contains("vars.MAC_RUNNER_ENABLED == 'true'"),
+                    each.getKey() + ": the repository variable is the Mac runner's off switch, the chain's included");
+            assertEquals(each.getKey().equals("heartbeat"), text.contains("isx-mac"),
+                    each.getKey() + ": only the heartbeat itself takes the Mini, so the chain's wait leaves it free");
+        }
         assertTrue(Files.readString(file).contains("'Mac runner heartbeat'"),
                 "runner-route.sh counts runs by this title");
         assertTrue(Files.readString(Path.of("../.github/scripts/runner-route.sh"))
