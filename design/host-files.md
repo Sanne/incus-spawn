@@ -157,3 +157,33 @@ The advice matches the C library's English messages for a full or read-only file
 The gate reads source text, so a write through a helper of another library is not seen, and review still has to catch it.
 For the same reason it sees a `PrintWriter` or `PrintStream` write a file only when its first argument is a literal name, a `new File` or a `toFile()`, since one built on a stream looks the same.
 A channel whose options are held in a constant, such as the event log appender's, is not seen either.
+
+## A delete says why the path is isx's
+
+isx has deleted files that were the person's, or still in use: an SSH key it could not read (#3053), a key with a passphrase (#3081), the zmx directories of running instances (#2926).
+Each was fixed where it happened, and nothing stopped the next one, since a delete had no shared rule while a write had `HostFile`.
+So a delete goes through `HostFile.delete(path)`, whose first stage says why the path is isx's to delete, and a delete that cannot say does not compile (#3194).
+
+**Three reasons, each with its own check.**
+`insideOwnDirectory()` is for a path in isx's configuration, cache, state or data directory, or one of those directories itself.
+It is checked just before the delete on the real path of the directory the path is in, so a link already on the way, or a `..`, cannot lead the delete outside.
+`madeHere()` is for a temporary or scratch file or directory the same code made, which the code beside it proves, so it is not checked.
+`because(why, seen)` is for anything else, and for a file in isx's directories that isx cannot make again, such as the SSH key.
+It names why the delete is safe, and `seen` is what `HostFile.look` found at the name when isx decided: the entry is deleted only while it is still that one, by its identity, size and time of change.
+A file put in its place since, by a person or another isx, is refused with a `HostFile.Failure` that says why isx meant to delete it and that it changed.
+
+**A link is deleted itself, never its target.**
+A tree delete removes the links in it and follows none, so nothing outside the tree goes.
+A tree delete keeps what it is told, with the directories that lead to it, which is how `isx clean` and `isx reset` keep a templates checkout (#2666) and a running instance's zmx sessions (#2926).
+
+**A gate keeps new code on it.**
+`HostFileDeleteGateTest` fails a `Files.delete`, `Files.deleteIfExists`, a `FileTrees` delete, a `File`'s delete reached through `toFile()` or a `deleteOnExit` anywhere but in `HostFile`, `FileTrees` and the files its `EXEMPT` map names, each with why.
+Every site that existed before the API is listed there, grouped by what it deletes, and moves to the API by area, so the list only shrinks.
+Test sources are not read, since a test deletes in a temporary directory of its own.
+
+**What it gives up.**
+The ownership check resolves two real paths per delete, which is why the proxy's cache eviction, deleting at a high rate in a directory it owns, is still exempt.
+`madeHere()` is a claim the gate cannot check, so review has to.
+The check and the delete are two steps, so a link that a process able to write in isx's directories puts on the path between them is followed.
+A `seen` compares the entry's identity, size and modification time, so a change that keeps all three, within the time's resolution, is not noticed.
+The gate reads source text, so a `delete()` on a variable holding a `File` reads like any other call and is not seen.

@@ -198,6 +198,7 @@ Measurements, with the conditions they were taken under, are in [docs/dev/PERFOR
   - Guest commands take a time limit too
 - [Host files](design/host-files.md)
   - Host files go through HostFile
+  - A delete says why the path is isx's
 - [Identifiers derived from names](design/derived-names.md)
   - One encoding that cannot collide
   - Where isx derives an identifier, and which can collide

@@ -19,6 +19,9 @@ paths:
   `base-image-pin.yaml` holds no secret but is written the same way, since a truncated pin does not parse.
 - Before making again a file others rely on (the CA, the SSH key, a host route secret, `config.yaml`), hold proof it is gone: `HostFile.isAbsent` or `readIfPresent` answering empty, or a read that succeeded and showed it broken; never `!Files.exists`, which also answers false when it cannot tell.
   Throw or warn with the `HostFile.Failure` as it is, never with advice worded by hand (design/host-files.md).
+- A host file is deleted through `HostFile.delete(path)`, never `Files.delete*` or `FileTrees` (`HostFileDeleteGateTest`).
+  A file isx cannot make again, such as the SSH key, takes `because(why, HostFile.look(path))` with the look taken where isx decided, even inside isx's own directories, so one put in its place since stays.
+  `insideOwnDirectory()` is for the rest of isx's configuration, cache, state and data directories, and `madeHere()` only for a scratch file the same code made (design/host-files.md "A delete says why the path is isx's").
 - `ImageDef.loadAll()`: discovers all image definitions across resolution layers
 - `ToolDefLoader`: discovers tools across resolution layers
 - A key added to `ImageDef`, `ToolDef`, `McpConfig`, `SpawnConfig`, one of their entries or the `KEYS` of a raw `config.yaml` or `mcp.yaml` section needs a property, with a description, in its schema under `site/schema/` (`template.json`, `tool.json`, `mcp.json`, `config.json`), which editors read: `EditorSchemasTest` fails without it (design/templates.md "A schema for editors").

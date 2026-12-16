@@ -39,7 +39,7 @@ Modules: `common` (shared code), `cli` (the `isx` binary), `proxy` (the `isx-pro
 - A regular expression is a `static final Pattern` (`PatternConstantGateTest`).
 - A host process starts through `Subprocess`, never a `ProcessBuilder` of its own (`SubprocessGateTest`).
 - A command in a guest runs through `GuestExec`, which asks for `within(limit)` or `unbounded(why)` (`GuestExecGateTest`).
-- isx writes its own host files through `HostFile` (`HostFileGateTest`).
+- isx writes its own host files through `HostFile` (`HostFileGateTest`), and deletes them through `HostFile.delete`, which says why the path is isx's (`HostFileDeleteGateTest`).
   Code that makes again a file others rely on must first prove it gone with `HostFile.isAbsent` or `readIfPresent`, never `Files.exists`.
   A root-owned file goes through `RootFile`, never `sudo cp`, `sudo install` or `sudo tee` onto the target.
 - A test waits through `Eventually`, never a loop of its own that sleeps (`PollingLoopGateTest`).
