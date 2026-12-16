@@ -87,7 +87,9 @@ Two things would undo that, so keep them away from the runner:
 ## 4. Turn the heartbeat on
 
 Under Settings, Secrets and variables, Actions, Variables, add the repository variable `LINUX_RUNNER_ENABLED` with the value `true`.
-Within 10 minutes the "Linux runner heartbeat" workflow shows a run on the server, and the journal shows its instance destroyed and the next one made.
+Then run the "Linux runner heartbeat" workflow once from the Actions tab: GitHub runs its schedule only every few hours.
+Within a minute it shows a run on the server, and the journal shows its instance destroyed and the next one made.
+From then on each run starts the next one.
 The next same-repository PR's `linux-route` job says unit-tests runs on the project's Linux runner.
 
 The approval of outside contributors' runs, set for the Mac Mini (docs/dev/MAC-CI-SETUP.md), covers this runner too.
@@ -123,6 +125,6 @@ Use "Re-run all jobs" instead, which routes again.
 |---|---|
 | unit-tests failed in "Set up job" with "The project's Linux runner refused this job" | The hook refused untrusted code, as it should; the log says why. |
 | unit-tests failed at "Use the instance's GraalVM" | The template's GraalVM is not the line the workflow expects: rebuild the template with an isx whose built-in `graalvm` is on that line. |
-| Every unit-tests job runs on `ubuntu-26.04` | The heartbeat is off or stale: check the variable, the "Linux runner heartbeat" runs and `journalctl --user -u isx-ci-runner@1`. |
+| Every unit-tests job runs on `ubuntu-26.04` | The heartbeat is off or stale: check the variable, the "Linux runner heartbeat" runs and `journalctl --user -u isx-ci-runner@1`, and run the heartbeat once by hand if its chain stopped. |
 | The journal repeats "could not register a runner" | The token is missing, expired or lacks Administration write. |
 | A routed unit-tests job waits for a runner | The service stopped after the route chose the server. Start it, or cancel the run and "Re-run all jobs". |

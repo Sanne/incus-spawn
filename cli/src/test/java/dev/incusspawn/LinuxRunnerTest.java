@@ -128,10 +128,16 @@ class LinuxRunnerTest {
         var triggers = on.lines().filter(l -> l.matches("  [a-z_]+:.*")).map(String::strip).toList();
         assertEquals(List.of("schedule:", "workflow_dispatch:"), triggers);
         var jobs = MacRunnerWorkflowTest.jobs(file);
-        assertEquals(1, jobs.size());
-        var job = String.join("\n", jobs.values().iterator().next());
+        assertEquals(List.of("pace", "heartbeat", "next"), List.copyOf(jobs.keySet()));
+        var job = String.join("\n", jobs.get("heartbeat"));
         assertFalse(job.contains("uses:"), "the heartbeat checks nothing out and runs no action");
-        assertTrue(job.contains("vars.LINUX_RUNNER_ENABLED == 'true'"), "the repository variable is the off switch");
+        for (var each : jobs.entrySet()) {
+            var body = String.join("\n", each.getValue());
+            assertTrue(body.contains("vars.LINUX_RUNNER_ENABLED == 'true'"),
+                    each.getKey() + ": the repository variable is the off switch, the chain's included");
+            assertEquals(each.getKey().equals("heartbeat"), body.contains("isx-linux"),
+                    each.getKey() + ": only the heartbeat itself takes the runner, so the chain's wait leaves it free");
+        }
         assertTrue(Files.readString(file).contains("'Linux runner heartbeat'"));
         assertTrue(Files.readString(ROUTE).contains("HEARTBEAT_TITLE=\"Linux runner heartbeat\""));
     }

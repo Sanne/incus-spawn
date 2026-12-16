@@ -10,25 +10,68 @@ run-name: ${{ vars.LINUX_RUNNER_ENABLED == 'true' && 'Linux runner heartbeat' ||
 # secret, so the route reads these runs through the public API instead of asking about the runner.
 # The runner is ephemeral, so each heartbeat takes one instance, and the server makes the next.
 #
+# GitHub runs the schedule when it has room, which has meant every few hours (#3276), so each run
+# starts the next itself (`next`), and that run waits on GitHub's runner (`pace`) before it asks the
+# server's runner. The schedule only starts the chain again if it ever stops; heartbeat-next.sh says
+# how two chains become one.
+#
 # It runs only while the repository variable LINUX_RUNNER_ENABLED is 'true'. Clearing it is the off
-# switch: the heartbeat goes stale, and unit-tests runs on GitHub's runners again.
+# switch: the chain ends, the heartbeat goes stale, and unit-tests runs on GitHub's runners again.
 on:
   schedule:
     - cron: '*/10 * * * *'
   workflow_dispatch:
+    inputs:
+      chained:
+        description: Set by the previous heartbeat, which this run waits after before asking the runner
+        type: boolean
+        default: false
 
 permissions: {}
 
-# One run at a time and one waiting: a waiting run is how the route sees the runner busy or gone.
-concurrency:
-  group: linux-heartbeat
-  cancel-in-progress: false
-
 jobs:
+  # On GitHub's runner, so the server's runner is free while the chain waits. Jobs are created only when the
+  # job they need has ended, so the route sees no heartbeat waiting for the runner meanwhile.
+  pace:
+    if: inputs.chained && vars.LINUX_RUNNER_ENABLED == 'true' && github.repository == 'Sanne/incus-spawn'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - name: Wait before asking the runner again
+        run: sleep 480
+
   heartbeat:
-    if: vars.LINUX_RUNNER_ENABLED == 'true' && github.repository == 'Sanne/incus-spawn'
+    needs: [pace]
+    if: ${{ !cancelled() && vars.LINUX_RUNNER_ENABLED == 'true' && github.repository == 'Sanne/incus-spawn' }}
     runs-on: [self-hosted, Linux, X64, isx-linux]
     timeout-minutes: 2
+    # One at a time and one waiting: a waiting heartbeat is how the route sees the runner busy or gone.
+    concurrency:
+      group: linux-heartbeat
+      cancel-in-progress: false
     steps:
       - name: The Linux runner is up
         run: echo "The Linux runner is up"
+
+  # After the heartbeat, whatever it did, unless the run was cancelled: a runner that came back after a
+  # day away keeps its chain. continue-on-error, so a failed dispatch does not hide the heartbeat.
+  next:
+    needs: [heartbeat]
+    if: ${{ !cancelled() && vars.LINUX_RUNNER_ENABLED == 'true' && github.repository == 'Sanne/incus-spawn' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      actions: write    # dispatch the next run, and read the runs
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github
+          persist-credentials: false
+
+      - name: Start the next heartbeat
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/heartbeat-next.sh linux-heartbeat.yml

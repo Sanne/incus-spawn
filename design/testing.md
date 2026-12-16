@@ -437,6 +437,7 @@ It answers a fork's PR without a request, and both routes now do.
 `unit-tests` waits for it, which costs a fork's PR the start of one small job before unit-tests.
 The route is `continue-on-error` and `unit-tests` runs on `!cancelled()`, so a route that fails sends unit-tests to `ubuntu-26.04` and does not make `cancel-on-unit-failure`, which follows unit-tests' ancestors, cancel the run.
 Each heartbeat takes one instance, a branch the server makes in a few seconds.
+Its heartbeat starts its own next run as the Mini's does, for the same reason.
 `LinuxRunnerTest` holds the workflow side, the hook and the loop; `RunnerRouteScriptTest` the routing of both runners.
 
 **The instance's job-started hook refuses untrusted code.**
