@@ -20,6 +20,7 @@ import dev.incusspawn.lifecycle.ZmxSocketForward;
 import dev.incusspawn.proxy.CertificateAuthority;
 import dev.incusspawn.proxy.ProxyConfig;
 import dev.incusspawn.proxy.ProxyHealthCheck;
+import dev.incusspawn.tool.ActionResolver;
 
 import java.util.function.BiConsumer;
 
@@ -33,6 +34,19 @@ public class InstancePrep {
     public record Prepared(String templateName, JqValue instance, String subnetDiagnostic) {
         public Prepared(String templateName, JqValue instance) {
             this(templateName, instance, null);
+        }
+
+        /**
+         * {@code isx shell}'s config, prep and status bar menu from this read and this diagnostic:
+         * no second bridge read nor route probe for tmux's status line.
+         */
+        ActionResolver.PreparedShell shell(ActionResolver resolver, String name) {
+            return resolver.prepareShell(name, instance, subnetDiagnostic);
+        }
+
+        /** {@code isx run}'s shell prep from this read and this diagnostic, as {@link #shell} does. */
+        IncusClient.ShellPrep shellPrep() {
+            return IncusClient.ShellPrep.fromInstance(instance, subnetDiagnostic);
         }
     }
 

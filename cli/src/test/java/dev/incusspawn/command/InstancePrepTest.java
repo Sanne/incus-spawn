@@ -187,6 +187,27 @@ class InstancePrepTest {
     }
 
     /**
+     * {@code isx shell} and {@code isx run} take the bridge subnet diagnostic the preparation found
+     * with its one bridge read (pinned above), for tmux's status line: the shell asks Incus nothing
+     * more, so no second bridge read and no second {@code ip route} probe, which follows one. The
+     * probing path would answer null here, outside tmux, so a return to it fails this test in CI.
+     */
+    @Test
+    void theShellTakesThePreparationsSubnetDiagnosticAndAsksNothingMore() {
+        var daemon = new FakeIncusDaemon().instance(NAME, "container", "Running", Map.of(
+                Metadata.PARENT, "dev-template", Metadata.STATIC_IP, "10.166.11.99"));
+        var incus = daemon.client();
+        var prepared = new InstancePrep.Prepared("dev-template", incus.instanceMetadata(NAME), "the bridge overlaps a route");
+        daemon.clearRequests();
+
+        var resolver = new dev.incusspawn.tool.ActionResolver(incus, new dev.incusspawn.tool.ToolDefLoader(), List.of(), Map.of());
+        assertEquals("the bridge overlaps a route", prepared.shell(resolver, NAME).prep().subnetDiagnostic(), "isx shell");
+        assertEquals("the bridge overlaps a route", prepared.shellPrep().subnetDiagnostic(), "isx run");
+
+        assertEquals(List.of(), daemon.requests(), () -> String.join("\n", daemon.requests()));
+    }
+
+    /**
      * {@code isx shell} into a stopped container: the CA repair starts it, and the step after
      * takes that start's read. The read predated the boot stamp the start wrote, so the step took
      * the boot for one isx did not make, and gave the instance a second secret: a PATCH, an exec

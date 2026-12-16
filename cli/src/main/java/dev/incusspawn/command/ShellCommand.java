@@ -80,7 +80,7 @@ public class ShellCommand extends BaseCommand {
         var resolver = new ActionResolver(incus, RuntimeServices.toolDefLoader(),
                 RuntimeServices.toolSetups(), ImageDef.loadAll(w -> {}));
         // The shell's config and the status bar's menu from the one read the preparation made
-        var shell = resolver.prepareShell(name, prepared.instance(), prepared.subnetDiagnostic());
+        var shell = prepared.shell(resolver, name);
         var config = shell.config();
         var prep = shell.prep();
         if (command != null) {

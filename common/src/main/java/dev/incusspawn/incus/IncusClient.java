@@ -2272,9 +2272,15 @@ public class IncusClient {
     private int deleteBatchDepth;
     /** Each btrfs pool's accounting from its first delete in the open batch, by pool. */
     private final Map<String, DeleteAccounting> batchAccounting = new LinkedHashMap<>();
-    /** Storage pools and initial btrfs subvolume listings cached across an open {@link DeleteBatch}. */
+    /** Storage pools and the btrfs subvolume listings deletes confirm against, across an open {@link DeleteBatch}. */
     private Map<String, String> batchPools;
     private final Map<String, Set<InstanceSubvolumes.Ref>> batchSubvolumes = new HashMap<>();
+    /**
+     * The threads with a {@link DeleteBatch} open, and how many each: only their deletes reuse the
+     * batch's listings, since a delete another thread makes on the shared client (the TUI's) may be
+     * of a record the batch's listing predates.
+     */
+    private final Map<Thread, Integer> batchOpeners = new HashMap<>();
 
     /**
      * Deletes made until this closes settle the pool once, at the end, rather than after each one
@@ -2289,6 +2295,7 @@ public class IncusClient {
      */
     public final class DeleteBatch implements AutoCloseable {
         private boolean closed;
+        private final Thread opener = Thread.currentThread();
 
         private DeleteBatch() {}
 
@@ -2298,6 +2305,7 @@ public class IncusClient {
             synchronized (deleteBatchLock) {
                 if (closed) return;
                 closed = true;
+                batchOpeners.computeIfPresent(opener, (t, n) -> n > 1 ? n - 1 : null);
                 if (--deleteBatchDepth == 0) {
                     settle = List.copyOf(batchAccounting.values());
                     batchAccounting.clear();
@@ -2309,34 +2317,58 @@ public class IncusClient {
         }
     }
 
+    /** Under {@link #deleteBatchLock}: whether this thread's deletes may reuse an open batch's listings. */
+    private boolean inOwnBatch() {
+        return deleteBatchDepth > 0 && batchOpeners.containsKey(Thread.currentThread());
+    }
+
+    /**
+     * The pools a delete checks, from an open {@link DeleteBatch}'s one listing; an empty (failed)
+     * listing is never kept, so one failure does not switch the storage check, the accounting and
+     * the stale-volume cleanup off for the rest of the batch.
+     */
     private Map<String, String> poolsForDelete() {
         synchronized (deleteBatchLock) {
-            if (deleteBatchDepth > 0 && batchPools != null) return batchPools;
+            if (inOwnBatch() && batchPools != null) return batchPools;
         }
         var pools = listPools();
-        synchronized (deleteBatchLock) {
-            if (deleteBatchDepth > 0 && batchPools == null) batchPools = pools;
+        if (!pools.isEmpty()) {
+            synchronized (deleteBatchLock) {
+                if (inOwnBatch() && batchPools == null) batchPools = pools;
+            }
         }
         return pools;
     }
 
-    private Set<InstanceSubvolumes.Ref> subvolumesForDelete(String pool) {
+    /**
+     * The pool's subvolumes for a delete's storage check: an open {@link DeleteBatch}'s listing
+     * when it places {@code ref}, else a fresh one, which the batch then keeps. A cached listing only
+     * ever confirms: what it predates is listed again before anything is refused, and an empty
+     * (failed) listing is never kept, so one failure does not switch the check off for the batch.
+     */
+    private Set<InstanceSubvolumes.Ref> subvolumesForDelete(String pool, InstanceSubvolumes.Ref ref) {
         synchronized (deleteBatchLock) {
-            if (deleteBatchDepth > 0 && batchSubvolumes.containsKey(pool)) {
-                return batchSubvolumes.get(pool);
+            var cached = inOwnBatch() ? batchSubvolumes.get(pool) : null;
+            if (cached != null && cached.contains(ref)) return cached;
+        }
+        var parsed = freshSubvolumes(pool);
+        if (!parsed.isEmpty()) {
+            synchronized (deleteBatchLock) {
+                if (inOwnBatch()) batchSubvolumes.put(pool, parsed);
             }
         }
-        var listing = subvolumeLister.apply(pool);
-        var parsed = listing == null ? Set.<InstanceSubvolumes.Ref>of() : InstanceSubvolumes.parse(listing, pool);
-        synchronized (deleteBatchLock) {
-            if (deleteBatchDepth > 0) batchSubvolumes.putIfAbsent(pool, parsed);
-        }
         return parsed;
+    }
+
+    private Set<InstanceSubvolumes.Ref> freshSubvolumes(String pool) {
+        var listing = subvolumeLister.apply(pool);
+        return listing == null ? Set.of() : InstanceSubvolumes.parse(listing, pool);
     }
 
     public DeleteBatch deleteBatch() {
         synchronized (deleteBatchLock) {
             deleteBatchDepth++;
+            batchOpeners.merge(Thread.currentThread(), 1, Integer::sum);
         }
         return new DeleteBatch();
     }
@@ -2541,7 +2573,7 @@ public class IncusClient {
      * every delete on a host without the sudoers rule would be worse than the rare orphan.
      */
     private void requireStorageOnDisk(String name, JqValue meta, Map<String, String> pools) {
-        var where = storageLocation(name, meta, pools);
+        var where = storageLocation(name, meta, pools, true);
         if (where != null && !where.onDisk()) {
             throw new DanglingRecordException(name, where.pool(), where.ref().path());
         }
@@ -2563,17 +2595,20 @@ public class IncusClient {
     }
 
     private StorageLocation storageLocation(String name, JqValue meta) {
-        return storageLocation(name, meta, listPools());
+        return storageLocation(name, meta, listPools(), false);
     }
 
-    /** {@link #storageLocation(String, JqValue)} with the pools' drivers already read. */
-    private StorageLocation storageLocation(String name, JqValue meta, Map<String, String> pools) {
+    /**
+     * {@link #storageLocation(String, JqValue)} with the pools' drivers already read; only a
+     * delete ({@code forDelete}) may confirm against an open {@link DeleteBatch}'s listing.
+     */
+    private StorageLocation storageLocation(String name, JqValue meta, Map<String, String> pools, boolean forDelete) {
         var kind = InstanceSubvolumes.Kind.fromApiType(meta.path("type").asText(""));
         var pool = rootDiskPoolFromDevices(meta.path("expanded_devices"));
         if (kind == null || pool == null || !"btrfs".equals(pools.get(pool))) return null;
-        var onDisk = subvolumesForDelete(pool);
-        if (onDisk.isEmpty()) return null;              // a listing that failed quietly
         var ref = new InstanceSubvolumes.Ref(kind, name);
+        var onDisk = forDelete ? subvolumesForDelete(pool, ref) : freshSubvolumes(pool);
+        if (onDisk.isEmpty()) return null;              // a listing that failed quietly
         return new StorageLocation(pool, ref, onDisk.contains(ref));
     }
 

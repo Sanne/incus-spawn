@@ -353,6 +353,10 @@ An empty listing while Incus has instances there is treated as "unknown", not as
 Four consumers use it, and each **fails open** when the pool cannot be listed (not btrfs, no sudoers rule, an unprivileged host): refusing every delete there would be worse than the rare orphan.
 
 - `IncusClient.delete` throws `DanglingRecordException` before sending the DELETE when the instance's subvolume is missing, because that delete is what strands the data.
+  Within a `deleteBatch` a delete confirms against the batch's last listing, so a batch lists the pool once rather than once per delete.
+  The batch's listing only confirms: a name it lacks is listed again before a refusal, since the instance may be newer than the listing, and an empty listing is never kept.
+  The batch belongs to the client, which the TUI shares across threads, so every check other than a delete lists afresh, and so does a delete on a thread that did not open the batch.
+  A failed pool listing is never kept either.
 - `IncusClient.rename` checks afterwards that Incus lists the new name and that the subvolume moved with it.
   That turns a half-completed rename (the build's swap, promotion to `-failed-build`, a TUI rename) into an error at the rename rather than a latent orphan.
 - `BuildCommand.buildSingleImage` refuses up front when either `<name>` or `<name>-rebuilding` is an orphan or a dangling record, since its swap would otherwise fail only after the whole build.

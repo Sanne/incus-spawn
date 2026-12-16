@@ -8,6 +8,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -181,6 +183,104 @@ class InstanceSubvolumesTest {
         client.subvolumeLister = pool -> listing("tpl-x");
 
         client.rename("tpl-x-rebuilding", "tpl-x");
+
+        assertTrue(client.exists("tpl-x"));
+    }
+
+    @Test
+    void aDeleteBatchListsThePoolOnceForDeletesItPlaces() {
+        var daemon = new FakeIncusDaemon().container("dev-1", Map.of()).container("dev-2", Map.of());
+        var client = daemon.client();
+        var listings = new AtomicInteger();
+        client.subvolumeLister = pool -> {
+            listings.incrementAndGet();
+            return listing("dev-1", "dev-2");
+        };
+
+        try (var batch = client.deleteBatch()) {
+            client.delete("dev-1", false);
+            client.delete("dev-2", false);
+        }
+
+        assertEquals(1, listings.get());
+        assertFalse(client.exists("dev-2"));
+    }
+
+    @Test
+    void aDeleteBatchListsAgainForAnInstanceItsListingPredates() {
+        // dev-2 was made after the batch's first listing: a miss there is unknown, not dangling.
+        var daemon = new FakeIncusDaemon().container("dev-1", Map.of()).container("dev-2", Map.of());
+        var client = daemon.client();
+        var current = new AtomicReference<>(listing("dev-1"));
+        client.subvolumeLister = pool -> current.get();
+
+        try (var batch = client.deleteBatch()) {
+            client.delete("dev-1", false);
+            current.set(listing("dev-2"));
+            client.delete("dev-2", false);
+        }
+
+        assertTrue(daemon.requests().contains("DELETE /1.0/instances/dev-2"), daemon.requests().toString());
+    }
+
+    @Test
+    void aDeleteBatchDoesNotKeepAFailedListing() {
+        // One listing failing must not switch the dangling-record check off for the rest (#717).
+        var daemon = new FakeIncusDaemon()
+                .container("dev-1", Map.of())
+                .instance("tpl-isx-rebuilding", "container", "Running", Map.of());
+        var client = daemon.client();
+        var current = new AtomicReference<String>(null);
+        client.subvolumeLister = pool -> current.get();
+
+        try (var batch = client.deleteBatch()) {
+            client.delete("dev-1", false);
+            current.set(listing("tpl-isx"));
+            assertThrows(IncusClient.DanglingRecordException.class, () -> client.delete("tpl-isx-rebuilding", true));
+        }
+        assertEquals("Running", daemon.instance("tpl-isx-rebuilding").path("status").asText());
+    }
+
+    @Test
+    void aDeleteOnAnotherThreadDuringAnOpenBatchListsThePoolAfresh() throws Exception {
+        // The batch's listing still shows tpl-x, whose subvolume a half-done rename has since moved.
+        var daemon = new FakeIncusDaemon().container("dev-1", Map.of()).container("tpl-x", Map.of());
+        var client = daemon.client();
+        var current = new AtomicReference<>(listing("dev-1", "tpl-x"));
+        client.subvolumeLister = pool -> current.get();
+
+        try (var batch = client.deleteBatch()) {
+            client.delete("dev-1", false);
+            current.set(listing("tpl-x-rebuilding"));
+            var other = new AtomicReference<Throwable>();
+            var thread = Thread.ofPlatform().start(() -> {
+                try {
+                    client.delete("tpl-x", false);
+                } catch (Throwable t) {
+                    other.set(t);
+                }
+            });
+            thread.join();
+            assertInstanceOf(IncusClient.DanglingRecordException.class, other.get());
+        }
+        assertTrue(client.exists("tpl-x"));
+    }
+
+    @Test
+    void aRenameDuringAnOpenDeleteBatchListsThePoolAfresh() {
+        // The TUI deletes in the background while a rename runs on the same client: the batch's
+        // listing predates the rename, so it must not say the renamed record lost its storage.
+        var daemon = new FakeIncusDaemon().container("dev-1", Map.of()).container("tpl-x-rebuilding", Map.of());
+        var client = daemon.client();
+        var current = new AtomicReference<>(listing("dev-1", "tpl-x-rebuilding"));
+        client.subvolumeLister = pool -> current.get();
+
+        try (var batch = client.deleteBatch()) {
+            client.delete("dev-1", false);
+            current.set(listing("tpl-x"));
+            client.rename("tpl-x-rebuilding", "tpl-x");
+            assertEquals(Optional.of(true), client.storageOnDisk("tpl-x"));
+        }
 
         assertTrue(client.exists("tpl-x"));
     }
