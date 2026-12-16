@@ -167,6 +167,24 @@ class ProjectCommandTest {
         order.verify(incus).rename(BUILD, NAME);
     }
 
+    /** The parent's measured size is not the project template's: the copy does not carry it. */
+    @Test
+    void aProjectTemplateDoesNotKeepItsParentsReferencedSize() {
+        var daemon = new FakeIncusDaemon().container(PARENT, Map.of(Metadata.TYPE, Metadata.TYPE_BASE,
+                Metadata.DISK_REFERENCED, "123456789"));
+        var incus = spy(daemon.client());
+        doReturn("").when(incus).waitForReady(anyString(), any(), anyString(), anyMap());
+        doReturn(OK).when(incus).shellExec(anyString(), any(String[].class));
+        doReturn(OK).when(incus).execInContainer(anyString(), eq("agentuser"), anyString());
+        doReturn(OK).when(incus).shellExecWithin(anyString(), any(java.time.Duration.class), anyInt(), any(String[].class));
+        doAnswer(inv -> List.of(daemon.instance(inv.getArgument(0)).path("config").path(Metadata.STATIC_IP).asText()))
+                .when(incus).ipv4Addresses(anyString());
+
+        assertEquals(0, create(incus, config(null)));
+
+        assertEquals("", daemon.instance(NAME).path("config").path(Metadata.DISK_REFERENCED).asText(""));
+    }
+
     /** As update-all's, the update waits for the template's network before its first step (#1734). */
     @Test
     void updateWaitsForTheNetworkBeforeTheSystemUpdate() {
