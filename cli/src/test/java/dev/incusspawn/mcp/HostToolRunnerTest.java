@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -183,6 +184,38 @@ class HostToolRunnerTest {
         ctx.cancel();
         assertThrows(ToolError.class, () -> runner.run(tool("touch " + marker), ctx));
         assertFalse(Files.exists(marker), "a cancelled call must not start the tool");
+    }
+
+    @Test
+    void cancellingACallBlockedOnItsSlotEndsItWithTheCancelError(@TempDir Path dir) throws Exception {
+        var started = dir.resolve("started");
+        var holder = new McpConfig.HostTool("blocked-slot", "touch " + started + "; exec sleep 60", "Holds the slot",
+                60, 0);
+        var holding = new ToolContext(null);
+        var first = Thread.startVirtualThread(() -> runner.run(holder, holding));
+        try {
+            Eventually.await("the first call to start its tool", () -> Files.exists(started));
+            var waiting = new ToolContext(null);
+            var error = new AtomicReference<Throwable>();
+            var second = Thread.startVirtualThread(() -> {
+                try {
+                    runner.run(holder, waiting);
+                } catch (Throwable e) {
+                    error.set(e);
+                }
+            });
+            Eventually.await("the second call to wait for the slot",
+                    () -> second.getState() == Thread.State.WAITING);
+            waiting.cancel();
+            second.join(Duration.ofSeconds(5));
+            assertFalse(second.isAlive(), "the cancelled call should not wait for the slot");
+            var thrown = assertInstanceOf(ToolError.class, error.get());
+            assertEquals(ToolError.Code.UNAVAILABLE, thrown.code);
+            assertTrue(thrown.getMessage().contains("was cancelled before it started"), thrown.getMessage());
+        } finally {
+            holding.cancel();
+            first.join(Duration.ofSeconds(10));
+        }
     }
 
     @Test
