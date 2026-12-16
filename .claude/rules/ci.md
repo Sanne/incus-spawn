@@ -93,6 +93,8 @@ Key jobs:
   Each runs `swift test` on the launcher's package (`launcher/`), whose tests drive the relay over socket pairs, then builds `isx-vsock-bridge` with the Swift runtime linked in and uploads it for its arch's `integration-tests` leg and, on x86_64, the `macos-role` job.
   The bridge is the relay in front of `AF_VSOCK`: it needs only the C and C++ runtime libraries a runner already has.
   The container is pinned by the digest of its multi-arch index, and the upstream watch does not track it, so a newer Swift is a bump by hand.
+  It is pulled from Amazon ECR Public's copy of Docker's official images (`public.ecr.aws/docker/library/`), never Docker Hub, which refuses a GitHub runner's shared address for hours once that address is limited (#3297).
+  A bump takes the index digest that copy serves, which is Docker Hub's own.
 - **`launcher-macos`** (the Mac Mini or `macos-15`, as `mac-route` picks): the same package's tests with the runner's Xcode toolchain, so the relay's Darwin half (its `kqueue` event loop and `EVFILT_USER` wakeup, `SO_NOSIGPIPE`, how a closed listener ends `accept`) is compiled and tested on every PR.
   It then builds `isx-vm`, the launcher, with `launcher/build-isx-vm.sh`, which signs it ad hoc and fails unless the signature carries `com.apple.security.virtualization` and nothing else, and checks that the binary starts and refuses an option it does not know.
   It also runs `appliance/test-agent-call.sh`, as each `integration-tests` leg does before its tunnel checks: the agent client of `test-tunnel.sh` and `measure-tunnel.sh` (`appliance/agent-call.pl`) must not shut its write side down before the agent answered, which the relay would not carry.

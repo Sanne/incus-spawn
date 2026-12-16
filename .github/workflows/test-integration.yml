@@ -561,6 +561,9 @@ jobs:
   # tunnel checks run through. Built in the Swift image, since no runner label says which Swift
   # an image carries: 6.1 is what macos-15's Xcode compiles the launcher with. The image is
   # pinned by the digest of its multi-arch index, so it changes when someone changes it.
+  # It is pulled from Amazon ECR Public's copy of Docker's official images, which serves the
+  # same digest: Docker Hub refuses a runner's shared address for hours once it is limited
+  # (#3297), and the digest still decides what runs.
   launcher-linux:
     needs: [changes]
     if: needs.changes.outputs.full == 'true'
@@ -574,7 +577,7 @@ jobs:
             runner: ubuntu-24.04-arm
     name: launcher-linux (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
-    container: swift:6.1-noble@sha256:42b58c8cff07f45e6f083ade65743b5b147d0c01d4370d602fcf3c7b37dc1cac
+    container: public.ecr.aws/docker/library/swift:6.1-noble@sha256:42b58c8cff07f45e6f083ade65743b5b147d0c01d4370d602fcf3c7b37dc1cac
     timeout-minutes: 15
     steps:
       - name: Checkout
