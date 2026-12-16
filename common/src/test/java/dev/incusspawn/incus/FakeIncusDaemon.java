@@ -630,9 +630,12 @@ public final class FakeIncusDaemon implements IncusTransport {
     }
 
     private synchronized void announceEnd(String id, int exit) {
-        var event = JqObject.ofEntries("type", "operation", "metadata", JqObject.ofEntries(
-                "id", id, "class", "websocket", "status", "Success", "status_code", 200,
-                "metadata", JqObject.of("return", exit)));
+        var failure = execFailure(exit);
+        var operation = JqObject.ofEntries("id", id, "class", "websocket",
+                "status", failure == null ? "Success" : "Failure", "status_code", failure == null ? 200 : 400,
+                "metadata", JqObject.of("return", exit));
+        var event = JqObject.ofEntries("type", "operation",
+                "metadata", failure == null ? operation : operation.with("err", JqString.of(failure)));
         var bytes = JqValues.serializeToBytes(event);
         operationListeners.removeIf(EventSocket::closed);
         for (var listener : operationListeners) listener.push(bytes);
@@ -760,6 +763,19 @@ public final class FakeIncusDaemon implements IncusTransport {
             execReturns.put(id, 137);
             notifyAll();
         }
+    }
+
+    /**
+     * How Incus ends the operation of a command that exited {@code exit}, or null for success: it
+     * turns 127 and 126 into a failed operation, keeping the code in its metadata
+     * ({@code lxcCmd.Wait} and {@code qemuCmd.Wait} in Incus).
+     */
+    private static String execFailure(int exit) {
+        return switch (exit) {
+            case 127 -> "Command not found";
+            case 126 -> "Command not executable";
+            default -> null;
+        };
     }
 
     /** A served exec whose command line contains {@code needle} exits with {@code code}. */
@@ -1180,6 +1196,11 @@ public final class FakeIncusDaemon implements IncusTransport {
             }
             var exit = execReturns.get(id);
             if (exit != null) {
+                var execFailed = execFailure(exit);
+                if (status == null && execFailed != null) {
+                    return sync(JqObject.ofEntries("status", "Failure", "err", execFailed,
+                            "metadata", JqObject.ofEntries("return", exit)));
+                }
                 return sync(JqObject.ofEntries("status", status != null ? status : "Success",
                         "metadata", JqObject.ofEntries("return", exit)));
             }

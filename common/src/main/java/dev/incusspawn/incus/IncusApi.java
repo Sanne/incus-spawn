@@ -845,7 +845,7 @@ class IncusApi {
 
     /**
      * The exit of {@link #TAR_EXTRACT} when the guest has no GNU tar, so the push goes a file at a
-     * time. Not 127: Incus reports that exit as a failed operation, "Command not found", with no code.
+     * time. Not 127: that is also the exit of a {@code sh} or {@code tar} the guest does not have.
      */
     static final int NO_GNU_TAR = 99;
 
@@ -2163,17 +2163,38 @@ class IncusApi {
     }
 
     /**
-     * A finished exec's exit code from its operation's status and metadata. Failure or Cancelled:
-     * the command may never have run, so there is no exit code, and Incus's reason is kept for
-     * {@link #lastExecFailure}. It is not warned of: a binary that is not there ends the same way
-     * ({@code Command not found}), and callers that probe or poll take -1 as their answer.
+     * A finished exec's exit code from its operation's status and metadata. Incus ends the
+     * operation of a command that exited 127 or 126 as failed, {@code Command not found} or
+     * {@code Command not executable}, keeping the code in its metadata: that is the command's
+     * exit, as a shell reports it, and is passed on. A 127 or 126 from a wrapper isx runs around
+     * the command ({@code su}, {@code setsid}, {@code bash} missing from a broken image) looks the
+     * same and cannot be told from the command's own. Any other Failure, or Cancelled: the command
+     * may never have run, so there is no exit code, and Incus's reason is kept for
+     * {@link #lastExecFailure}. It is not warned of: callers that probe or poll take -1 as their answer.
      */
     private static int exitCode(ExecOp exec, String status, JqValue metadata, String err) {
         if (!"Success".equals(status)) {
-            LAST_EXEC_FAILURE.set(failedOperation(exec.instance, status, err));
-            return -1;
+            int exit = "Failure".equals(status) ? commandExit(err) : -1;
+            if (exit < 0 || metadata == null || metadata.getField("return").asInt(-1) != exit) {
+                LAST_EXEC_FAILURE.set(failedOperation(exec.instance, status, err));
+                return -1;
+            }
+            return exit;
         }
         return metadata == null ? 0 : metadata.getField("return").asInt(0);
+    }
+
+    /**
+     * The exit Incus turns into a failed operation with this error, or -1: its
+     * {@code ErrExecCommandNotFound} and {@code ErrExecCommandNotExecutable}, which its
+     * {@code lxcCmd.Wait} and {@code qemuCmd.Wait} return for an exit of 127 and 126.
+     */
+    private static int commandExit(String err) {
+        return switch (err == null ? "" : err.strip()) {
+            case "Command not found" -> 127;
+            case "Command not executable" -> 126;
+            default -> -1;
+        };
     }
 
     // Why this thread's last exec has no exit code; never printed, only read by a caller that must say why (#2711).
