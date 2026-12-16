@@ -296,8 +296,17 @@ public class GuestProvisioning {
      * ancestor installed it.
      */
     static void verifyTools(Container container, List<ResolvedTool> tools) {
+        verifyTools(container, tools, false);
+    }
+
+    /**
+     * {@link #verifyTools(Container, List)}, also checking reconfigure-only tools when
+     * {@code includeReconfigured}: a scratch build installs the ancestor's tool itself, and
+     * {@link BuildCommand#mergeTools} has replaced that entry by the reconfigured one.
+     */
+    static void verifyTools(Container container, List<ResolvedTool> tools, boolean includeReconfigured) {
         var checks = tools.stream()
-                .filter(t -> !t.reconfigureOnly())
+                .filter(t -> includeReconfigured || !t.reconfigureOnly())
                 .map(t -> new ToolVerifier.Check(t.name(), t.setup().verifyCommand(t.parameters()),
                         t.setup().verifyAsRoot()))
                 .filter(check -> check.command() != null)
