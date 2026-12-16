@@ -869,6 +869,34 @@ class IncusApiLossyTunnelTest {
         // The connections the others opened are closed: stop() checks the count is back to its baseline.
     }
 
+    /**
+     * A refused handshake consumes none of the caller's stdin: the stdin socket opens beside the
+     * others, but nothing is read until they all are open. The refusal waits for a read, so a
+     * forwarder that reads early is seen reading.
+     */
+    @Test
+    @Timeout(10)
+    void aSocketRefusedAmongTheExecsReadsNoStdin() {
+        server.rejectsFd = "2";
+        var read = new CountDownLatch(1);
+        server.rejectsAfter = read;
+        var stdin = new java.io.InputStream() {
+            @Override
+            public int read() {
+                read.countDown();
+                return -1;
+            }
+
+            @Override
+            public int read(byte[] b, int off, int len) {
+                return read();
+            }
+        };
+        assertThrows(IncusException.class, () -> api().execBidirectional("c1", List.of("cat"), null, null, null, null,
+                stdin, OutputStream.nullOutputStream(), OutputStream.nullOutputStream()));
+        assertEquals(1, read.getCount(), "the caller's stdin was read for an exec that never started");
+    }
+
     // #2698: stdout's close frame can still be on its way to its reader when the operation's end
     // reaches the drain, so a poll while stdout's reader runs is the drain doing its job. Only a
     // poll after a pause that found the reader ended waits for stderr, and none may.

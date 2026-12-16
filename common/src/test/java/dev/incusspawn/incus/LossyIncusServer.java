@@ -153,6 +153,8 @@ final class LossyIncusServer implements AutoCloseable {
     volatile boolean closesStderr = true;
     /** The exec fd ("0", "1", "2" or "control") whose upgrade is refused with 403, or null. */
     volatile String rejectsFd = null;
+    /** When non-null, the refusal of {@link #rejectsFd} waits for this latch, for at most 1 s. */
+    volatile CountDownLatch rejectsAfter = null;
     /** Operation-event subscriptions ({@code /1.0/events?type=operation}) opened, in all. */
     final AtomicInteger eventSubscriptions = new AtomicInteger();
     private final List<WsPeer> eventPeers = new CopyOnWriteArrayList<>();
@@ -436,6 +438,14 @@ final class LossyIncusServer implements AutoCloseable {
         };
         beforeUpgrade.run();
         if (fd.equals(rejectsFd)) {
+            var gate = rejectsAfter;
+            if (gate != null) {
+                try {
+                    gate.await(1, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
             out.write("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
             out.flush();
             conn.close();
