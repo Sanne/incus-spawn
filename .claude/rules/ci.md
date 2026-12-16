@@ -55,8 +55,9 @@ Key jobs:
   A job the agent runner held the Mini against gives itself up, and its `-fallback` twin runs the same steps on `macos-15`.
   A rerun of failed jobs keeps the first attempt's route, the Mini included, whatever the heartbeat says; "Re-run all jobs" routes again (docs/dev/MAC-CI-SETUP.md).
   `RunnerRouteScriptTest` holds the routing and `MacRunnerWorkflowTest` the rest: only routed jobs and the heartbeat reach the Mini, each routed job has a twin with its steps word for word, the gate guards every step, and only GitHub's runners change the System keychain.
-- **`mac-heartbeat.yml`**: a run on the Mini every 10 minutes while the repository variable `MAC_RUNNER_ENABLED` is `true`, titled `Mac runner heartbeat` only then; clearing the variable sends every macOS job to `macos-15`.
-  It checks nothing out and runs no action, on `schedule` and `workflow_dispatch` alone.
+- **`mac-heartbeat.yml`**: a run on the Mini about every 10 minutes while the repository variable `MAC_RUNNER_ENABLED` is `true`, titled `Mac runner heartbeat` only then; clearing the variable sends every macOS job to `macos-15`.
+  Its Mini job checks nothing out and runs no action, on `schedule` and `workflow_dispatch` alone.
+  Each run starts the next itself (`.github/scripts/heartbeat-next.sh`, `HeartbeatNextScriptTest`), which waits on GitHub's runner before it asks the Mini, since GitHub runs the schedule hours late (#3276); only the Mini job may name the Mini's labels.
 - **`unit-tests-macos`**: `mvn test` on the Mac Mini or `macos-15` (a standard arm64 runner), as `mac-route` picks, so a test that assumes Linux tools or kernel behaviour fails the PR instead of every Mac (#970).
   It is arm64 only, by decision (#974); the reasoning is in design/testing.md "Testing".
   Its Git tests are paced by process starts there: `GitPreparationTest` runs its tests concurrently and `releasesFixture` is built once per JVM, which shortened the job.
