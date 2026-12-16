@@ -1119,6 +1119,87 @@ class TuiOverviewTest {
         assertEquals(2, guestReads(), "back on the instance table, the watch reads mine again");
     }
 
+    private static final String THREE_SESSIONS = guest("total 3\n" + claudeSession(1762164000, "Ported the parser")
+            + claudeSession(1762160000, "Wrote the tests") + claudeSession(1762150000, "Read the grammar"));
+
+    @Test
+    void theWatchAsksTheModelToMergeAWorkingInstanceAtMostOncePerFreshness() throws Exception {
+        var tui = tui(120, daemon -> daemon.execOutput(dev.incusspawn.command.WorkState.HEADER, TWO_SESSIONS));
+        tui.liveRefreshEnabled = true;
+        tui.overviewWatchMs = 0;
+        workTab(tui);
+        readsFinish();
+        press(tui, KeyEvent.ofKey(KeyCode.HOME));
+        if (!"mine".equals(tui.selectedInstance().name())) press(tui, KeyEvent.ofKey(KeyCode.DOWN));
+        assertEquals("mine", tui.selectedInstance().name());
+        assertEquals(1, merges.size(), "entering the tab merges the previewed instance");
+        merges.removeFirst().run();
+        assertEquals(1, modelCalls.get());
+
+        // The agent works: its sessions change, so the cache cannot answer
+        daemon.execOutput(dev.incusspawn.command.WorkState.HEADER, THREE_SESSIONS);
+        mineCalledTheModel();
+        tui.handleEvent(dev.tamboui.tui.event.TickEvent.of(1), runner);
+        readsFinish();
+        render(tui);
+        assertEquals(2, guestReads(), "the watch read mine again");
+        assertTrue(merges.isEmpty() && modelCalls.get() == 1, "but asked the model for no merge so soon");
+
+        tui.overviewClock = () -> NOW.plus(Tui.OVERVIEW_FRESH);
+        mineCalledTheModel();
+        tui.handleEvent(dev.tamboui.tui.event.TickEvent.of(2), runner);
+        readsFinish();
+        render(tui);
+        assertEquals(1, merges.size(), "once the last merge is as old as OVERVIEW_FRESH, the watch asks again");
+    }
+
+    @Test
+    void aFailureThatLastsIsSaidOnceWhileTheWatchKeepsReading() throws Exception {
+        var tui = tui(120);
+        tui.liveRefreshEnabled = true;
+        tui.overviewWatchMs = 0;
+        workTab(tui);
+        readsFinish();
+        tui.overviewKept = () -> {
+            throw new IllegalStateException("the kept readings are gone");
+        };
+        for (int tick = 1; tick <= 3; tick++) {
+            mineCalledTheModel();
+            tui.handleEvent(dev.tamboui.tui.event.TickEvent.of(tick), runner);
+            readsFinish();
+            if (tick == 1) {
+                assertEquals(1, tui.warningLog.unread(), tui.warningLog.entries().toString());
+                tui.warningLog.markRead();
+            }
+        }
+        assertEquals(0, tui.warningLog.unread(), "the same failure is not said again: " + tui.warningLog.entries());
+        press(tui, KeyEvent.ofChar('r'));
+        readsFinish();
+        assertTrue(tui.warningLog.unread() > 0, "r says it again");
+    }
+
+    @Test
+    void aFailedReReadOfAGuestReadWellBeforeIsTriedAgainOnEnteringTheTab() throws Exception {
+        var tui = tui(120);
+        tui.liveRefreshEnabled = true;
+        tui.overviewWatchMs = 0;
+        workTab(tui);
+        readsFinish();
+        var tries = new AtomicInteger();
+        tui.overviewKept = () -> {
+            tries.incrementAndGet();
+            throw new IllegalStateException("the kept readings are gone");
+        };
+        mineCalledTheModel();
+        tui.handleEvent(dev.tamboui.tui.event.TickEvent.of(1), runner);
+        readsFinish();
+        assertEquals(1, tries.get(), "the watch tried mine once");
+        press(tui, KeyEvent.ofKey(KeyCode.LEFT));
+        press(tui, KeyEvent.ofKey(KeyCode.RIGHT));
+        readsFinish();
+        assertEquals(2, tries.get(), "entering the tab tries mine again");
+    }
+
     @Test
     void theWatchWaitsForAReadUnderWayAndStopsWithTheTab() throws Exception {
         var tui = tui(120);
