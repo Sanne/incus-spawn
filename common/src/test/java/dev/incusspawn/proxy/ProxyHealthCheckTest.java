@@ -42,6 +42,20 @@ class ProxyHealthCheckTest {
         }
     }
 
+    /** A 200 whose body is longer than the check reads is not a healthy proxy, never one read from a cut body. */
+    @Test
+    void anOversizedHealthAnswerIsNotAHealthyProxy() throws Exception {
+        var info = dev.incusspawn.BuildInfo.instance();
+        var json = "{\"status\":\"ok\",\"version\":\"" + info.version() + "\",\"gitSha\":\"" + info.gitSha()
+                + "\",\"dnsConfigured\":true,\"pad\":\"" + "x".repeat(ProxyHealthCheck.MAX_HEALTH_BODY_BYTES) + "\"}";
+        try (var health = HealthEndpoint.serving(json.getBytes(java.nio.charset.StandardCharsets.UTF_8))) {
+            assertFalse(ProxyHealthCheck.checkHealth("127.0.0.1").healthy());
+        }
+        try (var health = HealthEndpoint.serve()) {
+            assertTrue(ProxyHealthCheck.checkHealth("127.0.0.1").healthy(), "a proxy's own answer still is");
+        }
+    }
+
     @Test void resetAcknowledgementRequiresBothTheGenerationAndVerifierState() throws Exception {
         var body = new java.util.concurrent.atomic.AtomicReference<>("{\"generation\":\"new\",\"verifierHash\":\"wrong\"}");
         var requests = new java.util.concurrent.atomic.AtomicInteger();

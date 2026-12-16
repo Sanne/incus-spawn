@@ -148,6 +148,9 @@ public class FlockInstanceLockManager implements InstanceLockManager {
                     } catch (OverlappingFileLockException e) {
                         channel.close();
                         return Optional.<LockHandle>empty();
+                    } catch (IOException | RuntimeException e) {
+                        channel.close();
+                        throw e;
                     }
                     if (fileLock == null) {
                         channel.close();
