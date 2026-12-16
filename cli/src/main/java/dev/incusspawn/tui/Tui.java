@@ -1159,9 +1159,7 @@ public class Tui {
             refreshDetailAccountsIfStale();
             repaint |= applyDetailFiles();
             return repaint || pendingStatusMessage.get() != null
-                    || (warningLog.hasUnannounced() && canAnnounceWarnings())
-                    || backgroundTasks.hasRunningTasks()
-                    || (helpChat != null && helpChat.isLoading());
+                    || (warningLog.hasUnannounced() && canAnnounceWarnings());
         }
         if (!(event instanceof KeyEvent key)) return false;
         // Browse mode releases the hold itself, before the key sets its own message
