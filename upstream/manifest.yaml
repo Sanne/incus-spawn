@@ -439,6 +439,7 @@ items:
       - .github/workflows/gitleaks.yml
       - .github/workflows/kernel-mac-verified.yml
       - .github/workflows/kernel-pin-signed.yml
+      - .github/workflows/linux-heartbeat.yml
       - .github/workflows/mac-heartbeat.yml
       - .github/workflows/macos-keychain-trust.yml
       - .github/workflows/pages.yml
