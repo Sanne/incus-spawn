@@ -28,6 +28,13 @@ public final class VmAgentClient {
 
     private static final int TIMEOUT_SECONDS = 5;
 
+    /**
+     * The most of a reply isx reads. {@code btrfs-usage} lists every subvolume of the pool twice,
+     * which a pool holding Docker layers inside instances grows to hundreds of KiB, so the bound is
+     * far above that; a longer reply reads as unavailable, never as a truncated answer.
+     */
+    static final int MAX_REPLY_BYTES = 16 * 1024 * 1024;
+
     private static final String VERSION_UNAVAILABLE = "";
     private static volatile String cachedApplianceVersion;
     private VmAgentClient() {}
@@ -58,7 +65,8 @@ public final class VmAgentClient {
                 var out = Channels.newOutputStream(ch);
                 out.write((verb + "\n").getBytes(StandardCharsets.US_ASCII));
                 out.flush();
-                var body = Channels.newInputStream(ch).readAllBytes();
+                var body = Channels.newInputStream(ch).readNBytes(MAX_REPLY_BYTES + 1);
+                if (body.length > MAX_REPLY_BYTES) return Optional.empty();
                 return Optional.of(new String(body, StandardCharsets.UTF_8).strip());
             } finally {
                 watchdog.cancel(false);

@@ -18,10 +18,7 @@ public final class HealthEndpoint implements AutoCloseable {
     private final HttpServer server;
     private final AtomicInteger asked = new AtomicInteger();
 
-    private HealthEndpoint() throws IOException {
-        var info = BuildInfo.instance();
-        var body = ("{\"status\":\"ok\",\"version\":\"" + info.version() + "\",\"gitSha\":\"" + info.gitSha()
-                + "\",\"configDrifted\":false,\"dnsConfigured\":true}").getBytes(StandardCharsets.UTF_8);
+    private HealthEndpoint(byte[] body) throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/health", exchange -> {
             asked.incrementAndGet();
@@ -35,7 +32,14 @@ public final class HealthEndpoint implements AutoCloseable {
     }
 
     public static HealthEndpoint serve() throws IOException {
-        return new HealthEndpoint();
+        var info = BuildInfo.instance();
+        return serving(("{\"status\":\"ok\",\"version\":\"" + info.version() + "\",\"gitSha\":\"" + info.gitSha()
+                + "\",\"configDrifted\":false,\"dnsConfigured\":true}").getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** As {@link #serve}, answering {@code body} with a 200. */
+    public static HealthEndpoint serving(byte[] body) throws IOException {
+        return new HealthEndpoint(body);
     }
 
     /** How many times {@code /health} was asked. */

@@ -31,15 +31,21 @@ import java.util.function.Consumer;
 
 public class AiHelpClient {
 
-    private static volatile HttpClient httpClient;
+    private static final java.util.concurrent.atomic.AtomicReference<HttpClient> HTTP_CLIENT =
+            new java.util.concurrent.atomic.AtomicReference<>();
 
     private static HttpClient client() {
-        if (httpClient == null) {
-            httpClient = SystemTrust.httpClient()
-                    .connectTimeout(Duration.ofSeconds(15))
-                    .build();
+        var existing = HTTP_CLIENT.get();
+        if (existing != null) return existing;
+        var made = SystemTrust.httpClient()
+                .connectTimeout(Duration.ofSeconds(15))
+                .build();
+        var winner = HTTP_CLIENT.compareAndExchange(null, made);
+        if (winner != null) {
+            made.close();
+            return winner;
         }
-        return httpClient;
+        return made;
     }
 
     public enum Provider {

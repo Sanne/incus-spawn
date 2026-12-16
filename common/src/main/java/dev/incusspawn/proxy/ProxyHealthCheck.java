@@ -110,7 +110,7 @@ public final class ProxyHealthCheck {
     public static final String OAUTH_AUTH_HINT = "isx account add " + dev.incusspawn.config.SpawnConfig.ClaudeConfig.NAMESPACE;
 
     /** What {@code /health} answered: the parsed answer when it was a 200, else null. */
-    private record HealthResult(boolean healthy, boolean dnsConfigured, ProxyInfo info) {
+    record HealthResult(boolean healthy, boolean dnsConfigured, ProxyInfo info) {
         static final HealthResult NONE = new HealthResult(false, false, null);
     }
 
@@ -328,19 +328,32 @@ public final class ProxyHealthCheck {
         }
     }
 
-    private static HealthResult checkHealth(String addr) {
+    static final int MAX_HEALTH_BODY_BYTES = 64 * 1024;
+
+    static HealthResult checkHealth(String addr) {
+        HttpURLConnection conn = null;
         try {
             var url = URI.create("http://" + addr + ":" + healthPort + "/health").toURL();
-            var conn = (HttpURLConnection) url.openConnection();
+            conn = (HttpURLConnection) url.openConnection();
             conn.setConnectTimeout(500);
             conn.setReadTimeout(500);
             conn.setRequestMethod("GET");
-            if (conn.getResponseCode() != 200) return HealthResult.NONE;
-            var body = new String(conn.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-            var info = parseProxyInfo(body);
-            return new HealthResult(true, info.dnsConfigured(), info);
+            if (conn.getResponseCode() != 200) {
+                drainQuietly(conn.getErrorStream());
+                return HealthResult.NONE;
+            }
+            try (var in = conn.getInputStream()) {
+                var bytes = in.readNBytes(MAX_HEALTH_BODY_BYTES + 1);
+                // isx's proxy answers a few hundred bytes: a longer answer is not its, and a cut one is no answer
+                if (bytes.length > MAX_HEALTH_BODY_BYTES) return HealthResult.NONE;
+                var body = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
+                var info = parseProxyInfo(body);
+                return new HealthResult(true, info.dnsConfigured(), info);
+            }
         } catch (Exception e) {
             return HealthResult.NONE;
+        } finally {
+            if (conn != null) conn.disconnect();
         }
     }
 
@@ -349,16 +362,28 @@ public final class ProxyHealthCheck {
     }
 
     static boolean isHealthy(String gatewayIp, int port) {
+        HttpURLConnection conn = null;
         try {
             var url = URI.create("http://" + gatewayIp + ":" + port + "/health").toURL();
-            var conn = (HttpURLConnection) url.openConnection();
+            conn = (HttpURLConnection) url.openConnection();
             conn.setConnectTimeout(500);
             conn.setReadTimeout(500);
             conn.setRequestMethod("GET");
-            return conn.getResponseCode() == 200;
+            int status = conn.getResponseCode();
+            drainQuietly(status >= 400 ? conn.getErrorStream() : conn.getInputStream());
+            return status == 200;
         } catch (Exception e) {
             return false;
+        } finally {
+            if (conn != null) conn.disconnect();
         }
+    }
+
+    private static void drainQuietly(java.io.InputStream stream) {
+        if (stream == null) return;
+        try (stream) {
+            stream.readNBytes(4096);
+        } catch (java.io.IOException ignored) {}
     }
 
     public static ProxyInfo fetchProxyInfo(String gatewayIp) {

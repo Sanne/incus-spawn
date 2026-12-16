@@ -37,8 +37,8 @@ public class DumpProxy {
     }
 
     public void start() throws IOException {
-        var server = new ServerSocket(port, 50, InetAddress.getLoopbackAddress());
-        try (var ignored = BuildOutput.header("API dump proxy listening on http://localhost:" + port, null)) {
+        try (var server = new ServerSocket(port, 50, InetAddress.getLoopbackAddress());
+             var ignored = BuildOutput.header("API dump proxy listening on http://localhost:" + port, null)) {
             BuildOutput.step("Logs: " + log.logDir());
             BuildOutput.step("Usage:");
             BuildOutput.stepNote("ANTHROPIC_BASE_URL=http://localhost:" + port + " claude");
@@ -53,6 +53,8 @@ public class DumpProxy {
                     BuildOutput.warnAside("Accept error: " + e.getMessage());
                 }
             }
+        } finally {
+            executor.shutdownNow();
         }
     }
 

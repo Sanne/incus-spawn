@@ -274,11 +274,10 @@ public final class VmManager {
     }
 
     private static String queryLatestGitHubRelease() {
-        try {
-            var client = SystemTrust.httpClient()
-                    .connectTimeout(Duration.ofSeconds(5))
-                    .followRedirects(HttpClient.Redirect.NEVER)
-                    .build();
+        try (var client = SystemTrust.httpClient()
+                .connectTimeout(Duration.ofSeconds(5))
+                .followRedirects(HttpClient.Redirect.NEVER)
+                .build()) {
             var request = HttpRequest.newBuilder()
                     .uri(URI.create("https://github.com/Sanne/incus-spawn/releases/latest"))
                     .timeout(Duration.ofSeconds(10))
