@@ -629,6 +629,36 @@ class TaskScriptsTest {
     }
 
     @Test
+    void aStatTooLargeToReadListsWholeRecordsAndCountsTheRest() throws Exception {
+        sh(TaskScripts.launch("t1-abc", 1, Tasks.AGENT,
+                TaskScripts.agentRun("t1-abc", 1, work.toString(), Tasks.Profile.NONE)), "go");
+        awaitFinished("t1-abc");
+        for (int i = 0; i < 30; i++) Files.writeString(work.resolve("file-" + i), "x\n");
+        int total = 32; // with tracked.txt and NEW_FILE
+        for (var statOnly : List.of(true, false)) {
+            var diff = Diff.parse(sh(TaskScripts.diffWithStatBound("t1-abc", null, 100_000, statOnly, 200), ""), statOnly);
+            var node = diff.structured();
+            assertTrue(node.path("stat_truncated").asBoolean(false), diff.text());
+            var files = node.path("repos").getElement(0).path("files").asList();
+            assertTrue(files.size() > 0 && files.size() < total, diff.text());
+            // Each record is whole: no path is cut short, and every file is listed or counted.
+            for (var f : files) {
+                var p = f.path("path").asText();
+                assertTrue(p.equals("tracked.txt") || p.equals("NEW_FILE") || p.matches("file-\\d+"), p);
+            }
+            assertEquals(total - files.size(), node.path("files_left_out").asLong(-1), diff.text());
+            assertTrue(diff.text().contains(Diff.STAT_TRUNCATED + (total - files.size()) + " more files)\n---\n"), diff.text());
+            assertTrue(diff.text().contains(" (of the files listed)\n"), "a cut total says so: " + diff.text());
+            assertEquals(!statOnly, diff.text().contains("+more"), "the patch is the patch's own business: " + diff.text());
+        }
+        var whole = Diff.parse(sh(TaskScripts.diff("t1-abc", null, 100_000, true), ""), true);
+        assertFalse(whole.structured().path("stat_truncated").asBoolean(false), whole.text());
+        assertEquals(total, whole.structured().path("repos").getElement(0).path("files").asList().size());
+        assertTrue(TaskScripts.STAT_MAX_BYTES + McpTools.MAX_DIFF_BYTES + 64 * 1024 < Tasks.MAX_CONTROL_OUT,
+                "the largest stat and patch together are read, not refused");
+    }
+
+    @Test
     void aStatusSaysWhenTheRunStartedAndLastWroteOutput() throws Exception {
         var before = java.time.Instant.now().minusSeconds(2);
         sh(TaskScripts.launch("t2-abc", 1, Tasks.COMMAND,

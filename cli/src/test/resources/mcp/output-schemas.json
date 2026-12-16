@@ -990,6 +990,14 @@
         "description" : "The patch exceeded max_bytes and was left out",
         "type" : "boolean"
       },
+      "stat_truncated" : {
+        "description" : "The task touched too many files to list: repos holds only the first",
+        "type" : "boolean"
+      },
+      "files_left_out" : {
+        "description" : "Files touched but not listed in repos, when stat_truncated",
+        "type" : "integer"
+      },
       "answer" : {
         "type" : "object",
         "properties" : {

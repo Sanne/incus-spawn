@@ -1158,7 +1158,7 @@ final class Tasks {
         return "t" + counter.incrementAndGet() + "-" + tag;
     }
 
-    private static final int MAX_CONTROL_OUT = 8 * 1024 * 1024;
+    static final int MAX_CONTROL_OUT = 8 * 1024 * 1024;
     private static final int MAX_CONTROL_ERR = 64 * 1024;
 
     /** Run a control script in the instance and return its stdout; stdin null for none. */

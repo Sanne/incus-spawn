@@ -769,7 +769,12 @@ final class TaskScripts {
 
     /** {@link #diff}, given up on after {@code limitSeconds}. */
     static String diff(String taskId, String path, int maxBytes, boolean statOnly, int limitSeconds) {
-        return diff(taskId, path, maxBytes, statOnly, NUMSTAT, limitSeconds);
+        return diff(taskId, path, maxBytes, statOnly, NUMSTAT, STAT_MAX_BYTES, limitSeconds);
+    }
+
+    /** {@link #diff}, its stat records bounded at {@code statBytes} rather than {@link #STAT_MAX_BYTES}. */
+    static String diffWithStatBound(String taskId, String path, int maxBytes, boolean statOnly, long statBytes) {
+        return diff(taskId, path, maxBytes, statOnly, NUMSTAT, statBytes, DIFF_LIMIT_SECONDS);
     }
 
     /**
@@ -780,23 +785,47 @@ final class TaskScripts {
      */
     private static final int DIFF_LIMIT_SECONDS = 300;
 
-    /** {@link #diff}, with the stat records {@code numstat} asks git for. */
-    private static String diff(String taskId, String path, int maxBytes, boolean statOnly, String numstat, int limitSeconds) {
+    /**
+     * The most stat records a diff prints, all repositories together: past it, the records that
+     * fit stay whole, and a {@link Diff#STAT_TRUNCATED} line counts the files left out. With the
+     * largest patch, it stays well under what isx reads of a control script (#3281).
+     */
+    static final long STAT_MAX_BYTES = 4L * 1024 * 1024;
+
+    /** {@link #diff}, with the stat records {@code numstat} asks git for, at most {@code statBytes} of them. */
+    private static String diff(String taskId, String path, int maxBytes, boolean statOnly, String numstat, long statBytes,
+            int limitSeconds) {
         var d = dir(taskId);
         var pathspec = path == null ? "" : " -- " + ExecScript.quote(path);
         var repos = "D=" + d + "; [ -s \"$D/base.txt\" ] || { echo 'no git repository was found where the task started'; exit 0; }; ";
         var each = readFile("$D/base.txt") + " | while read -r base repo; do ( cd \"$repo\" || exit 0; " + DIFF_INDEX;
+        var records = "git " + numstat + " \"$base\"" + pathspec;
+        String stat;
+        if (statBytes == Long.MAX_VALUE) {
+            stat = "{ echo \"## $repo\"; " + records + "; echo; } >> \"$stat\"; ";
+        } else {
+            // Whole records only: as many as fit in what the stat has left, each ended by a NUL.
+            // Once one did not fit, later repositories are only counted, so none looks untouched.
+            stat = "one=$(mktemp); " + records + " > \"$one\"; all=$(tr -cd '\\0' < \"$one\" | wc -c); "
+                    + "if [ -e \"$stat.cut\" ]; then echo $all >> \"$stat.cut\"; "
+                    + "else room=$((" + statBytes + " - $(stat -c %s \"$stat\") - ${#repo} - 5)); "
+                    + "if [ $(stat -c %s \"$one\") -le $room ]; then n=$all; "
+                    + "elif [ $room -gt 0 ]; then n=$(head -c $room \"$one\" | tr -cd '\\0' | wc -c); else n=0; fi; "
+                    + "[ $n -gt 0 ] || [ $all -eq 0 ] && { echo \"## $repo\"; head -z -n $n \"$one\"; echo; } >> \"$stat\"; "
+                    + "[ $n -lt $all ] && echo $((all - n)) >> \"$stat.cut\"; fi; rm -f \"$one\"; ";
+        }
+        var cut = "if [ -e \"$stat.cut\" ]; then left=0; while read -r k; do left=$((left + k)); done < \"$stat.cut\"; "
+                + "echo \"" + Diff.STAT_TRUNCATED + "$left more files)\"; rm -f \"$stat.cut\"; fi; ";
         String script;
         if (statOnly) {
-            script = repos + each
-                    + "echo \"## $repo\"; git " + numstat + " \"$base\"" + pathspec + "; echo; "
-                    + "rm -f \"$idx\" ); done; echo ---";
+            script = repos + "stat=$(mktemp); " + each + stat
+                    + "rm -f \"$idx\" ); done; "
+                    + "cat \"$stat\"; " + cut + "echo ---; rm -f \"$stat\"";
         } else {
-            script = repos + "out=$(mktemp); stat=$(mktemp); " + each
-                    + "{ echo \"## $repo\"; git " + numstat + " \"$base\"" + pathspec + "; echo; } >> \"$stat\"; "
+            script = repos + "out=$(mktemp); stat=$(mktemp); " + each + stat
                     + "git diff --cached --src-prefix=a/ --dst-prefix=b/ \"$base\"" + pathspec + " >> \"$out\"; "
                     + "rm -f \"$idx\" ); done; "
-                    + "cat \"$stat\"; echo ---; "
+                    + "cat \"$stat\"; " + cut + "echo ---; "
                     + "if [ $(stat -c %s \"$out\") -gt " + maxBytes + " ]; then echo \"(too large: $(stat -c %s \"$out\") bytes)\"; "
                     + "else cat \"$out\"; fi; rm -f \"$out\" \"$stat\"";
         }
@@ -812,7 +841,7 @@ final class TaskScripts {
      * does), so no file name can forge a line; other names stay as they are.
      */
     static String diffForReading(String taskId, String path) {
-        return diff(taskId, path, Integer.MAX_VALUE, false, READABLE_NUMSTAT, DIFF_LIMIT_SECONDS);
+        return diff(taskId, path, Integer.MAX_VALUE, false, READABLE_NUMSTAT, Long.MAX_VALUE, DIFF_LIMIT_SECONDS);
     }
 
     /**

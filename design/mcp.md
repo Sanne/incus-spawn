@@ -240,6 +240,8 @@ Guest text (the instruction's first line, an agent's recent activity) is printed
 The coordinator's context is the scarce resource.
 `task_result` returns the report capped (`max_bytes`, default 16 KB) and the event tail only on request.
 `get_diff(stat)` is `git diff --numstat` plus `--shortstat` per repository, small and exact, which is what a coordinator needs to keep new dispatches from overlapping work in flight.
+Past a bound on its records (`TaskScripts.STAT_MAX_BYTES`), it lists only the whole records that fit and counts the files left out (`stat_truncated`, `files_left_out`), so a task that touched a vast tree still gets an answer, though no longer an exact one (#3281).
+The bound leaves room for the largest patch within what isx reads of a task script, which it refuses whole past its own cap.
 `ask` on `exec`, `task_result` and `get_diff` goes further.
 The text is produced in the instance and piped, there, into `claude -p --model <summary-model> --tools '' --no-session-persistence` in an empty directory with the question, and only the answer (plus what was read: lines and bytes) comes back.
 A fresh one-shot rather than the worker's session, which would spend the worker's context and inherit its framing; no tools, because the text is untrusted and may carry instructions; the default model is the alias `haiku`, so a template whose Claude Code maps models elsewhere (Vertex, Bedrock) is followed.

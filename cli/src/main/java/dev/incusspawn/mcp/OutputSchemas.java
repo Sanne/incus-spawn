@@ -276,6 +276,8 @@ final class OutputSchemas {
                 .string("patch", "The unified diff, unless stat or too large", false)
                 .integer("patch_bytes", null, false)
                 .bool("too_large", "The patch exceeded max_bytes and was left out", false)
+                .bool("stat_truncated", "The task touched too many files to list: repos holds only the first", false)
+                .integer("files_left_out", "Files touched but not listed in repos, when stat_truncated", false)
                 .object("answer", null, false, answer())
                 .build();
     }
