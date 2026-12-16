@@ -83,6 +83,8 @@ class ChatGptRouteTest {
     static volatile int refreshErrorStatus = 400;
     static volatile Map<String, String> refreshErrorHeaders = Map.of();
     static volatile boolean refreshAnswersEmpty;
+    /** Pads the refusal past the route's bound on what it reads of an answer. */
+    static volatile boolean refreshErrorOversized;
     /** The last backend request the stub answered: its body's length and its headers. */
     record Received(int bodyLength, io.vertx.core.MultiMap headers) {}
     static volatile Received lastBackend;
@@ -167,6 +169,7 @@ class ChatGptRouteTest {
         refreshErrorStatus = 400;
         refreshErrorHeaders = Map.of();
         refreshAnswersEmpty = false;
+        refreshErrorOversized = false;
         holdBackend = CompletableFuture.completedFuture(null);
         refreshHeads.clear();
         holdRefresh = CompletableFuture.completedFuture(null);
@@ -276,7 +279,8 @@ class ChatGptRouteTest {
                             resp.end("{}");
                         } else if (refreshError != null) {
                             refreshErrorHeaders.forEach(resp::putHeader);
-                            resp.setStatusCode(refreshErrorStatus).end("{\"error\":{\"code\":\"" + refreshError + "\"}}");
+                            resp.setStatusCode(refreshErrorStatus).end("{\"error\":{\"code\":\"" + refreshError + "\"}"
+                                    + (refreshErrorOversized ? ",\"pad\":\"" + "x".repeat(96 * 1024) + "\"" : "") + "}");
                         } else {
                             var fresh = mint(mintedTtlSeconds);
                             resp.end("{\"id_token\":\"" + fresh.idToken() + "\",\"access_token\":\"" + fresh.accessToken()
@@ -909,6 +913,30 @@ class ChatGptRouteTest {
     }
 
     @Test
+    void aLate401ForASupersededSessionLeavesTheNewSessionsThrottle() throws Exception {
+        var old = sessionId;
+        // A request with the old session's token, answered 401 only after a sign-in replaced the session
+        backendRefuses = true;
+        holdBackend = new CompletableFuture<>();
+        var late = CompletableFuture.supplyAsync(() -> uncheck(() ->
+                backend("POST", "/backend-api/codex/responses", accessPlaceholder(proofs().access()))));
+        Eventually.holdsWithin(Duration.ofMillis(5000), () -> !(seenOn("/backend-api/codex/responses").isEmpty()));
+        sessionId = store.create(ACCOUNT, mint(-10)).sessionId();
+        bind(SECRET, sessionId);
+        // Its answer leaves the new session inside the refresh window, so only the throttle keeps it off OpenAI
+        mintedTtlSeconds = 60;
+        assertEquals(200, refresh(proofs().refreshToken()).status());
+        assertEquals(1, refreshes.get());
+        holdBackend.complete(null);
+        assertEquals(401, late.get(15, TimeUnit.SECONDS).status());
+        assertTrue(proxy.chatGpt.refuses(ACCOUNT, old), "the old session's refusal was recorded");
+
+        var reply = refresh(proofs().refreshToken());
+        assertEquals(200, reply.status(), reply.body());
+        assertEquals(1, refreshes.get(), "the old session's 401 left the new session's throttle in place");
+    }
+
+    @Test
     void aWebSocketTheBackendRefusesLetsTheNextRefreshThrough() throws Exception {
         backendRefuses = true;
         upgrade(codexWebSocket());
@@ -1095,13 +1123,16 @@ class ChatGptRouteTest {
         assertEquals(1, refreshes.get());
     }
 
-    @Test
-    void aThrottledRefreshTellsCodexWhenToTryAgain() throws Exception {
+    /** {@code oversized}: a rate-limit page past the route's bound is still settled by its status. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aThrottledRefreshTellsCodexWhenToTryAgain(boolean oversized) throws Exception {
         sessionId = store.create(ACCOUNT, mint(-10)).sessionId();
         bind(SECRET, sessionId);
         refreshError = "rate_limit_exceeded";
         refreshErrorStatus = 429;
         refreshErrorHeaders = Map.of("Retry-After", "17", "X-RateLimit-Remaining-Requests", "0");
+        refreshErrorOversized = oversized;
 
         var reply = refresh(proofs().refreshToken());
         assertEquals(429, reply.status(), reply.body());
@@ -1109,6 +1140,7 @@ class ChatGptRouteTest {
         assertEquals("0", reply.headers().get("x-ratelimit-remaining-requests"));
         assertTrue(reply.body().contains("server_error"), "the proxy's own answer, which Codex classifies: " + reply.body());
         assertNull(proxy.authError, "nothing tells the user to sign in again");
+        assertNull(store.read(ACCOUNT).refreshing(), "a refusal rotated nothing: no interrupted refresh is on record");
     }
 
     @Test

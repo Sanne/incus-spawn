@@ -69,6 +69,9 @@ class GoogleAuthRouteTest {
     static volatile boolean dropTokenConnection;
     static volatile boolean oversizedTokenAnswer;
     static volatile boolean stallTokenAnswer;
+    /** While true, the stub holds each backend answer here until the test lets it go, as a 401. */
+    static volatile boolean holdBackendAnswers;
+    static final ConcurrentLinkedQueue<Runnable> heldBackendAnswers = new ConcurrentLinkedQueue<>();
 
     @BeforeAll
     static void start() throws Exception {
@@ -128,6 +131,8 @@ class GoogleAuthRouteTest {
         dropTokenConnection = false;
         oversizedTokenAnswer = false;
         stallTokenAnswer = false;
+        holdBackendAnswers = false;
+        heldBackendAnswers.clear();
         proxy.clearAuthError();
         proxy.googleAuth.forgetMinted();
         proxy.proofIdentifies = (remote, local) -> false;
@@ -221,19 +226,17 @@ class GoogleAuthRouteTest {
                 if (stallTokenAnswer) {
                     return;
                 }
-                if (oversizedTokenAnswer) {
-                    resp.end("{\"pad\":\"" + "x".repeat(96 * 1024) + "\"}");
-                    return;
-                }
                 if (tokenError != null) {
                     resp.setStatusCode(tokenErrorStatus).end("{\"error\":\"" + tokenError + "\",\"error_description\":\"stub\"}");
                     return;
                 }
                 var minted = real(mintedTtlSeconds);
+                // A valid answer, padded past the route's bound when the test asks for an oversized one
                 resp.end("{\"access_token\":\"" + minted.accessToken() + "\",\"expires_in\":" + mintedTtlSeconds
                         + (mintRefreshToken ? ",\"refresh_token\":\"" + minted.refreshToken() + "\"" : "")
                         + ",\"scope\":\"openid https://www.googleapis.com/auth/cloud-platform\",\"token_type\":\"Bearer\""
-                        + ",\"id_token\":\"" + idToken(mintedEmail) + "\"}");
+                        + ",\"id_token\":\"" + idToken(mintedEmail) + "\""
+                        + (oversizedTokenAnswer ? ",\"pad\":\"" + "x".repeat(96 * 1024) + "\"" : "") + "}");
                 return;
             }
             if (GoogleAccounts.TOKEN.equals(host) && req.path().equals("/revoke")) {
@@ -242,6 +245,11 @@ class GoogleAuthRouteTest {
             }
             if (GoogleAccounts.USERINFO.equals(host)) {
                 resp.setStatusCode(backendRefuses ? 401 : 200).end("{\"email\":\"" + mintedEmail + "\"}");
+                return;
+            }
+            if (holdBackendAnswers) {
+                var context = Vertx.currentContext();
+                heldBackendAnswers.add(() -> context.runOnContext(v -> resp.setStatusCode(401).end("{}")));
                 return;
             }
             resp.setStatusCode(backendRefuses ? 401 : 200).end("{\"ok\":true}");
@@ -868,6 +876,38 @@ class GoogleAuthRouteTest {
         assertEquals(200, token(form(refreshForm(GooglePlaceholders.refreshToken(digest())))).status());
         assertEquals(1, tokenRequests.get(), "the token still had time left, but the backend refused it");
         assertFalse(proxy.googleAuth.refuses(ACCOUNT, session.sessionId()));
+    }
+
+    @Test
+    void aLate401ForASupersededSessionLeavesTheNewSessionsThrottle() throws Exception {
+        var old = store.create(ACCOUNT, real(3600));
+        holdBackendAnswers = true;
+        var call = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            try {
+                return backend(GoogleAccounts.BACKEND, "POST", "/v1internal:loadCodeAssist",
+                        GooglePlaceholders.accessToken(digest())).status();
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        });
+        Eventually.await("the old session's call reached the backend", Duration.ofSeconds(5),
+                () -> !heldBackendAnswers.isEmpty());
+
+        // Signed in again while that call is in flight; the new session refreshes once, and its
+        // answer leaves it inside the refresh window, so only the throttle keeps it off Google
+        var current = store.create(ACCOUNT, real(-10));
+        assertNotEquals(old.sessionId(), current.sessionId());
+        mintedTtlSeconds = 60;
+        assertEquals(200, token(form(refreshForm(GooglePlaceholders.refreshToken(digest())))).status());
+        assertEquals(1, tokenRequests.get());
+
+        heldBackendAnswers.poll().run();
+        assertEquals(401, call.get(5, TimeUnit.SECONDS));
+        Eventually.await("the old session's refusal was recorded", Duration.ofSeconds(5),
+                () -> proxy.googleAuth.refuses(ACCOUNT, old.sessionId()));
+
+        assertEquals(200, token(form(refreshForm(GooglePlaceholders.refreshToken(digest())))).status());
+        assertEquals(1, tokenRequests.get(), "the old session's 401 left the new session's throttle in place");
     }
 
     @Test

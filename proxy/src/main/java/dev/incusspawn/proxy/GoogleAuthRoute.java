@@ -653,7 +653,7 @@ final class GoogleAuthRoute {
     /** Sends {@code body} to Google's token endpoint as the guest's request, less its credential headers. */
     private Future<Answer> send(HttpServerRequest req, Buffer body) {
         var options = new RequestOptions().setMethod(HttpMethod.POST).setHost(TOKEN).setPort(443).setURI("/token")
-                .setConnectTimeout(TOKEN_TIMEOUT_MILLIS).setIdleTimeout(TOKEN_TIMEOUT_MILLIS);
+                .setIdleTimeout(TOKEN_TIMEOUT_MILLIS);
         return proxy.upstream.requestWithAsyncDns(options).compose(upReq -> {
             proxy.upstream.copyBufferedRequestHeaders(req, upReq, TOKEN);
             upReq.headers().remove("Authorization");
@@ -663,6 +663,9 @@ final class GoogleAuthRoute {
             return upReq.send(body).compose(upResp -> {
                 proxy.upstream.throttles.answered(TOKEN, upResp.statusCode());
                 return Upstream.readBoundedBody(upResp, MAX_AUTH_RESPONSE_BYTES)
+                        // A refusal is settled by its status, however large its page
+                        .recover(e -> upResp.statusCode() == 200 ? Future.failedFuture(e)
+                                : Future.succeededFuture(Buffer.buffer()))
                         .map(b -> new Answer(upResp.statusCode(), b,
                                 upResp.statusCode() == 429 ? Upstream.retryHeaders(upResp.headers()) : List.of()));
             });
@@ -843,16 +846,18 @@ final class GoogleAuthRoute {
     }
 
     private void markRefused(SessionStore.Session<GoogleSessionStore.Tokens> session) {
-        var active = key(session);
-        pruneOtherSessions(session.account(), active);
-        refused.compute(active, (k, generations) -> {
+        refused.compute(key(session), (k, generations) -> {
             var marked = new java.util.HashSet<>(generations == null ? Set.of() : generations);
             marked.add(session.generation());
             return Set.copyOf(marked);
         });
     }
 
-    /** Drops state for superseded session IDs of {@code account}, e.g. after external {@code isx init}. */
+    /**
+     * Drops state for superseded session IDs of {@code account}, e.g. after external {@code isx init}.
+     * Only a refresh calls it, once {@code beginRefresh} confirmed {@code activeKey} is the current
+     * session: a late 401 for an old session must never clear the live one's marks or throttle.
+     */
     private void pruneOtherSessions(String account, String activeKey) {
         var prefix = account + ":";
         refused.keySet().removeIf(k -> k.startsWith(prefix) && !k.equals(activeKey));
