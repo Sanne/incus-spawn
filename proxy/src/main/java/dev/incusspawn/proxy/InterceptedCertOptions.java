@@ -74,6 +74,12 @@ final class InterceptedCertOptions implements KeyCertOptions {
      */
     enum Refusal { OFF_DOMAIN, SERVED_CAP, ON_DEMAND_CAP }
 
+    /**
+     * The key of a cap warning: its advice is the same whatever name hit the cap, so it is
+     * logged once a window, and a guest cycling names cannot fill the log with it.
+     */
+    private static final String ONCE_A_WINDOW = "";
+
     private final Map<Refusal, WarningWindow> refusalWarnings = new EnumMap<>(Refusal.class);
     private final LongSupplier clock;
     private final Consumer<String> warn;
@@ -167,7 +173,7 @@ final class InterceptedCertOptions implements KeyCertOptions {
         var name = serverName.toLowerCase(Locale.ROOT);
         // Racing callers can overshoot by a few; the bound only has to be finite.
         if (!served.contains(name) && served.size() >= maxServedNames) {
-            warnRefusal(Refusal.SERVED_CAP, name, "Refusing TLS handshake for '" + safeName(serverName)
+            warnRefusal(Refusal.SERVED_CAP, ONCE_A_WINDOW, "Refusing TLS handshake for '" + safeName(serverName)
                     + "': already serving "
                     + maxServedNames + " distinct names; reload the proxy to reset");
             return null;
@@ -181,9 +187,9 @@ final class InterceptedCertOptions implements KeyCertOptions {
         return factory;
     }
 
-    /** Logs {@code message} once per name and window of its reason (see {@link WarningWindow}). */
-    private void warnRefusal(Refusal reason, String name, String message) {
-        if (refusalWarnings.get(reason).shouldLog(String.valueOf(name), clock.getAsLong())) {
+    /** Logs {@code message} once per key and window of its reason (see {@link WarningWindow}). */
+    private void warnRefusal(Refusal reason, String key, String message) {
+        if (refusalWarnings.get(reason).shouldLog(key, clock.getAsLong())) {
             warn.accept(message);
         }
     }
@@ -203,7 +209,7 @@ final class InterceptedCertOptions implements KeyCertOptions {
         if (!isPreMinted(certName) && !store.isStored(certName)) {
             if (onDemandStored.incrementAndGet() > maxOnDemandCerts) {
                 onDemandStored.decrementAndGet();
-                warnRefusal(Refusal.ON_DEMAND_CAP, certName, "Refusing TLS handshake for '" + certName + "': " + maxOnDemandCerts
+                warnRefusal(Refusal.ON_DEMAND_CAP, ONCE_A_WINDOW, "Refusing TLS handshake for '" + certName + "': " + maxOnDemandCerts
                         + " on-demand certificates already stored; delete unneeded _wildcard.* files"
                         + " under ~/.config/incus-spawn/certs/ to make room");
                 return null;
