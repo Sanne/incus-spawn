@@ -6,6 +6,7 @@ import dev.incusspawn.config.Jjq;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.proxy.ProofToken;
 import dev.incusspawn.util.BuildOutput;
 import io.hyperfoil.tools.jjq.value.JqArray;
@@ -15,6 +16,7 @@ import io.hyperfoil.tools.jjq.value.JqValues;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -22,6 +24,7 @@ import java.util.regex.Pattern;
 
 public class ClaudeSetup implements ToolSetup {
     private static final Pattern SHA256_HEX = Pattern.compile("[a-fA-F0-9]{64}");
+    private static final Pattern SAFE_VERSION = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._+-]{0,63}");
 
     private static final String DOWNLOAD_BASE_URL = "https://downloads.claude.ai/claude-code-releases";
 
@@ -373,13 +376,10 @@ public class ClaudeSetup implements ToolSetup {
 
     void installBinary(Container c) {
         BuildOutput.stepStart("Installing Claude Code");
-        c.sh("mkdir -p /home/agentuser/.local/bin && " +
-                "chown -R agentuser:agentuser /home/agentuser/.local");
-
         try {
             var cache = downloadCache();
-            var version = Files.readString(
-                    cache.download(DOWNLOAD_BASE_URL + "/latest", null)).strip();
+            var version = validateVersion(Files.readString(
+                    cache.download(DOWNLOAD_BASE_URL + "/latest", null)).strip());
 
             var platform = detectPlatform(c.getArchitecture());
             var manifestJson = Files.readString(
@@ -390,21 +390,30 @@ public class ClaudeSetup implements ToolSetup {
             var cached = cache.download(binaryUrl, sha256);
 
             var versionBin = "/home/agentuser/.local/share/claude/versions/" + version;
-            c.sh("mkdir -p /home/agentuser/.local/share/claude/versions"
+            c.sh("mkdir -p /home/agentuser/.local/bin /home/agentuser/.local/share/claude/versions"
                     + " /home/agentuser/.local/state/claude/locks"
                     + " /home/agentuser/.cache/claude/staging");
-            c.filePush(cached.toString(), versionBin);
+            if (c.machineType() == MachineType.VM) {
+                YamlToolSetup.copyFileViaMount("claude", cached, versionBin, Path.of(versionBin).getParent(), c);
+            } else {
+                c.filePush(cached.toString(), versionBin);
+            }
             c.exec("chmod", "+x", versionBin);
-            c.sh("ln -sf " + versionBin + " /home/agentuser/.local/bin/claude");
-            c.sh("chown -R agentuser:agentuser"
-                    + " /home/agentuser/.local/share"
-                    + " /home/agentuser/.local/state"
-                    + " /home/agentuser/.cache");
+            c.sh("ln -sf -- " + Container.shellQuote(versionBin) + " /home/agentuser/.local/bin/claude");
+            c.chown("/home/agentuser/.local", "agentuser:agentuser");
+            c.chown("/home/agentuser/.cache", "agentuser:agentuser");
             BuildOutput.stepDone();
             BuildOutput.stepNote("Claude Code " + version);
         } catch (IOException e) {
             throw new RuntimeException("Failed to install Claude Code: " + e.getMessage(), e);
         }
+    }
+
+    static String validateVersion(String version) {
+        if (version == null || !SAFE_VERSION.matcher(version).matches() || version.contains("..")) {
+            throw new IllegalStateException("Unexpected Claude Code version from release feed: " + version);
+        }
+        return version;
     }
 
     static final String GCLOUD_STUB_PATH = "/usr/local/bin/gcloud";

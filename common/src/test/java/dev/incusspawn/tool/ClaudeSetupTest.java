@@ -801,4 +801,59 @@ class ClaudeSetupTest {
 
         assertNotEquals(0, runLinkSkills(home, tempDir.resolve("bin"), List.of(), agents));
     }
+
+    @Test
+    void validateVersionAcceptsReleaseStringsAndRejectsMetacharacters() {
+        assertEquals("2.1.12", ClaudeSetup.validateVersion("2.1.12"));
+        assertEquals("2.1.12-beta.1+build", ClaudeSetup.validateVersion("2.1.12-beta.1+build"));
+        assertThrows(IllegalStateException.class, () -> ClaudeSetup.validateVersion(""));
+        assertThrows(IllegalStateException.class, () -> ClaudeSetup.validateVersion("1.0; rm -rf /"));
+        assertThrows(IllegalStateException.class, () -> ClaudeSetup.validateVersion("../escape"));
+        assertThrows(IllegalStateException.class, () -> ClaudeSetup.validateVersion("1.0/2.0"));
+    }
+
+    /** A VM build stages the binary through a read-only disk, never a slow push over vsock. */
+    @Test
+    void installBinaryStagesTheBinaryThroughADiskOnAVm(@TempDir Path tempDir) throws IOException {
+        var incus = mock(IncusClient.class);
+        when(incus.machineType(CONTAINER)).thenReturn(dev.incusspawn.incus.MachineType.VM);
+        when(incus.getInstanceArchitecture(CONTAINER)).thenReturn("x86_64");
+        when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
+
+        new ClaudeSetup(releaseFeed(tempDir)).installBinary(Container.forBuildSteps(incus, CONTAINER));
+
+        verify(incus).deviceAdd(eq(CONTAINER), eq("dl-file-claude"), eq("disk"), any(String[].class));
+        verify(incus).shellExec(eq(CONTAINER), eq("sh"), eq("-c"),
+                contains("cp -- '/mnt/isx-download-file/claude' '/home/agentuser/.local/share/claude/versions/2.1.12'"));
+        verify(incus).deviceRemove(CONTAINER, "dl-file-claude");
+        verify(incus, never()).filePush(any(), any(), any());
+    }
+
+    @Test
+    void installBinaryPushesTheBinaryIntoAContainer(@TempDir Path tempDir) throws IOException {
+        var incus = mock(IncusClient.class);
+        when(incus.machineType(CONTAINER)).thenReturn(dev.incusspawn.incus.MachineType.CONTAINER);
+        when(incus.getInstanceArchitecture(CONTAINER)).thenReturn("x86_64");
+        when(incus.shellExec(anyString(), any(String[].class))).thenReturn(OK);
+
+        new ClaudeSetup(releaseFeed(tempDir)).installBinary(Container.forBuildSteps(incus, CONTAINER));
+
+        verify(incus).filePush(tempDir.resolve("claude").toString(), CONTAINER,
+                "/home/agentuser/.local/share/claude/versions/2.1.12");
+        verify(incus, never()).deviceAdd(any(), any(), any(), any(String[].class));
+    }
+
+    /** A download cache serving release 2.1.12 of Claude Code for linux-x64. */
+    private static DownloadCache releaseFeed(Path dir) throws IOException {
+        var checksum = "a".repeat(64);
+        var latest = java.nio.file.Files.writeString(dir.resolve("latest"), "2.1.12\n");
+        var manifest = java.nio.file.Files.writeString(dir.resolve("manifest.json"),
+                "{\"platforms\":{\"linux-x64\":{\"checksum\":\"" + checksum + "\"}}}");
+        var binary = java.nio.file.Files.writeString(dir.resolve("claude"), "binary");
+        var cache = mock(DownloadCache.class);
+        when(cache.download(endsWith("/latest"), isNull())).thenReturn(latest);
+        when(cache.download(endsWith("/2.1.12/manifest.json"), isNull())).thenReturn(manifest);
+        when(cache.download(endsWith("/2.1.12/linux-x64/claude"), eq(checksum))).thenReturn(binary);
+        return cache;
+    }
 }

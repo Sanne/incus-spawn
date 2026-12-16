@@ -336,9 +336,11 @@ public class OpencodeSetup implements ToolSetup {
         BuildOutput.stepStart("Configuring opencode");
         c.writeFile(CONFIG_PATH, configJson(resolvedParams));
         // Only opencode's own directory, and ~/.config itself, which writeFile may have created:
-        // the rest of ~/.config belongs to other tools and host resources
-        c.sh("chown agentuser:agentuser /home/agentuser/.config && chown -R agentuser:agentuser /home/agentuser/.config/opencode")
+        // the rest of ~/.config belongs to other tools and host resources. Use Container.chown so
+        // read-only host mounts inside ~/.config/opencode do not fail the step.
+        c.exec("chown", "agentuser:agentuser", "/home/agentuser/.config")
                 .assertSuccess("Failed to give agentuser opencode's config directory");
+        c.chown("/home/agentuser/.config/opencode", "agentuser:agentuser");
         BuildOutput.stepDone();
     }
 
