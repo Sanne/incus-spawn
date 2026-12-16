@@ -1862,6 +1862,62 @@ class BuildCommandTest {
         assertEquals(Map.of("x86_64", "tracked-vm-sha", "aarch64", "tracked-vm-sha"), base.vmSha256());
     }
 
+    /** Stops a build at its base image, once the download it asked for has been recorded. */
+    private static final class AtTheBaseImage extends RuntimeException {}
+
+    /** Builds {@code target} with {@code cmd}, stopping at its base image download. */
+    private static void buildToTheBaseImage(BuildCommand cmd, ImageDef target, Map<String, ImageDef> defs, Path tmp) {
+        InitCommandTest.withHome(tmp, () -> {
+            var incus = mock(IncusClient.class);
+            when(incus.scanSubvolumes()).thenReturn(Optional.empty());
+            when(incus.supportsVirtualMachines()).thenReturn(Optional.of(true));
+            cmd.incus = incus;
+            cmd.yes = true;
+            cmd.toolDefLoader = mock(ToolDefLoader.class);
+            doThrow(new AtTheBaseImage()).when(cmd).downloadAndAliasImage(anyString(), anyString(), any(), any(), any());
+            assertThrows(BuildCommand.BuildFailedException.class, () -> cmd.buildSingleImage(target, defs));
+        });
+    }
+
+    /**
+     * A child built as another machine type than its parent is built from scratch on its root's
+     * base image: the root's URL with the release the root tracks and that release's checksum,
+     * never the child's own empty tag and checksum.
+     */
+    @Test
+    void aTypeChangeBuildDownloadsTheRootsTrackedBaseImage(@TempDir Path tmp) {
+        var latest = new BaseImageReleases.Release("fedora-44-20261020", "2026-10-20", "sums", null);
+        var cmd = trackingAgainst(latest, new BaseImageReleases.Checksums(
+                Map.of("x86_64", "tracked-sha", "aarch64", "tracked-sha"), Map.of()));
+        var root = trackedRoot();
+        var child = def("tpl-child", "tpl-minimal");
+        child.setType("vm");
+
+        buildToTheBaseImage(cmd, child, Map.of("tpl-minimal", root, "tpl-child", child), tmp);
+
+        verify(cmd).downloadAndAliasImage("isx-base", root.getImageUrl(),
+                Map.of("x86_64", "tracked-sha", "aarch64", "tracked-sha"), "fedora-44-20261020", root);
+    }
+
+    /** A VM built from the root's vm_image_url still hears that its pinned base image has a newer release. */
+    @Test
+    void aVmBuildFromItsVmImageUrlWarnsOfAnOutdatedPin(@TempDir Path tmp) {
+        var root = trackedVmRoot();
+        root.setType("vm");
+        root.setPinned(true);
+        root.setImageTag("fedora-45-20260101");
+        var cmd = spy(new BuildCommand());
+
+        var recorded = dev.incusspawn.util.RecordingOutput.during(
+                () -> buildToTheBaseImage(cmd, root, Map.of("tpl-minimal", root), tmp));
+
+        assertTrue(recorded.events().stream().anyMatch(e -> e.kind() == dev.incusspawn.util.RecordingOutput.Kind.WARN
+                && e.msg().startsWith("Base image is pinned to fedora-45-20260101")), recorded.events().toString());
+        verify(cmd).downloadAndAliasImage(eq(BuildCommand.vmImageAlias("isx-base", root.getVmImageUrl())),
+                eq(root.getVmImageUrl()), any(), any(), eq(root));
+        verify(cmd, times(1)).downloadAndAliasImage(anyString(), anyString(), any(), any(), any());
+    }
+
     /** Asking Incus failing is not "the parent is not built": it is thrown, never read as current. */
     @Test
     void aParentThatCannotBeReadFailsTheCheck() {

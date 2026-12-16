@@ -353,7 +353,7 @@ So it applies to all definitions, trusted or not:
   With the digest no URL can be crafted to share another's file, so the files, partial files and locks of two URLs never meet.
   Renaming cost every user one download of each cached file; the files under the old names are deleted once nobody has written them for an hour.
 - **A build's downloads can start ahead of it** (#2411).
-  `BuildDownloads.plan` lists what a build of a template will download: the base image, a VM's disk image when it builds a VM, and each layer's tools' pinned downloads (`ToolSetup.pinnedDownloads`), down to the first layer already built.
+  `BuildDownloads.plan` lists what a build of a template will download: the base image, or for a VM whose root has a disk image that image alone, and each layer's tools' pinned downloads (`ToolSetup.pinnedDownloads`), down to the first layer already built.
   It lists only a file with a checksum at an `http(s)` URL, since a build downloads any other file again, and a `file://` base image is a local copy that gains nothing.
   It resolves a tracked base image as the build does, without its notes (`BuildCommand.trackedBaseImageQuietly`), so the two fetch the same release.
   `BackgroundDownloads` fetches that list into the cache on a daemon thread, one file at a time, and reports nothing, progress and failure alike, since a question may be on screen.

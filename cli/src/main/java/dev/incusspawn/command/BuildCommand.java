@@ -1999,23 +1999,24 @@ public class BuildCommand extends BaseCommand {
         var ancestors = ImageDef.ancestors(imageDef, defs);
         var rootDef = ancestors.isEmpty() ? imageDef : ancestors.get(ancestors.size() - 1);
         var base = resolveTrackedBaseImage(rootDef);
-        var ownBase = imageDef == rootDef ? base : BaseImage.of(imageDef);
         var image = rootDef.getImage();
         var machineType = activeBuild.machineType();
         var prebaked = false;
         var vmFromUrl = machineType == MachineType.VM && rootDef.getVmImageUrl() != null;
 
         if (vmFromUrl) {
-            // Prebaked VM disk image available — use it directly
+            // Prebaked VM disk image available: use it directly, without the container tarball
+            // the VM never boots, but still say when its pin has a newer release
             var vmAlias = vmImageAlias(rootDef.getImage(), rootDef.getVmImageUrl());
-            ensureBaseImage(imageDef, ownBase);
+            checkPinnedWarning(rootDef);
             downloadAndAliasImage(vmAlias, rootDef.getVmImageUrl(),
                     base.vmSha256(), base.vmTag(), rootDef);
             image = vmAlias;
             prebaked = true;
         } else {
-            ensureBaseImage(imageDef, ownBase);
-            prebaked = imageDef.getImageUrl() != null;
+            // The root's: a child built as another machine type than its parent starts from it too
+            ensureBaseImage(rootDef, base);
+            prebaked = rootDef.getImageUrl() != null;
 
             // Prebaked images are container format (.tar.xz) — VMs need a disk image.
             // Detect container-only images and fall back to the standard remote source.

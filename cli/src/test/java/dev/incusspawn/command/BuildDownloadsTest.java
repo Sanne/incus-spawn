@@ -44,15 +44,23 @@ class BuildDownloadsTest {
                 "the base image, then the farthest layer's tools first; another arch's and an unpinned download are not listed");
     }
 
+    /** A VM boots its disk image, so the container tarball it never imports is not fetched ahead either. */
     @Test
-    void aVmBuildFetchesItsDiskImageToo() {
+    void aVmBuildFetchesItsDiskImageAlone() {
         var root = base();
         root.setVmImageUrl("https://example.com/fedora-{tag}-{arch}-vm.tar.xz");
         root.setVmImageSha256(Map.of("x86_64", VM_X86));
 
-        assertEquals(List.of(
-                        new DownloadCache.Pinned("https://example.com/fedora-44-x86_64.tar.xz", SHA_X86),
-                        new DownloadCache.Pinned("https://example.com/fedora-44-x86_64-vm.tar.xz", VM_X86)),
+        assertEquals(List.of(new DownloadCache.Pinned("https://example.com/fedora-44-x86_64-vm.tar.xz", VM_X86)),
+                plan(root, Map.of("tpl-minimal", root), MachineType.VM, "x86_64", name -> false, loader(Map.of())));
+    }
+
+    /** A VM whose root has no disk image is built from the container image, so that one is fetched ahead. */
+    @Test
+    void aVmBuildWithoutADiskImageFetchesTheContainerImage() {
+        var root = base();
+
+        assertEquals(List.of(new DownloadCache.Pinned("https://example.com/fedora-44-x86_64.tar.xz", SHA_X86)),
                 plan(root, Map.of("tpl-minimal", root), MachineType.VM, "x86_64", name -> false, loader(Map.of())));
     }
 
