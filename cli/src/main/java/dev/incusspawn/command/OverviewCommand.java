@@ -113,12 +113,21 @@ public class OverviewCommand extends BaseCommand {
             return new Reading(log, Map.copyOf(all), pulls, merged);
         }
 
+        /** This reading with these instances' merged summaries, each removed whose value is null; others keep theirs. */
+        public Reading withMerges(Map<String, SessionMerge.Merged> merges) {
+            var all = new java.util.HashMap<>(merged);
+            merges.forEach((name, merge) -> {
+                if (merge == null) all.remove(name);
+                else all.put(name, merge);
+            });
+            return new Reading(log, guests, pulls, Map.copyOf(all));
+        }
+
         /** This reading with the instance's merged summary, or without one when {@code merge} is null. */
         public Reading withMerge(String name, SessionMerge.Merged merge) {
-            var all = new java.util.HashMap<>(merged);
-            if (merge == null) all.remove(name);
-            else all.put(name, merge);
-            return new Reading(log, guests, pulls, Map.copyOf(all));
+            var one = new java.util.HashMap<String, SessionMerge.Merged>();
+            one.put(name, merge);
+            return withMerges(one);
         }
 
         /**
