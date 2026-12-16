@@ -10,6 +10,7 @@ import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * When {@code isx templates edit} stops editing a file it left invalid. Before, the end of piped
@@ -32,8 +33,10 @@ class TemplatesEditLoopTest {
         return Files.writeString(images.resolve("tpl-copy.yaml"), "name: tpl-copy\nimage: images:fedora/44\n");
     }
 
+    private static final String EDITED = "image: images:fedora/44\n"; // what leavesItInvalid writes
+
     @Test
-    void theEndOfInputStopsEditingAndRemovesTheBrokenCopy() throws Exception {
+    void theEndOfInputStopsEditingAndSetsTheEditedCopyAside() throws Exception {
         var file = builtinCopy();
         var passes = new int[1];
         var prompts = new ScriptedPrompts(); // nothing scripted: the first read is the end of input
@@ -43,11 +46,13 @@ class TemplatesEditLoopTest {
 
         assertFalse(valid[0]);
         assertEquals(1, passes[0], "one pass, then the end of input stops it");
-        assertFalse(Files.exists(file), "the broken copy of a built-in is removed");
+        assertFalse(Files.exists(file), "the broken override is out of the loader's sight");
+        var aside = file.resolveSibling("tpl-copy.yaml.invalid");
+        assertEquals(EDITED, Files.readString(aside), "what the person wrote is kept");
     }
 
     @Test
-    void withNoTerminalToAskOnItStopsAndRemovesTheBrokenCopy() throws Exception {
+    void withNoTerminalToAskOnItStopsAndSetsTheEditedCopyAside() throws Exception {
         var file = builtinCopy();
         var passes = new int[1];
 
@@ -56,6 +61,34 @@ class TemplatesEditLoopTest {
 
         assertFalse(valid[0]);
         assertEquals(1, passes[0]);
-        assertFalse(Files.exists(file), "removed whichever way editing stops");
+        assertFalse(Files.exists(file), "set aside whichever way editing stops");
+        assertEquals(EDITED, Files.readString(file.resolveSibling("tpl-copy.yaml.invalid")));
+    }
+
+    @Test
+    void anEditorThatCannotStartRemovesTheUntouchedCopy() throws Exception {
+        var file = builtinCopy();
+        TemplatesCommand.Editor fails = f -> {
+            throw new java.io.IOException("no such editor");
+        };
+
+        var valid = new boolean[] {true};
+        RecordingOutput.during(() -> valid[0] = TemplatesCommand.editLoop(file, null, true, fails, () -> null));
+
+        assertFalse(valid[0]);
+        assertFalse(Files.exists(file), "the copy was never edited, so a rerun starts afresh");
+        assertFalse(Files.exists(file.resolveSibling("tpl-copy.yaml.invalid")), "nothing to keep");
+    }
+
+    @Test
+    void anAsideAlreadyThereIsNeverOverwritten() throws Exception {
+        var file = builtinCopy();
+        var earlier = Files.writeString(file.resolveSibling("tpl-copy.yaml.invalid"), "earlier\n");
+
+        RecordingOutput.during(() -> TemplatesCommand.editLoop(file, null, true, leavesItInvalid(new int[1]), () -> null));
+
+        assertEquals("earlier\n", Files.readString(earlier));
+        assertEquals(EDITED, Files.readString(file.resolveSibling("tpl-copy.yaml.invalid-2")));
+        assertTrue(Files.notExists(file));
     }
 }

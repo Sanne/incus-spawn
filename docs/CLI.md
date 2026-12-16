@@ -726,6 +726,10 @@ Edit a template definition in `$EDITOR`.
 It takes the template's exact name, as `isx build` and `isx branch` do.
 Editing a built-in template creates a user-level override of it.
 
+When you stop editing an override that is not valid, isx removes it only while it is still the unchanged copy of the built-in.
+Once you have edited it, isx moves it to `<name>.yaml.invalid`, or `<name>.yaml.invalid-2` when that name is taken.
+isx does not read that name, so the built-in is used meanwhile and your edits are kept.
+
 ```shell
 isx templates edit <name>
 ```

@@ -14,6 +14,7 @@ import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.config.TemplateFinding;
 import dev.incusspawn.config.TemplateReach;
 import dev.incusspawn.config.TemplateValidator;
+import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.tool.ToolDefLoader;
@@ -906,6 +907,8 @@ public class TemplatesCommand extends BaseCommand {
     /** {@link #editLoop} with its editor and where it asks to re-edit, which a test supplies. */
     static boolean editLoop(Path file, String originalName, boolean isBuiltinCopy, Editor editor,
                             java.util.function.Supplier<Prompts> reEdit) {
+        // What the built-in was copied as: only that is removed when editing stops, never an edit
+        var copy = isBuiltinCopy ? readOrNull(file) : null;
         while (true) {
             try {
                 int exitCode = editor.edit(file);
@@ -916,7 +919,7 @@ public class TemplatesCommand extends BaseCommand {
                 BuildOutput.error("Failed to launch editor '" + resolveEditor() + "': " + e.getMessage(),
                         "Set $EDITOR or $VISUAL to your preferred editor.");
                 if (isBuiltinCopy) {
-                    cleanup(file);
+                    abandonCopy(file, copy, originalName);
                 }
                 return false;
             } catch (InterruptedException e) {
@@ -940,7 +943,7 @@ public class TemplatesCommand extends BaseCommand {
             var prompts = reEdit.get();
             if (prompts == null || !askYesNo(prompts, "Re-edit?", true, false)) {
                 if (isBuiltinCopy) {
-                    cleanup(file);
+                    abandonCopy(file, copy, originalName);
                 }
                 return false;
             }
@@ -961,11 +964,46 @@ public class TemplatesCommand extends BaseCommand {
         }
     }
 
-    private static void cleanup(Path file) {
+    /**
+     * Removes the override isx copied from a built-in while it is still that copy; once edited,
+     * sets it aside where no build reads it, so what the person wrote is kept.
+     */
+    private static void abandonCopy(Path file, String copy, String name) {
+        if (copy != null && copy.equals(readOrNull(file))) {
+            try {
+                Files.deleteIfExists(file);
+                BuildOutput.step("Aborted. Override file removed.");
+                return;
+            } catch (IOException e) {
+                // Set aside instead
+            }
+        }
+        var fileName = file.getFileName().toString();
+        var template = name != null ? name
+                : fileName.endsWith(".yaml") ? fileName.substring(0, fileName.length() - ".yaml".length()) : fileName;
+        Path aside;
         try {
-            Files.deleteIfExists(file);
-            BuildOutput.step("Aborted. Override file removed.");
-        } catch (IOException ignored) {
+            aside = InvalidAside.move(file);
+        } catch (IOException e) {
+            // Kept in place rather than deleted: it holds the person's edits
+            BuildOutput.error("Could not move aside " + file + ", which is not valid: " + cell(e.getMessage()),
+                    "isx build refuses to run until you fix or delete that file.",
+                    "Fix it with: isx templates edit " + cell(template));
+            return;
+        }
+        // Deleted in the editor: there is nothing left to set aside, and nothing to report
+        if (aside == null) return;
+        BuildOutput.warn("Moved " + file + " to " + aside + ", since it is not valid.",
+                "isx does not read that name, so the built-in '" + cell(template) + "' is used meanwhile.",
+                "To go on editing, run: mv " + Container.shellQuote(aside.toString()) + " "
+                        + Container.shellQuote(file.toString()) + " && isx templates edit " + cell(template));
+    }
+
+    private static String readOrNull(Path file) {
+        try {
+            return Files.readString(file);
+        } catch (IOException e) {
+            return null;
         }
     }
 

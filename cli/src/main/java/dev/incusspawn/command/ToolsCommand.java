@@ -527,22 +527,11 @@ public class ToolsCommand extends BaseCommand {
          * to another tool, load and shadow that tool. What the person typed is kept.
          */
         private static void setAside(Path file) {
-            // Deleted in the editor: there is nothing left to set aside, and nothing to report
-            if (!Files.exists(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return;
-            var aside = file.resolveSibling(file.getFileName() + ".invalid");
+            Path aside;
             try {
-                // Never over another file: one that appears after the check is skipped like one before it
-                for (int i = 2; ; i++) {
-                    try {
-                        if (!Files.exists(aside, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-                            Files.move(file, aside);
-                            break;
-                        }
-                    } catch (java.nio.file.FileAlreadyExistsException taken) {
-                        // try the next name
-                    }
-                    aside = file.resolveSibling(file.getFileName() + ".invalid-" + i);
-                }
+                aside = InvalidAside.move(file);
+                // Deleted in the editor: there is nothing left to set aside, and nothing to report
+                if (aside == null) return;
             } catch (IOException e) {
                 // Deleted rather than left: a file left here could stop every build, or shadow another tool
                 try {
