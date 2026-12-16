@@ -126,6 +126,7 @@ public final class SshKeyManager {
                 // ssh-keygen refuses a key with a passphrase just as a corrupt one when it cannot ask,
                 // so such a key (one a person protected) is kept, with what makes it usable
                 String keyText;
+                var keySeen = HostFile.look(keyFile);
                 try {
                     keyText = new String(HostFile.readIfPresent(keyFile)
                             .orElseThrow(() -> HostFile.failure("read", keyFile, new java.nio.file.NoSuchFileException(keyFile.toString()))),
@@ -142,8 +143,9 @@ public final class SshKeyManager {
                 // regenerating, because containers already have the old public key
                 if (derivePublicKey()) return;
                 // ssh-keygen read the key and refused it (corrupt or incompatible): the one proof that lets
-                // it go, so a fresh pair can be made
-                Files.deleteIfExists(keyFile);
+                // it go, so a fresh pair can be made. Only the key that was read: one put in its place
+                // since, by a person or another isx, stays
+                HostFile.delete(keyFile).because("ssh-keygen read it and refused it as damaged", keySeen).ifPresent();
             }
 
             // As in derivePublicKey: an interrupted caller starts no ssh-keygen
@@ -152,6 +154,8 @@ public final class SshKeyManager {
             // Generate into a private temporary directory inside sshDir, then move the private key
             // and finally the public key into place so concurrent readers never observe partial keys
             // and ssh-keygen never prompts to overwrite.
+            // The public key isx deletes below is the one beside no private key, seen here
+            var pubSeen = HostFile.look(pubFile);
             Path tmpDir = Files.createTempDirectory(Environment.sshDir(), ".keygen-");
             Path tmpKey = tmpDir.resolve("id_ed25519");
             Path tmpPub = tmpDir.resolve("id_ed25519.pub");
@@ -179,7 +183,14 @@ public final class SshKeyManager {
 
                 // A public key without its private key belongs to no pair: it goes first, so no reader
                 // sees the new private key beside it
-                Files.deleteIfExists(pubFile);
+                try {
+                    HostFile.delete(pubFile).because("its private key is gone, so it belongs to no pair", pubSeen).ifPresent();
+                } catch (HostFile.Failure changed) {
+                    // Another isx made a pair meanwhile, which only a lock that degraded lets happen:
+                    // that pair is kept and used, as when its key wins createOnce below
+                    if (!HostFile.isAbsent(keyFile)) return;
+                    throw changed;
+                }
                 // Made once and synced: the key is never put over one that appeared meanwhile, which
                 // only a lock that degraded lets happen, and a power loss never leaves it empty
                 if (!HostFile.at(keyFile).durable().notFollowingLinks().ownerOnly()
@@ -194,9 +205,9 @@ public final class SshKeyManager {
                 // Durable too: an empty public key would count as present and be handed to every instance
                 HostFile.at(pubFile).durable().notFollowingLinks().readable().replace(Files.readAllBytes(tmpPub));
             } finally {
-                try { Files.deleteIfExists(tmpKey); } catch (IOException ignoredCleanup) {}
-                try { Files.deleteIfExists(tmpPub); } catch (IOException ignoredCleanup) {}
-                try { Files.deleteIfExists(tmpDir); } catch (IOException ignoredCleanup) {}
+                HostFile.delete(tmpKey).madeHere().quietly();
+                HostFile.delete(tmpPub).madeHere().quietly();
+                HostFile.delete(tmpDir).madeHere().quietly();
             }
 
             // The path is for a log, not for the person setting up (#2528)
@@ -953,12 +964,9 @@ public final class SshKeyManager {
             var name = p.getFileName().toString();
             try {
                 if (name.startsWith(".keygen-") && Files.isDirectory(p, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-                    try (var inside = Files.list(p)) {
-                        for (var f : inside.toList()) Files.deleteIfExists(f);
-                    }
-                    Files.deleteIfExists(p);
+                    HostFile.delete(p).insideOwnDirectory().tree();
                 } else if (name.startsWith(".id_ed25519.pub.") && name.endsWith(".tmp")) {
-                    Files.deleteIfExists(p);
+                    HostFile.delete(p).insideOwnDirectory().ifPresent();
                 }
             } catch (IOException e) {
                 // Left for a later run; the new key is staged in a directory of its own

@@ -1,6 +1,5 @@
 package dev.incusspawn.command;
 
-import dev.incusspawn.FileTrees;
 import dev.incusspawn.Platform;
 import dev.incusspawn.RuntimeServices;
 import dev.incusspawn.Environment;
@@ -8,6 +7,7 @@ import dev.incusspawn.lifecycle.ProxyOnlyAcl;
 import dev.incusspawn.proxy.ProxyConfig;
 import dev.incusspawn.proxy.ProxyService;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.HostFile;
 import dev.incusspawn.vm.VmManager;
 import org.aesh.command.CommandDefinition;
 import org.aesh.command.CommandResult;
@@ -244,7 +244,7 @@ public class ResetCommand extends BaseCommand {
                         }
                         BuildOutput.stepStart("Deleting " + info.path());
                         try {
-                            FileTrees.deleteGivingOwnerWrite(info.path(), keepNow);
+                            HostFile.delete(info.path()).insideOwnDirectory().treeGivingOwnerWrite(keepNow);
                             BuildOutput.stepDone();
                         } catch (Exception e) {
                             BuildOutput.stepFail(e.getMessage());

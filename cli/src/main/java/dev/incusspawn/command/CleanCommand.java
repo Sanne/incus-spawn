@@ -15,6 +15,7 @@ import org.aesh.command.CommandResult;
 import org.aesh.command.option.Option;
 
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.HostFile;
 
 import java.io.IOException;
 import java.nio.file.FileVisitResult;
@@ -247,7 +248,7 @@ public class CleanCommand extends BaseCommand {
             if (dnfCache != null) dnfCache.delete();
             for (var info : infos) {
                 // A killed build's extraction beside the download cache may hold read-only directories
-                FileTrees.deleteGivingOwnerWrite(info.path, keep);
+                HostFile.delete(info.path).insideOwnDirectory().treeGivingOwnerWrite(keep);
             }
             if (!infos.isEmpty()) {
                 long total = infos.stream().mapToLong(i -> i.size).sum();

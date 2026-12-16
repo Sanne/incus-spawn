@@ -123,14 +123,14 @@ final class ConfigBackup {
             if (Files.size(file) == 0) throw new IOException("tar wrote an empty archive");
         } catch (IOException e) {
             // Only the file this call created: one that was already there is not ours to remove
-            if (created) Files.deleteIfExists(file);
+            if (created) HostFile.delete(file).madeHere().ifPresent();
             BuildOutput.stepBreak();
             // A HostFile.Failure names the file and the command that fixes it
             var why = e instanceof HostFile.Failure ? e.getMessage() + " So"
                     : "the backup " + file + " could not be written (" + e.getMessage() + "), so";
             throw new IOException(why + " nothing was deleted. Pass --no-backup to go on without one.", e);
         } finally {
-            if (archive != null) Files.deleteIfExists(archive);
+            if (archive != null) HostFile.delete(archive).madeHere().ifPresent();
         }
         BuildOutput.stepDone();
     }
