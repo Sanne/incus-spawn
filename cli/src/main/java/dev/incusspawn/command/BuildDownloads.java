@@ -16,9 +16,9 @@ import java.util.function.Predicate;
 
 /**
  * What a build of a template will download into the host's download cache, so it can be fetched
- * ahead of the build (#2411, {@link dev.incusspawn.tool.BackgroundDownloads}): the base image, for
- * a VM its disk image too, then each layer's tools' pinned downloads, in the order the build
- * fetches them.
+ * ahead of the build (#2411, {@link dev.incusspawn.tool.BackgroundDownloads}): the base image, or
+ * for a VM whose root has a {@code vm_image_url} that disk image alone, then each layer's tools'
+ * pinned downloads, in the order the build fetches them.
  *
  * <p>Only what the build would reuse is listed: a file with a checksum, at an {@code http(s)} URL.
  * A {@code file://} base image is a local copy that gains nothing from being fetched ahead.
@@ -55,9 +55,11 @@ final class BuildDownloads {
         if (fromScratch) {
             var root = layers.getLast();
             var base = baseImage.apply(root);
-            add(planned, root.getImageUrl(), base.tag(), base.sha256(), arch);
-            if (machineType == MachineType.VM) {
+            // A VM boots its disk image and never imports the container tarball (BuildCommand.buildFromScratch)
+            if (machineType == MachineType.VM && root.getVmImageUrl() != null) {
                 add(planned, root.getVmImageUrl(), base.vmTag(), base.vmSha256(), arch);
+            } else {
+                add(planned, root.getImageUrl(), base.tag(), base.sha256(), arch);
             }
         }
         // Farthest layer first, as the build sets them up
