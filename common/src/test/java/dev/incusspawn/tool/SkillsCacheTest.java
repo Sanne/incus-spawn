@@ -106,6 +106,28 @@ class SkillsCacheTest {
     }
 
     @Test
+    void aTreeThatIsNotUtf8IsRefusedNotReadWithReplacementCharacters() throws Exception {
+        try (var github = new FakeGitHub("o/r").file(ORM + "SKILL.md", "ORM")
+                .file("notes/" + FakeGitHub.INVALID_UTF8 + ".md", "elsewhere")) {
+            var cache = new SkillsCache(temp, github.apiBase(), github.rawBase());
+            assertThrows(java.nio.charset.CharacterCodingException.class,
+                    () -> cache.fetch("o/r", "hibernate-orm", HttpClient.newHttpClient()));
+        }
+    }
+
+    @Test
+    void aRefThatIsNotUtf8KeepsThePreviousSnapshot() throws Exception {
+        try (var github = new FakeGitHub("o/r").file(ORM + "SKILL.md", "old")) {
+            var cache = new SkillsCache(temp, github.apiBase(), github.rawBase());
+            var http = HttpClient.newHttpClient();
+            cache.fetch("o/r", "hibernate-orm", http);
+            github.moveHeadWithUnavailableTree(FakeGitHub.INVALID_UTF8, 200);
+            var installed = cache.fetch("o/r", "hibernate-orm", http).get("hibernate-orm");
+            assertEquals("old", Files.readString(installed.resolve("SKILL.md")));
+        }
+    }
+
+    @Test
     void warmedDirectoryWorksOfflineWithItsAssets() throws Exception {
         SkillsCache cache;
         var http = HttpClient.newHttpClient();
