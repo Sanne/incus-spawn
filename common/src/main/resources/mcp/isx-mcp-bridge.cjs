@@ -71,6 +71,8 @@ async function* texts(response) {
 
 const discard = async (response) => { if (response.body) await response.body.cancel().catch(() => {}); };
 
+const shutdown = new AbortController();
+
 function post(message) {
   const headers = {
     'Content-Type': 'application/json',
@@ -80,7 +82,7 @@ function post(message) {
   if (sessionId) headers['Mcp-Session-Id'] = sessionId;
   if (protocolVersion) headers['MCP-Protocol-Version'] = protocolVersion;
   // A redirect would carry the secret header to another origin
-  return fetch(url, { method: 'POST', headers, body: JSON.stringify(message), redirect: 'error' });
+  return fetch(url, { method: 'POST', headers, body: JSON.stringify(message), redirect: 'error', signal: shutdown.signal });
 }
 
 /** The server ended our session (another client initialized, or it restarted): initialize again, with what agy sent the first time. */
@@ -171,9 +173,15 @@ rl.on('line', (line) => {
   run.finally(() => pending.delete(run));
 });
 rl.on('close', async () => {
-  await Promise.allSettled([...pending]);
+  const grace = setTimeout(() => shutdown.abort(), 5000);
+  grace.unref();
+  try {
+    await Promise.allSettled([...pending]);
+  } finally {
+    clearTimeout(grace);
+  }
   if (sessionId) {
-    try { await fetch(url, { method: 'DELETE', headers: { 'Mcp-Session-Id': sessionId, ...credentialHeaders() }, redirect: 'error' }); } catch (e) { /* ending anyway */ }
+    try { await fetch(url, { method: 'DELETE', headers: { 'Mcp-Session-Id': sessionId, ...credentialHeaders() }, redirect: 'error', signal: AbortSignal.timeout(2000) }); } catch (e) { /* ending anyway */ }
   }
   process.exit(0);
 });

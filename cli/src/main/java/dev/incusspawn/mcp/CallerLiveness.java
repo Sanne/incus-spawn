@@ -45,6 +45,9 @@ final class CallerLiveness implements Predicate<SessionId> {
         var known = answers.get(session.toString());
         if (known != null && now - known.at() < REMEMBER.toNanos()) return known.alive();
         var alive = mayCall(session);
+        if (answers.size() >= 256) {
+            answers.values().removeIf(a -> now - a.at() >= REMEMBER.toNanos());
+        }
         answers.put(session.toString(), new Answer(alive, now));
         return alive;
     }

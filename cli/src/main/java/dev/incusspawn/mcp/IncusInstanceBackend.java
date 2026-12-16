@@ -267,6 +267,8 @@ final class IncusInstanceBackend implements InstanceBackend {
         if (lock.isEmpty()) throw inUse(name);
         try (var held = lock.get()) {
             InstanceDestroyer.deleteHeld(incus, name);
+            vmBootsHoldingSecret.remove(name);
+            bootsUnread.remove(name);
         }
     }
 
@@ -455,12 +457,17 @@ final class IncusInstanceBackend implements InstanceBackend {
             var found = InstanceLifecycle.giveSecretIfMissing(incus, name, instance, dev.incusspawn.util.BuildOutput.bound());
             var asked = instance.pathText("last_used_at", "");
             if (found == InstanceLifecycle.BootSecret.UNREAD) {
+                if (bootsUnread.size() >= 1024) {
+                    long now = nanoClock.getAsLong();
+                    bootsUnread.values().removeIf(u -> now - u.askedAt() >= UNREAD_RETRY.toNanos());
+                }
                 bootsUnread.put(name, new UnreadBoot(asked, nanoClock.getAsLong()));
                 return;
             }
             bootsUnread.remove(name);
             if (found == InstanceLifecycle.BootSecret.HELD
                     && IncusClient.machineType(instance) == dev.incusspawn.incus.MachineType.VM) {
+                if (vmBootsHoldingSecret.size() >= 1024) vmBootsHoldingSecret.clear();
                 vmBootsHoldingSecret.put(name, asked);
             }
         } catch (IncusException e) {

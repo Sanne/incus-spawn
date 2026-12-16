@@ -537,8 +537,8 @@ final class McpTools {
         if (agent.supportsModelPreflight()) {
             modelCheck.require(instance, template, account, model);
         } else {
-            var err = new ByteArrayOutputStream();
-            if (backend.exec(instance, agent.probe(), null, new ByteArrayOutputStream(), err) != 0)
+            if (backend.exec(instance, agent.probe(), null, java.io.OutputStream.nullOutputStream(),
+                    java.io.OutputStream.nullOutputStream()) != 0)
                 throw new ToolError(ToolError.Code.REFUSED, agent.probeRefusal(instance));
         }
     }
@@ -1090,8 +1090,14 @@ final class McpTools {
         // The client gave up on this call: stop the command rather than leave it running
         // unowned. From a virtual thread, as it takes seconds and cancellation arrives on the
         // protocol reader.
-        ctx.onCancel(() -> Thread.startVirtualThread(() ->
-                backend.exec(name, ExecScript.kill(runId), null, null, null)));
+        ctx.onCancel(() -> Thread.startVirtualThread(() -> {
+            try {
+                backend.exec(name, ExecScript.kill(runId), null, java.io.OutputStream.nullOutputStream(),
+                        java.io.OutputStream.nullOutputStream());
+            } catch (RuntimeException e) {
+                McpLog.log("could not cancel exec in " + name + ": " + e.getMessage());
+            }
+        }));
         var progress = !ctx.wantsProgress() ? null : Thread.startVirtualThread(() -> {
             try {
                 while (true) {
@@ -1164,15 +1170,15 @@ final class McpTools {
 
     /** Ask about {@code producer} after the caller has checked {@link #requireAsk}. */
     private AskScript.Answer ask(String instance, String producer, boolean mergeStderr, String stdin, String question) {
-        var out = new ByteArrayOutputStream();
-        var err = new ByteArrayOutputStream();
+        var out = new TailBuffer(Math.max(AskScript.ANSWER_LIMIT + 4096, 256 * 1024));
+        var err = new TailBuffer(64 * 1024);
         var exit = backend.exec(instance, AskScript.build(producer, mergeStderr, question, summaryModel()),
                 stdin == null ? null : new ByteArrayInputStream(stdin.getBytes(StandardCharsets.UTF_8)), out, err);
         if (exit != 0) {
             throw new ToolError(ToolError.Code.UNAVAILABLE, "could not ask about it in " + instance + " (exit " + exit + "): "
-                    + err.toString(StandardCharsets.UTF_8).strip());
+                    + err.text().strip());
         }
-        return AskScript.parse(out.toString(StandardCharsets.UTF_8));
+        return AskScript.parse(out.text());
     }
 
     private static JqObject answer(AskScript.Answer answer) {
@@ -1353,7 +1359,7 @@ final class McpTools {
                         if (agent != DelegateAgent.CLAUDE && prompt.skill() != null) {
                             var skillPath = "$HOME/.agents/skills/" + prompt.skill() + "/SKILL.md";
                             if (backend.exec(instance, TaskScripts.isReadableFile(skillPath), null,
-                                    new ByteArrayOutputStream(), new ByteArrayOutputStream()) != 0)
+                                    java.io.OutputStream.nullOutputStream(), java.io.OutputStream.nullOutputStream()) != 0)
                                 throw new ToolError(ToolError.Code.REFUSED, agent.label + " skill '" + prompt.skill()
                                         + "' is not installed at " + skillPath + "; rebuild the template with that skill.");
                         }

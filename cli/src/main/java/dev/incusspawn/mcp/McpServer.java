@@ -81,16 +81,22 @@ final class McpServer {
      * and given a moment to wind down; their responses have nowhere to go.
      */
     void run() throws IOException {
-        byte[] line;
-        while ((line = transport.read()) != null) {
-            handle(line);
-        }
-        inFlight.values().forEach(ToolContext::cancel);
-        workers.shutdown();
         try {
-            workers.awaitTermination(10, TimeUnit.SECONDS);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+            byte[] line;
+            while ((line = transport.read()) != null) {
+                handle(line);
+            }
+        } finally {
+            inFlight.values().forEach(ToolContext::cancel);
+            workers.shutdown();
+            try {
+                if (!workers.awaitTermination(10, TimeUnit.SECONDS)) {
+                    workers.shutdownNow();
+                }
+            } catch (InterruptedException e) {
+                workers.shutdownNow();
+                Thread.currentThread().interrupt();
+            }
         }
     }
 
