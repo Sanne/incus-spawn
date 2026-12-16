@@ -15,15 +15,19 @@ record Diff(String text, JqObject structured) {
 
     private static final String TOO_LARGE = "(too large: ";
 
+    /** Starts the line that ends a stat cut short, then the count of files left out ({@link TaskScripts#STAT_MAX_BYTES}). */
+    static final String STAT_TRUNCATED = "(stat truncated: ";
+
     static Diff parse(String out, boolean statOnly) {
         var repos = JqArray.arrayBuilder();
         var node = JqObject.builder(2);
-        if (!out.startsWith("## ") && !out.startsWith("---\n")) {
+        if (!out.startsWith("## ") && !out.startsWith("---\n") && !out.startsWith(STAT_TRUNCATED)) {
             // No repository recorded: the script says so in a sentence.
             return new Diff(out.strip(), node.put("repos", repos.build()).build());
         }
         var text = new StringBuilder(out.length());
         int pos = 0;
+        int lastShortstat = -1; // where the last repository's total ends in the text
         while (out.startsWith("## ", pos)) {
             var eol = out.indexOf('\n', pos);
             if (eol < 0) eol = out.length();
@@ -54,9 +58,32 @@ record Diff(String text, JqObject structured) {
                 files.add(file.build());
             }
             pos++; // the empty line that ends the repository
-            if (count > 0) text.append(shortstat(count, added, deleted)).append('\n');
+            if (count > 0) {
+                text.append(shortstat(count, added, deleted));
+                lastShortstat = text.length();
+                text.append('\n');
+            } else {
+                lastShortstat = -1;
+            }
             repo.put("files", files.build());
             repos.add(repo.build());
+        }
+        if (out.startsWith(STAT_TRUNCATED, pos)) {
+            var eol = out.indexOf('\n', pos);
+            if (eol < 0) eol = out.length();
+            var line = out.substring(pos, eol);
+            text.append(line).append('\n');
+            pos = eol + 1;
+            node.put("stat_truncated", true);
+            // Only the last repository listed can have been cut short: its total is of what is listed.
+            if (lastShortstat >= 0) text.insert(lastShortstat, " (of the files listed)");
+            try {
+                node.put("files_left_out", Long.parseLong(line.substring(STAT_TRUNCATED.length(), line.indexOf(' ', STAT_TRUNCATED.length()))));
+            } catch (RuntimeException e) {
+                // the count is for the reader; without it the stat is still cut short
+            }
+        } else {
+            node.put("stat_truncated", false);
         }
         text.append("---\n");
         if (out.startsWith("---\n", pos)) pos += 4;
