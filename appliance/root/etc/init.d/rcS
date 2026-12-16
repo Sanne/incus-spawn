@@ -138,7 +138,22 @@ dbus-daemon --system --nofork &
 #-- lxcfs (required by Incus for /proc virtualization) --#
 mkdir -p /var/lib/lxcfs
 lxcfs -p /run/lxcfs.pid /var/lib/lxcfs > /var/log/lxcfs.log 2>&1 &
-while [ ! -f /run/lxcfs.pid ]; do sleep 0.01; done
+LXCFS_PID=$!
+lxcfs_waited=0
+while [ ! -f /run/lxcfs.pid ]; do
+    if ! kill -0 "$LXCFS_PID" 2>/dev/null; then
+        echo "incus-spawn: lxcfs exited before writing /run/lxcfs.pid" >&2
+        break
+    fi
+    # About 30 s: incusd looks for lxcfs only when it starts, so a slow boot gets time, but a
+    # lxcfs that never mounts must not hang the boot.
+    lxcfs_waited=$((lxcfs_waited + 1))
+    if [ "$lxcfs_waited" -ge 3000 ]; then
+        echo "incus-spawn: timed out waiting for /run/lxcfs.pid" >&2
+        break
+    fi
+    sleep 0.01
+done
 
 #-- Incus daemon --#
 incusd &
@@ -166,7 +181,9 @@ fi
 # loop as proof that a node here is attached to anything. Code that needs the
 # *real* console reads console= from /proc/cmdline; see incus-spawn-diag.
 for dev in ttyS0 hvc0 ttyAMA0; do
-    [ -c "/dev/$dev" ] && echo "$dev::respawn:/sbin/getty -L 115200 $dev linux" >> /etc/inittab
+    if [ -c "/dev/$dev" ] && ! grep -q "^$dev::" /etc/inittab 2>/dev/null; then
+        echo "$dev::respawn:/sbin/getty -L 115200 $dev linux" >> /etc/inittab
+    fi
 done
 kill -HUP 1
 
