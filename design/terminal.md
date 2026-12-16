@@ -752,6 +752,7 @@ A guest whose work could not be read is read again on entering the tab, but not 
 A call the log records after a guest read started counts as not yet read, since the reading may not show what came of it, so the watch reads that guest again.
 A working agent's sessions change at every read, so the merged summary is never in the cache after a watch read.
 So the watch asks the model to merge an instance at most once per `Tui.OVERVIEW_FRESH`, and only for the instance the preview shows.
+A merge it skips is owed, and is asked once that interval has passed, though the agent made no call since.
 What this gives up: while the agent works, its merged summary may be up to that old, beside a WORK column that is current.
 A failure that lasts, such as an unreadable config, is said once, until that part works again or `r` asks for everything.
 GitHub is never asked again by the watch for the same pull requests, answered or not.

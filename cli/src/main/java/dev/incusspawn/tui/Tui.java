@@ -523,10 +523,17 @@ public class Tui {
     /**
      * A merge the selected instance's preview may ask for (#2241): its read, the merger made
      * with that read's config, and the step the merger gave, whose call is not made until the
-     * instance is selected with the preview showing.
+     * instance is selected with the preview showing. One the watch queued so soon after the last
+     * model call for the instance waits until {@code notBefore} (#3290); null asks at once.
      */
     private record PendingMerge(long read, dev.incusspawn.command.SessionMerge.Merger merger, InstanceInfo instance,
-                                dev.incusspawn.command.GuestRead guest, dev.incusspawn.command.SessionMerge.Step step) {}
+                                dev.incusspawn.command.GuestRead guest, dev.incusspawn.command.SessionMerge.Step step,
+                                java.time.Instant notBefore) {}
+
+    /** Whether the merge may be asked for now. */
+    private boolean due(PendingMerge pending) {
+        return pending != null && (pending.notBefore() == null || !overviewClock.get().isBefore(pending.notBefore()));
+    }
 
     /** The merges not asked for yet, by instance name. */
     private final java.util.Map<String, PendingMerge> pendingMerges = new java.util.concurrent.ConcurrentHashMap<>();
@@ -549,7 +556,8 @@ public class Tui {
     /** How many sessions the preview says are being merged for {@code name}: waiting for its turn or asked; 0 for none. */
     int mergingSessions(String name) {
         var pending = pendingMerges.get(name);
-        if (pending != null) return pending.step().sessions();
+        // One owed for later is not being merged yet: the summary shown stays
+        if (due(pending)) return pending.step().sessions();
         var now = mergingNow.get();
         return name.equals(now) ? mergingCount : 0;
     }
@@ -660,14 +668,21 @@ public class Tui {
      */
     private void mergePreviewed() {
         var name = previewed;
-        if (name == null || !pendingMerges.containsKey(name) || !mergingNow.compareAndSet(null, name)) return;
-        var pending = pendingMerges.remove(name);
-        if (pending == null) {
-            mergingNow.set(null);
-            return;
+        if (name == null || !due(pendingMerges.get(name)) || !mergingNow.compareAndSet(null, name)) return;
+        // Taken only while due: one owed for later is never removed and put back, which could
+        // bring back an entry a read dropped in between
+        PendingMerge taken;
+        while (true) {
+            taken = pendingMerges.get(name);
+            if (!due(taken)) {
+                mergingNow.set(null);
+                return;
+            }
+            if (pendingMerges.remove(name, taken)) break;
         }
+        var pending = taken;
         mergingCount = pending.step().sessions();
-        mergeAskedAt.put(name + " " + OverviewCommand.incarnation(pending.instance()), overviewClock.get());
+        mergeAskedAt.put(mergeKey(pending.instance()), overviewClock.get());
         needsRepaint.set(true);
         overviewMergeExecutor.execute(() -> {
             try {
@@ -3625,6 +3640,8 @@ public class Tui {
     private void watchOverview() {
         // o stays set on a tab without the instance table, where nobody sees its columns
         if (!liveRefreshEnabled || !overviewShown() || !view.shows(Panel.INSTANCES)) return;
+        // A merge the watch owes the previewed instance is asked once it is due, read or no read
+        mergePreviewed();
         long now = System.currentTimeMillis();
         if (now - lastOverviewWatchMs < overviewWatchMs) return;
         long started = overviewReads.get();
@@ -3703,7 +3720,10 @@ public class Tui {
             // its merge would spend a model call on sessions no row shows
             var incarnations = new java.util.HashMap<String, String>();
             rows.forEach(i -> incarnations.put(i.name(), OverviewCommand.incarnation(i)));
-            pendingMerges.entrySet().removeIf(e -> stopped.containsKey(e.getKey()) || reread.contains(e.getKey())
+            // A merge the watch owes stays while the watch reads its guest again: a read that fails
+            // would otherwise drop it, and the watch does not read that guest again
+            pendingMerges.entrySet().removeIf(e -> stopped.containsKey(e.getKey())
+                    || (reread.contains(e.getKey()) && !(why == OverviewRead.WATCH && e.getValue().notBefore() != null))
                     || !incarnations.containsKey(e.getKey())
                     || !java.util.Objects.equals(incarnations.get(e.getKey()), OverviewCommand.incarnation(e.getValue().instance())));
             guests.forEach(i -> pending.add(i.name()));
@@ -3752,7 +3772,11 @@ public class Tui {
                             if (overviewReads.get() != read) return;
                             worked.forEach(i -> {
                                 pending.add(i.name());
-                                pendingMerges.remove(i.name());
+                                // A merge the watch owes stays, as in the read's own guests
+                                var waiting = pendingMerges.get(i.name());
+                                if (waiting != null && !(why == OverviewRead.WATCH && waiting.notBefore() != null)) {
+                                    pendingMerges.remove(i.name(), waiting);
+                                }
                             });
                             overviewReadingOf += worked.size();
                         }
@@ -3857,11 +3881,14 @@ public class Tui {
             warnOnce("guests", "Could not read the instances' work: " + e.getMessage());
             // Read again when the overview is shown again, but a failure that lasts is not retried
             // by every watch: every guest of this read is marked read, not well
-            for (var i : running) {
-                guestFresh.put(i.name(), new GuestFresh(OverviewCommand.incarnation(i), KeptReads.lastUsed(i), now, false));
-            }
+            // A later read may have read them well since, so only the latest read marks them
             synchronized (overviewLock) {
-                if (overviewReads.get() == read) running.forEach(i -> overviewPending.remove(i.name()));
+                if (overviewReads.get() == read) {
+                    for (var i : running) {
+                        guestFresh.put(i.name(), new GuestFresh(OverviewCommand.incarnation(i), KeptReads.lastUsed(i), now, false));
+                        overviewPending.remove(i.name());
+                    }
+                }
             }
             needsRepaint.set(true);
         }
@@ -3911,12 +3938,17 @@ public class Tui {
                     });
                 } else if (watched && recentlyAsked(row, now)) {
                     // A working agent's sessions change at every read, so the watch would ask the
-                    // model again every few seconds: the summary shown stays until the next is due
-                    finishGuest(read, done);
+                    // model again every few seconds: the merge is owed, and the watch's tick asks
+                    // it once OVERVIEW_FRESH has passed since the last, the summary shown staying until then
+                    var notBefore = mergeAskedAt.get(mergeKey(row)).plus(OVERVIEW_FRESH);
+                    finishGuest(read, () -> {
+                        pendingMerges.put(name, new PendingMerge(read, merger, row, guest, step, notBefore));
+                        done.run();
+                    });
                 } else {
                     // Only the latest read queues: an older one's entry would outlive the refresh
                     finishGuest(read, () -> {
-                        pendingMerges.put(name, new PendingMerge(read, merger, row, guest, step));
+                        pendingMerges.put(name, new PendingMerge(read, merger, row, guest, step, null));
                         mergeStandsIn.remove(name);
                         done.run();
                     });
@@ -3943,8 +3975,13 @@ public class Tui {
 
     /** Whether the model was asked to merge this incarnation of the instance less than {@link #OVERVIEW_FRESH} before {@code now}. */
     private boolean recentlyAsked(InstanceInfo row, java.time.Instant now) {
-        var asked = mergeAskedAt.get(row.name() + " " + OverviewCommand.incarnation(row));
+        var asked = mergeAskedAt.get(mergeKey(row));
         return asked != null && now.isBefore(asked.plus(OVERVIEW_FRESH));
+    }
+
+    /** The key of {@link #mergeAskedAt}: an instance's name and incarnation. */
+    private static String mergeKey(InstanceInfo row) {
+        return row.name() + " " + OverviewCommand.incarnation(row);
     }
 
     /** Waits for {@code thread}; an interrupt ends the wait and is kept. */
