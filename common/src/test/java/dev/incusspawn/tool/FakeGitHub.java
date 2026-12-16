@@ -68,6 +68,9 @@ public final class FakeGitHub implements AutoCloseable {
 
     public FakeGitHub tagNames(String commit) { tagNames = commit; return this; }
 
+    /** In the tree's and the ref's answers, each {@link #INVALID_UTF8} is the byte 0xff, which no UTF-8 text holds. */
+    public static final String INVALID_UTF8 = "~0xff~";
+
     public void moveHeadWithUnavailableTree(String commit, int status) {
         head = commit;
         treeStatus = status;
@@ -85,12 +88,12 @@ public final class FakeGitHub implements AutoCloseable {
         } else if (path.equals(api + "/git/tags/" + TAG_OBJECT)) {
             send(exchange, "{\"object\":{\"type\":\"commit\",\"sha\":\"" + tagNames + "\"}}");
         } else if (path.equals(api + "/git/ref/heads/main")) {
-            send(exchange, "{\"object\":{\"type\":\"commit\",\"sha\":\"" + head + "\"}}");
+            send(exchange, withInvalidUtf8("{\"object\":{\"type\":\"commit\",\"sha\":\"" + head + "\"}}"));
         } else if (path.equals(api + "/git/trees/" + head) && treeStatus != 200) {
             exchange.sendResponseHeaders(treeStatus, -1);
             exchange.close();
         } else if (path.equals(api + "/git/trees/" + COMMIT) && "recursive=1".equals(query)) {
-            send(exchange, tree());
+            send(exchange, withInvalidUtf8(tree()));
         } else if (path.startsWith("/raw/" + repo + "/" + COMMIT + "/")) {
             var file = java.net.URLDecoder.decode(path.substring(path.indexOf('/', ("/raw/" + repo + "/").length()) + 1),
                     StandardCharsets.UTF_8);
@@ -122,8 +125,27 @@ public final class FakeGitHub implements AutoCloseable {
         return "{\"sha\":\"" + COMMIT + "\",\"tree\":[" + String.join(",", entries) + "],\"truncated\":false}";
     }
 
-    private static void send(HttpExchange exchange, String json) throws IOException {
+    /** {@code json}'s UTF-8, with the byte 0xff in place of each {@link #INVALID_UTF8}. */
+    private static byte[] withInvalidUtf8(String json) {
         var bytes = json.getBytes(StandardCharsets.UTF_8);
+        var marker = INVALID_UTF8.getBytes(StandardCharsets.UTF_8);
+        var out = new java.io.ByteArrayOutputStream();
+        for (int i = 0; i < bytes.length; i++) {
+            if (java.util.Arrays.equals(bytes, i, Math.min(bytes.length, i + marker.length), marker, 0, marker.length)) {
+                out.write(0xff);
+                i += marker.length - 1;
+            } else {
+                out.write(bytes[i]);
+            }
+        }
+        return out.toByteArray();
+    }
+
+    private static void send(HttpExchange exchange, String json) throws IOException {
+        send(exchange, json.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void send(HttpExchange exchange, byte[] bytes) throws IOException {
         exchange.getResponseHeaders().set("Content-Type", "application/json");
         exchange.sendResponseHeaders(200, bytes.length);
         try (var out = exchange.getResponseBody()) { out.write(bytes); }

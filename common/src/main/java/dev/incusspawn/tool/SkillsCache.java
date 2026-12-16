@@ -106,22 +106,30 @@ public class SkillsCache {
         var request = request(repo, "/git/ref/heads/" + branch);
         var newline = previous == null ? -1 : previous.indexOf('\n');
         if (newline > 0) request.header("If-None-Match", previous.substring(0, newline));
-        HttpResponse<String> response;
+        HttpResponse<byte[]> response;
         String snapshot;
         try {
-            response = http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+            response = http.send(request.build(), HttpResponse.BodyHandlers.ofByteArray());
             if (response.statusCode() == 304 && previous != null) return previous.substring(newline + 1);
             if (response.statusCode() == 404) return null;
             requireSuccess(response, repo);
-            var ref = Jjq.parseForeign(response.body(), "GitHub's ref for " + branch).path("object");
+            io.hyperfoil.tools.jjq.value.JqValue ref;
+            try {
+                ref = Jjq.parseForeign(response.body(), "GitHub's ref for " + branch).path("object");
+            } catch (IllegalArgumentException e) {
+                // Malformed or not UTF-8: a failed refresh like any other, so a cached tree still serves
+                throw new IOException(e.getMessage(), e);
+            }
             var commit = ref.pathText("sha", "");
             if (!"commit".equals(ref.pathText("type", "")) || PinnedSkills.commitProblem(commit) != null) {
                 throw new IOException("Invalid branch commit for " + repo);
             }
             var tree = http.send(request(repo, "/git/trees/" + commit + "?recursive=1").build(),
-                    HttpResponse.BodyHandlers.ofString());
+                    HttpResponse.BodyHandlers.ofByteArray());
             requireSuccess(tree, "tree for " + commit);
-            snapshot = commit + "\n" + tree.body();
+            // Decoded strictly, as the ref is parsed: invalid UTF-8 is refused, never read as U+FFFD
+            snapshot = commit + "\n" + java.nio.charset.StandardCharsets.UTF_8.newDecoder()
+                    .decode(java.nio.ByteBuffer.wrap(tree.body()));
         } catch (IOException e) {
             if (previous == null) throw e;
             BuildOutput.warn("Could not refresh " + repo + " on " + branch + ", so the build uses its cached tree.",
