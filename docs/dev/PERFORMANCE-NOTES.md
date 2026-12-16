@@ -2905,15 +2905,16 @@ What one line cost before the change, about 1,040 ns, the parse timed with jjq 0
 | Reading its fields and the rest | about 340 ns |
 
 `EventLogReader.time` now reads the shape `Instant.toString` writes and leaves any other text to `Instant.parse`.
-The build timed as after also read the model line's four counts once each, where they were read twice.
-That second change reached `main` on its own, before this one, so reading the time directly accounts for only part of the difference below; how much was not timed.
+The per-line figures above were taken before the model line's four counts were read once each instead of twice, a change that reached `main` on its own, first.
+So the read below times reading the time directly alone: `main` at `e2b9f199` against the same commit with it, measured 2026-12-16 on the same machine (OpenJDK 25.0.5.1).
+The file was generated in the same shape: 56,357 lines in 16 MiB, 94% of them model calls, a line 298 bytes on average.
+Each figure is the median of 30 reads after 20 warm-up ones, one JVM per run, the two builds alternating.
 
-| `EventLogReader.read` of the 16 MiB file | Before | After |
+| `EventLogReader.read` of the 16 MiB file | `main` | With the change |
 |---|---|---|
-| Two runs | 89.4 and 92.3 ms | 53.6 and 54.7 ms |
+| Three runs | 81.4, 78.9 and 79.2 ms | 49.2, 52.6 and 48.2 ms |
 
-Both builds read the same result from the file.
-A log with its four older files full is five such files, so by these figures a first read of it goes from about 450 ms to about 270 ms; that read was not timed.
+A log with its four older files full is five such files, so by these figures a first read of it goes from about 400 ms to about 250 ms; that read was not timed.
 
 Other ways to read a line were timed with jjq 0.3.0, which isx did not use at the time.
 The 0.2.4 it used has the first two rows and the cursor, and no compiled keys, no query over bytes and no `JqDocument`.
