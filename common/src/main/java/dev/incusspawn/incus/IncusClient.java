@@ -2117,7 +2117,8 @@ public class IncusClient {
             }
             var resp = http.requestAndWait("DELETE", "/1.0/instances/" + name, null);
             if (!resp.isSuccess()) throw new IncusException("Failed to delete " + name);
-            cleanupStaleVolumes(name, pools.keySet());
+            var volumeType = "virtual-machine".equals(meta.pathText("type", "")) ? "virtual-machine" : "container";
+            cleanupStaleVolumes(name, volumeType, pools.keySet());
         } finally {
             accountingAfterDelete(accounting);
         }
@@ -2489,11 +2490,11 @@ public class IncusClient {
         }
     }
 
-    private void cleanupStaleVolumes(String instanceName, Collection<String> pools) {
+    private void cleanupStaleVolumes(String instanceName, String volumeType, Collection<String> pools) {
         try {
             for (var poolName : pools) {
                 var volPath = "/1.0/storage-pools/" + poolName
-                        + "/volumes/container/" + instanceName;
+                        + "/volumes/" + volumeType + "/" + instanceName;
                 var volResp = http().get(volPath);
                 if (volResp.isSuccess()) {
                     var delResp = http().requestAndWait("DELETE", volPath, null);
