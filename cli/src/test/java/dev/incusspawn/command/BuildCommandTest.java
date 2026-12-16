@@ -3609,4 +3609,45 @@ class BuildCommandTest {
                     () -> "systemctl reset-failed should run after waitForSystemd: " + execs);
         });
     }
+
+    @Test
+    void mergeToolsReplacesReconfiguredAncestorToolSoSetEnvDoesNotConflict() {
+        var setup = new ToolSetup() {
+            @Override
+            public String name() {
+                return "tool";
+            }
+
+            @Override
+            public List<dev.incusspawn.config.EnvEntry> envEntries(Map<String, String> parameters) {
+                return List.of(dev.incusspawn.config.EnvEntry.set("TEST_TOOL_MODEL", parameters.getOrDefault("model", "base")));
+            }
+
+            @Override
+            public String verifyCommand(Map<String, String> parameters) {
+                return "test -x /usr/local/bin/tool";
+            }
+
+            @Override
+            public void install(Container container, Map<String, String> parameters) {}
+        };
+        var parentTool = new BuildTools.ResolvedTool("tool", setup, Map.of("model", "base"), false);
+        var childTool = new BuildTools.ResolvedTool("tool", setup, Map.of("model", "child"), true);
+
+        var merged = BuildCommand.mergeTools(List.of(parentTool), List.of(childTool));
+        assertEquals(1, merged.size());
+        assertEquals("child", merged.getFirst().parameters().get("model"));
+
+        var incus = mock(IncusClient.class);
+        var ok = new IncusClient.ExecResult(0, "", "");
+        when(incus.shellExec(eq("test"), any(String[].class))).thenReturn(ok);
+        when(incus.execInContainer(eq("test"), eq("agentuser"), anyString())).thenReturn(ok);
+        var container = Container.forBuildSteps(incus, "test");
+        var def = new ImageDef();
+        def.setName("tpl-child");
+
+        assertDoesNotThrow(() -> GuestProvisioning.writeEnvFile(container, def, Map.of("tpl-child", def), merged, "tpl-child"));
+        GuestProvisioning.verifyTools(container, merged, true);
+        verify(incus).execInContainer("test", "agentuser", "test -x /usr/local/bin/tool");
+    }
 }

@@ -1877,8 +1877,7 @@ public class BuildCommand extends BaseCommand {
         enablePackageRepos(flushes, container, imageDef, toolResolution.effective(), toolResolution.ancestors(), defs);
         installAllPackages(flushes, container, imageDef, toolResolution.effective(), toolResolution.ancestors(), defs);
 
-        var allTools = new ArrayList<>(toolResolution.ancestors());
-        allTools.addAll(toolResolution.effective());
+        var allTools = mergeTools(toolResolution.ancestors(), toolResolution.effective());
         // Install hooks can authenticate (gh derives the Git identity here). A login must already
         // see each tool's placeholder, so the delivered proof profile can replace it.
         writeEnvFile(container, imageDef, defs, allTools, canonicalName);
@@ -1924,6 +1923,25 @@ public class BuildCommand extends BaseCommand {
                 identityStamps, null);
 
         stopBuild(buildName, started);
+    }
+
+    /**
+     * Merges a child layer's resolved tools onto the tools inherited from earlier layers.
+     * Reconfiguring an ancestor's tool replaces its earlier entry in place so the effective
+     * list carries each tool once with its newest parameters instead of emitting duplicate
+     * {@code SET} environment entries or verification checks.
+     */
+    static List<ResolvedTool> mergeTools(List<ResolvedTool> prior, List<ResolvedTool> layer) {
+        if (prior.isEmpty()) return List.copyOf(layer);
+        if (layer.isEmpty()) return List.copyOf(prior);
+        var byName = new LinkedHashMap<String, ResolvedTool>(prior.size() + layer.size());
+        for (var tool : prior) {
+            byName.put(tool.name(), tool);
+        }
+        for (var tool : layer) {
+            byName.put(tool.name(), tool);
+        }
+        return List.copyOf(byName.values());
     }
 
     /** What the template's whole chain and its tools ask dnf to install. */
@@ -2143,7 +2161,7 @@ public class BuildCommand extends BaseCommand {
         // Root-first, so each layer's packages, tools, repos and skills are applied in order.
         var chain = ImageDef.chain(imageDef, defs);
 
-        var allTools = new ArrayList<ResolvedTool>();
+        List<ResolvedTool> allTools = List.of();
         var projectTools = SkillInstaller.ProjectTools.of(toolDefLoader);
         var trust = new GuestProvisioning.TrustBinding(container);
         for (var layer : chain) {
@@ -2155,7 +2173,7 @@ public class BuildCommand extends BaseCommand {
             enablePackageRepos(flushes, container, layer, toolResolution.effective(), toolResolution.ancestors(), defs);
             installAllPackages(flushes, container, layer, toolResolution.effective(), toolResolution.ancestors(), defs);
 
-            allTools.addAll(toolResolution.effective());
+            allTools = mergeTools(allTools, toolResolution.effective());
             writeEnvFile(container, imageDef, defs, allTools, canonicalName);
             runToolSetup(container, toolResolution, ImageDef.resolveAccounts(imageDef, defs));
             maskServices(container, layer);
@@ -2170,7 +2188,7 @@ public class BuildCommand extends BaseCommand {
         updateAntigravityTrust(container, imageDef, defs);
         var identityStamps = settleIdentities(container, imageDef, defs, started.inheritedIdentities());
         writeEnvFile(container, imageDef, defs, allTools, canonicalName);
-        verifyTools(container, allTools);
+        GuestProvisioning.verifyTools(container, allTools, true);
         // As in buildFromParent: once, over every layer's tools, after every layer's repos.
         McpServerRegistration.register(container, imageDef, defs, allTools);
         GuestProvisioning.markClaudeAutocompactNoticeShown(container);
