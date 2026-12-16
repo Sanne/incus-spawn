@@ -74,6 +74,9 @@ class InterceptedCertOptionsLimitsTest {
         var warnings = new ArrayList<String>();
         var mapper = new InterceptedCertOptions(ca, new CertStore(ca), DOMAINS, 0, 2, now::get, warnings::add)
                 .keyManagerFactoryMapper(null);
+        assertNull(mapper.apply("x0.example.org"));
+        assertNull(mapper.apply("X0.Example.ORG"));
+        assertEquals(1, warnings.size(), "case variants of a name are one name");
         for (int i = 0; i <= WarningWindow.LIMIT; i++) {
             assertNull(mapper.apply("x" + i + ".example.org"));
         }
