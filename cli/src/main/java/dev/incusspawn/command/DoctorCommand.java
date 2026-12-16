@@ -2150,9 +2150,10 @@ public class DoctorCommand extends BaseCommand {
         }
         var detail = "(" + result.oldSubnet() + " overlaps host route: " + result.conflictingRoute() + ")";
         if (result.newSubnet() == null) {
-            return Finding.warn("Bridge subnet conflict", detail, new Remediation(
-                    "Host routes overlap every subnet isx would move the bridge to ("
-                            + BridgeSubnetCheck.candidateRange() + "); free one, then re-run 'isx doctor'", false, null));
+            // The same words as isx init's stop (#3294): what holds the subnets, and what frees one
+            var why = new ArrayList<>(BridgeSubnetCheck.noFreeSubnet(result));
+            why.add("Free one of them, then re-run 'isx doctor'");
+            return Finding.warn("Bridge subnet conflict", detail, new Remediation(String.join(" ", why), false, null));
         }
         return Finding.warn("Bridge subnet conflict", detail, new Remediation(
                 "Move the bridge to " + result.newSubnet() + ", migrate instances to it (running ones are"

@@ -4,6 +4,7 @@ import dev.incusspawn.Environment;
 import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.FirewallDetector.DetectionResult;
 import dev.incusspawn.util.OutputFormat;
+import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.RecordingOutput;
 import io.hyperfoil.tools.jjq.value.JqValues;
 import org.junit.jupiter.api.Test;
@@ -510,9 +511,9 @@ class InitPlanTest {
                 .client();
         init.routes = List.of("10.1.0.0/20 dev eth0");
         var plan = init.host().planStorageAndNetwork();
-        assertEquals(List.of("Move the bridge from 10.1.2.1/24 to 172.20.0.1/24, off the route 10.1.0.0/20 dev eth0, and the instances on it"),
+        assertEquals(List.of("Move the bridge from 10.1.2.1/24 to 172.16.0.1/24, off the route 10.1.0.0/20 dev eth0, and the instances on it"),
                 plan.changes().stream().map(InitPlan.Change::what).toList());
-        // With every subnet the step would move it to taken, it only warns, and the plan does not call the step done
+        // With every subnet the step would move it to taken, it stops init, and the plan does not call the step done
         var taken = new java.util.ArrayList<>(List.of("10.1.0.0/20 dev eth0"));
         for (int i = 0; i < 256; i++) taken.add("172." + (16 + i / 16) + "." + (i % 16 * 16) + ".0/20 dev vpn0");
         taken.add("172.16.0.0/12 dev vpn0");
@@ -522,6 +523,30 @@ class InitPlanTest {
         var stuck = init.host().planStorageAndNetwork();
         assertEquals(InitPlan.State.PENDING, stuck.state());
         assertTrue(stuck.changes().getFirst().what().endsWith("yourself: no free subnet was found"), stuck.changes().toString());
+    }
+
+    /**
+     * With every subnet the bridge could move to taken, init stops at the bridge rather than
+     * building on an overlap that can cut the host off from its VPN's DNS, and says what holds
+     * the subnets (#3294).
+     */
+    @Test
+    void aBridgeWithNoFreeSubnetStopsInitAndNamesWhatHoldsThem(@TempDir Path root) {
+        var init = init(root);
+        init.routes = List.of("10.0.0.0/8 dev wt0 table 7120",
+                "172.16.0.0/16 dev br-0123456789ab proto kernel scope link src 172.16.0.1 linkdown");
+        var output = new RecordingOutput();
+        try (var bound = BuildOutput.bind(output)) {
+            var stopped = assertThrows(IllegalStateException.class, () -> init.host().checkBridgeSubnet());
+            assertTrue(stopped.getMessage().contains("10.0.0.0/8 dev wt0 table 7120"), stopped.getMessage());
+        }
+        var warning = output.events(RecordingOutput.Kind.WARN).getFirst();
+        var text = String.join("\n", warning.details());
+        assertTrue(text.contains("DNS included, so isx init stopped before building anything"), text);
+        assertTrue(text.contains("NetBird holds 1 route, which isx cannot move: 10.0.0.0/8 dev wt0 table 7120."), text);
+        assertTrue(text.contains("'docker network prune'"), text);
+        assertFalse(text.contains("incus network"), text);
+        assertEquals(GATEWAY + "/24", init.incus.networkConfigGet("incusbr0", "ipv4.address"), "the bridge stays where it was");
     }
 
     /** On a host without copy-on-write, the run creates the cow pool and then moves the profile's root disk to it. */

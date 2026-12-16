@@ -169,6 +169,7 @@ Measurements, with the conditions they were taken under, are in [docs/dev/PERFOR
   - Adding to the TUI
 - [Network](design/network.md)
   - Network Modes
+  - The bridge's subnet stays off the host's routes
   - DNS: static resolv.conf + bridge dnsmasq
 - [The MITM TLS proxy](design/proxy.md)
   - Credential isolation via MITM TLS proxy
