@@ -189,10 +189,13 @@ public class BuildCommand extends BaseCommand {
     private volatile boolean savedFailureSummary;
     private volatile boolean savedHostReport;
 
-    /** A running build; {@code removeDevices} takes its host resources off before it is kept, whoever fails it. */
+    /**
+     * A running build; {@code removeDevices} takes its host resources off before it is kept, whoever
+     * fails it, and answers the devices it left attached.
+     */
     record ActiveBuild(String tempName, String canonicalName, MachineType machineType, Exception cause,
-                       FailureHandling failure, Runnable removeDevices) {
-        ActiveBuild(String tempName, String canonicalName, MachineType machineType, Runnable removeDevices) {
+                       FailureHandling failure, Supplier<List<String>> removeDevices) {
+        ActiveBuild(String tempName, String canonicalName, MachineType machineType, Supplier<List<String>> removeDevices) {
             this(tempName, canonicalName, machineType, null, new FailureHandling(), removeDevices);
         }
 
@@ -1054,8 +1057,10 @@ public class BuildCommand extends BaseCommand {
         var build = new ActiveBuild(tempName, canonicalName, effectiveMachineType(imageDef), () -> {
             try {
                 var failedHostResources = HostResourceSetup.collectEffective(imageDef, defs);
-                HostResourceSetup.removeBuildDevices(incus, tempName, failedHostResources);
-            } catch (Exception ignored) {}
+                return HostResourceSetup.removeBuildDevices(incus, tempName, failedHostResources);
+            } catch (Exception ignored) {
+                return List.<String>of();
+            }
         });
         activeBuild = build;
         buildLog = BuildLog.open(canonicalName, verbose);
@@ -1343,8 +1348,8 @@ public class BuildCommand extends BaseCommand {
     private void handleFailure(ActiveBuild build, String errorLine, Exception cause) {
         try {
             if (!reportBuildFailure(build.tempName(), build.canonicalName(), errorLine, cause)) return;
-            build.removeDevices().run();
-            promoteToFailedInstance(build.tempName(), build.canonicalName(), build.machineType());
+            var attached = build.removeDevices().get();
+            promoteToFailedInstance(build.tempName(), build.canonicalName(), build.machineType(), attached);
         } finally {
             build.failure().done();
         }
@@ -1565,7 +1570,9 @@ public class BuildCommand extends BaseCommand {
     /** What a build container carries from its first request until its build has succeeded (#936). */
     static final Map<String, String> BUILDING = Map.of(Metadata.UNTRUSTED_LINEAGE, Metadata.UNTRUSTED_BUILDING);
 
-    private void promoteToFailedInstance(String buildName, String canonicalName, MachineType machineType) {
+    /** {@code attached} names the host-resource devices the running build could not detach. */
+    private void promoteToFailedInstance(String buildName, String canonicalName, MachineType machineType,
+                                         List<String> attached) {
         var promotedName = canonicalName + "-failed-build";
         try {
             // First, so a promotion that stops part way does not leave an instance skipping flushes (#2861)
@@ -1580,6 +1587,8 @@ public class BuildCommand extends BaseCommand {
             }
             // A running instance's device removal can fail where a stopped one's does not (#2817)
             if (cacheHeld) cacheHeld = !detached(() -> incus.deviceRemove(buildName, DnfCacheDevice.NAME));
+            // Likewise the host resources: their guest mounts went with the stop, so no unmount
+            var hostMounted = !attached.isEmpty() && !detached(() -> incus.devicesRemoveAll(buildName, attached));
             incus.rename(buildName, promotedName);
             // A person may use it, so the commands run in it flush to disk again
             if (!preloadCleared) GuestFlushes.clearPreload(incus, promotedName);
@@ -1598,6 +1607,9 @@ public class BuildCommand extends BaseCommand {
             if (cacheHeld) {
                 details.add("It still holds the shared DNF cache, which 'isx clean dnf' cannot delete until this instance is destroyed.");
             }
+            if (hostMounted) {
+                details.add("It still has host resources attached: " + shown(String.join(", ", attached)) + ".");
+            }
             details.add("'isx destroy " + shown(promotedName) + "' deletes it.");
             // A warning, like the failure it follows: the instance to inspect is where to look next
             BuildOutput.warn("isx kept the failed build as the instance " + shown(promotedName)
@@ -1608,7 +1620,7 @@ public class BuildCommand extends BaseCommand {
         }
     }
 
-    /** Whether {@code detach} removed the DNF cache device without failing. */
+    /** Whether {@code detach} removed its devices without failing. */
     private static boolean detached(Runnable detach) {
         try {
             detach.run();

@@ -3651,4 +3651,70 @@ class BuildCommandTest {
         GuestProvisioning.verifyTools(container, merged, true);
         verify(incus).execInContainer("test", "agentuser", "test -x /usr/local/bin/tool");
     }
+
+    /**
+     * A device the running build could not detach is detached again once the instance is
+     * stopped, and only that one: the stopped guest has no mount left to unmount.
+     */
+    @Test
+    void failedBuildRetriesOnlyTheStillAttachedDevicesAfterForceStop(@TempDir Path tmp) {
+        InitCommandTest.withHome(tmp, () -> {
+            var incus = mock(IncusClient.class);
+            when(incus.instanceMetadataOrThrow("tpl-minimal-rebuilding")).thenReturn(instance("container", Map.of()));
+            when(incus.getInstanceStatus("tpl-minimal-rebuilding")).thenReturn("Running");
+            when(incus.scanSubvolumes()).thenReturn(Optional.empty());
+            when(incus.supportsVirtualMachines()).thenReturn(Optional.of(true));
+            doThrow(new IncusException("device busy"))
+                    .doNothing()
+                    .when(incus).devicesRemoveAll(eq("tpl-minimal-rebuilding"), anyCollection());
+            var cmd = spy(new BuildCommand());
+            cmd.incus = incus;
+            cmd.yes = true;
+            doThrow(new IncusException("Failed to install packages")).when(cmd).buildInto(any(), any(), anyString());
+            var imageDef = new ImageDef();
+            imageDef.setName("tpl-minimal");
+            imageDef.setHostResources(List.of(new ImageDef.HostResource("~/a", "/opt/a", "overlay")));
+
+            assertThrows(BuildCommand.BuildFailedException.class,
+                    () -> cmd.buildSingleImage(imageDef, Map.of("tpl-minimal", imageDef)));
+
+            @SuppressWarnings("unchecked")
+            ArgumentCaptor<java.util.Collection<String>> removed = ArgumentCaptor.forClass(java.util.Collection.class);
+            var order = inOrder(incus);
+            order.verify(incus).shellExec(eq("tpl-minimal-rebuilding"), eq("umount"), anyString());
+            order.verify(incus).devicesRemoveAll(eq("tpl-minimal-rebuilding"), removed.capture());
+            order.verify(incus).forceStop("tpl-minimal-rebuilding");
+            order.verify(incus).devicesRemoveAll(eq("tpl-minimal-rebuilding"), removed.capture());
+            order.verify(incus).rename(eq("tpl-minimal-rebuilding"), eq("tpl-minimal-failed-build"));
+            verify(incus, times(1)).shellExec(eq("tpl-minimal-rebuilding"), eq("umount"), anyString());
+            verify(incus, times(2)).devicesRemoveAll(eq("tpl-minimal-rebuilding"), anyCollection());
+            assertEquals(1, removed.getAllValues().getFirst().size());
+            assertEquals(List.copyOf(removed.getAllValues().getFirst()), List.copyOf(removed.getAllValues().get(1)));
+        });
+    }
+
+    /** A build whose devices all came off is not asked to detach them again. */
+    @Test
+    void failedBuildDoesNotDetachAgainWhatTheFirstPassDetached(@TempDir Path tmp) {
+        InitCommandTest.withHome(tmp, () -> {
+            var incus = mock(IncusClient.class);
+            when(incus.instanceMetadataOrThrow("tpl-minimal-rebuilding")).thenReturn(instance("container", Map.of()));
+            when(incus.getInstanceStatus("tpl-minimal-rebuilding")).thenReturn("Running");
+            when(incus.scanSubvolumes()).thenReturn(Optional.empty());
+            when(incus.supportsVirtualMachines()).thenReturn(Optional.of(true));
+            var cmd = spy(new BuildCommand());
+            cmd.incus = incus;
+            cmd.yes = true;
+            doThrow(new IncusException("Failed to install packages")).when(cmd).buildInto(any(), any(), anyString());
+            var imageDef = new ImageDef();
+            imageDef.setName("tpl-minimal");
+            imageDef.setHostResources(List.of(new ImageDef.HostResource("~/a", "/opt/a", "readonly")));
+
+            assertThrows(BuildCommand.BuildFailedException.class,
+                    () -> cmd.buildSingleImage(imageDef, Map.of("tpl-minimal", imageDef)));
+
+            verify(incus).forceStop("tpl-minimal-rebuilding");
+            verify(incus, times(1)).devicesRemoveAll(eq("tpl-minimal-rebuilding"), anyCollection());
+        });
+    }
 }
