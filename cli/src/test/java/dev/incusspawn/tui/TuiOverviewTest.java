@@ -996,6 +996,58 @@ class TuiOverviewTest {
     }
 
     @Test
+    void aReadStartedWhileAGuestWaitsForItsMergeReadsThatGuestAgain() throws Exception {
+        var held = new java.util.concurrent.CountDownLatch(1);
+        var configs = new AtomicInteger();
+        var tui = tui(120);
+        // The first read's config waits, so its guest is shown and waits for its merge
+        tui.overviewConfig = () -> {
+            if (configs.incrementAndGet() == 1) {
+                try {
+                    held.await();
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+            return config();
+        };
+        workTab(tui);
+        var first = new Thread(reads.removeFirst());
+        first.start();
+        try {
+            Eventually.await("the first read's guest is shown", () -> row(screen(tui), "mine").contains("↑2"));
+            press(tui, KeyEvent.ofKey(KeyCode.LEFT));
+            press(tui, KeyEvent.ofKey(KeyCode.RIGHT));
+        } finally {
+            held.countDown();
+            first.join(10_000);
+        }
+        readsFinish();
+        assertEquals(2, guestReads(), "the guest the first read had not finished is read by the next one");
+        var shown = screen(tui);
+        assertTrue(shown.contains("Ported the parser"), "and its summary is shown: " + shown);
+        assertFalse(shown.contains("reading 0/1"), shown);
+    }
+
+    @Test
+    void aGuestReadTheWatchStartsThatFailsIsAWarning() throws Exception {
+        var tui = tui(120);
+        tui.liveRefreshEnabled = true;
+        tui.overviewWatchMs = 0;
+        workTab(tui);
+        readsFinish();
+        tui.overviewKept = () -> {
+            throw new IllegalStateException("the kept readings are gone");
+        };
+        mineCalledTheModel();
+        tui.handleEvent(dev.tamboui.tui.event.TickEvent.of(1), runner);
+        readsFinish();
+        assertTrue(tui.warningLog.entries().stream().anyMatch(e -> e.message().contains("the kept readings are gone")),
+                tui.warningLog.entries().toString());
+        assertFalse(screen(tui).contains("reading 0/1"), "mine is no longer counted as being read");
+    }
+
+    @Test
     void theWatchWaitsForAReadUnderWayAndStopsWithTheTab() throws Exception {
         var tui = tui(120);
         tui.liveRefreshEnabled = true;
