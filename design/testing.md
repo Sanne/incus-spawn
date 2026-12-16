@@ -463,9 +463,12 @@ When the base already holds part of the change, the merge changes less, and a ru
 
 **One check, `ci-result`, says whether the run passed.**
 It needs every other job and runs whatever they did; it fails when `changes` failed or gave no selection it can read, when a job the selection needed did not pass, when any other job failed or was cancelled, and when it meets a job it does not know.
-So a required check means "everything this change can affect passed", whichever jobs were skipped, and a job left out of its lists fails it rather than passing unseen.
-A skipped job's own check reads as skipped, which looks green to a script that counts conclusions, so a gate reads `ci-result` and never infers success from the job list.
-Every PR runs the workflow, a documentation-only one included, so `ci-result` always reports; `docs-gates.yml` still runs the docs tests on those PRs.
+So a required `ci-result` means "every job of this workflow that the change can affect passed", whichever jobs were skipped, and a job left out of its lists fails it rather than passing unseen.
+A skipped job's own check reads as skipped, which looks green to a script that counts conclusions, so a gate reads `ci-result` for this workflow's jobs and never infers their success from the job list.
+Every PR runs the workflow, a documentation-only one included, so `ci-result` always reports.
+`ci-result` stands in for this workflow's checks alone, never another workflow's.
+On a documentation-only PR it passes with no test run, while `docs-gates.yml` runs the docs tests, so a gate still reads every other workflow's checks, `docs-gates` above all.
+`docs-gates` cannot be a required check, since it runs only on documentation changes and a required check that never reports leaves a PR waiting.
 A push to `main`, a fork's push and a dispatch run every job.
 
 **What it gives up.**
