@@ -316,11 +316,12 @@ case "$verb" in
         # 'incus project list' marks the active project "<name> (current)", even with -f csv;
         # stripped here, or the unquoted word-split loop below also iterates "(current)" as a
         # project of its own and every 'incus' call against it fails (review on #874).
-        projects=$(incus project list -f csv -c n 2>/dev/null | sed 's/ (current)$//')
-        if [ $? -ne 0 ] || [ -z "$projects" ]; then
+        projects_raw=$(incus project list -f csv -c n 2>/dev/null)
+        if [ $? -ne 0 ] || [ -z "$projects_raw" ]; then
             echo "error: could not list projects"
             exit 0
         fi
+        projects=$(printf '%s\n' "$projects_raw" | sed 's/ (current)$//')
         found=
         for proj in $projects; do
             prefix=

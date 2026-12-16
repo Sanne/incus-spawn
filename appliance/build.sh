@@ -97,6 +97,8 @@ echo
 
 ROOTFS_DIR=$(mktemp -d)
 INCUS_BUILD_DIR=$(mktemp -d)
+LOOP_DEV=""
+DISK_MOUNTED=""
 unmount_chroot() {
     umount "$1/dev" 2>/dev/null || true
     umount "$1/proc" 2>/dev/null || true
@@ -104,6 +106,14 @@ unmount_chroot() {
 }
 cleanup() {
     echo "Cleaning up..."
+    if [ -n "${DISK_MOUNTED:-}" ]; then
+        umount /mnt/isx-disk 2>/dev/null || true
+        DISK_MOUNTED=""
+    fi
+    if [ -n "${LOOP_DEV:-}" ]; then
+        losetup -d "$LOOP_DEV" 2>/dev/null || true
+        LOOP_DEV=""
+    fi
     unmount_chroot "$ROOTFS_DIR"
     unmount_chroot "$INCUS_BUILD_DIR"
     rm -rf --one-file-system "$ROOTFS_DIR" "$INCUS_BUILD_DIR" "$INCUS_BUILD_DIR".minirootfs.tar.gz*
@@ -273,10 +283,13 @@ if LOOP_DEV=$(losetup --find --show "$TARGET_DIR/disk.img" 2>/dev/null); then
     mkfs.btrfs -q -L isxroot "$LOOP_DEV"
     mkdir -p /mnt/isx-disk
     mount "$LOOP_DEV" /mnt/isx-disk
+    DISK_MOUNTED=1
     zstd -d "$TARGET_DIR/rootfs.tar.zst" --stdout | tar xf - -C /mnt/isx-disk
     chmod 755 /mnt/isx-disk
     umount /mnt/isx-disk
+    DISK_MOUNTED=""
     losetup -d "$LOOP_DEV"
+    LOOP_DEV=""
     gzip -9 "$TARGET_DIR/disk.img"
     chmod 644 "$TARGET_DIR/disk.img.gz"
     echo "    Disk image: $(du -sh "$TARGET_DIR/disk.img.gz" | cut -f1) (2G virtual, extends to ${ISX_VM_DISK:-60G} on first use)"
