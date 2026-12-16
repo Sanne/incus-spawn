@@ -1,5 +1,8 @@
 package dev.incusspawn.proxy;
 
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.format;
+
 import dev.incusspawn.Warnings;
 import dev.incusspawn.config.EnvEntry;
 import dev.incusspawn.config.SpawnConfig;
@@ -160,7 +163,8 @@ public final class ProofToken {
             for (var placeholder : tool.placeholders()) {
                 var problem = placeholder.problem();
                 if (!problem.isEmpty()) {
-                    Warnings.warn("The tool " + tool.name() + " declares a credential placeholder isx cannot fill: " + problem);
+                    Warnings.warn(format("The tool %s declares a credential placeholder isx cannot fill: %s",
+                            line(tool.name()), line(problem)));
                     continue;
                 }
                 var earlier = byEnv.putIfAbsent(placeholder.env(), placeholder);
@@ -174,8 +178,8 @@ public final class ProofToken {
             }
         }
         for (var env : conflicting) {
-            Warnings.warn("Several tools declare " + env + " as the placeholder of different credentials,"
-                    + " so isx does not fill it in any instance.");
+            Warnings.warn(format("Several tools declare %s as the placeholder of different credentials,"
+                    + " so isx does not fill it in any instance.", line(env)));
             byEnv.remove(env);
         }
         return List.copyOf(byEnv.values());
@@ -225,8 +229,8 @@ public final class ProofToken {
         }).exceptionally(e -> {
             // A config that cannot even be loaded must not fail the start it rides on: it gets
             // no placeholders and no ChatGPT session, which is how an empty config.yaml reads
-            Warnings.warn("Could not read config.yaml, so for this start the instance cannot use the host's"
-                    + " accounts or a ChatGPT session: " + e.getMessage());
+            Warnings.warn(format("Could not read config.yaml, so for this start the instance cannot use the host's"
+                    + " accounts or a ChatGPT session: %s", line(e.getMessage())));
             return new Declared(new SpawnConfig(), List.of());
         });
     }
@@ -241,8 +245,8 @@ public final class ProofToken {
             return declaredBy(ToolProxyResolver.proxyToolSetups(config,
                     ToolDefLoader.withoutProjectTools(config.getSearchPaths())).values());
         } catch (RuntimeException e) {
-            Warnings.warn("Could not read the tools' credential placeholders, so for this start the instance"
-                    + " cannot use the host's accounts: " + e.getMessage());
+            Warnings.warn(format("Could not read the tools' credential placeholders, so for this start the instance"
+                    + " cannot use the host's accounts: %s", line(e.getMessage())));
             return List.of();
         }
     }

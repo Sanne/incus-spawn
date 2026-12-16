@@ -1,5 +1,9 @@
 package dev.incusspawn.proxy;
 
+import static dev.incusspawn.util.TerminalText.number;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.format;
+
 import dev.incusspawn.util.Output;
 
 import java.nio.file.Path;
@@ -221,7 +225,7 @@ final class LaunchdJob {
 
     private static void report(Output out, String verb, Result result) {
         var message = result.output().lines().map(String::strip).filter(l -> !l.isEmpty()).findFirst().orElse("");
-        out.warn("launchctl " + verb + " failed (exit " + result.exitCode() + ")"
-                + (message.isEmpty() ? "." : ": " + message));
+        out.warn(message.isEmpty() ? format("launchctl %s failed (exit %s).", line(verb), number(result.exitCode()))
+                : format("launchctl %s failed (exit %s): %s", line(verb), number(result.exitCode()), line(message)));
     }
 }

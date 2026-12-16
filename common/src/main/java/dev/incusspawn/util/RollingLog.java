@@ -52,7 +52,8 @@ public final class RollingLog {
                         rollUnlessRolled(file, maxBytes, kept);
                     } catch (IOException e) {
                         // A rollover that fails must not cost the line: write it to the full file, one line over
-                        Warnings.warn("Could not roll over " + file + ", appending without rolling: " + e.getMessage());
+                        Warnings.warn(TerminalText.format("Could not roll over %s, appending without rolling: %s",
+                                TerminalText.line(file), TerminalText.line(e.getMessage())));
                     }
                     channel = openForAppend(file);
                 }
@@ -80,7 +81,7 @@ public final class RollingLog {
         try {
             // No wait: the holder is rolling this very file, and a stuck one must not hold up every append
             lock = HostLock.acquireOrDegrade(file.resolveSibling(file.getFileName() + ".lock"),
-                    "rolling over " + file.getFileName(), message -> {}, Warnings::warn, Duration.ZERO);
+                    "rolling over " + file.getFileName(), message -> {}, degraded -> Warnings.warn(TerminalText.lines(degraded)), Duration.ZERO);
         } catch (HostLock.HostLockException e) {
             return;
         }

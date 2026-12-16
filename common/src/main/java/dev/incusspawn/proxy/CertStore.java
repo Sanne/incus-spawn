@@ -1,5 +1,9 @@
 package dev.incusspawn.proxy;
 
+import static dev.incusspawn.util.TerminalText.lines;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.format;
+
 import dev.incusspawn.OwnDirectory;
 import dev.incusspawn.util.HostFile;
 import dev.incusspawn.util.BuildOutput;
@@ -247,8 +251,8 @@ public class CertStore {
             // Best-effort: an in-memory cert still serves this run; it just won't
             // have a stable notBefore across restarts until persistence succeeds.
             // A HostFile.Failure already names the file and what fixes it
-            BuildOutput.warn(e instanceof HostFile.Failure ? e.getMessage()
-                            : "Could not save the proxy's certificate for " + domain + ": " + e.getMessage(),
+            BuildOutput.warn(e instanceof HostFile.Failure ? lines(e.getMessage())
+                            : format("Could not save the proxy's certificate for %s: %s", line(domain), line(e.getMessage())),
                     "The proxy serves it from memory, and makes a new one after a restart.");
         }
     }

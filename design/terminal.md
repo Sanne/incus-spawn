@@ -560,6 +560,8 @@ Each factory says how it became safe: `literal` is isx's own wording, `line` one
 `Output` and `BuildOutput` take `TerminalText` beside `String`, and `TerminalTextGateTest` holds the areas its `MIGRATED` list names to it, reading javac's attributed tree rather than guessing types from the source; what it requires is `.claude/rules/terminal-output.md` "Text the seam draws is `TerminalText`".
 **Alternative:** a type per origin (`GuestString`, `ConfigString`).
 **Why not:** the sources have no end, and a bare `String` from an origin nobody typed stays unprotected, while the places that draw are few.
+All of common is held but the seam's own classes, which pass a `String` on as they were given it.
+`Warnings.warn` makes a `String` safe with `lines` before it reports it, so its callers outside the list are filtered too.
 **What it gives up:** the `String` overloads stay until every area is moved, so code outside the gate's list is still held only by the sinks that filter (`warn`, `note`, `stepStart` and the like make each line safe, while `step`, `ok` and `success` print as given).
 A validated identifier (an instance name) is still wrapped in `line` at each use, and a secret scrub is not yet a type `guest` requires.
 

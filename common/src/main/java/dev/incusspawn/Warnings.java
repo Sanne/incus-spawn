@@ -2,6 +2,7 @@ package dev.incusspawn;
 
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Output;
+import dev.incusspawn.util.TerminalText;
 
 import java.util.Collections;
 import java.util.Map;
@@ -31,8 +32,24 @@ public final class Warnings {
 
     private Warnings() {}
 
-    /** Report a warning, unless the bound output already reported the same message. */
+    /**
+     * Report a warning, unless the bound output already reported the same message: each line of
+     * {@code message} is shown on one line ({@link TerminalText#lines}), since a caller that hands
+     * a String has not said which of it isx wrote.
+     */
     public static void warn(String message) {
+        if (message == null || message.isBlank()) return;
+        warn(BuildOutput.current(), TerminalText.lines(message));
+    }
+
+    /** {@link #warn(String)} to {@code output}. */
+    public static void warn(Output output, String message) {
+        if (message == null || message.isBlank()) return;
+        warn(output, TerminalText.lines(message));
+    }
+
+    /** Report a warning, unless the bound output already reported the same message (#3163). */
+    public static void warn(TerminalText message) {
         warn(BuildOutput.current(), message);
     }
 
@@ -40,23 +57,13 @@ public final class Warnings {
      * Report a warning to {@code output}, unless it already reported the same message: to each of
      * its {@link Output#destinations()} that has not.
      */
-    public static void warn(Output output, String message) {
+    public static void warn(Output output, TerminalText message) {
         if (message == null || message.isBlank()) return;
         for (var destination : output.destinations()) {
-            if (reported(destination).add(message)) {
+            if (reported(destination).add(message.text())) {
                 destination.warnAside(message);
             }
         }
-    }
-
-    /** {@link #warn(String)} with text that is safe to draw (#3163). */
-    public static void warn(dev.incusspawn.util.TerminalText message) {
-        warn(message.text());
-    }
-
-    /** {@link #warn(Output, String)} with text that is safe to draw (#3163). */
-    public static void warn(Output output, dev.incusspawn.util.TerminalText message) {
-        warn(output, message.text());
     }
 
     /**

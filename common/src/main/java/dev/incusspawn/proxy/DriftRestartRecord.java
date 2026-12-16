@@ -1,5 +1,9 @@
 package dev.incusspawn.proxy;
 
+import static dev.incusspawn.util.TerminalText.lines;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.literal;
+
 import dev.incusspawn.BuildInfo;
 import dev.incusspawn.Environment;
 import dev.incusspawn.OwnDirectory;
@@ -115,10 +119,10 @@ final class DriftRestartRecord {
             OwnDirectory.create(file.getParent());
             HostFile.at(file).durable().notFollowingLinks().ownerOnly().replace(stamp.serialize());
         } catch (IOException e) {
-            BuildOutput.warn(NOT_NOTED, HostFile.failure("write", file, e).getMessage());
+            BuildOutput.warn(literal(NOT_NOTED), lines(HostFile.failure("write", file, e).getMessage()));
         } catch (RuntimeException e) {
             // The proxy has already restarted: a record that could not be written never fails the command that did it
-            BuildOutput.warn(NOT_NOTED, e.toString());
+            BuildOutput.warn(literal(NOT_NOTED), line(e));
         }
     }
 }

@@ -691,6 +691,10 @@ public final class BuildOutput {
         return bound.branchHeader(name, source);
     }
 
+    public static void warnAside(TerminalText msg) {
+        bound.warnAside(msg);
+    }
+
     public static void stepWarn(TerminalText msg) {
         bound.stepWarn(msg);
     }

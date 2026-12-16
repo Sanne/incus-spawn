@@ -1,5 +1,8 @@
 package dev.incusspawn.proxy;
 
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.format;
+
 import dev.incusspawn.Warnings;
 import dev.incusspawn.config.AccountResolver;
 import dev.incusspawn.config.SpawnConfig;
@@ -105,10 +108,10 @@ public final class ChatGptStart {
         try {
             return store.read(account);
         } catch (RuntimeException unreadable) {
-            Warnings.warn("Could not read the ChatGPT session of the openai account '" + account + "', so Codex is not"
-                    + " signed in for this start: " + unreadable.getMessage()
-                    + ". To sign it in again, run 'isx account add openai', choose to replace the account '" + account
-                    + "', then choose 's'.");
+            Warnings.warn(format("Could not read the ChatGPT session of the openai account '%s', so Codex is not"
+                    + " signed in for this start: %s. To sign it in again, run 'isx account add openai',"
+                    + " choose to replace the account '%s', then choose 's'.",
+                    line(account), line(unreadable.getMessage()), line(account)));
             return null;
         }
     }

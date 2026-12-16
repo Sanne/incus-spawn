@@ -1,5 +1,9 @@
 package dev.incusspawn.proxy;
 
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.lines;
+
 import dev.incusspawn.incus.GuestExec;
 import dev.incusspawn.util.BuildOutput;
 import io.hyperfoil.tools.jjq.value.JqValue;
@@ -371,7 +375,8 @@ public class CertificateAuthority {
         try {
             anchors.putIfAbsent(anchorFile(fingerprintOf(cert)), toPem(label, concat(cert.getEncoded(), trust)).strip());
         } catch (Exception e) {
-            Warnings.warn("host-ca: skipped " + cert.getSubjectX500Principal() + ", which cannot be encoded: " + e.getMessage());
+            Warnings.warn(format("host-ca: skipped %s, which cannot be encoded: %s",
+                    line(cert.getSubjectX500Principal()), line(e.getMessage())));
         }
     }
 
@@ -386,11 +391,11 @@ public class CertificateAuthority {
         for (var trustPath : hostTrustPaths) {
             for (var file : listFiles(trustPath.resolve("anchors"), false)) {
                 var name = file.getFileName().toString();
-                if (name.endsWith(".crt") || name.endsWith(".pem")) readCertificates(file, certs, ANCHOR_REFUSED);
+                if (name.endsWith(".crt") || name.endsWith(".pem")) readCertificates(file, certs);
             }
         }
         for (var file : hostDebianLocalCaDir == null ? List.<Path>of() : listFiles(hostDebianLocalCaDir, true)) {
-            if (file.getFileName().toString().endsWith(".crt")) readCertificates(file, certs, ANCHOR_REFUSED);
+            if (file.getFileName().toString().endsWith(".crt")) readCertificates(file, certs);
         }
         return certs;
     }
@@ -415,8 +420,9 @@ public class CertificateAuthority {
                         notCarried = e.getMessage();
                     }
                     if (notCarried != null) {
-                        Warnings.warn("host-ca: did not carry all of the blocklist file " + file + " into instances,"
-                                + " which still trust what the rest names: only X.509 certificates are carried: " + notCarried);
+                        Warnings.warn(format("host-ca: did not carry all of the blocklist file %s into instances,"
+                                + " which still trust what the rest names: only X.509 certificates are carried: %s",
+                                line(file), line(notCarried)));
                     }
                 }
             }
@@ -496,12 +502,12 @@ public class CertificateAuthority {
                         @Override
                         public FileVisitResult visitFileFailed(Path file, IOException e) {
                             // A link loop or an unreadable entry: the rest of the directory still counts
-                            Warnings.warn("host-ca: cannot read " + file + ": " + e.getMessage());
+                            Warnings.warn(format("host-ca: cannot read %s: %s", line(file), line(e.getMessage())));
                             return FileVisitResult.CONTINUE;
                         }
                     });
         } catch (IOException e) {
-            Warnings.warn("host-ca: cannot list " + dir + ": " + e.getMessage());
+            Warnings.warn(format("host-ca: cannot list %s: %s", line(dir), line(e.getMessage())));
         }
         files.sort(null);
         return files;
@@ -510,12 +516,12 @@ public class CertificateAuthority {
     private static final String ANCHOR_REFUSED = "skipped %s, which must hold only X.509 certificates"
             + " (a private key or anything else in it refuses the whole file)";
 
-    /** Adds the certificates in {@code file}; one that does not parse adds none and warns {@code refused}, given its path. */
-    private static void readCertificates(Path file, List<X509Certificate> certs, String refused) {
+    /** Adds the certificates in {@code file}; one that does not parse adds none and warns {@link #ANCHOR_REFUSED}. */
+    private static void readCertificates(Path file, List<X509Certificate> certs) {
         try (var in = Files.newInputStream(file)) {
             certs.addAll(SystemTrust.certificates(in));
         } catch (Exception e) {
-            Warnings.warn("host-ca: " + refused.formatted(file) + ": " + e.getMessage());
+            Warnings.warn(format("host-ca: " + ANCHOR_REFUSED + ": %s", line(file), line(e.getMessage())));
         }
     }
 
@@ -761,7 +767,7 @@ public class CertificateAuthority {
     public static TrustLock lockTrust(String container) {
         if (!InstanceNames.isValid(container)) return () -> {};
         return HostLock.acquireOrDegrade(trustLockFile(container), "updating the trusted CAs in " + container,
-                ClientLog::debug, Warnings::warn, TRUST_LOCK_WAIT)::close;
+                ClientLog::debug, degraded -> Warnings.warn(lines(degraded)), TRUST_LOCK_WAIT)::close;
     }
 
     /**
@@ -1044,7 +1050,8 @@ public class CertificateAuthority {
 
     private static HostLock lockMaking() {
         return HostLock.acquireOrDegrade(Environment.lockDir().resolve("ca.lock"),
-                "making the isx proxy's certificate", Warnings::warn, Warnings::warn);
+                "making the isx proxy's certificate", waiting -> Warnings.warn(lines(waiting)),
+                degraded -> Warnings.warn(lines(degraded)));
     }
 
     /** The largest private key file isx reads, the CA's and the proxy's leaf keys alike. */
