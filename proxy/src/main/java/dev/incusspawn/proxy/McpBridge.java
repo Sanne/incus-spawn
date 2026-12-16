@@ -112,20 +112,41 @@ final class McpBridge {
      * other instances or {@link #stop()}.
      */
     private final Object startLock = new Object();
-    private final Object[] instanceStartLocks = createLocks(16);
-    /** Bytes currently being buffered across in-flight POST bodies per instance, capped at {@link #MAX_QUEUED_BYTES}. */
-    private final Map<String, java.util.concurrent.atomic.AtomicLong> inFlightBodyBytes = new ConcurrentHashMap<>();
+    /**
+     * One lock per instance, so no two instances wait behind each other's teardown. Kept for the
+     * proxy's life: one small object per instance that ever sent an {@code initialize}.
+     */
+    private final Map<String, Object> instanceStartLocks = new ConcurrentHashMap<>();
+    /**
+     * Bytes of POST bodies still being read, per instance, at most {@link #MAX_QUEUED_BYTES}. An
+     * instance's entry is added to and taken from only inside {@code compute}, and removed there at zero.
+     */
+    private final Map<String, Long> inFlightBodyBytes = new ConcurrentHashMap<>();
     private volatile boolean stopped;
 
-    private static Object[] createLocks(int count) {
-        var locks = new Object[count];
-        for (int i = 0; i < count; i++) locks[i] = new Object();
-        return locks;
+    private Object instanceStartLock(String instance) {
+        return instanceStartLocks.computeIfAbsent(instance, k -> new Object());
     }
 
-    private Object instanceStartLock(String instance) {
-        return instanceStartLocks[Math.floorMod(instance.hashCode(), instanceStartLocks.length)];
+    /** Counts {@code bytes} more as being read for {@code instance}, unless that would pass the bound. */
+    private boolean reserveBodyBytes(String instance, long bytes) {
+        var reserved = new boolean[1];
+        inFlightBodyBytes.compute(instance, (k, current) -> {
+            long held = current == null ? 0 : current;
+            if (held + bytes > MAX_QUEUED_BYTES) return current;
+            reserved[0] = true;
+            return held + bytes;
+        });
+        return reserved[0];
     }
+
+    private void releaseBodyBytes(String instance, long bytes) {
+        inFlightBodyBytes.compute(instance, (k, current) -> {
+            long left = (current == null ? 0 : current) - bytes;
+            return left > 0 ? left : null;
+        });
+    }
+
     private long keepaliveTimer = -1;
     /** Tests only: handed each session once its process has started. */
     volatile java.util.function.Consumer<Session> sessionStarted = session -> {};
@@ -271,19 +292,14 @@ final class McpBridge {
             refuse(req, 400, "bad Content-Length");
             return;
         }
-        var counter = inFlightBodyBytes.computeIfAbsent(instance, k -> new java.util.concurrent.atomic.AtomicLong());
         var body = new Buffer[] { Buffer.buffer() };
         var accounted = new long[1];
         var finished = new java.util.concurrent.atomic.AtomicBoolean();
         Runnable release = () -> {
             if (finished.compareAndSet(false, true)) {
                 body[0] = null;
-                if (accounted[0] > 0) {
-                    if (counter.addAndGet(-accounted[0]) <= 0) {
-                        inFlightBodyBytes.remove(instance, counter);
-                    }
-                    accounted[0] = 0;
-                }
+                if (accounted[0] > 0) releaseBodyBytes(instance, accounted[0]);
+                accounted[0] = 0;
             }
         };
         req.response().closeHandler(v -> release.run());
@@ -301,8 +317,7 @@ final class McpBridge {
                 refuse(req, 413, "a message is limited to " + MAX_BODY_BYTES + " bytes");
                 return;
             }
-            if (counter.addAndGet(added) > MAX_QUEUED_BYTES) {
-                counter.addAndGet(-added);
+            if (!reserveBodyBytes(instance, added)) {
                 release.run();
                 req.handler(null);
                 tooMany(req, UNREAD);

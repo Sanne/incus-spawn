@@ -615,9 +615,13 @@ The pieces, and why each is the way it is:
   The process reads its stdin one line at a time, and the proxy answers a notification 202 as soon as it is queued, so a guest posting faster than the process reads would grow the shared proxy's heap until every instance lost its proxy.
   So a session holds at most `McpBridge.MAX_QUEUED` messages, and `MAX_QUEUED_BYTES` of them, that the process has not read, and at most `MAX_PENDING` requests waiting for answers.
   A message past any of these bounds is answered 429, and nothing of it is queued, except a `notifications/cancelled`.
+  Bodies still arriving count too: an instance's POSTs hold at most `MAX_QUEUED_BYTES` of body between them while they are read, so many slow uploads at once cannot grow the heap either.
+  A POST whose body would pass that bound is answered 429 with `Retry-After` before its message is read, whatever the message is.
+  What it gives up: a response to a request of `isx mcp` refused there is never seen as one, so `isx mcp` is not sent the error `RESPONSE_REFUSED` sends.
+  `isx mcp` sends its client no requests today, so no tool call waits on one; one that did would wait until the session ends.
   Only a backlog the process has not read adds `Retry-After`, since a request waiting for its answer may hold its slot for as long as its tool runs.
   A response, a `notifications/cancelled` or `notifications/initialized` may pass both bounds by `RESERVED_QUEUED` and `RESERVED_QUEUED_BYTES`, since each frees what waits rather than adding to it.
-  A `notifications/cancelled` is always answered 202 and frees its request's slot, since sent again it would find no request waiting.
+  A `notifications/cancelled` whose body was read is always answered 202 and frees its request's slot, since sent again it would find no request waiting.
   One the reserve has no room for is logged and never reaches `isx mcp`, so that request's tool runs on until it ends.
   Only a response to a request `isx mcp` sent counts as a response, since the bridge records the ids of those; any other is answered 202 and dropped, as `isx mcp` would drop it.
   A response that does not fit even the reserve is answered 429 (`RESPONSE_REFUSED`), and `isx mcp` is sent an error for its request in its place, past the bounds, so its tool call does not wait forever (#3102).
@@ -644,7 +648,7 @@ The pieces, and why each is the way it is:
   A process the bridge already ended, by a `DELETE`, a lost `mcp-caller` stamp or a client that left its `initialize`, may still be releasing its instances, so the next waits for it to exit too.
   Two processes serving one instance session would each count only the instances in their own registry against `max-instances`: a coordinator could multiply its cap by opening connections.
   What it gives up: an `initialize` after an ended session can wait the grace and a few seconds more before it is answered.
-  A session ended just before an `initialize` takes the start lock is waited for under it, so other instances' `initialize` and the proxy's stop wait too.
+  That wait holds only a lock of the instance's own, so other instances' `initialize` and the proxy's stop do not wait behind it.
 - *The session is the instance -- this one, not its name.*
   `mcp-caller` holds a random grant id (`Metadata.newMcpCallerGrant()`, 128 bits), and `SessionId.ofInstance()` stamps `instance:<name>:<grant>` as the holder.
   The name alone would let a coordinator destroyed and recreated under the same name take over its predecessor's workers: hold them again, stop their orphan clocks and count them against its cap.
