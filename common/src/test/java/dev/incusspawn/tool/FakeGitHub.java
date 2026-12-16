@@ -28,6 +28,7 @@ public final class FakeGitHub implements AutoCloseable {
     private final String repo;
     private final Map<String, File> files = new LinkedHashMap<>();
     private final Map<String, byte[]> served = new LinkedHashMap<>();
+    private final Map<String, Long> treeSizes = new LinkedHashMap<>();
     private final List<String> requests = Collections.synchronizedList(new ArrayList<>());
     private volatile String head = COMMIT;
     private volatile int treeStatus = 200;
@@ -63,6 +64,12 @@ public final class FakeGitHub implements AutoCloseable {
     /** Serves {@code content} for {@code path} while the tree keeps the original's blob ID. */
     public FakeGitHub tamper(String path, String content) {
         served.put(path, content.getBytes(StandardCharsets.UTF_8));
+        return this;
+    }
+
+    /** Lists {@code size} for {@code path} in the tree, whatever its content's length. */
+    public FakeGitHub treeSize(String path, long size) {
+        treeSizes.put(path, size);
         return this;
     }
 
@@ -117,7 +124,7 @@ public final class FakeGitHub implements AutoCloseable {
         for (var e : files.entrySet()) {
             entries.add("{\"path\":\"" + e.getKey() + "\",\"mode\":\"" + e.getValue().mode() + "\",\"type\":\""
                     + e.getValue().type() + "\",\"sha\":\"" + e.getValue().sha() + "\",\"size\":"
-                    + e.getValue().content().length + "}");
+                    + treeSizes.getOrDefault(e.getKey(), (long) e.getValue().content().length) + "}");
         }
         return "{\"sha\":\"" + COMMIT + "\",\"tree\":[" + String.join(",", entries) + "],\"truncated\":false}";
     }
