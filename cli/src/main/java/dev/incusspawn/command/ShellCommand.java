@@ -95,9 +95,7 @@ public class ShellCommand extends BaseCommand {
         }
 
         BuildOutput.step("Connecting to " + name);
-        incus.interactiveShell(name, "agentuser", prep, shell.menu());
-        // A session the shell made, as a new one the guest named, now has a socket to link
-        ZmxSocketForward.relinkAfterShell(name);
+        ZmxSocketForward.interactiveShell(incus, name, "agentuser", prep, shell.menu());
         // Not after a task's conversation, whose end the guest reports itself
         if (joined == null) ShellFarewell.say(name);
         // The guest said why on the terminal already; its exit status does not reach the host.

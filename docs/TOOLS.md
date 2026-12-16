@@ -834,7 +834,9 @@ zmx attach isx-my-branch.work         # attach to its session named work
 ```
 
 Each other session of the instance appears as `isx-<instance>.<session>`.
-isx links the sessions it finds each time a shell opens and closes, and drops the links of sessions that ended.
+isx links the sessions it finds while a shell is open, and removes the links of sessions that ended.
+One that starts or ends with no isx shell open is linked or removed at the next shell.
+Until then, attaching to one that ended starts a host session under its name.
 
 All zmx commands work natively, including interactive `zmx attach`.
 
