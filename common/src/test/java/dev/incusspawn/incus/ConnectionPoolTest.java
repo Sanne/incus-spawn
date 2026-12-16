@@ -55,6 +55,18 @@ class ConnectionPoolTest {
 
     @Test
     @Timeout(10)
+    void expiredConnectionIsClosedWhileIdleWithoutFurtherCalls() throws Exception {
+        var pool = new ConnectionPool(SHORT_TTL_NANOS);
+        var c = used();
+        pool.release(c);
+        dev.incusspawn.util.Eventually.await("idle connection is reaped after TTL",
+                java.time.Duration.ofSeconds(3), () -> c.state() == KeepAliveConnection.State.DEAD
+                        && pool.idleCount(server.socketPath()) == 0
+                        && UnixSocketTransport.openConnectionCount() == openBefore);
+    }
+
+    @Test
+    @Timeout(10)
     void expiredConnectionsArePrunedOnRelease() throws Exception {
         var pool = new ConnectionPool(SHORT_TTL_NANOS);
         var old = used();

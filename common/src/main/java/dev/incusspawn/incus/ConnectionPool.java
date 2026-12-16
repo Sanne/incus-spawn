@@ -32,6 +32,7 @@ final class ConnectionPool {
 
     private final Map<String, Deque<KeepAliveConnection>> idle = new HashMap<>();
     private final long idleTtlNanos;
+    private java.util.concurrent.ScheduledFuture<?> reaper;
 
     ConnectionPool() {
         this(IDLE_TTL_NANOS);
@@ -64,19 +65,51 @@ final class ConnectionPool {
             return;
         }
         var q = idle.computeIfAbsent(c.socketPath(), k -> new ArrayDeque<>());
+        long now = System.nanoTime();
         // Reclaim slots held by dead/expired parked connections first, so a fresh healthy
         // connection is never dropped in favour of stale ones sitting in a full deque.
-        pruneExpired(q);
+        pruneExpired(q, now);
         if (q.size() >= MAX_IDLE) {
             c.close(); // overflow beyond the retention cap — don't hoard
             return;
         }
         c.markIdle();
         q.addLast(c);
+        scheduleReapLocked(now);
     }
 
-    private void pruneExpired(Deque<KeepAliveConnection> q) {
+    private void scheduleReapLocked(long now) {
+        if (reaper != null) return;
+        long earliest = earliestIdleLocked();
+        if (earliest == Long.MAX_VALUE) return;
+        long delayNanos = Math.max(1_000_000L, (earliest + idleTtlNanos) - now);
+        reaper = TransportTimer.shared().schedule(this::reap, delayNanos, java.util.concurrent.TimeUnit.NANOSECONDS);
+    }
+
+    private long earliestIdleLocked() {
+        long earliest = Long.MAX_VALUE;
+        for (var q : idle.values()) {
+            if (!q.isEmpty()) {
+                long first = q.peekFirst().idleSinceNanos();
+                if (first < earliest) earliest = first;
+            }
+        }
+        return earliest;
+    }
+
+    private synchronized void reap() {
+        reaper = null;
         long now = System.nanoTime();
+        var it = idle.values().iterator();
+        while (it.hasNext()) {
+            var q = it.next();
+            pruneExpired(q, now);
+            if (q.isEmpty()) it.remove();
+        }
+        scheduleReapLocked(now);
+    }
+
+    private void pruneExpired(Deque<KeepAliveConnection> q, long now) {
         q.removeIf(k -> {
             boolean expired = !k.healthy() || (now - k.idleSinceNanos()) >= idleTtlNanos;
             if (expired) k.close();
