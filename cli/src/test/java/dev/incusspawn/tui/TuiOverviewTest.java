@@ -915,7 +915,12 @@ class TuiOverviewTest {
 
     /** A model call of the running instance {@code mine}, as the proxy logs it. */
     private void mineCalledTheModel() throws Exception {
-        Files.writeString(file, "{\"t\":\"2026-11-07T11:00:00Z\",\"kind\":\"model\",\"instance\":\"mine\",\"incarnation\":\"2026-11-02T08:00:00Z\","
+        mineCalledTheModelAt(Instant.parse("2026-11-07T11:00:00Z"));
+    }
+
+    /** A model call of {@code mine} that ended at {@code at}. */
+    private void mineCalledTheModelAt(Instant at) throws Exception {
+        Files.writeString(file, "{\"t\":\"" + at + "\",\"kind\":\"model\",\"instance\":\"mine\",\"incarnation\":\"2026-11-02T08:00:00Z\","
                 + "\"input_tokens\":300,\"output_tokens\":0}\n", java.nio.file.StandardOpenOption.APPEND);
     }
 
@@ -1045,6 +1050,55 @@ class TuiOverviewTest {
         assertTrue(tui.warningLog.entries().stream().anyMatch(e -> e.message().contains("the kept readings are gone")),
                 tui.warningLog.entries().toString());
         assertFalse(screen(tui).contains("reading 0/1"), "mine is no longer counted as being read");
+    }
+
+    @Test
+    void aCallLoggedWhileTheGuestWasBeingReadIsReadByTheWatch() throws Exception {
+        var tui = tui(120);
+        tui.liveRefreshEnabled = true;
+        tui.overviewWatchMs = 0;
+        // The call ends after the guest read started, and before the log read that runs beside it ends
+        var first = new java.util.concurrent.atomic.AtomicBoolean(true);
+        tui.eventLogReader = () -> {
+            try {
+                if (first.getAndSet(false)) mineCalledTheModelAt(Instant.now());
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+            return EventLogReader.read(file);
+        };
+        workTab(tui);
+        readsFinish();
+        assertEquals(1, guestReads());
+        tui.handleEvent(dev.tamboui.tui.event.TickEvent.of(1), runner);
+        readsFinish();
+        assertEquals(2, guestReads(), "the call may not be in the first reading, so the watch reads mine again");
+        tui.handleEvent(dev.tamboui.tui.event.TickEvent.of(2), runner);
+        readsFinish();
+        assertEquals(2, guestReads(), "and only once");
+    }
+
+    @Test
+    void aGuestReadThatKeepsFailingIsNotTriedByEveryWatch() throws Exception {
+        var tui = tui(120);
+        tui.liveRefreshEnabled = true;
+        tui.overviewWatchMs = 0;
+        var tries = new AtomicInteger();
+        tui.overviewKept = () -> {
+            tries.incrementAndGet();
+            throw new IllegalStateException("the kept readings are gone");
+        };
+        workTab(tui);
+        readsFinish();
+        int afterEntering = tries.get();
+        for (int tick = 1; tick <= 3; tick++) {
+            tui.handleEvent(dev.tamboui.tui.event.TickEvent.of(tick), runner);
+            readsFinish();
+        }
+        assertEquals(afterEntering, tries.get(), "the watch leaves a failed read for the next entry or r");
+        press(tui, KeyEvent.ofChar('r'));
+        readsFinish();
+        assertTrue(tries.get() > afterEntering, "r tries again");
     }
 
     @Test

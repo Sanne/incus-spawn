@@ -748,6 +748,7 @@ In the TUI it is also read every few seconds while the overview is shown (`Tui.o
 Otherwise a running guest is read again only when it was not read since its start, its reading is as old as `Tui.OVERVIEW_FRESH`, or the log says more of it than when it was read: a model call, a push or a pull request.
 The watch applies no age, so an idle instance costs nothing while the tab stays open, and one whose agent works is read after its calls.
 A guest whose work could not be read is read again on entering the tab, but not by the watch until the log says it worked.
+A call the log records after a guest read started counts as not yet read, since the reading may not show what came of it, so the watch reads that guest again.
 GitHub is never asked again by the watch for the same pull requests, answered or not.
 GitHub is asked again on the same terms, its answer aging like a reading, and when the log names other pull requests.
 A stopped instance's kept reading is loaded again only when the instance stopped or started since.

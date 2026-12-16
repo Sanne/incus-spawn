@@ -3585,8 +3585,13 @@ public class Tui {
     private final java.util.Map<String, GuestFresh> guestFresh = new java.util.concurrent.ConcurrentHashMap<>();
     /** What the event log said of each running instance when its guest was read: a change says it worked since. */
     private final java.util.Map<String, EventLogReader.Effort> effortAtRead = new java.util.concurrent.ConcurrentHashMap<>();
-    /** The stopped rows whose kept reading is shown, by the incarnation and start it was loaded for. */
-    private final java.util.Map<String, String> keptShown = new java.util.concurrent.ConcurrentHashMap<>();
+    /**
+     * The stopped rows whose kept reading is shown, by the incarnation and start it was loaded
+     * for. One not {@code complete} (its merged summary was not in the cache, or its reading could
+     * not be loaded) is loaded again when the overview is shown again, never by the watch.
+     */
+    private record KeptShown(String key, boolean complete) {}
+    private final java.util.Map<String, KeptShown> keptShown = new java.util.concurrent.ConcurrentHashMap<>();
     /** When GitHub last answered, and for which pull requests; null until it has. */
     private volatile java.time.Instant pullsAskedAt;
     private volatile java.util.Map<String, List<EventLogReader.PullRequest>> pullsAskedFor;
@@ -3642,7 +3647,8 @@ public class Tui {
         var guests = viewportFirst(running.stream()
                 .filter(i -> all || unfinished.contains(i.name()) || !guestFresh(i, now, aged)).toList());
         // The others are read once the log is in, if it says they worked since their read
-        var others = running.stream().filter(i -> !guests.contains(i)).toList();
+        // Ordered here, on the UI thread: the table's rows are rebuilt by it, never safely read off it
+        var others = viewportFirst(running.stream().filter(i -> !guests.contains(i)).toList());
         var stopped = new java.util.HashMap<String, GuestRead>();
         var shown = overviewReading;
         for (var row : rows) {
@@ -3651,7 +3657,8 @@ public class Tui {
                 continue;
             }
             // A kept reading changes only at a stop, which a start or another incarnation follows
-            if (!all && keptKey(row).equals(keptShown.get(row.name()))) continue;
+            var loaded = keptShown.get(row.name());
+            if (!all && loaded != null && loaded.key().equals(keptKey(row)) && (loaded.complete() || !aged)) continue;
             // What was shown stays until the kept reading is read, which is that one or newer, but
             // only when it was read of this incarnation: the readings are by name, and a reading
             // older than the instance is of one destroyed before it was made
@@ -3659,6 +3666,10 @@ public class Tui {
             stopped.put(row.name(), before != null && sameIncarnation(before, row) ? before : GuestRead.NOT_READ);
         }
         boolean quiet = guests.isEmpty() && stopped.isEmpty();
+        // What the guests read now are later compared with: the log read before they started, and
+        // the newer one only for an instance it says nothing of since they started
+        var began = overviewLog != null ? overviewLog : EventLogReader.Log.EMPTY;
+        var guestsStarted = java.time.Instant.now();
         // Only the latest read is kept: an earlier one that ends later would show older values
         long read;
         var pending = java.util.concurrent.ConcurrentHashMap.<String>newKeySet();
@@ -3716,8 +3727,8 @@ public class Tui {
                     if (changed) needsRepaint.set(true);
                     if (failed) return;
                     // The guests read now are compared with what the log says of them now
-                    guests.forEach(i -> effortAtRead.put(i.name(), OverviewCommand.effortOf(got, i)));
-                    var worked = viewportFirst(others.stream().filter(i -> workedSince(i, got)).toList());
+                    guests.forEach(i -> effortAtRead.put(i.name(), baseline(i, got, began, guestsStarted)));
+                    var worked = others.stream().filter(i -> workedSince(i, got)).toList();
                     Thread later = null;
                     if (!worked.isEmpty()) {
                         synchronized (overviewLock) {
@@ -3760,7 +3771,17 @@ public class Tui {
                 // A stopped instance's last reading and merged summary are on disk: shown without waiting for any guest
                 if (!stopped.isEmpty()) pool.submit(() -> {
                     var readings = new java.util.HashMap<String, GuestRead>();
-                    var store = kept.get();
+                    KeptReads store;
+                    try {
+                        store = kept.get();
+                    } catch (RuntimeException e) {
+                        // Tried again when the overview is shown again, not by every watch
+                        warningLog.add("Could not read the stopped instances' kept work: " + e.getMessage());
+                        for (var row : rows) {
+                            if (stopped.containsKey(row.name())) keptShown.put(row.name(), new KeptShown(keptKey(row), false));
+                        }
+                        return;
+                    }
                     for (var row : rows) {
                         if (!stopped.containsKey(row.name())) continue;
                         var last = store.get(row.name(), OverviewCommand.incarnation(row));
@@ -3768,6 +3789,9 @@ public class Tui {
                     }
                     if (!publishOverview(read, r -> r.withGuests(readings))) return;
                     var merger = setup.get().merger();
+                    // The rows whose merged summary is known: a merge that ends after the stop fills the cache, and is shown on the next entry
+                    var complete = new java.util.HashSet<String>();
+                    // With no merger (the config or the cache could not be read) none is complete: the next entry tries again
                     if (merger != null) {
                         // One publication for every stopped row, each replacing only its own merge
                         var merges = new java.util.HashMap<String, dev.incusspawn.command.SessionMerge.Merged>();
@@ -3775,7 +3799,9 @@ public class Tui {
                             if (!readings.containsKey(row.name())) continue;
                             // One row that cannot be merged keeps what it showed, and the others are still published
                             try {
-                                merges.put(row.name(), merger.step(row, readings.get(row.name())).known());
+                                var step = merger.step(row, readings.get(row.name()));
+                                merges.put(row.name(), step.known());
+                                if (step.call() == null) complete.add(row.name());
                             } catch (RuntimeException e) {
                                 warningLog.add("Could not merge " + row.name() + "'s sessions: " + e.getMessage());
                             }
@@ -3784,7 +3810,9 @@ public class Tui {
                     }
                     // Counted as shown only once its merged summary is: a read started meanwhile loads it again
                     for (var row : rows) {
-                        if (readings.containsKey(row.name())) keptShown.put(row.name(), keptKey(row));
+                        if (readings.containsKey(row.name())) {
+                            keptShown.put(row.name(), new KeptShown(keptKey(row), complete.contains(row.name())));
+                        }
                     }
                 });
             } finally {
@@ -3806,7 +3834,13 @@ public class Tui {
             readEachGuest(read, client, running, kept, setup, now);
         } catch (RuntimeException e) {
             warningLog.add("Could not read the instances' work: " + e.getMessage());
-            // The log's count stays recorded, so a failure that lasts is not retried by every watch
+            // Read again when the overview is shown again, but a failure that lasts is not retried
+            // by every watch: a guest never read is marked read, not well
+            for (var i : running) {
+                if (!guestFresh(i, now, false)) {
+                    guestFresh.put(i.name(), new GuestFresh(OverviewCommand.incarnation(i), KeptReads.lastUsed(i), now, false));
+                }
+            }
             synchronized (overviewLock) {
                 if (overviewReads.get() == read) running.forEach(i -> overviewPending.remove(i.name()));
             }
@@ -3893,6 +3927,18 @@ public class Tui {
                 && java.util.Objects.equals(fresh.incarnation(), OverviewCommand.incarnation(row))
                 && java.util.Objects.equals(fresh.lastUsed(), KeptReads.lastUsed(row))
                 && (!aged || fresh.good() && now.isBefore(fresh.at().plus(OVERVIEW_FRESH)));
+    }
+
+    /**
+     * What the log says of the instance as of its guest read, which started at {@code started}:
+     * {@code got}'s count when its last line is older, else {@code began}'s, read before the guest
+     * read started. A call that ends after the read started then counts as not read, and the watch
+     * reads the guest again; a line's time is when the proxy wrote it.
+     */
+    private static EventLogReader.Effort baseline(InstanceInfo row, EventLogReader.Log got, EventLogReader.Log began,
+                                                  java.time.Instant started) {
+        var now = OverviewCommand.effortOf(got, row);
+        return now.last() == null || now.last().isBefore(started) ? now : OverviewCommand.effortOf(began, row);
     }
 
     /** Whether the event log says more of the instance than it did when its guest was read. */
