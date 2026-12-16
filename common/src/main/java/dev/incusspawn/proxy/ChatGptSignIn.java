@@ -45,7 +45,7 @@ import java.util.function.Consumer;
  * <p>Not final: {@code CredentialSetup} hands tests a subclass of it, as it does for every
  * network call a credential step makes.
  */
-public class ChatGptSignIn {
+public class ChatGptSignIn implements AutoCloseable {
 
     /** OpenAI's auth server, the issuer Codex's login uses (codex-rs {@code DEFAULT_ISSUER}). */
     public static final String DEFAULT_ISSUER = "https://auth.openai.com";
@@ -79,6 +79,12 @@ public class ChatGptSignIn {
     public ChatGptSignIn(String issuer) {
         this.client = SystemTrust.httpClient().connectTimeout(REQUEST_TIMEOUT).build();
         this.issuer = issuer.endsWith("/") ? issuer.substring(0, issuer.length() - 1) : issuer;
+    }
+
+    /** Closes the HTTP client and its connections; the sign-in is done with. */
+    @Override
+    public void close() {
+        client.close();
     }
 
     /**
@@ -489,7 +495,7 @@ public class ChatGptSignIn {
                 .timeout(REQUEST_TIMEOUT)
                 .header("Content-Type", "application/x-www-form-urlencoded")
                 .POST(HttpRequest.BodyPublishers.ofString(form)).build();
-        var response = client.send(request, HttpResponse.BodyHandlers.ofString());
+        var response = send(request);
         if (response.statusCode() != 200) {
             throw new IOException("OpenAI's auth server refused the sign-in's code exchange: HTTP "
                     + response.statusCode());
@@ -519,16 +525,38 @@ public class ChatGptSignIn {
         }
     }
 
-    private HttpResponse<String> post(String url, String json) throws IOException, InterruptedException {
+    /** The most of an answer isx reads: the auth server's answers are a few KiB. */
+    static final int MAX_ANSWER_BYTES = 1024 * 1024;
+
+    /** An answer's status, and its body unless it was larger than {@link #MAX_ANSWER_BYTES} (then null). */
+    private record Answer(int statusCode, byte[] body) {}
+
+    private Answer post(String url, String json) throws IOException, InterruptedException {
         var request = HttpRequest.newBuilder(URI.create(url))
                 .timeout(REQUEST_TIMEOUT)
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(json)).build();
-        return client.send(request, HttpResponse.BodyHandlers.ofString());
+        return send(request);
     }
 
-    private static JqValue parse(String body, String what) {
-        return Jjq.parseForeign(body.getBytes(StandardCharsets.UTF_8), what);
+    /** Sends {@code request} and reads at most {@link #MAX_ANSWER_BYTES} of its answer, never buffering more. */
+    private Answer send(HttpRequest request) throws IOException, InterruptedException {
+        var response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
+        try (var in = response.body()) {
+            var body = in.readNBytes(MAX_ANSWER_BYTES + 1);
+            return new Answer(response.statusCode(), body.length > MAX_ANSWER_BYTES ? null : body);
+        }
+    }
+
+    /**
+     * The answer's JSON, its bytes read as UTF-8 strictly. An answer that is not, or is larger
+     * than isx reads, throws {@link IllegalArgumentException}, as malformed JSON does.
+     */
+    private static JqValue parse(byte[] body, String what) {
+        if (body == null) {
+            throw new IllegalArgumentException(what + " is larger than " + (MAX_ANSWER_BYTES >> 20) + " MiB");
+        }
+        return Jjq.parseForeign(body, what);
     }
 
     private static String url(String value) {

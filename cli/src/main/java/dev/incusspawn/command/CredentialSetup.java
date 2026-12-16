@@ -480,34 +480,35 @@ class CredentialSetup {
      * another try or skipping, matching {@link #signInChatGptWithDeviceCode}.
      */
     private void signInChatGptInBrowser(SpawnConfig config, AccountTarget target, Prompts prompts) {
-        var signIn = chatGptSignIn();
-        while (true) {
-            dev.incusspawn.proxy.ChatGptSessionStore.Tokens tokens = null;
-            try {
-                tokens = signIn.signInWithBrowser(url -> {
-                    // A report between questions, so through BuildOutput rather than the prompts'
-                    // conversation (#1703); the address plain, on its own line, so nothing stands
-                    // between a terminal's link detection and the URL
-                    BuildOutput.gap();
-                    BuildOutput.step("Sign in at this address, in a browser on " + Platform.thisComputer() + ":");
-                    BuildOutput.step(url);
-                    BuildOutput.step("isx waits here while you sign in.");
-                });
-            } catch (Exception e) {
-                if (e instanceof InterruptedException) Thread.currentThread().interrupt();
-                Lines.warnWrapped(Thread.currentThread().isInterrupted() ? "The ChatGPT sign-in was interrupted."
-                        : e instanceof dev.incusspawn.proxy.ChatGptSignIn.TimedOut t
-                        ? "The ChatGPT sign-in timed out after " + t.minutes + " minutes."
-                        : "The ChatGPT sign-in did not finish: " + reason(e));
-            }
-            if (tokens != null) {
-                saveChatGptSession(config, target, tokens);
-                return;
-            }
-            if (Thread.currentThread().isInterrupted() || !tryAgain(prompts, "try again")) {
-                BuildOutput.step(hasAccountsToPreserve(config, "openai") ? "Your OpenAI accounts stay as they were."
-                        : "Skipped. 'isx account add openai' adds one later.");
-                return;
+        try (var signIn = chatGptSignIn()) {
+            while (true) {
+                dev.incusspawn.proxy.ChatGptSessionStore.Tokens tokens = null;
+                try {
+                    tokens = signIn.signInWithBrowser(url -> {
+                        // A report between questions, so through BuildOutput rather than the prompts'
+                        // conversation (#1703); the address plain, on its own line, so nothing stands
+                        // between a terminal's link detection and the URL
+                        BuildOutput.gap();
+                        BuildOutput.step("Sign in at this address, in a browser on " + Platform.thisComputer() + ":");
+                        BuildOutput.step(url);
+                        BuildOutput.step("isx waits here while you sign in.");
+                    });
+                } catch (Exception e) {
+                    if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+                    Lines.warnWrapped(Thread.currentThread().isInterrupted() ? "The ChatGPT sign-in was interrupted."
+                            : e instanceof dev.incusspawn.proxy.ChatGptSignIn.TimedOut t
+                            ? "The ChatGPT sign-in timed out after " + t.minutes + " minutes."
+                            : "The ChatGPT sign-in did not finish: " + reason(e));
+                }
+                if (tokens != null) {
+                    saveChatGptSession(config, target, tokens);
+                    return;
+                }
+                if (Thread.currentThread().isInterrupted() || !tryAgain(prompts, "try again")) {
+                    BuildOutput.step(hasAccountsToPreserve(config, "openai") ? "Your OpenAI accounts stay as they were."
+                            : "Skipped. 'isx account add openai' adds one later.");
+                    return;
+                }
             }
         }
     }
@@ -524,56 +525,57 @@ class CredentialSetup {
      * code, or skipping, as a failed Claude or GitHub check does (#2528).
      */
     private void signInChatGptWithDeviceCode(SpawnConfig config, AccountTarget target, Prompts prompts) {
-        var signIn = chatGptSignIn();
-        while (true) {
-            dev.incusspawn.proxy.ChatGptSessionStore.Tokens tokens = null;
-            var unavailable = false;
-            try {
-                var device = signIn.requestDeviceCode();
-                // A report between questions, so through BuildOutput rather than the prompts'
-                // conversation (#1703). The address is printed plain, on its own line: no bolding
-                // stands between a terminal's link detection and the URL. Any device serves, for the
-                // one-time code carries the sign-in -- "on this machine" would send a headless host's
-                // user nowhere, and this path exists for exactly them.
-                BuildOutput.gap();
-                BuildOutput.step("On any device, open this address:");
-                BuildOutput.step(device.verificationUrl());
-                BuildOutput.step("Then enter this code there: " + styled(BOLD, device.userCode()));
-                BuildOutput.step("isx waits here while you sign in.");
+        try (var signIn = chatGptSignIn()) {
+            while (true) {
+                dev.incusspawn.proxy.ChatGptSessionStore.Tokens tokens = null;
+                var unavailable = false;
                 try {
-                    tokens = signIn.awaitAuthorization(device, null);
+                    var device = signIn.requestDeviceCode();
+                    // A report between questions, so through BuildOutput rather than the prompts'
+                    // conversation (#1703). The address is printed plain, on its own line: no bolding
+                    // stands between a terminal's link detection and the URL. Any device serves, for the
+                    // one-time code carries the sign-in -- "on this machine" would send a headless host's
+                    // user nowhere, and this path exists for exactly them.
+                    BuildOutput.gap();
+                    BuildOutput.step("On any device, open this address:");
+                    BuildOutput.step(device.verificationUrl());
+                    BuildOutput.step("Then enter this code there: " + styled(BOLD, device.userCode()));
+                    BuildOutput.step("isx waits here while you sign in.");
+                    try {
+                        tokens = signIn.awaitAuthorization(device, null);
+                    } catch (InterruptedException e) {
+                        // An interrupt ends the step: it is never answered with a new code
+                        Thread.currentThread().interrupt();
+                        Lines.warnWrapped("The ChatGPT sign-in was interrupted.");
+                    } catch (Exception e) {
+                        Lines.warnWrapped("The ChatGPT sign-in did not finish: " + reason(e));
+                    }
+                } catch (dev.incusspawn.proxy.ChatGptSignIn.DeviceCodeUnavailable e) {
+                    // A new code would be refused the same way, so no retry is offered
+                    Lines.warnWrapped("OpenAI's sign-in server does not offer the one-time code, so a new code"
+                            + " would be refused too. To sign in with a browser on " + Platform.thisComputer()
+                            + " instead, run 'isx account add openai' and choose the browser sign-in.");
+                    unavailable = true;
+                } catch (dev.incusspawn.proxy.ChatGptSignIn.DeviceCodeRefused e) {
+                    // The server was reached: say what it answered, never that it could not be reached
+                    Lines.warnWrapped("OpenAI's sign-in server did not give a code isx can use: " + reason(e));
                 } catch (InterruptedException e) {
-                    // An interrupt ends the step: it is never answered with a new code
+                    // An interrupt ends the step, never answered with a new code or blamed on the server
                     Thread.currentThread().interrupt();
                     Lines.warnWrapped("The ChatGPT sign-in was interrupted.");
                 } catch (Exception e) {
-                    Lines.warnWrapped("The ChatGPT sign-in did not finish: " + reason(e));
+                    Lines.warnWrapped("isx could not reach OpenAI's sign-in server: " + reason(e));
                 }
-            } catch (dev.incusspawn.proxy.ChatGptSignIn.DeviceCodeUnavailable e) {
-                // A new code would be refused the same way, so no retry is offered
-                Lines.warnWrapped("OpenAI's sign-in server does not offer the one-time code, so a new code"
-                        + " would be refused too. To sign in with a browser on " + Platform.thisComputer()
-                        + " instead, run 'isx account add openai' and choose the browser sign-in.");
-                unavailable = true;
-            } catch (dev.incusspawn.proxy.ChatGptSignIn.DeviceCodeRefused e) {
-                // The server was reached: say what it answered, never that it could not be reached
-                Lines.warnWrapped("OpenAI's sign-in server did not give a code isx can use: " + reason(e));
-            } catch (InterruptedException e) {
-                // An interrupt ends the step, never answered with a new code or blamed on the server
-                Thread.currentThread().interrupt();
-                Lines.warnWrapped("The ChatGPT sign-in was interrupted.");
-            } catch (Exception e) {
-                Lines.warnWrapped("isx could not reach OpenAI's sign-in server: " + reason(e));
-            }
-            if (tokens != null) {
-                saveChatGptSession(config, target, tokens);
-                return;
-            }
-            if (unavailable || Thread.currentThread().isInterrupted() || !tryAgain(prompts, "try again, with a new code")) {
-                // A person who has accounts is not told to add one, as option 4 says (#2528)
-                BuildOutput.step(hasAccountsToPreserve(config, "openai") ? "Your OpenAI accounts stay as they were."
-                        : "Skipped. 'isx account add openai' adds one later.");
-                return;
+                if (tokens != null) {
+                    saveChatGptSession(config, target, tokens);
+                    return;
+                }
+                if (unavailable || Thread.currentThread().isInterrupted() || !tryAgain(prompts, "try again, with a new code")) {
+                    // A person who has accounts is not told to add one, as option 4 says (#2528)
+                    BuildOutput.step(hasAccountsToPreserve(config, "openai") ? "Your OpenAI accounts stay as they were."
+                            : "Skipped. 'isx account add openai' adds one later.");
+                    return;
+                }
             }
         }
     }
