@@ -3919,10 +3919,19 @@ public class Tui {
             }
             needsRepaint.set(true);
             Runnable done = () -> overviewPending.remove(name);
+            // The guest answered: a merge owed of an older reading goes, to spare a model call on
+            // sessions older than these, unless this read queues one again. Its answer could still
+            // stand in beside this reading, so the summary then waits for the agent's next call,
+            // the next entry to the tab or r. A read that failed, in the guest or before, keeps it
+            Runnable doneDroppingOwed = guest.work().state() == WorkState.State.UNKNOWN ? done : () -> {
+                var waiting = pendingMerges.get(name);
+                if (waiting != null && waiting.notBefore() != null) pendingMerges.remove(name, waiting);
+                done.run();
+            };
             try {
                 var merger = setup.get().merger();
                 if (merger == null) {
-                    finishGuest(read, done);
+                    finishGuest(read, doneDroppingOwed);
                     return;
                 }
                 var step = merger.step(row, guest);
@@ -3956,7 +3965,7 @@ public class Tui {
                 }
             } catch (RuntimeException e) {
                 warnOnce("merge " + name, "Could not merge " + name + "'s sessions: " + e.getMessage());
-                finishGuest(read, done);
+                finishGuest(read, doneDroppingOwed);
             }
         });
     }
