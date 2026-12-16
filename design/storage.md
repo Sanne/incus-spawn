@@ -357,6 +357,9 @@ Four consumers use it, and each **fails open** when the pool cannot be listed (n
   The batch's listing only confirms: a name it lacks is listed again before a refusal, since the instance may be newer than the listing, and an empty listing is never kept.
   The batch belongs to the client, which the TUI shares across threads, so every check other than a delete lists afresh, and so does a delete on a thread that did not open the batch.
   A failed pool listing is never kept either.
+  A rename or move through the same client drops the batch's listings, before and after it, since it moves a subvolume the listing placed.
+  What the batch gives up is a rename in another isx process: a half-done swap there, while a batch is open here, leaves a listing that still places the moved subvolume under its old name.
+  That record's delete then passes the check and strands its data, where before batches the window was the milliseconds between one listing and its DELETE.
 - `IncusClient.rename` checks afterwards that Incus lists the new name and that the subvolume moved with it.
   That turns a half-completed rename (the build's swap, promotion to `-failed-build`, a TUI rename) into an error at the rename rather than a latent orphan.
 - `BuildCommand.buildSingleImage` refuses up front when either `<name>` or `<name>-rebuilding` is an orphan or a dangling record, since its swap would otherwise fail only after the whole build.
