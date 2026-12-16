@@ -260,6 +260,7 @@ class KeepAliveConnectionTest {
                 "dead parked connections must be pruned so a healthy release is retained");
         assertNotEquals(KeepAliveConnection.State.DEAD, fresh.state(),
                 "the fresh healthy connection must be parked, not dropped");
+        fresh.close();
     }
 
     @Test
@@ -275,6 +276,7 @@ class KeepAliveConnectionTest {
                 "pool must retain at most MAX_IDLE");
         assertEquals(KeepAliveConnection.State.DEAD, conns[conns.length - 1].state(),
                 "the overflow connection must be closed");
+        for (var c : conns) c.close();
     }
 
     // On Linux, a blocking AF_UNIX connect waits when the listen backlog is full (BSD returns ECONNREFUSED).
