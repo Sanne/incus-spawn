@@ -58,8 +58,11 @@ public final class PullRequestStates {
 
     /** Asks GitHub, with {@code token}, what became of {@code pulls}; one missing from the answer is unknown. */
     @FunctionalInterface
-    public interface GitHub {
+    public interface GitHub extends AutoCloseable {
         Map<PullRequest, State> ask(String token, List<PullRequest> pulls) throws IOException;
+
+        @Override
+        default void close() {}
     }
 
     /** At most this many pull requests in one request: GitHub's GraphQL limits are far above it. */
@@ -102,10 +105,11 @@ public final class PullRequestStates {
         var answers = new java.util.concurrent.ConcurrentHashMap<String, Map<PullRequest, State>>();
         try (var pool = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
             byToken.forEach((token, pulls) -> pool.submit(() -> {
+                var tokenHash = Settled.tokenHash(token);
                 var states = new LinkedHashMap<PullRequest, State>();
                 var ask = new java.util.ArrayList<PullRequest>();
                 for (var pull : pulls) {
-                    if (settled.merged(token, pull)) states.put(pull, State.MERGED);
+                    if (settled.mergedByHash(tokenHash, pull)) states.put(pull, State.MERGED);
                     else ask.add(pull);
                 }
                 try {
@@ -117,7 +121,7 @@ public final class PullRequestStates {
                     failed.accept("Could not ask GitHub whether pull requests were merged: " + e.getMessage());
                 }
                 states.forEach((pull, state) -> {
-                    if (state == State.MERGED) settled.merge(token, pull);
+                    if (state == State.MERGED) settled.mergeByHash(tokenHash, pull);
                 });
                 answers.put(token, states);
             }));
@@ -142,18 +146,36 @@ public final class PullRequestStates {
      * account, so an account is never told what only another one could see.
      */
     public static final class Settled {
-        private final Set<String> merged = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        static final int MAX_ENTRIES = 4096;
+        private final LinkedHashMap<String, Boolean> merged = new LinkedHashMap<>(64, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
+                return size() > MAX_ENTRIES;
+            }
+        };
 
-        private static String key(String token, PullRequest pull) {
-            return dev.incusspawn.tool.ToolDef.sha256hex(token) + "\n" + pull;
+        static String tokenHash(String token) {
+            return dev.incusspawn.tool.ToolDef.sha256hex(token);
+        }
+
+        private static String key(String tokenHash, PullRequest pull) {
+            return tokenHash + "\n" + pull;
         }
 
         boolean merged(String token, PullRequest pull) {
-            return merged.contains(key(token, pull));
+            return mergedByHash(tokenHash(token), pull);
+        }
+
+        synchronized boolean mergedByHash(String tokenHash, PullRequest pull) {
+            return merged.containsKey(key(tokenHash, pull));
         }
 
         void merge(String token, PullRequest pull) {
-            merged.add(key(token, pull));
+            mergeByHash(tokenHash(token), pull);
+        }
+
+        synchronized void mergeByHash(String tokenHash, PullRequest pull) {
+            merged.put(key(tokenHash, pull), Boolean.TRUE);
         }
     }
 
@@ -232,29 +254,39 @@ public final class PullRequestStates {
      */
     public static GitHub api() {
         var shared = new java.util.concurrent.atomic.AtomicReference<HttpClient>();
-        return (token, pulls) -> {
-            var client = shared.get();
-            if (client == null) {
-                var made = SystemTrust.httpClient().connectTimeout(Duration.ofSeconds(5)).build();
-                client = shared.compareAndExchange(null, made);
-                if (client == null) client = made;
-                else made.close();
+        return new GitHub() {
+            @Override
+            public Map<PullRequest, State> ask(String token, List<PullRequest> pulls) throws IOException {
+                var client = shared.get();
+                if (client == null) {
+                    var made = SystemTrust.httpClient().connectTimeout(Duration.ofSeconds(5)).build();
+                    client = shared.compareAndExchange(null, made);
+                    if (client == null) client = made;
+                    else made.close();
+                }
+                var request = HttpRequest.newBuilder(URI.create("https://api.github.com/graphql"))
+                        .header("Authorization", "Bearer " + token)
+                        .header("Content-Type", "application/json")
+                        .timeout(Duration.ofSeconds(10))
+                        .POST(HttpRequest.BodyPublishers.ofString(body(pulls)))
+                        .build();
+                HttpResponse<byte[]> response;
+                try {
+                    response = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("interrupted");
+                }
+                if (response.statusCode() != 200) throw new IOException("GitHub answered HTTP " + response.statusCode());
+                return parse(pulls, Jjq.parseForeign(response.body(), "GitHub's answer"));
             }
-            var request = HttpRequest.newBuilder(URI.create("https://api.github.com/graphql"))
-                    .header("Authorization", "Bearer " + token)
-                    .header("Content-Type", "application/json")
-                    .timeout(Duration.ofSeconds(10))
-                    .POST(HttpRequest.BodyPublishers.ofString(body(pulls)))
-                    .build();
-            HttpResponse<byte[]> response;
-            try {
-                response = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new IOException("interrupted");
+
+            @Override
+            public void close() {
+                var client = shared.getAndSet(null);
+                // shutdownNow, not close: close waits for a request in flight, which would hold the TUI's exit
+                if (client != null) client.shutdownNow();
             }
-            if (response.statusCode() != 200) throw new IOException("GitHub answered HTTP " + response.statusCode());
-            return parse(pulls, Jjq.parseForeign(response.body(), "GitHub's answer"));
         };
     }
 

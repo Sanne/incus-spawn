@@ -795,6 +795,10 @@ public class Tui {
         try {
             runTuiLoopUntilQuit();
         } finally {
+            // The TUI has quit, not handed the terminal to a shell: a read still running is
+            // superseded, so its failure is not announced, and GitHub's client is closed
+            overviewReads.incrementAndGet();
+            overviewGitHub.close();
             printUnreadWarnings();
         }
     }
@@ -3641,10 +3645,11 @@ public class Tui {
                     var config = setup.join().config();
                     if (config == null) return;
                     try {
-                        var pulls = dev.incusspawn.command.PullRequestStates.read(rows, got, config, github, warningLog::add, settled);
+                        var pulls = dev.incusspawn.command.PullRequestStates.read(rows, got, config, github,
+                                message -> { if (overviewReads.get() == read) warningLog.add(message); }, settled);
                         publishOverview(read, r -> r.withPulls(pulls));
                     } catch (RuntimeException e) {
-                        warningLog.add("Could not ask GitHub whether pull requests were merged: " + e.getMessage());
+                        if (overviewReads.get() == read) warningLog.add("Could not ask GitHub whether pull requests were merged: " + e.getMessage());
                     }
                 });
                 pool.submit(() -> {
