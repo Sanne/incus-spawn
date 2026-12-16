@@ -3,6 +3,7 @@ package dev.incusspawn.proxy;
 import dev.incusspawn.OwnDirectory;
 import dev.incusspawn.Environment;
 import dev.incusspawn.incus.Metadata;
+import dev.incusspawn.util.HostFile;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -100,7 +101,7 @@ public final class CredentialProof {
             var uid = HostRouteSecret.ownUid(configDir);
             var file = configDir.resolve("credential-proofs/host.key");
             var dir = HostRouteSecret.ownerOnlyDirectory(configDir, file.getParent(), uid, uid);
-            if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+            if (HostFile.isAbsent(file)) {
                 if (!createKey) throw new IllegalStateException("Credential proof host key is missing; restore it or run 'isx account reset-proofs <instance>'");
                 HostRouteSecret.create(dir, file);
             }

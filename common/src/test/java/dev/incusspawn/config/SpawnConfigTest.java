@@ -30,6 +30,47 @@ class SpawnConfigTest {
         }
     }
 
+    /** loadStrict reads as empty only a config.yaml that is not there, never one it cannot look at. */
+    @Test
+    void loadStrictThrowsForAConfigItCannotLookAt(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeFalse("root".equals(System.getProperty("user.name")),
+                "root looks into a directory its mode closes");
+        var closed = java.nio.file.Files.createDirectory(dir.resolve("closed"));
+        java.nio.file.Files.writeString(closed.resolve("config.yaml"), "searchPaths:\n- /tpls\n");
+        java.nio.file.Files.setPosixFilePermissions(closed, java.util.Set.of());
+        SpawnConfig.useBenchFile(closed.resolve("config.yaml"));
+        try {
+            assertThrows(java.io.IOException.class, SpawnConfig::loadStrict);
+        } finally {
+            SpawnConfig.useBenchFile(null);
+            java.nio.file.Files.setPosixFilePermissions(closed,
+                    java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+        }
+    }
+
+    /** A config.yaml that links to a file not there yet is the person's, so loadStrict throws rather than read it as empty. */
+    @Test
+    void loadStrictThrowsForADanglingLink(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        var file = java.nio.file.Files.createSymbolicLink(dir.resolve("config.yaml"), dir.resolve("dotfiles/config.yaml"));
+        SpawnConfig.useBenchFile(file);
+        try {
+            assertThrows(java.io.IOException.class, SpawnConfig::loadStrict);
+        } finally {
+            SpawnConfig.useBenchFile(null);
+        }
+    }
+
+    /** loadStrict reads a config.yaml that is not there as empty. */
+    @Test
+    void loadStrictReadsAnAbsentConfigAsEmpty(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        SpawnConfig.useBenchFile(dir.resolve("config.yaml"));
+        try {
+            assertTrue(SpawnConfig.loadStrict().getSearchPaths().isEmpty());
+        } finally {
+            SpawnConfig.useBenchFile(null);
+        }
+    }
+
     /**
      * A config.yaml that does not parse is said to the person, once however often it is read,
      * and with why: read as empty in silence, it dropped every template search path (#2848).

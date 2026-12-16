@@ -53,6 +53,21 @@ class ChatGptSessionStoreTest {
         }
     }
 
+    /** A session isx cannot look for is a failure, never "no session", which would ask the person to sign in again. */
+    @Test
+    void aSessionThatCannotBeLookedForIsAFailureNotNoSession() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeFalse("root".equals(System.getProperty("user.name")),
+                "root is refused nothing by a mode");
+        var store = store();
+        store.create("sso", tokens("a"));
+        Files.setPosixFilePermissions(root, java.util.Set.of());
+        try {
+            assertThrows(java.io.UncheckedIOException.class, () -> store.read("sso"));
+        } finally {
+            Files.setPosixFilePermissions(root, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+        }
+    }
+
     @Test
     void aCopyACrashLeftBesideTheSessionIsRemovedBySavingOrRemovingIt() throws Exception {
         var store = store();

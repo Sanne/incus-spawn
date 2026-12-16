@@ -1055,7 +1055,7 @@ public class SpawnConfig extends UnreadableFile {
     /** As {@link #load}, but a file that cannot be read or parsed throws instead of reading as empty. */
     public static SpawnConfig loadStrict() throws IOException {
         var configFile = file();
-        if (!Files.exists(configFile)) {
+        if (HostFile.isAbsent(configFile)) {
             return new SpawnConfig();
         }
         var config = Jjq.spawnConfig(configFile);
