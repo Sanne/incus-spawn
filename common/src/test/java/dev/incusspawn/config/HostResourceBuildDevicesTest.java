@@ -346,6 +346,55 @@ class HostResourceBuildDevicesTest {
         assertTrue(unit.getValue().contains("After=local-fs.target incus-agent.service"), unit.getValue());
     }
 
+    @Test
+    void removeBuildDevicesDetachesEvenWhenUmountFails() {
+        var incus = mock(IncusClient.class);
+        when(incus.shellExec(eq("b"), eq("umount"), eq("/opt/ov")))
+                .thenThrow(new RuntimeException("busy"));
+        var ov = System.getProperty("java.io.tmpdir");
+
+        var out = new RecordingOutput();
+        List<String> attached;
+        try (var ignored = dev.incusspawn.util.BuildOutput.bind(out)) {
+            attached = HostResourceSetup.removeBuildDevices(incus, "b", List.of(
+                    new ImageDef.HostResource(ov, "/opt/ov", "overlay"),
+                    new ImageDef.HostResource(ov, "/opt/ro", "readonly")));
+        }
+        assertTrue(out.events().stream()
+                .anyMatch(e -> e.kind() == RecordingOutput.Kind.WARN && e.msg().contains("Could not unmount")),
+                out.events().toString());
+
+        verify(incus).devicesRemoveAll(eq("b"), eq(Set.of(
+                HostResourceSetup.overlayDeviceName("/opt/ov"),
+                HostResourceSetup.deviceName("/opt/ro"))));
+        assertEquals(List.of(), attached);
+    }
+
+    /** One stuck device does not keep the others attached, and is the one reported back. */
+    @Test
+    void removeBuildDevicesFallsBackToOneByOneAndReturnsWhatStaysAttached() {
+        var incus = mock(IncusClient.class);
+        var ro = HostResourceSetup.deviceName("/opt/ro");
+        var rw = HostResourceSetup.deviceName("/opt/rw");
+        doThrow(new RuntimeException("busy")).when(incus).devicesRemoveAll(eq("b"), anyCollection());
+        doThrow(new RuntimeException("busy")).when(incus).deviceRemove("b", ro);
+        var dir = System.getProperty("java.io.tmpdir");
+
+        var out = new RecordingOutput();
+        List<String> attached;
+        try (var ignored = dev.incusspawn.util.BuildOutput.bind(out)) {
+            attached = HostResourceSetup.removeBuildDevices(incus, "b", List.of(
+                    new ImageDef.HostResource(dir, "/opt/ro", "readonly"),
+                    new ImageDef.HostResource(dir, "/opt/rw", "readonly")));
+        }
+
+        verify(incus).deviceRemove("b", rw);
+        assertEquals(List.of(ro), attached);
+        assertEquals(1, out.events().stream()
+                .filter(e -> e.kind() == RecordingOutput.Kind.WARN && e.msg().contains("Could not detach")).count(),
+                out.events().toString());
+    }
+
     /**
      * Runs the {@code sh -c} script of {@code call} with the guest's tools replaced by shell
      * functions, which the shell prefers to any command on {@code PATH}. They were scripts written

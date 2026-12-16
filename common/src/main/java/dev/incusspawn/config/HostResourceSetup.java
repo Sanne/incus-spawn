@@ -697,21 +697,53 @@ public final class HostResourceSetup {
         if (!held.isEmpty()) incus.devicesRemoveAll(container, held);
     }
 
-    public static void removeBuildDevices(IncusClient incus, String container, List<ImageDef.HostResource> resources) {
+    /**
+     * Takes the build's host resources off {@code container}: unmounts each overlay in the guest,
+     * then detaches every device in one write, or one by one when that write fails, so one stuck
+     * device does not keep the rest attached. A failed unmount is warned and its device is still
+     * detached. Returns the names of the devices still attached, each already warned about.
+     */
+    public static List<String> removeBuildDevices(IncusClient incus, String container, List<ImageDef.HostResource> resources) {
         var names = HostDeviceNames.of(resources);
+        var toRemove = new LinkedHashMap<String, ImageDef.HostResource>();
         for (var hr : resources) {
             if ("copy".equals(hr.getMode())) continue;
-            try {
-                if ("overlay".equals(hr.getMode())) {
+            if ("overlay".equals(hr.getMode())) {
+                try {
                     var containerPath = resolveContainerPath(hr.getSource(), hr.getPath());
                     GuestExec.in(incus, container).unbounded(GuestExec.BUILD_STEP).root("umount", containerPath).captureEnds();
+                } catch (Exception e) {
+                    BuildOutput.warn("Could not unmount the host resource " + shown(hr.getSource()) + " from the build: "
+                            + shown(e.getMessage()));
                 }
-                incus.deviceRemove(container, names.of(hr));
-            } catch (Exception e) {
-                BuildOutput.warn("Could not detach the host resource " + shown(hr.getSource()) + " from the build: "
-                        + shown(e.getMessage()));
             }
+            toRemove.put(names.of(hr), hr);
         }
+        if (toRemove.isEmpty()) return List.of();
+        try {
+            incus.devicesRemoveAll(container, toRemove.keySet());
+            return List.of();
+        } catch (Exception batch) {
+            if (toRemove.size() == 1) {
+                warnNotDetached(toRemove.values().iterator().next(), batch);
+                return List.copyOf(toRemove.keySet());
+            }
+            var attached = new ArrayList<String>();
+            for (var device : toRemove.entrySet()) {
+                try {
+                    incus.deviceRemove(container, device.getKey());
+                } catch (Exception e) {
+                    attached.add(device.getKey());
+                    warnNotDetached(device.getValue(), e);
+                }
+            }
+            return attached;
+        }
+    }
+
+    private static void warnNotDetached(ImageDef.HostResource hr, Exception e) {
+        BuildOutput.warn("Could not detach the host resource " + shown(hr.getSource()) + " from the build: "
+                + shown(e.getMessage()));
     }
 
     public static String serialize(List<ImageDef.HostResource> resources) {

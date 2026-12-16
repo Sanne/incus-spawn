@@ -688,7 +688,8 @@ class BuildCommandTest {
                     () -> cmd.buildSingleImage(imageDef, Map.of("tpl-minimal", imageDef)));
 
             var order = inOrder(incus);
-            order.verify(incus).deviceRemove(eq("tpl-minimal-rebuilding"), startsWith("hr-"));
+            order.verify(incus).devicesRemoveAll(eq("tpl-minimal-rebuilding"),
+                    argThat(names -> names.size() == 1 && names.iterator().next().startsWith("hr-")));
             order.verify(incus).rename(eq("tpl-minimal-rebuilding"), anyString());
         });
     }
