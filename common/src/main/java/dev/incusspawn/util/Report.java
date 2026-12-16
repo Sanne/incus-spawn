@@ -327,7 +327,8 @@ public final class Report {
                 var text = render(header, shown, widths, Integer.MAX_VALUE);
                 // The band ends where the widest row does, or where the terminal does if that is sooner
                 int end = !BuildOutput.ansi() ? length(text) : Math.max(length(text), cut ? Math.min(rows, limit) : rows);
-                out.add(" ".repeat(indent) + band(text.substring(indent) + " ".repeat(end - length(text)), darkTerminal()));
+                out.add(" ".repeat(indent) + band(text.substring(indent) + " ".repeat(end - length(text)),
+                        BuildOutput.ansi() && darkTerminal()));
             }
             for (var line : lines) {
                 if (line.cells() != null) out.add(render(line.cells(), shown, widths, cut ? limit : Integer.MAX_VALUE));
