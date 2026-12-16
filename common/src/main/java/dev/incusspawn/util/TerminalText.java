@@ -50,6 +50,14 @@ public final class TerminalText {
         return new TerminalText(BuildOutput.safeLines(String.valueOf(value)));
     }
 
+    /**
+     * Each of {@code values} as {@link #lines} makes it: the details of a warning that a helper
+     * words as strings, such as advice that names a path or a user.
+     */
+    public static TerminalText[] each(String... values) {
+        return Arrays.stream(values).map(TerminalText::lines).toArray(TerminalText[]::new);
+    }
+
     /** What a guest or another program printed, shown as {@link BuildOutput#guestText} shows it. */
     public static TerminalText guest(String output) {
         return new TerminalText(BuildOutput.guestText(output));

@@ -60,14 +60,20 @@ class TerminalTextGateTest {
 
     /** The sources held to the type, relative to the cli module: whole packages end in '/'. */
     static final List<String> MIGRATED = List.of(
-            "../common/src/main/java/dev/incusspawn/vm/",
-            "../common/src/main/java/dev/incusspawn/lifecycle/",
-            "../common/src/main/java/dev/incusspawn/incus/",
-            "../common/src/main/java/dev/incusspawn/git/",
-            "../common/src/main/java/dev/incusspawn/ssh/",
-            "../common/src/main/java/dev/incusspawn/config/",
-            "../common/src/main/java/dev/incusspawn/tool/",
+            "../common/src/main/java/dev/incusspawn/",
             "src/main/java/dev/incusspawn/command/VmCommand.java");
+
+    /**
+     * The seam's own classes, whose {@code String} overloads hand on what they are given until
+     * those overloads are removed or held to constants (#3163): the gate holds the code that
+     * calls them, not the forwarding.
+     */
+    static final Set<String> SEAM = Set.of(
+            "../common/src/main/java/dev/incusspawn/util/Output.java",
+            "../common/src/main/java/dev/incusspawn/util/BuildOutput.java",
+            "../common/src/main/java/dev/incusspawn/util/ForwardingOutput.java",
+            "../common/src/main/java/dev/incusspawn/util/CopyingOutput.java",
+            "../common/src/main/java/dev/incusspawn/util/DetailsLoggedOutput.java");
 
     /** The methods of {@code Output} and {@code BuildOutput} that draw a message they are given. */
     static final Set<String> SINKS = Set.of(
@@ -187,7 +193,7 @@ class TerminalTextGateTest {
 
     private static boolean migrated(Path file) {
         var path = file.toString();
-        return MIGRATED.stream().anyMatch(m -> m.endsWith("/") ? path.startsWith(m) : path.equals(m));
+        return !SEAM.contains(path) && MIGRATED.stream().anyMatch(m -> m.endsWith("/") ? path.startsWith(m) : path.equals(m));
     }
 
     private static JavaFileObject source(String path, String text) {

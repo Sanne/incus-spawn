@@ -1,5 +1,13 @@
 package dev.incusspawn.proxy;
 
+import static dev.incusspawn.util.TerminalText.number;
+import static dev.incusspawn.util.TerminalText.literal;
+import static dev.incusspawn.util.TerminalText.lines;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.guest;
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.each;
+
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.HostFile;
 import dev.incusspawn.Environment;
@@ -357,7 +365,7 @@ public final class ProxyService {
             writeProxyStartScript(proxyStartScript(), proxyBin);
             writeServiceUnit(serviceContent);
         } catch (HostFile.Failure e) {
-            BuildOutput.error("Could not write the proxy's systemd unit.", e.getMessage());
+            BuildOutput.error(literal("Could not write the proxy's systemd unit."), lines(e.getMessage()));
             return false;
         }
 
@@ -369,8 +377,8 @@ public final class ProxyService {
         } else {
             BuildOutput.stepStart("Keeping the proxy running after you log out");
             if (runQuiet("sudo", "loginctl", "enable-linger", System.getProperty("user.name"))) BuildOutput.stepDone();
-            else BuildOutput.stepFail("The proxy stops when you log out. Run: sudo loginctl enable-linger "
-                    + System.getProperty("user.name"));
+            else BuildOutput.stepFail(format("The proxy stops when you log out. Run: sudo loginctl enable-linger %s",
+                    line(System.getProperty("user.name"))));
         }
 
         // One live step from the commands to the proxy answering, so its mark says what is true:
@@ -382,12 +390,12 @@ public final class ProxyService {
         runQuiet("systemctl", "--user", "enable", "--now", SERVICE_NAME);
         if (!isActive()) {
             BuildOutput.stepBreak();
-            reportServiceFailure("The isx proxy service did not start.");
+            reportServiceFailure(literal("The isx proxy service did not start."));
             return false;
         }
         if (!ProxyHealthCheck.awaitHealthy(configuredStartWaitSeconds())) {
             BuildOutput.stepBreak();
-            reportServiceFailure("Service started but proxy is not responding.");
+            reportServiceFailure(literal("Service started but proxy is not responding."));
             return false;
         }
         BuildOutput.stepDone();
@@ -453,7 +461,7 @@ public final class ProxyService {
             Files.deleteIfExists(Environment.proxyServiceFile());
             Files.deleteIfExists(proxyStartScript());
         } catch (IOException e) {
-            BuildOutput.error("Could not remove the proxy's systemd unit or its start script: " + e.getMessage());
+            BuildOutput.error(format("Could not remove the proxy's systemd unit or its start script: %s", line(e.getMessage())));
             return false;
         }
 
@@ -601,7 +609,7 @@ public final class ProxyService {
 
     /** Warns that a restart left the service down, {@code advice} under it. */
     public static void warnNotRestarted(Output out, String... advice) {
-        out.warn(NOT_RESTARTED, advice);
+        out.warn(literal(NOT_RESTARTED), each(advice));
     }
 
     /**
@@ -652,8 +660,8 @@ public final class ProxyService {
             BuildOutput.stepStart("Stopping proxy service");
             if (!proxyJob().stop()) {
                 BuildOutput.stepBreak();
-                BuildOutput.error("launchd is still unloading the proxy service.",
-                        "Check it with: launchctl print gui/" + getUid() + "/" + PROXY_LABEL);
+                BuildOutput.error(literal("launchd is still unloading the proxy service."),
+                        format("Check it with: launchctl print gui/%s/" + PROXY_LABEL, line(getUid())));
                 return false;
             }
             BuildOutput.stepDone();
@@ -688,13 +696,13 @@ public final class ProxyService {
         if (pid <= 0) pid = pidOnPort.getAsLong();
         // The PID came over HTTP: 0 or a negative one would make `kill` signal a process group.
         if (pid > 0) {
-            BuildOutput.stepStart("Stopping proxy (PID " + pid + ")");
+            BuildOutput.stepStart(format("Stopping proxy (PID %s)", number(pid)));
             if (runQuiet("kill", String.valueOf(pid))) {
                 BuildOutput.stepDone();
                 return true;
             }
             BuildOutput.stepBreak();
-            BuildOutput.error("Could not stop the proxy (PID " + pid + ").", "It may belong to another user.");
+            BuildOutput.error(format("Could not stop the proxy (PID %s).", number(pid)), "It may belong to another user.");
             return false;
         }
 
@@ -826,8 +834,8 @@ public final class ProxyService {
 
             return changed;
         } catch (IOException e) {
-            BuildOutput.warn("Could not update the proxy's systemd unit.",
-                    HostFile.failure("update", Environment.proxyServiceFile(), e).getMessage());
+            BuildOutput.warn(literal("Could not update the proxy's systemd unit."),
+                    lines(HostFile.failure("update", Environment.proxyServiceFile(), e).getMessage()));
             return false;
         }
     }
@@ -1043,7 +1051,7 @@ public final class ProxyService {
      * Ten raw journal lines under the error, each wider than the first run's frame, hid the one
      * line a person acts on.
      */
-    private static void reportServiceFailure(String msg) {
+    private static void reportServiceFailure(dev.incusspawn.util.TerminalText msg) {
         var journal = journal();
         var advice = new ArrayList<String>();
         advice.add(journal.isEmpty() ? "systemd has no log of it. This command says why:" : "This command says why:");
@@ -1061,10 +1069,10 @@ public final class ProxyService {
                     + " service was installed with.");
             advice.add("Alternatively, reinstall isx using your package manager, or: curl -fsSL https://isx.run | sh");
         }
-        BuildOutput.error(msg, advice.toArray(String[]::new));
+        BuildOutput.error(msg, each(advice.toArray(String[]::new)));
         if (!journal.isEmpty()) {
             BuildOutput.failureDetail("Recent logs:");
-            journal.forEach(BuildOutput::failureDetail);
+            journal.forEach(entry -> BuildOutput.failureDetail(guest(entry)));
         }
     }
 
@@ -1135,7 +1143,7 @@ public final class ProxyService {
             var details = new ArrayList<>(issue.subList(1, issue.size()));
             details.add("Reinstall isx using your package manager, or: curl -fsSL https://isx.run | sh");
             details.add("Then run: isx init");
-            BuildOutput.error(issue.getFirst(), details.toArray(String[]::new));
+            BuildOutput.error(line(issue.getFirst()), each(details.toArray(String[]::new)));
             return false;
         }
         return true;
@@ -1192,8 +1200,8 @@ public final class ProxyService {
         try {
             Files.deleteIfExists(proxyPlistFile());
         } catch (IOException e) {
-            BuildOutput.warn("Could not remove the proxy launch agent: " + e.getMessage(),
-                    "Remove " + proxyPlistFile() + " by hand to stop launchd retrying it.");
+            BuildOutput.warn(format("Could not remove the proxy launch agent: %s", line(e.getMessage())),
+                    format("Remove %s by hand to stop launchd retrying it.", line(proxyPlistFile())));
             return false;
         }
         BuildOutput.warn("Removed the proxy launch agent: launchd would otherwise keep restarting"
@@ -1534,7 +1542,8 @@ public final class ProxyService {
             writePlist(proxyPlistFile(), generateProxyPlist(proxyBin));
             return true;
         } catch (IOException e) {
-            out.warn("Could not update the proxy's launch agent.", HostFile.failure("write", proxyPlistFile(), e).getMessage());
+            out.warn(literal("Could not update the proxy's launch agent."),
+                    lines(HostFile.failure("write", proxyPlistFile(), e).getMessage()));
             return false;
         }
     }
@@ -1604,7 +1613,8 @@ public final class ProxyService {
                     """.formatted(VM_LABEL, isxPath, path, logDir, logDir);
             writePlist(vmPlistFile(), vmPlist);
         } catch (IOException e) {
-            BuildOutput.error("Could not write the VM's launch agent.", HostFile.failure("write", vmPlistFile(), e).getMessage());
+            BuildOutput.error(literal("Could not write the VM's launch agent."),
+                    lines(HostFile.failure("write", vmPlistFile(), e).getMessage()));
             return false;
         }
 
@@ -1649,7 +1659,7 @@ public final class ProxyService {
             BuildOutput.stepDone();
         } catch (Exception e) {
             BuildOutput.stepBreak();
-            BuildOutput.warn("Could not set up the bridge's DNS overrides: " + e.getMessage(),
+            BuildOutput.warn(format("Could not set up the bridge's DNS overrides: %s", line(e.getMessage())),
                     "The proxy sets them up when it starts, once the VM runs.");
         }
 
@@ -1661,7 +1671,7 @@ public final class ProxyService {
             writePlist(proxyPlistFile(), generateProxyPlist(proxyBin));
         } catch (HostFile.Failure e) {
             BuildOutput.stepBreak();
-            BuildOutput.error("Could not write the proxy's launch agent.", e.getMessage());
+            BuildOutput.error(literal("Could not write the proxy's launch agent."), lines(e.getMessage()));
             return false;
         }
         // A reinstall over a loaded job is a restart with a new plist, with the same teardown
@@ -1692,7 +1702,7 @@ public final class ProxyService {
                 return true;
             }
             ProxyLog.info("Service installed but not healthy");
-            BuildOutput.error("The services are installed, but the proxy does not answer.", notResponding());
+            BuildOutput.error(literal("The services are installed, but the proxy does not answer."), each(notResponding()));
             return false;
         } else {
             ProxyLog.info("Service installed (waiting for VM)");
@@ -1711,7 +1721,7 @@ public final class ProxyService {
             try {
                 Files.deleteIfExists(plist);
             } catch (IOException e) {
-                BuildOutput.error("Could not remove the launch agent " + plist + ": " + e.getMessage());
+                BuildOutput.error(format("Could not remove the launch agent %s: %s", line(plist), line(e.getMessage())));
                 removed = false;
             }
         }

@@ -1,5 +1,7 @@
 package dev.incusspawn.proxy;
 
+import static dev.incusspawn.util.TerminalText.line;
+
 import dev.incusspawn.util.Output;
 
 import java.util.List;
@@ -126,7 +128,8 @@ public record ProxyHolder(long pid, String version, String user, boolean otherUs
 
     /** Reports this holder as why the service cannot serve: an error, how it ends under it. */
     public void report(Output out) {
-        out.error(holds(), remedy());
+        // TerminalText.lines, qualified: this class's own lines() shadows a static import
+        out.error(line(holds()), dev.incusspawn.util.TerminalText.lines(remedy()));
     }
 
     private String holds() {

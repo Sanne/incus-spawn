@@ -1,5 +1,9 @@
 package dev.incusspawn.proxy;
 
+import static dev.incusspawn.util.TerminalText.number;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.format;
+
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.SystemTrust;
 
@@ -38,10 +42,10 @@ public class DumpProxy {
 
     public void start() throws IOException {
         try (var server = new ServerSocket(port, 50, InetAddress.getLoopbackAddress());
-             var ignored = BuildOutput.header("API dump proxy listening on http://localhost:" + port, null)) {
-            BuildOutput.step("Logs: " + log.logDir());
+             var ignored = BuildOutput.header(format("API dump proxy listening on http://localhost:%s", number(port)))) {
+            BuildOutput.step(format("Logs: %s", line(log.logDir())));
             BuildOutput.step("Usage:");
-            BuildOutput.stepNote("ANTHROPIC_BASE_URL=http://localhost:" + port + " claude");
+            BuildOutput.stepNote(format("ANTHROPIC_BASE_URL=http://localhost:%s claude", number(port)));
             BuildOutput.step("Press Ctrl+C to stop.");
 
             while (true) {
@@ -50,7 +54,7 @@ public class DumpProxy {
                     executor.submit(() -> handleConnection(client));
                 } catch (IOException e) {
                     // Beside the flow, on stderr alone: a burst of them must not fill stdout with blank lines
-                    BuildOutput.warnAside("Accept error: " + e.getMessage());
+                    BuildOutput.warnAside(format("Accept error: %s", line(e.getMessage())));
                 }
             }
         } finally {
@@ -82,7 +86,7 @@ public class DumpProxy {
         } catch (IOException e) {
             // Connection closed
         } catch (Exception e) {
-            BuildOutput.warnAside("Dump proxy error: " + e.getMessage());
+            BuildOutput.warnAside(format("Dump proxy error: %s", line(e.getMessage())));
         }
     }
 

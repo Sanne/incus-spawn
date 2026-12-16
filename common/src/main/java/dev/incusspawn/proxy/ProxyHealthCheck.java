@@ -1,5 +1,9 @@
 package dev.incusspawn.proxy;
 
+import static dev.incusspawn.util.TerminalText.literal;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.each;
+
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Output;
 import dev.incusspawn.config.Jjq;
@@ -608,7 +612,7 @@ public final class ProxyHealthCheck {
     static void warnRefusal(ProxyStatus status) {
         var refusal = refusal(status);
         if (refusal.isEmpty()) return;
-        BuildOutput.warnBanner(refusal.getFirst(), refusal.subList(1, refusal.size()).toArray(String[]::new));
+        BuildOutput.warnBanner(line(refusal.getFirst()), each(refusal.subList(1, refusal.size()).toArray(String[]::new)));
     }
 
     public static boolean checkOrWarn(IncusClient incus) {
@@ -702,7 +706,7 @@ public final class ProxyHealthCheck {
             out.warn("The proxy service did not start: its configuration has a problem (exit " + ProxyService.EXIT_CONFIG + ").",
                     "See why with: systemctl --user status " + Environment.PROXY_SERVICE_NAME);
         } else if (restarted) {
-            out.warn("The proxy service restarted, but it does not answer.", ProxyService.notResponding());
+            out.warn(literal("The proxy service restarted, but it does not answer."), each(ProxyService.notResponding()));
         }
         // A restart that failed has warned already, with where to look and how to start it again
         // (ProxyService.notRestartedAdvice): one outcome, one warning
@@ -777,7 +781,7 @@ public final class ProxyHealthCheck {
             // Asked silently: ProxyService.initComplete() reports an error, and the warning says what init does instead
             var initialized = Environment.hasBeenInitialized();
             var warning = driftWarning(info, report, ProxyService.isActive(), initialized);
-            BuildOutput.warnBanner(warning.title(), warning.lines().toArray(String[]::new));
+            BuildOutput.warnBanner(line(warning.title()), each(warning.lines().toArray(String[]::new)));
             // Not a bare restart: the service files may still exec a binary from a previous
             // installation, and restarting that would leave the drift in place. Before init it
             // still runs, for the macOS halt of a plist whose binary is gone, and says nothing more.

@@ -1,5 +1,8 @@
 package dev.incusspawn.proxy;
 
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.format;
+
 import dev.incusspawn.incus.GuestExec;
 import io.hyperfoil.tools.jjq.value.JqValue;
 import dev.incusspawn.Platform;
@@ -382,7 +385,8 @@ public final class ProxyConfig {
             }
             return true;
         } catch (Exception e) {
-            BuildOutput.warn("Could not remove isx's DNS overrides from the Incus bridge: " + e.getMessage(), STAYS_UNTIL_REMOVED);
+            BuildOutput.warn(format("Could not remove isx's DNS overrides from the Incus bridge: %s", line(e.getMessage())),
+                    STAYS_UNTIL_REMOVED);
             return false;
         }
     }
@@ -433,7 +437,7 @@ public final class ProxyConfig {
                 return persistentFallback.getAsBoolean();
             }
 
-            BuildOutput.stepStart("Removing PREROUTING redirect rule (" + ip + ":443 -> " + DEFAULT_MITM_PORT + ")");
+            BuildOutput.stepStart(format("Removing PREROUTING redirect rule (%s:443 -> " + DEFAULT_MITM_PORT + ")", line(ip)));
             if (!run.test(new String[] {"sudo", "firewall-cmd", "--permanent", "--direct",
                     "--remove-rule", "ipv4", "nat", "PREROUTING", "0",
                     "-i", "incusbr0", "-d", ip, "-p", "tcp", "--dport",
@@ -451,7 +455,8 @@ public final class ProxyConfig {
             return true;
         } catch (Exception e) {
             BuildOutput.abandonStep();
-            BuildOutput.warn("Could not remove isx's redirect rule from firewalld: " + e.getMessage(), STAYS_UNTIL_REMOVED);
+            BuildOutput.warn(format("Could not remove isx's redirect rule from firewalld: %s", line(e.getMessage())),
+                    STAYS_UNTIL_REMOVED);
             return false;
         }
     }
@@ -472,8 +477,8 @@ public final class ProxyConfig {
             var content = read.output();
             if (read.exit() != 0) {
                 if (Files.exists(FIREWALLD_DIRECT_XML)) {
-                    BuildOutput.warn("Could not read " + FIREWALLD_DIRECT_XML
-                            + ", so isx's redirect rule may stay in firewalld's saved rules.", STAYS_UNTIL_REMOVED);
+                    BuildOutput.warn(format("Could not read %s, so isx's redirect rule may stay in firewalld's saved rules.",
+                            line(FIREWALLD_DIRECT_XML)), STAYS_UNTIL_REMOVED);
                     return false;
                 }
                 return true;
@@ -483,14 +488,14 @@ public final class ProxyConfig {
             var lines = content.lines().toList();
             if (lines.stream().noneMatch(l -> FirewalldCheck.isRedirectRule(l, DEFAULT_MITM_PORT))) return true;
 
-            BuildOutput.stepStart("Removing persistent PREROUTING redirect rule from " + FIREWALLD_DIRECT_XML);
+            BuildOutput.stepStart(format("Removing persistent PREROUTING redirect rule from %s", line(FIREWALLD_DIRECT_XML)));
             var filtered = lines.stream()
                     .filter(line -> !FirewalldCheck.isRedirectRule(line, DEFAULT_MITM_PORT))
                     .collect(Collectors.joining("\n")) + "\n";
 
             try (var staged = dev.incusspawn.util.RootFile.stage(filtered)) {
                 if (!ProxyService.runQuiet(staged.replaceKeepingMode(FIREWALLD_DIRECT_XML.toString()))) {
-                    BuildOutput.stepFail("failed to write cleaned " + FIREWALLD_DIRECT_XML);
+                    BuildOutput.stepFail(format("failed to write cleaned %s", line(FIREWALLD_DIRECT_XML)));
                     return false;
                 }
             }
@@ -500,7 +505,8 @@ public final class ProxyConfig {
             // An interrupt is the caller's to act on, so it is set again before the step is given up
             if (e instanceof InterruptedException) Thread.currentThread().interrupt();
             BuildOutput.abandonStep();
-            BuildOutput.warn("Could not remove isx's redirect rule from firewalld's saved rules: " + e.getMessage(), STAYS_UNTIL_REMOVED);
+            BuildOutput.warn(format("Could not remove isx's redirect rule from firewalld's saved rules: %s", line(e.getMessage())),
+                    STAYS_UNTIL_REMOVED);
             return false;
         }
     }
@@ -536,7 +542,8 @@ public final class ProxyConfig {
             return true;
         } catch (Exception e) {
             BuildOutput.abandonStep();
-            BuildOutput.warn("Could not remove isx's redirect rule from UFW: " + e.getMessage(), STAYS_UNTIL_REMOVED);
+            BuildOutput.warn(format("Could not remove isx's redirect rule from UFW: %s", line(e.getMessage())),
+                    STAYS_UNTIL_REMOVED);
             return false;
         }
     }

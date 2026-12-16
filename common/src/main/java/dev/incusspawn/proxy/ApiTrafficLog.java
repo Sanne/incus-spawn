@@ -1,5 +1,8 @@
 package dev.incusspawn.proxy;
 
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.format;
+
 import dev.incusspawn.config.Jjq;
 import dev.incusspawn.util.BuildOutput;
 import io.hyperfoil.tools.jjq.value.JqValues;
@@ -144,9 +147,9 @@ public class ApiTrafficLog {
             appendBody(sb, responseBody);
 
             Files.writeString(logDir.resolve(filename), sb.toString());
-            BuildOutput.note("[debug] " + method + " " + (parts.length > 1 ? parts[1] : "") + " -> " + filename);
+            BuildOutput.note(format("[debug] %s %s -> %s", line(method), line(parts.length > 1 ? parts[1] : ""), line(filename)));
         } catch (IOException e) {
-            BuildOutput.warn("Could not write the debug log of a request: " + e.getMessage());
+            BuildOutput.warn(format("Could not write the debug log of a request: %s", line(e.getMessage())));
         }
     }
 

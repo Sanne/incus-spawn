@@ -177,7 +177,7 @@ class OutputBindingTest {
     void theRecorderSkipsOnlyWhatATerminalSkips() {
         var out = new RecordingOutput();
         out.warn(" ");
-        out.warnAside(null);
+        out.warnAside((String) null);
         out.stepWarn("");
         out.note((String) null);
         out.note("  ");

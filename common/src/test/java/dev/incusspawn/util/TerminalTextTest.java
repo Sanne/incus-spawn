@@ -21,6 +21,8 @@ class TerminalTextTest {
         assertEquals("one\ntwo ", lines("one\ntwo\u0007").text(), "line feeds kept, other controls spaced");
         assertEquals("cleared\nshown", guest("\u001b[2Jcleared\nhidden\rshown").text(), "escapes dropped whole, the last carriage-return frame kept");
         assertEquals("null", line(null).text());
+        assertEquals(List.of("Run: sudo kill  [2J1", "two\nlines "), java.util.Arrays.stream(TerminalText.each("Run: sudo kill \u001b[2J1", "two\nlines\u0007"))
+                .map(TerminalText::text).toList(), "each detail as lines makes it");
     }
 
     @Test

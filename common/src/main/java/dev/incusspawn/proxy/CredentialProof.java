@@ -58,7 +58,8 @@ public final class CredentialProof {
     public static dev.incusspawn.util.HostLock lock(String instance) {
         return dev.incusspawn.util.HostLock.acquire(Environment.lockDir().resolve("credential-proofs")
                 .resolve(dev.incusspawn.tool.ToolDef.sha256hex(instance) + ".lock"),
-                "updating credential proofs for " + instance, dev.incusspawn.Warnings::warn);
+                "updating credential proofs for " + instance,
+                waiting -> dev.incusspawn.Warnings.warn(dev.incusspawn.util.TerminalText.lines(waiting)));
     }
 
     /**

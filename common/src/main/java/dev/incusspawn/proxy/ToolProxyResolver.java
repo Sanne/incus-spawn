@@ -1,6 +1,9 @@
 package dev.incusspawn.proxy;
 
 
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.format;
+
 import dev.incusspawn.config.AccountResolver;
 import dev.incusspawn.config.HostRoutes;
 import io.hyperfoil.tools.jjq.value.JqValue;
@@ -107,8 +110,8 @@ public final class ToolProxyResolver {
                 var existing = namespaces.putIfAbsent(ns, toolName);
                 if (existing != null) {
                     // Once per channel: every selection resolved re-detects it (#891).
-                    dev.incusspawn.Warnings.warn("The proxy skips the tool " + toolName + ": its config-namespace '"
-                            + ns + "' is already the tool " + existing + "'s.");
+                    dev.incusspawn.Warnings.warn(format("The proxy skips the tool %s: its config-namespace '%s' is already the tool %s's.",
+                            line(toolName), line(ns), line(existing)));
                     continue;
                 }
             }
@@ -188,9 +191,8 @@ public final class ToolProxyResolver {
         for (var label : items.keys()) {
             if (!ITEM_LABEL.matcher(label).matches()) {
                 // Never the label itself: a key typed by hand may be a pasted credential
-                dev.incusspawn.Warnings.warn(dev.incusspawn.util.OutputFormat.oneLine("An item of the tool " + toolName
-                        + "'s " + listKey + " list is skipped: its label must be a lowercase name of letters, digits,"
-                        + " '-' and '_'."));
+                dev.incusspawn.Warnings.warn(format("An item of the tool %s's %s list is skipped: its label must be a lowercase name of"
+                        + " letters, digits, '-' and '_'.", line(toolName), line(listKey)));
                 continue;
             }
             var item = items.getField(label);
@@ -276,16 +278,15 @@ public final class ToolProxyResolver {
             values.putAll(item.values());
             var missing = referenced.stream().filter(key -> !values.containsKey(key)).distinct().toList();
             if (!missing.isEmpty()) {
-                dev.incusspawn.Warnings.warn(dev.incusspawn.util.OutputFormat.oneLine("The item '" + item.label()
-                        + "' of the tool " + toolName + "'s " + listKey + " list is skipped: it does not set "
-                        + String.join(", ", missing) + "."));
+                dev.incusspawn.Warnings.warn(format("The item '%s' of the tool %s's %s list is skipped: it does not set %s.",
+                        line(item.label()), line(toolName), line(listKey), line(String.join(", ", missing))));
                 continue;
             }
             var label = item.label();
             // A lone reference would split a comma: an item names one host, never several
             if (extractDomainKeys(auth).stream().anyMatch(key -> values.get(key).contains(","))) {
-                dev.incusspawn.Warnings.warn(dev.incusspawn.util.OutputFormat.oneLine("The item '" + label
-                        + "' of the tool " + toolName + "'s " + listKey + " list is skipped: it names more than one host."));
+                dev.incusspawn.Warnings.warn(format("The item '%s' of the tool %s's %s list is skipped: it names more than one host.",
+                        line(label), line(toolName), line(listKey)));
                 continue;
             }
             java.util.function.Predicate<String> taken = servedElsewhere.or(host -> {
@@ -787,12 +788,11 @@ public final class ToolProxyResolver {
             var name = entry.getKey();
             if (projectLocal.contains(name) && entry.getValue().proxy() != null) {
                 // Warnings, not stderr: the TUI's branch dialog reaches this via CredentialCheck.
-                dev.incusspawn.Warnings.warn("tool '" + OutputFormat.oneLine(name)
-                        + "' in .incus-spawn/tools/ has proxy configuration, which the proxy does not read from a project."
+                dev.incusspawn.Warnings.warn(format("tool '%s' in .incus-spawn/tools/ has proxy configuration, which the proxy does not read from a project."
                         + (trusted.containsKey(name)
                                 ? " The proxy serves the trusted tool of that name in its place."
                                 : " The proxy does not serve a tool of that name.")
-                        + " To use it, move it to ~/.config/incus-spawn/tools/ or a configured search path.");
+                        + " To use it, move it to ~/.config/incus-spawn/tools/ or a configured search path.", line(name)));
             }
         }
     }
@@ -957,9 +957,8 @@ public final class ToolProxyResolver {
                 continue;
             }
             if (domain.contains("*")) {
-                dev.incusspawn.Warnings.warn(dev.incusspawn.util.OutputFormat.oneLine("The tool " + toolName
-                        + "'s domain '" + domain + "' is skipped: a domain that comes from config.yaml names its"
-                        + " hosts exactly, never with a wildcard."));
+                dev.incusspawn.Warnings.warn(format("The tool %s's domain '%s' is skipped: a domain that comes from config.yaml names its"
+                        + " hosts exactly, never with a wildcard.", line(toolName), line(domain)));
                 continue;
             }
             var template = domain;
@@ -984,12 +983,11 @@ public final class ToolProxyResolver {
                 if (name.isEmpty()) continue;
                 if (!CertStore.isHostname(name) || isNumericName(name)) {
                     // Never the value itself: a credential pasted in the wrong key would reach the log
-                    dev.incusspawn.Warnings.warn(dev.incusspawn.util.OutputFormat.oneLine("A domain that config.yaml"
-                            + " gives the tool " + toolName + "'s entry '" + domain + "' is skipped: it is not a host name."));
+                    dev.incusspawn.Warnings.warn(format("A domain that config.yaml gives the tool %s's entry '%s' is skipped: it is not a host name.",
+                            line(toolName), line(domain)));
                 } else if (taken.test(name)) {
-                    dev.incusspawn.Warnings.warn(dev.incusspawn.util.OutputFormat.oneLine("The tool " + toolName
-                            + "'s domain '" + name + "' is skipped, so its credential is not sent there: isx, another"
-                            + " tool or another item of its list already serves it."));
+                    dev.incusspawn.Warnings.warn(format("The tool %s's domain '%s' is skipped, so its credential is not sent there: isx, another"
+                            + " tool or another item of its list already serves it.", line(toolName), line(name)));
                 } else {
                     result.add(name);
                 }

@@ -2,6 +2,7 @@ package dev.incusspawn;
 
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Subprocess;
+import dev.incusspawn.util.TerminalText;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -105,7 +106,7 @@ public final class Platform {
         try (var notifier = Subprocess.launch(command).noInput().discard().start()) {
             notifier.detach("a notification is shown, never waited for");
         } catch (IOException e) {
-            BuildOutput.warn("Desktop notification failed: " + e.getMessage());
+            BuildOutput.warn(TerminalText.format("Desktop notification failed: %s", TerminalText.line(e.getMessage())));
         }
     }
 

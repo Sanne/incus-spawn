@@ -220,6 +220,10 @@ public interface Output {
         return branchHeader(name.text(), source.text());
     }
 
+    default void warnAside(TerminalText msg) {
+        warnAside(msg.text());
+    }
+
     default void stepWarn(TerminalText msg) {
         stepWarn(msg.text());
     }

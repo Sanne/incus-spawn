@@ -1,26 +1,11 @@
 ---
 paths:
-  - "common/src/main/java/dev/incusspawn/util/BuildOutput.java"
-  - "common/src/main/java/dev/incusspawn/util/Output.java"
-  - "common/src/main/java/dev/incusspawn/util/TerminalOutput.java"
-  - "common/src/main/java/dev/incusspawn/util/SudoPrompt.java"
-  - "common/src/main/java/dev/incusspawn/util/CopyingOutput.java"
-  - "common/src/main/java/dev/incusspawn/util/TerminalProgress.java"
-  - "common/src/main/java/dev/incusspawn/util/Report.java"
-  - "common/src/main/java/dev/incusspawn/util/TerminalText.java"
+  - "common/src/main/java/dev/incusspawn/**"
   - "cli/src/test/java/dev/incusspawn/TerminalTextGateTest.java"
-  - "common/src/main/java/dev/incusspawn/lifecycle/**"
-  - "common/src/main/java/dev/incusspawn/vm/**"
-  - "common/src/main/java/dev/incusspawn/incus/**"
-  - "common/src/main/java/dev/incusspawn/git/**"
-  - "common/src/main/java/dev/incusspawn/ssh/**"
-  - "common/src/main/java/dev/incusspawn/config/**"
   - "cli/src/main/java/dev/incusspawn/command/VmCommand.java"
   - "cli/src/test/java/dev/incusspawn/ReportTableGateTest.java"
-  - "common/src/main/java/dev/incusspawn/tool/**"
   - "cli/src/main/java/dev/incusspawn/command/BuildProgress.java"
   - "cli/src/main/java/dev/incusspawn/command/RepoCloner.java"
-  - "common/src/main/java/dev/incusspawn/Warnings.java"
   - "cli/src/test/java/dev/incusspawn/RawOutputGateTest.java"
   - "cli/src/test/java/dev/incusspawn/StreamSwapGateTest.java"
   - "cli/src/test/java/dev/incusspawn/StepLabelGateTest.java"
@@ -65,6 +50,8 @@ The proxy daemon's own lines go through `ProxyLog`, its one gate: `stdout` for i
 **Text the seam draws is `TerminalText` (#3163).**
 A message built at run time reaches `Output`/`BuildOutput` as a `TerminalText` (`common/util`): `literal` for isx's own constant wording, `line` for a value shown on one line, `lines` for a message that quotes another, such as an exception's, keeping its line feeds, `guest` for what a program printed (`guestLines` and `lastOf` for its lines as a warning's details), and `format`/`concat` to join them (`%s` only; a number is `number(n)`).
 In the files `TerminalTextGateTest.MIGRATED` lists, a `String` handed to the seam or to `Warnings.warn` must be a compile-time constant, a `Supplier<String>` (`stepProgress`) is refused, and a sink is never passed as a method reference (`out::step`).
+That list holds all of common but the seam's own forwarding classes (`SEAM`), whose `String` overloads stay until they are removed.
+A helper's lines a warning shows as its details become `TerminalText.each(...)`; a lock's `Consumer<String>` warning becomes `degraded -> Warnings.warn(lines(degraded))`.
 In cli and common, `literal`, `format`'s template and `styled`'s style must be constants, and a constant template's `%s` count must match its arguments.
 A file moved to the type is added to that list in the same change; a helper that words a message for several callers returns `TerminalText` (`InstanceLifecycle.secretNotGiven`), so its callers do not wrap it again.
 `TerminalText.lines` is a static import that a class's own `lines` method shadows: call it qualified there.
