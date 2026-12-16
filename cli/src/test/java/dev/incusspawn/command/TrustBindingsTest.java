@@ -612,6 +612,21 @@ class TrustBindingsTest {
     }
 
     @Test
+    void helperDoesNotTakeAnUnresolvableRuntimeForBoundWhenTheStoreDoesNotResolveEither(@TempDir Path tmp)
+            throws Exception {
+        // Both readlink -f calls answer nothing: a store under a missing directory and a cacerts
+        // that links to itself. Two empty answers are not the same file.
+        var cacerts = Files.createSymbolicLink(Files.createDirectories(tmp.resolve("opt/jdk/lib/security"))
+                .resolve("cacerts"), Path.of("cacerts"));
+
+        var out = run(GuestProvisioning.TRUST_LEFT_UNBOUND, helper(tmp),
+                Map.of("ISX_TRUST_JAVA_STORE", tmp.resolve("absent/cacerts").toString()), "opt");
+
+        assertTrue(Files.isSymbolicLink(cacerts), out);
+        assertTrue(out.contains("absent/cacerts is missing or empty"), out);
+    }
+
+    @Test
     void helperExitsApartWhenItLeavesARuntimeUnboundAndNamesItLast(@TempDir Path tmp) throws Exception {
         // #3097: a runtime the helper found and could not bind fails its run, so the build and
         // update-all warn; the others it found are still bound, and nothing to bind passes.

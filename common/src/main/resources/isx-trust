@@ -68,7 +68,7 @@ bind() {
             */cacerts) target=$store; target_real=$store_real ;;
             *) target=$bundle; target_real=$bundle_real ;;
         esac
-        [ "$(readlink -f "$f" 2>/dev/null)" = "$target_real" ] && continue
+        [ -n "$target_real" ] && [ "$(readlink -f "$f" 2>/dev/null)" = "$target_real" ] && continue
         # A link to a missing store would leave the runtime trusting nothing at all.
         if [ ! -s "$target" ]; then
             why="$target is missing or empty; left $f as it is"
