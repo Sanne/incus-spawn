@@ -3577,6 +3577,8 @@ public class Tui {
     private long lastOverviewWatchMs;
     /** The latest read whose every part has ended: the watch starts no read while one is under way. */
     private final java.util.concurrent.atomic.AtomicLong overviewEnded = new java.util.concurrent.atomic.AtomicLong();
+    /** Whether the last read of the event log failed: the watch warns of it once. */
+    private volatile boolean overviewLogFailed;
 
     /** When a running guest was last read well, and of which incarnation and start. */
     private record GuestFresh(String incarnation, String lastUsed, java.time.Instant at, boolean good) {}
@@ -3664,7 +3666,13 @@ public class Tui {
             read = overviewReads.incrementAndGet();
             // A merge waiting for a guest this read reads again is asked again by this one, if it is still needed
             var reread = guests.stream().map(InstanceInfo::name).collect(java.util.stream.Collectors.toSet());
-            pendingMerges.keySet().removeIf(name -> stopped.containsKey(name) || reread.contains(name));
+            // Nor is one kept for an instance no longer listed, or listed as another incarnation:
+            // its merge would spend a model call on sessions no row shows
+            var incarnations = new java.util.HashMap<String, String>();
+            rows.forEach(i -> incarnations.put(i.name(), OverviewCommand.incarnation(i)));
+            pendingMerges.entrySet().removeIf(e -> stopped.containsKey(e.getKey()) || reread.contains(e.getKey())
+                    || !incarnations.containsKey(e.getKey())
+                    || !java.util.Objects.equals(incarnations.get(e.getKey()), OverviewCommand.incarnation(e.getValue().instance())));
             guests.forEach(i -> pending.add(i.name()));
             overviewPending = pending;
             overviewReadingOf = guests.size();
@@ -3685,10 +3693,18 @@ public class Tui {
                     try {
                         log = reader.get();
                     } catch (RuntimeException e) {
+                        // The watch keeps what is shown, and says a failure once, not every few seconds
+                        boolean again = overviewLogFailed;
+                        overviewLogFailed = true;
+                        if (why == OverviewRead.WATCH) {
+                            if (!again) warningLog.add("Could not read the proxy's event log: " + e.getMessage());
+                            return;
+                        }
                         log = EventLogReader.Log.EMPTY;
                         failed = true;
                         warningLog.add("Could not read the proxy's event log: " + e.getMessage());
                     }
+                    overviewLogFailed = failed;
                     var got = log;
                     boolean changed;
                     synchronized (overviewLock) {
@@ -3780,51 +3796,85 @@ public class Tui {
     /**
      * Reads these running guests, showing each as it answers, with its merged summary when the
      * cache holds it; a merge the model must make waits until the preview shows the instance.
+     * A guest stays in {@link #overviewPending} until its merge is shown or queued, so a read that
+     * starts meanwhile reads it again rather than taking it as done. A failure is a warning, and
+     * its guests are no longer counted as being read.
      */
     private void readGuests(long read, IncusClient client, List<InstanceInfo> running,
                             java.util.function.Supplier<KeptReads> kept, LazySetup setup, java.time.Instant now) {
+        try {
+            readEachGuest(read, client, running, kept, setup, now);
+        } catch (RuntimeException e) {
+            warningLog.add("Could not read the instances' work: " + e.getMessage());
+            // The log's count stays recorded, so a failure that lasts is not retried by every watch
+            synchronized (overviewLock) {
+                if (overviewReads.get() == read) running.forEach(i -> overviewPending.remove(i.name()));
+            }
+            needsRepaint.set(true);
+        }
+    }
+
+    private void readEachGuest(long read, IncusClient client, List<InstanceInfo> running,
+                               java.util.function.Supplier<KeptReads> kept, LazySetup setup, java.time.Instant now) {
         var byName = new java.util.HashMap<String, InstanceInfo>();
         running.forEach(i -> byName.put(i.name(), i));
         GuestRead.readEach(client, running, kept.get(), (name, guest) -> {
-            synchronized (overviewLock) {
-                if (overviewReads.get() != read) return;
-                overviewPending.remove(name);
-                overviewReading = overviewReading.withGuests(java.util.Map.of(name, guest));
-            }
             var row = byName.get(name);
-            // A guest that did not answer is read again when the overview is shown again, but the
-            // watch waits for the log to say it worked, so a clone that never reads is not read every few seconds
-            guestFresh.put(name, new GuestFresh(OverviewCommand.incarnation(row), KeptReads.lastUsed(row), now,
-                    guest.work().state() != WorkState.State.UNKNOWN));
+            synchronized (overviewLock) {
+                if (overviewReads.get() != read) {
+                    // A later read may have started without this guest: the watch reads it again
+                    // rather than taking what the log said of it as read
+                    effortAtRead.remove(name);
+                    return;
+                }
+                overviewReading = overviewReading.withGuests(java.util.Map.of(name, guest));
+                // A guest that did not answer is read again when the overview is shown again, but the
+                // watch waits for the log to say it worked, so a clone that never reads is not read every few seconds
+                guestFresh.put(name, new GuestFresh(OverviewCommand.incarnation(row), KeptReads.lastUsed(row), now,
+                        guest.work().state() != WorkState.State.UNKNOWN));
+            }
             needsRepaint.set(true);
-            var merger = setup.get().merger();
-            if (merger == null) return;
+            Runnable done = () -> overviewPending.remove(name);
             try {
+                var merger = setup.get().merger();
+                if (merger == null) {
+                    finishGuest(read, done);
+                    return;
+                }
                 var step = merger.step(row, guest);
                 if (step.call() == null) {
                     // A cache hit: nothing waits for a call any more
-                    synchronized (overviewLock) {
+                    finishGuest(read, () -> {
                         var waiting = pendingMerges.get(name);
                         if (waiting != null && waiting.read() <= read) pendingMerges.remove(name, waiting);
-                    }
-                    // A later read that left this guest alone would never show its summary
-                    if (!publishOverview(read, r -> r.withMerge(name, step.known()))) guestFresh.remove(name);
+                        overviewReading = overviewReading.withMerge(name, step.known());
+                        done.run();
+                    });
                 } else {
                     // Only the latest read queues: an older one's entry would outlive the refresh
-                    synchronized (overviewLock) {
-                        if (overviewReads.get() != read) {
-                            guestFresh.remove(name);
-                            return;
-                        }
+                    finishGuest(read, () -> {
                         pendingMerges.put(name, new PendingMerge(read, merger, row, guest, step));
-                    }
-                    needsRepaint.set(true);
+                        done.run();
+                    });
                     mergePreviewed();
                 }
             } catch (RuntimeException e) {
                 warningLog.add("Could not merge " + name + "'s sessions: " + e.getMessage());
+                finishGuest(read, done);
             }
         });
+    }
+
+    /**
+     * Runs {@code change} under {@link #overviewLock} if read {@code read} is still the latest. A
+     * later read that started first found the guest still pending, and so reads it again itself.
+     */
+    private void finishGuest(long read, Runnable change) {
+        synchronized (overviewLock) {
+            if (overviewReads.get() != read) return;
+            change.run();
+        }
+        needsRepaint.set(true);
     }
 
     /** Waits for {@code thread}; an interrupt ends the wait and is kept. */
