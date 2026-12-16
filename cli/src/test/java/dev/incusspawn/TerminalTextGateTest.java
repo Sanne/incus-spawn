@@ -64,16 +64,13 @@ class TerminalTextGateTest {
             "src/main/java/dev/incusspawn/command/VmCommand.java");
 
     /**
-     * The seam's own classes, whose {@code String} overloads hand on what they are given until
-     * those overloads are removed or held to constants (#3163): the gate holds the code that
-     * calls them, not the forwarding.
+     * The seam's own two files, whose {@code String} overloads hand on what they are given
+     * ({@code TerminalText.given}) until those overloads are removed or held to constants (#3163):
+     * the gate holds the code that calls them, and every output implements the typed methods.
      */
     static final Set<String> SEAM = Set.of(
             "../common/src/main/java/dev/incusspawn/util/Output.java",
-            "../common/src/main/java/dev/incusspawn/util/BuildOutput.java",
-            "../common/src/main/java/dev/incusspawn/util/ForwardingOutput.java",
-            "../common/src/main/java/dev/incusspawn/util/CopyingOutput.java",
-            "../common/src/main/java/dev/incusspawn/util/DetailsLoggedOutput.java");
+            "../common/src/main/java/dev/incusspawn/util/BuildOutput.java");
 
     /** The methods of {@code Output} and {@code BuildOutput} that draw a message they are given. */
     static final Set<String> SINKS = Set.of(
@@ -83,6 +80,9 @@ class TerminalTextGateTest {
 
     /** {@code TerminalText}'s factories whose first argument it takes unfiltered: isx's own wording, or its colour. */
     static final Set<String> UNFILTERED = Set.of("literal", "format", "styled");
+
+    /** {@code TerminalText}'s factories that take a {@code String} as given, for the seam's {@code String} overloads alone. */
+    static final Set<String> AS_GIVEN = Set.of("given", "givenAll");
 
     private static final String OUTPUT = "dev.incusspawn.util.Output";
     private static final String OUTPUT_BLOCK = "dev.incusspawn.util.Output.Block";
@@ -191,6 +191,23 @@ class TerminalTextGateTest {
         assertTrue(found.get(0).contains(":5:"), found.get(0));
     }
 
+    /** Only the seam's String overloads take a String as given: an output that did would hand its text on unfiltered. */
+    @Test
+    void onlyTheSeamTakesAStringAsGiven() {
+        var source = """
+                package dev.incusspawn.util;
+                class A {
+                    void f(String name, String[] details) {
+                        BuildOutput.step(TerminalText.given(name));
+                        BuildOutput.warn(TerminalText.line(name), TerminalText.givenAll(details));
+                    }
+                }
+                """;
+        var found = offenders(List.of(source("../common/src/main/java/dev/incusspawn/util/A.java", source)));
+        assertEquals(2, found.size(), String.join("\n", found));
+        assertEquals(List.of(), offenders(List.of(source(SEAM.iterator().next(), source))));
+    }
+
     private static boolean migrated(Path file) {
         var path = file.toString();
         return !SEAM.contains(path) && MIGRATED.stream().anyMatch(m -> m.endsWith("/") ? path.startsWith(m) : path.equals(m));
@@ -240,7 +257,12 @@ class TerminalTextGateTest {
                             && method.getEnclosingElement() instanceof TypeElement owner) {
                         var type = owner.getQualifiedName().toString();
                         var args = call.getArguments();
-                        if (type.equals(TERMINAL_TEXT) && UNFILTERED.contains(method.getSimpleName().toString())) {
+                        if (type.equals(TERMINAL_TEXT) && AS_GIVEN.contains(method.getSimpleName().toString())) {
+                            if (!SEAM.contains(name)) {
+                                long line = unit.getLineMap().getLineNumber(trees.getSourcePositions().getStartPosition(unit, call));
+                                found.add(name + ":" + line + ": " + call);
+                            }
+                        } else if (type.equals(TERMINAL_TEXT) && UNFILTERED.contains(method.getSimpleName().toString())) {
                             if (!args.isEmpty()) check(args.get(0), path);
                             if (method.getSimpleName().contentEquals("format")) checkPlaceholders(args, path);
                         } else if (held && isSink(type, method)) {

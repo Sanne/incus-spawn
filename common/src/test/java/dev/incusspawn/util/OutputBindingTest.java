@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -148,14 +149,62 @@ class OutputBindingTest {
     }
 
     /**
-     * A method that only hands its message on to another of {@code Output}'s, which is the one a
-     * decorator or the recorder must override: each {@link TerminalText} overload (#3163) and
-     * {@code stepDone()}.
+     * A method that only hands its message on to another of {@code Output}'s, which is the one an
+     * output overrides: each {@code String} overload with a {@link TerminalText} twin (#3163), the
+     * twins that take fewer details or a constant's advice, and {@code stepDone()}. Of the methods
+     * of one name, the one to override takes no {@code String} message where another takes it as
+     * text, and the most parameters.
      */
     private static boolean isAdapter(java.lang.reflect.Method method) {
-        if (method.getName().equals("stepDone") && method.getParameterCount() == 0) return true;
-        return java.util.Arrays.stream(method.getParameterTypes())
-                .anyMatch(t -> t == TerminalText.class || t == TerminalText[].class);
+        var named = java.util.Arrays.stream(Output.class.getMethods())
+                .filter(m -> m.getName().equals(method.getName()) && !java.lang.reflect.Modifier.isStatic(m.getModifiers()))
+                .toList();
+        var typed = named.stream().filter(m -> !takesString(m)).toList();
+        var candidates = typed.isEmpty() ? named : typed;
+        var primary = candidates.stream().max(java.util.Comparator.comparingInt(java.lang.reflect.Method::getParameterCount)).orElseThrow();
+        return !primary.equals(method);
+    }
+
+    private static boolean takesString(java.lang.reflect.Method method) {
+        return java.util.Arrays.stream(method.getParameterTypes()).anyMatch(t -> t == String.class || t == String[].class);
+    }
+
+    /**
+     * An output overrides only the method each adapter reaches: one that overrode a {@code String}
+     * overload would see only what code outside the gate's list says, and miss what typed code says.
+     */
+    @Test
+    void noOutputOverridesAnAdapter() {
+        for (var output : List.<Class<?>>of(ForwardingOutput.class, CopyingOutput.class, DetailsLoggedOutput.class,
+                LogOutput.class, TerminalOutput.class, BoundOutput.class, RecordingOutput.class)) {
+            for (var method : output.getDeclaredMethods()) {
+                if (java.lang.reflect.Modifier.isStatic(method.getModifiers()) || method.isSynthetic()) continue;
+                java.lang.reflect.Method inOutput;
+                try {
+                    inOutput = Output.class.getMethod(method.getName(), method.getParameterTypes());
+                } catch (NoSuchMethodException e) {
+                    continue;
+                }
+                assertFalse(isAdapter(inOutput), output.getSimpleName() + " overrides " + inOutput);
+            }
+        }
+    }
+
+    /** What code outside the gate's list hands a String overload reaches the output exactly as given. */
+    @Test
+    void theStringOverloadsHandTheirTextOnAsGiven() {
+        var out = new RecordingOutput();
+        String styled = BuildOutput.GREEN + "built" + BuildOutput.RESET;
+        out.step(styled);
+        try (var block = out.header("Building", null)) {
+            block.success(styled);
+        }
+        out.stepDone((String) null);
+        assertEquals(List.of(new RecordingOutput.Event(RecordingOutput.Kind.STEP, styled),
+                        new RecordingOutput.Event(RecordingOutput.Kind.HEADER, "Building"),
+                        new RecordingOutput.Event(RecordingOutput.Kind.SUCCESS, styled),
+                        new RecordingOutput.Event(RecordingOutput.Kind.STEP_DONE, null)),
+                out.events());
     }
 
     /** The recording binding records every kind, or a test could not see a message move to another. */

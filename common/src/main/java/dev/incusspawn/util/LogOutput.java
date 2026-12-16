@@ -21,13 +21,17 @@ final class LogOutput implements Output {
         this.warn = warn;
     }
 
+    private static void lines(Consumer<String> sink, TerminalText msg) {
+        lines(sink, TerminalText.textOf(msg));
+    }
+
     private static void lines(Consumer<String> sink, String msg) {
         if (msg == null || msg.isBlank()) return;
         BuildOutput.safeLines(msg.strip()).lines().forEach(sink);
     }
 
-    @Override public void warn(String msg, String... details) {
-        var text = Output.message(msg, details);
+    @Override public void warn(TerminalText msg, TerminalText... details) {
+        var text = Output.message(TerminalText.textOf(msg), TerminalText.texts(details));
         if (text != null) text.lines().forEach(warn);
     }
 
@@ -35,14 +39,14 @@ final class LogOutput implements Output {
         return Block.of(msg -> lines(info, msg), () -> {});
     }
 
-    @Override public void note(String msg) { lines(notes, msg); }
-    @Override public Block header(String msg, String detail) { lines(info, detail == null ? msg : msg + " " + detail); return logBlock(); }
-    @Override public Block buildHeader(String name, int index, int total) { lines(info, "Building " + name); return logBlock(); }
-    @Override public Block branchHeader(String name, String source) { lines(info, name + " <- " + source); return logBlock(); }
-    @Override public Block section(String msg) { lines(info, msg); return logBlock(); }
-    @Override public void step(String msg) { lines(info, msg); }
-    @Override public void stepNote(String msg) { lines(info, msg); }
-    @Override public void ok(String msg) { lines(info, msg); }
+    @Override public void note(TerminalText msg) { lines(notes, msg); }
+    @Override public Block header(TerminalText msg, TerminalText detail) { lines(info, detail == null ? TerminalText.textOf(msg) : msg.text() + " " + detail.text()); return logBlock(); }
+    @Override public Block buildHeader(TerminalText name, int index, int total) { lines(info, "Building " + TerminalText.textOf(name)); return logBlock(); }
+    @Override public Block branchHeader(TerminalText name, TerminalText source) { lines(info, TerminalText.textOf(name) + " <- " + TerminalText.textOf(source)); return logBlock(); }
+    @Override public Block section(TerminalText msg) { lines(info, msg); return logBlock(); }
+    @Override public void step(TerminalText msg) { lines(info, msg); }
+    @Override public void stepNote(TerminalText msg) { lines(info, msg); }
+    @Override public void ok(TerminalText msg) { lines(info, msg); }
     @Override public void list(Collection<String> items) { lines(info, String.join(", ", items)); }
-    @Override public void stepStart(String msg) { lines(info, msg); }
+    @Override public void stepStart(TerminalText msg) { lines(info, msg); }
 }

@@ -32,32 +32,32 @@ final class CopyingOutput extends ForwardingOutput {
     }
 
     @Override
-    public void warn(String msg, String... details) {
+    public void warn(TerminalText msg, TerminalText... details) {
         if (copyAll) log.warn(msg, details);
         terminal.warn(msg, details);
     }
 
     @Override
-    public void error(String msg, String... details) {
+    public void error(TerminalText msg, TerminalText... details) {
         if (copyAll) log.error(msg, details);
         terminal.error(msg, details);
     }
 
     @Override
-    public void warnAside(String msg) {
+    public void warnAside(TerminalText msg) {
         // What Warnings reports: always kept in the log, and printed only when copying, not holding.
         log.warnAside(msg);
         if (copyAll) terminal.warnAside(msg);
     }
 
     @Override
-    public void stepWarn(String msg) {
+    public void stepWarn(TerminalText msg) {
         if (copyAll) log.stepWarn(msg);
         terminal.stepWarn(msg);
     }
 
     @Override
-    public void warnBanner(String title, String... lines) {
+    public void warnBanner(TerminalText title, TerminalText... lines) {
         if (copyAll) log.warnBanner(title, lines);
         terminal.warnBanner(title, lines);
     }

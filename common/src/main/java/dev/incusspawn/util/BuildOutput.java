@@ -449,7 +449,8 @@ public final class BuildOutput {
      * Ignored without a terminal or when no step is live.
      */
     public static void stepProgress(String detail) {
-        bound.stepProgress(() -> detail);
+        var shown = TerminalText.given(detail);
+        bound.stepProgress(() -> shown);
     }
 
     /**
@@ -457,7 +458,7 @@ public final class BuildOutput {
      * a value that keeps changing, such as a download's rate.
      */
     public static void stepProgress(java.util.function.Supplier<String> detail) {
-        bound.stepProgress(detail);
+        bound.stepProgress(() -> TerminalText.given(detail.get()));
     }
 
     /**
@@ -748,8 +749,19 @@ public final class BuildOutput {
     }
 
     public static void stepProgress(TerminalText detail) {
-        var shown = detail.text();
-        bound.stepProgress(() -> shown);
+        bound.stepProgress(() -> detail);
+    }
+
+    public static Output.Block buildHeader(TerminalText name, int index, int total) {
+        return bound.buildHeader(name, index, total);
+    }
+
+    public static void frame(TerminalText... lines) {
+        bound.frame(lines);
+    }
+
+    public static void prompt(TerminalText question) {
+        bound.prompt(question);
     }
 
     /** {@link #liveStep(String, java.util.function.BooleanSupplier)} with a label that is safe to draw. */

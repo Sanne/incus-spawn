@@ -9,6 +9,8 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
 
+import static dev.incusspawn.util.TerminalText.textOf;
+import static dev.incusspawn.util.TerminalText.texts;
 import static org.junit.jupiter.api.Assertions.fail;
 
 /**
@@ -136,59 +138,59 @@ public final class RecordingOutput implements Output {
         if (mirror != null && isLine(event)) mirror.add(event.text());
     }
 
-    @Override public void warn(String msg, String... details) { record(Kind.WARN, msg, details); }
-    @Override public void error(String msg, String... details) { record(Kind.ERROR, msg, details); }
-    @Override public void warnAside(String msg) { record(Kind.WARN_ASIDE, msg); }
-    @Override public void stepWarn(String msg) { record(Kind.STEP_WARN, msg); }
-    @Override public void warnBanner(String title, String... lines) { record(Kind.WARN_BANNER, title, lines); }
-    @Override public void stepFail(String msg) { record(Kind.STEP_FAIL, msg); }
-    @Override public void note(String msg) { record(Kind.NOTE, msg); }
-    @Override public void failureDetail(String msg) { record(Kind.FAILURE_DETAIL, msg); }
+    @Override public void warn(TerminalText msg, TerminalText... details) { record(Kind.WARN, textOf(msg), texts(details)); }
+    @Override public void error(TerminalText msg, TerminalText... details) { record(Kind.ERROR, textOf(msg), texts(details)); }
+    @Override public void warnAside(TerminalText msg) { record(Kind.WARN_ASIDE, textOf(msg)); }
+    @Override public void stepWarn(TerminalText msg) { record(Kind.STEP_WARN, textOf(msg)); }
+    @Override public void warnBanner(TerminalText title, TerminalText... lines) { record(Kind.WARN_BANNER, textOf(title), texts(lines)); }
+    @Override public void stepFail(TerminalText msg) { record(Kind.STEP_FAIL, textOf(msg)); }
+    @Override public void note(TerminalText msg) { record(Kind.NOTE, textOf(msg)); }
+    @Override public void failureDetail(TerminalText msg) { record(Kind.FAILURE_DETAIL, textOf(msg)); }
     private Block recordBlock() {
-        return Block.of(msg -> record(Kind.SUCCESS, msg), () -> {});
+        return Block.of(msg -> record(Kind.SUCCESS, textOf(msg)), () -> {});
     }
 
-    @Override public Block header(String msg, String detail) {
-        record(Kind.HEADER, msg, optional(detail));
+    @Override public Block header(TerminalText msg, TerminalText detail) {
+        record(Kind.HEADER, textOf(msg), optional(textOf(detail)));
         return recordBlock();
     }
-    @Override public Block buildHeader(String name, int index, int total) {
+    @Override public Block buildHeader(TerminalText name, int index, int total) {
         // A terminal shows the name as one line of text (TerminalOutput.buildHeader)
-        record(Kind.BUILD_HEADER, OutputFormat.oneLine(name), String.valueOf(index), String.valueOf(total));
+        record(Kind.BUILD_HEADER, OutputFormat.oneLine(textOf(name)), String.valueOf(index), String.valueOf(total));
         return recordBlock();
     }
-    @Override public Block branchHeader(String name, String source) {
-        record(Kind.BRANCH_HEADER, name, source);
+    @Override public Block branchHeader(TerminalText name, TerminalText source) {
+        record(Kind.BRANCH_HEADER, textOf(name), textOf(source));
         return recordBlock();
     }
-    @Override public Block section(String msg) {
-        record(Kind.SECTION, msg);
+    @Override public Block section(TerminalText msg) {
+        record(Kind.SECTION, textOf(msg));
         return recordBlock();
     }
-    @Override public Group group(String title, String detail) {
-        record(Kind.GROUP, title, optional(detail));
+    @Override public Group group(TerminalText title, TerminalText detail) {
+        record(Kind.GROUP, textOf(title), optional(textOf(detail)));
         return () -> record(Kind.GROUP_END, null);
     }
     @Override public String indent() { return ""; }
-    @Override public void step(String msg) { record(Kind.STEP, msg); }
-    @Override public void stepNote(String msg) { record(Kind.STEP_NOTE, msg); }
-    @Override public void ok(String msg) { record(Kind.OK, msg); }
+    @Override public void step(TerminalText msg) { record(Kind.STEP, textOf(msg)); }
+    @Override public void stepNote(TerminalText msg) { record(Kind.STEP_NOTE, textOf(msg)); }
+    @Override public void ok(TerminalText msg) { record(Kind.OK, textOf(msg)); }
     /** Its items as the details, each its own; the message is them as a line reads them. */
     @Override public void list(Collection<String> items) {
         record(Kind.LIST, String.join(", ", items), items.toArray(String[]::new));
     }
     @Override public PrintStream results() { return results; }
     /** Its lines as the details; the message is them as one text. */
-    @Override public void frame(String... lines) { record(Kind.FRAME, String.join("\n", lines), lines); }
+    @Override public void frame(TerminalText... lines) { record(Kind.FRAME, String.join("\n", texts(lines)), texts(lines)); }
     @Override public void gap() { record(Kind.GAP, ""); }
-    @Override public void prompt(String question) { record(Kind.PROMPT, question); }
+    @Override public void prompt(TerminalText question) { record(Kind.PROMPT, textOf(question)); }
     @Override public void windowTitle(String title) { record(Kind.WINDOW_TITLE, title); }
     @Override public void pushWindowTitle(String title) { record(Kind.PUSH_WINDOW_TITLE, title); }
     @Override public void popWindowTitle() { record(Kind.POP_WINDOW_TITLE, null); }
-    @Override public void stepStart(String msg) { record(Kind.STEP_START, msg); }
+    @Override public void stepStart(TerminalText msg) { record(Kind.STEP_START, textOf(msg)); }
     /** The detail as it reads when it is given: a test sets the value before the call. */
-    @Override public void stepProgress(java.util.function.Supplier<String> detail) { record(Kind.STEP_PROGRESS, detail.get()); }
-    @Override public void stepDone(String detail) { record(Kind.STEP_DONE, detail); }
+    @Override public void stepProgress(java.util.function.Supplier<TerminalText> detail) { record(Kind.STEP_PROGRESS, textOf(detail.get())); }
+    @Override public void stepDone(TerminalText detail) { record(Kind.STEP_DONE, textOf(detail)); }
     @Override public void stepBreak() { record(Kind.STEP_BREAK, null); }
     @Override public void releaseTerminal() { record(Kind.RELEASE_TERMINAL, null); }
     @Override public void abandonStep() { record(Kind.ABANDON_STEP, null); }

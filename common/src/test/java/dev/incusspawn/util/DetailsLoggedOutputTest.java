@@ -131,8 +131,8 @@ class DetailsLoggedOutputTest {
     void aFailureDetailIsANoteWhereThePersonReadsTheWholeReport() {
         var notes = new ArrayList<String>();
         new Output() {
-            @Override public void warn(String msg, String... details) { }
-            @Override public void note(String msg) { notes.add(msg); }
+            @Override public void warn(TerminalText msg, TerminalText... details) { }
+            @Override public void note(TerminalText msg) { notes.add(msg.text()); }
         }.failureDetail("  Container status: Running");
         assertEquals(List.of("  Container status: Running"), notes);
     }
