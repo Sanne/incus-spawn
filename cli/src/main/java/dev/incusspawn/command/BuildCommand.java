@@ -2200,7 +2200,7 @@ public class BuildCommand extends BaseCommand {
         updateCodexTrust(container, imageDef, defs);
         updateAntigravityTrust(container, imageDef, defs);
         var identityStamps = settleIdentities(container, imageDef, defs, started.inheritedIdentities());
-        writeEnvFile(container, imageDef, defs, allTools, canonicalName);
+        // The last layer's env file already holds every tool: nothing since changed what it writes
         GuestProvisioning.verifyTools(container, allTools, true);
         // As in buildFromParent: once, over every layer's tools, after every layer's repos.
         McpServerRegistration.register(container, imageDef, defs, allTools);
