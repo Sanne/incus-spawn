@@ -110,7 +110,7 @@ final class ShellLaunch {
             shellPrep = shellPrep.withActionCommand(defaultCmd);
         }
         // From the instance read before its start, as isx branch does: no request of its own
-        tui.incus.interactiveShell(name, "agentuser", shellPrep,
+        ZmxSocketForward.interactiveShell(tui.incus, name, "agentuser", shellPrep,
                 shellMenu(name, prefetched.instance(), shellPrep));
     }
 
@@ -181,9 +181,7 @@ final class ShellLaunch {
             } else {
                 prep = prep.withSession(session);
             }
-            tui.incus.interactiveShell(name, "agentuser", prep, shell.menu());
-            // A session the shell made, as a new one the guest named, now has a socket to link
-            ZmxSocketForward.relinkAfterShell(name);
+            ZmxSocketForward.interactiveShell(tui.incus, name, "agentuser", prep, shell.menu());
         } finally {
             if (titleMonitor != null) {
                 titleMonitor.interrupt();

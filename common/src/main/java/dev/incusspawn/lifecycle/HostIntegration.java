@@ -111,6 +111,8 @@ public interface HostIntegration {
     /** {@link #stopping} of every integration: what it recorded for the instance decides, not its build. */
     static void stoppingAll(String name, Output out) {
         for (var integration : BUILT_IN) integration.stopping(name, out);
+        // Not an integration, but told at the same point of every stop isx makes
+        ZmxSocketForward.stopping(name);
     }
 
     /**
@@ -125,6 +127,8 @@ public interface HostIntegration {
             // Taken as still running: a machine left disabled for a running instance is the worse outcome
         }
         for (var integration : BUILT_IN) integration.stopFailed(name, out);
+        // Still running, so the links stoppingAll removed are made again
+        ZmxSocketForward.ensureSymlink(name, Output.diagnosticsTo(said -> { }));
     }
 
     /**

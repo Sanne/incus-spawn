@@ -236,6 +236,9 @@ class CleanCommandTest {
         Files.createDirectories(zmx.resolve("a"));
         Files.writeString(zmx.resolve("a").resolve("isx"), "socket");
         Files.createDirectories(zmx.resolve("b"));
+        // isx's links to each one's sessions (#1832)
+        Files.writeString(Files.createDirectories(zmx.resolve(".links").resolve("a")).resolve("isx"), "link");
+        Files.writeString(Files.createDirectories(zmx.resolve(".links").resolve("b")).resolve("isx"), "link");
         Files.writeString(Environment.vmLogFile(), "log");
         var incus = mock(IncusClient.class);
         when(incus.listJsonConfig()).thenReturn(JqValues.parse("""
@@ -256,8 +259,11 @@ class CleanCommandTest {
         // Deleted, the guest's ~/.zmx is on a deleted directory and every shell into a hangs
         assertTrue(Files.exists(zmx.resolve("a").resolve("isx")), out);
         assertTrue(out.contains("Kept " + zmx.resolve("a") + ": the zmx sessions of a, which is running."), out);
+        // Host zmx reaches a's sessions through isx's links to them
+        assertTrue(Files.exists(zmx.resolve(".links").resolve("a").resolve("isx")), out);
         // A stopped instance's next start through isx makes its directory again
         assertFalse(Files.exists(zmx.resolve("b")), out);
+        assertFalse(Files.exists(zmx.resolve(".links").resolve("b")), out);
         assertFalse(Files.exists(Environment.vmLogFile()), out);
     }
 

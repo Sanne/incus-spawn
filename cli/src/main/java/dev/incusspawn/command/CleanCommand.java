@@ -157,6 +157,11 @@ public class CleanCommand extends BaseCommand {
                 if (dir.getParent() != null && dir.getParent().equals(root)
                         && Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
                     kept.add(new KeptPaths.Kept(dir, "the zmx sessions of " + OutputFormat.oneLine(name) + ", which is running"));
+                    // And isx's links to them, which host zmx reaches them through (#1832)
+                    var links = ZmxSocketForward.linksDir(name);
+                    if (Files.isDirectory(links, LinkOption.NOFOLLOW_LINKS)) {
+                        kept.add(new KeptPaths.Kept(links, "the zmx links of " + OutputFormat.oneLine(name) + ", which is running"));
+                    }
                 }
             });
             return kept;

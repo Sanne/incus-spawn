@@ -1019,7 +1019,7 @@ public final class InstanceLifecycle {
             // Incus may refuse to do to a running one (#1518). It has no proxy, so the speed of
             // one restart buys little here.
             AirgapGuard.refusePassthrough(name, instance);
-            incus.stop(name);
+            ZmxSocketForward.aroundStop(name, () -> incus.stop(name));
             startHeld(incus, name, incus.instanceMetadata(name), machineType, out);
             return;
         }
@@ -1031,7 +1031,7 @@ public final class InstanceLifecycle {
         var secret = ProxyOnlyAcl.explaining(incus, name, instance, () -> {
             enforceNetworkMode(incus, name, instance, out);
             var delivery = rotateInstanceSecret(incus, name, instance, Map.of(), declared.join());
-            incus.restart(name);
+            ZmxSocketForward.aroundStop(name, () -> incus.restart(name));
             return delivery;
         });
         // As on a start, from the listing: no request of its own, and the pin stays current (#1640, #1863)

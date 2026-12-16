@@ -3,6 +3,7 @@ package dev.incusspawn.command;
 import dev.incusspawn.Platform;
 import dev.incusspawn.RuntimeServices;
 import dev.incusspawn.config.ImageDef;
+import dev.incusspawn.lifecycle.ZmxSocketForward;
 import dev.incusspawn.tool.ActionResolver;
 import dev.incusspawn.tool.ActionResult;
 import dev.incusspawn.tool.ShellMenu;
@@ -70,7 +71,7 @@ public class RunCommand extends BaseCommand {
                 if (ref == null) BuildOutput.step(noDefault + ", opening a shell");
                 else BuildOutput.warn(noDefault + ".", "Opening a shell instead.");
                 var prep = dev.incusspawn.incus.IncusClient.ShellPrep.fromInstance(incus, instance);
-                incus.interactiveShell(name, "agentuser", prep,
+                ZmxSocketForward.interactiveShell(incus, name, "agentuser", prep,
                         resolver.shellMenu(name, instance, parent, prep.workdir()));
                 ShellFarewell.say(name);
                 return CommandResult.SUCCESS;
@@ -121,7 +122,7 @@ public class RunCommand extends BaseCommand {
                     prep.workdir(), shellCmd, prep.autoAttachTmux(), prep.autoAttachZmx(),
                     prep.subnetDiagnostic(), prep.terminfoHandled(), prep.templateName());
             var menu = ShellMenu.of(allActions, prep.workdir(), context);
-            incus.interactiveShell(name, "agentuser", updatedPrep, menu);
+            ZmxSocketForward.interactiveShell(incus, name, "agentuser", updatedPrep, menu);
             ShellFarewell.say(name);
             return CommandResult.SUCCESS;
         }

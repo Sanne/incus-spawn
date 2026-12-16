@@ -714,7 +714,7 @@ public final class InstanceNetwork {
                         output.warn(format("Stopping %s to move it onto the bridge's new subnet.", line(name)),
                                 "It is started again once it is moved.");
                         try {
-                            incus.stop(name);
+                            ZmxSocketForward.aroundStop(name, () -> incus.stop(name));
                         } catch (RuntimeException e) {
                             // Never forced: a guest that ignores the shutdown is left running, and one
                             // that stops later is moved by its next shell

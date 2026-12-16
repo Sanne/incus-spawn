@@ -129,11 +129,32 @@ The reasons:
   Every other session socket in the instance's directory is linked as `isx-<name>.<session>` (#2059), each time `isx shell` or the TUI opens a shell and again when it returns, so a session the guest named itself shows up too.
   An instance name has no dot, so `isx-<name>.` is that instance's alone, and destroy never removes another instance's links.
   The guest chooses these names, so only an entry that is itself a socket (`lstat`, never a link it made) with a name `ShellSession.NAME` accepts is linked, at most `MAX_SESSION_LINKS` (64) of them, the first by name, and a link whose socket is gone is dropped.
-  The check holds only when the link is made: the guest can later swap the socket for a link of its own, as it can the `isx` socket, so the targets carry the same trust the `isx-<name>` link always had.
+  No host link resolves through the guest's tree, which the guest can change at any time (#1832).
+  Each one points into `zmx/.links/<name>/`, where isx keeps a hard link to each session socket it checked, inside the private `zmx/` and outside every guest's mount.
+  isx makes that hard link under a temporary name, checks that its own new entry is a socket the user owns, and renames it into place (`ZmxSocketForward.syncSession`).
+  A check of the guest's own entry would be check-then-use: the guest can swap it for a link to any host socket after the check, and host zmx connects whenever the user runs it.
+  `link()` does not follow a final symlink and an inode's type never changes, so the new entry is either a socket the guest bound in its own tree or something isx removes.
+  `fs.protected_hardlinks` refuses a guest socket of another uid, which the user could not connect to anyway.
+  An entry whose inode isx already holds writes nothing, so a re-attach costs two `lstat`s and a connect.
+  A link is kept only while something listens on it, which every pass but the watch's asks with a non-blocking connect to isx's own entry and no write.
+  A path too long for a socket address, as a long instance name and session name together make, is asked through a short link in a private directory of the probe's own, since `connect()` follows a link with no such limit.
+  The watch's passes ask only of a new entry: zmx 1.0.1 logs each connection as a client connecting and leaving, in the session's own log, and the watch would add one each pass.
+  A daemon killed with a boot leaves its socket in the guest's directory, at the inode isx already holds when nobody saw it die (a host reboot, a plain `incus stop`), and a dead socket refuses the connect at once.
+  A directory whose `isx` entry the guest cannot replace cannot be built: zmx unlinks and binds `isx` again for every new session, so the guest needs write access to the directory holding it.
+  A hard link pins one socket, and the guest's zmx makes a new one for each session.
+  So isx removes its hard link once the guest's session is gone, and at every stop and restart it makes, and leaves `isx-<name>` dangling.
+  A stop or restart that fails may leave the instance running, so its links are made again then (`ZmxSocketForward.aroundStop`).
+  Passes over one instance can overlap, as two shells' watches do, so a pass removes a link only when the guest's socket is gone or is another inode than isx holds, and one whose listing missed a session never undoes another's link.
+  With zmx 1.0.1, host `zmx run` on a dangling link fails, while on a link to a dead socket it makes a host session under the instance's name.
+  isx looks before each shell and after it, and while a shell runs it watches the instance's directory, at most one pass each `WATCH_PAUSE`, or a pass each `POLL_PAUSE` where no watch registers.
+  Every shell isx opens goes through `ZmxSocketForward.interactiveShell` for this (`ZmxShellGateTest`), since the shell makes or replaces its own zmx session, and a shell past it would leave host zmx without a link to that session.
+  This gives up the sessions that change while no isx looks: one that ends leaves a dead hard link until isx next touches the instance, and one made then shows up only at that point.
+  A live endpoint would close that gap, at the cost of a relay per instance, and #3278 weighs it.
+  The first isx that makes `.links` replaces the links an older isx made into the guest's tree, for every instance whose directory remains, and removes the rest.
   isx makes that dir `0700` when it is missing, and links only from one that is the user's alone; otherwise the shell warns and the device stays, since its directory is private.
   Destroy and rename remove the instance's directory with everything zmx wrote in it, its `logs/` included, and follow no symlink (#1772).
   They walk it only through a `zmx/` that is the user's alone; otherwise the directory stays and they warn.
-  `isx clean state`, `isx clean all` and `isx reset` keep the directory of every instance not stopped that has the device mounted, from one listing of instances, asked only when `zmx/` exists (`CleanCommand.zmxInUse`, #2926).
+  `isx clean state`, `isx clean all` and `isx reset` keep the directory of every instance not stopped that has the device mounted, and its `.links/<name>`, from one listing of instances, asked only when `zmx/` exists (`CleanCommand.zmxInUse`, #2926).
   Deleted, it leaves the guest's `~/.zmx` on a deleted directory, and every shell into it hangs until it restarts, since its boot stamp still matches and the repair above does not run.
   A stopped instance's directory goes, as its next start through isx makes it again.
   When Incus cannot say which instances run, the clean keeps all of `zmx/` and warns.

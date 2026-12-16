@@ -13,6 +13,7 @@ import dev.incusspawn.incus.PoolSpace;
 import dev.incusspawn.lifecycle.BranchFlow;
 import dev.incusspawn.lifecycle.RuntimeSetup;
 import dev.incusspawn.lifecycle.TemplateLock;
+import dev.incusspawn.lifecycle.ZmxSocketForward;
 import dev.incusspawn.proxy.ProxyConfig;
 import dev.incusspawn.ssh.SshKeyManager;
 import dev.incusspawn.tool.ActionResolver;
@@ -163,7 +164,7 @@ public class BranchCommand extends BaseCommand {
         // From the instance read before its start: its static address, and no request of its own
         var prefetched = created.prefetched();
         var menu = resolver.shellMenu(name, prefetched.instance(), prefetched.templateName(), prefetched.workdir());
-        incus.interactiveShell(name, "agentuser", shellPrep, menu);
+        ZmxSocketForward.interactiveShell(incus, name, "agentuser", shellPrep, menu);
         // After the shell, which an action clears the screen for, so the person sees it
         diskHint(created, true);
         ShellFarewell.say(name);

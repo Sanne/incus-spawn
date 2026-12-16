@@ -19,6 +19,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
@@ -64,6 +65,8 @@ public final class ZmxSocketForward {
     static final int MAX_SESSION_LINKS = 64;
     private static final int S_IFMT = 0170000;
     private static final int S_IFSOCK = 0140000;
+    /** In the instances' directory; no instance name starts with a dot, so none is this one. */
+    static final String LINKS_DIR = ".links";
     private static final Set<PosixFilePermission> OWNER_ONLY = PosixFilePermissions.fromString("rwx------");
 
     /**
@@ -78,6 +81,16 @@ public final class ZmxSocketForward {
         /** The instance's own directory: the device's source. */
         Path instanceDir(String name) {
             return instances.toAbsolutePath().resolve(name);
+        }
+
+        /** Where isx keeps its hard links to the guests' sockets: beside every guest's tree, in none (#1832). */
+        Path linksRoot() {
+            return instances.toAbsolutePath().resolve(LINKS_DIR);
+        }
+
+        /** The instance's hard links, one per session socket isx checked. */
+        Path linksDir(String name) {
+            return linksRoot().resolve(name);
         }
     }
 
@@ -135,6 +148,11 @@ public final class ZmxSocketForward {
             if (!source.isEmpty()) mounted.put(instance.path("name").asText(""), Path.of(source));
         }
         return mounted;
+    }
+
+    /** Where isx keeps its links to the sessions of {@code name} on the host: under {@link #instancesDir}. */
+    public static Path linksDir(String name) {
+        return instancesDir().resolve(LINKS_DIR).resolve(name);
     }
 
     public static boolean isZmxInstalled(String buildSourceJson) {
@@ -209,7 +227,7 @@ public final class ZmxSocketForward {
 
         // Quiet: the shell that follows warns of a link it cannot make (ensureSymlink)
         try {
-            link(dirs.zmx(), name, instanceDir, uid);
+            link(dirs, name, instanceDir, uid, true);
         } catch (IOException ignored) {
         }
         return true;
@@ -251,11 +269,16 @@ public final class ZmxSocketForward {
         if (!view.readAttributes().permissions().equals(OWNER_ONLY)) view.setPermissions(OWNER_ONLY);
     }
 
-    /** {@code dir} as a new directory only its owner can enter; an existing path is left to the check that follows. */
-    private static void createPrivate(Path dir) throws IOException {
+    /**
+     * {@code dir} as a new directory only its owner can enter; an existing path is left to the
+     * check that follows.  Returns whether it was made.
+     */
+    private static boolean createPrivate(Path dir) throws IOException {
         try {
             Files.createDirectory(dir, PosixFilePermissions.asFileAttribute(OWNER_ONLY));
+            return true;
         } catch (FileAlreadyExistsException checkedNext) {
+            return false;
         }
     }
 
@@ -355,15 +378,175 @@ public final class ZmxSocketForward {
     }
 
     /**
-     * {@link #ensureSymlink} again once a shell returns, so a session it made
-     * (a new one the guest named, #2059) shows up in host zmx.  Quiet: the
-     * shell's own call already said whatever is wrong.
+     * Open the interactive shell into {@code name}, keeping host zmx's links to its sessions
+     * current while it runs and once it returns.  Every shell isx opens goes through here
+     * ({@code ZmxShellGateTest}): a shell's own zmx session is made or replaced by the shell, and
+     * a shell opened any other way leaves host zmx with no link to it, or a link to the session
+     * it replaced.
+     *
+     * <p>While the shell runs, a watch on the instance's directory (inotify on Linux) brings the
+     * session the shell makes (the first after a boot, or after {@code exit}) into host zmx at
+     * once, and drops the link of one that ends.  The guest causes those events, so the watch
+     * makes at most one pass over the links every {@link #WATCH_PAUSE}; where it cannot be
+     * registered, a pass runs every {@link #POLL_PAUSE} instead.  It runs on a virtual thread of
+     * its own, so the shell waits for none of it.  One quiet pass follows the shell, for a session
+     * it made or ended (#2059): the shell's preparation already said whatever is wrong.</p>
      */
-    public static void relinkAfterShell(String name) {
-        ensureSymlink(name, Output.diagnosticsTo(said -> { }));
+    public static void interactiveShell(IncusClient incus, String name, String user,
+                                        IncusClient.ShellPrep prep, dev.incusspawn.tool.ShellMenu menu) {
+        Runnable shell = () -> incus.interactiveShell(name, user, prep, menu);
+        var zmxDir = sharedHostZmxDir();
+        if (zmxDir == null) {
+            shell.run();
+        } else {
+            watched(name, HostDirs.of(zmxDir), shell);
+        }
+    }
+
+    /** {@code shell} with the instance's links kept current while it runs and once it returns. */
+    static void watched(String name, HostDirs dirs, Runnable shell) {
+        try (var watch = watch(name, dirs, WATCH_PAUSE, POLL_PAUSE, false)) {
+            shell.run();
+        } finally {
+            ensureSymlink(name, dirs, Output.diagnosticsTo(said -> { }));
+        }
+    }
+
+    /** The least time between two passes of the watch during a shell. */
+    static final java.time.Duration WATCH_PAUSE = java.time.Duration.ofMillis(250);
+    /** Between two passes during a shell where no watch could be registered. */
+    static final java.time.Duration POLL_PAUSE = java.time.Duration.ofSeconds(2);
+
+    /** {@code poll}: a seam for tests, which take the fallback without a watch that fails. */
+    static Watch watch(String name, HostDirs dirs, java.time.Duration pause, java.time.Duration pollPause, boolean poll) {
+        var watch = new Watch();
+        watch.thread = Thread.ofVirtual().name("zmx-links-" + name).start(() -> watch.run(name, dirs, pause, pollPause, poll));
+        return watch;
+    }
+
+    /** A running watch of an instance's sessions, during a shell. */
+    static final class Watch implements AutoCloseable {
+
+        private volatile boolean closed;
+        private volatile java.nio.file.WatchService service;
+        private Thread thread;
+
+        private Watch() {}
+
+        private void run(String name, HostDirs dirs, java.time.Duration pause, java.time.Duration pollPause, boolean poll) {
+            var dir = dirs.instanceDir(name);
+            // One stat for an instance that shares no sessions
+            if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) return;
+            Runnable pass = () -> ensureSymlink(name, dirs, false, Output.diagnosticsTo(said -> { }));
+            if (!poll) {
+                try (var watcher = dir.getFileSystem().newWatchService()) {
+                    service = watcher;
+                    if (closed) return;
+                    dir.register(watcher, java.nio.file.StandardWatchEventKinds.ENTRY_CREATE,
+                            java.nio.file.StandardWatchEventKinds.ENTRY_DELETE);
+                    // What changed between the shell's own pass and the registration
+                    pass.run();
+                    while (!closed) {
+                        var key = watcher.take();
+                        // What else the guest does meanwhile joins this pass
+                        Thread.sleep(pause);
+                        key.pollEvents();
+                        // Its one directory: a key left invalid by its removal ends the watch
+                        if (!key.reset()) return;
+                        if (!closed) pass.run();
+                    }
+                    return;
+                } catch (java.nio.file.ClosedWatchServiceException | InterruptedException closing) {
+                    return;
+                } catch (IOException | RuntimeException noWatch) {
+                    // Polled instead, below
+                }
+            }
+            try {
+                while (!closed) {
+                    Thread.sleep(pollPause);
+                    if (!closed) pass.run();
+                }
+            } catch (InterruptedException closing) {
+            }
+        }
+
+        /** Stop watching, once any pass under way has ended. */
+        @Override
+        public void close() {
+            closed = true;
+            if (thread == null) return;
+            var watcher = service;
+            if (watcher != null) {
+                try {
+                    watcher.close();
+                } catch (IOException ignored) {
+                }
+            }
+            thread.interrupt();
+            try {
+                thread.join(1000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    /**
+     * Before a stop or restart isx makes: the guest's sessions end with it, so isx's links to
+     * them go, and host zmx finds its links dangling rather than at a dead socket, which it would
+     * replace with a session of the host's under the instance's name.  The next shell links
+     * whatever sessions the instance has then.
+     */
+    public static void stopping(String name) {
+        var zmxDir = sharedHostZmxDir();
+        if (zmxDir != null) stopping(name, HostDirs.of(zmxDir));
+    }
+
+    /**
+     * {@code stop}, a stop or restart of the instance, after {@link #stopping}: when it throws, the
+     * instance may well still run, so its links are made again before the exception goes on.
+     */
+    public static void aroundStop(String name, Runnable stop) {
+        var zmxDir = sharedHostZmxDir();
+        if (zmxDir == null) {
+            stop.run();
+        } else {
+            aroundStop(name, HostDirs.of(zmxDir), stop);
+        }
+    }
+
+    static void aroundStop(String name, HostDirs dirs, Runnable stop) {
+        stopping(name, dirs);
+        try {
+            stop.run();
+        } catch (RuntimeException | Error e) {
+            ensureSymlink(name, dirs, Output.diagnosticsTo(said -> { }));
+            throw e;
+        }
+    }
+
+    static void stopping(String name, HostDirs dirs) {
+        var links = dirs.linksDir(name);
+        // One stat for an instance with no links
+        if (!Files.isDirectory(links, LinkOption.NOFOLLOW_LINKS)) return;
+        try (var held = Files.newDirectoryStream(links)) {
+            for (var link : held) deleteQuietly(link);
+        } catch (IOException | RuntimeException unread) {
+            // Its next shell drops whatever is dead
+        }
     }
 
     static void ensureSymlink(String name, HostDirs dirs, Output out) {
+        ensureSymlink(name, dirs, true, out);
+    }
+
+    /**
+     * {@code recheck}: whether a link isx already holds is asked again whether anything still
+     * listens on it.  The watch's own passes do not ask: each connection is a client connecting
+     * and leaving in the session's own log, and the watch would make one a pass, every pass.
+     */
+    private static void ensureSymlink(String name, HostDirs dirs, boolean recheck, Output out) {
         var instanceDir = dirs.instanceDir(name);
         // One stat for an instance that shares no sessions
         if (!Files.isDirectory(instanceDir, LinkOption.NOFOLLOW_LINKS)) return;
@@ -376,7 +559,7 @@ public final class ZmxSocketForward {
             return;
         }
         try {
-            link(dirs.zmx(), name, instanceDir, uid);
+            link(dirs, name, instanceDir, uid, recheck);
         } catch (OwnDirectory.NotOwn e) {
             out.warn(format("zmx on the host cannot see the sessions of %s: its directory %s", line(name), lines(e.getMessage())),
                     literal("isx links them only into a directory that only you can change."),
@@ -386,12 +569,17 @@ public final class ZmxSocketForward {
     }
 
     /**
-     * Link {@code isx-<name>} in the host zmx dir to the instance's session,
-     * by absolute path, making the dir {@code 0700} where missing, and every
-     * other session the instance has as {@code isx-<name>.<session>} (#2059).
-     * Only in a dir that is the user's alone: anyone else could swap the link.
+     * Link {@code isx-<name>} in the host zmx dir to isx's own link of the instance's default
+     * session, by absolute path, making the dir {@code 0700} where missing, and every other session
+     * the instance has as {@code isx-<name>.<session>} (#2059).  Only in a dir that is the user's
+     * alone: anyone else could swap the link.
+     *
+     * <p>No host link resolves through the guest's tree, which the guest can change at any time
+     * (#1832): each one points into {@code <instances>/.links/<name>/}, where isx keeps a hard
+     * link to each socket it checked ({@link #syncSession}).</p>
      */
-    private static void link(Path zmxDir, String name, Path instanceDir, int uid) throws IOException {
+    private static void link(HostDirs dirs, String name, Path instanceDir, int uid, boolean recheck) throws IOException {
+        var zmxDir = dirs.zmx();
         var dir = ownDir(zmxDir, uid);
         if (dir == null) {
             if (zmxDir.getParent() != null) Files.createDirectories(zmxDir.getParent());
@@ -399,8 +587,184 @@ public final class ZmxSocketForward {
             dir = ownDir(zmxDir, uid);
             if (dir == null) return;
         }
-        linkTo(dir.resolve(SYMLINK_PREFIX + name), instanceDir.resolve(DEFAULT_SESSION));
-        linkSessions(dir, name, instanceDir);
+        var root = dirs.linksRoot();
+        if (createPrivate(root) && !sweepOldLinks(dir, dirs, uid)) {
+            // Unread: removed again, so the next link sweeps rather than leaving old links for good
+            deleteQuietly(root);
+        }
+        linkInstance(dir, dirs, name, instanceDir, uid, recheck);
+    }
+
+    /** {@link #link} once the host zmx dir is the user's real {@code dir} and {@code .links} exists. */
+    private static void linkInstance(Path dir, HostDirs dirs, String name, Path instanceDir, int uid,
+                                     boolean recheck) throws IOException {
+        var root = dirs.linksRoot();
+        requirePrivate(root, uid);
+        var links = dirs.linksDir(name);
+        createPrivate(links);
+        requirePrivate(links, uid);
+        syncSession(instanceDir.resolve(DEFAULT_SESSION), links.resolve(DEFAULT_SESSION), uid, recheck);
+        // Made even while it dangles: host zmx then refuses the name rather than making a
+        // host session under it
+        linkTo(dir.resolve(SYMLINK_PREFIX + name), links.resolve(DEFAULT_SESSION));
+        linkSessions(dir, name, instanceDir, links, uid, recheck);
+    }
+
+    /** {@code dir} as a real directory of the user's alone, closed to others if it was opened up. */
+    private static void requirePrivate(Path dir, int uid) throws IOException {
+        OwnDirectory.require(dir, uid, uid, "isx");
+        closeToOthers(dir);
+    }
+
+    /**
+     * Make {@code own} isx's hard link to the socket the guest has at {@code guest}, or remove it.
+     * Returns whether {@code own} holds a socket afterwards.
+     *
+     * <p>The check is on isx's own new entry, never the guest's name, which the guest can swap
+     * any time after a check: {@code link()} does not follow a final symlink, and an inode's type
+     * never changes, so whatever the guest does meanwhile, the new entry is either a socket the
+     * guest bound in its own tree, or something isx removes.  The same inode as {@code own}
+     * already holds writes nothing while a daemon still listens on it: that is every re-attach.
+     * With {@code recheck}, as on every pass but the watch's, a socket nobody serves is removed,
+     * so a session whose daemon died unseen (a host reboot, a plain {@code incus stop}) loses its
+     * link before and after the next shell.</p>
+     */
+    static boolean syncSession(Path guest, Path own, int uid, boolean recheck) {
+        var seen = attributes(guest);
+        if (seen == null || !isSocket(seen)) {
+            deleteQuietly(own);
+            return false;
+        }
+        var held = attributes(own);
+        if (held != null && isSocket(held) && sameInode(seen, held)) {
+            // Written nothing for: the same session, unless its daemon died unseen, as with a host reboot
+            if (!recheck || !refused(own)) return true;
+            deleteQuietly(own);
+            return false;
+        }
+        // A dot never starts a session's name, so this is no session's entry
+        var temp = own.resolveSibling("." + own.getFileName() + "." + Long.toHexString(java.util.concurrent.ThreadLocalRandom.current().nextLong()));
+        try {
+            Files.createLink(temp, guest);
+            var made = attributes(temp);
+            if (made == null || !isSocket(made) || !Integer.valueOf(uid).equals(made.get("uid")) || refused(temp)) {
+                deleteQuietly(own);
+                return false;
+            }
+            Files.move(temp, own, StandardCopyOption.ATOMIC_MOVE);
+            return true;
+        } catch (IOException | RuntimeException notLinked) {
+            // Gone meanwhile, or another uid's socket that fs.protected_hardlinks refuses
+            deleteQuietly(own);
+            return false;
+        } finally {
+            deleteQuietly(temp);
+        }
+    }
+
+    /**
+     * Whether nothing listens on isx's own link {@code own}: a session whose daemon died with the
+     * instance's last boot leaves its socket behind, and host zmx would replace a link to it with
+     * a session of the host's.  Asked of every new link, and of every link on a pass with
+     * {@code recheck}, without blocking and without writing to the session: a dead socket refuses
+     * at once.  A path too long for a socket address is asked through a short link in a private
+     * directory of the probe's own.  Anything but that refusal counts as served.
+     */
+    private static boolean refused(Path own) {
+        var path = own.toAbsolutePath();
+        if (path.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= SOCKET_PATH_MAX) {
+            return refusedAt(path);
+        }
+        // Past what a socket address holds, as a long instance and session name together are:
+        // asked through a short link of isx's own, which connect() follows with no such limit
+        Path dir = null;
+        try {
+            dir = Files.createTempDirectory(shortTempBase(), "isx-", PosixFilePermissions.asFileAttribute(OWNER_ONLY));
+            return refusedAt(Files.createSymbolicLink(dir.resolve("s"), path));
+        } catch (IOException | RuntimeException unknown) {
+            return false;
+        } finally {
+            if (dir != null) {
+                deleteQuietly(dir.resolve("s"));
+                deleteQuietly(dir);
+            }
+        }
+    }
+
+    /** The bytes of a path a Unix socket address holds on Linux: 108, less the closing NUL. */
+    static final int SOCKET_PATH_MAX = 107;
+
+    /** A short directory to make the probe's private directory in: the user's runtime dir, else {@code /tmp}. */
+    private static Path shortTempBase() {
+        var runtime = System.getenv("XDG_RUNTIME_DIR");
+        return runtime != null && !runtime.isBlank() && runtime.length() < 40 ? Path.of(runtime) : Path.of("/tmp");
+    }
+
+    private static boolean refusedAt(Path path) {
+        try (var channel = java.nio.channels.SocketChannel.open(java.net.StandardProtocolFamily.UNIX)) {
+            channel.configureBlocking(false);
+            channel.connect(java.net.UnixDomainSocketAddress.of(path));
+            return false;
+        } catch (java.net.ConnectException deadSocket) {
+            return true;
+        } catch (IOException | RuntimeException unknown) {
+            return false;
+        }
+    }
+
+    /** {@code path}'s own type, inode and owner, never what a link there points to; null when it cannot be read. */
+    private static Map<String, Object> attributes(Path path) {
+        try {
+            return Files.readAttributes(path, "unix:mode,ino,dev,uid", LinkOption.NOFOLLOW_LINKS);
+        } catch (IOException | UnsupportedOperationException | IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    private static boolean isSocket(Map<String, Object> attributes) {
+        return attributes.get("mode") instanceof Integer mode && (mode & S_IFMT) == S_IFSOCK;
+    }
+
+    private static boolean sameInode(Map<String, Object> a, Map<String, Object> b) {
+        return a.get("ino") != null && a.get("ino").equals(b.get("ino")) && a.get("dev") != null && a.get("dev").equals(b.get("dev"));
+    }
+
+    /**
+     * Once, when {@code .links} is first made: the links an older isx made point into the guest's
+     * tree, absolute into {@code <instances>/<name>/} or relative into {@code containers/<name>/}.
+     * Each goes, and every instance whose directory is still there is linked again the new way,
+     * so an instance nobody shells into again does not keep the old link (#1832).  Returns
+     * whether the host zmx dir could be read.
+     */
+    private static boolean sweepOldLinks(Path dir, HostDirs dirs, int uid) {
+        var instances = dirs.instances().toAbsolutePath();
+        var legacy = dir.resolve("containers");
+        var names = new TreeSet<String>();
+        try (var entries = Files.newDirectoryStream(dir, entry -> entry.getFileName().toString().startsWith(SYMLINK_PREFIX))) {
+            for (var entry : entries) {
+                if (!Files.isSymbolicLink(entry)) continue;
+                var target = dir.resolve(Files.readSymbolicLink(entry)).normalize();
+                Path base = target.startsWith(instances) ? instances : target.startsWith(legacy) ? legacy : null;
+                if (base == null || target.startsWith(dirs.linksRoot())) continue;
+                deleteQuietly(entry);
+                if (target.getParent() != null && base.equals(target.getParent().getParent())) {
+                    names.add(target.getParent().getFileName().toString());
+                }
+            }
+        } catch (IOException | RuntimeException unread) {
+            return false;
+        }
+        for (var name : names) {
+            var instanceDir = dirs.instanceDir(name);
+            if (!Files.isDirectory(instanceDir, LinkOption.NOFOLLOW_LINKS)) continue;
+            try {
+                secureInstanceDir(instanceDir, uid);
+                linkInstance(dir, dirs, name, instanceDir, uid, true);
+            } catch (Exception notLinked) {
+                // Its next shell links it, or says why not
+            }
+        }
+        return true;
     }
 
     /** {@code link} pointing at {@code target}, unless something that is not a link is in its way. */
@@ -415,53 +779,92 @@ public final class ZmxSocketForward {
     }
 
     /**
-     * Link each session socket in the instance's directory but its default
-     * one, and drop the links of sessions that are gone.  The guest names
-     * these, so only a socket (never a link it made) with a name a shell
-     * could ask for ({@link ShellSession#NAME}, no dot) is linked, and at
-     * most {@link #MAX_SESSION_LINKS} of them.  An instance name has no dot,
-     * so {@code isx-<name>.} is this instance's alone: {@code web}'s links
-     * are never {@code web-2}'s.
+     * Link each session socket in the instance's directory but its default one, and drop the
+     * links of sessions that are gone, isx's hard links in {@code links} and the host's links
+     * alike.  The guest names these, so only a socket with a name a shell could ask for
+     * ({@link ShellSession#NAME}, no dot) is linked, and at most {@link #MAX_SESSION_LINKS} of
+     * them.  An instance name has no dot, so {@code isx-<name>.} is this instance's alone:
+     * {@code web}'s links are never {@code web-2}'s.
      */
-    private static void linkSessions(Path dir, String name, Path instanceDir) throws IOException {
+    private static void linkSessions(Path dir, String name, Path instanceDir, Path links, int uid,
+                                     boolean recheck) throws IOException {
         var prefix = sessionLinkPrefix(name);
         // Sorted, so the same sessions are linked every time when there are more than the bound
         var live = new TreeSet<String>();
         try (var entries = Files.newDirectoryStream(instanceDir)) {
             for (var entry : entries) {
                 var session = entry.getFileName().toString();
-                if (DEFAULT_SESSION.equals(session) || !ShellSession.isValidName(session) || !isSocket(entry)) continue;
-                live.add(session);
+                if (DEFAULT_SESSION.equals(session) || !ShellSession.isValidName(session)) continue;
+                var seen = attributes(entry);
+                if (seen != null && isSocket(seen)) live.add(session);
             }
         }
         while (live.size() > MAX_SESSION_LINKS) live.pollLast();
+        var linked = new TreeSet<String>();
         for (var session : live) {
+            if (!syncSession(instanceDir.resolve(session), links.resolve(session), uid, recheck)) continue;
+            linked.add(session);
             try {
-                linkTo(dir.resolve(prefix + session), instanceDir.resolve(session));
+                linkTo(dir.resolve(prefix + session), links.resolve(session));
             } catch (IOException oneLink) {
                 // The others are still linked, and stale ones still dropped
             }
         }
-        try (var links = Files.newDirectoryStream(dir, entry -> entry.getFileName().toString().startsWith(prefix))) {
-            for (var link : links) {
+        dropStale(dir, name, instanceDir, links, linked);
+    }
+
+    /**
+     * Drop the links of the instance's sessions other than {@code linked}, isx's own and the
+     * host's, unless the guest's socket is still the inode isx holds: then another pass, which saw
+     * a session this one's listing missed, linked it meanwhile (two shells, or a watch's pass and
+     * the one after its shell), and a dead one is dropped by the next pass that asks.  Only as
+     * many are spared as {@link #MAX_SESSION_LINKS} leaves room for beside {@code linked}, the
+     * first by name: otherwise a guest that keeps making sessions whose names sort first would
+     * have every earlier one stay linked, and the host dir would grow without bound.
+     */
+    static void dropStale(Path dir, String name, Path instanceDir, Path links, Set<String> linked) throws IOException {
+        var prefix = sessionLinkPrefix(name);
+        var room = Math.max(0, MAX_SESSION_LINKS - linked.size());
+        // A name with a dot is another isx's link being made: it removes its own
+        var stale = new TreeSet<String>();
+        try (var held = Files.newDirectoryStream(links, entry -> {
+            var session = entry.getFileName().toString();
+            return !session.startsWith(".") && !DEFAULT_SESSION.equals(session) && !linked.contains(session);
+        })) {
+            for (var each : held) stale.add(each.getFileName().toString());
+        }
+        var spared = new TreeSet<String>();
+        for (var session : stale) {
+            if (spared.size() < room && stillHeld(instanceDir, links, session)) {
+                spared.add(session);
+            } else {
+                deleteQuietly(links.resolve(session));
+            }
+        }
+        try (var hostLinks = Files.newDirectoryStream(dir, entry -> entry.getFileName().toString().startsWith(prefix))) {
+            for (var link : hostLinks) {
                 var session = link.getFileName().toString().substring(prefix.length());
-                if (!live.contains(session) && Files.isSymbolicLink(link)) deleteQuietly(link);
+                if (linked.contains(session) || spared.contains(session) || !Files.isSymbolicLink(link)) continue;
+                // Linked by another pass after the listing above, while there is still room
+                if (spared.size() < room && stillHeld(instanceDir, links, session)) {
+                    spared.add(session);
+                } else {
+                    deleteQuietly(link);
+                }
             }
         }
     }
 
-    private static String sessionLinkPrefix(String name) {
-        return SYMLINK_PREFIX + name + SESSION_SEPARATOR;
+    /** Whether the guest's {@code session} is a socket at the very inode isx holds a link to. */
+    private static boolean stillHeld(Path instanceDir, Path links, String session) {
+        if (!ShellSession.isValidName(session)) return false;
+        var guest = attributes(instanceDir.resolve(session));
+        var held = attributes(links.resolve(session));
+        return guest != null && held != null && isSocket(guest) && isSocket(held) && sameInode(guest, held);
     }
 
-    /** Whether {@code path} itself, not what a link there points to, is a Unix socket. */
-    private static boolean isSocket(Path path) {
-        try {
-            var mode = (Integer) Files.getAttribute(path, "unix:mode", LinkOption.NOFOLLOW_LINKS);
-            return (mode & S_IFMT) == S_IFSOCK;
-        } catch (IOException | UnsupportedOperationException | IllegalArgumentException e) {
-            return false;
-        }
+    private static String sessionLinkPrefix(String name) {
+        return SYMLINK_PREFIX + name + SESSION_SEPARATOR;
     }
 
     /** Every {@code isx-<name>.<session>} link in {@code dir}: links only, never what they point to. */
@@ -488,9 +891,11 @@ public final class ZmxSocketForward {
         var zmxDir = dirs.zmx();
         var link = SYMLINK_PREFIX + name;
         var instanceDir = dirs.instanceDir(name);
+        var links = dirs.linksDir(name);
         // Only a stat each: nothing of this instance's, nothing to check or say
         if (!Files.exists(zmxDir.resolve(link), LinkOption.NOFOLLOW_LINKS)
-                && !Files.exists(instanceDir, LinkOption.NOFOLLOW_LINKS)) {
+                && !Files.exists(instanceDir, LinkOption.NOFOLLOW_LINKS)
+                && !Files.exists(links, LinkOption.NOFOLLOW_LINKS)) {
             return;
         }
         // The recursive delete below goes only through directories nobody
@@ -522,7 +927,7 @@ public final class ZmxSocketForward {
             // Not the user's to tidy: the link was never made there
         }
         try {
-            if (!Files.exists(instanceDir, LinkOption.NOFOLLOW_LINKS)) return;
+            if (!Files.exists(instanceDir, LinkOption.NOFOLLOW_LINKS) && !Files.exists(links, LinkOption.NOFOLLOW_LINKS)) return;
             OwnDirectory.require(instanceDir.getParent(), uid, uid, "isx");
         } catch (NoSuchFileException gone) {
             return;
@@ -535,6 +940,12 @@ public final class ZmxSocketForward {
         } catch (IOException | RuntimeException e) {
             out.warn(format("The zmx sessions of %s stay on the host: could not check their directory: %s", line(name), lines(e)));
             return;
+        }
+        // isx's own hard links go with it, as no guest can reach them
+        try {
+            FileTrees.delete(links);
+        } catch (IOException e) {
+            out.warn(format("Could not remove the zmx links of %s, %s: %s", line(name), line(links), lines(e.getMessage())));
         }
         // zmx keeps its logs/ in the shared dir, so the tree goes, and no
         // symlink a guest left in it is followed (#1772)
