@@ -633,7 +633,7 @@ isx update-all [options]
 
 | Option | What it does |
 |--------|--------------|
-| `--prime` | Also re-run prime commands, such as `mvn install -DskipTests`, for repos that define one |
+| `--prime` | Also re-run prime commands, such as `mvn install -DskipTests`, for repos that define one, those a template inherits from its parents included |
 
 ## `isx templates`
 

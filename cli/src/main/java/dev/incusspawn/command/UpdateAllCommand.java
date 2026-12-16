@@ -22,6 +22,7 @@ import org.aesh.command.option.Option;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -81,18 +82,21 @@ public class UpdateAllCommand extends BaseCommand {
 
         refreshHostRepos(resolved, defs);
 
-        return updateTemplates(incus, resolved);
+        return updateTemplates(incus, resolved, defs);
     }
 
-    /** Updates each template in {@code resolved} and returns the command's exit code. */
-    int updateTemplates(IncusClient incus, Map<String, ImageDef> resolved) {
+    /**
+     * Updates each template in {@code resolved} and returns the command's exit code; {@code defs}
+     * holds the definitions their parents are looked up in.
+     */
+    int updateTemplates(IncusClient incus, Map<String, ImageDef> resolved, Map<String, ImageDef> defs) {
         try (var section = BuildOutput.section("Updating " + resolved.size() + " template(s).")) {
             boolean primesSkipped = false;
             boolean refused = false;
             var failedSteps = new LinkedHashSet<String>();
             for (var entry : resolved.entrySet()) {
                 try (var ignored = BuildOutput.header("Updating " + entry.getKey())) {
-                    var result = updateImage(incus, entry.getKey(), entry.getValue());
+                    var result = updateImage(incus, entry.getKey(), entry.getValue(), defs);
                     primesSkipped |= result.primesSkipped();
                     refused |= result.refused();
                     failedSteps.addAll(result.failedSteps());
@@ -142,12 +146,12 @@ public class UpdateAllCommand extends BaseCommand {
      * Updates {@code name} in a copy that replaces it only once every step succeeded (#1760): one
      * that fails leaves the template as it was ({@link TemplateUpdate}).
      */
-    private UpdateResult updateImage(IncusClient incus, String name, ImageDef imageDef) {
+    private UpdateResult updateImage(IncusClient incus, String name, ImageDef imageDef, Map<String, ImageDef> defs) {
         var read = incus.readInstance(name);
         var failedSteps = new LinkedHashSet<String>();
         var primesSkipped = new boolean[1];
         var result = TemplateUpdate.run(incus, name, read, copy -> {
-            boolean stopped = runSteps(incus, copy, imageDef, failedSteps, primesSkipped);
+            boolean stopped = runSteps(incus, copy, imageDef, defs, failedSteps, primesSkipped);
             if (!stopped) failedSteps.add("stops");
             return failedSteps.isEmpty();
         });
@@ -163,8 +167,8 @@ public class UpdateAllCommand extends BaseCommand {
      *
      * @return whether {@code copy} is stopped
      */
-    private boolean runSteps(IncusClient incus, String copy, ImageDef imageDef, Set<String> failedSteps,
-                             boolean[] primesSkipped) {
+    private boolean runSteps(IncusClient incus, String copy, ImageDef imageDef, Map<String, ImageDef> defs,
+                             Set<String> failedSteps, boolean[] primesSkipped) {
         var read = incus.readInstance(copy);
         var machineType = IncusClient.machineType(read.metadata());
         // Stopped however the update ends, even when its start failed: only a stopped copy is swapped in
@@ -189,7 +193,7 @@ public class UpdateAllCommand extends BaseCommand {
                 if (!NpmUpdate.run(incus, copy)) failedSteps.add("npm updates");
                 // Git fetch in all repos (for project images)
                 if (!GuestUpdate.gitRepos(incus, copy)) failedSteps.add("git fetches");
-                var primeResult = handlePrimeCommands(incus, copy, imageDef);
+                var primeResult = handlePrimeCommands(incus, copy, chainPrimes(imageDef, defs));
                 if (primeResult.failed) failedSteps.add("prime commands");
                 primesSkipped[0] = primeResult.skipped;
             }
@@ -284,16 +288,35 @@ public class UpdateAllCommand extends BaseCommand {
         }
     }
 
-    private PrimeResult handlePrimeCommands(IncusClient incus, String name, ImageDef imageDef) {
-        if (imageDef == null) return PrimeResult.NONE;
+    /**
+     * Every repo entry of the chain of {@code imageDef} with prime commands, in the order a build
+     * from scratch runs them: layer by layer, root-first, each layer's own clones and then the
+     * commands it adds to inherited ones (#3288). An update has no parent copy whose primes already
+     * ran, as a build's layer has: each template is updated in a copy of its own, so what its
+     * parent's update built never reaches it.
+     */
+    static List<ImageDef.RepoEntry> chainPrimes(ImageDef imageDef, Map<String, ImageDef> defs) {
+        if (imageDef == null) return List.of();
+        var clones = ImageDef.chainRepos(imageDef, defs);
+        var added = ImageDef.addedPrimes(imageDef, defs);
+        var primes = new ArrayList<ImageDef.RepoEntry>();
+        for (var layer : ImageDef.chain(imageDef, defs)) {
+            for (var clone : clones) {
+                if (java.util.Objects.equals(clone.template(), layer.getName()) && clone.repo().hasPrime()) primes.add(clone.repo());
+            }
+            for (var adds : added) {
+                if (java.util.Objects.equals(adds.template(), layer.getName())) primes.add(adds.repo());
+            }
+        }
+        return primes;
+    }
 
-        var repos = imageDef.getRepos();
-        if (repos.isEmpty()) return PrimeResult.NONE;
+    private PrimeResult handlePrimeCommands(IncusClient incus, String name, List<ImageDef.RepoEntry> primes) {
+        if (primes.isEmpty()) return PrimeResult.NONE;
 
         boolean skipped = false;
         boolean failed = false;
-        for (var repo : repos) {
-            if (!repo.hasPrime()) continue;
+        for (var repo : primes) {
             if (prime) {
                 BuildOutput.stepStart("Priming " + repo.getPath());
                 var run = RepoCloner.runPrime(Container.forBuildSteps(incus, name), repo,
@@ -312,7 +335,7 @@ public class UpdateAllCommand extends BaseCommand {
                 skipped = true;
             }
         }
-        if (prime && repos.stream().anyMatch(ImageDef.RepoEntry::hasPrime)) bindDownloadedRuntimes(incus, name);
+        if (prime) bindDownloadedRuntimes(incus, name);
         return new PrimeResult(skipped, failed);
     }
 
