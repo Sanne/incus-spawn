@@ -158,7 +158,9 @@ final class InterceptedCertOptions implements KeyCertOptions {
     private KeyManagerFactory resolve(String serverName) {
         var certName = certNameFor(serverName, domains);
         if (certName == null) {
-            warnRefusal(Refusal.OFF_DOMAIN, serverName, "Refusing TLS handshake for '" + safeName(serverName)
+            // Keyed on the shown name, so the window holds bounded strings and case variants are one name.
+            var shown = safeName(serverName);
+            warnRefusal(Refusal.OFF_DOMAIN, shown.toLowerCase(Locale.ROOT), "Refusing TLS handshake for '" + shown
                     + "': not under any intercepted domain");
             return null;
         }
