@@ -874,24 +874,32 @@ class McpBridgeTest {
 
     @Test
     void slowTeardownOfOneInstanceDoesNotBlockAnotherInstance() throws Exception {
+        var trapped = home.resolve("slow.trapped");
+        var termed = home.resolve("slow.termed");
+        Files.deleteIfExists(trapped);
+        Files.deleteIfExists(termed);
+        // Takes 5 s to exit after SIGTERM, and says when its trap is set and when the SIGTERM came
         var bridge = new McpBridge(vertx, () -> null, inst -> inst.equals("slow")
-                ? List.of("sh", "-c", "trap 'sleep 3; exit 0' TERM; while :; do sleep 1; done")
+                ? List.of("sh", "-c", "trap 'touch \"$1\"; sleep 5; exit 0' TERM; touch \"$0\"; while :; do sleep 1; done",
+                        trapped.toString(), termed.toString())
                 : List.of("sleep", "60"));
-        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(1)) {
             var first = bridge.startSession("slow");
-            // Give the shell a moment to install its TERM trap before re-initializing
+            Eventually.await("the slow session's TERM trap is set", () -> Files.exists(trapped));
             var restarting = pool.submit(() -> bridge.startSession("slow"));
+            // The restart now holds the slow instance's teardown, waiting for its process to exit
+            Eventually.await("the slow session is sent SIGTERM", () -> Files.exists(termed));
             var startedAt = System.nanoTime();
             var other = bridge.startSession("other-instance");
-            var elapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
+            var elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
             assertNotNull(other);
             assertTrue(elapsedMs < 2000, "another instance must not wait behind slow teardown (" + elapsedMs + " ms)");
+            assertTrue(first.process.handle().isAlive(), "the slow session is still ending");
             bridge.stop();
-            // Wait for background restart to notice stop or finish cleanly
             try {
-                restarting.get(10, TimeUnit.SECONDS);
-            } catch (java.util.concurrent.ExecutionException ignored) {
-                // Expected when bridge.stop() ran while previous was stopping
+                restarting.get(15, TimeUnit.SECONDS);
+            } catch (java.util.concurrent.ExecutionException expected) {
+                // stop() ran while the restart waited for the previous session
             }
             assertTrue(first.process.exitWithin(java.time.Duration.ofSeconds(5)).isPresent());
         }
