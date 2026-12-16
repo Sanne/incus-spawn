@@ -276,14 +276,12 @@ class UnixSocketTransport implements IncusTransport {
     public RawResponse request(String method, String path,
                                String contentType, Map<String, String> extraHeaders,
                                byte[] bodyBytes, int requestTimeout) throws IOException {
+        // Acquire permit before connect so saturated bursts never park silent sockets against incusd
+        boolean permit = connectionOpened();
         try (var channel = openChannel()) {
             var watchdog = startWatchdog(channel, requestTimeout);
-            boolean opened = false;
-            boolean permit = false;
             try {
                 channel.connect(socketAddress);
-                opened = true;
-                permit = connectionOpened();
                 var out = Channels.newOutputStream(channel);
                 var in  = socketInput(channel);
                 writeRequest(out, method, path, contentType, extraHeaders, bodyBytes);
@@ -295,8 +293,9 @@ class UnixSocketTransport implements IncusTransport {
                 throw closedFailure(e, !watchdog.cancel(), path, requestTimeout);
             } finally {
                 watchdog.cancel();
-                if (opened) connectionClosed(permit);
             }
+        } finally {
+            connectionClosed(permit);
         }
     }
 
@@ -304,14 +303,11 @@ class UnixSocketTransport implements IncusTransport {
     public RawResponse request(String method, String path,
                                String contentType, Map<String, String> extraHeaders,
                                Path bodyFile) throws IOException {
+        boolean permit = connectionOpened();
         try (var channel = openChannel()) {
             var watchdog = startWatchdog(channel, timeoutSeconds);
-            boolean opened = false;
-            boolean permit = false;
             try {
                 channel.connect(socketAddress);
-                opened = true;
-                permit = connectionOpened();
                 var out = Channels.newOutputStream(channel);
                 var in  = socketInput(channel);
                 writeRequestFromFile(out, method, path, contentType, extraHeaders, bodyFile);
@@ -320,8 +316,9 @@ class UnixSocketTransport implements IncusTransport {
                 throw closedFailure(e, !watchdog.cancel(), path, timeoutSeconds);
             } finally {
                 watchdog.cancel();
-                if (opened) connectionClosed(permit);
             }
+        } finally {
+            connectionClosed(permit);
         }
     }
 
@@ -332,26 +329,30 @@ class UnixSocketTransport implements IncusTransport {
 
     @Override
     public WsConnection openWebSocket(String wsPath) throws IOException {
-        var channel = openChannel();
-        // Bound the connect + handshake like any request: a wedged tunnel accepts and then says
-        // nothing. Only the setup is bounded -- the open socket's reads are not (see UnixWsConnection).
-        var watchdog = startWatchdog(channel, timeoutSeconds);
+        boolean permit = connectionOpened();
+        SocketChannel channel = null;
+        Watchdog watchdog = null;
         try {
+            channel = openChannel();
+            // Bound the connect + handshake like any request: a wedged tunnel accepts and then says
+            // nothing. Only the setup is bounded -- the open socket's reads are not (see UnixWsConnection).
+            watchdog = startWatchdog(channel, timeoutSeconds);
             channel.connect(socketAddress);
             var out = Channels.newOutputStream(channel);
             var in  = socketInput(channel);
             wsHandshake(out, in, wsPath);
             if (!watchdog.cancel()) throw timeoutException(stripQuery(wsPath), timeoutSeconds);
-            boolean permit = connectionOpened();
             return new UnixWsConnection(channel, out, in, permit);
         } catch (ClosedChannelException e) {
-            boolean cancelledBeforeTimeout = watchdog.cancel();
-            try { channel.close(); } catch (IOException ignored) {}
+            boolean cancelledBeforeTimeout = watchdog != null && watchdog.cancel();
+            if (channel != null) try { channel.close(); } catch (IOException ignored) {}
+            connectionClosed(permit);
             // The fd secret is a credential for this operation: keep it out of error messages.
             throw closedFailure(e, !cancelledBeforeTimeout, stripQuery(wsPath), timeoutSeconds);
-        } catch (IOException | RuntimeException e) {
-            watchdog.cancel();
-            try { channel.close(); } catch (IOException ignored) {}
+        } catch (IOException | RuntimeException | Error e) {
+            if (watchdog != null) watchdog.cancel();
+            if (channel != null) try { channel.close(); } catch (IOException ignored) {}
+            connectionClosed(permit);
             throw e;
         }
     }
