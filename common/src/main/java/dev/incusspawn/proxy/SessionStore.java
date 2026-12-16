@@ -136,10 +136,10 @@ public abstract class SessionStore<T> {
         OwnDirectory.CheckedFile checked;
         try {
             if (Files.isSymbolicLink(rootDir)) throw new IOException(OwnDirectory.isALink(rootDir, "isx"));
-            if (!Files.exists(rootDir, LinkOption.NOFOLLOW_LINKS)) return forget(file);
+            if (HostFile.isAbsent(rootDir)) return forget(file);
             if (Files.isSymbolicLink(dir)) throw new IOException(OwnDirectory.isALink(dir, "isx"));
-            if (!Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) return forget(file);
-            if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return forget(file);
+            if (HostFile.isAbsent(dir)) return forget(file);
+            if (HostFile.isAbsent(file)) return forget(file);
             var uid = HostRouteSecret.ownUid(rootDir);
             checked = verifyFile(rootDir, dir, file, uid);
             if (useCache) {
