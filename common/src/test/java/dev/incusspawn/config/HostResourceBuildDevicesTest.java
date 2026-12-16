@@ -335,15 +335,39 @@ class HostResourceBuildDevicesTest {
         var incus = mock(IncusClient.class);
         when(incus.shellExec(eq("b"), any(String[].class))).thenReturn(OK);
         var container = spy(Container.forBuildSteps(incus, "b"));
-        doNothing().when(container).writeFile(anyString(), anyString());
         var ov = System.getProperty("java.io.tmpdir");
 
         HostResourceSetup.applyForBuild(incus, container, List.of(
                 new ImageDef.HostResource(ov, "/opt/ov", "overlay")), MachineType.VM);
 
-        var unit = ArgumentCaptor.forClass(String.class);
-        verify(container).writeFile(eq("/etc/systemd/system/incus-spawn-overlays.service"), unit.capture());
-        assertTrue(unit.getValue().contains("After=local-fs.target incus-agent.service"), unit.getValue());
+        var script = ArgumentCaptor.forClass(String.class);
+        verify(container).sh(script.capture());
+        assertTrue(script.getValue().contains("After=local-fs.target incus-agent.service"), script.getValue());
+        assertTrue(script.getValue().contains("[ -d \"$lower\" ] || continue"), script.getValue());
+        assertTrue(script.getValue().contains("mountpoint -q \"$target\" && continue"), script.getValue());
+    }
+
+    /**
+     * The overlay service is installed in one script that stops at its first failure, and a
+     * failure fails the build: a template never ships without the service that mounts its overlays.
+     */
+    @Test
+    void aFailedOverlayServiceInstallFailsTheBuild() {
+        var incus = mock(IncusClient.class);
+        when(incus.shellExec(eq("b"), any(String[].class))).thenAnswer(call -> {
+            var args = List.of(call.getArguments()).subList(1, call.getArguments().length).toString();
+            return args.contains("incus-spawn-overlays.service")
+                    ? new IncusClient.ExecResult(1, "", "No space left on device") : OK;
+        });
+        var container = spy(Container.forBuildSteps(incus, "b"));
+        var ov = System.getProperty("java.io.tmpdir");
+
+        assertThrows(RuntimeException.class, () -> HostResourceSetup.applyForBuild(incus, container, List.of(
+                new ImageDef.HostResource(ov, "/opt/ov", "overlay")), MachineType.VM));
+
+        var script = ArgumentCaptor.forClass(String.class);
+        verify(container).sh(script.capture());
+        assertTrue(script.getValue().startsWith("set -e\n"), script.getValue());
     }
 
     @Test

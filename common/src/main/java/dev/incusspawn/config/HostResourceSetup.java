@@ -918,11 +918,14 @@ public final class HostResourceSetup {
         var homePath = Path.of("/home/agentuser");
         var normalized = Path.of(containerPath).normalize();
         if (!normalized.startsWith(homePath) || normalized.equals(homePath)) return;
+        var chown = new ArrayList<String>(List.of("chown", "agentuser:agentuser"));
         var path = normalized.getParent();
         while (path != null && path.startsWith(homePath) && !path.equals(homePath)) {
-            container.exec("chown", "agentuser:agentuser", path.toString());
+            chown.add(path.toString());
             path = path.getParent();
         }
+        // One exec for every parent, rather than one each
+        if (chown.size() > 2) container.exec(chown.toArray(String[]::new));
     }
 
     private static void installOverlayService(Container container, List<ImageDef.HostResource> overlayResources) {
@@ -936,21 +939,17 @@ public final class HostResourceSetup {
                     .append(containerPath).append("\n");
         }
 
-        container.exec("mkdir", "-p", "/etc/incus-spawn");
-        container.writeFile(OVERLAY_CONF, confLines.toString());
-
-        container.writeFile(OVERLAY_SCRIPT,
-                "#!/bin/bash\n" +
+        var script = "#!/bin/bash\n" +
                 "while IFS='|' read -r lower upper work target; do\n" +
                 "    [ -d \"$lower\" ] || continue\n" +
+                // Never a second overlay on a target that already holds one
+                "    mountpoint -q \"$target\" && continue\n" +
                 "    mkdir -p \"$upper\" \"$work\" \"$target\"\n" +
                 "    chown agentuser:agentuser \"$upper\"\n" +
                 "    mount -t overlay overlay -o \"lowerdir=$lower,upperdir=$upper,workdir=$work,metacopy=off\" \"$target\"\n" +
-                "done < " + OVERLAY_CONF);
-        container.exec("chmod", "+x", OVERLAY_SCRIPT);
+                "done < " + OVERLAY_CONF;
 
-        container.writeFile(OVERLAY_SERVICE,
-                "[Unit]\n" +
+        var service = "[Unit]\n" +
                 "Description=incus-spawn overlay mounts\n" +
                 "DefaultDependencies=no\n" +
                 // In a VM the lower layers are virtiofs shares that incus-agent mounts before it
@@ -965,8 +964,16 @@ public final class HostResourceSetup {
                 "RemainAfterExit=yes\n" +
                 "\n" +
                 "[Install]\n" +
-                "WantedBy=multi-user.target");
+                "WantedBy=multi-user.target";
 
-        container.exec("systemctl", "enable", "incus-spawn-overlays.service");
+        // One exec for the whole service, which stops at its first failure as each write did
+        container.sh("set -e\n"
+                + "mkdir -p /etc/incus-spawn\n"
+                + Container.writeFileScript(OVERLAY_CONF, confLines.toString()) + "\n"
+                + Container.writeFileScript(OVERLAY_SCRIPT, script) + "\n"
+                + "chmod +x " + Container.shellQuote(OVERLAY_SCRIPT) + "\n"
+                + Container.writeFileScript(OVERLAY_SERVICE, service) + "\n"
+                + "systemctl enable incus-spawn-overlays.service")
+                .assertSuccess("Failed to install the overlay mount service in the build");
     }
 }
