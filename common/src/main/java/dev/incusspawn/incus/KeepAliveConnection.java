@@ -57,27 +57,29 @@ final class KeepAliveConnection {
     }
 
     static KeepAliveConnection open(String socketPath, int timeoutSeconds) throws IOException {
-        var channel = UnixSocketTransport.openChannel();
-        // Bound the connect itself so a wedged Unix/vsock socket cannot block indefinitely.
-        var watchdog = UnixSocketTransport.startWatchdog(channel, timeoutSeconds);
+        // The permit is taken before the connect, so a saturated burst waits rather than parking
+        // connected sockets incusd hears nothing on, and every failure below gives it back.
+        boolean permit = UnixSocketTransport.connectionOpened();
+        SocketChannel channel = null;
+        UnixSocketTransport.Watchdog watchdog = null;
+        IOException timeout = null;
         try {
+            channel = UnixSocketTransport.openChannel();
+            // Bound the connect itself so a wedged Unix/vsock socket cannot block indefinitely.
+            watchdog = UnixSocketTransport.startWatchdog(channel, timeoutSeconds);
             channel.connect(UnixDomainSocketAddress.of(socketPath));
-            if (!watchdog.cancel()) {
-                try { channel.close(); } catch (IOException ignored) {}
-                throw timeoutException(socketPath, timeoutSeconds, null);
-            }
-            // Count and permit pooled connections through the same accounting as one-shot ones,
-            // so the connection gauge and the fail-open concurrency semaphore still see them.
-            boolean permit = UnixSocketTransport.connectionOpened();
+            if (!watchdog.cancel()) throw timeout = timeoutException(socketPath, timeoutSeconds, null);
             return new KeepAliveConnection(socketPath, channel,
                     UnixSocketTransport.socketInput(channel), Channels.newOutputStream(channel), permit);
-        } catch (IOException | RuntimeException e) {
-            boolean timedOut = !watchdog.cancel();
-            try { channel.close(); } catch (IOException ignored) {}
-            if (timedOut) throw timeoutException(socketPath, timeoutSeconds, e);
+        } catch (IOException | RuntimeException | Error e) {
+            boolean timedOut = watchdog != null && !watchdog.cancel();
+            if (channel != null) try { channel.close(); } catch (IOException ignored) {}
+            UnixSocketTransport.connectionClosed(permit);
+            // The watchdog's own timeout is thrown as it is, not wrapped in a second one
+            if (timedOut && e != timeout && e instanceof Exception cause) {
+                throw timeoutException(socketPath, timeoutSeconds, cause);
+            }
             throw e;
-        } finally {
-            watchdog.cancel();
         }
     }
 
