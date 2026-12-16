@@ -1189,6 +1189,34 @@ class TuiOverviewTest {
     }
 
     @Test
+    void aMergeOwedOfAnOlderReadingGoesWhenAReReadAnswersWithNoMerger() throws Exception {
+        var tui = tui(120, daemon -> daemon.execOutput(dev.incusspawn.command.WorkState.HEADER, TWO_SESSIONS));
+        tui.liveRefreshEnabled = true;
+        tui.overviewWatchMs = 0;
+        workTab(tui);
+        readsFinish();
+        press(tui, KeyEvent.ofKey(KeyCode.HOME));
+        if (!"mine".equals(tui.selectedInstance().name())) press(tui, KeyEvent.ofKey(KeyCode.DOWN));
+        merges.removeFirst().run();
+        daemon.execOutput(dev.incusspawn.command.WorkState.HEADER, THREE_SESSIONS);
+        mineCalledTheModel();
+        tui.handleEvent(dev.tamboui.tui.event.TickEvent.of(1), runner);
+        readsFinish();
+        assertTrue(merges.isEmpty(), "the merge is owed");
+
+        // The guest answers again, but no merger can be made: the owed merge is of a reading no longer shown
+        tui.overviewConfig = () -> null;
+        mineCalledTheModel();
+        tui.handleEvent(dev.tamboui.tui.event.TickEvent.of(2), runner);
+        readsFinish();
+        assertEquals(3, guestReads());
+        tui.overviewClock = () -> NOW.plus(Tui.OVERVIEW_FRESH);
+        tui.handleEvent(dev.tamboui.tui.event.TickEvent.of(3), runner);
+        readsFinish();
+        assertTrue(merges.isEmpty() && modelCalls.get() == 1, "no model call for sessions no row shows");
+    }
+
+    @Test
     void aFailureThatLastsIsSaidOnceWhileTheWatchKeepsReading() throws Exception {
         var tui = tui(120);
         tui.liveRefreshEnabled = true;
