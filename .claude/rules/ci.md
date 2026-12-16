@@ -35,7 +35,7 @@ Key jobs:
   On a PR it diffs the merge commit against its base (`fetch-depth: 2`, `HEAD^1`), so every run reads the whole PR, never the last push alone, and `.github/scripts/ci-changes.sh` prints `unit` and `full`.
   A push, a fork's push and a dispatch need every job.
   Each root job's `if:` names the output it runs on, and the other jobs follow the jobs they need.
-- **`ci-result`**: needs every other job and runs `always()`; `.github/scripts/ci-result.sh` fails unless `changes` passed, every job the selection needed passed (a fallback twin when its job fell back), and no other job failed or was cancelled.
+- **`ci-result`**: needs every other job and runs `always()`; `.github/scripts/ci-result.sh` fails unless `changes` passed with `unit` and `full` each `true` or `false` (`full` only with `unit`), every job the selection needed passed (a fallback twin when its job fell back), and no other job failed or was cancelled.
   It is the check to require and to read: a skipped job's own check looks green.
   `CiSelectionWorkflowTest` fails when a job is missing from its `needs` or from exactly one of its step's lists, or runs on another output than its list says.
 

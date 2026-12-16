@@ -462,7 +462,7 @@ Diffing the last push alone would let a skipped job show as passing over a failu
 When the base already holds part of the change, the merge changes less, and a run then skips what no longer differs; that is what would land, so it is right.
 
 **One check, `ci-result`, says whether the run passed.**
-It needs every other job and runs whatever they did; it fails when `changes` failed, when a job the selection needed did not pass, when any other job failed or was cancelled, and when it meets a job it does not know.
+It needs every other job and runs whatever they did; it fails when `changes` failed or gave no selection it can read, when a job the selection needed did not pass, when any other job failed or was cancelled, and when it meets a job it does not know.
 So a required check means "everything this change can affect passed", whichever jobs were skipped, and a job left out of its lists fails it rather than passing unseen.
 A skipped job's own check reads as skipped, which looks green to a script that counts conclusions, so a gate reads `ci-result` and never infers success from the job list.
 Every PR runs the workflow, a documentation-only one included, so `ci-result` always reports; `docs-gates.yml` still runs the docs tests on those PRs.
