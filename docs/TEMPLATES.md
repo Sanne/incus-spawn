@@ -350,6 +350,8 @@ The child's build runs these commands in the clone it inherited.
 It does not clone again, and it does not run the parent's prime again, whose results are already in the parent template.
 A grandchild can add more commands the same way.
 
+`isx update-all --prime` updates the child on its own, so it runs the parent's prime there first, then the child's commands.
+
 The entry may hold only `path` and `prime`, since the clone's branch, depth and remotes stay the parent's.
 A child cannot remove or replace the parent's prime commands.
 The build refuses an entry whose path no parent template clones.

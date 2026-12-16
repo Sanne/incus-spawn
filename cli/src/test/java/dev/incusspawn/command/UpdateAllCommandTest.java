@@ -82,7 +82,7 @@ class UpdateAllCommandTest {
     private static int update(IncusClient incus) {
         var resolved = new LinkedHashMap<String, ImageDef>();
         resolved.put(NAME, null);
-        return new UpdateAllCommand().updateTemplates(incus, resolved);
+        return new UpdateAllCommand().updateTemplates(incus, resolved, Map.of());
     }
 
     /**
@@ -124,7 +124,7 @@ class UpdateAllCommandTest {
         var command = new UpdateAllCommand();
         command.prime = true;
 
-        assertEquals(0, command.updateTemplates(incus, resolved));
+        assertEquals(0, command.updateTemplates(incus, resolved, Map.of()));
 
         assertEquals(1, nicDuringPrime.size(), "the prime command ran");
         var nic = nicDuringPrime.getFirst();
@@ -599,7 +599,7 @@ class UpdateAllCommandTest {
         var resolved = new LinkedHashMap<String, ImageDef>();
         resolved.put(NAME, null);
         resolved.put(NEXT, null);
-        return new UpdateAllCommand().updateTemplates(incus, resolved);
+        return new UpdateAllCommand().updateTemplates(incus, resolved, Map.of());
     }
 
     /** One template that cannot be updated is that template's failure: the ones after it still update. */
@@ -866,7 +866,7 @@ class UpdateAllCommandTest {
         var resolved = new LinkedHashMap<String, ImageDef>();
         resolved.put(NAME, def);
 
-        var said = RecordingOutput.during(() -> assertEquals(1, command.updateTemplates(incus, resolved)));
+        var said = RecordingOutput.during(() -> assertEquals(1, command.updateTemplates(incus, resolved, Map.of())));
 
         assertEquals(List.of("cd '/home/agentuser/app' && mise install", "cd '/home/agentuser/app' && ./gradlew dependencies"),
                 guestScripts.subList(1, 3), "after the git fetch script");
@@ -901,7 +901,7 @@ class UpdateAllCommandTest {
         var command = new UpdateAllCommand();
         command.prime = true;
 
-        assertEquals(0, command.updateTemplates(incus, resolved));
+        assertEquals(0, command.updateTemplates(incus, resolved, Map.of()));
 
         verify(incus, times(2)).execInContainer(COPY, "agentuser", prime);
         assertTrue(rootCommands.contains("sh -c " + GuestProvisioning.RUN_TRUST_HELPER),
@@ -915,7 +915,7 @@ class UpdateAllCommandTest {
         var command = new UpdateAllCommand();
         command.prime = true;
 
-        assertEquals(0, command.updateTemplates(incus, primed("~/app", "./gradlew dependencies")));
+        assertEquals(0, command.updateTemplates(incus, primed("~/app", "./gradlew dependencies"), Map.of()));
 
         var stop = inOrder(incus);
         stop.verify(incus).execInContainer(COPY, "agentuser", "cd '/home/agentuser/app' && ./gradlew dependencies");
@@ -931,7 +931,7 @@ class UpdateAllCommandTest {
         command.prime = true;
 
         var said = RecordingOutput.during(() ->
-                assertEquals(0, command.updateTemplates(incus, primed("~/app", "./gradlew dependencies"))));
+                assertEquals(0, command.updateTemplates(incus, primed("~/app", "./gradlew dependencies"), Map.of())));
 
         var warned = String.join("\n", said.events(RecordingOutput.Kind.WARN).stream().map(RecordingOutput.Event::msg).toList());
         assertTrue(warned.contains("exec failed"), warned);
@@ -948,7 +948,7 @@ class UpdateAllCommandTest {
         var command = new UpdateAllCommand();
         command.prime = true;
 
-        var said = RecordingOutput.during(() -> assertEquals(1, command.updateTemplates(incus, primed("~/app", prime))));
+        var said = RecordingOutput.during(() -> assertEquals(1, command.updateTemplates(incus, primed("~/app", prime), Map.of())));
 
         var failed = failedSteps(said);
         assertTrue(failed.contains("Prime command failed for ~/app: git clone https://u:<isx:redacted:url-credentials>@host/r"), failed);
@@ -965,7 +965,7 @@ class UpdateAllCommandTest {
         command.prime = true;
 
         var said = RecordingOutput.during(() ->
-                assertEquals(0, command.updateTemplates(incus, primed("~/app", "./gradlew dependencies"))));
+                assertEquals(0, command.updateTemplates(incus, primed("~/app", "./gradlew dependencies"), Map.of())));
 
         var warned = String.join("\n", said.events(RecordingOutput.Kind.WARN).stream().map(RecordingOutput.Event::msg).toList());
         assertTrue(warned.contains("fatal: https://u:<isx:redacted:url-credentials>@host/r/"), warned);
@@ -985,7 +985,7 @@ class UpdateAllCommandTest {
         command.prime = true;
 
         var said = RecordingOutput.during(() ->
-                assertEquals(0, command.updateTemplates(incus, primed("~/app", "./gradlew dependencies"))));
+                assertEquals(0, command.updateTemplates(incus, primed("~/app", "./gradlew dependencies"), Map.of())));
 
         var warned = said.events(RecordingOutput.Kind.WARN).stream().map(RecordingOutput.Event::msg).toList();
         assertEquals(1, warned.size(), String.join("\n", warned));
@@ -1007,7 +1007,7 @@ class UpdateAllCommandTest {
         command.prime = true;
 
         var said = RecordingOutput.during(() ->
-                assertEquals(0, command.updateTemplates(incus, primed("~/app", "./gradlew dependencies"))));
+                assertEquals(0, command.updateTemplates(incus, primed("~/app", "./gradlew dependencies"), Map.of())));
 
         assertTrue(said.events(RecordingOutput.Kind.WARN).isEmpty(), said.events(RecordingOutput.Kind.WARN).toString());
     }
@@ -1016,7 +1016,7 @@ class UpdateAllCommandTest {
     void anUpdateWithoutPrimeBindsNothing() {
         var incus = incus();
 
-        assertEquals(0, new UpdateAllCommand().updateTemplates(incus, primed("~/app", "./gradlew dependencies")));
+        assertEquals(0, new UpdateAllCommand().updateTemplates(incus, primed("~/app", "./gradlew dependencies"), Map.of()));
 
         assertTrue(rootCommands.stream().noneMatch(c -> c.contains("isx-trust")), String.join("\n", rootCommands));
     }
@@ -1031,10 +1031,59 @@ class UpdateAllCommandTest {
         command.prime = true;
 
         var said = RecordingOutput.during(() ->
-                assertEquals(1, command.updateTemplates(incus, primed("~/app", "./fetch-deps"))));
+                assertEquals(1, command.updateTemplates(incus, primed("~/app", "./fetch-deps"), Map.of())));
 
         verify(incus, times(2)).execInContainer(COPY, "agentuser", prime);
         assertTrue(failedSteps(said).contains(RepoCloner.UNTRUSTED_AFTER_BIND), failedSteps(said));
+    }
+
+    /** A parent that clones and primes {@code ~/quarkus} and {@code ~/lib}, and {@link #NAME}, its child. */
+    private static Map<String, ImageDef> parentAndChild(String childRepos) throws java.io.IOException {
+        var parent = ImageDef.parseYaml("name: tpl-parent\nrepos:\n  - url: https://github.com/quarkusio/quarkus.git\n"
+                + "    path: ~/quarkus\n    prime: mvnd install\n"
+                + "  - url: https://github.com/owner/lib.git\n    path: ~/lib\n    prime: mvn install\n");
+        var child = ImageDef.parseYaml("name: " + NAME + "\nparent: tpl-parent\n" + childRepos);
+        return Map.of("tpl-parent", parent, NAME, child);
+    }
+
+    /**
+     * {@code --prime} runs the primes a template inherits, not only its own (#3288): the child is
+     * updated in a copy of its own, which the parent's update never reaches, so the parent's build
+     * runs there first, every clone of it, then the command the child adds, as a build from scratch runs them.
+     */
+    @Test
+    void primeRunsTheParentsPrimeBeforeTheCommandTheChildAdds() throws Exception {
+        var incus = incus();
+        var defs = parentAndChild("repos:\n  - path: ~/quarkus\n    prime: idea-warm-up\n");
+        var resolved = new LinkedHashMap<String, ImageDef>();
+        resolved.put(NAME, defs.get(NAME));
+        var command = new UpdateAllCommand();
+        command.prime = true;
+
+        assertEquals(0, command.updateTemplates(incus, resolved, defs));
+
+        assertEquals(List.of("cd '/home/agentuser/quarkus' && mvnd install", "cd '/home/agentuser/lib' && mvn install",
+                        "cd '/home/agentuser/quarkus' && idea-warm-up"),
+                guestScripts.stream().filter(s -> s.startsWith("cd '/home/agentuser/")).toList());
+    }
+
+    /**
+     * A template with no repositories of its own primes the clone it inherits, and an update
+     * without {@code --prime} says it skipped that prime, so the hint names what {@code --prime} runs.
+     */
+    @Test
+    void anInheritedPrimeIsSkippedAndNamedWithoutPrime() throws Exception {
+        var incus = incus();
+        var defs = parentAndChild("");
+        var resolved = new LinkedHashMap<String, ImageDef>();
+        resolved.put(NAME, defs.get(NAME));
+
+        var said = RecordingOutput.during(() -> assertEquals(0, new UpdateAllCommand().updateTemplates(incus, resolved, defs)));
+
+        var notes = said.events(RecordingOutput.Kind.NOTE).stream().map(RecordingOutput.Event::msg).toList();
+        assertTrue(notes.contains("Skipping prime for ~/quarkus: mvnd install"), notes.toString());
+        assertTrue(notes.contains("Use --prime to re-run prime commands."), notes.toString());
+        assertTrue(guestScripts.stream().noneMatch(s -> s.contains("mvnd install")), guestScripts.toString());
     }
 
     private static Map<String, ImageDef> primed(String path, String prime) {

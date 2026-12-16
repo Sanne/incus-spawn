@@ -82,6 +82,13 @@ Both run in the guest, in one exec, so a network already up costs one exec more 
 A container's wait looks for an address on `eth0` and starts its `systemd-networkd`; a VM's NIC keeps its kernel's name (#997), so its wait looks for a default route.
 A template whose network never comes up fails its update with the build's diagnostics, and no step that needs the network runs.
 
+**An update primes the whole chain** (#3288).
+A build runs only its own layer's primes, since it copies a parent whose primes already ran.
+An update has no such copy: each template is updated in a copy of its own, so what the parent's update built never reaches the child.
+So `isx update-all --prime` runs every prime of the template's chain in the order a build from scratch does (`UpdateAllCommand.chainPrimes`): layer by layer, root-first, each layer's own clones and then the commands it adds to inherited ones (#2828).
+Without `--prime`, the notes that name each skipped prime count the inherited ones the same way.
+This gives up speed: every descendant repeats its ancestors' primes, so a chain of three templates over one clone builds it three times.
+
 No coding agent is included in built-in templates by default — users add the ones they need to custom image definitions.
 Available Java tools: `gemini-cli` (Gemini CLI), `claude` (Claude Code), `codex` (Codex CLI), `pi` (Pi coding agent: Anthropic, OpenAI, Gemini API or Gemini on Vertex provider), `opencode` (opencode: Anthropic, OpenAI or Gemini API provider), `antigravity` (Antigravity CLI, `agy`: the Gemini API key), `bob` (Bob Shell), `copilot` (GitHub Copilot CLI).
 
