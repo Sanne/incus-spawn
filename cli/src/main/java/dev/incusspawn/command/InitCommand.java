@@ -857,7 +857,7 @@ public class InitCommand extends BaseCommand {
             var script = Environment.privilegedInitScript();
             // Nothing is left for root: a script still lying there would only be handed over again
             try {
-                if (Files.deleteIfExists(script)) {
+                if (HostFile.delete(script).insideOwnDirectory().ifPresent()) {
                     BuildOutput.note("The root script's work is done, so it was removed: " + script);
                 }
             } catch (IOException e) {
