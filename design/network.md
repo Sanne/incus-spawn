@@ -106,6 +106,24 @@ A VM branched that way gets its file only after it starts (`pushDeferredVmFiles`
 The watchdog change of incus-spawn-images#65 also leaves a guest with no network device alone, which covers an instance started outside isx that no isx command reaches, once a released base image carries it.
 Other ways out are not covered by either mode: `raw.qemu` or `raw.lxc` (a QEMU `-netdev user`), `unix-char` and `unix-hotplug` devices such as a serial modem, and a `disk` device sharing a host socket that can open connections.
 
+## The bridge's subnet stays off the host's routes
+
+A bridge subnet that overlaps a host route breaks more than the instances (#3294).
+NetBird looks up its own table, 7120, only after the main table has no route more specific than the default, so the bridge's connected `/24` takes the host's traffic for that part of the VPN's network.
+When the VPN's name servers are there, the host itself stops resolving names.
+So `BridgeSubnetCheck` moves the bridge off any route of any table (`ip route show table all`), and `isx init` stops when it finds no subnet to move to, before a build fails with an error that names neither.
+
+The new subnet is the first free `/24` of the ranges `BridgeSubnetCheck.SEARCH` lists, the whole of `10.0.0.0/8` among them.
+They lie outside Docker's default address pools, whose unused networks keep their routes, and outside the CGNAT range NetBird and Tailscale use.
+The search reads the routes once and skips each one whole, since a VPN often routes wide parts of `10.0.0.0/8`.
+A default route never counts, an exit node's or a full-tunnel VPN's two `/1` halves included, since any more specific route beats it.
+It gives up the rest of `172.16.0.0/12`, which Docker's pools take first.
+
+When no subnet is free, `isx init`, `isx doctor` and the warnings of a branch and a start say the same thing (`BridgeSubnetCheck.noFreeSubnet`).
+They group the routes in the way by the program that made them, from the device and table, and name the command that frees them: `docker network prune` for Docker's, `podman network prune` for Podman's, `virsh` for libvirt's.
+isx never removes another program's networks itself, since it cannot tell which ones that program still needs.
+A NetBird route is named, as one isx cannot move.
+
 ## DNS: static resolv.conf + bridge dnsmasq
 systemd-resolved (127.0.0.53) doesn't work reliably inside Incus containers because it expects to manage the network configuration.
 We disable it and point `/etc/resolv.conf` directly at the Incus bridge gateway (which runs dnsmasq).

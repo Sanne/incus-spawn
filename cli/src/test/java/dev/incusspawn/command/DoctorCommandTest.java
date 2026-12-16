@@ -1475,10 +1475,16 @@ class DoctorCommandTest {
     @Test
     void bridgeConflictWithNoFreeSubnetOffersNoFixAndNoIncusCommand() {
         var f = DoctorCommand.bridgeSubnetFinding(new BridgeSubnetCheck.ConflictResult(true,
-                "172.16.0.0/12 via 10.0.0.1 dev tun0", "172.20.0.1/24", null), MOVE_NOT_RUN);
+                "172.16.0.0/12 via 10.0.0.1 dev tun0", "172.20.0.1/24", null,
+                List.of("172.16.0.0/12 via 10.0.0.1 dev tun0", "10.0.0.0/8 dev wt0 table 7120")), MOVE_NOT_RUN);
         assertEquals(DoctorCommand.Status.WARN, f.status());
         assertNull(f.remediation().action());
-        assertFalse(f.remediation().description().contains("incus "), f.remediation().description());
+        var description = f.remediation().description();
+        assertFalse(description.contains("incus "), description);
+        // The same words as isx init's stop (#3294): who holds the subnets, and what frees one
+        assertTrue(description.contains("NetBird holds 1 route, which isx cannot move: 10.0.0.0/8 dev wt0 table 7120."), description);
+        assertTrue(description.contains("Other routes: 172.16.0.0/12 dev tun0."), description);
+        assertFalse(description.contains("172.20.0.1/24 to"), description);
     }
 
     @Test

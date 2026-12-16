@@ -1999,7 +1999,7 @@ class HostSetup {
                             + conflict.newSubnet() + ", off the route " + conflict.conflictingRoute()
                             + ", and the instances on it", InitPlan.Who.NONE, null));
                 } else if (conflict.conflictDetected()) {
-                    // The step finds no free subnet and only warns: the overlap stays for a person to resolve
+                    // The step finds no free subnet and stops init: the overlap stays for a person to resolve
                     changes.add(InitPlan.Change.run("Move the bridge from " + conflict.oldSubnet() + " off the route "
                             + conflict.conflictingRoute() + " yourself: no free subnet was found", InitPlan.Who.NONE, null));
                 }
@@ -2214,34 +2214,54 @@ class HostSetup {
         }
     }
 
+    /**
+     * Moves the bridge off a host route it overlaps, to a subnet isx found free. When there is
+     * none, init stops here (#3294): the overlap can cut the host off from the VPN's network, its
+     * DNS included, so a build after it would fail with an error that names neither.
+     */
     void checkBridgeSubnet() {
         BuildOutput.stepStart("Checking the network of " + init.machines() + " against VPNs");
+        BridgeSubnetCheck.ConflictResult result;
         try {
-            var result = BridgeSubnetCheck.detectAndFix(init.incus, init.hostRoutes());
+            result = BridgeSubnetCheck.detectAndFix(init.incus, init.hostRoutes());
             BuildOutput.stepDone();
-            if (result.conflictDetected()) {
-                BuildOutput.step("Detected subnet conflict: bridge " + result.oldSubnet()
-                        + " overlaps with route: " + result.conflictingRoute());
-                if (result.newSubnet() != null) {
-                    movedFromGateway = result.oldSubnet().substring(0, result.oldSubnet().indexOf('/'));
-                    if (init.noSudo()) rememberBridgeMove(movedFromGateway);
-                    BuildOutput.step("Reconfigured bridge to " + result.newSubnet()
-                            + " to avoid conflict.");
-                    var migrated = InstanceNetwork.migrateAllInstancesToNewSubnet(init.incus);
-                    if (migrated > 0) {
-                        BuildOutput.step("Migrated network config for " + migrated
-                                + " instance" + (migrated == 1 ? "" : "s") + ".");
-                    }
-                } else {
-                    BuildOutput.warn("Could not find a non-conflicting subnet.",
-                            "You may need to manually set the bridge address:",
-                            "incus network set incusbr0 ipv4.address 172.20.0.1/24");
-                }
-            }
         } catch (Exception e) {
             BuildOutput.abandonStep();
             BuildOutput.warn("Could not check bridge subnet: " + BaseCommand.failure(e));
+            return;
         }
+        if (!result.conflictDetected()) return;
+        BuildOutput.step("Detected subnet conflict: bridge " + result.oldSubnet()
+                + " overlaps with route: " + result.conflictingRoute());
+        if (result.newSubnet() == null) {
+            stopOnBridgeConflict(result);
+            return;
+        }
+        movedFromGateway = result.oldSubnet().substring(0, result.oldSubnet().indexOf('/'));
+        if (init.noSudo()) rememberBridgeMove(movedFromGateway);
+        BuildOutput.step("Reconfigured bridge to " + result.newSubnet() + " to avoid conflict.");
+        try {
+            var migrated = InstanceNetwork.migrateAllInstancesToNewSubnet(init.incus);
+            if (migrated > 0) {
+                BuildOutput.step("Migrated network config for " + migrated
+                        + " instance" + (migrated == 1 ? "" : "s") + ".");
+            }
+        } catch (RuntimeException e) {
+            BuildOutput.warn("Could not migrate instances to the new subnet: " + BaseCommand.failure(e),
+                    "'isx doctor' migrates them.");
+        }
+    }
+
+    /** Says what holds every subnet the bridge could move to and what to do, then stops init. */
+    private static void stopOnBridgeConflict(BridgeSubnetCheck.ConflictResult result) {
+        var details = new ArrayList<String>();
+        details.add("While it overlaps, " + Platform.thisComputer() + " can lose its own access to that"
+                + " part of the VPN's network, DNS included, so isx init stopped before building anything.");
+        details.addAll(BridgeSubnetCheck.noFreeSubnet(result));
+        details.add("Free one of them, then run 'isx init' again.");
+        BuildOutput.warn("The bridge still overlaps a host route.", details.toArray(String[]::new));
+        throw new IllegalStateException("the bridge " + result.oldSubnet() + " overlaps the host route "
+                + result.conflictingRoute() + ", and routes cover every subnet isx would move it to");
     }
 
     /**
