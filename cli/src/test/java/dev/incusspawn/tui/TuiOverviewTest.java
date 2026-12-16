@@ -1144,13 +1144,48 @@ class TuiOverviewTest {
         render(tui);
         assertEquals(2, guestReads(), "the watch read mine again");
         assertTrue(merges.isEmpty() && modelCalls.get() == 1, "but asked the model for no merge so soon");
+        assertEquals(0, tui.mergingSessions("mine"), "the merge owed is not shown as being made");
 
+        // The agent made its last call: once the last merge is as old as OVERVIEW_FRESH, the owed one is asked
         tui.overviewClock = () -> NOW.plus(Tui.OVERVIEW_FRESH);
+        tui.handleEvent(dev.tamboui.tui.event.TickEvent.of(2), runner);
+        readsFinish();
+        assertEquals(2, guestReads(), "with no new call, the guest is not read again");
+        assertEquals(1, merges.size(), "the owed merge is asked");
+        merges.removeFirst().run();
+        assertEquals(2, modelCalls.get());
+        tui.handleEvent(dev.tamboui.tui.event.TickEvent.of(3), runner);
+        readsFinish();
+        assertTrue(merges.isEmpty() && modelCalls.get() == 2, "and only once");
+    }
+
+    @Test
+    void aMergeTheWatchOwesSurvivesAReReadThatFails() throws Exception {
+        var tui = tui(120, daemon -> daemon.execOutput(dev.incusspawn.command.WorkState.HEADER, TWO_SESSIONS));
+        tui.liveRefreshEnabled = true;
+        tui.overviewWatchMs = 0;
+        workTab(tui);
+        readsFinish();
+        press(tui, KeyEvent.ofKey(KeyCode.HOME));
+        if (!"mine".equals(tui.selectedInstance().name())) press(tui, KeyEvent.ofKey(KeyCode.DOWN));
+        merges.removeFirst().run();
+        daemon.execOutput(dev.incusspawn.command.WorkState.HEADER, THREE_SESSIONS);
+        mineCalledTheModel();
+        tui.handleEvent(dev.tamboui.tui.event.TickEvent.of(1), runner);
+        readsFinish();
+        assertTrue(merges.isEmpty(), "the merge is owed");
+
+        // The agent's last call, and the watch's read of it fails
+        tui.overviewKept = () -> {
+            throw new IllegalStateException("the kept readings are gone");
+        };
         mineCalledTheModel();
         tui.handleEvent(dev.tamboui.tui.event.TickEvent.of(2), runner);
         readsFinish();
-        render(tui);
-        assertEquals(1, merges.size(), "once the last merge is as old as OVERVIEW_FRESH, the watch asks again");
+        tui.overviewClock = () -> NOW.plus(Tui.OVERVIEW_FRESH);
+        tui.handleEvent(dev.tamboui.tui.event.TickEvent.of(3), runner);
+        readsFinish();
+        assertEquals(1, merges.size(), "the owed merge is still asked once it is due");
     }
 
     @Test
