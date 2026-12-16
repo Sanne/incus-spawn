@@ -76,6 +76,40 @@ class TerminalProgressTest {
         assertEquals(java.util.Set.of(0, 1, 2), java.util.Set.copyOf(done), "every task was still reported");
     }
 
+    /** An interrupt that arrives while run waits for its tasks is kept for the caller, never swallowed. */
+    @Test
+    void anInterruptWhileWaitingIsKeptForTheCaller() {
+        var started = new java.util.concurrent.CountDownLatch(1);
+        var finish = new java.util.concurrent.CountDownLatch(1);
+        var caller = Thread.currentThread();
+        var interrupter = Thread.ofVirtual().start(() -> {
+            try {
+                started.await();
+                caller.interrupt();
+                finish.countDown();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        try {
+            var ran = new AtomicInteger();
+            TerminalProgress.run(1, 1, i -> {
+                started.countDown();
+                try {
+                    finish.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                ran.incrementAndGet();
+            }, (i, f) -> "", i -> {});
+            assertEquals(1, ran.get(), "the task still ran to its end");
+            assertTrue(Thread.interrupted(), "the caller's interrupt was kept");
+        } finally {
+            Thread.interrupted();
+            interrupter.interrupt();
+        }
+    }
+
     @Test
     void runWithZeroTasksDoesNothing() {
         var done = new CopyOnWriteArrayList<Integer>();

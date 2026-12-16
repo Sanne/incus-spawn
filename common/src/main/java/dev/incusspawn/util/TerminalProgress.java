@@ -203,6 +203,7 @@ public final class TerminalProgress {
                 }));
             }
             Throwable thrown = null;
+            boolean interrupted = false;
             for (var f : futures) {
                 while (true) {
                     try {
@@ -211,7 +212,9 @@ public final class TerminalProgress {
                         if (thrown == null) thrown = e.getCause();
                         else if (e.getCause() != thrown) thrown.addSuppressed(e.getCause());
                     } catch (InterruptedException e) {
-                        // Wait again, as the executor's close would, so what this task threw is not lost
+                        // Wait again, as the executor's close would, so what this task threw is not lost,
+                        // and restore the interrupt status once all futures have settled.
+                        interrupted = true;
                         continue;
                     } catch (java.util.concurrent.CancellationException e) {
                         // Nothing cancels a task; one that was has nothing to report
@@ -219,6 +222,7 @@ public final class TerminalProgress {
                     break;
                 }
             }
+            if (interrupted) Thread.currentThread().interrupt();
             return thrown;
         }
     }
