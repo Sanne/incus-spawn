@@ -108,6 +108,18 @@ class IncusClientDeleteAccountingTest {
         assertEquals(1, daemon.requests().stream().filter(POOLS::equals).count(), String.join("\n", daemon.requests()));
     }
 
+    /** A VM's leftover root volume is looked for where Incus keeps a VM's, never a container's. */
+    @Test
+    void aDeletedVmsStaleVolumeIsLookedForAmongVirtualMachines() {
+        var daemon = new FakeIncusDaemon()
+                .subvolumeListing("ID 300 gen 1 top level 5 path virtual-machines/vm-1\n")
+                .instance("vm-1", "virtual-machine", "Stopped", Map.of());
+        daemon.client().delete("vm-1", true);
+        assertEquals(List.of("GET /1.0/storage-pools/default/volumes/virtual-machine/vm-1"),
+                daemon.requests().stream().filter(r -> r.contains("/volumes/")).toList(),
+                String.join("\n", daemon.requests()));
+    }
+
     /** A pool isx gave threshold 0, which it found at 3. */
     private static final BtrfsUsage.DropAccounting REPLACED_3 = new BtrfsUsage.DropAccounting(
             new BtrfsUsage.QgroupStatus(true, true, false, "qgroup", 0), 3);
