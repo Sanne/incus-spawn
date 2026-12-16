@@ -97,11 +97,16 @@ public final class OwnSession {
      */
     public static Process start(ProcessBuilder builder) throws IOException {
         var process = apply(builder).start();
-        if (STOP_ON_EXIT.compareAndSet(false, true)) {
-            try {
-                Runtime.getRuntime().addShutdownHook(Thread.ofPlatform().unstarted(OwnSession::stopOnExit));
-            } catch (IllegalStateException exiting) {
-                EXITING.set(true); // the hooks are already running and take no more
+        if (!STOP_ON_EXIT.get()) {
+            synchronized (STOP_ON_EXIT) {
+                if (!STOP_ON_EXIT.get()) {
+                    try {
+                        Runtime.getRuntime().addShutdownHook(Thread.ofPlatform().unstarted(OwnSession::stopOnExit));
+                    } catch (IllegalStateException exiting) {
+                        EXITING.set(true); // the hooks are already running and take no more
+                    }
+                    STOP_ON_EXIT.set(true);
+                }
             }
         }
         RUNNING.add(process);
