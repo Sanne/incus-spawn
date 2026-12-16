@@ -381,6 +381,7 @@ public class ToolDefValidator {
         refusals.addAll(invalidMcpServers(def));
         refusals.addAll(invalidLists(def));
         refusals.addAll(invalidFileMerges(def));
+        refusals.addAll(invalidFileModes(def));
         refusals.addAll(invalidResources(def));
         return refusals;
     }
@@ -454,6 +455,31 @@ public class ToolDefValidator {
             var invalid = JsonFileMerge.invalidEntry(file.getContent(), def.getParameters());
             if (invalid != null) {
                 errors.add(OutputFormat.oneLine(where + " merges JSON, but " + invalid));
+            }
+        }
+        return errors;
+    }
+
+    /** Three octal digits, with an optional leading 0: no setuid, setgid or sticky bit (#3287). */
+    private static final Pattern FILE_MODE = Pattern.compile("0?[0-7]{3}");
+
+    /**
+     * Every {@code files:} entry whose {@code mode:} cannot be carried out, as an error: one that
+     * is not three octal digits (an optional leading 0 aside), and one on an entry that merges,
+     * which adds to a file another writer made and so leaves its mode to that writer (#3287).
+     * The setuid, setgid and sticky bits are refused, since a file entry's mode is for making a
+     * script executable.
+     */
+    public static List<String> invalidFileModes(ToolDef def) {
+        var errors = new ArrayList<String>();
+        for (var file : def.getFiles()) {
+            if (file == null || file.getMode() == null) continue;
+            var where = "files entry '" + file.getPath() + "' in '" + def.getName() + "'";
+            if (!FILE_MODE.matcher(file.getMode()).matches()) {
+                errors.add(OutputFormat.oneLine(where + " has mode '" + file.getMode()
+                        + "'; a mode is three octal digits, such as '0755', without the setuid, setgid or sticky bit"));
+            } else if (file.mergesJson()) {
+                errors.add(OutputFormat.oneLine(where + " sets a mode and merges JSON; a merged file keeps the mode it has"));
             }
         }
         return errors;

@@ -85,6 +85,7 @@
           "path": {"type": "string", "description": "Where the file goes in the instance."},
           "content": {"type": "string", "description": "What the file holds. ${param_<name>} takes a parameter's value."},
           "owner": {"type": "string", "description": "user:group to give the file, and its parent directories in that user's home that root owns."},
+          "mode": {"type": "string", "pattern": "^0?[0-7]{3}$", "description": "Octal permission bits to give the file, quoted, such as \"0755\" for a script. Not with merge, and without the setuid, setgid or sticky bit."},
           "merge": {"const": "json", "description": "json to add the content to the JSON file already at path instead of replacing it."}
         }
       }

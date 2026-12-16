@@ -273,6 +273,7 @@ public class ToolDef extends FingerprintCache {
         private String path;
         private String content;
         private String owner;
+        private String mode;
         private String merge;
 
         public String getPath() { return path; }
@@ -281,6 +282,9 @@ public class ToolDef extends FingerprintCache {
         public void setContent(String content) { this.content = content; }
         public String getOwner() { return owner; }
         public void setOwner(String owner) { this.owner = owner; }
+        /** The octal permission bits to give the file ({@code "0755"}), or null to keep the mode it is written with. */
+        public String getMode() { return mode; }
+        public void setMode(String mode) { this.mode = mode; }
         /** {@code json} to deep-merge the content into the file already there, else null to replace it. */
         public String getMerge() { return merge; }
         public void setMerge(String merge) { this.merge = merge; }
@@ -672,6 +676,8 @@ public class ToolDef extends FingerprintCache {
                     .append(',').append(f.owner);
             // Only when set, so a tool without it keeps the fingerprint it had before merge: existed
             if (f.merge != null) sb.append(",merge=").append(f.merge);
+            // Likewise for mode:, so a tool without it keeps its fingerprint
+            if (f.mode != null) sb.append(",mode=").append(f.mode);
             sb.append('\n');
         }
         env.stream()
