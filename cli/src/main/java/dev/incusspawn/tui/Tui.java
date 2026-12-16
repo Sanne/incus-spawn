@@ -1,6 +1,11 @@
 package dev.incusspawn.tui;
 
 import dev.incusspawn.command.BaseCommand;
+import dev.incusspawn.command.GuestRead;
+import dev.incusspawn.command.KeptReads;
+import dev.incusspawn.command.OverviewCommand;
+import dev.incusspawn.command.WorkState;
+import dev.incusspawn.proxy.EventLogReader;
 import dev.incusspawn.command.RunCommand;
 import dev.incusspawn.command.AskCommand;
 import dev.incusspawn.command.Prompts;
@@ -377,7 +382,7 @@ public class Tui {
     /** Switch to a tab. The focus follows when the tab does not draw the focused panel. */
     void show(View target) {
         // Entering the Work tab is asking for its columns: they are read then, as on o
-        if (target == View.WORK && view != View.WORK) readOverview();
+        if (target == View.WORK && view != View.WORK) readOverview(OverviewRead.SHOWN);
         view = target;
         refilterIfStale();
         if (!target.panels.isEmpty() && !target.shows(focusedPanel)) focusedPanel = target.panels.get(0);
@@ -666,13 +671,13 @@ public class Tui {
         overviewMergeExecutor.execute(() -> {
             try {
                 var merged = pending.step().call().get();
-                if (merged != null) publishOverview(pending.read(), r -> r.withMerge(name, merged));
+                if (merged != null) publishMerge(name, pending.guest(), merged);
                 // A later read may have queued the same question: its answer is in the cache now
                 var later = pendingMerges.get(name);
                 if (later != null) {
                     var again = later.merger().step(later.instance(), later.guest());
                     if (again.call() == null && pendingMerges.remove(name, later)) {
-                        publishOverview(later.read(), r -> r.withMerge(name, again.known()));
+                        publishMerge(name, later.guest(), again.known());
                     }
                 }
             } catch (RuntimeException e) {
@@ -1161,6 +1166,7 @@ public class Tui {
             // The event log read off the UI thread may find more for the Work tab's search
             refilterIfStale();
             repaint |= tickLiveRefresh(tableState);
+            watchOverview();
             // An account change that ended while another dialog covered the details reads them again
             refreshDetailAccountsIfStale();
             repaint |= applyDetailFiles();
@@ -1452,7 +1458,7 @@ public class Tui {
                 return true;
             }
             overview = !overview;
-            if (overview) readOverview();
+            if (overview) readOverview(OverviewRead.SHOWN);
             return true;
         }
         // p: on the Work tab, the preview of the selected instance, shown or hidden, whatever the
@@ -3554,178 +3560,368 @@ public class Tui {
         return templateEntries.get(idx);
     }
 
+    /** Why the overview's columns are read, which says what a read may leave as it was (#3290). */
+    enum OverviewRead {
+        /** {@code r}: everything is read again. */
+        ASKED,
+        /** Entering the Work tab, or {@code o}: what is older than {@link #OVERVIEW_FRESH}, or changed since, is read again. */
+        SHOWN,
+        /** The watch while the overview is shown: only what the event log or the listing says changed. */
+        WATCH
+    }
+
+    /** How long a running guest's reading, and GitHub's answer, are shown without being read again when the overview is shown again. */
+    static final java.time.Duration OVERVIEW_FRESH = java.time.Duration.ofMinutes(2);
+    /** How often the event log is looked at while the overview is shown; tests set it. */
+    long overviewWatchMs = 5_000;
+    private long lastOverviewWatchMs;
+    /** The latest read whose every part has ended: the watch starts no read while one is under way. */
+    private final java.util.concurrent.atomic.AtomicLong overviewEnded = new java.util.concurrent.atomic.AtomicLong();
+
+    /** When a running guest was last read well, and of which incarnation and start. */
+    private record GuestFresh(String incarnation, String lastUsed, java.time.Instant at, boolean good) {}
+    private final java.util.Map<String, GuestFresh> guestFresh = new java.util.concurrent.ConcurrentHashMap<>();
+    /** What the event log said of each running instance when its guest was read: a change says it worked since. */
+    private final java.util.Map<String, EventLogReader.Effort> effortAtRead = new java.util.concurrent.ConcurrentHashMap<>();
+    /** The stopped rows whose kept reading is shown, by the incarnation and start it was loaded for. */
+    private final java.util.Map<String, String> keptShown = new java.util.concurrent.ConcurrentHashMap<>();
+    /** When GitHub last answered, and for which pull requests; null until it has. */
+    private volatile java.time.Instant pullsAskedAt;
+    private volatile java.util.Map<String, List<EventLogReader.PullRequest>> pullsAskedFor;
+    /** The pull requests GitHub was last asked about, answered or not: the watch never asks again for the same ones. */
+    private volatile java.util.Map<String, List<EventLogReader.PullRequest>> pullsTriedFor;
+
+    /**
+     * Looks at the event log every {@link #overviewWatchMs} while the overview is shown, and
+     * reads again only the guests it says worked since their read (#3290). Never while a read is
+     * under way, and not with {@code tui-live-refresh: false}.
+     */
+    private void watchOverview() {
+        if (!liveRefreshEnabled || !overviewShown()) return;
+        long now = System.currentTimeMillis();
+        if (now - lastOverviewWatchMs < overviewWatchMs) return;
+        long started = overviewReads.get();
+        if (started == 0 || overviewEnded.get() != started) return;
+        lastOverviewWatchMs = now;
+        readOverview(OverviewRead.WATCH);
+    }
+
+    /** Reads everything again: {@code r}. */
+    private void readOverview() {
+        readOverview(OverviewRead.ASKED);
+    }
+
     /**
      * Reads the overview's columns off the UI thread (#2625). The event log, the running guests
      * and the host's config are read at once; GitHub is asked as soon as the log is in, and each
      * guest's row, with its cached merged summary, is shown as soon as that guest answers, while a
      * merge the model must make is asked for then. A stopped instance's row is shown at once.
      * Until a value is read again the table keeps the last read's, and the title counts the
-     * guests still being read. Only on {@code o}, entering the Work tab and {@code r}, never on
-     * a live refresh, so nothing is read or asked unless a person asks.
+     * guests still being read. Everything is read on {@code r}; otherwise a guest read since its
+     * start is read again only when its reading is old or the log says it worked since, and
+     * GitHub only when its answer is old or the log names other pull requests (#3290).
      */
-    private void readOverview() {
+    private void readOverview(OverviewRead why) {
         var reader = eventLogReader;
         var client = incus;
         var github = overviewGitHub;
-        var configs = overviewConfig;
-        var model = overviewModel;
-        var caches = overviewCache;
         var settled = overviewSettled;
+        var kept = overviewKept;
+        var setup = new LazySetup(overviewConfig, overviewModel, overviewCache);
+        boolean all = why == OverviewRead.ASKED;
+        boolean aged = why != OverviewRead.WATCH;
+        var now = overviewClock.get();
         // Every instance, not only those a search left: the search may find more once the log is in
         var listed = searchActive && allEntries != null ? allEntries : entries;
         var rows = listed == null ? List.<InstanceInfo>of() : List.copyOf(listed);
-        var running = viewportFirst(rows.stream().filter(i -> "running".equalsIgnoreCase(i.status())).toList());
-        var kept = overviewKept;
-        var stopped = new java.util.HashMap<String, dev.incusspawn.command.GuestRead>();
+        var running = rows.stream().filter(i -> "running".equalsIgnoreCase(i.status())).toList();
+        // A guest an earlier read had not finished is read by this one
+        var unfinished = overviewPending;
+        var guests = viewportFirst(running.stream()
+                .filter(i -> all || unfinished.contains(i.name()) || !guestFresh(i, now, aged)).toList());
+        // The others are read once the log is in, if it says they worked since their read
+        var others = running.stream().filter(i -> !guests.contains(i)).toList();
+        var stopped = new java.util.HashMap<String, GuestRead>();
         var shown = overviewReading;
         for (var row : rows) {
-            if ("running".equalsIgnoreCase(row.status())) continue;
+            if ("running".equalsIgnoreCase(row.status())) {
+                keptShown.remove(row.name());
+                continue;
+            }
+            // A kept reading changes only at a stop, which a start or another incarnation follows
+            if (!all && keptKey(row).equals(keptShown.get(row.name()))) continue;
             // What was shown stays until the kept reading is read, which is that one or newer, but
             // only when it was read of this incarnation: the readings are by name, and a reading
             // older than the instance is of one destroyed before it was made
             var before = shown == null ? null : shown.guests().get(row.name());
-            stopped.put(row.name(), before != null && sameIncarnation(before, row) ? before : dev.incusspawn.command.GuestRead.NOT_READ);
+            stopped.put(row.name(), before != null && sameIncarnation(before, row) ? before : GuestRead.NOT_READ);
         }
+        boolean quiet = guests.isEmpty() && stopped.isEmpty();
         // Only the latest read is kept: an earlier one that ends later would show older values
         long read;
+        var pending = java.util.concurrent.ConcurrentHashMap.<String>newKeySet();
         synchronized (overviewLock) {
             read = overviewReads.incrementAndGet();
-            // A merge waiting from an earlier read is asked again by this one, if it is still needed
-            long current = read;
-            pendingMerges.values().removeIf(waiting -> waiting.read() < current);
-            var pending = java.util.concurrent.ConcurrentHashMap.<String>newKeySet();
-            running.forEach(i -> pending.add(i.name()));
+            // A merge waiting for a guest this read reads again is asked again by this one, if it is still needed
+            var reread = guests.stream().map(InstanceInfo::name).collect(java.util.stream.Collectors.toSet());
+            pendingMerges.keySet().removeIf(name -> stopped.containsKey(name) || reread.contains(name));
+            guests.forEach(i -> pending.add(i.name()));
             overviewPending = pending;
-            overviewReadingOf = running.size();
-            var base = overviewReading != null ? overviewReading : new dev.incusspawn.command.OverviewCommand.Reading(
-                    overviewLog != null ? overviewLog : dev.incusspawn.proxy.EventLogReader.Log.EMPTY,
+            overviewReadingOf = guests.size();
+            var base = overviewReading != null ? overviewReading : new OverviewCommand.Reading(
+                    overviewLog != null ? overviewLog : EventLogReader.Log.EMPTY,
                     java.util.Map.of(), java.util.Map.of());
-            overviewReading = base.withGuests(stopped);
+            overviewReading = stopped.isEmpty() ? base : base.withGuests(stopped);
         }
-        needsRepaint.set(true);
+        // A watch that finds nothing changed draws nothing
+        if (!quiet) needsRepaint.set(true);
         overviewExecutor.execute(() -> {
             try (var pool = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
                 // The config is for GitHub and the merges alone: neither the log nor a guest waits for it
-                var setup = new java.util.concurrent.CompletableFuture<OverviewSetup>();
+                if (why != OverviewRead.WATCH) pool.submit(setup::get);
                 pool.submit(() -> {
-                    try {
-                        var host = configs.get();
-                        if (host != null) {
-                            // A cache that cannot be opened costs the merges alone: GitHub is still asked
-                            dev.incusspawn.command.SessionMerge.Merger merger = null;
-                            try {
-                                merger = new dev.incusspawn.command.SessionMerge.Merger(host, model, caches.get(), warningLog::add);
-                            } catch (RuntimeException e) {
-                                warningLog.add("Could not merge the instances' sessions: " + e.getMessage());
-                            }
-                            setup.complete(new OverviewSetup(host, merger));
-                        }
-                    } catch (RuntimeException e) {
-                        warningLog.add("Could not read the host's config: " + e.getMessage());
-                    } finally {
-                        // Whatever went wrong, nothing waits for it for ever
-                        setup.complete(new OverviewSetup(null, null));
-                    }
-                });
-                pool.submit(() -> {
-                    dev.incusspawn.proxy.EventLogReader.Log log;
+                    EventLogReader.Log log;
+                    boolean failed = false;
                     try {
                         log = reader.get();
                     } catch (RuntimeException e) {
-                        log = dev.incusspawn.proxy.EventLogReader.Log.EMPTY;
+                        log = EventLogReader.Log.EMPTY;
+                        failed = true;
                         warningLog.add("Could not read the proxy's event log: " + e.getMessage());
                     }
                     var got = log;
+                    boolean changed;
                     synchronized (overviewLock) {
                         if (overviewReads.get() != read) return;
+                        changed = got != overviewLog;
                         overviewLog = got;
-                        overviewReading = overviewReading.withLog(got);
+                        if (changed) overviewReading = overviewReading.withLog(got);
                     }
-                    needsRepaint.set(true);
-                    var config = setup.join().config();
-                    if (config == null) return;
-                    try {
-                        var pulls = dev.incusspawn.command.PullRequestStates.read(rows, got, config, github,
-                                message -> { if (overviewReads.get() == read) warningLog.add(message); }, settled);
-                        publishOverview(read, r -> r.withPulls(pulls));
-                    } catch (RuntimeException e) {
-                        if (overviewReads.get() == read) warningLog.add("Could not ask GitHub whether pull requests were merged: " + e.getMessage());
-                    }
-                });
-                pool.submit(() -> {
-                    var byName = new java.util.HashMap<String, InstanceInfo>();
-                    running.forEach(i -> byName.put(i.name(), i));
-                    dev.incusspawn.command.GuestRead.readEach(client, running, kept.get(), (name, guest) -> {
+                    if (changed) needsRepaint.set(true);
+                    if (failed) return;
+                    // The guests read now are compared with what the log says of them now
+                    guests.forEach(i -> effortAtRead.put(i.name(), OverviewCommand.effortOf(got, i)));
+                    var worked = viewportFirst(others.stream().filter(i -> workedSince(i, got)).toList());
+                    Thread later = null;
+                    if (!worked.isEmpty()) {
                         synchronized (overviewLock) {
                             if (overviewReads.get() != read) return;
-                            overviewPending.remove(name);
-                            overviewReading = overviewReading.withGuests(java.util.Map.of(name, guest));
+                            worked.forEach(i -> {
+                                pending.add(i.name());
+                                pendingMerges.remove(i.name());
+                            });
+                            overviewReadingOf += worked.size();
                         }
+                        worked.forEach(i -> effortAtRead.put(i.name(), OverviewCommand.effortOf(got, i)));
                         needsRepaint.set(true);
-                        var merger = setup.join().merger();
-                        if (merger == null) return;
-                        // A cached merge is shown at once; a model call waits until the preview shows the instance
+                        later = Thread.ofVirtual().name("isx-overview-worked").start(() -> readGuests(read, client, worked, kept, setup, now));
+                    }
+                    try {
+                        var asking = pullsOf(rows, got);
+                        var asked = pullsAskedAt;
+                        boolean old = asked == null || (aged && !now.isBefore(asked.plus(OVERVIEW_FRESH)));
+                        if (!all && !old && asking.equals(pullsAskedFor)) return;
+                        // A watch does not ask again, every few seconds, for what GitHub could not answer
+                        if (why == OverviewRead.WATCH && asking.equals(pullsTriedFor)) return;
+                        pullsTriedFor = asking;
+                        var config = setup.get().config();
+                        if (config == null) return;
                         try {
-                            var step = merger.step(byName.get(name), guest);
-                            if (step.call() == null) {
-                                // A cache hit: nothing waits for a call any more
-                                synchronized (overviewLock) {
-                                    var waiting = pendingMerges.get(name);
-                                    if (waiting != null && waiting.read() <= read) pendingMerges.remove(name, waiting);
-                                }
-                                publishOverview(read, r -> r.withMerge(name, step.known()));
-                            } else {
-                                // Only the latest read queues: an older one's entry would outlive the refresh
-                                synchronized (overviewLock) {
-                                    if (overviewReads.get() != read) return;
-                                    pendingMerges.put(name, new PendingMerge(read, merger, byName.get(name), guest, step));
-                                }
-                                needsRepaint.set(true);
-                                mergePreviewed();
+                            var pulls = dev.incusspawn.command.PullRequestStates.read(rows, got, config, github,
+                                    message -> { if (overviewReads.get() == read) warningLog.add(message); }, settled);
+                            if (publishOverview(read, r -> r.withPulls(pulls))) {
+                                pullsAskedAt = now;
+                                pullsAskedFor = asking;
                             }
                         } catch (RuntimeException e) {
-                            warningLog.add("Could not merge " + name + "'s sessions: " + e.getMessage());
+                            if (overviewReads.get() == read) warningLog.add("Could not ask GitHub whether pull requests were merged: " + e.getMessage());
                         }
-                    });
+                    } finally {
+                        if (later != null) joinQuietly(later);
+                    }
                 });
+                if (!guests.isEmpty()) pool.submit(() -> readGuests(read, client, guests, kept, setup, now));
                 // A stopped instance's last reading and merged summary are on disk: shown without waiting for any guest
-                pool.submit(() -> {
-                    var readings = new java.util.HashMap<String, dev.incusspawn.command.GuestRead>();
+                if (!stopped.isEmpty()) pool.submit(() -> {
+                    var readings = new java.util.HashMap<String, GuestRead>();
                     var store = kept.get();
                     for (var row : rows) {
                         if (!stopped.containsKey(row.name())) continue;
-                        var last = store.get(row.name(), dev.incusspawn.command.OverviewCommand.incarnation(row));
-                        readings.put(row.name(), last == null ? dev.incusspawn.command.GuestRead.NOT_READ : last);
+                        var last = store.get(row.name(), OverviewCommand.incarnation(row));
+                        readings.put(row.name(), last == null ? GuestRead.NOT_READ : last);
                     }
-                    if (!readings.isEmpty()) publishOverview(read, r -> r.withGuests(readings));
-                    var merger = setup.join().merger();
-                    if (merger == null) return;
-                    // One publication for every stopped row, each replacing only its own merge
-                    var merges = new java.util.HashMap<String, dev.incusspawn.command.SessionMerge.Merged>();
-                    for (var row : rows) {
-                        if (!readings.containsKey(row.name())) continue;
-                        // One row that cannot be merged keeps what it showed, and the others are still published
-                        try {
-                            merges.put(row.name(), merger.step(row, readings.get(row.name())).known());
-                        } catch (RuntimeException e) {
-                            warningLog.add("Could not merge " + row.name() + "'s sessions: " + e.getMessage());
+                    if (!publishOverview(read, r -> r.withGuests(readings))) return;
+                    var merger = setup.get().merger();
+                    if (merger != null) {
+                        // One publication for every stopped row, each replacing only its own merge
+                        var merges = new java.util.HashMap<String, dev.incusspawn.command.SessionMerge.Merged>();
+                        for (var row : rows) {
+                            if (!readings.containsKey(row.name())) continue;
+                            // One row that cannot be merged keeps what it showed, and the others are still published
+                            try {
+                                merges.put(row.name(), merger.step(row, readings.get(row.name())).known());
+                            } catch (RuntimeException e) {
+                                warningLog.add("Could not merge " + row.name() + "'s sessions: " + e.getMessage());
+                            }
                         }
+                        if (!merges.isEmpty() && !publishOverview(read, r -> r.withMerges(merges))) return;
                     }
-                    if (!merges.isEmpty()) publishOverview(read, r -> r.withMerges(merges));
+                    // Counted as shown only once its merged summary is: a read started meanwhile loads it again
+                    for (var row : rows) {
+                        if (readings.containsKey(row.name())) keptShown.put(row.name(), keptKey(row));
+                    }
                 });
+            } finally {
+                overviewEnded.accumulateAndGet(read, Math::max);
             }
         });
+    }
+
+    /**
+     * Reads these running guests, showing each as it answers, with its merged summary when the
+     * cache holds it; a merge the model must make waits until the preview shows the instance.
+     */
+    private void readGuests(long read, IncusClient client, List<InstanceInfo> running,
+                            java.util.function.Supplier<KeptReads> kept, LazySetup setup, java.time.Instant now) {
+        var byName = new java.util.HashMap<String, InstanceInfo>();
+        running.forEach(i -> byName.put(i.name(), i));
+        GuestRead.readEach(client, running, kept.get(), (name, guest) -> {
+            synchronized (overviewLock) {
+                if (overviewReads.get() != read) return;
+                overviewPending.remove(name);
+                overviewReading = overviewReading.withGuests(java.util.Map.of(name, guest));
+            }
+            var row = byName.get(name);
+            // A guest that did not answer is read again when the overview is shown again, but the
+            // watch waits for the log to say it worked, so a clone that never reads is not read every few seconds
+            guestFresh.put(name, new GuestFresh(OverviewCommand.incarnation(row), KeptReads.lastUsed(row), now,
+                    guest.work().state() != WorkState.State.UNKNOWN));
+            needsRepaint.set(true);
+            var merger = setup.get().merger();
+            if (merger == null) return;
+            try {
+                var step = merger.step(row, guest);
+                if (step.call() == null) {
+                    // A cache hit: nothing waits for a call any more
+                    synchronized (overviewLock) {
+                        var waiting = pendingMerges.get(name);
+                        if (waiting != null && waiting.read() <= read) pendingMerges.remove(name, waiting);
+                    }
+                    // A later read that left this guest alone would never show its summary
+                    if (!publishOverview(read, r -> r.withMerge(name, step.known()))) guestFresh.remove(name);
+                } else {
+                    // Only the latest read queues: an older one's entry would outlive the refresh
+                    synchronized (overviewLock) {
+                        if (overviewReads.get() != read) {
+                            guestFresh.remove(name);
+                            return;
+                        }
+                        pendingMerges.put(name, new PendingMerge(read, merger, row, guest, step));
+                    }
+                    needsRepaint.set(true);
+                    mergePreviewed();
+                }
+            } catch (RuntimeException e) {
+                warningLog.add("Could not merge " + name + "'s sessions: " + e.getMessage());
+            }
+        });
+    }
+
+    /** Waits for {@code thread}; an interrupt ends the wait and is kept. */
+    private static void joinQuietly(Thread thread) {
+        try {
+            thread.join();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** Whether the running guest was read since its start, and, when {@code aged}, read well within {@link #OVERVIEW_FRESH} of {@code now}. */
+    private boolean guestFresh(InstanceInfo row, java.time.Instant now, boolean aged) {
+        var fresh = guestFresh.get(row.name());
+        return fresh != null
+                && java.util.Objects.equals(fresh.incarnation(), OverviewCommand.incarnation(row))
+                && java.util.Objects.equals(fresh.lastUsed(), KeptReads.lastUsed(row))
+                && (!aged || fresh.good() && now.isBefore(fresh.at().plus(OVERVIEW_FRESH)));
+    }
+
+    /** Whether the event log says more of the instance than it did when its guest was read. */
+    private boolean workedSince(InstanceInfo row, EventLogReader.Log log) {
+        return !OverviewCommand.effortOf(log, row).equals(effortAtRead.get(row.name()));
+    }
+
+    /** What a stopped row's kept reading was loaded for. */
+    private static String keptKey(InstanceInfo row) {
+        return OverviewCommand.incarnation(row) + " " + KeptReads.lastUsed(row);
+    }
+
+    /** The pull requests the log names, by instance: GitHub is asked again when they differ from those it answered for. */
+    private static java.util.Map<String, List<EventLogReader.PullRequest>> pullsOf(List<InstanceInfo> rows, EventLogReader.Log log) {
+        var pulls = new java.util.HashMap<String, List<EventLogReader.PullRequest>>();
+        for (var row : rows) {
+            var opened = OverviewCommand.effortOf(log, row).pullRequests();
+            if (!opened.isEmpty()) pulls.put(row.name(), opened);
+        }
+        return pulls;
     }
 
     /** The host's config for one read of the overview, and the merger made with it; both null when it could not be read. */
     private record OverviewSetup(SpawnConfig config, dev.incusspawn.command.SessionMerge.Merger merger) {}
 
-    /** Changes the shown reading, unless a later read has started since read {@code read} did. */
-    private void publishOverview(long read,
-                                 java.util.function.UnaryOperator<dev.incusspawn.command.OverviewCommand.Reading> change) {
+    /** One read's {@link OverviewSetup}, made by whichever part needs it first, once. */
+    private final class LazySetup {
+        private final java.util.function.Supplier<SpawnConfig> configs;
+        private final dev.incusspawn.command.SessionMerge.Model model;
+        private final java.util.function.Supplier<dev.incusspawn.command.SessionMerge.Cache> caches;
+        private OverviewSetup made;
+
+        LazySetup(java.util.function.Supplier<SpawnConfig> configs, dev.incusspawn.command.SessionMerge.Model model,
+                  java.util.function.Supplier<dev.incusspawn.command.SessionMerge.Cache> caches) {
+            this.configs = configs;
+            this.model = model;
+            this.caches = caches;
+        }
+
+        synchronized OverviewSetup get() {
+            if (made == null) made = make();
+            return made;
+        }
+
+        private OverviewSetup make() {
+            try {
+                var host = configs.get();
+                if (host == null) return new OverviewSetup(null, null);
+                // A cache that cannot be opened costs the merges alone: GitHub is still asked
+                dev.incusspawn.command.SessionMerge.Merger merger = null;
+                try {
+                    merger = new dev.incusspawn.command.SessionMerge.Merger(host, model, caches.get(), warningLog::add);
+                } catch (RuntimeException e) {
+                    warningLog.add("Could not merge the instances' sessions: " + e.getMessage());
+                }
+                return new OverviewSetup(host, merger);
+            } catch (RuntimeException e) {
+                warningLog.add("Could not read the host's config: " + e.getMessage());
+                return new OverviewSetup(null, null);
+            }
+        }
+    }
+
+    /** Changes the shown reading, unless a later read has started since read {@code read} did; says whether it did. */
+    private boolean publishOverview(long read,
+                                    java.util.function.UnaryOperator<OverviewCommand.Reading> change) {
         synchronized (overviewLock) {
-            if (overviewReads.get() != read) return;
+            if (overviewReads.get() != read) return false;
             overviewReading = change.apply(overviewReading);
+        }
+        needsRepaint.set(true);
+        return true;
+    }
+
+    /** Shows a merged summary, if the reading it was made of is still the one shown of the instance. */
+    private void publishMerge(String name, GuestRead of, dev.incusspawn.command.SessionMerge.Merged merged) {
+        synchronized (overviewLock) {
+            if (overviewReading == null || overviewReading.guests().get(name) != of) return;
+            overviewReading = overviewReading.withMerge(name, merged);
         }
         needsRepaint.set(true);
     }

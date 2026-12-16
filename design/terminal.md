@@ -743,15 +743,26 @@ A rename keeps an instance's lines, and a name branched again starts with none.
 A line the proxy wrote without an incarnation is matched by name, so it may be an earlier instance's of that name.
 The log keeps about 80 MiB of lines and daily sums beyond, so the counts start at its oldest line, which the TUI's title and the line under the table name, with the lines the proxy lost.
 
-The log is read only when a person asks: on `isx overview`, on `o`, on entering the Work tab, and on `r` while the overview is shown.
-The guests and GitHub are asked on the same occasions, never on a live refresh.
+The log is read only while a person looks: on `isx overview`, on `o`, on entering the Work tab, and on `r` while the overview is shown.
+In the TUI it is also read every few seconds while the overview is shown (`Tui.overviewWatchMs`), which costs a few file stats when nothing was added (#3290).
+`r` reads every guest and asks GitHub again.
+Otherwise a running guest is read again only when it was not read since its start, its reading is as old as `Tui.OVERVIEW_FRESH`, or the log says more of it than when it was read: a model call, a push or a pull request.
+The watch applies no age, so an idle instance costs nothing while the tab stays open, and one whose agent works is read after its calls.
+A guest whose work could not be read is read again on entering the tab, but not by the watch until the log says it worked.
+GitHub is never asked again by the watch for the same pull requests, answered or not.
+GitHub is asked again on the same terms, its answer aging like a reading, and when the log names other pull requests.
+A stopped instance's kept reading is loaded again only when the instance stopped or started since.
+So switching tabs quickly reads no guest again, and the rows on screen follow the agents at work.
+What this gives up: work a person does in a shell, with no model call, is seen only once its reading is that old and the tab is entered again, or on `r`.
+A pull request merged on GitHub likewise waits for the next entry once GitHub's answer is that old, or `r`.
+`tui-live-refresh: false` turns the watch off with the rest of the live refresh.
 In the TUI each row is shown as soon as what it needs has arrived, never held back by the slowest guest (#2625).
 The log, the running guests and the host's config are read at once, and GitHub is asked as soon as the log is in.
 A stopped instance's row is shown at once, with the reading kept on the host and its last merged summary, both from the disk ("A stopped instance shows its last reading").
 A running one shows its WORK as soon as its guest answers, and its merged summary when the cache holds it.
 A merge the model must make waits until the preview shows that instance ("Several sessions are merged by one model call").
 The reads of the guests whose rows are on screen are started first, so they take the first read slots.
-A cell says `…` only while nothing was read for it yet: a refresh, on `r` or on coming back to the Work tab, keeps the last read's values until each is read again, and the title counts the guests still being read (`Work since Nov 1, ◐ reading 3/12 instances`, the glyph a spinner while motion is on).
+A cell says `…` only while nothing was read for it yet: a refresh, on `r`, on coming back to the Work tab or by the watch, keeps the last read's values until each is read again, and the title counts the guests still being read (`Work since Nov 1, ◐ reading 3/12 instances`, the glyph a spinner while motion is on).
 What that gives up: for a moment a row shows the previous reading beside newer ones, and only the title says the refresh is still under way.
 Only the latest read changes the table, so a read that ends after a later one started is dropped.
 `isx list` never reads it, since completion runs it on every TAB.
