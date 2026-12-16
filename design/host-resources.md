@@ -32,6 +32,8 @@ For a host-resource with `mode: overlay` targeting `/home/agentuser/.m2/reposito
 1. **Build time**: the host directory is attached as a read-only Incus disk device at `/var/lib/incus-spawn/overlays/home/agentuser/.m2/repository/lower`, before the build instance starts (see "Devices are attached before start" below).
    Once it is up, the container creates `upper` and `work` siblings, then runs `mount -t overlay` to present the merged view at the target path.
    A systemd service (`incus-spawn-overlays.service`) is installed and enabled to re-apply the overlay mount on boot.
+   It never mounts onto a target that already holds a mount, so a second run does not stack a second overlay.
+   It still mounts when the lower device is absent, over the empty lower directory, so the instance keeps its upper layer: what the build primed and what the instance wrote there.
 
 2. **After build**: the overlay is unmounted and the disk device is removed from the stopped template.
    The upper and work directories remain as container-local files.
