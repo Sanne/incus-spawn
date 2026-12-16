@@ -42,11 +42,11 @@ final class DetailsLoggedOutput extends ForwardingOutput {
         return terminal;
     }
 
-    private void hold(String msg, Runnable show) {
+    private void hold(TerminalText msg, Runnable show) {
         if (msg == null) return;
         afterOutcome = false;
         // A blank line is held, not logged: a list of choices a question shows is spaced by them
-        if (!msg.isBlank()) log(msg);
+        if (!msg.isBlank()) log(msg.text());
         held.add(show);
     }
 
@@ -62,22 +62,22 @@ final class DetailsLoggedOutput extends ForwardingOutput {
         shown.forEach(Runnable::run);
     }
 
-    @Override public void step(String msg) { hold(msg, () -> terminal.step(msg)); }
-    @Override public void note(String msg) { hold(msg, () -> terminal.note(msg)); }
-    @Override public void stepNote(String msg) {
+    @Override public void step(TerminalText msg) { hold(msg, () -> terminal.step(msg)); }
+    @Override public void note(TerminalText msg) { hold(msg, () -> terminal.note(msg)); }
+    @Override public void stepNote(TerminalText msg) {
         // A note right under an outcome says what it means, as the token's "isx keeps it" does
         if (afterOutcome) terminal.stepNote(msg);
         else hold(msg, () -> terminal.stepNote(msg));
     }
     // Logged and not held: nothing replays it before the next warning
-    @Override public void failureDetail(String msg) {
-        if (msg != null && !msg.isBlank()) log(msg);
+    @Override public void failureDetail(TerminalText msg) {
+        if (msg != null && !msg.isBlank()) log(msg.text());
     }
     @Override public void list(Collection<String> items) {
-        hold(String.join(", ", items), () -> terminal.list(items));
+        hold(TerminalText.lines(String.join(", ", items)), () -> terminal.list(items));
     }
 
-    @Override public void ok(String msg) { held.clear(); afterOutcome = true; terminal.ok(msg); }
+    @Override public void ok(TerminalText msg) { held.clear(); afterOutcome = true; terminal.ok(msg); }
     // A gap after held details keeps its place among them, before the question they lead to
     @Override public void gap() {
         if (held.isEmpty()) terminal.gap();
@@ -100,41 +100,41 @@ final class DetailsLoggedOutput extends ForwardingOutput {
     }
 
     // A new header starts what the next warning is read by: the details before it are another's
-    @Override public Block header(String msg, String detail) {
+    @Override public Block header(TerminalText msg, TerminalText detail) {
         held.clear();
         afterOutcome = false;
         return wrapBlock(terminal.header(msg, detail));
     }
-    @Override public Block buildHeader(String name, int index, int total) {
+    @Override public Block buildHeader(TerminalText name, int index, int total) {
         held.clear();
         afterOutcome = false;
         return wrapBlock(terminal.buildHeader(name, index, total));
     }
-    @Override public Block branchHeader(String name, String source) {
+    @Override public Block branchHeader(TerminalText name, TerminalText source) {
         held.clear();
         afterOutcome = false;
         return wrapBlock(terminal.branchHeader(name, source));
     }
-    @Override public Block section(String msg) {
+    @Override public Block section(TerminalText msg) {
         held.clear();
         afterOutcome = false;
         return wrapBlock(terminal.section(msg));
     }
-    @Override public void stepDone(String detail) { held.clear(); afterOutcome = true; liveStep = false; terminal.stepDone(detail); }
+    @Override public void stepDone(TerminalText detail) { held.clear(); afterOutcome = true; liveStep = false; terminal.stepDone(detail); }
 
     // A live step's ✗ is followed by what its own command printed, not by the lines before it
-    @Override public void stepStart(String msg) { held.clear(); afterOutcome = false; liveStep = true; terminal.stepStart(msg); }
+    @Override public void stepStart(TerminalText msg) { held.clear(); afterOutcome = false; liveStep = true; terminal.stepStart(msg); }
     @Override public void stepBreak() { afterOutcome = false; liveStep = false; terminal.stepBreak(); }
-    @Override public Group group(String title, String detail) { afterOutcome = false; return terminal.group(title, detail); }
+    @Override public Group group(TerminalText title, TerminalText detail) { afterOutcome = false; return terminal.group(title, detail); }
 
-    @Override public void warn(String msg, String... details) { showHeld(); terminal.warn(msg, details); }
-    @Override public void error(String msg, String... details) { showHeld(); terminal.error(msg, details); }
-    @Override public void warnAside(String msg) { showHeld(); terminal.warnAside(msg); }
-    @Override public void stepWarn(String msg) { showHeld(); terminal.stepWarn(msg); }
-    @Override public void warnBanner(String title, String... lines) { showHeld(); terminal.warnBanner(title, lines); }
-    @Override public void stepFail(String msg) { liveStep = false; showHeld(); terminal.stepFail(msg); }
-    @Override public void prompt(String question) { showHeld(); terminal.prompt(question); }
-    @Override public void frame(String... lines) { showHeld(); terminal.frame(lines); }
+    @Override public void warn(TerminalText msg, TerminalText... details) { showHeld(); terminal.warn(msg, details); }
+    @Override public void error(TerminalText msg, TerminalText... details) { showHeld(); terminal.error(msg, details); }
+    @Override public void warnAside(TerminalText msg) { showHeld(); terminal.warnAside(msg); }
+    @Override public void stepWarn(TerminalText msg) { showHeld(); terminal.stepWarn(msg); }
+    @Override public void warnBanner(TerminalText title, TerminalText... lines) { showHeld(); terminal.warnBanner(title, lines); }
+    @Override public void stepFail(TerminalText msg) { liveStep = false; showHeld(); terminal.stepFail(msg); }
+    @Override public void prompt(TerminalText question) { showHeld(); terminal.prompt(question); }
+    @Override public void frame(TerminalText... lines) { showHeld(); terminal.frame(lines); }
     // A live step that failed: its ✗, then what its command printed
     @Override public void abandonStep() { liveStep = false; terminal.abandonStep(); showHeld(); }
 }

@@ -98,19 +98,22 @@ public final class TerminalOutput implements Output {
     private Block openBlock() {
         return Block.of(msg -> {
             abandonStep();
-            printSuccess(msg);
+            printSuccess(TerminalText.textOf(msg));
         }, this::abandonStep);
     }
 
     @Override
-    public Block section(String msg) {
+    public Block section(TerminalText text) {
+        var msg = TerminalText.textOf(text);
         blankLine();
         out.get().println(msg);
         return openBlock();
     }
 
     @Override
-    public Group group(String title, String detail) {
+    public Group group(TerminalText titleText, TerminalText detailText) {
+        var title = TerminalText.textOf(titleText);
+        var detail = TerminalText.textOf(detailText);
         // An empty title carries on a group another process opened: its lines indented, with no header of its own
         if (!title.isEmpty()) {
             var sb = new StringBuilder(indent()).append(styled(CYAN, "▸ ")).append(styled(BOLD, title));
@@ -130,20 +133,23 @@ public final class TerminalOutput implements Output {
     }
 
     @Override
-    public void step(String msg) {
+    public void step(TerminalText text) {
+        var msg = TerminalText.textOf(text);
         blankLineEnded = false;
         out.get().println(indent() + msg);
     }
 
     @Override
-    public void stepNote(String msg) {
+    public void stepNote(TerminalText text) {
+        var msg = TerminalText.textOf(text);
         if (msg == null || msg.isBlank()) return;
         blankLineEnded = false;
         out.get().println(indent() + GROUP_INDENT + styled(DIM, safeLines(msg)));
     }
 
     @Override
-    public void stepWarn(String msg) {
+    public void stepWarn(TerminalText text) {
+        var msg = TerminalText.textOf(text);
         if (msg == null || msg.isBlank()) return;
         // Each line under the step: a failed step's reason can carry its output's last lines
         var lines = safeLines(msg).split("\n", -1);
@@ -154,7 +160,8 @@ public final class TerminalOutput implements Output {
     }
 
     @Override
-    public void ok(String msg) {
+    public void ok(TerminalText text) {
+        var msg = TerminalText.textOf(text);
         blankLineEnded = false;
         out.get().println(indent() + styled(GREEN, "✓") + " " + msg);
     }
@@ -164,7 +171,8 @@ public final class TerminalOutput implements Output {
      * A trailing blank line ends the block, as a group's does.
      */
     @Override
-    public void frame(String... lines) {
+    public void frame(TerminalText... texts) {
+        var lines = TerminalText.texts(texts);
         if (lines.length == 0) return;
         var stdout = out.get();
         for (var line : lines) stdout.println(line);
@@ -177,7 +185,8 @@ public final class TerminalOutput implements Output {
     }
 
     @Override
-    public void prompt(String question) {
+    public void prompt(TerminalText text) {
+        var question = TerminalText.textOf(text);
         blankLineEnded = false;
         var stdout = out.get();
         stdout.print(indent() + question);
@@ -268,7 +277,7 @@ public final class TerminalOutput implements Output {
         PrintStream guardedOut;
         PrintStream guardedErr;
         ScheduledFuture<?> animation;
-        volatile Supplier<String> detail;
+        volatile Supplier<TerminalText> detail;
         /** Terminal width, measured by the spinner thread on its first frame; -1 until then. */
         int width = -1;
         /** Whether the terminal cursor still sits on this step's line. */
@@ -311,7 +320,8 @@ public final class TerminalOutput implements Output {
     }
 
     @Override
-    public void stepStart(String msg) {
+    public void stepStart(TerminalText text) {
+        var msg = TerminalText.textOf(text);
         msg = safeLines(msg);
         synchronized (lock) {
             if (live != null) endLocked(live, null);
@@ -337,15 +347,15 @@ public final class TerminalOutput implements Output {
     }
 
     @Override
-    public void stepProgress(Supplier<String> detail) {
+    public void stepProgress(Supplier<TerminalText> detail) {
         synchronized (lock) {
             if (live != null) live.detail = detail;
         }
     }
 
     @Override
-    public void stepDone(String detail) {
-        finish(detail, true);
+    public void stepDone(TerminalText detail) {
+        finish(TerminalText.textOf(detail), true);
     }
 
     @Override
@@ -447,7 +457,7 @@ public final class TerminalOutput implements Output {
         if (detail == null) return null;
         try {
             var text = detail.get();
-            return text == null ? null : OutputFormat.oneLine(text);
+            return text == null ? null : OutputFormat.oneLine(text.text());
         } catch (RuntimeException e) {
             return null;
         }
@@ -470,7 +480,9 @@ public final class TerminalOutput implements Output {
     }
 
     @Override
-    public Block header(String msg, String detail) {
+    public Block header(TerminalText msgText, TerminalText detailText) {
+        var msg = TerminalText.textOf(msgText);
+        var detail = TerminalText.textOf(detailText);
         depth = 0;
         blankLine();
         var line = HEADER_INDENT + styled(BOLD, "● " + msg);
@@ -479,8 +491,8 @@ public final class TerminalOutput implements Output {
     }
 
     @Override
-    public Block buildHeader(String name, int index, int total) {
-        name = OutputFormat.oneLine(name);
+    public Block buildHeader(TerminalText text, int index, int total) {
+        var name = OutputFormat.oneLine(TerminalText.textOf(text));
         depth = 0;
         if (total > 1) {
             blankLine();
@@ -491,20 +503,22 @@ public final class TerminalOutput implements Output {
                     + " ".repeat(gap) + styled(DIM, counter));
             return openBlock();
         }
-        return header("Building " + name, null);
+        return header(TerminalText.line("Building " + name), null);
     }
 
     @Override
-    public Block branchHeader(String name, String source) {
+    public Block branchHeader(TerminalText name, TerminalText source) {
         depth = 0;
         blankLine();
-        out.get().println(HEADER_INDENT + styled(BOLD, "● " + OutputFormat.oneLine(name))
-                + " " + styled(DIM, "← " + OutputFormat.oneLine(source)));
+        out.get().println(HEADER_INDENT + styled(BOLD, "● " + OutputFormat.oneLine(TerminalText.textOf(name)))
+                + " " + styled(DIM, "← " + OutputFormat.oneLine(TerminalText.textOf(source))));
         return openBlock();
     }
 
     @Override
-    public void warn(String msg, String... details) {
+    public void warn(TerminalText text, TerminalText... detailTexts) {
+        var msg = TerminalText.textOf(text);
+        var details = TerminalText.texts(detailTexts);
         msg = BuildOutput.warningText(msg);
         if (msg == null) return;
         err.get().println(indent() + styled(YELLOW, "⚠ " + safeLines(msg)));
@@ -516,7 +530,9 @@ public final class TerminalOutput implements Output {
 
     /** On stderr, red, and no closing blank line: the command stops here, there is no flow to separate. */
     @Override
-    public void error(String msg, String... details) {
+    public void error(TerminalText text, TerminalText... detailTexts) {
+        var msg = TerminalText.textOf(text);
+        var details = TerminalText.texts(detailTexts);
         if (msg == null || msg.isBlank()) return;
         blankLineEnded = false;
         err.get().println(indent() + styled(RED, "Error: " + safeLines(msg.strip())));
@@ -527,7 +543,8 @@ public final class TerminalOutput implements Output {
 
     /** One line on stderr, and no closing blank line, which would go to stdout. */
     @Override
-    public void warnAside(String msg) {
+    public void warnAside(TerminalText text) {
+        var msg = TerminalText.textOf(text);
         msg = BuildOutput.warningText(msg);
         if (msg == null) return;
         blankLineEnded = false;
@@ -546,7 +563,8 @@ public final class TerminalOutput implements Output {
     }
 
     @Override
-    public void note(String msg) {
+    public void note(TerminalText text) {
+        var msg = TerminalText.textOf(text);
         if (msg == null) return;
         var line = OutputFormat.oneLine(msg);
         if (line.isBlank()) return;
@@ -560,7 +578,9 @@ public final class TerminalOutput implements Output {
     }
 
     @Override
-    public void warnBanner(String title, String... lines) {
+    public void warnBanner(TerminalText titleText, TerminalText... lineTexts) {
+        var title = TerminalText.textOf(titleText);
+        var lines = TerminalText.texts(lineTexts);
         var sep = styled(YELLOW, "─".repeat(60));
         var e = err.get();
         e.println(sep);

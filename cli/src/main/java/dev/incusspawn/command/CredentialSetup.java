@@ -29,6 +29,7 @@ import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.util.Subprocess;
 import dev.incusspawn.util.SystemTrust;
 import dev.incusspawn.util.TerminalLink;
+import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.Platform;
 
 import java.net.URI;
@@ -2509,12 +2510,17 @@ class CredentialSetup {
             try {
                 InstanceLifecycle.changeAccounts(incus, instance, config, setups, Map.of(namespace, account),
                         // Its warnings alone, as before, each naming the instance
-                        (msg, details) -> BuildOutput.warn(instance + ": " + msg, details));
+                        (msg, details) -> BuildOutput.warn(naming(instance, msg), details));
             } catch (RuntimeException e) {
                 failures.add("Could not pin " + instance + " (" + e.getMessage() + "); it will switch.");
             }
         }
         return failures;
+    }
+
+    /** {@code msg} led by the instance it is about; null for none. */
+    private static TerminalText naming(String instance, TerminalText msg) {
+        return msg == null ? null : TerminalText.format("%s: %s", TerminalText.line(instance), msg);
     }
 
     /** Bring running instances' baked git identity in line with their new account. Overridden in tests. */
@@ -2524,23 +2530,23 @@ class CredentialSetup {
             // Each names its instance, so it is said as it is
             var restarts = InstanceLifecycle.reconcileAccountIdentities(incus, instance, new dev.incusspawn.util.Output() {
                 @Override
-                public void step(String msg) {
-                    BuildOutput.step(instance + ": " + msg);
+                public void step(TerminalText msg) {
+                    BuildOutput.step(naming(instance, msg));
                 }
 
                 @Override
-                public void warn(String msg, String... details) {
-                    BuildOutput.warn(instance + ": " + msg, details);
+                public void warn(TerminalText msg, TerminalText... details) {
+                    BuildOutput.warn(naming(instance, msg), details);
                 }
 
                 // The re-derive is a live step, which the defaults would drop
                 @Override
-                public void stepStart(String msg) {
-                    BuildOutput.stepStart(instance + ": " + msg);
+                public void stepStart(TerminalText msg) {
+                    BuildOutput.stepStart(naming(instance, msg));
                 }
 
                 @Override
-                public void stepDone(String detail) {
+                public void stepDone(TerminalText detail) {
                     BuildOutput.stepDone(detail);
                 }
 

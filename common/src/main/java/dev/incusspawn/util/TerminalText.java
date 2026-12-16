@@ -139,9 +139,28 @@ public final class TerminalText {
         return text;
     }
 
-    /** Each text of {@code texts}, for an overload that hands them on as strings. */
-    static String[] texts(TerminalText... texts) {
-        return Arrays.stream(texts).map(TerminalText::text).toArray(String[]::new);
+    /** Each text of {@code texts}, a null one null, for an output that hands them on as strings. */
+    public static String[] texts(TerminalText... texts) {
+        return Arrays.stream(texts).map(TerminalText::textOf).toArray(String[]::new);
+    }
+
+    /** The text of {@code text}, or null for null: an output reads an optional detail through this. */
+    public static String textOf(TerminalText text) {
+        return text == null ? null : text.text;
+    }
+
+    /**
+     * {@code text} exactly as code outside {@code TerminalTextGateTest}'s list handed it to one of
+     * the seam's {@code String} overloads, null for null: those overloads print what they are given
+     * until they are removed (#3163). The seam's own two files alone may call it (the gate).
+     */
+    static TerminalText given(String text) {
+        return text == null ? null : new TerminalText(text);
+    }
+
+    /** Each of {@code texts} as {@link #given} takes it. */
+    static TerminalText[] givenAll(String... texts) {
+        return texts == null ? null : Arrays.stream(texts).map(TerminalText::given).toArray(TerminalText[]::new);
     }
 
     @Override

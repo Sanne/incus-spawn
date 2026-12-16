@@ -26,15 +26,37 @@ import java.util.stream.Stream;
  */
 public interface Output {
 
+    // Each message is text that is safe to draw (#3163): an output implements these, and code that
+    // TerminalTextGateTest holds calls them. A detail, a header's or a group's, and a live step's
+    // result may be null for none.
+
     /** A warning, with any lines of advice under it. Blank messages are skipped by every output. */
-    void warn(String msg, String... details);
+    void warn(TerminalText msg, TerminalText... details);
+
+    default void warn(TerminalText msg) {
+        warn(msg, new TerminalText[0]);
+    }
+
+    /** A warning whose advice is isx's own wording: a gate holds each detail to a constant. */
+    default void warn(TerminalText msg, String... details) {
+        warn(msg, TerminalText.givenAll(details));
+    }
 
     /**
      * Why a command failed, with any lines of advice under it: a terminal prints it as an error,
      * on stderr. Off a terminal it is a diagnostic like any warning.
      */
-    default void error(String msg, String... details) {
+    default void error(TerminalText msg, TerminalText... details) {
         warn(msg, details);
+    }
+
+    default void error(TerminalText msg) {
+        error(msg, new TerminalText[0]);
+    }
+
+    /** Why a command failed, with advice in isx's own wording: a gate holds each detail to a constant. */
+    default void error(TerminalText msg, String... details) {
+        error(msg, TerminalText.givenAll(details));
     }
 
     /**
@@ -42,47 +64,47 @@ public interface Output {
      * it a sink ({@code Warnings}): a terminal prints it on stderr alone, so a query command's
      * stdout still holds only its results.
      */
-    default void warnAside(String msg) {
+    default void warnAside(TerminalText msg) {
         warn(msg);
     }
 
     /** A warning about the step above. */
-    default void stepWarn(String msg) {
+    default void stepWarn(TerminalText msg) {
         warn(msg);
     }
 
     /** A warning that must stand out: a title and its lines. */
-    default void warnBanner(String title, String... lines) {
+    default void warnBanner(TerminalText title, TerminalText... lines) {
         warn(title, lines);
     }
 
     /** Fail the live step, then report {@code msg} as a warning about it. */
-    default void stepFail(String msg) {
+    default void stepFail(TerminalText msg) {
         stepBreak();
         stepWarn(msg);
     }
 
     /** An informational line beside the warnings; not a warning, so not kept off a terminal. */
-    default void note(String msg) {}
+    default void note(TerminalText msg) {}
 
-    default Block header(String msg, String detail) {
+    default Block header(TerminalText msg, TerminalText detail) {
         return Block.noop();
     }
 
-    default Block buildHeader(String name, int index, int total) {
+    default Block buildHeader(TerminalText name, int index, int total) {
         return Block.noop();
     }
 
-    default Block branchHeader(String name, String source) {
+    default Block branchHeader(TerminalText name, TerminalText source) {
         return Block.noop();
     }
 
-    default Block section(String msg) {
+    default Block section(TerminalText msg) {
         return Block.noop();
     }
 
     /** Open a titled group of steps, indented under it until the returned group is closed. */
-    default Group group(String title, String detail) {
+    default Group group(TerminalText title, TerminalText detail) {
         return () -> {};
     }
 
@@ -91,9 +113,9 @@ public interface Output {
         return "";
     }
 
-    default void step(String msg) {}
+    default void step(TerminalText msg) {}
 
-    default void stepNote(String msg) {}
+    default void stepNote(TerminalText msg) {}
 
     /**
      * A line of diagnostics gathered after a failure, such as a container's status or its LXC
@@ -102,9 +124,9 @@ public interface Output {
      * replays it before the warning that follows, since it is what a person hands on, not what
      * they act on (#2528).
      */
-    default void failureDetail(String msg) { note(msg); }
+    default void failureDetail(TerminalText msg) { note(msg); }
 
-    default void ok(String msg) {}
+    default void ok(TerminalText msg) {}
 
     default void list(Collection<String> items) {}
 
@@ -112,13 +134,13 @@ public interface Output {
      * A block the caller laid out itself, drawn as given at column 0 on stdout: {@code isx
      * init}'s banner, step boxes and closing box. Not a result, and nothing off a terminal.
      */
-    default void frame(String... lines) {}
+    default void frame(TerminalText... lines) {}
 
     /** A blank line, none when one just ended the block above: spaces a question from the answer before it. */
     default void gap() {}
 
     /** A question, at the step indent, with no line end: its answer is typed after it ({@code Prompts}). */
-    default void prompt(String question) {}
+    default void prompt(TerminalText question) {}
 
     /**
      * The terminal window's title, set by an escape: only on a terminal, where {@code NO_COLOR}
@@ -151,20 +173,22 @@ public interface Output {
         return DISCARD;
     }
 
-    default void stepStart(String msg) {}
+    default void stepStart(TerminalText msg) {}
 
     /**
      * What the live step is doing right now, read again each time its line is drawn, so a value
-     * that keeps changing (a download's rate and time left) needs no call per change.
+     * that keeps changing (a download's rate and time left) needs no call per change. A terminal
+     * draws what it reads as one line. Code outside the gate's list hands {@link BuildOutput} a
+     * {@code Supplier<String>}, which has no overload here: the two would erase to one method.
      */
-    default void stepProgress(Supplier<String> detail) {}
+    default void stepProgress(Supplier<TerminalText> detail) {}
 
     /** Complete the live step, with a result shown beside it when {@code detail} is not null. */
-    default void stepDone(String detail) {}
+    default void stepDone(TerminalText detail) {}
 
     /** Complete the live step, with no result beside it. */
     default void stepDone() {
-        stepDone((String) null);
+        stepDone((TerminalText) null);
     }
 
     default void stepBreak() {}
@@ -182,94 +206,88 @@ public interface Output {
         return List.of(this);
     }
 
-    // The same messages as text that is safe to draw (#3163). Each hands its text on to the
-    // String method above, which every output implements; code that a gate holds to this type
-    // calls these, and its String calls take only constants (TerminalTextGateTest).
+    // The same messages as strings, from code TerminalTextGateTest does not hold yet. Each hands
+    // its text on exactly as given to the TerminalText method above, so an output never overrides
+    // one (OutputBindingTest); they go once every area is moved (#3163).
 
-    default void warn(TerminalText msg) {
-        warn(msg.text());
+    default void warn(String msg, String... details) {
+        warn(TerminalText.given(msg), TerminalText.givenAll(details));
     }
 
-    default void warn(TerminalText msg, TerminalText... details) {
-        warn(msg.text(), TerminalText.texts(details));
+    default void error(String msg, String... details) {
+        error(TerminalText.given(msg), TerminalText.givenAll(details));
     }
 
-    /** A warning whose advice is isx's own wording: a gate holds each detail to a constant. */
-    default void warn(TerminalText msg, String... details) {
-        warn(msg.text(), details);
+    default void warnAside(String msg) {
+        warnAside(TerminalText.given(msg));
     }
 
-    default void error(TerminalText msg) {
-        error(msg.text());
+    default void stepWarn(String msg) {
+        stepWarn(TerminalText.given(msg));
     }
 
-    default void error(TerminalText msg, TerminalText... details) {
-        error(msg.text(), TerminalText.texts(details));
+    default void warnBanner(String title, String... lines) {
+        warnBanner(TerminalText.given(title), TerminalText.givenAll(lines));
     }
 
-    /** Why a command failed, with advice in isx's own wording: a gate holds each detail to a constant. */
-    default void error(TerminalText msg, String... details) {
-        error(msg.text(), details);
+    default void stepFail(String msg) {
+        stepFail(TerminalText.given(msg));
     }
 
-    default void warnBanner(TerminalText title, TerminalText... lines) {
-        warnBanner(title.text(), TerminalText.texts(lines));
+    default void note(String msg) {
+        note(TerminalText.given(msg));
     }
 
-    default Block branchHeader(TerminalText name, TerminalText source) {
-        return branchHeader(name.text(), source.text());
+    default Block header(String msg, String detail) {
+        return header(TerminalText.given(msg), TerminalText.given(detail));
     }
 
-    default void warnAside(TerminalText msg) {
-        warnAside(msg.text());
+    default Block branchHeader(String name, String source) {
+        return branchHeader(TerminalText.given(name), TerminalText.given(source));
     }
 
-    default void stepWarn(TerminalText msg) {
-        stepWarn(msg.text());
+    default Block section(String msg) {
+        return section(TerminalText.given(msg));
     }
 
-    default void stepFail(TerminalText msg) {
-        stepFail(msg.text());
+    default Group group(String title, String detail) {
+        return group(TerminalText.given(title), TerminalText.given(detail));
     }
 
-    default void note(TerminalText msg) {
-        note(msg.text());
+    default void step(String msg) {
+        step(TerminalText.given(msg));
     }
 
-    default Block header(TerminalText msg, TerminalText detail) {
-        return header(msg.text(), detail == null ? null : detail.text());
+    default void stepNote(String msg) {
+        stepNote(TerminalText.given(msg));
     }
 
-    default Block section(TerminalText msg) {
-        return section(msg.text());
+    default void failureDetail(String msg) {
+        failureDetail(TerminalText.given(msg));
     }
 
-    default void step(TerminalText msg) {
-        step(msg.text());
+    default void ok(String msg) {
+        ok(TerminalText.given(msg));
     }
 
-    default void stepNote(TerminalText msg) {
-        stepNote(msg.text());
+    default void stepStart(String msg) {
+        stepStart(TerminalText.given(msg));
     }
 
-    default void failureDetail(TerminalText msg) {
-        failureDetail(msg.text());
+    default void stepDone(String detail) {
+        stepDone(TerminalText.given(detail));
     }
 
-    default void ok(TerminalText msg) {
-        ok(msg.text());
+    default Block buildHeader(String name, int index, int total) {
+        return buildHeader(TerminalText.given(name), index, total);
     }
 
-    default void stepStart(TerminalText msg) {
-        stepStart(msg.text());
+    default void frame(String... lines) {
+        frame(TerminalText.givenAll(lines));
     }
 
-    default void stepDone(TerminalText detail) {
-        stepDone(detail == null ? null : detail.text());
-    }
-
-    default Group group(TerminalText title, TerminalText detail) {
-        return group(title.text(), detail == null ? null : detail.text());
+    default void prompt(String question) {
+        prompt(TerminalText.given(question));
     }
 
     /** What {@link #results()} is off a terminal. */
@@ -299,11 +317,11 @@ public interface Output {
          *
          * @throws IllegalStateException if this block was already closed or already succeeded
          */
-        void success(String msg);
+        void success(TerminalText msg);
 
-        /** {@link #success(String)} with text typed as safe to draw ({@link TerminalText}). */
-        default void success(TerminalText msg) {
-            success(msg.text());
+        /** {@link #success(TerminalText)} from code the gate does not hold yet: its text as given (#3163). */
+        default void success(String msg) {
+            success(TerminalText.given(msg));
         }
 
         @Override
@@ -314,13 +332,13 @@ public interface Output {
          * {@link #success} twice or after {@link #close} throws {@link IllegalStateException};
          * {@link #close} is idempotent so try-with-resources closes cleanly after {@link #success}.
          */
-        static Block of(Consumer<String> onSuccess, Runnable onClose) {
+        static Block of(Consumer<TerminalText> onSuccess, Runnable onClose) {
             return new Block() {
                 private final java.util.concurrent.atomic.AtomicBoolean closed =
                         new java.util.concurrent.atomic.AtomicBoolean();
 
                 @Override
-                public void success(String msg) {
+                public void success(TerminalText msg) {
                     if (!closed.compareAndSet(false, true)) {
                         throw new IllegalStateException("output block already closed");
                     }
@@ -363,7 +381,7 @@ public interface Output {
      */
     static Output diagnosticsTo(Consumer<String> sink) {
         return (msg, details) -> {
-            var text = message(msg, details);
+            var text = message(TerminalText.textOf(msg), TerminalText.texts(details));
             if (text != null) sink.accept(text);
         };
     }
@@ -403,8 +421,8 @@ public interface Output {
     static Output underHeader(Output target, String header) {
         return new ForwardingOutput() {
             @Override Output delegate() { return target; }
-            @Override public Block header(String msg, String detail) {
-                return detail == null && header.equals(msg) ? Block.noop() : super.header(msg, detail);
+            @Override public Block header(TerminalText msg, TerminalText detail) {
+                return detail == null && msg != null && header.equals(msg.text()) ? Block.noop() : super.header(msg, detail);
             }
         };
     }

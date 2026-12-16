@@ -29,7 +29,7 @@ public final class StandInTui extends Tui {
     @Override
     Output titleTerminal() {
         return new Output() {
-            @Override public void warn(String msg, String... details) { }
+            @Override public void warn(dev.incusspawn.util.TerminalText msg, dev.incusspawn.util.TerminalText... details) { }
             @Override public void pushWindowTitle(String title) { events.add("push title " + title); }
             @Override public void popWindowTitle() { events.add("pop title"); }
         };
