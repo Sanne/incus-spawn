@@ -1102,6 +1102,24 @@ class TuiOverviewTest {
     }
 
     @Test
+    void theWatchReadsNothingOnATabWithoutTheInstanceTable() throws Exception {
+        var tui = tui(120);
+        tui.liveRefreshEnabled = true;
+        tui.overviewWatchMs = 0;
+        press(tui, KeyEvent.ofKey(KeyCode.TAB), KeyEvent.ofChar('o'));
+        readsFinish();
+        press(tui, KeyEvent.ofKey(KeyCode.RIGHT));
+        assertEquals(Tui.View.TEMPLATES, tui.view);
+        mineCalledTheModel();
+        tui.handleEvent(dev.tamboui.tui.event.TickEvent.of(1), runner);
+        assertEquals(0, reads.size(), "o is still set, but the Templates tab shows no instance");
+        press(tui, KeyEvent.ofKey(KeyCode.LEFT));
+        tui.handleEvent(dev.tamboui.tui.event.TickEvent.of(2), runner);
+        readsFinish();
+        assertEquals(2, guestReads(), "back on the instance table, the watch reads mine again");
+    }
+
+    @Test
     void theWatchWaitsForAReadUnderWayAndStopsWithTheTab() throws Exception {
         var tui = tui(120);
         tui.liveRefreshEnabled = true;

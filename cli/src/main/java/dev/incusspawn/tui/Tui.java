@@ -3601,10 +3601,11 @@ public class Tui {
     /**
      * Looks at the event log every {@link #overviewWatchMs} while the overview is shown, and
      * reads again only the guests it says worked since their read (#3290). Never while a read is
-     * under way, and not with {@code tui-live-refresh: false}.
+     * under way or the instance table is not drawn, and not with {@code tui-live-refresh: false}.
      */
     private void watchOverview() {
-        if (!liveRefreshEnabled || !overviewShown()) return;
+        // o stays set on a tab without the instance table, where nobody sees its columns
+        if (!liveRefreshEnabled || !overviewShown() || !view.shows(Panel.INSTANCES)) return;
         long now = System.currentTimeMillis();
         if (now - lastOverviewWatchMs < overviewWatchMs) return;
         long started = overviewReads.get();

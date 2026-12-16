@@ -743,7 +743,7 @@ A line the proxy wrote without an incarnation is matched by name, so it may be a
 The log keeps about 80 MiB of lines and daily sums beyond, so the counts start at its oldest line, which the TUI's title and the line under the table name, with the lines the proxy lost.
 
 The log is read only while a person looks: on `isx overview`, on `o`, on entering the Work tab, and on `r` while the overview is shown.
-In the TUI it is also read every few seconds while the overview is shown (`Tui.overviewWatchMs`), which costs a few file stats when nothing was added (#3290).
+In the TUI it is also read every few seconds while the overview's columns are on screen (`Tui.overviewWatchMs`), which costs a few file stats when nothing was added (#3290).
 `r` reads every guest and asks GitHub again.
 Otherwise a running guest is read again only when it was not read since its start, its reading is as old as `Tui.OVERVIEW_FRESH`, or the log says more of it than when it was read: a model call, a push or a pull request.
 The watch applies no age, so an idle instance costs nothing while the tab stays open, and one whose agent works is read after its calls.
