@@ -131,13 +131,15 @@ public class Tui {
     /** The latest status message that arrived while {@link #holdingStatus}; shown after the next key. */
     private String deferredStatus;
     private SpawnConfig templateDetailConfig;
+    private final Map<String, Optional<java.nio.file.Path>> templateDetailHostRepoCache = new java.util.HashMap<>();
     private final TemplateDetailView templateDetail = new TemplateDetailView(modal, theme,
             new TemplateDetailView.Source() {
                 @Override public Map<String, dev.incusspawn.config.ImageDef> imageDefs() { return imageDefs; }
                 @Override public List<String> autoDeps(List<String> explicitTools) { return instanceActions.collectAutoDeps(explicitTools); }
                 @Override public java.nio.file.Path hostRepoMatch(String cloneUrl) {
                     if (templateDetailConfig == null) templateDetailConfig = SpawnConfig.load();
-                    return resolveHostRepoMatch(cloneUrl, templateDetailConfig);
+                    return templateDetailHostRepoCache.computeIfAbsent(cloneUrl,
+                            url -> Optional.ofNullable(resolveHostRepoMatch(url, templateDetailConfig))).orElse(null);
                 }
                 @Override public boolean definitionChanged(String template) { return templatesDefChanged.contains(template); }
                 @Override public boolean parentRebuilt(String template) { return templatesParentRebuilt.contains(template); }
@@ -1344,6 +1346,7 @@ public class Tui {
         // F3: Show template details
         if (key.isKey(KeyCode.F3)) {
             templateDetailConfig = null;
+            templateDetailHostRepoCache.clear();
             templateDetail.open();
             mode = Mode.TEMPLATE_DETAIL;
             return true;
@@ -4143,8 +4146,7 @@ public class Tui {
         var listed = (allEntries != null ? allEntries : entries).stream().map(InstanceInfo::name)
                 .collect(java.util.stream.Collectors.toSet());
         workSaid.keySet().removeIf(key -> !listed.contains(key.substring(0, key.lastIndexOf('/'))));
-        statusSeen.keySet().retainAll((allEntries != null ? allEntries : entries).stream().map(InstanceInfo::name)
-                .collect(java.util.stream.Collectors.toSet()));
+        statusSeen.keySet().retainAll(listed);
         statusBaseline = true;
     }
 
