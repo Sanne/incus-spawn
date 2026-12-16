@@ -121,6 +121,17 @@ class ExecCommandTest {
     }
 
     @Test
+    void aCommandThatIsNotFoundOrNotExecutablePassesOnItsExitAndIsNotKilled() {
+        // Incus ends these exits' operations as failed, "Command not found" and "Command not
+        // executable", with the code in their metadata: they are the command's, not isx's failure
+        var daemon = running(Map.of()).execExit("nosuchcmd", 127).execExit("notexecutable", 126);
+
+        assertEquals(127, run(command("dev", "nosuchcmd"), daemon, null, new ByteArrayOutputStream()));
+        assertEquals(126, run(command("dev", "./notexecutable"), daemon, null, new ByteArrayOutputStream()));
+        assertEquals(2, scripts(daemon).size(), "the two commands, and no kill: they ended");
+    }
+
+    @Test
     void aStoppedOrMissingInstanceIsRefusedNeverStarted() {
         var stopped = new FakeIncusDaemon().container("dev", Map.of()).servesExecs();
         var recorded = RecordingOutput.during(() -> assertEquals(ExecCommand.ISX_FAILED, assertDoesNotThrow(() ->
