@@ -505,6 +505,8 @@ Its staged builder makes durability, links, mode and replace-or-create each a ch
 A read answers empty only when the file is absent, and code that makes again a file others rely on must hold that proof first.
 `HostFileGateTest` fails a write through `Files.write*`, `Files.copy`, an output stream or writer, a channel opened to write, `createLink` or `ATOMIC_MOVE` anywhere else.
 A file that cannot move yet is in its `EXEMPT` with why (design/host-files.md).
+A delete goes through `HostFile.delete(path)`, whose first stage says why the path is isx's: `insideOwnDirectory()`, `madeHere()` or `because(why, seen)` (#3194).
+`HostFileDeleteGateTest` fails a `Files.delete*` or `FileTrees` delete anywhere else, with the same shrinking `EXEMPT` (design/host-files.md "A delete says why the path is isx's").
 
 **A test waits through `Eventually`, never a loop of its own that sleeps** (#2686).
 A loop whose pause is the test says so with a `// pause is the test:` comment on the pause's line.
