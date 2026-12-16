@@ -33,6 +33,8 @@ class ChatGptSignInTest {
     static volatile boolean granted;
     /** The device-code answer, which codex-rs also reads with the code under {@code usercode}. */
     static volatile String userCodeAnswer;
+    /** When set, the device-code answer's raw bytes, in place of {@link #userCodeAnswer}. */
+    static volatile byte[] userCodeBytes;
 
     HttpServer stub;
     String issuer;
@@ -45,6 +47,7 @@ class ChatGptSignInTest {
         pollsUntilGranted = 1;
         refuseExchange = false;
         granted = false;
+        userCodeBytes = null;
         userCodeAnswer = "{\"device_auth_id\":\"dev-123\",\"user_code\":\"ABCD-EFGH\",\"interval\":\"1\"}";
         // A dead "browser" thread must fail the test in seconds, not hang for the sign-in's
         // full fifteen-minute patience
@@ -57,6 +60,16 @@ class ChatGptSignInTest {
             var out = exchange.getResponseBody();
             switch (exchange.getRequestURI().getPath()) {
                 case "/api/accounts/deviceauth/usercode" -> {
+                    if (userCodeBytes != null) {
+                        exchange.sendResponseHeaders(200, userCodeBytes.length);
+                        try {
+                            out.write(userCodeBytes);
+                        } catch (IOException clientStoppedReading) {
+                            // isx reads no more than its cap and hangs up
+                        }
+                        out.close();
+                        return;
+                    }
                     var answer = userCodeAnswer;
                     if (answer == null) {
                         exchange.sendResponseHeaders(404, -1);
@@ -140,6 +153,27 @@ class ChatGptSignInTest {
 
         var e = assertThrows(ChatGptSignIn.DeviceCodeRefused.class, () -> signIn.requestDeviceCode());
         assertTrue(e.getMessage().contains("poll interval"), e.getMessage());
+    }
+
+    @Test
+    void anAnswerThatIsNotUtf8IsRefusedNotReadWithReplacementCharacters() {
+        var json = "{\"device_auth_id\":\"dev-123\",\"user_code\":\"AB\u0000\",\"interval\":\"1\"}"
+                .getBytes(StandardCharsets.UTF_8);
+        // A byte no UTF-8 text holds, in place of the code's NUL
+        for (int i = 0; i < json.length; i++) if (json[i] == 0) json[i] = (byte) 0xff;
+        userCodeBytes = json;
+
+        assertThrows(ChatGptSignIn.DeviceCodeRefused.class, () -> signIn.requestDeviceCode());
+    }
+
+    @Test
+    void anOversizedAnswerIsTheServersAnswerNotAnUnreachableServer() {
+        var padding = "x".repeat(ChatGptSignIn.MAX_ANSWER_BYTES);
+        userCodeBytes = ("{\"device_auth_id\":\"dev-123\",\"user_code\":\"ABCD-EFGH\",\"pad\":\""
+                + padding + "\"}").getBytes(StandardCharsets.UTF_8);
+
+        var e = assertThrows(ChatGptSignIn.DeviceCodeRefused.class, () -> signIn.requestDeviceCode());
+        assertTrue(e.getMessage().contains("larger than"), e.getMessage());
     }
 
     @Test
