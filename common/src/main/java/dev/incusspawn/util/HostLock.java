@@ -190,6 +190,7 @@ public final class HostLock implements AutoCloseable {
      */
     private static boolean lockInProcess(Lock lock, Duration timeout, String activity, Consumer<String> log) {
         if (lock.tryLock()) return false;
+        if (timeout.isZero() || timeout.isNegative()) throw timedOut("operation", activity);
         long deadline = System.nanoTime() + timeout.toNanos();
         try {
             // A thread's wait can be as long as another process's, so the TUI or isx mcp says so
@@ -277,6 +278,7 @@ public final class HostLock implements AutoCloseable {
     /** Waits for a file lock another process holds. */
     private static FileLock waitForFile(FileChannel channel, boolean shared, String activity,
                                         Consumer<String> log, long deadline) throws IOException {
+        if (System.nanoTime() >= deadline) throw timedOut("process", activity);
         log.accept("Another isx process is " + activity + " — waiting...");
         // Starts short, as a lock held for a few requests frees within milliseconds
         long poll = FIRST_POLL_MILLIS;
