@@ -86,7 +86,7 @@ class TuiOverviewTest {
     private Tui tui(int width, java.util.function.Consumer<FakeIncusDaemon> more) throws Exception {
         runner = TuiRunner.create(Tui.runnerConfig().backend(new HeadlessBackend(width, height))
                 .shutdownHook(false).noTick().build());
-        var daemon = new FakeIncusDaemon()
+        var daemon = this.daemon = new FakeIncusDaemon()
                 .instance("ws", "container", "Stopped", new LinkedHashMap<>(Map.of(Metadata.TYPE, "branch",
                         Metadata.PARENT, "tpl-minimal", Metadata.PROFILE, "tpl-minimal",
                         Metadata.PURPOSE, "Port the parser to the new grammar")))
@@ -905,14 +905,46 @@ class TuiOverviewTest {
         assertTrue(read.contains("Ported the parser"), read);
     }
 
+    /** How many times a guest was read: each read is one exec of the guest script. */
+    private int guestReads() {
+        return (int) daemon.execs().stream()
+                .filter(e -> String.join(" ", e.command()).contains(dev.incusspawn.command.WorkState.HEADER)).count();
+    }
+
+    private FakeIncusDaemon daemon;
+
+    /** A model call of the running instance {@code mine}, as the proxy logs it. */
+    private void mineCalledTheModel() throws Exception {
+        Files.writeString(file, "{\"t\":\"2026-11-07T11:00:00Z\",\"kind\":\"model\",\"instance\":\"mine\",\"incarnation\":\"2026-11-02T08:00:00Z\","
+                + "\"input_tokens\":300,\"output_tokens\":0}\n", java.nio.file.StandardOpenOption.APPEND);
+    }
+
     @Test
-    void comingBackToTheWorkTabKeepsTheLastReadUntilItIsReadAgain() throws Exception {
+    void comingBackToTheWorkTabSoonReadsNoGuestAgain() throws Exception {
         var tui = tui(120);
         workTab(tui);
         readsFinish();
+        assertEquals(1, guestReads());
         press(tui, KeyEvent.ofKey(KeyCode.LEFT));
         press(tui, KeyEvent.ofKey(KeyCode.RIGHT));
-        assertEquals(1, reads.size(), "entering the tab again reads again");
+        assertEquals(1, reads.size(), "entering the tab again reads the log again");
+        var back = screen(tui);
+        assertFalse(back.contains("reading 0/1"), "no guest is being read: " + back);
+        readsFinish();
+        assertEquals(1, guestReads(), "the guest read a moment ago is not read again (#3290)");
+        var shown = screen(tui);
+        assertTrue(row(shown, "mine").contains("↑2") && shown.contains("Ported the parser"), shown);
+        assertTrue(row(shown, "ws").contains("42.0k"), shown);
+    }
+
+    @Test
+    void comingBackToTheWorkTabLaterKeepsTheLastReadUntilItIsReadAgain() throws Exception {
+        var tui = tui(120);
+        workTab(tui);
+        readsFinish();
+        tui.overviewClock = () -> NOW.plus(Tui.OVERVIEW_FRESH);
+        press(tui, KeyEvent.ofKey(KeyCode.LEFT));
+        press(tui, KeyEvent.ofKey(KeyCode.RIGHT));
         var refreshing = screen(tui);
         assertTrue(row(refreshing, "mine").contains("↑2") && refreshing.contains("Ported the parser"),
                 "the last read stays: " + refreshing);
@@ -920,6 +952,61 @@ class TuiOverviewTest {
         assertTrue(refreshing.contains("Work since Nov 1, ◐ reading 0/1 instance"), refreshing);
         readsFinish();
         assertFalse(screen(tui).contains("reading 0/1"));
+        assertEquals(2, guestReads(), "a reading as old as OVERVIEW_FRESH is read again");
+    }
+
+    @Test
+    void comingBackToTheWorkTabReadsAGuestTheLogSaysWorkedSince() throws Exception {
+        var tui = tui(120);
+        workTab(tui);
+        readsFinish();
+        press(tui, KeyEvent.ofKey(KeyCode.LEFT));
+        mineCalledTheModel();
+        press(tui, KeyEvent.ofKey(KeyCode.RIGHT));
+        readsFinish();
+        assertEquals(2, guestReads(), "mine called the model while the tab was not shown");
+    }
+
+    @Test
+    void rReadsEveryGuestAgain() throws Exception {
+        var tui = tui(120);
+        workTab(tui);
+        readsFinish();
+        press(tui, KeyEvent.ofChar('r'));
+        readsFinish();
+        assertEquals(2, guestReads());
+    }
+
+    @Test
+    void theShownWorkTabReadsAGuestAgainWhenTheLogSaysItWorked() throws Exception {
+        var tui = tui(120);
+        tui.liveRefreshEnabled = true;
+        tui.overviewWatchMs = 0;
+        workTab(tui);
+        readsFinish();
+        tui.handleEvent(dev.tamboui.tui.event.TickEvent.of(1), runner);
+        readsFinish();
+        assertEquals(1, guestReads(), "nothing new in the log, nothing read");
+        mineCalledTheModel();
+        tui.handleEvent(dev.tamboui.tui.event.TickEvent.of(2), runner);
+        readsFinish();
+        assertEquals(2, guestReads(), "the watch read mine again once it called the model");
+        var shown = screen(tui);
+        assertTrue(row(shown, "mine").contains("300"), "and shows the call's tokens: " + shown);
+    }
+
+    @Test
+    void theWatchWaitsForAReadUnderWayAndStopsWithTheTab() throws Exception {
+        var tui = tui(120);
+        tui.liveRefreshEnabled = true;
+        tui.overviewWatchMs = 0;
+        workTab(tui);
+        tui.handleEvent(dev.tamboui.tui.event.TickEvent.of(1), runner);
+        assertEquals(1, reads.size(), "the first read has not ended");
+        readsFinish();
+        press(tui, KeyEvent.ofKey(KeyCode.LEFT));
+        tui.handleEvent(dev.tamboui.tui.event.TickEvent.of(2), runner);
+        assertEquals(0, reads.size(), "not without the overview");
     }
 
     @Test

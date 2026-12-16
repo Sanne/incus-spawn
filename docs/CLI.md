@@ -568,6 +568,9 @@ When it does not all fit, its last row says how many lines are hidden, and `J` a
 
 With several sessions, the TUI merges them only for the instance its preview shows.
 
+While the Work tab is shown, the TUI reads an instance again when the proxy sees it call the model, push or open a pull request.
+Coming back to the tab reads again only what changed since or was read a while ago, and `r` reads everything.
+
 In the Work tab, Space marks rows and F8 destroys the marked ones.
 `o` on the instance list shows the same table.
 
