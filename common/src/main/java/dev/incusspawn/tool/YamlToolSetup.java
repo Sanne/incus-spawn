@@ -369,7 +369,7 @@ public class YamlToolSetup implements ToolSetup {
         var parent = Path.of(destination).getParent();
 
         if (machineType == MachineType.VM) {
-            copyFileViaMount(cached, destination, parent, container);
+            copyFileViaMount(def.getName(), cached, destination, parent, container);
             return;
         }
         // A push needs the directory first, so the steps around it are two checked execs
@@ -382,11 +382,12 @@ public class YamlToolSetup implements ToolSetup {
                 .assertSuccess("Failed to make " + destination + " readable for " + def.getName());
     }
 
-    private void copyFileViaMount(Path cached, String destination, Path parent, Container container) throws IOException {
+    static void copyFileViaMount(String toolName, Path cached, String destination, Path parent, Container container)
+            throws IOException {
         var absoluteCached = cached.toAbsolutePath();
         var stagingDir = DownloadCache.stagingDirectory(absoluteCached, "mount");
         var staged = stagingDir.resolve(absoluteCached.getFileName());
-        var deviceName = DeviceNames.hotplug("dl-file-" + def.getName());
+        var deviceName = DeviceNames.hotplug("dl-file-" + toolName);
         var mountPath = "/mnt/isx-download-file";
         try {
             linkOrCopy(absoluteCached, staged);
@@ -394,7 +395,7 @@ public class YamlToolSetup implements ToolSetup {
             container.exec("rm", "-rf", mountPath);
             container.addDiskDevice(deviceName, HostResourceSetup.translateForVm(stagingDir.toString()), mountPath, true);
             container.waitForPath(mountPath);
-            container.runQuiet("Failed to copy download for " + def.getName(), "sh", "-c", String.join("\n",
+            container.runQuiet("Failed to copy download for " + toolName, "sh", "-c", String.join("\n",
                     "set -e",
                     parent == null ? "" : "mkdir -p -- " + Container.shellQuote(parent.toString()),
                     "cp -- " + Container.shellQuote(mountPath + "/" + staged.getFileName()) + " " + Container.shellQuote(destination),

@@ -161,8 +161,8 @@ final class SkillInstaller {
                 if (http != null) http.close();
             }
         }
-        // Fix ownership so agentuser owns the agents / skills directories
-        container.exec("chown", "-R", "agentuser:agentuser", AGENTS_DIR);
+        // Fix ownership so agentuser owns the agents / skills directories without failing on read-only mounts
+        container.chown(AGENTS_DIR, "agentuser:agentuser");
         // Ensure .claude/skills and agy's ~/.gemini/config/skills point to the shared location
         // when Claude Code or Antigravity CLI is installed (handles an agent inherited from an
         // image built before its setup linked the directory), in one exec.

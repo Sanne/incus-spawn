@@ -1,11 +1,15 @@
 package dev.incusspawn.tool;
 
+import dev.incusspawn.incus.Container;
+import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.MachineType;
 import io.hyperfoil.tools.jjq.value.JqBoolean;
 import io.hyperfoil.tools.jjq.value.JqObject;
 import io.hyperfoil.tools.jjq.value.JqValues;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -14,6 +18,8 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
 
 /** Antigravity CLI in its Gemini API key mode (#2366). */
 class AntigravitySetupTest {
@@ -267,5 +273,46 @@ class AntigravitySetupTest {
         assertEquals("/home/agentuser/.gemini/config/rules/isx.md", tool.environmentContextPath());
         assertEquals("---\ntrigger: always_on\n---\n# incus-spawn environment\nv1\n",
                 tool.renderEnvironmentContext("# incus-spawn environment\nv1\n"));
+    }
+
+    /** A VM build stages the tarball through a read-only disk, never a slow push over vsock. */
+    @Test
+    void installCliStagesTheTarballThroughADiskOnAVm(@TempDir Path tempDir) throws IOException {
+        var incus = cliGuest(tempDir, MachineType.VM);
+        var tarball = tempDir.resolve("agy.tar.gz");
+
+        new AntigravitySetup(cacheServing(tarball)).installCli(Container.forBuildSteps(incus, "c"));
+
+        verify(incus).deviceAdd(eq("c"), eq("dl-file-antigravity"), eq("disk"), any(String[].class));
+        verify(incus).shellExec(eq("c"), eq("sh"), eq("-c"),
+                contains("cp -- '/mnt/isx-download-file/agy.tar.gz' '/tmp/antigravity-cli.tar.gz'"));
+        verify(incus).deviceRemove("c", "dl-file-antigravity");
+        verify(incus, never()).filePush(any(), any(), any());
+    }
+
+    @Test
+    void installCliPushesTheTarballIntoAContainer(@TempDir Path tempDir) throws IOException {
+        var incus = cliGuest(tempDir, MachineType.CONTAINER);
+        var tarball = tempDir.resolve("agy.tar.gz");
+
+        new AntigravitySetup(cacheServing(tarball)).installCli(Container.forBuildSteps(incus, "c"));
+
+        verify(incus).filePush(tarball.toString(), "c", "/tmp/antigravity-cli.tar.gz");
+        verify(incus, never()).deviceAdd(any(), any(), any(), any(String[].class));
+    }
+
+    private static IncusClient cliGuest(Path dir, MachineType type) throws IOException {
+        Files.writeString(dir.resolve("agy.tar.gz"), "tarball");
+        var incus = mock(IncusClient.class);
+        when(incus.machineType("c")).thenReturn(type);
+        when(incus.getInstanceArchitecture("c")).thenReturn("x86_64");
+        when(incus.shellExec(anyString(), any(String[].class))).thenReturn(new IncusClient.ExecResult(0, "", ""));
+        return incus;
+    }
+
+    private static DownloadCache cacheServing(Path file) throws IOException {
+        var cache = mock(DownloadCache.class);
+        when(cache.download(anyString(), any())).thenReturn(file);
+        return cache;
     }
 }

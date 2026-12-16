@@ -5,6 +5,7 @@ import dev.incusspawn.config.Jjq;
 import dev.incusspawn.config.ModelIds;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.Container;
+import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.proxy.GoogleAccounts;
 import dev.incusspawn.proxy.GooglePlaceholders;
 import dev.incusspawn.proxy.ProofToken;
@@ -16,6 +17,7 @@ import io.hyperfoil.tools.jjq.value.JqString;
 import io.hyperfoil.tools.jjq.value.JqValues;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -317,18 +319,27 @@ public class AntigravitySetup implements ToolSetup {
     @Override
     public void install(Container c, Map<String, String> resolvedParams, Map<String, String> accountSelection) {
         BuildOutput.stepStart("Installing Antigravity CLI");
+        installCli(c);
+        BuildOutput.stepDone();
+        configure(c, googleSignIn(accountSelection));
+    }
+
+    /** Unpacks the pinned tarball, staged through a read-only disk on a VM, where a push is slow. */
+    void installCli(Container c) {
         var download = download(c.getArchitecture());
         try {
             var cached = downloadCache().download(download.url(), download.sha256());
             var dir = INSTALL_DIR + "/" + VERSION;
             var tarball = "/tmp/antigravity-cli.tar.gz";
-            c.filePush(cached.toString(), tarball);
+            if (c.machineType() == MachineType.VM) {
+                YamlToolSetup.copyFileViaMount("antigravity", cached, tarball, Path.of("/tmp"), c);
+            } else {
+                c.filePush(cached.toString(), tarball);
+            }
             c.sh(installScript(dir, tarball)).assertSuccess("Failed to install Antigravity CLI");
         } catch (IOException e) {
             throw new RuntimeException("Failed to install Antigravity CLI: " + e.getMessage(), e);
         }
-        BuildOutput.stepDone();
-        configure(c, googleSignIn(accountSelection));
     }
 
     /** A child template's inherited copy, on the namespace's default account. */
