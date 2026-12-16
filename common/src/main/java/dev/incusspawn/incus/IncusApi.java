@@ -1770,13 +1770,17 @@ class IncusApi {
         var outDst = stdout != null ? stdout : OutputStream.nullOutputStream();
         var errDst = stderr != null ? stderr : OutputStream.nullOutputStream();
         var stdinSocket = stdin != null ? new StdinSocket() : null;
-        // Opened at once (#2626): over the macOS tunnel each handshake is a vsock connect, and the
-        // command waits for all of them. A stdin nothing is sent to is connected and closed beside them.
-        var sockets = openExecSockets(exec, stdin == null);
+        Thread stdinThread = null;
         Thread controlDrain = null;
         Thread stdoutThread = null;
         Thread stderrThread = null;
         try {
+            // Opened at once (#2626): over the macOS tunnel each handshake is a vsock connect, and the
+            // command waits for all of them. A stdin nothing is sent to is connected and closed beside them;
+            // one that is sent is opened by its forwarder, which reads nothing until the others are open.
+            if (stdin != null) stdinThread = Thread.ofVirtual().start(() -> wsForward(wsUrl(exec, "0"), stdin, stdinSocket));
+            var sockets = openExecSockets(exec, stdin == null);
+            if (stdinSocket != null) stdinSocket.start();
             try (var controlWs = sockets[0];
                  var stdoutWs  = sockets[1];
                  var stderrWs  = sockets[2]) {
@@ -1803,11 +1807,6 @@ class IncusApi {
                             ? Thread.ofVirtual().start(() -> drainQuietly(stderrWs))
                             : Thread.ofVirtual().start(() -> wsWriteTo(stderrWs, errDst, lastData));
 
-                    Thread stdinThread = null;
-                    if (stdin != null) {
-                        // The forwarder opens the stdin fd off this thread, so no handshake is added here.
-                        stdinThread = Thread.ofVirtual().start(() -> wsForward(wsUrl(exec, "0"), stdin, stdinSocket));
-                    }
                     assertAllFdsConnected(exec.fds, NON_INTERACTIVE_FDS);
 
                     // Authoritative completion + exit code (HTTP, reliable over vsock).
@@ -2286,14 +2285,29 @@ class IncusApi {
     }
 
     /**
-     * The stdin fd's socket, which its forwarder opens on its own thread. Closing it ends the
-     * socket and its keepalive whenever it is called: before the open, the forwarder closes the
-     * socket as soon as it has one.
+     * The stdin fd's socket, which its forwarder opens on its own thread. The forwarder reads the
+     * caller's input only once {@link #start} says the exec's other sockets are open, so a failed
+     * handshake consumes none of it (a git pack, scp data). Closing it ends the socket and its
+     * keepalive whenever it is called: before the open, the forwarder closes the socket as soon as
+     * it has one, and before the start, it reads nothing.
      */
     private static final class StdinSocket {
         private IncusTransport.WsConnection ws; // guarded by this
         private Keepalive keepalive;            // guarded by this
+        private boolean started;                // guarded by this
         private boolean closed;                 // guarded by this
+
+        /** Let the forwarder read the caller's input: every other socket of the exec is open. */
+        synchronized void start() {
+            started = true;
+            notifyAll();
+        }
+
+        /** Wait for {@link #start}; false if the exec ended first and nothing may be read. */
+        synchronized boolean awaitStart() throws InterruptedException {
+            while (!started && !closed) wait();
+            return !closed;
+        }
 
         /** Take the opened socket; false if the exec is already over and it must close. */
         synchronized boolean opened(IncusTransport.WsConnection ws, Keepalive keepalive) {
@@ -2305,6 +2319,7 @@ class IncusApi {
 
         synchronized void close() {
             closed = true;
+            notifyAll();
             if (keepalive != null) keepalive.stop();
             if (ws != null) ws.close();
         }
@@ -2321,6 +2336,7 @@ class IncusApi {
                 if (!socket.opened(ws, keepalive)) return;
                 // Take the pongs the pings draw, which would otherwise pile up unread in the socket.
                 Thread.ofVirtual().start(() -> drainQuietly(ws));
+                if (!socket.awaitStart()) return;
                 forwardStdin(src, ws);
                 ws.sendClose();
             } finally {
@@ -2328,6 +2344,8 @@ class IncusApi {
             }
         } catch (IOException e) {
             // EOF or closed — normal when the git pack exchange completes.
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 
