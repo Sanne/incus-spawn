@@ -36,7 +36,8 @@ Key jobs:
   A push, a fork's push and a dispatch need every job.
   Each root job's `if:` names the output it runs on, and the other jobs follow the jobs they need.
 - **`ci-result`**: needs every other job and runs `always()`; `.github/scripts/ci-result.sh` fails unless `changes` passed with `unit` and `full` each `true` or `false` (`full` only with `unit`), every job the selection needed passed (a fallback twin when its job fell back), and no other job failed or was cancelled.
-  It is the check to require and to read: a skipped job's own check looks green.
+  It is the check to require and to read for `test-integration.yml`'s own jobs, since a skipped job's own check looks green.
+  It says nothing of other workflows: `docs-gates` above all, which alone tests a documentation-only change, keeps its own check.
   `CiSelectionWorkflowTest` fails when a job is missing from its `needs` or from exactly one of its step's lists, or runs on another output than its list says.
 
 - **`unit-tests`**: `mvn package` (no Incus required), with zsh and sqlite3 installed so `ZshCompletionTest` and `AgentReadersTest`'s opencode read run rather than skip.
@@ -168,7 +169,9 @@ Nested inside an isx instance it also works around what a user namespace refuses
 **A path may skip a job only by a list of `ci-changes.sh`** (#3245).
 A path no list names runs every job, so a new file needs nothing.
 A file on the unit-only list that a job of `test-integration.yml` or `build-appliance.yml` starts to read, run, source or push into a guest leaves that list in the same change, or that change skips the job that tests it.
-A new job goes in `ci-result`'s `needs` and in one of its lists, and a gate that decides whether CI passed reads `ci-result`, never a count of the other checks.
+A new job goes in `ci-result`'s `needs` and in one of its lists.
+A gate that decides whether CI passed reads `ci-result` in place of `test-integration.yml`'s own job checks, never a count of them.
+It still reads every other workflow's checks, `docs-gates` above all: on a documentation-only PR `ci-result` passes with no test run, and only `docs-gates` fails a broken docs test.
 
 Each job runs on its own freshly-provisioned runner, so jobs never inherit each other's Incus state.
 A routed unit-tests job on the Linux server runs in an isx instance destroyed after it (#2519), so it keeps that.
