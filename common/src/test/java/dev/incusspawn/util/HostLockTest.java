@@ -101,6 +101,10 @@ class HostLockTest {
              var pool = Executors.newSingleThreadExecutor()) {
             assertEquals("locked", out.readLine());
             var log = new CopyOnWriteArrayList<String>();
+            // A caller that will not wait is refused at once, never told it is waiting
+            assertThrows(HostLock.HostLockException.class,
+                    () -> HostLock.acquire(lockFile(), "testing", log::add, Duration.ZERO));
+            assertEquals(List.of(), log, "a zero timeout does not wait, so it does not say it does");
             var acquired = pool.submit(() -> {
                 try (var lock = HostLock.acquire(lockFile(), "testing", log::add)) {
                     return lock.waited();
@@ -113,6 +117,30 @@ class HostLockTest {
             assertTrue(acquired.get(10, TimeUnit.SECONDS), "says it waited, so a caller re-checks");
         } finally {
             child.destroyForcibly();
+        }
+    }
+
+    @Test
+    void aZeroTimeoutIsRefusedAtOnceWhileAnotherThreadHoldsIt() throws Exception {
+        var held = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            pool.submit(() -> {
+                try (var lock = acquire(new ArrayList<>())) {
+                    held.countDown();
+                    release.await();
+                }
+                return null;
+            });
+            try {
+                assertTrue(held.await(10, TimeUnit.SECONDS));
+                var log = new CopyOnWriteArrayList<String>();
+                assertThrows(HostLock.HostLockException.class,
+                        () -> HostLock.acquire(lockFile(), "testing", log::add, Duration.ZERO));
+                assertEquals(List.of(), log, "a zero timeout does not wait, so it does not say it does");
+            } finally {
+                release.countDown();
+            }
         }
     }
 
