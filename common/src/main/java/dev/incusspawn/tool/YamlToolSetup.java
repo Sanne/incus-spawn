@@ -222,7 +222,7 @@ public class YamlToolSetup implements ToolSetup {
         runScripts(container, "", def.getRun(), def.getRunAsUser(), resolvedParams);
 
         // 4. Files (with parameter substitution in path and content), each replaced or, with
-        // merge: json, deep-merged into the JSON already there
+        // merge: json, deep-merged into the JSON already there, then given its owner and mode
         for (var file : def.getFiles()) {
             var path = ParameterSubstitutor.substitute(file.getPath(), resolvedParams);
             var content = ParameterSubstitutor.substitute(file.getContent(), resolvedParams);
@@ -235,6 +235,9 @@ public class YamlToolSetup implements ToolSetup {
             container.writeFile(path, content);
             if (file.getOwner() != null && !file.getOwner().isEmpty()) {
                 chownWithParents(container, path, file.getOwner());
+            }
+            if (file.getMode() != null) {
+                container.exec("chmod", file.getMode(), path).assertSuccess("Failed to set the mode of " + path);
             }
         }
 

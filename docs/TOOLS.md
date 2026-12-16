@@ -242,6 +242,7 @@ Every entry sets `path` and `content`; the other fields are optional.
 | `path` | Where the file goes in the instance |
 | `content` | What the file holds; `${param_<name>}` takes a parameter's value |
 | `owner` | `user:group` to give the file, and its parent directories in that user's home that root owns |
+| `mode` | Octal permission bits to give the file, such as `"0755"` for a script; not with `merge` |
 | `merge` | `json` to add the content to the JSON file already at `path` instead of replacing it |
 
 A file entry replaces the whole file at its path, which deletes what another tool or an earlier template wrote there.
@@ -261,6 +262,21 @@ files:
 When the file does not exist or is empty, isx writes the content as it stands.
 When it holds anything but a JSON object, the build fails and names the file.
 isx refuses to load a tool whose merge is not `json`, or whose content is not a JSON object.
+
+A launcher script needs `mode`, since isx writes the files after the tool's `run` commands.
+A `chmod` there would find no file yet.
+
+```yaml
+files:
+  - path: /usr/local/bin/qraven
+    mode: "0755"
+    content: |
+      #!/bin/sh
+      exec java -cp '/opt/qraven/lib/*' "$(cat /opt/qraven/main-class)" "$@"
+```
+
+A mode is three octal digits, with an optional leading `0`.
+isx refuses the setuid, setgid and sticky bits, and a mode on a merged file, which keeps the mode it has.
 
 #### Install order
 

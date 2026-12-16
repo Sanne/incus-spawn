@@ -310,7 +310,7 @@ Schema fields (all optional except `name`):
 - `requires` — list of other tool names that must be installed first (resolved transitively); an entry without parameters is satisfied by an ancestor template's installation, whatever its parameters (#1906)
 - `run` — shell commands as root
 - `run_as_user` — shell commands as agentuser
-- `files` — files to write (path, content, optional owner); `merge: json` adds the content to the JSON file already there instead of replacing it
+- `files` — files to write (path, content, optional owner and mode); `merge: json` adds the content to the JSON file already there instead of replacing it
 - `reconfigure` — `run` and `run_as_user` commands that apply a child template's change of a reconfigurable parameter, in place of the whole install (#2829)
 - `env` — environment variables written to `/etc/profile.d/isx-env.sh` (supports structured entries with merge strategies)
 - `verify` — verification command (logged, non-fatal), run as `agentuser` in a login shell, so `isx-env.sh` is loaded
@@ -499,6 +499,15 @@ Alternatives: appending arrays without duplicates or a per-entry choice, which n
 YAML and TOML (starship's config has the same shape), which need a writer that keeps comments.
 A provider seam in `PiSetup`, like `McpServerRegistration`, which fits Pi alone.
 Why: a merge of JSON is the general mechanism the Pi case needs, it needs nothing in the guest, and an unknown value is refused, so a later format cannot silently fall back to replacing the file.
+
+**A `files:` entry may set the file's mode** (#3287).
+A tool's files are written after its `run` commands, so a `chmod` there finds no file, and a launcher script in `/usr/local/bin` would otherwise be written by a heredoc inside `run`, bypassing the delimiter `Container.writeFile` picks.
+`mode:` is three octal digits with an optional leading 0, applied by `chmod` after the write and the `chown`; without it a file keeps the mode the write gives it.
+The loader refuses any other form, so the setuid, setgid and sticky bits are refused (`ToolDefValidator.invalidFileModes`).
+A `run` command can still set them as root, so this keeps the field to what it is for rather than closing a reach.
+It also refuses a mode on a `merge: json` entry, since such an entry adds to a file another writer made, and its mode stays that writer's choice.
+What this gives up is a mode for a merged file that the merge creates; a tool that needs one writes the file whole.
+`mode:` enters `contentFingerprint()` only when set, so a tool without it keeps its fingerprint.
 
 ### Bob Shell session settings
 
