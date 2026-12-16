@@ -36,7 +36,10 @@ import static dev.incusspawn.incus.Container.shellQuote;
 public class ProjectCommand extends BaseCommand {
 
     /** What an {@code isx project} build carries from its copy on (#936). */
-    static final Map<String, String> PROJECT_BUILD = Map.of(Metadata.UNTRUSTED_LINEAGE, Metadata.TYPE_PROJECT);
+    static final Map<String, String> PROJECT_BUILD = Map.of(
+            Metadata.UNTRUSTED_LINEAGE, Metadata.TYPE_PROJECT,
+            // The parent's size is not the project template's, which is measured once it is built
+            Metadata.DISK_REFERENCED, "");
 
     @Override
     protected CommandResult doExecute() throws Exception {
@@ -163,8 +166,11 @@ public class ProjectCommand extends BaseCommand {
                                 "Fix the failure above and run 'isx project create' again.");
                         return 1;
                     }
+                    // Measured before the swap deletes the previous template's subvolume, as a build's is
+                    var referenced = BuildCommand.probeReferencedSize(incus, buildName);
                     // Not deleted if this fails: by then it may be the only build there is
                     TemplateLock.replace(incus, buildName, imageName, BuildOutput.bound());
+                    BuildCommand.stampReferencedSize(incus, imageName, referenced);
                     block.success("Project template " + imageName + " created");
                     return 0;
                 }
