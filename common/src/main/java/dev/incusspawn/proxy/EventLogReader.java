@@ -479,12 +479,15 @@ public final class EventLogReader {
                 case "model" -> {
                     tally.seen(at);
                     tally.calls++;
-                    tally.input += line.path("input_tokens").asLong(0);
-                    tally.output += line.path("output_tokens").asLong(0);
-                    tally.cacheRead += line.path("cache_read_input_tokens").asLong(0);
-                    tally.cacheCreation += line.path("cache_creation_input_tokens").asLong(0);
-                    runs.call(name, incarnation, at, line.path("input_tokens").asLong(0), line.path("output_tokens").asLong(0),
-                            line.path("cache_read_input_tokens").asLong(0), line.path("cache_creation_input_tokens").asLong(0));
+                    long input = line.path("input_tokens").asLong(0);
+                    long output = line.path("output_tokens").asLong(0);
+                    long cacheRead = line.path("cache_read_input_tokens").asLong(0);
+                    long cacheCreation = line.path("cache_creation_input_tokens").asLong(0);
+                    tally.input += input;
+                    tally.output += output;
+                    tally.cacheRead += cacheRead;
+                    tally.cacheCreation += cacheCreation;
+                    runs.call(name, incarnation, at, input, output, cacheRead, cacheCreation);
                 }
                 case "github" -> {
                     tally.seen(at);
@@ -520,14 +523,17 @@ public final class EventLogReader {
                     }
                     tally.seen(first);
                     tally.seen(last);
-                    runs.daySum(name, incarnation, first, last, line.path("calls").asLong(0), line.path("input_tokens").asLong(0),
-                            line.path("output_tokens").asLong(0), line.path("cache_read_input_tokens").asLong(0),
-                            line.path("cache_creation_input_tokens").asLong(0));
-                    tally.calls += line.path("calls").asLong(0);
-                    tally.input += line.path("input_tokens").asLong(0);
-                    tally.output += line.path("output_tokens").asLong(0);
-                    tally.cacheRead += line.path("cache_read_input_tokens").asLong(0);
-                    tally.cacheCreation += line.path("cache_creation_input_tokens").asLong(0);
+                    long calls = line.path("calls").asLong(0);
+                    long input = line.path("input_tokens").asLong(0);
+                    long output = line.path("output_tokens").asLong(0);
+                    long cacheRead = line.path("cache_read_input_tokens").asLong(0);
+                    long cacheCreation = line.path("cache_creation_input_tokens").asLong(0);
+                    runs.daySum(name, incarnation, first, last, calls, input, output, cacheRead, cacheCreation);
+                    tally.calls += calls;
+                    tally.input += input;
+                    tally.output += output;
+                    tally.cacheRead += cacheRead;
+                    tally.cacheCreation += cacheCreation;
                 }
                 default -> { }
             }

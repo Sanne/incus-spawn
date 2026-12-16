@@ -68,10 +68,29 @@ public final class TaskRuns {
 
     public static final TaskRuns EMPTY = new TaskRuns(Map.of());
 
-    private final Map<String, Named> byName;
+    private volatile Map<String, Named> byName;
+    private java.util.function.Supplier<Map<String, Named>> pending;
 
     private TaskRuns(Map<String, Named> byName) {
         this.byName = byName;
+    }
+
+    private TaskRuns(java.util.function.Supplier<Map<String, Named>> pending) {
+        this.pending = pending;
+    }
+
+    private Map<String, Named> resolved() {
+        var map = byName;
+        if (map != null) return map;
+        synchronized (this) {
+            map = byName;
+            if (map == null) {
+                map = pending.get();
+                byName = map;
+                pending = null;
+            }
+            return map;
+        }
     }
 
     /**
@@ -79,7 +98,7 @@ public final class TaskRuns {
      * an instance with no task line, as in a log no {@code isx mcp} wrote to.
      */
     public Booked of(String name, String incarnation) {
-        var named = byName.get(name);
+        var named = resolved().get(name);
         if (named == null) return Booked.NONE;
         if (incarnation == null || incarnation.isEmpty()) {
             return new Booked(named.runs(), sum(named.shared().values()), sum(named.outside().values()), sum(named.folded().values()));
@@ -131,6 +150,19 @@ public final class TaskRuns {
             instance = key.instance();
             taskId = key.taskId();
             run = key.run();
+        }
+
+        Open snapshot() {
+            var copy = new Open(new Key(instance, taskId, run));
+            copy.incarnation = written;
+            copy.written = written;
+            copy.kind = kind;
+            copy.activity = activity;
+            copy.state = state;
+            copy.start = start;
+            copy.end = end;
+            copy.exit = exit;
+            return copy;
         }
     }
 
@@ -206,17 +238,29 @@ public final class TaskRuns {
          * as {@code EventLogReader.Incremental} does: each run starts again from what its lines said.
          */
         TaskRuns done() {
+            if (runs.isEmpty()) return EMPTY;
+            // Snapshot only started runs and their instances' call lists; book intervals lazily on first query.
             var byInstance = new HashMap<String, List<Open>>();
-            runs.values().forEach(run -> {
-                run.incarnation = run.written;
-                run.inferredAt = null;
-                run.usage = Usage.NONE;
-                if (run.start != null) byInstance.computeIfAbsent(run.instance, k -> new ArrayList<>()).add(run);
-            });
-            var result = new HashMap<String, Named>();
+            for (var run : runs.values()) {
+                if (run.start != null) {
+                    byInstance.computeIfAbsent(run.instance, k -> new ArrayList<>()).add(run.snapshot());
+                }
+            }
+            if (byInstance.isEmpty()) return EMPTY;
+            var callsByInstance = new HashMap<String, List<Call>>(byInstance.size());
+            for (var name : byInstance.keySet()) {
+                var mine = calls.get(name);
+                callsByInstance.put(name, mine == null ? List.of() : List.copyOf(mine));
+            }
+            return new TaskRuns(() -> book(byInstance, callsByInstance));
+        }
+
+        private static Map<String, Named> book(Map<String, List<Open>> byInstance,
+                                               Map<String, List<Call>> callsByInstance) {
+            var result = new HashMap<String, Named>(byInstance.size());
             byInstance.forEach((name, list) -> {
                 list.sort(Comparator.comparing((Open r) -> r.start));
-                var mine = calls.getOrDefault(name, List.of());
+                var mine = callsByInstance.getOrDefault(name, List.of());
                 // A start written without an incarnation (a fresh instance's) takes the one its first call names
                 for (int i = 0; i < list.size(); i++) {
                     var r = list.get(i);
@@ -274,7 +318,7 @@ public final class TaskRuns {
                         r.kind, r.activity, r.start, r.end, r.state, r.exit, r.usage)).toList();
                 result.put(name, new Named(listed, Map.copyOf(shared), Map.copyOf(outside), Map.copyOf(folded)));
             });
-            return new TaskRuns(Map.copyOf(result));
+            return Map.copyOf(result);
         }
     }
 }
