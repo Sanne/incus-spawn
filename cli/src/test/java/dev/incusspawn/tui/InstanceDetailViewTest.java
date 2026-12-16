@@ -163,4 +163,58 @@ class InstanceDetailViewTest {
         assertTrue(lines.get(asked + 1).substring(lines.get(asked + 1).indexOf('\u2502') + 1, value).isBlank(), lines.get(asked + 1));
         assertTrue(lines.get(y - 1).replace("\u2502", "").isBlank(), "a blank line before the pull requests: " + lines.get(y - 1));
     }
+
+    @Test
+    void idleDetailViewDoesNotActivateSpinner() {
+        var theme = TuiTheme.dark();
+        var motion = new Motion(theme, () -> 1_000L, null);
+        motion.start();
+        try {
+            var modal = new ModalRenderer(theme, motion);
+            var view = new InstanceDetailView(modal, theme, () -> java.time.LocalDateTime.of(2026, 10, 11, 12, 0));
+
+            motion.beginFrame();
+            TuiSnapshot.render(80, 30, f -> view.render(f, f.area(), instance(), List.of(), List.of(), null, null,
+                    List.of(), null));
+            org.junit.jupiter.api.Assertions.assertFalse(motion.moving(),
+                    "an idle detail view should not keep the spinner animation running");
+
+            view.merging = 1;
+            motion.beginFrame();
+            TuiSnapshot.render(80, 30, f -> view.render(f, f.area(), instance(), List.of(), List.of(), null, null,
+                    List.of(), null));
+            assertTrue(motion.moving(), "an active merge should animate the spinner");
+        } finally {
+            motion.stop();
+        }
+    }
+
+    /** An instance starting or stopping shows the STATUS column's spinner, and it turns: the cached lines are rebuilt each frame. */
+    @Test
+    void aBusyInstancesStatusSpinnerTurns() {
+        var theme = TuiTheme.dark();
+        var millis = new java.util.concurrent.atomic.AtomicLong(1_000L);
+        var motion = new Motion(theme, millis::get, null);
+        motion.start();
+        try {
+            var view = new InstanceDetailView(new ModalRenderer(theme, motion), theme, () -> NOW);
+            var busy = new InstanceInfo("dev-1", "Running", "default", "default", "",
+                    "container", "tpl-dev", "4", "8GiB", "20GiB", "10.0.0.5", "", "x86_64",
+                    "", "", "instance", "", "Stopping", "", -1, -1, "", false, null, false, null);
+            java.util.function.Supplier<String> status = () -> {
+                motion.beginFrame();
+                var text = TuiSnapshot.toText(TuiSnapshot.render(80, 30, f -> view.render(f, f.area(), busy, List.of(),
+                        List.of(), null, null, List.of(), null)));
+                return text.lines().filter(l -> l.contains("Status:")).findFirst().orElseThrow();
+            };
+            var first = status.get();
+            assertTrue(motion.moving(), "a busy instance's spinner asks for frames");
+            millis.addAndGet(Motion.SPINNER_FRAME_MS);
+            var second = status.get();
+            assertTrue(first.contains("Stopping") && second.contains("Stopping"), first);
+            org.junit.jupiter.api.Assertions.assertNotEquals(first, second, "the spinner moved on a frame");
+        } finally {
+            motion.stop();
+        }
+    }
 }

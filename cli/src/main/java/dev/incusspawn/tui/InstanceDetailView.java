@@ -97,14 +97,61 @@ public final class InstanceDetailView {
     /** Whether the TUI's read of the details' files has landed: until then the MCP control row is left out, not called unreadable. */
     boolean filesRead = true;
 
+    private List<Line> cachedLines;
+    private InstanceInfo cachedSelected;
+    private List<dev.incusspawn.config.AccountUsage.Use> cachedAccounts;
+    private List<String> cachedRegistered;
+    private BaseImageAge.Assessment cachedBaseImage;
+    private dev.incusspawn.config.McpScope cachedMcpScope;
+    private List<DetailRow> cachedGithub;
+    private dev.incusspawn.command.AgentSessions.Summary cachedSummary;
+    private int cachedWrapWidth;
+    private int cachedMerging;
+    private boolean cachedFilesRead;
+    private String cachedSpinner;
+    private long cachedEpochSecond = Long.MIN_VALUE;
+
     void render(dev.tamboui.terminal.Frame frame, dev.tamboui.layout.Rect screen, InstanceInfo selected,
                 List<dev.incusspawn.config.AccountUsage.Use> detailAccountUses, List<String> registeredWith,
                 BaseImageAge.Assessment baseImage, dev.incusspawn.config.McpScope mcpScope,
                 List<DetailRow> github, dev.incusspawn.command.AgentSessions.Summary summary) {
         // The widest a line can be: the screen less the margin, the borders, the padding and a scrollbar
         int wrapWidth = screen.width() - 9;
-        var contentLines = buildInstanceDetailLines(selected, detailAccountUses, registeredWith, baseImage, mcpScope,
-                github, summary, wrapWidth);
+        // Ask the spinner only while it is shown, for a merge or an operation under way, or an
+        // idle F3 modal spins at 25 FPS; a turning frame changes the key, so the lines are rebuilt
+        var spinner = merging > 0 || !selected.pendingOp().isEmpty() ? modal.spinner() : "";
+        // Ages are counted from their own second, so a cached line is good for one second alone
+        long epochSecond = clock.get().toEpochSecond(java.time.ZoneOffset.UTC);
+        var contentLines = cachedLines;
+        if (contentLines == null
+                || !java.util.Objects.equals(cachedSelected, selected)
+                || !java.util.Objects.equals(cachedAccounts, detailAccountUses)
+                || !java.util.Objects.equals(cachedRegistered, registeredWith)
+                || !java.util.Objects.equals(cachedBaseImage, baseImage)
+                || !java.util.Objects.equals(cachedMcpScope, mcpScope)
+                || !java.util.Objects.equals(cachedGithub, github)
+                || !java.util.Objects.equals(cachedSummary, summary)
+                || cachedWrapWidth != wrapWidth
+                || cachedMerging != merging
+                || cachedFilesRead != filesRead
+                || !java.util.Objects.equals(cachedSpinner, spinner)
+                || cachedEpochSecond != epochSecond) {
+            contentLines = buildInstanceDetailLines(selected, detailAccountUses, registeredWith, baseImage, mcpScope,
+                    github, summary, wrapWidth, spinner);
+            cachedLines = contentLines;
+            cachedSelected = selected;
+            cachedAccounts = detailAccountUses;
+            cachedRegistered = registeredWith;
+            cachedBaseImage = baseImage;
+            cachedMcpScope = mcpScope;
+            cachedGithub = github;
+            cachedSummary = summary;
+            cachedWrapWidth = wrapWidth;
+            cachedMerging = merging;
+            cachedFilesRead = filesRead;
+            cachedSpinner = spinner;
+            cachedEpochSecond = epochSecond;
+        }
         var hintSpans = new ArrayList<Span>();
         modal.addKey(hintSpans, "F2", "Shell");
         if (selected.mcp() != null) modal.addKey(hintSpans, "⇧F2", "Join task");
@@ -333,7 +380,8 @@ public final class InstanceDetailView {
                                              dev.incusspawn.config.McpScope mcpScope,
                                              List<DetailRow> github,
                                              dev.incusspawn.command.AgentSessions.Summary summary,
-                                             int wrapWidth) {
+                                             int wrapWidth,
+                                             String spinner) {
         var lines = new ArrayList<Line>();
         var lineStyle = Style.EMPTY.fg(modal.fg()).bg(modal.bg());
         // A label is quieter than its value: the accent is for a key and for where the person is
@@ -346,7 +394,7 @@ public final class InstanceDetailView {
         boolean busy = !info.pendingOp().isEmpty();
         var statusColor = busy ? theme.statusWarning() : isRunning(info) ? theme.statusRunning()
                 : stopped ? theme.statusStopped() : theme.statusWarning();
-        var glyph = busy ? modal.spinner() : isRunning(info) ? Glyphs.RUNNING : stopped ? Glyphs.STOPPED : Glyphs.BETWEEN;
+        var glyph = busy ? spinner : isRunning(info) ? Glyphs.RUNNING : stopped ? Glyphs.STOPPED : Glyphs.BETWEEN;
         lines.add(Line.from(List.of(
                 Span.styled("Status:         ", labelStyle),
                 Span.styled(glyph + " " + (busy ? info.pendingOp() : info.status()),
@@ -393,7 +441,7 @@ public final class InstanceDetailView {
             rows.add(BLANK);
             rows.addAll(github);
         }
-        var sessions = summaryRows(summary, clock.get(), merging, modal.spinner());
+        var sessions = summaryRows(summary, clock.get(), merging, spinner);
         if (!sessions.isEmpty()) {
             rows.add(BLANK);
             rows.addAll(sessions);
