@@ -587,7 +587,7 @@ final class ChatGptRoute {
                     k.equals("refresh_token") ? JqString.of(session.tokens().refreshToken()) : v));
             var body = Buffer.buffer(substituted.build().toJsonString());
             var options = new RequestOptions().setMethod(HttpMethod.POST).setHost(AUTH).setPort(443).setURI("/oauth/token")
-                    .setConnectTimeout(TOKEN_TIMEOUT_MILLIS).setIdleTimeout(TOKEN_TIMEOUT_MILLIS);
+                    .setIdleTimeout(TOKEN_TIMEOUT_MILLIS);
             return proxy.upstream.requestWithAsyncDns(options).compose(upReq -> {
                 proxy.upstream.copyBufferedRequestHeaders(req, upReq, AUTH);
                 upReq.headers().remove("Authorization");
@@ -598,6 +598,9 @@ final class ChatGptRoute {
                 return upReq.send(body).compose(upResp -> {
                             proxy.upstream.throttles.answered(AUTH, upResp.statusCode());
                             return Upstream.readBoundedBody(upResp, MAX_AUTH_RESPONSE_BYTES)
+                                    // A refusal is settled by its status, however large its page: it rotated nothing
+                                    .recover(e -> upResp.statusCode() == 200 ? Future.failedFuture(e)
+                                            : Future.succeededFuture(Buffer.buffer()))
                                     .map(b -> new RefreshAnswer(upResp.statusCode(), b,
                                             upResp.statusCode() == 429 ? Upstream.retryHeaders(upResp.headers()) : List.of()));
                         })
@@ -710,14 +713,10 @@ final class ChatGptRoute {
                 .put("client_id", JqString.of(CODEX_CLIENT_ID))
                 .build().toJsonString());
         var options = new RequestOptions().setMethod(HttpMethod.POST).setHost(AUTH).setPort(443).setURI("/oauth/revoke")
-                .setConnectTimeout(TOKEN_TIMEOUT_MILLIS).setIdleTimeout(TOKEN_TIMEOUT_MILLIS);
+                .setIdleTimeout(TOKEN_TIMEOUT_MILLIS);
         proxy.upstream.requestWithAsyncDns(options)
                 .compose(upReq -> upReq.putHeader("Content-Type", "application/json").send(body))
-                .onSuccess(upResp -> {
-                    proxy.upstream.throttles.answered(AUTH, upResp.statusCode());
-                    // Drain so the pooled HTTP/1.1 connection is returned instead of idling out
-                    upResp.resume();
-                })
+                .onSuccess(upResp -> proxy.upstream.throttles.answered(AUTH, upResp.statusCode()))
                 .onFailure(e -> ProxyLog.warn("Could not revoke a discarded ChatGPT refresh token: " + e.getMessage()));
     }
 
@@ -924,16 +923,18 @@ final class ChatGptRoute {
      * immutable set: a concurrent clear can never leave the mark in a set the map no longer holds.
      */
     private void markRefused(SessionStore.Session<ChatGptSessionStore.Tokens> session) {
-        var key = sessionKey(session);
-        pruneOtherSessions(session.account(), key);
-        refused.compute(key, (k, generations) -> {
+        refused.compute(sessionKey(session), (k, generations) -> {
             var marked = new java.util.HashSet<>(generations == null ? Set.of() : generations);
             marked.add(session.generation());
             return Set.copyOf(marked);
         });
     }
 
-    /** Drops state for superseded session IDs of {@code account}, e.g. after external {@code isx init}. */
+    /**
+     * Drops state for superseded session IDs of {@code account}, e.g. after external {@code isx init}.
+     * Only a refresh calls it, once {@code beginRefresh} confirmed {@code activeKey} is the current
+     * session: a late 401 for an old session must never clear the live one's marks or throttle.
+     */
     private void pruneOtherSessions(String account, String activeKey) {
         var prefix = account + ":";
         refused.keySet().removeIf(k -> k.startsWith(prefix) && !k.equals(activeKey));

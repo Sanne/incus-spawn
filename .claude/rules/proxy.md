@@ -430,7 +430,7 @@ Key design:
   A `206` continues only unencoded, with the remaining `Content-Length` and the first response's own validator (`resumesAt`), whatever `If-Range` got, since some servers ignore it.
   Both rules, the validator (`HttpValidator.strong`) and the whole continuation check (`HttpValidator.continues`), live in `common`, shared with `DownloadCache`, so the two paths cannot drift apart again.
   A connect timeout cut short to fit the budget does not start the domain's backoff (`requestWithAsyncDns`).
-  Plain relays get the same budget with no resume (`RelayWatchdog` in `relayRequest`, #929): counted from the client's last byte, not while its body streams, so uploads are not cut while the client sends.
+  Plain relays get the same budget with no resume (`RelayWatchdog` in `relayRequest` and `relayBuffered`, #929): counted from the client's last byte, not while its body streams, so uploads are not cut while the client sends.
   A bodyless GET, HEAD or OPTIONS whose upstream connection closes before any answer is sent once more on a new request, through the same `prepare` (`Upstream.mayResend`, #1914): an upstream closing an idle pooled connection as the relay sends on it otherwise gives the guest a 502.
   Never resend a request with a body: it has gone and is not held.
   The cache-miss fetch and each redirect hop it follows take the same pool, so they resend on the same rule (`Upstream.closedUnanswered`, #1923), and so does `CachingDownload`'s Range request, at once and not counted as a failed resume (#2094); the cache probes keep their own once-after-connect retry (`retryOnceAfterConnect`).
