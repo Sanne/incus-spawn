@@ -28,6 +28,16 @@ class ByteLinesTest {
         assertEquals(List.of("only"), lines("only\r"));
     }
 
+    @Test
+    void rejectsLinesExceedingMaxLength() throws IOException {
+        try (var lines = new ByteLines(new ByteArrayInputStream("1234567890\n".getBytes(StandardCharsets.US_ASCII)), 8)) {
+            org.junit.jupiter.api.Assertions.assertThrows(IOException.class, lines::next);
+        }
+        try (var lines = new ByteLines(new ByteArrayInputStream("12345678\n".getBytes(StandardCharsets.US_ASCII)), 8)) {
+            assertEquals("12345678", new String(lines.next(), StandardCharsets.US_ASCII));
+        }
+    }
+
     private static List<String> lines(String text) throws IOException {
         var out = new ArrayList<String>();
         try (var lines = new ByteLines(new ByteArrayInputStream(text.getBytes(StandardCharsets.US_ASCII)))) {

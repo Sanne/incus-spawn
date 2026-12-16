@@ -557,11 +557,18 @@ final class Tasks {
      */
     Status await(Task task, int seconds, ToolContext ctx) throws InterruptedException {
         var deadline = System.nanoTime() + seconds * 1_000_000_000L;
+        var waiter = Thread.currentThread();
+        var sleeping = new java.util.concurrent.atomic.AtomicBoolean();
+        ctx.onCancel(() -> {
+            if (sleeping.get()) waiter.interrupt();
+        });
         // An unknown state may still be running: keep waiting rather than return early.
         while (!"done".equals(probe(task.instance(), List.of(task.id())).getOrDefault(task.id(), "done"))
-                && System.nanoTime() < deadline && !ctx.cancelled()) {
+                && !ctx.cancelled()) {
+            long remainingMs = (deadline - System.nanoTime()) / 1_000_000L;
+            if (remainingMs <= 0) break;
             ctx.progress("task " + task.id() + " still running");
-            Thread.sleep(2000);
+            if (!sleepUntilCancel(Math.min(2000L, remainingMs), sleeping, ctx)) break;
         }
         return status(task);
     }
@@ -573,6 +580,11 @@ final class Tasks {
      */
     Map<String, String> awaitAny(List<Task> watched, int seconds, ToolContext ctx) throws InterruptedException {
         var deadline = System.nanoTime() + seconds * 1_000_000_000L;
+        var waiter = Thread.currentThread();
+        var sleeping = new java.util.concurrent.atomic.AtomicBoolean();
+        ctx.onCancel(() -> {
+            if (sleeping.get()) waiter.interrupt();
+        });
         var byInstance = watched.stream().collect(Collectors.groupingBy(Task::instance,
                 LinkedHashMap::new, Collectors.mapping(Task::id, Collectors.toList())));
         while (true) {
@@ -590,9 +602,25 @@ final class Tasks {
             if (Thread.interrupted()) throw new InterruptedException();
             var ordered = new LinkedHashMap<String, String>();
             watched.forEach(t -> ordered.put(t.id(), states.getOrDefault(t.id(), "done")));
-            if (ordered.containsValue("done") || System.nanoTime() >= deadline || ctx.cancelled()) return ordered;
+            long remainingMs = (deadline - System.nanoTime()) / 1_000_000L;
+            if (ordered.containsValue("done") || remainingMs <= 0 || ctx.cancelled()) return ordered;
             ctx.progress(Report.count(watched.size(), "task") + " still running");
-            Thread.sleep(2000);
+            if (!sleepUntilCancel(Math.min(2000L, remainingMs), sleeping, ctx)) return ordered;
+        }
+    }
+
+    private static boolean sleepUntilCancel(long millis, java.util.concurrent.atomic.AtomicBoolean sleeping,
+                                            ToolContext ctx) throws InterruptedException {
+        sleeping.set(true);
+        try {
+            if (ctx.cancelled()) return false;
+            Thread.sleep(millis);
+            return !ctx.cancelled();
+        } catch (InterruptedException e) {
+            if (ctx.cancelled()) return false;
+            throw e;
+        } finally {
+            sleeping.set(false);
         }
     }
 
@@ -1130,17 +1158,54 @@ final class Tasks {
         return "t" + counter.incrementAndGet() + "-" + tag;
     }
 
+    private static final int MAX_CONTROL_OUT = 8 * 1024 * 1024;
+    private static final int MAX_CONTROL_ERR = 64 * 1024;
+
     /** Run a control script in the instance and return its stdout; stdin null for none. */
     String run(String instance, String script, String stdin) {
-        var out = new ByteArrayOutputStream();
-        var err = new ByteArrayOutputStream();
+        // Grows with what the script prints, as most print a few lines: a preallocated ring of
+        // MAX_CONTROL_OUT would cost that much per call, and keeping only a tail would hand the
+        // parsers output whose head (headers, stat records) is gone.
+        var out = new CappedOutput(MAX_CONTROL_OUT);
+        var err = new dev.incusspawn.util.TailBuffer(MAX_CONTROL_ERR);
         InputStream in = stdin == null ? null : new ByteArrayInputStream(stdin.getBytes(StandardCharsets.UTF_8));
         var exit = backend.exec(instance, script, in, out, err);
         if (exit != 0) {
             throw new ToolError(ToolError.Code.UNAVAILABLE, "isx could not run its task control script in " + instance + " (exit " + exit
-                    + "): " + err.toString(StandardCharsets.UTF_8).strip());
+                    + "): " + err.text().strip());
+        }
+        if (out.overflowed) {
+            throw new ToolError(ToolError.Code.UNAVAILABLE, "isx's task control script in " + instance
+                    + " printed more than " + MAX_CONTROL_OUT + " bytes, so its output was not read");
         }
         return out.toString(StandardCharsets.UTF_8);
+    }
+
+    /** Collects up to {@code limit} bytes; past that it drops what it held and keeps nothing more. */
+    private static final class CappedOutput extends ByteArrayOutputStream {
+        private final int limit;
+        private boolean overflowed;
+
+        CappedOutput(int limit) {
+            this.limit = limit;
+        }
+
+        @Override
+        public synchronized void write(int b) {
+            write(new byte[] {(byte) b}, 0, 1);
+        }
+
+        @Override
+        public synchronized void write(byte[] b, int off, int len) {
+            if (overflowed) return;
+            if ((long) count + len > limit) {
+                overflowed = true;
+                buf = new byte[0];
+                count = 0;
+                return;
+            }
+            super.write(b, off, len);
+        }
     }
 
     static Status parse(String out) {

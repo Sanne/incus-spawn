@@ -36,7 +36,7 @@ final class HostToolRunner {
      */
     Result run(McpConfig.HostTool tool, ToolContext ctx) {
         checkInterval(tool);
-        acquireSlot(tool);
+        acquireSlot(tool, ctx);
         boolean executed = false;
         try {
             // Re-check under the slot: another call may have finished between checkInterval()
@@ -73,7 +73,7 @@ final class HostToolRunner {
         }
     }
 
-    private void acquireSlot(McpConfig.HostTool tool) {
+    private void acquireSlot(McpConfig.HostTool tool, ToolContext ctx) {
         var slot = slotFor(tool.name());
         if (tool.minInterval() > 0) {
             if (!slot.tryAcquire()) {
@@ -81,7 +81,28 @@ final class HostToolRunner {
                         + "' is already running; wait for it to finish before calling it again.");
             }
         } else {
-            slot.acquireUninterruptibly();
+            var waiter = Thread.currentThread();
+            var waiting = new java.util.concurrent.atomic.AtomicBoolean(true);
+            ctx.onCancel(() -> {
+                if (waiting.get()) waiter.interrupt();
+            });
+            try {
+                if (ctx.cancelled()) {
+                    throw new ToolError(ToolError.Code.UNAVAILABLE,
+                            "host tool '" + tool.toolName() + "' was cancelled before it started");
+                }
+                slot.acquire();
+            } catch (InterruptedException e) {
+                if (ctx.cancelled()) {
+                    throw new ToolError(ToolError.Code.UNAVAILABLE,
+                            "host tool '" + tool.toolName() + "' was cancelled before it started");
+                }
+                Thread.currentThread().interrupt();
+                throw new ToolError(ToolError.Code.UNAVAILABLE,
+                        "host tool '" + tool.toolName() + "' was interrupted while waiting to run");
+            } finally {
+                waiting.set(false);
+            }
         }
     }
 

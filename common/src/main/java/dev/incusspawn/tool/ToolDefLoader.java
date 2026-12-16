@@ -119,17 +119,20 @@ public class ToolDefLoader {
     private Path projectToolsDir = PROJECT_TOOLS_DIR;
     private List<String> searchPaths;
 
+    /** What a load is filling in; read and written only under this loader's lock. */
     private LayeredDefinitions<YamlToolSetup> defs;
+    /** {@link #defs} once its load finished: never a half-read set of definitions. */
+    private volatile LayeredDefinitions<YamlToolSetup> published;
     private boolean reportWarnings = true;
     /**
      * What the last load held before it read the project's {@code .incus-spawn/tools/}: the
      * trusted definition of each name, for {@link #trustedToolSetups}. Null when it read none.
      */
-    private Map<String, YamlToolSetup> beforeProject;
+    private volatile Map<String, YamlToolSetup> beforeProject;
     // Stored definitions taken as fallbacks from a template a project's own definitions built.
-    private final Set<String> projectFallbacks = new HashSet<>();
-    private List<String> warnings = List.of();
-    private List<LoadFailure> loadFailures = List.of();
+    private final Set<String> projectFallbacks = java.util.Collections.synchronizedSet(new HashSet<>());
+    private volatile List<String> warnings = List.of();
+    private volatile List<LoadFailure> loadFailures = List.of();
 
     /**
      * A tool file the loader skipped: {@code name} is the one it declares, or null when it
@@ -209,7 +212,8 @@ public class ToolDefLoader {
      * on-disk state (e.g. the TUI, or an in-process build) must call this to observe edits
      * to tool YAML — otherwise fingerprints stay frozen at first load.
      */
-    public void reload() {
+    public synchronized void reload() {
+        this.published = null;
         this.defs = null;
         this.beforeProject = null;
         this.projectFallbacks.clear();
@@ -294,7 +298,8 @@ public class ToolDefLoader {
     public Map<String, ToolSetup> trustedToolSetups() {
         var all = allToolSetups();
         var projectLocal = projectLocalToolNames();
-        if (projectLocal.isEmpty()) return all;
+        if (projectLocal.isEmpty()) return java.util.Collections.unmodifiableMap(all);
+        var trustedBefore = beforeProject;
         var result = new LinkedHashMap<String, ToolSetup>();
         for (var entry : all.entrySet()) {
             var name = entry.getKey();
@@ -302,7 +307,7 @@ public class ToolDefLoader {
                 result.put(name, entry.getValue());
                 continue;
             }
-            ToolSetup trusted = beforeProject.get(name);
+            ToolSetup trusted = trustedBefore != null ? trustedBefore.get(name) : null;
             if (trusted == null) {
                 for (var cdi : CDI_TOOLS) {
                     if (cdi.name().equals(name)) {
@@ -313,7 +318,7 @@ public class ToolDefLoader {
             }
             if (trusted != null) result.put(name, trusted);
         }
-        return result;
+        return java.util.Collections.unmodifiableMap(result);
     }
 
     /**
@@ -352,7 +357,7 @@ public class ToolDefLoader {
      * project's own definitions, so the tools it adds may be that project's and count among
      * {@link #projectToolNames()}.
      */
-    public void addFallbacks(Map<String, ToolDef> fallbacks, boolean fromProject) {
+    public synchronized void addFallbacks(Map<String, ToolDef> fallbacks, boolean fromProject) {
         if (fallbacks == null || fallbacks.isEmpty()) return;
         var map = load().defs();
         for (var entry : fallbacks.entrySet()) {
@@ -369,20 +374,30 @@ public class ToolDefLoader {
     }
 
     private LayeredDefinitions<YamlToolSetup> load() {
-        if (defs == null) {
-            defs = new LayeredDefinitions<>("tool");
-            warnings = new ArrayList<>();
-            loadFailures = new ArrayList<>();
-            loadBuiltins();
-            var paths = searchPaths != null ? searchPaths : SpawnConfig.load().getSearchPaths();
-            userAndSearchPathToolDirs(paths).forEach(this::loadFromDirectory);
-            if (projectToolsDir != null && Files.isDirectory(projectToolsDir)) {
-                beforeProject = new LinkedHashMap<>(defs.defs());
-                loadFromDirectory(projectToolsDir);
+        var current = published;
+        if (current != null) return current;
+        synchronized (this) {
+            if (published == null) {
+                var loaded = new LayeredDefinitions<YamlToolSetup>("tool");
+                var loadedWarnings = new ArrayList<String>();
+                var loadedFailures = new ArrayList<LoadFailure>();
+                defs = loaded;
+                warnings = loadedWarnings;
+                loadFailures = loadedFailures;
+                loadBuiltins();
+                var paths = searchPaths != null ? searchPaths : SpawnConfig.load().getSearchPaths();
+                userAndSearchPathToolDirs(paths).forEach(this::loadFromDirectory);
+                if (projectToolsDir != null && Files.isDirectory(projectToolsDir)) {
+                    beforeProject = Map.copyOf(loaded.defs());
+                    loadFromDirectory(projectToolsDir);
+                }
+                warnings = List.copyOf(loadedWarnings);
+                loadFailures = List.copyOf(loadedFailures);
+                if (reportWarnings) warnings.forEach(Warnings::warn);
+                published = loaded;
             }
-            if (reportWarnings) warnings.forEach(Warnings::warn);
+            return published;
         }
-        return defs;
     }
 
     private void loadBuiltins() {

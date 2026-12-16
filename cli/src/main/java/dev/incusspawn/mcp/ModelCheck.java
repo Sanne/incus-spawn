@@ -56,10 +56,10 @@ final class ModelCheck {
         if (model == null) return;
         var key = template + '\0' + backend.effectiveAccount(NAMESPACE, pinned) + '\0' + model;
         if (usable.contains(key)) return;
-        var out = new ByteArrayOutputStream();
-        var err = new ByteArrayOutputStream();
+        var out = new dev.incusspawn.util.TailBuffer(64 * 1024);
+        var err = new dev.incusspawn.util.TailBuffer(64 * 1024);
         var exit = backend.exec(instance, script(model), null, out, err);
-        var refusal = refusal(exit, out.toString(StandardCharsets.UTF_8), err.toString(StandardCharsets.UTF_8));
+        var refusal = refusal(exit, out.text(), err.text());
         if (refusal != null) {
             throw new ToolError(ToolError.Code.REFUSED, "model '" + model + "' cannot be used in " + instance + " with the account its "
                     + "template '" + template + "' uses: " + refusal + ". Leave model unset for the template's own "

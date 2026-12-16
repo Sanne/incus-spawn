@@ -17,9 +17,13 @@ import java.util.function.Consumer;
  */
 public final class LineOutputStream extends OutputStream {
 
+    /** Cap a single buffered line at 1 MiB so binary or minified output without newlines cannot OOM. */
+    public static final int MAX_LINE_BYTES = 1024 * 1024;
+    private static final int SHRINK_THRESHOLD = 64 * 1024;
+
     private final Consumer<String> sink;
     private final boolean keepBlank;
-    private final ByteArrayOutputStream buf = new ByteArrayOutputStream();
+    private ByteArrayOutputStream buf = new ByteArrayOutputStream();
 
     public LineOutputStream(Consumer<String> sink) {
         this(sink, false);
@@ -36,7 +40,7 @@ public final class LineOutputStream extends OutputStream {
         if (b == '\n') {
             if (keepBlank && buf.size() == 0) sink.accept("");
             emit();
-        } else if (b != '\r') {
+        } else if (b != '\r' && buf.size() < MAX_LINE_BYTES) {
             buf.write(b);
         }
     }
@@ -48,32 +52,42 @@ public final class LineOutputStream extends OutputStream {
         for (int i = off; i < end; i++) {
             byte c = b[i];
             if (c == '\r') {
-                if (i > start) buf.write(b, start, i - start);
+                if (i > start) appendBounded(b, start, i - start);
                 start = i + 1;
             } else if (c == '\n') {
                 int runLen = i - start;
                 if (buf.size() == 0) {
                     if (runLen > 0) {
-                        sink.accept(new String(b, start, runLen, StandardCharsets.UTF_8));
+                        sink.accept(new String(b, start, Math.min(runLen, MAX_LINE_BYTES), StandardCharsets.UTF_8));
                     } else if (keepBlank) {
                         sink.accept("");
                     }
                 } else {
-                    if (runLen > 0) buf.write(b, start, runLen);
+                    if (runLen > 0) appendBounded(b, start, runLen);
                     emit();
                 }
                 start = i + 1;
             }
         }
         if (start < end) {
-            buf.write(b, start, end - start);
+            appendBounded(b, start, end - start);
         }
+    }
+
+    private void appendBounded(byte[] b, int off, int len) {
+        int room = MAX_LINE_BYTES - buf.size();
+        if (room > 0) buf.write(b, off, Math.min(len, room));
     }
 
     private void emit() {
         if (buf.size() == 0) return;
-        sink.accept(buf.toString(StandardCharsets.UTF_8));
-        buf.reset();
+        var emitted = buf.toString(StandardCharsets.UTF_8);
+        if (buf.size() > SHRINK_THRESHOLD) {
+            buf = new ByteArrayOutputStream();
+        } else {
+            buf.reset();
+        }
+        sink.accept(emitted);
     }
 
     /** Flush any buffered partial line (a final line with no trailing newline). */
