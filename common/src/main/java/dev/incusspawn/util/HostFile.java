@@ -26,7 +26,9 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
+import java.util.Collection;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
@@ -45,6 +47,10 @@ import java.util.Set;
  *
  * <p>A read never takes "cannot read" for "missing": {@link #readIfPresent} answers empty only
  * when the file is absent, and {@link #isAbsent} is true only then too.
+ *
+ * <p>A delete says why the path is isx's to delete before it can say what goes ({@link #delete}):
+ * inside one of isx's own directories, made by the same code, or for a reason named beside what
+ * isx looked at, which must still be there.
  *
  * <p>Every failure is a {@link Failure}, whose message names the file, says what refused in the
  * person's terms, and, where a command fixes it, gives that command shell-quoted
@@ -502,6 +508,242 @@ public final class HostFile {
             return true;
         } catch (IOException unknown) {
             return false;
+        }
+    }
+
+    /**
+     * Starts a delete of {@code path} (#3194, design/host-files.md "A delete says why the path is
+     * isx's"). The first stage says why it is isx's to delete, so a delete that cannot say does not
+     * compile: {@link Why#insideOwnDirectory()}, {@link Why#madeHere()} or
+     * {@link Why#because(String, Seen)}. A link at the name is deleted itself, never its target.
+     */
+    public static Why delete(Path path) {
+        return new Deletion(path);
+    }
+
+    /** The first stage of a delete: why the path is isx's to delete. */
+    public interface Why {
+        /**
+         * It is in one of isx's own directories, its configuration, cache, state or data
+         * directory, or is one of them. Checked on the real path of the directory it is in, just
+         * before the delete, so a link on the way cannot lead the delete outside; anything else is
+         * refused with a {@link Failure}. Inside the configuration directory this is not enough
+         * for a file isx cannot make again, such as the SSH key: that one says
+         * {@link #because(String, Seen)}.
+         */
+        Delete insideOwnDirectory();
+
+        /**
+         * The same code made it, just before: a temporary or scratch file or directory, a copy a
+         * crash would leave, or a file a flow made and then gave up on. Not checked; the caller's
+         * code is the proof.
+         */
+        Delete madeHere();
+
+        /**
+         * Anything else: {@code why} it is safe, in a person's terms, and {@code seen}, what isx
+         * looked at when it decided ({@link #look}). The entry is deleted only while it is still
+         * that one: anything else at its name, a file made where none was included, is refused with
+         * a {@link Failure} that says {@code why} and that it changed.
+         */
+        Delete because(String why, Seen seen);
+    }
+
+    /** The last stage of a delete: the entry, or the tree under it. */
+    public interface Delete {
+        /**
+         * Deletes the entry at the name: a file, a link, or an empty directory. True when something
+         * was there.
+         */
+        boolean ifPresent() throws Failure;
+
+        /** As {@link #ifPresent}, a failure ignored: for a leftover whose staying is harmless. */
+        default boolean quietly() {
+            try {
+                return ifPresent();
+            } catch (Failure leftOver) {
+                return false;
+            }
+        }
+
+        /**
+         * Deletes the directory tree at the name, leaving each of {@code keep} (absolute and
+         * normalized, spelled the way the path is) with what is under it and the directories that
+         * lead to it. Links are removed, never followed. An entry that cannot go does not stop the
+         * rest; the first failure is thrown at the end.
+         */
+        void tree(Collection<Path> keep) throws Failure;
+
+        default void tree() throws Failure {
+            tree(List.of());
+        }
+
+        /**
+         * As {@link #tree(Collection)}, first giving each directory it deletes its owner's read,
+         * write and search, so a tree unpacked with read-only directories goes too.
+         */
+        void treeGivingOwnerWrite(Collection<Path> keep) throws Failure;
+
+        /** As {@link #tree()}, a failure ignored. */
+        default void treeQuietly() {
+            try {
+                tree();
+            } catch (Failure leftOver) {
+                // best effort
+            }
+        }
+    }
+
+    /**
+     * What was at a name when isx looked, for {@link Why#because}: whether something was, a link or
+     * not, and the file's identity, size and time of change. Equal only when nothing at the name
+     * has changed.
+     */
+    public record Seen(Path path, boolean present, boolean link, Object fileKey, long size, long modifiedNanos) {}
+
+    /** What is at {@code path}'s name now, a link not followed. */
+    public static Seen look(Path path) throws Failure {
+        try {
+            var attributes = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            return new Seen(path, true, attributes.isSymbolicLink(), attributes.fileKey(), attributes.size(),
+                    attributes.lastModifiedTime().to(java.util.concurrent.TimeUnit.NANOSECONDS));
+        } catch (NoSuchFileException absent) {
+            return new Seen(path, false, false, null, 0, 0);
+        } catch (IOException e) {
+            throw failure("look at", path, e);
+        }
+    }
+
+    /** The reason a delete outside isx's own directories gives. */
+    private static final String NOT_OWN = "not isx's own";
+
+    /** The reason a delete of an entry that changed since isx looked gives. */
+    private static final String CHANGED = "changed";
+
+    /**
+     * Isx's own directories, which {@link Why#insideOwnDirectory()} may delete in: the
+     * configuration, cache, state and data directories {@link dev.incusspawn.Environment} names.
+     */
+    static List<Path> ownDirectories() {
+        return List.of(dev.incusspawn.Environment.configDir(), dev.incusspawn.Environment.cacheDir(),
+                dev.incusspawn.Environment.vmStateDir(), dev.incusspawn.Environment.dataDir());
+    }
+
+    /**
+     * Whether {@code path} is in one of {@link #ownDirectories()} or is one: the real path of the
+     * directory it is in, with its own name, lies under one's real path, or is that directory's own
+     * name, a link included. Empty when the directory it is in is not there, so nothing is at its
+     * name to delete.
+     */
+    static Optional<Boolean> inOwnDirectory(Path path) throws IOException {
+        var absolute = path.toAbsolutePath();
+        var name = absolute.getFileName();
+        Path spelled;
+        try {
+            spelled = name == null || name.toString().equals(".") || name.toString().equals("..")
+                    ? absolute.toRealPath()
+                    : absolute.getParent().toRealPath().resolve(name);
+        } catch (NoSuchFileException absent) {
+            return Optional.empty();
+        }
+        for (var own : ownDirectories()) {
+            var ownAbsolute = own.toAbsolutePath();
+            try {
+                if (spelled.equals(ownAbsolute.getParent().toRealPath().resolve(ownAbsolute.getFileName()))) {
+                    return Optional.of(true);
+                }
+                var real = ownAbsolute.toRealPath();
+                // A directory at the root would take in every path
+                if (real.getNameCount() > 0 && spelled.startsWith(real)) return Optional.of(true);
+            } catch (NoSuchFileException absent) {
+                // Nothing is under a directory that is not there
+            }
+        }
+        return Optional.of(false);
+    }
+
+    private static final class Deletion implements Why, Delete {
+        private final Path path;
+        private boolean own;
+        private String why;
+        private Seen seen;
+
+        Deletion(Path path) {
+            this.path = path;
+        }
+
+        @Override public Delete insideOwnDirectory() { own = true; return this; }
+        @Override public Delete madeHere() { return this; }
+
+        @Override
+        public Delete because(String why, Seen seen) {
+            if (why == null || why.isBlank()) throw new IllegalArgumentException("a delete because names why");
+            if (!seen.path().equals(path)) throw new IllegalArgumentException(seen.path() + " is not " + path);
+            this.why = why;
+            this.seen = seen;
+            return this;
+        }
+
+        /** Whether there may be something to delete; refuses what is not isx's to delete. */
+        private boolean allowed() throws Failure {
+            try {
+                if (own) {
+                    var inside = inOwnDirectory(path);
+                    if (inside.isEmpty()) return false;
+                    if (!inside.get()) throw new FileSystemException(path.toString(), null, NOT_OWN);
+                }
+                if (seen != null && !seen.equals(look(path))) {
+                    throw new FileSystemException(path.toString(), null, CHANGED);
+                }
+                return true;
+            } catch (IOException e) {
+                throw deleteFailure(e);
+            }
+        }
+
+        private Failure deleteFailure(IOException e) {
+            if (e instanceof Failure already) return already;
+            var reason = e instanceof FileSystemException fs ? fs.getReason() : null;
+            if (NOT_OWN.equals(reason)) {
+                return new Failure("isx did not delete " + path + ": it is not in isx's own directories.",
+                        path, null, e);
+            }
+            if (CHANGED.equals(reason)) {
+                return new Failure("isx did not delete " + path + ", which it deletes only because " + why
+                        + ": it changed since isx looked at it.", path, null, e);
+            }
+            return failure("delete", path, e);
+        }
+
+        @Override
+        public boolean ifPresent() throws Failure {
+            if (!allowed()) return false;
+            try {
+                return Files.deleteIfExists(path);
+            } catch (IOException e) {
+                throw deleteFailure(e);
+            }
+        }
+
+        @Override
+        public void tree(Collection<Path> keep) throws Failure {
+            tree(keep, false);
+        }
+
+        @Override
+        public void treeGivingOwnerWrite(Collection<Path> keep) throws Failure {
+            tree(keep, true);
+        }
+
+        private void tree(Collection<Path> keep, boolean ownerWrite) throws Failure {
+            if (!allowed()) return;
+            try {
+                if (ownerWrite) dev.incusspawn.FileTrees.deleteGivingOwnerWrite(path, keep);
+                else dev.incusspawn.FileTrees.delete(path, keep);
+            } catch (IOException e) {
+                var file = e instanceof FileSystemException fs && fs.getFile() != null ? Path.of(fs.getFile()) : path;
+                throw failure("delete", file, e);
+            }
         }
     }
 
