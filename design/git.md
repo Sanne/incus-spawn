@@ -252,3 +252,16 @@ Within configured `host-paths`, subdirectories are scanned recursively up to 4 l
 This handles the common case where repos are organized in category subfolders (e.g. `~/Code/java/`, `~/Code/go/`).
 Direct-child matches take priority over nested matches.
 If the same repo name appears in multiple locations, the operation fails with an error instructing the user to add an explicit `repo-paths` entry to disambiguate.
+
+## Auto-remote: added while the branch starts
+A branch adds its `isx://` remotes on a thread of its own, while the instance starts (`AutoRemoteService.addRemotesInBackground`).
+Nothing in the instance needs them: they serve only a later `git fetch` from the host.
+Scanning the code directories and running each `git remote add` in turn takes a visible share of a branch with many matching checkouts.
+The adds run in parallel, up to `AutoRemoteService.PARALLEL_ADDS` at once.
+Each Git config file gets the remote once, by its real path, so a worktree and its checkout never race for one config's lock.
+The branch waits for the remotes before it returns, on success and on failure, and an interrupt does not cut that wait short.
+So the steps that report them come before the shell opens, and a failed branch's cleanup finds every remote that was added.
+The background thread does not report anything itself: the branch reports its steps and warnings in the order the scan found the checkouts.
+When the remotes are not done by then, the branch shows a live step while it waits.
+A failure while adding them is a warning, since a remote is a convenience and must not fail a branch.
+What this gives up: the remote lines come after the start's steps, not before them.

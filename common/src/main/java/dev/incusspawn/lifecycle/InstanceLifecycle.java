@@ -1593,19 +1593,48 @@ public final class InstanceLifecycle {
     public static void integrateWithHost(IncusClient incus, String name, JqValue instance, InstanceType instanceType,
                                          MachineType machineType, SpawnConfig loadedConfig,
                                          Map<String, dev.incusspawn.config.ImageDef> loadedDefs) {
-        var hrJson = instance.path("config").path(Metadata.HOST_RESOURCES).asText("");
-        var hostResources = HostResourceSetup.deserialize(hrJson);
-        if (!hostResources.isEmpty()) {
-            BuildOutput.step("Applying host resources.");
-            HostResourceSetup.applyForInstance(incus, name, hostResources, machineType, instance);
-        }
+        integrateWithHostInBackground(incus, name, instance, instanceType, machineType, loadedConfig, loadedDefs)
+                .finish(BuildOutput.bound());
+    }
 
-        if (instanceType == InstanceType.INSTANCE) {
-            AutoRemoteService.addRemotes(name, instance, loadedConfig, loadedDefs, BuildOutput.bound());
-
-            var buildSourceJson = instance.path("config").path(Metadata.BUILD_SOURCE).asText("");
-            ZmxSocketForward.configureIfShared(incus, name, machineType, buildSourceJson, BuildOutput.bound());
+    /**
+     * As {@link #integrateWithHost(IncusClient, String, JqValue, InstanceType, MachineType, SpawnConfig, Map)},
+     * but the host checkouts' git remotes are added in the background, so the branch can start
+     * meanwhile: the caller {@linkplain AutoRemoteService.Pending#finish finishes} them before it
+     * returns, whether or not it succeeded.
+     */
+    public static AutoRemoteService.Pending integrateWithHostInBackground(IncusClient incus, String name, JqValue instance,
+                                                                         InstanceType instanceType, MachineType machineType,
+                                                                         SpawnConfig loadedConfig,
+                                                                         Map<String, dev.incusspawn.config.ImageDef> loadedDefs) {
+        // First, so the scan of the code directories overlaps the Incus requests below
+        var remotes = instanceType == InstanceType.INSTANCE
+                ? AutoRemoteService.addRemotesInBackground(name, instance, loadedConfig, loadedDefs)
+                : AutoRemoteService.Pending.NONE;
+        try {
+            var hrJson = instance.path("config").path(Metadata.HOST_RESOURCES).asText("");
+            var hostResources = HostResourceSetup.deserialize(hrJson);
+            if (!hostResources.isEmpty()) {
+                BuildOutput.step("Applying host resources.");
+                HostResourceSetup.applyForInstance(incus, name, hostResources, machineType, instance);
+            }
+            if (instanceType == InstanceType.INSTANCE) {
+                var buildSourceJson = instance.path("config").path(Metadata.BUILD_SOURCE).asText("");
+                ZmxSocketForward.configureIfShared(incus, name, machineType, buildSourceJson, BuildOutput.bound());
+            }
+        } catch (RuntimeException | Error e) {
+            // Reported, and finished before a cleanup looks for the remotes; not nested in a step
+            // the failure left live
+            BuildOutput.abandonStep();
+            try {
+                remotes.finish(BuildOutput.bound());
+            } catch (Error finishing) {
+                // The failure being reported is the first one
+                e.addSuppressed(finishing);
+            }
+            throw e;
         }
+        return remotes;
     }
 
     static final String INBOX_DEVICE = "inbox";
