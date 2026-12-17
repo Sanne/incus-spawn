@@ -38,10 +38,12 @@ The app's commits carry its login and noreply address, resolved from the public 
 Issues are opened with the run's own token: one per judgement item and version, one when a `within: series` item's publisher lists a newer series, one when a pinned version's values no longer match what the publisher gives for it (a republished or tampered release, never a silent re-pin; a publisher that cannot be read while the pin is checked fails the run instead, #2261), the kernel's `[upstream] kernel: series <s> is EOL`, and `[upstream] watch failing` from a final `track` job that judges both jobs' results once, after both, so a plan that passed never closes the issue a failed publish is about to open; the next run where both pass closes it.
 The kernel source reads the next major's signed sums file as well once kernel.org publishes it (a missing file is no release yet; one that does not verify fails the run), and an EOL issue of a series no longer pinned or no longer ended is closed by the next run, the retired job's `[kernel] <s> is EOL` title included.
 The `github-asset`, `signed-file`, `rpm-repo`, `apt-repo`, `maven-central`, `jetbrains`, `antigravity` and `model-deprecations` source types download through `fetch` in `lib.sh`, and so does the kernel source's `releases.json` (#2461).
-`fetch` tries a failed download six more times, waiting a second doubling each time, or the `Retry-After` the server names.
-Its waits stay within two minutes in all, and the time a transfer takes does not count, so a large download that drops after minutes is tried again.
+`fetch` tries a failed download again, `FETCH_ATTEMPTS` times in all, waiting a second doubling each time, or the `Retry-After` the server names.
+Its waits stay within `FETCH_WAIT_BUDGET` in all, and the time a transfer takes does not count, so a large download that drops after minutes is tried again.
 Three retries waited seven seconds in all, and Maven Central's rate limit answered all four attempts at a listing with HTTP 429.
-A `Retry-After` past what is left of the two minutes fails the download at once, since curl's own retry would wait out an hour or more.
+Later seven attempts across a minute of waits all met a 429 with no `Retry-After` (#3307), so `FETCH_ATTEMPTS` and `FETCH_WAIT_BUDGET` in `lib.sh` now let the waits double for several minutes.
+A scheduled run loses nothing by waiting, while a failed plan proposes nothing until the next run.
+A `Retry-After` past what is left of the budget fails the download at once, since curl's own retry would wait out an hour or more.
 A download that still fails fails the run.
 A 4xx answer fails at once, unless it is a 403, 408 or 429 or names a `Retry-After`, since asking again cannot change it.
 Maven Central has refused runners with a 403 that cleared, and throttled with a 404 that names a `Retry-After`.

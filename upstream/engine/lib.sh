@@ -131,18 +131,20 @@ closed_issue_exists() {
 }
 
 # fetch <url> <file>: one download, failing loudly. Tests put a curl on PATH that serves fixtures.
-# A failure is tried six more times, waiting a second doubling each time (63 s in all) or the
+# A failure is tried FETCH_ATTEMPTS times in all, waiting a second doubling each time or the
 # Retry-After the server names, while the waits stay within FETCH_WAIT_BUDGET seconds: Maven Central
 # answered a run's listing with four 429s inside the seven seconds that curl's three retries wait
-# (#2461). The budget counts the waits alone, never a transfer, so a large download that drops after
-# minutes is still tried again; curl's --retry-max-time counts the transfers too and would not. A
-# Retry-After past what is left of the budget fails at once (curl's own retry sleeps it out, an hour
-# or more), and a download that still fails fails the run as before. A 4xx answer fails at once,
-# since asking again cannot change it, unless it names a Retry-After or is a 403, 408 or 429: Central
-# has refused runners with a 403 that cleared and throttled with a 404 that names a Retry-After
-# (#1810, #2422). UPSTREAM_FETCH_PAUSE sets the first wait (tests use 0).
-FETCH_ATTEMPTS=7
-FETCH_WAIT_BUDGET=120
+# (#2461), and later with seven 429s and no Retry-After across 63 s of waits (#3307). No single wait
+# is capped: the doubling's last wait is 128 s, and the waits add up to 255 s. The budget counts the
+# waits alone, never a transfer, so a large download that drops after minutes is still tried again;
+# curl's --retry-max-time counts the transfers too and would not. A Retry-After past what is left of
+# the budget fails at once (curl's own retry sleeps it out, an hour or more), and a download that
+# still fails fails the run as before. A 4xx answer fails at once, since asking again cannot change
+# it, unless it names a Retry-After or is a 403, 408 or 429: Central has refused runners with a 403
+# that cleared and throttled with a 404 that names a Retry-After (#1810, #2422).
+# UPSTREAM_FETCH_PAUSE sets the first wait (tests use 0).
+FETCH_ATTEMPTS=9
+FETCH_WAIT_BUDGET=300
 fetch() {
     local attempt=1 pause="${UPSTREAM_FETCH_PAUSE:-1}" waited=0 wait out code after at
     while true; do
