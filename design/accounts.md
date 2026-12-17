@@ -528,6 +528,10 @@ It deletes a credential, so with no terminal it needs `--skip-confirmation`.
 Removing the default makes the first usable account in file order the default (`NamespaceAccounts.remove`), and the first account only when none is usable.
 A new account's name holds up to 128 letters, digits, `_` and `-`, starting with a letter or digit, as a host session's directory needs (`SessionNames`).
 It holds no `.`: config paths are dotted, so `my.work` would be read as nested keys and listed as configured yet given no credential (`CredentialSetup.accountNameProblem`).
+Nor may it differ from a taken name only in case, a rename of the account itself included (#3225).
+macOS's file system does not tell `Work` from `work`, so the two accounts would share one host session, and a rename that changes only the case would delete it.
+The rule holds on every host, so a `config.yaml` carried to a Mac keeps working.
+What it gives up: `Work` and `work` cannot be two accounts on Linux either.
 A ChatGPT or Google account's host session is a file named after the account, so `removeAccount` ends it and `renameAccount` moves it, keeping its id and generation (`SessionStore.move`).
 Left behind, a removed account's refresh token would be served again to a later account of that name.
 `AccountEditCommandsTest` covers the three.

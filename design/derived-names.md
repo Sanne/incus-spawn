@@ -54,5 +54,6 @@ The inventory taken for #3196, with what each site does now.
 
 **Derived from a validated name with a fixed prefix or suffix, or from a full-width hash, so they cannot collide:** account stamps (`Metadata.accountKey`), guest task units (`TaskScripts.unit`), session and preparation cache keys, credential proofs, instance-secret and template locks, and the host-route secret files.
 A name chosen at random, such as an `isx mcp` instance's, does not derive from its input at all.
+An account's host session is a directory named after the account, and account names that differ only in case are refused, so no two accounts share one on macOS (design/accounts.md).
 
-**Collisions this inventory found that need a change of their own** are tracked as issues rather than moved here: a case-insensitive macOS file system merges file names that differ only in case, and a template's build names a temporary instance and a failed one by adding a fixed suffix, which an instance a person named that way can already hold.
+**Collisions this inventory found that need a change of their own** are tracked as issues rather than moved here: a case-insensitive macOS file system merges file names that differ only in case, which the proxy's npm and Maven caches may meet, and a template's build names a temporary instance and a failed one by adding a fixed suffix, which an instance a person named that way can already hold.

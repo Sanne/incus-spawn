@@ -287,6 +287,9 @@ class AccountEditCommandsTest {
         var config = seed(TWO_ACCOUNTS);
         var init = new AccountMenuTest.StubbedInit();
         assertEquals(1, AccountCommand.rename(init, config, "github=personal", "acme"));
+        // A session's directory is named after the account, and macOS does not tell case apart
+        assertEquals(1, AccountCommand.rename(init, config, "github=personal", "Acme"));
+        assertEquals(1, AccountCommand.rename(init, config, "github=personal", "Personal"));
         assertEquals(1, AccountCommand.rename(init, config, "github=personal", "inherit"));
         assertEquals(1, AccountCommand.rename(init, config, "github=personal", "a b"));
         // A dotted name would be read as nested keys: listed, yet given no credential

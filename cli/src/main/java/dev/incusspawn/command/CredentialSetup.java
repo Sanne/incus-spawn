@@ -2238,9 +2238,19 @@ class CredentialSetup {
     /**
      * Why {@code name} cannot be a new account's name among {@code taken}, or {@code ""} when it can.
      * The menus' question and {@code isx account rename} hold names to the same rule.
+     * A name that differs from a taken one only in case is taken too (#3225): an account's
+     * sign-in session is a directory named after it, and macOS's file system does not tell
+     * {@code Work} from {@code work}, so the two would share one session. A rename that changes
+     * only the case is refused for the same reason: on macOS moving the session would delete it.
      */
     static String accountNameProblem(String name, java.util.Set<String> taken) {
         if (taken.contains(name)) return "There is already an account named '" + name + "'.";
+        for (var other : taken) {
+            if (other.equalsIgnoreCase(name)) {
+                return "There is already an account named '" + other
+                        + "', and names that differ only in case count as the same name.";
+            }
+        }
         if (!ACCOUNT_NAME.matcher(name).matches()) return "Use up to 128 letters, digits, '_' or '-', starting with a letter or digit.";
         if (AccountResolver.INHERIT.equals(name)) {
             return "'" + name + "' is reserved: it takes the credential of the isx instance isx runs in.";
