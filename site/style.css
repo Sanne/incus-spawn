@@ -113,7 +113,7 @@
   --bg-soft: #181c22;
   --fg: #e8eaed;
   --fg-muted: #a1a9b3;
-  --fg-subtle: #6f7883;
+  --fg-subtle: #828b96;
   --border: rgba(255, 255, 255, 0.08);
   --border-strong: rgba(255, 255, 255, 0.14);
 
@@ -129,7 +129,7 @@
   --term-bar: #161a20;
   --term-border: rgba(255, 255, 255, 0.09);
   --term-fg: #d7dce2;
-  --term-dim: #6f7883;
+  --term-dim: #858f9b;
 
   --glow: rgba(52, 211, 153, 0.16);
   --shadow-lg: 0 24px 60px -20px rgba(0, 0, 0, 0.7), 0 0 0 1px var(--term-border);
@@ -154,12 +154,12 @@
     --bg-soft: #f1f3f5;
     --fg: #0e1116;
     --fg-muted: #4b5563;
-    --fg-subtle: #7b8490;
+    --fg-subtle: #5c6572;
     --border: rgba(15, 17, 22, 0.08);
     --border-strong: rgba(15, 17, 22, 0.16);
-    --accent: #059669;
-    --accent-strong: #047857;
-    --accent-soft: rgba(5, 150, 105, 0.09);
+    --accent: #047857;
+    --accent-strong: #065f46;
+    --accent-soft: rgba(4, 120, 87, 0.09);
     --accent-ink: #ffffff;
     --code-bg: rgba(15, 17, 22, 0.06);
     --code-fg: #0e1116;
@@ -219,6 +219,36 @@ a:hover {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
   border-radius: 4px;
+}
+
+.skip-link {
+  position: fixed;
+  top: -100px;
+  left: 1rem;
+  z-index: 200;
+  padding: 0.55rem 0.9rem;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.skip-link:focus {
+  top: 0.75rem;
+  color: var(--accent-ink);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 code, kbd, pre {
@@ -1513,7 +1543,7 @@ kbd {
 }
 
 /* Build-time syntax highlighting (render.js), matching the dark terminal palette */
-.docs-content pre .hl-comment { color: #838d9a; }
+.docs-content pre .hl-comment { color: #858f9b; }
 .docs-content pre .hl-key     { color: #6ee7b7; }
 .docs-content pre .hl-str     { color: #d9b56a; }
 .docs-content pre .hl-lit     { color: #b7a9d6; }
@@ -1727,6 +1757,9 @@ kbd {
 .castbox .endcard {
   position: absolute;
   inset: 0;
+  width: 100%;
+  border: none;
+  font: inherit;
   display: none;
   align-items: center;
   justify-content: center;

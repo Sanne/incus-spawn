@@ -20,13 +20,15 @@
   <meta name="twitter:image:alt" content="isx: A safe sandbox for your AI coding agents. Screenshot of the isx terminal UI branching a new instance from a template.">
   <link rel="canonical" href="https://isx.run/docs">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <meta name="theme-color" content="#0b0d10">
+  <meta name="theme-color" content="#0b0d10" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)">
   <link rel="stylesheet" href="/style.css">
   <link rel="preload" href="/vendor/fonts/inter-v20-core.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/vendor/fonts/space-grotesk-v22-core.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/vendor/fonts/jetbrains-mono-v24-core.woff2" as="font" type="font/woff2" crossorigin>
 </head>
 <body>
+<a class="skip-link" href="#main">Skip to content</a>
 
 <nav class="site-nav">
   <div class="nav-inner">
@@ -43,7 +45,7 @@
 
 <div class="docs-container">
 <!-- SIDEBAR -->
-<main class="docs-content">
+<main class="docs-content" id="main">
 <!-- MOBILE_NAV -->
 <!-- README_CONTENT -->
 </main>
@@ -65,28 +67,51 @@
   }
 
   function activateTab(tabs, btn) {
-    tabs.querySelectorAll('.tab-btn').forEach(function(b) { b.classList.remove('active'); });
+    tabs.querySelectorAll('.tab-btn').forEach(function(b) {
+      b.classList.remove('active');
+      b.setAttribute('aria-selected', 'false');
+    });
     tabs.querySelectorAll('.tab-panel').forEach(function(p) { p.classList.remove('active'); });
     btn.classList.add('active');
+    btn.setAttribute('aria-selected', 'true');
     tabs.querySelector('.tab-panel[data-tab-panel="' + btn.dataset.tab + '"]').classList.add('active');
+  }
+
+  function selectAndSync(tabs, btn) {
+    activateTab(tabs, btn);
+    if (tabs.dataset.tabs === 'os') {
+      var clickedOS = btn.dataset.os;
+      document.querySelectorAll('.docs-tabs[data-tabs="os"]').forEach(function(other) {
+        if (other === tabs) return;
+        var match = other.querySelector('.tab-btn[data-os="' + clickedOS + '"]');
+        if (match) activateTab(other, match);
+      });
+    }
   }
 
   var os = detectOS();
 
   document.querySelectorAll('.docs-tabs').forEach(function(tabs) {
-    tabs.querySelectorAll('.tab-btn').forEach(function(btn) {
-      btn.addEventListener('click', function() {
-        activateTab(tabs, btn);
-        if (tabs.dataset.tabs === 'os') {
-          var clickedOS = btn.dataset.os;
-          document.querySelectorAll('.docs-tabs[data-tabs="os"]').forEach(function(other) {
-            if (other === tabs) return;
-            var match = other.querySelector('.tab-btn[data-os="' + clickedOS + '"]');
-            if (match) activateTab(other, match);
-          });
-        }
-      });
+    var btns = Array.prototype.slice.call(tabs.querySelectorAll('.tab-btn'));
+    btns.forEach(function(btn) {
+      btn.addEventListener('click', function() { selectAndSync(tabs, btn); });
     });
+    var list = tabs.querySelector('[role="tablist"]');
+    if (list) {
+      list.addEventListener('keydown', function(e) {
+        var i = btns.indexOf(document.activeElement);
+        if (i < 0) return;
+        var next = i;
+        if (e.key === 'ArrowRight') next = (i + 1) % btns.length;
+        else if (e.key === 'ArrowLeft') next = (i - 1 + btns.length) % btns.length;
+        else if (e.key === 'Home') next = 0;
+        else if (e.key === 'End') next = btns.length - 1;
+        else return;
+        e.preventDefault();
+        btns[next].focus();
+        selectAndSync(tabs, btns[next]);
+      });
+    }
 
     if (tabs.dataset.tabs === 'os') {
       var match = tabs.querySelector('.tab-btn[data-os="' + os + '"]');
@@ -129,37 +154,44 @@ document.querySelectorAll('.docs-drawer-toc a').forEach(function(a) {
 });
 </script>
 <script>
-// Highlight current section in TOC based on scroll position
+// Highlight current section in TOC based on viewport position (rAF-throttled passive scroll)
 (function() {
-  const tocLinks = document.querySelectorAll('.docs-toc a[href^="#"]');
-  const sections = Array.from(tocLinks).map(link => {
-    const id = link.getAttribute('href').substring(1);
-    return document.getElementById(id);
+  var tocLinks = Array.prototype.slice.call(document.querySelectorAll('.docs-toc a[href^="#"]'));
+  if (!tocLinks.length) return;
+  var sections = tocLinks.map(function(link) {
+    return document.getElementById(link.getAttribute('href').substring(1));
   }).filter(Boolean);
+  var pending = false;
 
   function updateActiveSection() {
-    let current = '';
-    const scrollPos = window.scrollY + 100; // offset for sticky nav
-
-    sections.forEach(section => {
-      const sectionTop = section.offsetTop;
-      if (scrollPos >= sectionTop) {
-        current = section.getAttribute('id');
+    pending = false;
+    var current = sections[0] ? sections[0].id : '';
+    var atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4;
+    if (atBottom && sections.length) {
+      current = sections[sections.length - 1].id;
+    } else {
+      for (var i = 0; i < sections.length; i++) {
+        if (sections[i].getBoundingClientRect().top <= 100) current = sections[i].id;
+        else break;
       }
-    });
-
-    tocLinks.forEach(link => {
-      link.classList.remove('active');
-      if (link.getAttribute('href') === '#' + current) {
-        link.classList.add('active');
-      }
+    }
+    tocLinks.forEach(function(link) {
+      var active = link.getAttribute('href') === '#' + current;
+      link.classList.toggle('active', active);
+      if (active) link.setAttribute('aria-current', 'location');
+      else link.removeAttribute('aria-current');
     });
   }
 
-  if (tocLinks.length > 0) {
-    window.addEventListener('scroll', updateActiveSection);
-    updateActiveSection(); // Initial highlight
+  function schedule() {
+    if (pending) return;
+    pending = true;
+    requestAnimationFrame(updateActiveSection);
   }
+
+  window.addEventListener('scroll', schedule, { passive: true });
+  window.addEventListener('resize', schedule, { passive: true });
+  updateActiveSection();
 })();
 </script>
 
