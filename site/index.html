@@ -192,6 +192,16 @@ sudo apt update &amp;&amp; sudo apt install incus-spawn</code></pre>
   and any agent you can install on Linux.
 </p>
 
+<section class="overview" id="overview" aria-labelledby="overview-title">
+  <h2 id="overview-title">How it fits together</h2>
+  <p>
+    Each agent works in a machine branched from a template. Its requests leave through a proxy
+    on your computer, which adds the credentials the machine never holds.
+  </p>
+  <!-- The diagram is site/overview.svg: build.sh puts it in place of the next line. -->
+  <div class="overview-frame" role="region" aria-label="Diagram: how isx fits together" tabindex="0"><!-- overview.svg --></div>
+</section>
+
 <main class="features">
 
   <section class="feature" id="branching">
