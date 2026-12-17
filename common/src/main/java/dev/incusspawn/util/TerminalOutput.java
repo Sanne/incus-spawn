@@ -1,7 +1,9 @@
 package dev.incusspawn.util;
 
 import java.io.PrintStream;
+import java.util.ArrayDeque;
 import java.util.Collection;
+import java.util.Deque;
 import java.util.Iterator;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -97,9 +99,9 @@ public final class TerminalOutput implements Output {
 
     private Block openBlock() {
         return Block.of(msg -> {
-            abandonStep();
+            closeSteps();
             printSuccess(TerminalText.textOf(msg));
-        }, this::abandonStep);
+        }, this::closeSteps);
     }
 
     @Override
@@ -264,6 +266,9 @@ public final class TerminalOutput implements Output {
     private final Object lock = new Object();
     /** The step between {@link #stepStart} and its end; guarded by {@link #lock}. */
     private LiveStep live;
+    /** Steps a nested {@link #stepStart} froze whose own end has not come yet, the latest first;
+     *  guarded by {@link #lock}. */
+    private final Deque<LiveStep> superseded = new ArrayDeque<>();
     private ScheduledExecutorService ticker;
 
     private static final class LiveStep {
@@ -324,7 +329,7 @@ public final class TerminalOutput implements Output {
         var msg = TerminalText.textOf(text);
         msg = safeLines(msg);
         synchronized (lock) {
-            if (live != null) endLocked(live, null);
+            if (live != null) supersedeLocked(live);
             blankLineEnded = false;
             var ansi = BuildOutput.ansi();
             var step = new LiveStep(msg, indent(), ansi, out.get());
@@ -373,7 +378,25 @@ public final class TerminalOutput implements Output {
     @Override
     public void abandonStep() {
         synchronized (lock) {
+            // An exception left every step still open: each is drawn failed here, innermost first,
+            // never later under output that has nothing to do with it
             if (live != null) endLocked(live, null);
+            while (!superseded.isEmpty()) endLocked(superseded.pop(), null);
+        }
+    }
+
+    @Override
+    public void abandonOwnStep() {
+        synchronized (lock) {
+            if (live != null) endLocked(live, null);
+        }
+    }
+
+    /** A block ends: a step still live failed, and the end a superseded step still owes never comes. */
+    private void closeSteps() {
+        synchronized (lock) {
+            if (live != null) endLocked(live, null);
+            superseded.clear();
         }
     }
 
@@ -381,6 +404,13 @@ public final class TerminalOutput implements Output {
         synchronized (lock) {
             var step = live;
             if (step == null) {
+                // A step a nested one superseded: its line is already behind the nested step's,
+                // so only a failure is drawn, as a ✗ line of its own
+                if (!superseded.isEmpty()) {
+                    var outer = superseded.pop();
+                    if (!success) endLocked(outer, null);
+                    return;
+                }
                 // No live step (its start was never printed): still close the line the caller expects.
                 if (success) out.get().println(detail == null ? " done." : " done (" + detail + ").");
                 else out.get().println();
@@ -393,7 +423,7 @@ public final class TerminalOutput implements Output {
     private record Outcome(String detail) {}
 
     /** Stop animating {@code step}, restore the streams and print its final line;
-     *  {@code outcome} null means failed (or superseded by another step). */
+     *  {@code outcome} null means failed. */
     private void endLocked(LiveStep step, Outcome outcome) {
         if (step.animation != null) step.animation.cancel(false);
         if (System.out == step.guardedOut) System.setOut(step.previousOut);
@@ -422,6 +452,20 @@ public final class TerminalOutput implements Output {
             raw.println();
         }
         raw.flush();
+    }
+
+    /**
+     * A step started while {@code step} runs, such as a tool's own step inside a re-derive: {@code step}
+     * did not fail, so its line is frozen as {@link #releaseTerminal} leaves it, never drawn as ✗,
+     * and its own end, when it comes, draws only a failure.
+     */
+    private void supersedeLocked(LiveStep step) {
+        freezeLocked(step);
+        if (step.animation != null) step.animation.cancel(false);
+        if (System.out == step.guardedOut) System.setOut(step.previousOut);
+        if (System.err == step.guardedErr) System.setErr(step.previousErr);
+        live = null;
+        superseded.push(step);
     }
 
     /** Leave the step's line as it is and move below it, so other output can be written. */

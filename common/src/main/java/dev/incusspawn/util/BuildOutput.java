@@ -464,17 +464,20 @@ public final class BuildOutput {
     /**
      * {@code label} as a live step around {@code work}: a ✓ once it returned true, a ✗ when it
      * returned false or threw. What the work reports meanwhile freezes the step's line and is shown
-     * below it; the work must not start a step of its own, which would end this one.
+     * below it; the work must not start a step of its own, since a false return ends only the live step.
      */
     public static boolean liveStep(String label, java.util.function.BooleanSupplier work) {
         stepStart(label);
-        boolean ok = false;
+        boolean ok;
         try {
             ok = work.getAsBoolean();
-        } finally {
-            if (ok) stepDone();
-            else abandonStep();
+        } catch (RuntimeException | Error e) {
+            abandonStep();
+            throw e;
         }
+        // Its own failure: a step around this one goes on, so it stays live
+        if (ok) stepDone();
+        else abandonOwnStep();
         return ok;
     }
 
@@ -523,12 +526,18 @@ public final class BuildOutput {
     }
 
     /**
-     * End a step that is still live as failed, if there is one: a command that stops on an
-     * exception thrown mid-step calls this before reporting it, so the step shows ✗ and the
-     * streams are no longer guarded. A no-op when no step is live.
+     * End a step that is still live as failed, if there is one, and every step it superseded: a
+     * command that stops on an exception thrown mid-step calls this before reporting it, so the
+     * steps the exception left show ✗ there and the streams are no longer guarded. A no-op when
+     * no step is live or owed.
      */
     public static void abandonStep() {
         bound.abandonStep();
+    }
+
+    /** {@link Output#abandonOwnStep}: the live step alone failed, and its code goes on. */
+    public static void abandonOwnStep() {
+        bound.abandonOwnStep();
     }
 
     public static String formatElapsed(long ms) {

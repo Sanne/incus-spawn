@@ -45,4 +45,5 @@ abstract class ForwardingOutput implements Output {
     @Override public void stepBreak() { delegate().stepBreak(); }
     @Override public void releaseTerminal() { delegate().releaseTerminal(); }
     @Override public void abandonStep() { delegate().abandonStep(); }
+    @Override public void abandonOwnStep() { delegate().abandonOwnStep(); }
 }

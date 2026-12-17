@@ -2158,7 +2158,7 @@ class HostSetup {
                 }
                 BuildOutput.step("New " + init.machines() + " use it automatically.");
             } else {
-                BuildOutput.abandonStep();
+                BuildOutput.abandonOwnStep();
                 // The banner prints its lines as given, and the explanation can quote what the command printed
                 var lines = new ArrayList<String>(CowPoolBacking.failureExplanation(create.stderr()).stream()
                         .map(BuildOutput::guestText).toList());

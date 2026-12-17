@@ -29,6 +29,8 @@ Every line under a header is picked without judgement: work that was done is a l
 `success` exists only on `Output.Block` (never as a free-standing `BuildOutput.success`), so a column-2 `  ✓ <bold msg>` close cannot be printed without opening a header or section first; a standalone single-line command with no steps uses `ok()`.
 `stepFail(msg)` is `stepBreak()` and then `msg` as a `stepWarn` under the `✗`.
 `BuildOutput.liveStep(label, work)` runs work that starts no step of its own as a live step: a ✓ when it returns true, a ✗ when it returns false or throws, and what the work prints meanwhile freezes the line and is shown below it.
+A step's work starts no step of its own: a `stepStart` inside a live step freezes the outer line as `… label`, and its late end draws a ✗ when it failed and nothing otherwise (#3299); a re-derive does its work under the step its caller started.
+`abandonStep` is the exception path: it ends the live step and every step it froze, each as a ✗ there; code that fails its own step and goes on, such as a `liveStep` whose work returned false, ends that step alone with `abandonOwnStep`.
 A label is a bare phrase in source, with no `...` and no period: `TerminalOutput` prints `label... done.` on a plain terminal and the spinner and `✓ label` on an ANSI one.
 `StepLabelGateTest` fails on a `step`, `stepStart`, `liveStep`, `ok`, `success`, `note` or `stepFail` call whose last string literal (a `liveStep`'s first argument's) ends in `...` or `…`, or in a period for `stepStart`, `liveStep`, `ok` and `success`.
 
