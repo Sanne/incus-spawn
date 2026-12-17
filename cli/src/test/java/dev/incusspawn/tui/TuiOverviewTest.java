@@ -122,6 +122,8 @@ class TuiOverviewTest {
             }
         };
         tui.eventLogReader = () -> EventLogReader.read(file);
+        // `r` reloads in place, so a test reads what it loaded at once
+        tui.fullReloadRunner = Runnable::run;
         tui.overviewExecutor = reads::add;
         tui.overviewMergeExecutor = merges::add;
         tui.overviewGitHub = (token, pulls) -> Map.of();

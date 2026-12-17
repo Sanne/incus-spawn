@@ -448,13 +448,17 @@ Incus doesn't ping exec sockets, and a pong written from the reader thread would
 Event messages are read with `readMessage()`, which reassembles fragmented frames: the exec path could ignore frame boundaries because its payloads are byte streams, but an event is one JSON document per message.
 
 **A cheap refresh path.**
-`reloadData()` does far more than list instances -- it re-reads every YAML definition, measures pool usage, reads btrfs accounting status (an agent round trip on macOS), and may run a privileged rfer probe -- all on the UI thread.
+`reloadData()` does far more than list instances -- it re-reads every YAML definition, measures pool usage, reads btrfs accounting status (an agent round trip on macOS), and may run a privileged rfer probe.
 Proxy health and macOS appliance-skew checks run off the UI thread on virtual threads and request a repaint only when their result changes.
 They run on every full reload and on every refresh a TUI task asks for, the proxy check at most once per `Tui.PROXY_AUTH_CHECK_INTERVAL_MS`.
 Running `reloadData()` per event would stall the UI during bursts (`isx clean`, a template rebuild's create/rename/delete).
 So events and the TUI's own background tasks (both intermediate pending-operation markers and completion refreshes) drive a *light* refresh: the instance listing and pool usage are fetched on a background thread and merged on the UI thread with the definitions already in memory, reusing the last full reload's disk-accounting results.
 Definitions cannot change because an instance did, and the accounting reads are deliberately on their own cadence ("the privileged read is rare, not per-refresh").
 Full reloads remain on `r` and on TUI re-entry, so `render()` no longer runs `reloadData()`, and a generation counter discards a light result that a full reload overtook.
+A full reload asked for while the TUI draws (`r`, Ctrl+L, a clean that freed space) reads the definitions, the listing, the pool and the accounting status on a background thread, and the tick merges what it read, so the screen stays live meanwhile (#3273).
+A press while one runs is served by it, and light refreshes wait for it, since it reads the listing too.
+The merge, the tool definitions and the rare rfer probe stay on the UI thread: the tool loader is shared, and a key must never find the stamps' fallback tools missing between the two.
+Re-entry after a shell reloads before its first frame, since nothing of the TUI is on screen to keep live.
 What this gives up: after a task such as a destroy, the btrfs accounting status, its repair poll and the referenced-size backfill are read again only on `r` or TUI re-entry.
 
 **Races are closed at the point of action.**
@@ -665,7 +669,7 @@ Two things that looked fine in Ghostty broke in Termius (#1681).
 tamboui sends only the cells that differ from the previous frame, and its first frame is compared with a blank one, so a cell the TUI leaves blank is never sent.
 A terminal that keeps its old contents on entering the alternate screen showed them through those cells, such as the cursor gutter left of each table.
 tamboui clears the screen before its first frame, since 0.7.0 (#597).
-Ctrl+L clears it again in any mode, for output something else wrote over the TUI, after its reload so the screen is not blank meanwhile.
+Ctrl+L clears it again in any mode, for output something else wrote over the TUI, and the next frame redraws the rows on screen while its reload runs.
 tamboui clears again only on resize, so Ctrl+L is still isx's.
 
 **No RGB colour is written unless the terminal proved it reads one.**
