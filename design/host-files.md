@@ -173,22 +173,30 @@ So a delete goes through `HostFile.delete(path)`, whose first stage says why the
 `insideOwnDirectory()` is for a path in isx's configuration, cache, state or data directory, or one of those directories itself.
 It is checked just before the delete on the real path of the directory the path is in, so a link already on the way, or a `..`, cannot lead the delete outside.
 `madeHere()` is for a temporary or scratch file or directory the same code made, which the code beside it proves, so it is not checked.
+The artifact store's copies and the npm cache's tarballs, with their sidecars, say it too, since only their own commit writes them.
+`under(root)` is for an entry of a directory a class keeps for isx, such as a cache's or a store's root, or the records of an integration.
+It is checked on the path's spelling alone, with no file system access: the path must hold no `..` and lie strictly under the root.
+That makes it cheap enough for a cache's eviction, and it holds for a root a test puts anywhere.
 `because(why, seen)` is for anything else, and for a file in isx's directories that isx cannot make again, such as the SSH key.
 It names why the delete is safe, and `seen` is what `HostFile.look` found at the name when isx decided: the entry is deleted only while it is still that one, by its identity, size and time of change.
 A file put in its place since, by a person or another isx, is refused with a `HostFile.Failure` that says why isx meant to delete it and that it changed.
+A file isx wrote outside its own directories, the proxy's systemd unit and its launch agents, takes `because` once its text shows it is still isx's (`ProxyService.deleteWritten`).
+A link at the name, or a file that does not hold the line isx writes, stays, and the uninstall says so.
 
 **A link is deleted itself, never its target.**
 A tree delete removes the links in it and follows none, so nothing outside the tree goes.
 A tree delete keeps what it is told, with the directories that lead to it, which is how `isx clean` and `isx reset` keep a templates checkout (#2666) and a running instance's zmx sessions (#2926).
 
 **A gate keeps new code on it.**
-`HostFileDeleteGateTest` fails a `Files.delete`, `Files.deleteIfExists`, a `FileTrees` delete, a `File`'s delete reached through `toFile()` or a `deleteOnExit` anywhere but in `HostFile`, `FileTrees` and the files its `EXEMPT` map names, each with why.
-Every site that existed before the API is listed there, grouped by what it deletes, and moves to the API by area, so the list only shrinks.
+`HostFileDeleteGateTest` fails a `Files.delete`, `Files.deleteIfExists`, a `FileTrees` delete, a `File`'s delete reached through `toFile()` or a `deleteOnExit` anywhere but in `HostFile` and `FileTrees`.
+It exempts no other file: every site that existed before the API has moved to it.
 Test sources are not read, since a test deletes in a temporary directory of its own.
 
 **What it gives up.**
-The ownership check resolves two real paths per delete, which is why the proxy's cache eviction, deleting at a high rate in a directory it owns, is still exempt.
+The ownership check resolves two real paths per delete, which is why a cache's eviction says `under(root)` instead.
+That form does not notice a link on the way inside the root, and it trusts the caller's word that the root is isx's.
 `madeHere()` is a claim the gate cannot check, so review has to.
 The check and the delete are two steps, so a link that a process able to write in isx's directories puts on the path between them is followed.
 A `seen` compares the entry's identity, size and modification time, so a change that keeps all three, within the time's resolution, is not noticed.
 The gate reads source text, so a `delete()` on a variable holding a `File` reads like any other call and is not seen.
+Nor does it see a delete through Vert.x's file system, which the spool store uses to unlink a file it has just opened.
