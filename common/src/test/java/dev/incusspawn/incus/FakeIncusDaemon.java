@@ -818,11 +818,37 @@ public final class FakeIncusDaemon implements IncusTransport {
     public IncusClient clientReachableWhen(java.util.function.BooleanSupplier up, java.util.function.LongSupplier clock) {
         var api = new IncusApi(this);
         java.util.function.Supplier<IncusApi> connect = () -> up.getAsBoolean() ? api : null;
-        return new IncusClient(connect, connect, () -> "the Incus API did not answer", clock);
+        var client = new IncusClient(connect, connect, () -> "the Incus API did not answer", clock);
+        client.renames = renames;
+        return client;
+    }
+
+    /**
+     * The host-wide rename token every client of this daemon shares, as isx processes on one host
+     * share the file under the lock directory, so tests neither touch that file nor see each other.
+     */
+    private final RenameGeneration renames = new RenameGeneration() {
+        private final java.util.concurrent.atomic.AtomicLong token = new java.util.concurrent.atomic.AtomicLong();
+
+        @Override
+        public String read() {
+            return Long.toString(token.get());
+        }
+
+        @Override
+        public void bump() {
+            token.incrementAndGet();
+        }
+    };
+
+    /** Another isx process's rename or move, as clients of this daemon see it. */
+    public void renamedByAnotherProcess() {
+        renames.bump();
     }
 
     public synchronized IncusClient client() {
         var client = new IncusClient(new IncusApi(this));
+        client.renames = renames;
         if (subvolumeListing != null) client.subvolumeLister = pool -> subvolumeListing;
         client.poolAccounting = new IncusClient.PoolAccounting() {
             @Override

@@ -280,6 +280,7 @@ The agent's settle runs detached, past the host's lock, so the agent holds a loc
 
 **Orphaned subvolumes and dangling records** (#717): `InstanceSubvolumes` compares a btrfs pool's top-level instance subvolumes (names-only parse of `btrfs subvolume list` via `BtrfsUsage.subvolumeList`, anchored at the pool so a guest's nested Incus pool is ignored) with Incus's volumes (all projects, `<project>_<name>` on disk) and instances.
 `IncusClient.scanSubvolumes()` returns the comparison for the CoW pool; `IncusClient.delete` refuses a record whose subvolume is missing (`DanglingRecordException`, before any DELETE), `IncusClient.rename` fails when the record moved but the subvolume did not, and `storageOnDisk(name)` answers the same question for one instance.
+A new path that renames or moves an instance goes through `IncusClient.rename` or `moveToPool`, whose `RenameGeneration` token tells an open delete batch in any isx process to list the pool afresh (#3298).
 `BtrfsUsage.parse` places subvolumes with the same anchored parser, so rfer sizes and the orphan scan agree on names.
 All of it **fails open** when the pool cannot be listed.
 Do not reuse `BtrfsUsage.parse` for this: it drops subvolumes without a qgroup row.

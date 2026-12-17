@@ -3,7 +3,10 @@ package dev.incusspawn.incus;
 import dev.incusspawn.incus.InstanceSubvolumes.Kind;
 import dev.incusspawn.incus.InstanceSubvolumes.Ref;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -286,6 +289,50 @@ class InstanceSubvolumesTest {
             assertThrows(IncusClient.DanglingRecordException.class, () -> client.delete("tpl-x", false));
         }
         assertTrue(client.exists("tpl-x"));
+    }
+
+    @Test
+    void aBatchDeleteAfterAnotherProcessRenamedListsThePoolAfresh() {
+        // isx clean lists tpl-x; an isx build in another process swaps its rebuild in, and the
+        // rename moves the record but leaves the subvolume at tpl-x-rebuilding (#3298).
+        var daemon = new FakeIncusDaemon().container("dev-1", Map.of()).container("tpl-x", Map.of());
+        var client = daemon.client();
+        var current = new AtomicReference<>(listing("dev-1", "tpl-x"));
+        var listings = new AtomicInteger();
+        client.subvolumeLister = pool -> {
+            listings.incrementAndGet();
+            return current.get();
+        };
+
+        try (var batch = client.deleteBatch()) {
+            client.delete("dev-1", false);
+            current.set(listing("tpl-x-rebuilding"));
+            daemon.renamedByAnotherProcess();
+            assertThrows(IncusClient.DanglingRecordException.class, () -> client.delete("tpl-x", false));
+        }
+
+        assertEquals(2, listings.get());
+        assertTrue(client.exists("tpl-x"));
+    }
+
+    @Test
+    void theHostRenameTokenIsSharedThroughItsFile(@TempDir Path dir) throws Exception {
+        var file = dir.resolve("locks/instance-renames");
+        var batch = new RenameGeneration.OnDisk(file);
+        var renamer = new RenameGeneration.OnDisk(file);
+        assertEquals("", batch.read(), "no rename yet");
+
+        renamer.bump();
+        var seen = batch.read();
+        assertNotEquals("", seen);
+        assertEquals(seen, batch.read(), "unchanged until the next rename");
+        renamer.bump();
+        assertNotEquals(seen, batch.read());
+
+        // A token that cannot be read never matches, so the batch lists afresh
+        Files.delete(file);
+        Files.createDirectory(file);
+        assertNotEquals(batch.read(), batch.read());
     }
 
     @Test
