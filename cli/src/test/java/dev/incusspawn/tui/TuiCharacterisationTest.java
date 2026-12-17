@@ -167,6 +167,7 @@ class TuiCharacterisationTest {
         };
         // `r` reloads in place, so a test reads what it loaded at once
         tui.fullReloadRunner = Runnable::run;
+        tui.dialogReader = Runnable::run;
         tui.overviewExecutor = threads("isx-overview");
         tui.overviewMergeExecutor = threads("isx-merge");
         tui.useDefinitions(defs, new ToolDefLoader(List.of()), List.of());

@@ -136,16 +136,20 @@ public class Tui {
     private boolean holdingStatus;
     /** The latest status message that arrived while {@link #holdingStatus}; shown after the next key. */
     private String deferredStatus;
-    private SpawnConfig templateDetailConfig;
-    private final Map<String, Optional<java.nio.file.Path>> templateDetailHostRepoCache = new java.util.HashMap<>();
+    // The host checkouts F3 on a template links its repos to, looked for off the UI thread (#3273)
+    private final java.util.concurrent.atomic.AtomicReference<SpawnConfig> templateDetailConfig =
+            new java.util.concurrent.atomic.AtomicReference<>();
+    // Written by the reads, each answer with the F3 it was looked for in: one begun for an earlier F3 is not shown
+    private final Map<String, HostRepoAnswer> templateDetailHostRepos = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Set<String> templateDetailHostRepoLooking = new java.util.HashSet<>();
+    private volatile long templateDetailSession;
+    private record HostRepoAnswer(long session, Optional<java.nio.file.Path> match) {}
     private final TemplateDetailView templateDetail = new TemplateDetailView(modal, theme,
             new TemplateDetailView.Source() {
                 @Override public Map<String, dev.incusspawn.config.ImageDef> imageDefs() { return imageDefs; }
                 @Override public List<String> autoDeps(List<String> explicitTools) { return instanceActions.collectAutoDeps(explicitTools); }
-                @Override public java.nio.file.Path hostRepoMatch(String cloneUrl) {
-                    if (templateDetailConfig == null) templateDetailConfig = SpawnConfig.load();
-                    return templateDetailHostRepoCache.computeIfAbsent(cloneUrl,
-                            url -> Optional.ofNullable(resolveHostRepoMatch(url, templateDetailConfig))).orElse(null);
+                @Override public Optional<java.nio.file.Path> hostRepoMatch(String cloneUrl) {
+                    return lookForHostRepo(cloneUrl);
                 }
                 @Override public boolean definitionChanged(String template) { return templatesDefChanged.contains(template); }
                 @Override public boolean parentRebuilt(String template) { return templatesParentRebuilt.contains(template); }
@@ -1386,8 +1390,10 @@ public class Tui {
 
         // F3: Show template details
         if (key.isKey(KeyCode.F3)) {
-            templateDetailConfig = null;
-            templateDetailHostRepoCache.clear();
+            templateDetailConfig.set(null);
+            templateDetailHostRepos.clear();
+            templateDetailHostRepoLooking.clear();
+            templateDetailSession++;
             templateDetail.open();
             mode = Mode.TEMPLATE_DETAIL;
             return true;
@@ -1769,24 +1775,41 @@ public class Tui {
         mode = Mode.NEW_TEMPLATE;
     }
 
+    /** What the branch dialog reads off the UI thread before it opens: the source and config.yaml. */
+    private record BranchRead(io.hyperfoil.tools.jjq.value.JqValue source, IncusException failure, SpawnConfig config) {}
+
     private void openBranchModal(String sourceName) {
+        openWhenRead(() -> {
+            SpawnConfig config = null;
+            try {
+                config = SpawnConfig.load();
+            } catch (RuntimeException e) {
+                // The dialog is still worth opening without the account rows
+            }
+            try {
+                // One read of the source serves the defaults and the account rows
+                return new BranchRead(incus.instanceMetadataOrThrow(sourceName), null, config);
+            } catch (IncusException e) {
+                return new BranchRead(null, e, config);
+            }
+        }, read -> showBranchModal(sourceName, read));
+    }
+
+    private void showBranchModal(String sourceName, BranchRead read) {
         branchSourceName = sourceName;
         var suggestedName = suggestBranchName(sourceName);
-        // BranchFlow's own defaults, so the dialog offers what 'isx branch' would do (#869)
-        // One read of the source serves the defaults and the account rows
-        io.hyperfoil.tools.jjq.value.JqValue source;
-        try {
-            source = incus.instanceMetadataOrThrow(sourceName);
-        } catch (IncusException e) {
-            errorMessage = "Cannot reach Incus: " + e.getMessage();
+        if (read.failure() != null) {
+            errorMessage = "Cannot reach Incus: " + read.failure().getMessage();
             mode = Mode.ERROR;
             return;
         }
+        var source = read.source();
         if (source == null) {
             mode = Mode.BROWSE;
             statusMessage = sourceName + " no longer exists";
             return;
         }
+        // BranchFlow's own defaults, so the dialog offers what 'isx branch' would do (#869)
         var defaults = BranchFlow.defaultsFor(sourceName, source, imageDefs);
         var refusal = BranchFlow.vmUnsupportedOnMacOs(sourceName, defaults.machineType());
         if (refusal != null) {
@@ -1795,8 +1818,42 @@ public class Tui {
             return;
         }
         branch = new BranchModal(modal, theme, sourceName, suggestedName, defaults,
-                branchAccountChoicesFor(sourceName, source));
+                branchAccountChoicesFor(sourceName, source, read.config()));
         mode = Mode.BRANCH;
+    }
+
+    /** Runs what a dialog reads before it opens, off the UI thread; tests swap this to open at once. */
+    java.util.concurrent.Executor dialogReader = r -> Thread.ofVirtual().name("tui-dialog-read").start(r);
+
+    /** Bumped by each dialog that reads before it opens: only the latest opens. */
+    private long dialogOpenings;
+
+    /**
+     * Read what a dialog needs off the UI thread, so Incus and config.yaml never freeze a key
+     * (#3273), then open it on the UI thread. It opens only while the screen is still where the key
+     * was pressed and no later dialog was asked for. {@code read} reports its own failures in what it
+     * returns.
+     */
+    private <T> void openWhenRead(java.util.function.Supplier<T> read, java.util.function.Consumer<T> open) {
+        long opening = ++dialogOpenings;
+        var from = mode;
+        dialogReader.execute(() -> {
+            try {
+                var value = read.get();
+                onUiThread.add(() -> {
+                    if (opening == dialogOpenings && mode == from) open.accept(value);
+                });
+            } catch (RuntimeException e) {
+                // A key that opens nothing still says why
+                onUiThread.add(() -> {
+                    if (opening == dialogOpenings && mode == from) statusMessage = "Failed to open the dialog: " + BaseCommand.failure(e);
+                });
+            } finally {
+                needsRepaint.set(true);
+            }
+        });
+        // A reader that ran it already, as the tests' does, opens it now
+        runUiTasks();
     }
 
     private boolean handleBranchEvent(KeyEvent key, TuiRunner tui, TableState tableState) {
@@ -1873,11 +1930,12 @@ public class Tui {
     /** What the open branch dialog's source inherits, or null when it could not be read. */
     private BranchFlow.Inherited branchInherited;
 
-    private BranchAccountChoices branchAccountChoicesFor(String source, io.hyperfoil.tools.jjq.value.JqValue sourceInstance) {
+    private BranchAccountChoices branchAccountChoicesFor(String source, io.hyperfoil.tools.jjq.value.JqValue sourceInstance,
+                                                         SpawnConfig config) {
         List<BranchAccountChoices.Row> rows;
         branchInherited = null;
         try {
-            var config = SpawnConfig.load();
+            if (config == null) throw new IllegalStateException("config.yaml could not be read");
             // The TUI's own loader: a fresh one would re-read the tool definitions from disk.
             var setups = dev.incusspawn.config.AccountSelection.namespaceSetups(config, toolDefLoader);
             var inherited = BranchFlow.inheritedAccounts(sourceInstance, source, imageDefs);
@@ -3067,12 +3125,27 @@ public class Tui {
         return identities;
     }
 
+    /** What the accounts dialog reads off the UI thread before it opens, or why it could not. */
+    private record AccountsRead(SpawnConfig config, Map<String, String> selected,
+                                RuntimeException failure) {}
+
     private void openAccountsModal(String instance, Mode returnTo) {
+        openWhenRead(() -> {
+            try {
+                return new AccountsRead(SpawnConfig.load(), dev.incusspawn.config.AccountSelection.read(incus, instance), null);
+            } catch (RuntimeException e) {
+                return new AccountsRead(null, null, e);
+            }
+        }, read -> showAccountsModal(instance, returnTo, read));
+    }
+
+    private void showAccountsModal(String instance, Mode returnTo, AccountsRead read) {
         List<AccountsModal.Row> rows;
         try {
-            var config = SpawnConfig.load();
+            if (read.failure() != null) throw read.failure();
+            var config = read.config();
             rows = AccountsModal.rowsFor(config, dev.incusspawn.config.AccountSelection.namespaceSetups(config, toolDefLoader),
-                    dev.incusspawn.config.AccountSelection.read(incus, instance));
+                    read.selected());
         } catch (RuntimeException e) {
             statusMessage = "Failed to read the credential accounts: " + e.getMessage();
             return;
@@ -3153,6 +3226,35 @@ public class Tui {
         var parts = new ArrayList<String>();
         changes.forEach((ns, account) -> parts.add(account == null ? ns + " follows the default" : ns + "=" + account));
         return String.join(", ", parts);
+    }
+
+    /**
+     * The host checkout F3 on a template links {@code cloneUrl} to, empty when the host has none,
+     * or null while a read off the UI thread looks for it: config.yaml and the host's git
+     * checkouts. Its answer is shown by the tick.
+     */
+    private Optional<java.nio.file.Path> lookForHostRepo(String cloneUrl) {
+        long session = templateDetailSession;
+        if (templateDetailHostRepoLooking.add(cloneUrl)) {
+            detailFilesReader.execute(() -> {
+                Optional<java.nio.file.Path> found = Optional.empty();
+                try {
+                    var config = templateDetailConfig.updateAndGet(held -> held != null ? held : SpawnConfig.load());
+                    found = Optional.ofNullable(resolveHostRepoMatch(cloneUrl, config));
+                } catch (RuntimeException e) {
+                    // Shown as no checkout, as it was when this ran on the UI thread
+                } finally {
+                    // A read begun for an earlier F3 that ends last must not replace this F3's answer
+                    templateDetailHostRepos.merge(cloneUrl, new HostRepoAnswer(session, found),
+                            (held, read) -> read.session() >= held.session() ? read : held);
+                    // The view keeps the lines it drew while it looked
+                    onUiThread.add(templateDetail::invalidate);
+                    needsRepaint.set(true);
+                }
+            });
+        }
+        var answer = templateDetailHostRepos.get(cloneUrl);
+        return answer != null && answer.session() == session ? answer.match() : null;
     }
 
     private static java.nio.file.Path resolveHostRepoMatch(String cloneUrl, SpawnConfig config) {

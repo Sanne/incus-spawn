@@ -107,7 +107,7 @@ class TemplateDetailViewTest {
             @Override public List<String> autoDeps(List<String> tools) {
                 return tools.contains("claude") ? List.of("node") : List.of();
             }
-            @Override public Path hostRepoMatch(String url) { return null; }
+            @Override public java.util.Optional<Path> hostRepoMatch(String url) { return java.util.Optional.empty(); }
             @Override public boolean definitionChanged(String t) { return defChanged.contains(t); }
             @Override public boolean parentRebuilt(String t) { return false; }
             @Override public String overriddenSource(String t) { return overridden.get(t); }
@@ -338,9 +338,9 @@ class TemplateDetailViewTest {
         var source = new TemplateDetailView.Source() {
             @Override public Map<String, ImageDef> imageDefs() { return defs; }
             @Override public List<String> autoDeps(List<String> tools) { return List.of(); }
-            @Override public Path hostRepoMatch(String url) {
+            @Override public java.util.Optional<Path> hostRepoMatch(String url) {
                 calls.incrementAndGet();
-                return Path.of("/home/me/code/app");
+                return java.util.Optional.of(Path.of("/home/me/code/app"));
             }
             @Override public boolean definitionChanged(String t) { return false; }
             @Override public boolean parentRebuilt(String t) { return false; }
@@ -368,6 +368,31 @@ class TemplateDetailViewTest {
         view.open();
         text(view, NOT_BUILT, 100, 30);
         assertEquals(2, calls.get());
+    }
+
+    /** While the host checkout is looked for off the UI thread the view says so, and shows the answer once told (#3273). */
+    @Test
+    void aHostCheckoutStillLookedForIsShownAsSuchThenAnswered() throws Exception {
+        var defs = defs();
+        var answer = new java.util.concurrent.atomic.AtomicReference<java.util.Optional<Path>>();
+        var source = new TemplateDetailView.Source() {
+            @Override public Map<String, ImageDef> imageDefs() { return defs; }
+            @Override public List<String> autoDeps(List<String> tools) { return List.of(); }
+            @Override public java.util.Optional<Path> hostRepoMatch(String url) { return answer.get(); }
+            @Override public boolean definitionChanged(String t) { return false; }
+            @Override public boolean parentRebuilt(String t) { return false; }
+            @Override public String overriddenSource(String t) { return null; }
+            @Override public String builtFrom(String t) { return null; }
+            @Override public BuildSource buildSource(String t) { return null; }
+            @Override public String currentVersion() { return "1.4.0"; }
+        };
+        var view = new TemplateDetailView(new ModalRenderer(THEME), THEME, source, () -> NOW);
+        view.open();
+        assertTrue(text(view, NOT_BUILT, 100, 30).contains("Looking for a host checkout of it"));
+
+        answer.set(java.util.Optional.of(Path.of("/home/me/code/app")));
+        view.invalidate();
+        assertTrue(text(view, NOT_BUILT, 100, 30).contains("Linked to host repository at /home/me/code/app"));
     }
 
     @Test

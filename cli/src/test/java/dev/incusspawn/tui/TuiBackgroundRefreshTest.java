@@ -403,4 +403,37 @@ class TuiBackgroundRefreshTest {
         tui.handleEvent(TickEvent.of(1), runner);
         assertEquals("Renamed ws to ws2", tui.statusMessage);
     }
+
+    /**
+     * F4 reads the source and config.yaml off the UI thread, then opens the branch dialog; a dialog
+     * whose read lands after the screen moved on is not opened over it (#3273).
+     */
+    @Test
+    void theBranchDialogReadsIncusOffTheUiThread() throws Exception {
+        var daemon = new FakeIncusDaemon()
+                .instance("ws", "container", "Stopped", Map.of(
+                        Metadata.TYPE, "branch", Metadata.PARENT, "tpl-minimal", Metadata.PROFILE, "tpl-minimal"));
+        var reads = new ArrayList<Runnable>();
+        var tui = openTui(daemon, new ArrayList<>(), false);
+        tui.dialogReader = reads::add;
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.TAB), runner);
+        daemon.clearRequests();
+
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.F4), runner);
+        // The key's one request is the existence check every action makes while no event feed is up
+        int onKey = daemon.requests().size();
+        assertEquals(1, reads.size());
+        assertEquals(Tui.Mode.BROWSE, tui.mode(), "the table stays live while it reads");
+        reads.removeFirst().run();
+        assertEquals(onKey + 1, daemon.requests().size(), "the source is read by the reader, not on the UI thread");
+        tui.handleEvent(TickEvent.of(1), runner);
+        assertEquals(Tui.Mode.BRANCH, tui.mode());
+
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.ESCAPE), runner);
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.F4), runner);
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.F3), runner);
+        reads.removeFirst().run();
+        tui.handleEvent(TickEvent.of(2), runner);
+        assertEquals(Tui.Mode.INSTANCE_DETAIL, tui.mode(), "the details opened meanwhile stay");
+    }
 }
