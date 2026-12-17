@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://isx.run/schema/tool.json
 name: idea-backend
-description: JetBrains IntelliJ IDEA Remote Development backend 2026.3.1
+description: JetBrains IntelliJ IDEA Remote Development backend 2026.3.2
 requires:
   - sshd
 
@@ -28,13 +28,13 @@ resources:
     resident: { parameter: memory, plus: 1GiB }
 
 downloads:
-  - url: https://download.jetbrains.com/idea/idea-2026.3.1.tar.gz
-    sha256: 4c7d26bd9241e188f6a419c22d22ce08510fd0a769489573626987bed15ea4f5
+  - url: https://download.jetbrains.com/idea/idea-2026.3.2.tar.gz
+    sha256: c19461659dc07ec581cb4e43b8ad1849a4242bd90b574395187748cc1e879070
     extract: /opt
     extract_in_container: true
     arch: x86_64
-  - url: https://download.jetbrains.com/idea/idea-2026.3.1-aarch64.tar.gz
-    sha256: bef5dfd232464f0d0a872ce520ec473e8a0b16faa9e6ed231610d73d8f58c538
+  - url: https://download.jetbrains.com/idea/idea-2026.3.2-aarch64.tar.gz
+    sha256: 4ab466d8a656d77098e6148545f70e03a62794df356512003b03b73d8620d6a4
     extract: /opt
     extract_in_container: true
     arch: aarch64
