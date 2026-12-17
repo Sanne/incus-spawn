@@ -116,6 +116,7 @@ So `BridgeSubnetCheck` moves the bridge off any route of any table (`ip route sh
 The new subnet is the first free `/24` of the ranges `BridgeSubnetCheck.PREFERRED` lists, the whole of `10.0.0.0/8` among them.
 They lie outside Docker's default address pools, whose unused networks keep their routes, and outside the CGNAT range NetBird and Tailscale use.
 The search reads the routes once and skips each one whole, since a VPN often routes wide parts of `10.0.0.0/8`.
+Each range is searched from its middle up, then its lower half, since home routers hand out the low subnets (`10.0.0.0/24`, `192.168.1.0/24`) and a LAN joined later would clash with a bridge there.
 A default route never counts, an exit node's or a full-tunnel VPN's two `/1` halves included, since any more specific route beats it.
 Only when the preferred ranges are full does it search Docker's default pools, as a last resort (Sanne, #3302).
 A person whose VPN routes all of the preferred ranges can then still finish `isx init`, and the bridge may sit beside Docker's networks, never on a subnet one of them routes.

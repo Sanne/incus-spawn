@@ -511,7 +511,7 @@ class InitPlanTest {
                 .client();
         init.routes = List.of("10.1.0.0/20 dev eth0");
         var plan = init.host().planStorageAndNetwork();
-        assertEquals(List.of("Move the bridge from 10.1.2.1/24 to 172.16.0.1/24, off the route 10.1.0.0/20 dev eth0, and the instances on it"),
+        assertEquals(List.of("Move the bridge from 10.1.2.1/24 to 172.16.128.1/24, off the route 10.1.0.0/20 dev eth0, and the instances on it"),
                 plan.changes().stream().map(InitPlan.Change::what).toList());
         // With every subnet the step would move it to taken, it stops init, and the plan does not call the step done
         var taken = new java.util.ArrayList<>(List.of("10.1.0.0/20 dev eth0"));

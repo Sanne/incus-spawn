@@ -134,7 +134,7 @@ public final class BridgeSubnetCheck {
     }
 
     /**
-     * The first {@code /24} of {@link #SEARCH}, as its gateway {@code x.y.z.1/24}, that no route
+     * The first free {@code /24} of {@link #SEARCH}, each range searched from its middle, as its gateway {@code x.y.z.1/24}, that no route
      * overlaps and that is not the bridge's own; null when routes cover all of them. The routes
      * are read once and merged, so a host whose routes cover most of {@code 10.0.0.0/8} costs no
      * more than one whose routes cover none of it. A route through the bridge counts too: the
@@ -149,21 +149,29 @@ public final class BridgeSubnetCheck {
             if (routeNet != null) taken.add(range(routeNet));
         }
         taken.sort(java.util.Comparator.comparingLong(r -> r[0]));
+        // Each range from its middle up, then its lower half: home routers and other defaults
+        // (10.0.0.0/24, 192.168.1.0/24) sit at the low end, and a LAN joined later would clash
         for (var space : SEARCH) {
             var bounds = range(space);
-            long cursor = bounds[0];
-            for (var r : taken) {
-                if (cursor + SUBNET_SIZE - 1 > bounds[1]) break;
-                if (r[1] < cursor) continue;
-                if (r[0] > cursor + SUBNET_SIZE - 1) break;
-                // Past this route, at the next /24 boundary
-                cursor = Math.max(cursor, (r[1] / SUBNET_SIZE + 1) * SUBNET_SIZE);
-            }
-            if (cursor + SUBNET_SIZE - 1 <= bounds[1]) {
-                return CidrUtils.longToIp(cursor + 1) + "/24";
-            }
+            long middle = bounds[0] + (bounds[1] - bounds[0] + 1) / 2;
+            var found = firstFree(taken, middle, bounds[1]);
+            if (found < 0) found = firstFree(taken, bounds[0], middle - 1);
+            if (found >= 0) return CidrUtils.longToIp(found + 1) + "/24";
         }
         return null;
+    }
+
+    /** The first {@code /24} from {@code low} to {@code high} that no range of {@code taken}, sorted, overlaps; -1 if none. */
+    private static long firstFree(List<long[]> taken, long low, long high) {
+        long cursor = low;
+        for (var r : taken) {
+            if (cursor + SUBNET_SIZE - 1 > high) break;
+            if (r[1] < cursor) continue;
+            if (r[0] > cursor + SUBNET_SIZE - 1) break;
+            // Past this route, at the next /24 boundary
+            cursor = Math.max(cursor, (r[1] / SUBNET_SIZE + 1) * SUBNET_SIZE);
+        }
+        return cursor + SUBNET_SIZE - 1 <= high ? cursor : -1;
     }
 
     /** The first and last address of {@code net}. */
