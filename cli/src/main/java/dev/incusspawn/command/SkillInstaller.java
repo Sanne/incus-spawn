@@ -1,6 +1,7 @@
 package dev.incusspawn.command;
 
 import dev.incusspawn.util.HostFile;
+import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.command.BuildCommand.BuildFailedException;
 import dev.incusspawn.command.BuildTools.ResolvedTool;
 import dev.incusspawn.config.HostResourceSetup;
@@ -27,6 +28,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
+
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.lines;
 
 /** Installs the agent skills a template and its tools declare, fetched on the host. */
 final class SkillInstaller {
@@ -112,7 +117,7 @@ final class SkillInstaller {
         if (resolvedSet.isEmpty() && packs.isEmpty()) return;
         var resolvedNames = new ArrayList<>(resolvedSet);
 
-        try (var skillsGroup = BuildOutput.group("Skills", (resolvedNames.size() + packs.size()) + " to install")) {
+        try (var skillsGroup = BuildOutput.group(TerminalText.literal("Skills"), format("%s to install", TerminalText.number(resolvedNames.size() + packs.size())))) {
             HttpClient http = null;
             var cache = new SkillsCache();
             try {
@@ -120,7 +125,7 @@ final class SkillInstaller {
 
                 for (var source : resolvedNames) {
                     var resolved = source.resolved();
-                    BuildOutput.stepStart(resolved);
+                    BuildOutput.stepStart(line(resolved));
                     Path staging = null;
                     try {
                         Map<String, Path> skills;
@@ -145,7 +150,7 @@ final class SkillInstaller {
                     } catch (IOException | InterruptedException e) {
                         if (e instanceof InterruptedException) Thread.currentThread().interrupt();
                         BuildOutput.stepBreak();
-                        BuildOutput.error("could not fetch skill '" + resolved + "': " + BaseCommand.failure(e));
+                        BuildOutput.error(format("could not fetch skill '%s': %s", line(resolved), lines(BaseCommand.failure(e))));
                         throw new BuildFailedException();
                     } finally {
                         if (staging != null) HostFile.delete(staging).madeHere().treeQuietly();
@@ -209,22 +214,23 @@ final class SkillInstaller {
      */
     private static void installPack(Container container, PinnedSkills.Pack pack, Set<String> names,
             Map<String, PinnedSkills.Pack> installedFrom, PinnedSkills pinnedSkills, HttpClient http) {
-        BuildOutput.stepStart(pack.describe());
+        BuildOutput.stepStart(line(pack.describe()));
         Map<String, Path> fetched;
         try {
             fetched = pinnedSkills.fetch(pack, names.contains(ALL) ? List.of() : names, http);
         } catch (IOException | InterruptedException e) {
             if (e instanceof InterruptedException) Thread.currentThread().interrupt();
             BuildOutput.stepBreak();
-            BuildOutput.error("could not fetch skills from " + pack.describe() + ": " + BaseCommand.failure(e));
+            BuildOutput.error(format("could not fetch skills from %s: %s", line(pack.describe()), lines(BaseCommand.failure(e))));
             throw new BuildFailedException();
         }
         // A name merged with an install-everything declaration of the same pack is still required.
         for (var name : names) {
             if (!name.equals(ALL) && !fetched.containsKey(name)) {
                 BuildOutput.stepBreak();
-                BuildOutput.error("could not fetch skill '" + name + "' from " + pack.describe()
-                        + ": no " + name + "/SKILL.md at commit " + pack.commit());
+                var shown = line(name);
+                BuildOutput.error(format("could not fetch skill '%s' from %s: no %s/SKILL.md at commit %s",
+                        shown, line(pack.describe()), shown, line(pack.commit())));
                 throw new BuildFailedException();
             }
         }
@@ -234,9 +240,9 @@ final class SkillInstaller {
             if (earlier != null) {
                 if (sameContent(earlier, pack)) continue;
                 BuildOutput.stepBreak();
-                BuildOutput.error("skill '" + skill.getKey() + "' is declared from both " + earlier.describe()
-                        + " (" + earlier.commit() + ") and " + pack.describe() + " (" + pack.commit() + ")",
-                        "Pin both declarations to the same release, or drop one.");
+                BuildOutput.error(format("skill '%s' is declared from both %s (%s) and %s (%s)", line(skill.getKey()),
+                                line(earlier.describe()), line(earlier.commit()), line(pack.describe()), line(pack.commit())),
+                        TerminalText.literal("Pin both declarations to the same release, or drop one."));
                 throw new BuildFailedException();
             }
             toPush.put(SKILLS_DIR + "/" + skill.getKey(), skill.getValue());
@@ -248,7 +254,7 @@ final class SkillInstaller {
             container.exec(rm.toArray(String[]::new)).assertSuccess("Failed to replace skills in " + SKILLS_DIR);
             for (var dir : toPush.values()) container.filePushRecursive(dir.toString(), SKILLS_DIR);
         }
-        BuildOutput.stepDone(String.join(", ", fetched.keySet()));
+        BuildOutput.stepDone(line(String.join(", ", fetched.keySet())));
     }
 
     private static boolean sameContent(PinnedSkills.Pack a, PinnedSkills.Pack b) {
@@ -265,7 +271,7 @@ final class SkillInstaller {
         try {
             return HostResourceSetup.confinedSkillSource(def, entry);
         } catch (HostResourceSetup.HostPathOutsideProjectException e) {
-            BuildOutput.error(e.getMessage());
+            BuildOutput.error(lines(e.getMessage()));
             throw new BuildFailedException();
         }
     }
@@ -277,7 +283,7 @@ final class SkillInstaller {
         try {
             return HostResourceSetup.confinedSkillSource(tool, projectTools.root(), entry);
         } catch (HostResourceSetup.HostPathOutsideProjectException e) {
-            BuildOutput.error(e.getMessage());
+            BuildOutput.error(lines(e.getMessage()));
             throw new BuildFailedException();
         }
     }
@@ -286,7 +292,7 @@ final class SkillInstaller {
         try {
             return Path.of(entry).toRealPath().toString();
         } catch (IOException e) {
-            BuildOutput.error("Could not open skill source '" + entry + "': " + BaseCommand.failure(e));
+            BuildOutput.error(format("Could not open skill source '%s': %s", line(entry), lines(BaseCommand.failure(e))));
             throw new BuildFailedException();
         }
     }
@@ -344,8 +350,9 @@ final class SkillInstaller {
         try {
             return resolveSkillSource(entry, repo);
         } catch (IllegalArgumentException e) {
-            BuildOutput.error(e.getMessage() + " (declared by " + source + ").",
-                    "Name it as 'owner/repo@skill-name', or set 'skills.repo' in the " + source + ".");
+            var declarer = line(source);
+            BuildOutput.error(format("%s (declared by %s).", lines(e.getMessage()), declarer),
+                    format("Name it as 'owner/repo@skill-name', or set 'skills.repo' in the %s.", declarer));
             throw new BuildFailedException();
         }
     }

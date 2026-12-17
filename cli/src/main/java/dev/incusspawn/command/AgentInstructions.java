@@ -1,5 +1,6 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.config.AgentContextGenerator;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.tool.GeminiSetup;
@@ -109,9 +110,9 @@ final class AgentInstructions {
                 .assertSuccess("Failed to write the agent instructions");
         for (var line : result.stdout().split("\n")) {
             if (line.startsWith(KEPT)) {
-                BuildOutput.warn("Kept " + line.substring(KEPT.length())
-                                + ", which the template wrote: its agent gets no environment instructions",
-                        "Add them to that file in the template, or remove it there so isx writes its own.");
+                BuildOutput.warn(TerminalText.format("Kept %s, which the template wrote: its agent gets no environment instructions",
+                                TerminalText.line(line.substring(KEPT.length()))),
+                        TerminalText.literal("Add them to that file in the template, or remove it there so isx writes its own."));
             }
         }
     }

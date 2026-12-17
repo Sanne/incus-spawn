@@ -1,5 +1,6 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.RuntimeServices;
 import dev.incusspawn.config.CredentialCheck;
 import dev.incusspawn.config.ImageDef;
@@ -34,6 +35,10 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.lines;
 
 @CommandDefinition(
         name = "branch",
@@ -149,7 +154,7 @@ public class BranchCommand extends BaseCommand {
         }
         if (!IncusClient.hasTerminal()) {
             // The branch is done; only the shell needs a terminal (#1027).
-            BuildOutput.step("isx did not open a shell, since this is not a terminal. From a terminal: isx shell " + name);
+            BuildOutput.step(format("isx did not open a shell, since this is not a terminal. From a terminal: isx shell %s", line(name)));
             return CommandResult.SUCCESS;
         }
 
@@ -211,7 +216,7 @@ public class BranchCommand extends BaseCommand {
         } catch (RuntimeException e) {
             return;
         }
-        DiskHint.lines(usage, instances, stopped).forEach(BuildOutput::note);
+        DiskHint.lines(usage, instances, stopped).forEach(hint -> BuildOutput.note(lines(hint)));
         DiskHint.shown(stamp, usage.level(), now);
     }
 
@@ -291,7 +296,7 @@ public class BranchCommand extends BaseCommand {
             SshKeyManager.ensureKeyPairExists();
             return true;
         } catch (RuntimeException e) {
-            BuildOutput.warn("isx could not make its SSH key, so the ssh_ fields are null: " + e.getMessage());
+            BuildOutput.warn(format("isx could not make its SSH key, so the ssh_ fields are null: %s", lines(e.getMessage())));
             return false;
         }
     }
@@ -309,13 +314,13 @@ public class BranchCommand extends BaseCommand {
     private Created create() {
         var ownerProblem = Metadata.ownerProblem(owner, ownerId);
         if (ownerProblem != null) {
-            BuildOutput.error(ownerProblem);
+            BuildOutput.error(lines(ownerProblem));
             return null;
         }
         if (purpose != null) {
             var purposeProblem = Metadata.purposeProblem(purpose);
             if (purposeProblem != null) {
-                BuildOutput.error("--purpose: " + purposeProblem + ".");
+                BuildOutput.error(format("--purpose: %s.", lines(purposeProblem)));
                 return null;
             }
         }
@@ -325,7 +330,7 @@ public class BranchCommand extends BaseCommand {
         try (var held = TemplateLock.reading(named, BuildOutput.bound())) {
             return create(named);
         } catch (HostLock.HostLockException e) {
-            BuildOutput.error(failure(e));
+            BuildOutput.error(lines(failure(e)));
             return null;
         }
     }
@@ -343,7 +348,7 @@ public class BranchCommand extends BaseCommand {
                 : proxyOnly ? NetworkMode.PROXY_ONLY : NetworkMode.FULL;
         var unreachable = mcpClient ? BranchFlow.mcpClientUnreachable(networkMode) : null;
         if (unreachable != null) {
-            BuildOutput.error(unreachable + "; --mcp-client needs --proxy-only or full network.");
+            BuildOutput.error(format("%s; --mcp-client needs --proxy-only or full network.", lines(unreachable)));
             return null;
         }
         if (gui && noGui) {
@@ -374,17 +379,17 @@ public class BranchCommand extends BaseCommand {
                 }
             } : null, sourceInstance);
         } catch (BranchFlow.BranchException e) {
-            if (!e.reported()) BuildOutput.error(failure(e));
+            if (!e.reported()) BuildOutput.error(lines(failure(e)));
             return null;
         }
 
         RuntimeSetup.RuntimeConfig prefetched;
         McpScope mcpScope = null;
-        try (var block = BuildOutput.branchHeader(OutputFormat.oneLine(name), OutputFormat.oneLine(named))) {
+        try (var block = BuildOutput.branchHeader(line(name), line(named))) {
             try {
                 prefetched = BranchFlow.create(incus, preflight);
             } catch (BranchFlow.BranchException e) {
-                if (!e.reported()) BuildOutput.error(failure(e));
+                if (!e.reported()) BuildOutput.error(lines(failure(e)));
                 return null;
             }
 
@@ -393,7 +398,7 @@ public class BranchCommand extends BaseCommand {
                 McpClientGrant.reportScope(mcpScope);
                 if (!noStart) McpClientGrant.check(incus, name);
             }
-            block.success(name + " ready");
+            block.success(format("%s ready", line(name)));
         }
         return new Created(named, preflight, prefetched, mcpScope);
     }
@@ -424,8 +429,8 @@ public class BranchCommand extends BaseCommand {
         try {
             return setup.askForMissing(needing);
         } catch (Exception e) {
-            BuildOutput.warn("Account setup failed: " + e.getMessage(),
-                    "'isx account add' sets the account up later.");
+            BuildOutput.warn(format("Account setup failed: %s", lines(e.getMessage())),
+                    TerminalText.literal("'isx account add' sets the account up later."));
             // Something may have been written before it failed, and the check says what is still missing
             return true;
         } finally {
@@ -440,13 +445,15 @@ public class BranchCommand extends BaseCommand {
     private JqValue resolveSource(String named) {
         var meta = incus.instanceMetadataOrThrow(named);
         if (meta == null) {
+            var shown = line(named);
             BuildOutput.error(source != null
-                    ? "no template or instance named '" + OutputFormat.oneLine(named) + "' found to branch from."
-                    : "this project's incus-spawn.yaml names '" + OutputFormat.oneLine(named) + "', which is not built.",
-                    source != null ? "Run 'isx list' to see available instances and templates." : "'isx project create " + OutputFormat.oneLine(named) + "' builds it.");
+                    ? format("no template or instance named '%s' found to branch from.", shown)
+                    : format("this project's incus-spawn.yaml names '%s', which is not built.", shown),
+                    source != null ? TerminalText.literal("Run 'isx list' to see available instances and templates.")
+                            : format("'isx project create %s' builds it.", shown));
             return null;
         }
-        if (source == null) BuildOutput.step("Branching from " + named + ", which this project's incus-spawn.yaml names");
+        if (source == null) BuildOutput.step(format("Branching from %s, which this project's incus-spawn.yaml names", line(named)));
         return meta;
     }
 
@@ -473,14 +480,14 @@ public class BranchCommand extends BaseCommand {
      * say ({@code built} is null when it could not), else how to build the first (#1441).
      */
     static void reportNoSource(List<String> built) {
-        var details = new ArrayList<String>();
-        details.add("Usage: isx branch <name> --from <template>");
+        var details = new ArrayList<TerminalText>();
+        details.add(TerminalText.literal("Usage: isx branch <name> --from <template>"));
         if (built != null) {
             details.add(built.isEmpty()
-                    ? "No template is built yet: 'isx build tpl-minimal' builds the base one, and 'isx templates list' lists the others."
-                    : "Built templates: " + String.join(", ", built.stream().map(OutputFormat::oneLine).toList()) + ".");
+                    ? TerminalText.literal("No template is built yet: 'isx build tpl-minimal' builds the base one, and 'isx templates list' lists the others.")
+                    : format("Built templates: %s.", line(String.join(", ", built))));
         }
-        BuildOutput.error("no --from given, and no incus-spawn.yaml (a project's definition) in this directory names a template.",
-                details.toArray(String[]::new));
+        BuildOutput.error(TerminalText.literal("no --from given, and no incus-spawn.yaml (a project's definition) in this directory names a template."),
+                details.toArray(TerminalText[]::new));
     }
 }

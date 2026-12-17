@@ -1,5 +1,6 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Subprocess;
 import org.aesh.command.CommandResult;
@@ -23,7 +24,7 @@ final class LogFollower {
         return switch (outcome) {
             case Subprocess.Outcome.Exited exited -> CommandResult.valueOf(followed(exited.code()));
             case Subprocess.Outcome.FailedToStart f -> {
-                BuildOutput.error(failure + ": " + f.cause().getMessage());
+                BuildOutput.error(TerminalText.format("%s: %s", TerminalText.lines(failure), TerminalText.line(f.cause().getMessage())));
                 yield CommandResult.valueOf(1);
             }
             // Nothing cancels or interrupts this thread; were it, the log was shown until then, and

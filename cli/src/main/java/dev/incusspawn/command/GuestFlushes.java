@@ -6,6 +6,10 @@ import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.OutputFormat;
 
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.lines;
+
 /**
  * A build's package installs without the guest's disk flushes, and the flush that replaces them
  * before the build counts as built (#2861, design/templates.md "Guest flushes in a template build").
@@ -80,7 +84,7 @@ final class GuestFlushes {
         var state = probe.success() ? probe.stdout().strip() : "";
         if (!state.equals("present") && !state.equals("installed")) {
             BuildOutput.stepDone();
-            BuildOutput.note("Package installs flush to disk as usual: " + whyKept(probe, state) + ".");
+            BuildOutput.note(format("Package installs flush to disk as usual: %s.", lines(whyKept(probe, state))));
             return;
         }
         installed = state.equals("installed");
@@ -131,7 +135,7 @@ final class GuestFlushes {
      */
     void restore(java.util.Set<String> requested, String work) {
         if (!dropped) return;
-        BuildOutput.stepStart("Flushing the " + work + " to disk");
+        BuildOutput.stepStart(format("Flushing the %s to disk", line(work)));
         incus.configUnset(container.name(), PRELOAD_KEY);
         dropped = false;
         // A new exec, so without the preload. In a container, syncfs on its root reaches the
@@ -153,9 +157,10 @@ final class GuestFlushes {
         try {
             incus.configUnset(instance, PRELOAD_KEY);
         } catch (RuntimeException e) {
-            BuildOutput.warn("The instance " + OutputFormat.oneLine(instance) + " still skips disk flushes in the"
-                    + " commands isx runs in it, so a host crash can lose what they write.",
-                    "'isx destroy " + OutputFormat.oneLine(instance) + "' deletes it.");
+            var shown = line(instance);
+            BuildOutput.warn(format("The instance %s still skips disk flushes in the"
+                    + " commands isx runs in it, so a host crash can lose what they write.", shown),
+                    format("'isx destroy %s' deletes it.", shown));
         }
     }
 }

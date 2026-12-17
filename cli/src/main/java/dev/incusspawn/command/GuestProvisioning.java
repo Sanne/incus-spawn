@@ -1,5 +1,6 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.incus.GuestExec;
 import io.hyperfoil.tools.jjq.value.JqArray;
 import io.hyperfoil.tools.jjq.value.JqObject;
@@ -42,6 +43,9 @@ import static dev.incusspawn.command.BuildProgress.dnfCommand;
 import static dev.incusspawn.command.BuildProgress.runDnf;
 import static dev.incusspawn.command.BuildProgress.runWithSpinner;
 import static dev.incusspawn.command.BuildProgress.stepFrom;
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.lines;
 
 /**
  * The steps a build runs in its guest: packages and their repos, tool setup, the environment
@@ -149,14 +153,16 @@ public class GuestProvisioning {
         allPackages.removeAll(ancestorPackages);
 
         if (allPackages.isEmpty()) {
-            BuildOutput.ok("All " + totalCount + " packages already installed");
+            BuildOutput.ok(format("All %s packages already installed", TerminalText.number(totalCount)));
             return;
         }
 
         var alreadyInstalled = totalCount - allPackages.size();
-        var pkgDetail = allPackages.size() + " to install"
-                + (alreadyInstalled > 0 ? " (" + alreadyInstalled + " already installed)" : "");
-        try (var group = BuildOutput.group("Packages", pkgDetail)) {
+        var toInstall = TerminalText.number(allPackages.size());
+        var pkgDetail = alreadyInstalled > 0
+                ? format("%s to install (%s already installed)", toInstall, TerminalText.number(alreadyInstalled))
+                : format("%s to install", toInstall);
+        try (var group = BuildOutput.group(TerminalText.literal("Packages"), pkgDetail)) {
             BuildOutput.list(allPackages);
             var rest = new ArrayList<String>(List.of("install", "-y"));
             rest.addAll(allPackages);
@@ -213,12 +219,11 @@ public class GuestProvisioning {
         }
         for (var key : allRepos) {
             if (key.name() == null) {
-                BuildOutput.warn(key.type() == null ? "A package_repos entry is skipped: it sets neither a name nor a type."
-                        : "A package_repos entry of type '" + OutputFormat.oneLine(key.type())
-                                + "' is skipped: it does not set a name.",
-                        key.type() == null
+                BuildOutput.warn(key.type() == null ? TerminalText.literal("A package_repos entry is skipped: it sets neither a name nor a type.")
+                        : format("A package_repos entry of type '%s' is skipped: it does not set a name.", line(key.type())),
+                        TerminalText.literal(key.type() == null
                                 ? "Give it the repository's name and the type copr in the template or tool that declares it."
-                                : "Give it the repository's name in the template or tool that declares it.");
+                                : "Give it the repository's name in the template or tool that declares it."));
                 continue;
             }
             // A template, project-local included, names its repositories: shown as text (#1610).
@@ -229,10 +234,10 @@ public class GuestProvisioning {
                         state -> state.set(0, stepFrom(
                                 container.exec("dnf", "copr", "enable", "-y", key.name()))));
                 default -> BuildOutput.warn(key.type() == null
-                        ? "The package repository " + shownName + " is skipped: it does not set a type."
-                        : "The package repository " + shownName + " is skipped: its type '"
-                                + OutputFormat.oneLine(key.type()) + "' is not one isx knows.",
-                        "Set its type to copr, the one type isx enables, in the template or tool that declares it.");
+                        ? format("The package repository %s is skipped: it does not set a type.", line(shownName))
+                        : format("The package repository %s is skipped: its type '%s' is not one isx knows.",
+                                line(shownName), line(key.type())),
+                        TerminalText.literal("Set its type to copr, the one type isx enables, in the template or tool that declares it."));
             }
         }
     }
@@ -281,8 +286,8 @@ public class GuestProvisioning {
         var baked = new java.util.LinkedHashSet<String>();
         if (tools.isEmpty()) return baked;
         var names = tools.stream().map(ResolvedTool::name).toList();
-        try (var group = BuildOutput.group("Tools", String.join(", ", names))) {
-            for (var added : resolution.autoAdded()) BuildOutput.note(added.note());
+        try (var group = BuildOutput.group(TerminalText.literal("Tools"), line(String.join(", ", names)))) {
+            for (var added : resolution.autoAdded()) BuildOutput.note(lines(added.note()));
             for (var resolved : tools) {
                 if (resolved.reconfigureOnly()) {
                     resolved.setup().reconfigure(container, resolved.parameters(), accountSelection);
@@ -438,21 +443,24 @@ public class GuestProvisioning {
             RepoRemotes.fill(container, login);
         } catch (IncusException e) {
             // A recorded clone that is no longer a Git work tree, say: the remote is optional, so is this
-            BuildOutput.warn("Could not set the remotes whose URL names the GitHub account's login",
-                    OutputFormat.oneLine(e.getMessage()));
+            BuildOutput.warn(TerminalText.literal("Could not set the remotes whose URL names the GitHub account's login"),
+                    line(e.getMessage()));
             return;
         }
         if (login != null) return;
         var names = remotes.stream().map(r -> "'" + r.name() + "' in " + r.path()).distinct().toList();
-        String[] advice;
-        if (gh == null) advice = new String[] {"The gh tool gives a template a GitHub account: add it to the template."};
-        else if (lookupFailure != null) advice = new String[] {lookupFailure + ".", "Rebuilding the template fills it in once GitHub answers."};
-        else advice = new String[] {"A GitHub account with a token gives the login: 'isx account add github' sets one up.",
-                "Each branch then gets the login the next time isx branches it, opens a shell in it or runs a command in it."};
-        var why = gh == null ? "This template has no gh tool to read a GitHub login with"
-                : "This build could not read the GitHub account's login";
-        BuildOutput.warn(why + ", so the URL still holds " + RepoRemotes.LOGIN
-                + " and names no repository: remote " + String.join(", ", names), advice);
+        TerminalText[] advice;
+        if (gh == null) advice = new TerminalText[] {TerminalText.literal("The gh tool gives a template a GitHub account: add it to the template.")};
+        else if (lookupFailure != null) advice = new TerminalText[] {format("%s.", lines(lookupFailure)),
+                TerminalText.literal("Rebuilding the template fills it in once GitHub answers.")};
+        else advice = new TerminalText[] {TerminalText.literal("A GitHub account with a token gives the login: 'isx account add github' sets one up."),
+                TerminalText.literal("Each branch then gets the login the next time isx branches it, opens a shell in it or runs a command in it.")};
+        BuildOutput.warn(format(gh == null
+                        ? "This template has no gh tool to read a GitHub login with, so the URL still holds "
+                                + RepoRemotes.LOGIN + " and names no repository: remote %s"
+                        : "This build could not read the GitHub account's login, so the URL still holds "
+                                + RepoRemotes.LOGIN + " and names no repository: remote %s",
+                line(String.join(", ", names))), advice);
     }
 
     static final String AGENTUSER_HOME = "/home/agentuser";
@@ -488,11 +496,11 @@ public class GuestProvisioning {
      * bind them in the template: {@code isx-trust} in a branch binds that branch alone.
      */
     static void warnLeftUnbound(String where, List<String> runtimes, String rebind) {
-        BuildOutput.warn((runtimes.size() == 1 ? "isx-trust left a runtime unbound "
-                        : "isx-trust left " + runtimes.size() + " runtimes unbound ")
-                        + where + ": " + String.join("; ", runtimes),
-                "A runtime left unbound does not trust the isx CA, so its HTTPS calls through the proxy fail."
-                        + " Fix the cause, then " + rebind + "; isx-trust in a branch binds that branch alone.");
+        var unbound = runtimes.size() == 1 ? TerminalText.literal("a runtime")
+                : format("%s runtimes", TerminalText.number(runtimes.size()));
+        BuildOutput.warn(format("isx-trust left %s unbound %s: %s", unbound, line(where), line(String.join("; ", runtimes))),
+                format("A runtime left unbound does not trust the isx CA, so its HTTPS calls through the proxy fail."
+                        + " Fix the cause, then %s; isx-trust in a branch binds that branch alone.", line(rebind)));
     }
 
     /**
@@ -676,9 +684,9 @@ public class GuestProvisioning {
                 if (!named.isEmpty()) warnLeftUnbound(where, named, "build the template again");
                 return;
             }
-            BuildOutput.warn("isx-trust failed " + where + " (exit status " + run.exitCode() + "): "
-                            + BuildProgress.lastNonEmptyLine(BuildProgress.combinedOutput(run)),
-                    "A JDK there may not trust the isx CA; run sudo isx-trust in a branch.");
+            BuildOutput.warn(format("isx-trust failed %s (exit status %s): %s", line(where), TerminalText.number(run.exitCode()),
+                            TerminalText.guest(BuildProgress.lastNonEmptyLine(BuildProgress.combinedOutput(run)))),
+                    TerminalText.literal("A JDK there may not trust the isx CA; run sudo isx-trust in a branch."));
         }
     }
 
@@ -892,8 +900,8 @@ public class GuestProvisioning {
         var path = AntigravitySetup.SETTINGS_PATH;
         var read = container.sh("[ ! -f " + path + " ] || cat " + path);
         if (!read.success()) {
-            BuildOutput.warn("Antigravity CLI may ask whether to trust the template's repositories:"
-                    + " could not read " + path);
+            BuildOutput.warn(format("Antigravity CLI may ask whether to trust the template's repositories:"
+                    + " could not read %s", line(path)));
             return;
         }
         if (read.stdout().isBlank()) return;
@@ -904,8 +912,8 @@ public class GuestProvisioning {
             container.writeFile(path, updated);
             container.chown(path, "agentuser:agentuser");
         } catch (Exception e) {
-            BuildOutput.warn("Antigravity CLI may ask whether to trust the template's repositories:"
-                    + " could not update " + path, BaseCommand.failure(e));
+            BuildOutput.warn(format("Antigravity CLI may ask whether to trust the template's repositories:"
+                    + " could not update %s", line(path)), lines(BaseCommand.failure(e)));
         }
     }
 
@@ -929,8 +937,8 @@ public class GuestProvisioning {
             container.writeFile(CLAUDE_JSON_PATH, updated);
             container.chown(CLAUDE_JSON_PATH, "agentuser:agentuser");
         } catch (Exception e) {
-            BuildOutput.warn("Claude Code may ask at launch whether to keep its new autocompact default:"
-                    + " could not update " + CLAUDE_JSON_PATH, BaseCommand.failure(e));
+            BuildOutput.warn(TerminalText.literal("Claude Code may ask at launch whether to keep its new autocompact default:"
+                    + " could not update " + CLAUDE_JSON_PATH), lines(BaseCommand.failure(e)));
         }
     }
 
@@ -1013,8 +1021,8 @@ public class GuestProvisioning {
             container.writeFile(CLAUDE_JSON_PATH, updatedJson);
             container.chown(CLAUDE_JSON_PATH, "agentuser:agentuser");
         } catch (Exception e) {
-            BuildOutput.warn("Claude Code may ask whether to trust the template's repositories:"
-                    + " could not update " + CLAUDE_JSON_PATH, BaseCommand.failure(e));
+            BuildOutput.warn(TerminalText.literal("Claude Code may ask whether to trust the template's repositories:"
+                    + " could not update " + CLAUDE_JSON_PATH), lines(BaseCommand.failure(e)));
         }
     }
 

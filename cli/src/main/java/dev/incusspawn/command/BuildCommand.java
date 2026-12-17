@@ -1,6 +1,7 @@
 package dev.incusspawn.command;
 
 import dev.incusspawn.util.HostFile;
+import dev.incusspawn.util.TerminalText;
 import io.hyperfoil.tools.jjq.value.JqValue;
 import dev.incusspawn.BuildInfo;
 import dev.incusspawn.ClientLog;
@@ -101,6 +102,9 @@ import static dev.incusspawn.command.GuestProvisioning.warnDnfCacheUnavailable;
 import static dev.incusspawn.command.GuestProvisioning.writeAgentContext;
 import static dev.incusspawn.command.GuestProvisioning.writeEnvFile;
 import static dev.incusspawn.command.SkillInstaller.installSkills;
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.lines;
 
 
 @CommandDefinition(
@@ -154,12 +158,12 @@ public class BuildCommand extends BaseCommand {
      * the user declined. When there is no interactive console the prompt is
      * skipped and {@code true} is returned (non-interactive CI behaviour).
      */
-    private boolean confirm(String prompt, String unchanged) {
+    private boolean confirm(String prompt, TerminalText unchanged) {
         if (yes) return true;
         var prompts = prompts();
         if (prompts == null) return true;
         if (!askYesNo(prompts, prompt, false)) {
-            BuildOutput.step("Cancelled. " + unchanged);
+            BuildOutput.step(format("Cancelled. %s", unchanged));
             return false;
         }
         return true;
@@ -205,7 +209,7 @@ public class BuildCommand extends BaseCommand {
     static boolean reportUnbuildableName(String name) {
         var problem = templateNameProblem(name);
         if (problem == null) return false;
-        BuildOutput.error("'" + shown(name) + "' " + problem + ".", "Rename the template.");
+        BuildOutput.error(format("'%s' %s.", line(name), lines(problem)), TerminalText.literal("Rename the template."));
         return true;
     }
 
@@ -234,9 +238,10 @@ public class BuildCommand extends BaseCommand {
      */
     static boolean reportNameHeld(String template, String name, io.hyperfoil.tools.jjq.value.JqValue holder) {
         if (holder == null || Metadata.madeByBuild(name, key -> holder.path("config").pathText(key, null))) return false;
-        BuildOutput.error("The instance " + shown(name) + " has the name isx works under to build " + shown(template)
-                        + ", and isx did not make it there.",
-                "Rename it, or 'isx destroy " + shown(name) + "' if you no longer need it, then try again.");
+        var shown = line(name);
+        BuildOutput.error(format("The instance %s has the name isx works under to build %s, and isx did not make it there.",
+                        shown, line(template)),
+                format("Rename it, or 'isx destroy %s' if you no longer need it, then try again.", shown));
         return true;
     }
     private static final String INBOX_FAILURE_PATH = "/home/agentuser/inbox/BUILD_FAILURE.txt";
@@ -330,10 +335,10 @@ public class BuildCommand extends BaseCommand {
             // The build's thread got there first: its report stands, and the exit waits for it
             if (!build.failure().awaitOtherOwner(FAILURE_HANDLING_WAIT)) {
                 // The build's thread may have renamed it part way, so both names are given
-                var name = shown(build.canonicalName());
-                BuildOutput.warn("isx is exiting before it has finished keeping the failed build of " + name + ".",
-                        "It may be left as " + shown(build.tempName()) + " or as " + name + "-failed-build: 'isx list' shows which,"
-                                + " and 'isx destroy <name>' deletes it.");
+                var name = line(build.canonicalName());
+                BuildOutput.warn(format("isx is exiting before it has finished keeping the failed build of %s.", name),
+                        format("It may be left as %s or as %s-failed-build: 'isx list' shows which,"
+                                + " and 'isx destroy <name>' deletes it.", line(build.tempName()), name));
             }
         }
     }
@@ -356,16 +361,17 @@ public class BuildCommand extends BaseCommand {
         log.close();
         var lines = log.lines();
         if (lines.isEmpty()) return;
-        var shownLines = new ArrayList<String>(lines.size() + 3);
+        var shownLines = new ArrayList<TerminalText>(lines.size() + 3);
         var saved = log.savedFile();
-        var kept = saved == null ? "" : ", also kept in " + shown(saved);
-        shownLines.addAll(List.of("", "Commands the definitions ran" + kept + ":", ""));
-        shownLines.addAll(lines);
-        BuildOutput.frame(shownLines.toArray(String[]::new));
+        var empty = TerminalText.literal("");
+        shownLines.addAll(List.of(empty, saved == null ? TerminalText.literal("Commands the definitions ran:")
+                : format("Commands the definitions ran, also kept in %s:", line(saved)), empty));
+        for (var logged : lines) shownLines.add(TerminalText.guest(logged));
+        BuildOutput.frame(shownLines.toArray(TerminalText[]::new));
     }
 
     private void buildDone(Output.Block block, String name) {
-        block.success(name + " built");
+        block.success(format("%s built", line(name)));
     }
 
     /** The Incus a build talks to; a test's build answers its own. */
@@ -418,16 +424,16 @@ public class BuildCommand extends BaseCommand {
             var toolConflicts = toolDefLoader.conflicts();
             if (!loaded.conflicts().isEmpty() || !toolConflicts.isEmpty()) {
                 // A blank detail between conflicts, as the blank line between them was
-                var messages = new ArrayList<String>();
+                var messages = new ArrayList<TerminalText>();
                 for (var conflict : loaded.conflicts()) {
-                    if (!messages.isEmpty()) messages.add("");
-                    messages.addAll(conflict.message().lines().toList());
+                    if (!messages.isEmpty()) messages.add(TerminalText.literal(""));
+                    conflict.message().lines().forEach(said -> messages.add(line(said)));
                 }
                 for (var conflict : toolConflicts) {
-                    if (!messages.isEmpty()) messages.add("");
-                    messages.addAll(conflict.message().lines().toList());
+                    if (!messages.isEmpty()) messages.add(TerminalText.literal(""));
+                    conflict.message().lines().forEach(said -> messages.add(line(said)));
                 }
-                BuildOutput.error("Cannot build: definitions have conflicting names.", messages.toArray(String[]::new));
+                BuildOutput.error(TerminalText.literal("Cannot build: definitions have conflicting names."), messages.toArray(TerminalText[]::new));
                 return CommandResult.valueOf(1);
             }
             // A definition that failed to parse, or whose name or parent no instance can have, was
@@ -471,9 +477,10 @@ public class BuildCommand extends BaseCommand {
             return CommandResult.valueOf(1);
         }
         if (withParents || withDescendants) {
-            var flag = withParents ? "--with-parents" : "--with-descendants";
             if (names.isEmpty()) {
-                BuildOutput.error(flag + " needs a template to start from.", "Usage: isx build <template-name>... " + flag);
+                var flag = TerminalText.literal(withParents ? "--with-parents" : "--with-descendants");
+                BuildOutput.error(format("%s needs a template to start from.", flag),
+                        format("Usage: isx build <template-name>... %s", flag));
                 return CommandResult.valueOf(1);
             }
             if (refuseMissingDefinitions(names, defs)) return CommandResult.valueOf(1);
@@ -497,9 +504,9 @@ public class BuildCommand extends BaseCommand {
         }
 
         if (names.isEmpty()) {
-            BuildOutput.error("give the name of a template to build.",
-                    "Usage: isx build <template>...  or  isx build --all",
-                    "Defined templates: " + String.join(", ", defs.keySet()));
+            BuildOutput.error(TerminalText.literal("give the name of a template to build."),
+                    TerminalText.literal("Usage: isx build <template>...  or  isx build --all"),
+                    format("Defined templates: %s", line(String.join(", ", defs.keySet()))));
             return CommandResult.valueOf(1);
         }
 
@@ -547,8 +554,8 @@ public class BuildCommand extends BaseCommand {
         }
         if (missing.isEmpty()) return false;
         for (var why : missing) {
-            BuildOutput.error("Cannot build " + shown(why.template()) + ": no definition of that name is loaded",
-                    "It was built from a definition that is not here: " + why.reason() + ".", why.advice());
+            BuildOutput.error(format("Cannot build %s: no definition of that name is loaded", line(why.template())),
+                    format("It was built from a definition that is not here: %s.", lines(why.reason())), lines(why.advice()));
         }
         // Any unknown name among the others is named too; a list with either builds nothing
         var built = missing.stream().map(MissingDefinition::template).collect(Collectors.toSet());
@@ -563,9 +570,9 @@ public class BuildCommand extends BaseCommand {
     private static List<ImageDef> definitionsOf(List<String> names, Map<String, ImageDef> defs) {
         var unknown = names.stream().filter(n -> !defs.containsKey(n)).toList();
         if (unknown.isEmpty()) return names.stream().map(defs::get).toList();
-        BuildOutput.error((unknown.size() == 1 ? "no template named " : "no templates named ")
-                        + shown(OutputFormat.andList(unknown)) + (unknown.size() == 1 ? " is" : " are") + " defined.",
-                "Defined templates: " + String.join(", ", defs.keySet()));
+        BuildOutput.error(format(unknown.size() == 1 ? "no template named %s is defined." : "no templates named %s are defined.",
+                        line(OutputFormat.andList(unknown))),
+                format("Defined templates: %s", line(String.join(", ", defs.keySet()))));
         return null;
     }
 
@@ -617,7 +624,7 @@ public class BuildCommand extends BaseCommand {
         // A batch never reaches build(), whose check this is (#2789)
         requireProxyIfIntercepted();
 
-        if (!confirmBatch(outdatedOnly ? "Out of date, to rebuild: " : "Will rebuild, in this order: ",
+        if (!confirmBatch(TerminalText.literal(outdatedOnly ? "Out of date, to rebuild: " : "Will rebuild, in this order: "),
                 templatesToRebuild, defs)) return;
         if (askAfter) warnUnbranchable(templatesToRebuild, defs);
 
@@ -628,20 +635,20 @@ public class BuildCommand extends BaseCommand {
      * Ask once for a whole batch, after showing everything a per-template prompt would have:
      * which images exist and will be replaced, and which tools their rebuild drops (#911).
      */
-    private boolean confirmBatch(String heading, List<String> templates, Map<String, ImageDef> defs) {
-        BuildOutput.step(heading + String.join(", ", templates));
+    private boolean confirmBatch(TerminalText heading, List<String> templates, Map<String, ImageDef> defs) {
+        BuildOutput.step(TerminalText.concat(heading, line(String.join(", ", templates))));
         var existing = templates.stream().filter(incus::exists).toList();
         if (!yes && !existing.isEmpty()) {
-            BuildOutput.step(OutputFormat.andList(existing) + (existing.size() == 1 ? " is" : " are")
-                    + " built already. A new build replaces "
-                    + (existing.size() == 1 ? "it" : "each") + " only if it succeeds.");
+            BuildOutput.step(format(existing.size() == 1
+                    ? "%s is built already. A new build replaces it only if it succeeds."
+                    : "%s are built already. A new build replaces each only if it succeeds.", line(OutputFormat.andList(existing))));
         }
         for (var name : existing) {
             warnDroppedTools(name, defs.get(name), defs);
         }
         var one = templates.size() == 1;
         if (!confirm("Build " + (one ? "it?" : "them?"),
-                one ? shown(templates.getFirst()) + " stays as it was." : "The templates stay as they were.")) return false;
+                one ? format("%s stays as it was.", line(templates.getFirst())) : TerminalText.literal("The templates stay as they were."))) return false;
         batchConfirmed = true;
         return true;
     }
@@ -663,12 +670,12 @@ public class BuildCommand extends BaseCommand {
                 buildIndex++;
                 var imageDef = defs.get(templateName);
                 if (imageDef == null) {
-                    BuildOutput.error("template definition not found: " + shown(templateName));
+                    BuildOutput.error(format("template definition not found: %s", line(templateName)));
                     failedBuilds.add(templateName);
                     continue;
                 }
                 if (shouldSkipDueToFailedParent(imageDef, defs, failedBuilds)) {
-                    try (var ignored = BuildOutput.buildHeader(templateName, buildIndex, buildTotal)) {
+                    try (var ignored = BuildOutput.buildHeader(line(templateName), buildIndex, buildTotal)) {
                         BuildOutput.step("Skipped: a template it is built on failed to build.");
                     }
                     failedBuilds.add(templateName);
@@ -696,7 +703,7 @@ public class BuildCommand extends BaseCommand {
     /** End a run that left templates unbuilt by naming them, as a failed build. */
     static void failIfAny(Collection<String> failed) {
         if (failed.isEmpty()) return;
-        BuildOutput.error("Some templates failed to build: " + shown(String.join(", ", failed)));
+        BuildOutput.error(format("Some templates failed to build: %s", line(String.join(", ", failed))));
         throw new BuildFailedException();
     }
 
@@ -820,11 +827,11 @@ public class BuildCommand extends BaseCommand {
             BuildOutput.step("Every template is built already.");
             return;
         }
-        var them = unbuilt.size() == 1 ? "it" : "them";
         BuildOutput.step("Every template at the end of a chain is built already.");
-        BuildOutput.note("--missing builds a parent only for a template that is not built, so it leaves "
-                + shown(OutputFormat.andList(unbuilt)) + " unbuilt. 'isx build " + shown(String.join(" ", unbuilt))
-                + "' builds " + them + ".");
+        BuildOutput.note(format(unbuilt.size() == 1
+                ? "--missing builds a parent only for a template that is not built, so it leaves %s unbuilt. 'isx build %s' builds it."
+                : "--missing builds a parent only for a template that is not built, so it leaves %s unbuilt. 'isx build %s' builds them.",
+                line(OutputFormat.andList(unbuilt)), line(String.join(" ", unbuilt))));
     }
 
     /**
@@ -873,7 +880,7 @@ public class BuildCommand extends BaseCommand {
         var askAfter = preflightBeforeConfirm(chain, defs);
         requireProxyIfIntercepted();
 
-        if (!confirmBatch("Will rebuild, in this order: ", chain, defs)) return;
+        if (!confirmBatch(TerminalText.literal("Will rebuild, in this order: "), chain, defs)) return;
         if (askAfter) warnUnbranchable(chain, defs);
 
         rebuildAll(chain, defs);
@@ -890,7 +897,7 @@ public class BuildCommand extends BaseCommand {
         var askAfter = preflightBeforeConfirm(chain, defs);
         requireProxyIfIntercepted();
 
-        if (!confirmBatch("Will rebuild, in this order: ", chain, defs)) return;
+        if (!confirmBatch(TerminalText.literal("Will rebuild, in this order: "), chain, defs)) return;
         if (askAfter) warnUnbranchable(chain, defs);
 
         rebuildAll(chain, defs);
@@ -947,7 +954,7 @@ public class BuildCommand extends BaseCommand {
     private void buildEach(List<ImageDef> targets, Map<String, ImageDef> defs) {
         for (var target : targets) {
             if (shouldSkipDueToFailedParent(target, defs, failedInRun)) {
-                BuildOutput.step("Skipped " + target.getName() + ": a template it is built on failed to build.");
+                BuildOutput.step(format("Skipped %s: a template it is built on failed to build.", line(target.getName())));
                 failedInRun.add(target.getName());
             } else {
                 try {
@@ -975,7 +982,7 @@ public class BuildCommand extends BaseCommand {
         // a chain that replaces nothing does not ask. Each asked holding it, so one caught in
         // another isx's swap is not taken for missing and replaced without asking (#1212).
         if (chain.stream().anyMatch(this::existsHeld)
-                && !confirmBatch("Will build, in this order: ", chain, defs)) return;
+                && !confirmBatch(TerminalText.literal("Will build, in this order: "), chain, defs)) return;
         rebuildAll(chain, defs);
     }
 
@@ -998,8 +1005,8 @@ public class BuildCommand extends BaseCommand {
             child = parentDef;
         }
         if (!child.isRoot() && !defs.containsKey(child.getParent())) {
-            BuildOutput.error(shown(child.getName()) + " is built on " + shown(child.getParent())
-                    + ", and no template of that name is defined.");
+            BuildOutput.error(format("%s is built on %s, and no template of that name is defined.",
+                    line(child.getName()), line(child.getParent())));
             throw new BuildFailedException();
         }
         chain.addAll(parents.reversed());
@@ -1021,11 +1028,11 @@ public class BuildCommand extends BaseCommand {
         try (var parentHeld = TemplateLock.reading(parentName, BuildOutput.bound());
              var grandparentHeld = TemplateLock.reading(parentDef.getParent(), BuildOutput.bound())) {
             if (!incus.exists(parentName)) {
-                BuildOutput.note(shown(childName) + " is built on " + shown(parentName) + ", which is not built yet, so isx builds it first.");
+                BuildOutput.note(format("%s is built on %s, which is not built yet, so isx builds it first.", line(childName), line(parentName)));
                 return true;
             }
             if (isImageOutdated(parentName, parentDef, incus, toolDefLoader)) {
-                BuildOutput.note(shown(childName) + " is built on " + shown(parentName) + ", which is out of date, so isx rebuilds it first.");
+                BuildOutput.note(format("%s is built on %s, which is out of date, so isx rebuilds it first.", line(childName), line(parentName)));
                 return true;
             }
             return false;
@@ -1043,7 +1050,7 @@ public class BuildCommand extends BaseCommand {
         buildLog = null;  // the last template's: this one's opens once its build goes ahead
         if (reportUnbuildableName(canonicalName)) throw new BuildFailedException(canonicalName);
 
-        try (var block = BuildOutput.buildHeader(canonicalName, buildIndex, buildTotal)) {
+        try (var block = BuildOutput.buildHeader(line(canonicalName), buildIndex, buildTotal)) {
             // Refuse before anything is created: the same check runs again when the resources are
             // applied, but by then the build container exists and the failure would leave it behind.
             try {
@@ -1077,10 +1084,10 @@ public class BuildCommand extends BaseCommand {
 
             if (!batchConfirmed && incus.exists(canonicalName)) {
                 if (!yes) {
-                    BuildOutput.step(canonicalName + " is built already. A new build replaces it only if it succeeds.");
+                    BuildOutput.step(format("%s is built already. A new build replaces it only if it succeeds.", line(canonicalName)));
                 }
                 warnDroppedTools(canonicalName, imageDef, defs);
-                if (!confirm("Rebuild " + canonicalName + "?", canonicalName + " stays as it was.")) return;
+                if (!confirm("Rebuild " + canonicalName + "?", format("%s stays as it was.", line(canonicalName)))) return;
             }
             askPendingAccounts();
 
@@ -1089,8 +1096,8 @@ public class BuildCommand extends BaseCommand {
             // No other isx works under tempName meanwhile: each deletes what it finds there (#1760)
             var building = TemplateLock.building(canonicalName);
             if (building.isEmpty()) {
-                BuildOutput.error("Another isx is building or updating " + shown(canonicalName) + ".",
-                        "Build it once that is done.");
+                BuildOutput.error(format("Another isx is building or updating %s.", line(canonicalName)),
+                        TerminalText.literal("Build it once that is done."));
                 throw new BuildFailedException(canonicalName);
             }
             try (var held = building.get()) {
@@ -1223,10 +1230,10 @@ public class BuildCommand extends BaseCommand {
             }
         }
         if (problems.isEmpty()) return false;
-        var details = new ArrayList<String>();
-        problems.forEach(p -> details.add("- " + shown(p)));
-        details.add("Run 'isx doctor' to inspect the storage pool.");
-        BuildOutput.error("Cannot build " + shown(canonicalName) + ":", details.toArray(String[]::new));
+        var details = new ArrayList<TerminalText>();
+        problems.forEach(p -> details.add(format("- %s", line(p))));
+        details.add(TerminalText.literal("Run 'isx doctor' to inspect the storage pool."));
+        BuildOutput.error(format("Cannot build %s:", line(canonicalName)), details.toArray(TerminalText[]::new));
         return true;
     }
 
@@ -1246,7 +1253,7 @@ public class BuildCommand extends BaseCommand {
     static boolean reportPoolTooFull(IncusClient incus, String verb, String template) {
         var refusal = PoolSpace.check(incus, incus.findCowPool(), PoolSpace.Need.BUILD);
         if (refusal == null) return false;
-        BuildOutput.error("Cannot " + verb + " " + shown(template) + ": " + refusal);
+        BuildOutput.error(format("Cannot %s %s: %s", line(verb), line(template), lines(refusal)));
         return true;
     }
 
@@ -1263,15 +1270,15 @@ public class BuildCommand extends BaseCommand {
         if (incus.supportsVirtualMachines().orElse(true)) return false;
         // The macOS client only ever talks to its own appliance; elsewhere Incus may be remote,
         // so the hint names the machine Incus runs on, not this one.
-        var why = Platform.isMacOS()
+        var why = TerminalText.literal(Platform.isMacOS()
                 ? " (the isx VM on macOS has no nested virtualization)."
-                : " (no KVM where Incus runs: check that /dev/kvm exists there and virtualization is enabled).";
+                : " (no KVM where Incus runs: check that /dev/kvm exists there and virtualization is enabled).");
         if (vmByOption) {
-            BuildOutput.error("Cannot build " + shown(canonicalName) + " as a VM (--type vm): this Incus cannot run VMs" + why,
-                    "Leave out --type vm to build it as a container.");
+            BuildOutput.error(format("Cannot build %s as a VM (--type vm): this Incus cannot run VMs%s", line(canonicalName), why),
+                    TerminalText.literal("Leave out --type vm to build it as a container."));
         } else {
-            BuildOutput.error("Cannot build " + shown(canonicalName) + ": it is a VM template, and this Incus cannot run VMs" + why,
-                    "Use a container template instead.");
+            BuildOutput.error(format("Cannot build %s: it is a VM template, and this Incus cannot run VMs%s", line(canonicalName), why),
+                    TerminalText.literal("Use a container template instead."));
         }
         return true;
     }
@@ -1354,16 +1361,15 @@ public class BuildCommand extends BaseCommand {
      */
     static void warnDeprecation(ImageDef.Deprecation deprecation) {
         var note = deprecation.note().isEmpty() ? List.<String>of() : Lines.wrap(shown(deprecation.note()), Lines.WIDTH - 2);
-        BuildOutput.warn(shown(deprecation.what()) + ".", note.toArray(String[]::new));
+        BuildOutput.warn(format("%s.", line(deprecation.what())), note.stream().map(TerminalText::line).toArray(TerminalText[]::new));
     }
 
     private void warnDroppedTools(String existingImage, ImageDef imageDef, Map<String, ImageDef> defs) {
         var oldSourceJson = incus.configGet(existingImage, Metadata.BUILD_SOURCE);
         var removed = findDroppedTools(oldSourceJson, imageDef, defs);
         if (!removed.isEmpty()) {
-            BuildOutput.warn("Tools no longer included in " + imageDef.getName() + ": "
-                    + String.join(", ", removed),
-                    "Add them to your template's tools: list if you still need them.");
+            BuildOutput.warn(format("Tools no longer included in %s: %s", line(imageDef.getName()), line(String.join(", ", removed))),
+                    TerminalText.literal("Add them to your template's tools: list if you still need them."));
         }
     }
 
@@ -1502,7 +1508,7 @@ public class BuildCommand extends BaseCommand {
                         var cause = "Likely cause: storage pool is " + poolUsage.percent() + "% full, "
                                 + String.format(java.util.Locale.ROOT, "%.1f GiB free", poolUsage.freeBytes() / (1024.0 * 1024 * 1024))
                                 + " — run 'isx clean pool' to reclaim space" + hint;
-                        BuildOutput.warnAside(cause);
+                        BuildOutput.warnAside(line(cause));
                         diag.append("  ").append(cause).append('\n');
                     }
                 }
@@ -1543,7 +1549,7 @@ public class BuildCommand extends BaseCommand {
      * kept, and in the report.
      */
     private static void appendDiag(StringBuilder diag, String line) {
-        BuildOutput.failureDetail(BuildOutput.stripAnsi(line).stripTrailing());
+        BuildOutput.failureDetail(TerminalText.guest(line.stripTrailing()));
         // Raw: the report's scrub sees what showing it would hide (#1878), and makes it safe
         diag.append(line).append('\n');
     }
@@ -1553,9 +1559,9 @@ public class BuildCommand extends BaseCommand {
      * since each line is made safe as it is reported (#1228); nothing for an empty one.
      */
     private static void errorOfLines(String text) {
-        var lines = text == null ? List.<String>of() : text.lines().map(BuildCommand::shown).toList();
+        var lines = text == null ? List.<TerminalText>of() : text.lines().map(TerminalText::line).toList();
         if (lines.isEmpty()) return;
-        BuildOutput.error(lines.getFirst(), lines.subList(1, lines.size()).toArray(String[]::new));
+        BuildOutput.error(lines.getFirst(), lines.subList(1, lines.size()).toArray(TerminalText[]::new));
     }
 
     /**
@@ -1627,8 +1633,9 @@ public class BuildCommand extends BaseCommand {
         try {
             incus.configUnset(template, Metadata.UNTRUSTED_LINEAGE);
         } catch (RuntimeException e) {
-            BuildOutput.warn("'" + shown(template) + "' was built, but host routes still refuse it and its branches: "
-                    + shown(e.getMessage()) + ". Run 'isx build " + shown(template) + "' again.");
+            var shown = line(template);
+            BuildOutput.warn(format("'%s' was built, but host routes still refuse it and its branches: %s. Run 'isx build %s' again.",
+                    shown, line(e.getMessage()), shown));
         }
     }
 
@@ -1695,28 +1702,29 @@ public class BuildCommand extends BaseCommand {
             // A person may use it, so the commands run in it flush to disk again
             if (!preloadCleared) GuestFlushes.clearPreload(incus, promotedName);
             // The report's path was said on the line before; only the inbox copy is new here
-            var details = new ArrayList<String>();
+            var details = new ArrayList<TerminalText>();
             if (!savedHostReport && savedFailureSummary) {
-                details.add("Its report is in ~/inbox/BUILD_FAILURE.txt inside the instance.");
+                details.add(TerminalText.literal("Its report is in ~/inbox/BUILD_FAILURE.txt inside the instance."));
             }
             if (cacheHeld) {
-                details.add("It still holds the shared DNF cache, which 'isx clean dnf' cannot delete until this instance is destroyed.");
+                details.add(TerminalText.literal("It still holds the shared DNF cache, which 'isx clean dnf' cannot delete until this instance is destroyed."));
             }
             if (hostMounted) {
-                details.add("It still has host resources attached: " + shown(String.join(", ", attached)) + ".");
+                details.add(format("It still has host resources attached: %s.", line(String.join(", ", attached))));
             }
-            details.add("'isx destroy " + shown(promotedName) + "' deletes it.");
+            details.add(format("'isx destroy %s' deletes it.", line(promotedName)));
             // A warning, like the failure it follows: the instance to inspect is where to look next
             if (!renamed) {
-                details.addFirst("isx could not name it " + shown(canonicalName + FAILED_BUILD_SUFFIX)
-                        + ", which another instance holds or which is too long, so it left it under the name it was built under."
-                        + " The next build, update or project create of " + shown(canonicalName) + " deletes it.");
+                details.addFirst(format("isx could not name it %s, which another instance holds or which is too long,"
+                        + " so it left it under the name it was built under."
+                        + " The next build, update or project create of %s deletes it.",
+                        line(canonicalName + FAILED_BUILD_SUFFIX), line(canonicalName)));
             }
-            BuildOutput.warn("isx kept the failed build as the instance " + shown(promotedName)
-                    + ", for you to look into.", details.toArray(String[]::new));
+            BuildOutput.warn(format("isx kept the failed build as the instance %s, for you to look into.", line(promotedName)),
+                    details.toArray(TerminalText[]::new));
         } catch (Exception promoteError) {
-            BuildOutput.warn("Could not keep the failed build as an instance: " + shown(BaseCommand.failure(promoteError)),
-                    "Its instance " + shown(buildName) + " may still exist, for you to delete.");
+            BuildOutput.warn(format("Could not keep the failed build as an instance: %s", line(BaseCommand.failure(promoteError))),
+                    format("Its instance %s may still exist, for you to delete.", line(buildName)));
         }
     }
 
@@ -1773,7 +1781,7 @@ public class BuildCommand extends BaseCommand {
         try {
             hostLog = Environment.buildFailureLogFile(canonicalName);
         } catch (Exception e) {
-            BuildOutput.warn("Could not resolve the host failure log path: " + shown(BaseCommand.failure(e)));
+            BuildOutput.warn(format("Could not resolve the host failure log path: %s", line(BaseCommand.failure(e))));
             hostLog = null;
         }
 
@@ -1788,7 +1796,7 @@ public class BuildCommand extends BaseCommand {
                 BuildLog.ownerOnly(hostLog);
                 Files.writeString(hostLog, earlyReport);
             } catch (Exception e) {
-                BuildOutput.warn("Could not save the failure report to " + shown(hostLog) + ": " + shown(BaseCommand.failure(e)));
+                BuildOutput.warn(format("Could not save the failure report to %s: %s", line(hostLog), line(BaseCommand.failure(e))));
             }
         }
 
@@ -1818,9 +1826,9 @@ public class BuildCommand extends BaseCommand {
                 Files.move(tmp, hostLog, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
                 savedHostReport = true;
                 // A warning, so the TUI's log and every output keep where to look
-                BuildOutput.warn("The failure report is in " + shown(hostLog) + ".");
+                BuildOutput.warn(format("The failure report is in %s.", line(hostLog)));
             } catch (Exception e) {
-                BuildOutput.warn("Could not save the failure report to " + shown(hostLog) + ": " + shown(BaseCommand.failure(e)));
+                BuildOutput.warn(format("Could not save the failure report to %s: %s", line(hostLog), line(BaseCommand.failure(e))));
                 HostFile.delete(tmp).madeHere().quietly();
             }
         }
@@ -1835,8 +1843,8 @@ public class BuildCommand extends BaseCommand {
             writeFailureInbox(incus, buildName, report);
             savedFailureSummary = true;
         } catch (Exception e) {
-            BuildOutput.warn("Could not write " + INBOX_FAILURE_PATH + " inside the build's instance: "
-                    + shown(BaseCommand.failure(e)));
+            BuildOutput.warn(format("Could not write " + INBOX_FAILURE_PATH + " inside the build's instance: %s",
+                    line(BaseCommand.failure(e))));
         }
         return true;
     }
@@ -1876,7 +1884,7 @@ public class BuildCommand extends BaseCommand {
             Files.writeString(file, scrubbed(diagnosedVmLog));
             return file;
         } catch (Exception e) {
-            BuildOutput.warn("Could not save the build's QEMU monitor log: " + shown(BaseCommand.failure(e)));
+            BuildOutput.warn(format("Could not save the build's QEMU monitor log: %s", line(BaseCommand.failure(e))));
             return null;
         }
     }
@@ -1923,10 +1931,10 @@ public class BuildCommand extends BaseCommand {
         try (var parentHeld = TemplateLock.reading(parentSource, BuildOutput.bound())) {
             var copyPlan = incus.planCopy(parentSource);
             if (!copyPlan.cow()) {
-                BuildOutput.warn("Deriving will be a full copy, not a copy-on-write clone: "
-                        + copyPlan.fullCopyReason() + ". Run 'isx doctor' for details.");
+                BuildOutput.warn(format("Deriving will be a full copy, not a copy-on-write clone: %s. Run 'isx doctor' for details.",
+                        line(copyPlan.fullCopyReason())));
             }
-            BuildOutput.stepStart("Starting from " + parentCanonical);
+            BuildOutput.stepStart(format("Starting from %s", line(parentCanonical)));
             copyFromParent(parentSource, buildName, copyPlan);
         }
         if (machineType == MachineType.CONTAINER) {
@@ -2130,7 +2138,7 @@ public class BuildCommand extends BaseCommand {
                         if (os != null && release != null) {
                             image = "images:" + os.toLowerCase() + "/" + release;
                             prebaked = false;
-                            BuildOutput.step("Base image is container-only, using " + image + " for VM build.");
+                            BuildOutput.step(format("Base image is container-only, using %s for VM build.", line(image)));
                         } else {
                             throw new RuntimeException(
                                     "Cannot build VM from container image '" + shown(rootDef.getImage()) + "'. "
@@ -2280,7 +2288,7 @@ public class BuildCommand extends BaseCommand {
         var trust = new GuestProvisioning.TrustBinding(container);
         for (var layer : chain) {
             if (chain.size() > 1) {
-                BuildOutput.note("Applying layer: " + layer.getName());
+                BuildOutput.note(format("Applying layer: %s", line(layer.getName())));
             }
             removePackages(container, layer);
             var toolResolution = collectEffectiveTools(layer, defs);
@@ -2358,10 +2366,10 @@ public class BuildCommand extends BaseCommand {
     }
 
     private static BaseImage latestBaseImage(ImageDef rootDef, BaseImageReleases releases, boolean quiet) {
-        java.util.function.Consumer<String> note = quiet ? message -> {} : BuildOutput::note;
-        java.util.function.Consumer<String> step = quiet ? message -> {} : BuildOutput::step;
+        java.util.function.Consumer<TerminalText> note = quiet ? message -> {} : message -> BuildOutput.note(message);
+        java.util.function.Consumer<TerminalText> step = quiet ? message -> {} : message -> BuildOutput.step(message);
         var builtin = BaseImage.of(rootDef);
-        var fallback = "; using built-in base image (" + builtin.tag() + ").";
+        var fallback = format("; using built-in base image (%s).", line(builtin.tag()));
         try {
             // The newest of the built-in's own line: never another Fedora or channel by itself
             var latest = BaseImageAge.trackedRelease(releases.fetchReleases(), BaseImageReleases.Release::tag, builtin.tag());
@@ -2370,24 +2378,25 @@ public class BuildCommand extends BaseCommand {
             var checksums = releases.fetchChecksums(latest, rootDef.getImageUrl(), rootDef.getVmImageUrl());
             var arch = ImageDef.hostArch();
             if (checksums == null || !checksums.container().containsKey(arch)) {
-                note.accept("Could not fetch checksums for " + latest.tag() + fallback);
+                note.accept(format("Could not fetch checksums for %s%s", line(latest.tag()), fallback));
                 return builtin;
             }
-            step.accept("Tracking latest base image: "
-                    + (builtin.tag() != null ? builtin.tag() + " -> " : "") + latest.tag() + ".");
+            step.accept(builtin.tag() != null
+                    ? format("Tracking latest base image: %s -> %s.", line(builtin.tag()), line(latest.tag()))
+                    : format("Tracking latest base image: %s.", line(latest.tag())));
             // A release need not carry the VM image this definition names (the one built from
             // scratch is only in releases from #1255 on): the VM then stays on the built-in
             // release, tag and checksum together, never the built-in checksum under the newer tag.
             if (rootDef.getVmImageUrl() == null || !checksums.vm().containsKey(arch)) {
                 if (rootDef.getVmImageUrl() != null) {
-                    note.accept(latest.tag() + " has no VM image for this definition; a VM build stays on "
-                            + builtin.vmTag() + ".");
+                    note.accept(format("%s has no VM image for this definition; a VM build stays on %s.",
+                            line(latest.tag()), line(builtin.vmTag())));
                 }
                 return new BaseImage(latest.tag(), checksums.container(), builtin.vmTag(), builtin.vmSha256());
             }
             return new BaseImage(latest.tag(), checksums.container(), latest.tag(), checksums.vm());
         } catch (IOException e) {
-            note.accept("Could not read the base-image releases (" + e.getMessage() + ")" + fallback);
+            note.accept(format("Could not read the base-image releases (%s)%s", line(e.getMessage()), fallback));
             return builtin;
         }
     }
@@ -2412,21 +2421,21 @@ public class BuildCommand extends BaseCommand {
         if (!imageDef.isPinned()) return;
         // A pin an isx before #1563 wrote replaces the whole built-in definition
         if (dev.incusspawn.config.BaseImagePin.isLegacyPin(imageDef)) {
-            BuildOutput.note(OutputFormat.oneLine(imageDef.getSource()) + " was written by an earlier 'isx update-base' and hides every change to the built-in "
-                    + imageDef.getName() + ". Run 'isx update-base " + OutputFormat.oneLine(imageDef.getImageTag())
-                    + "' to keep the pin, or 'isx update-base --latest'.");
+            BuildOutput.note(format("%s was written by an earlier 'isx update-base' and hides every change to the built-in"
+                    + " %s. Run 'isx update-base %s' to keep the pin, or 'isx update-base --latest'.",
+                    line(imageDef.getSource()), line(imageDef.getName()), line(imageDef.getImageTag())));
         }
         var builtin = ImageDef.loadBuiltinByName(imageDef.getName());
         if (builtin == null || builtin.getImageTag() == null) return;
         var pinnedTag = imageDef.getImageTag();
         var builtinTag = builtin.getImageTag();
         if (pinnedTag != null && isNewerRelease(builtinTag, pinnedTag)) {
-            BuildOutput.warn("Base image is pinned to " + OutputFormat.oneLine(pinnedTag) + ", but " + builtinTag + " is available.",
-                    "Run 'isx update-base --latest' to update.");
+            BuildOutput.warn(format("Base image is pinned to %s, but %s is available.", line(pinnedTag), line(builtinTag)),
+                    TerminalText.literal("Run 'isx update-base --latest' to update."));
         } else if (pinnedTag != null && BaseImageAge.sameLine(builtinTag, pinnedTag) == Boolean.FALSE) {
             // Another Fedora or channel is neither older nor newer (#1994): said, never urged
-            BuildOutput.note("Base image is pinned to " + OutputFormat.oneLine(pinnedTag) + ", on another line than the built-in "
-                    + builtinTag + ". 'isx update-base --latest' follows the built-in's line.");
+            BuildOutput.note(format("Base image is pinned to %s, on another line than the built-in %s."
+                    + " 'isx update-base --latest' follows the built-in's line.", line(pinnedTag), line(builtinTag)));
         }
     }
 
@@ -2512,18 +2521,17 @@ public class BuildCommand extends BaseCommand {
                     : ImageDef.resolveImageUrl(imageUrl, tag).equals(incus.getImageProperty(existingFingerprint, IMAGE_SOURCE_PROPERTY));
             var sameRelease = expectedSha256 != null || (tag != null && tag.equals(installedTag));
             if (sameRelease && sameFile && ownerProject.equals(importedBy)) {
-                BuildOutput.note("Base image '" + localAlias + "' is up to date (" + tag + ")");
+                BuildOutput.note(format("Base image '%s' is up to date (%s)", line(localAlias), line(tag)));
                 return;
             }
             if (!ownerProject.equals(importedBy)) {
                 // Why it is replaced is a note: the download and import below are the live steps
-                BuildOutput.note("Base image '" + localAlias + "' was imported by a project-local template ("
-                        + importedBy + ")");
+                BuildOutput.note(format("Base image '%s' was imported by a project-local template (%s)",
+                        line(localAlias), line(importedBy)));
             } else {
-                BuildOutput.note("Base image '" + localAlias + "' is outdated"
-                        + (installedTag == null ? ""
-                                : installedTag.equals(tag) ? " (another file of " + tag + ")"
-                                : " (" + installedTag + " -> " + tag + ")"));
+                BuildOutput.note(installedTag == null ? format("Base image '%s' is outdated", line(localAlias))
+                        : installedTag.equals(tag) ? format("Base image '%s' is outdated (another file of %s)", line(localAlias), line(tag))
+                        : format("Base image '%s' is outdated (%s -> %s)", line(localAlias), line(installedTag), line(tag)));
             }
             incus.deleteImageAlias(localAlias);
             incus.deleteImage(existingFingerprint);
@@ -2535,7 +2543,7 @@ public class BuildCommand extends BaseCommand {
         if (expectedSha256 != null) {
             var fingerprint = expectedSha256.toLowerCase(java.util.Locale.ROOT);
             if (incus.imageExistsOrThrow(fingerprint) && ownerProject.equals(importingProject(fingerprint))) {
-                BuildOutput.note("Base image '" + localAlias + "': the expected file is already imported, reusing it");
+                BuildOutput.note(format("Base image '%s': the expected file is already imported, reusing it", line(localAlias)));
                 incus.createImageAlias(localAlias, fingerprint);
                 return;
             }
@@ -2687,7 +2695,7 @@ public class BuildCommand extends BaseCommand {
      */
     <T> T launchBuildInstance(String image, String buildName, MachineType machineType, String templateName,
                               boolean reimportable, Supplier<T> prepareAndStart) {
-        var launching = "Launching " + image + (machineType == MachineType.VM ? " (VM)" : "");
+        var launching = format(machineType == MachineType.VM ? "Launching %s (VM)" : "Launching %s", line(image));
         for (int attempt = 1; ; attempt++) {
             BuildOutput.stepStart(launching);
             try {
@@ -2751,7 +2759,7 @@ public class BuildCommand extends BaseCommand {
             throw new RuntimeException(broken + ". isx removed it: re-run 'isx build " + shownName
                     + "' to import it again.", e);
         }
-        BuildOutput.step(broken + "; removed it, fetching it again.");
+        BuildOutput.step(format("%s; removed it, fetching it again.", line(broken)));
         return true;
     }
 
@@ -3034,11 +3042,11 @@ public class BuildCommand extends BaseCommand {
             }
         }
         if (unsupported.isEmpty()) return false;
-        var details = new ArrayList<String>(unsupported);
-        details.add("Remove the tool from 'tools:', or build the template on a host the tool supports.");
-        var header = unsupported.size() == 1 ? "Cannot build: a tool has no distribution for " + architecture + "."
-                : "Cannot build: tools have no distribution for " + architecture + ".";
-        BuildOutput.error(header, details.toArray(String[]::new));
+        var details = new ArrayList<TerminalText>();
+        unsupported.forEach(why -> details.add(lines(why)));
+        details.add(TerminalText.literal("Remove the tool from 'tools:', or build the template on a host the tool supports."));
+        BuildOutput.error(format(unsupported.size() == 1 ? "Cannot build: a tool has no distribution for %s."
+                : "Cannot build: tools have no distribution for %s.", line(architecture)), details.toArray(TerminalText[]::new));
         return true;
     }
 
@@ -3058,16 +3066,17 @@ public class BuildCommand extends BaseCommand {
             }
         }
         if (unknown.isEmpty()) return false;
-        var advice = "Define each tool in a tool file, or remove it from 'tools:'; 'isx tools list' lists the tools.";
+        var advice = TerminalText.literal("Define each tool in a tool file, or remove it from 'tools:'; 'isx tools list' lists the tools.");
         if (unknown.size() == 1) {
-            BuildOutput.error("Cannot build: " + unknown.getFirst(), advice);
+            BuildOutput.error(format("Cannot build: %s", lines(unknown.getFirst())), advice);
         } else {
-            var details = new ArrayList<>(unknown);
+            var details = new ArrayList<TerminalText>();
+            unknown.forEach(why -> details.add(lines(why)));
             details.add(advice);
             var header = refused.size() == 1
-                    ? "Cannot build: template '" + OutputFormat.oneLine(refused.getFirst()) + "' uses tools isx does not know."
-                    : "Cannot build: templates use tools isx does not know.";
-            BuildOutput.error(header, details.toArray(String[]::new));
+                    ? format("Cannot build: template '%s' uses tools isx does not know.", line(refused.getFirst()))
+                    : TerminalText.literal("Cannot build: templates use tools isx does not know.");
+            BuildOutput.error(header, details.toArray(TerminalText[]::new));
         }
         return true;
     }
@@ -3121,10 +3130,10 @@ public class BuildCommand extends BaseCommand {
         }
         missing.forEach((credential, names) -> {
             // Wrapped to init's frame, which a first run's build prints inside (#2528)
-            var lines = new ArrayList<String>();
+            var wrapped = new ArrayList<TerminalText>();
             Stream.concat(unbranchable(credential, names).stream(), credential.notes().stream())
-                    .forEach(line -> lines.addAll(Lines.wrap(line, Lines.WIDTH - 2)));
-            BuildOutput.warn(lines.getFirst(), lines.subList(1, lines.size()).toArray(String[]::new));
+                    .forEach(said -> Lines.wrap(said, Lines.WIDTH - 2).forEach(part -> wrapped.add(line(part))));
+            BuildOutput.warn(wrapped.getFirst(), wrapped.subList(1, wrapped.size()).toArray(TerminalText[]::new));
         });
     }
 
@@ -3170,8 +3179,8 @@ public class BuildCommand extends BaseCommand {
         try {
             return setup.askForMissing(missing);
         } catch (Exception e) {
-            BuildOutput.warn("Account setup failed: " + e.getMessage(),
-                    "The build goes on; 'isx account add' sets the account up later.");
+            BuildOutput.warn(format("Account setup failed: %s", lines(e.getMessage())),
+                    TerminalText.literal("The build goes on; 'isx account add' sets the account up later."));
             // Something may have been written before it failed
             return true;
         } finally {
@@ -3206,7 +3215,7 @@ public class BuildCommand extends BaseCommand {
         // A skipped template never reaches here, so this refuses only what the run would build
         var accountError = validateTemplateAccounts(templates, defs);
         if (accountError != null) {
-            BuildOutput.error("Cannot build: " + accountError);
+            BuildOutput.error(format("Cannot build: %s", lines(accountError)));
             throw new BuildFailedException();
         }
     }
@@ -3216,7 +3225,7 @@ public class BuildCommand extends BaseCommand {
         for (var name : templates) {
             var conflict = ImageDef.repoConflict(defs.get(name), defs);
             if (conflict != null) {
-                BuildOutput.error("Cannot build: " + conflict);
+                BuildOutput.error(format("Cannot build: %s", lines(conflict)));
                 throw new BuildFailedException();
             }
         }
@@ -3279,15 +3288,15 @@ public class BuildCommand extends BaseCommand {
         var skipped = new LinkedHashSet<String>();
         byCause.forEach((cause, names) -> {
             skipped.addAll(names);
-            var inheriting = names.stream().filter(n -> !n.equals(cause)).map(BuildCommand::shown).toList();
-            var details = new ArrayList<String>();
-            details.add(errors.get(cause));
+            var inheriting = names.stream().filter(n -> !n.equals(cause)).toList();
+            var details = new ArrayList<TerminalText>();
+            details.add(lines(errors.get(cause)));
             if (!inheriting.isEmpty()) {
-                details.add("Also skipped, since " + (inheriting.size() == 1 ? "it inherits" : "they inherit")
-                        + " from it: " + OutputFormat.andList(inheriting) + ".");
+                details.add(format(inheriting.size() == 1 ? "Also skipped, since it inherits from it: %s."
+                        : "Also skipped, since they inherit from it: %s.", line(OutputFormat.andList(inheriting))));
             }
-            BuildOutput.warn("Skipped template '" + shown(cause) + "': an account it selects is not configured.",
-                    details.toArray(String[]::new));
+            BuildOutput.warn(format("Skipped template '%s': an account it selects is not configured.", line(cause)),
+                    details.toArray(TerminalText[]::new));
         });
         return skipped;
     }
@@ -3329,7 +3338,7 @@ public class BuildCommand extends BaseCommand {
     private static void announceBuildAccounts(ImageDef imageDef, Map<String, ImageDef> defs) {
         var selection = ImageDef.resolveAccounts(imageDef, defs);
         if (!selection.isEmpty()) {
-            BuildOutput.step("Credential accounts: " + AccountSelection.describe(selection) + ".");
+            BuildOutput.step(format("Credential accounts: %s.", line(AccountSelection.describe(selection))));
         }
     }
 
@@ -3441,7 +3450,7 @@ public class BuildCommand extends BaseCommand {
         try {
             instances = incus.listJsonConfig();
         } catch (IncusException e) {
-            BuildOutput.warn("Could not sync default-action onto templates: " + BaseCommand.failure(e));
+            BuildOutput.warn(format("Could not sync default-action onto templates: %s", lines(BaseCommand.failure(e))));
             return;
         }
         for (var instance : instances.asList()) {
@@ -3465,7 +3474,7 @@ public class BuildCommand extends BaseCommand {
                     incus.configUnset(name, Metadata.DEFAULT_ACTION);
                 }
             } catch (RuntimeException e) {
-                BuildOutput.warn("Could not sync default-action onto " + name + ": " + BaseCommand.failure(e));
+                BuildOutput.warn(format("Could not sync default-action onto %s: %s", line(name), lines(BaseCommand.failure(e))));
             }
         }
     }
@@ -3553,12 +3562,11 @@ public class BuildCommand extends BaseCommand {
                 }
             }
             var origin = declaredBy.equals(imageDef.getName())
-                    ? "template '" + imageDef.getName() + "'"
-                    : "template '" + imageDef.getName() + "' (inherited from '" + declaredBy + "')";
-            BuildOutput.warn("In " + origin + ": default-action '" + ref
-                    + "' references tool '" + toolName
-                    + "' which is not in the tools list. "
-                    + "Add it to tools: [" + toolName + "] or remove default-action.");
+                    ? format("template '%s'", line(imageDef.getName()))
+                    : format("template '%s' (inherited from '%s')", line(imageDef.getName()), line(declaredBy));
+            var tool = line(toolName);
+            BuildOutput.warn(format("In %s: default-action '%s' references tool '%s' which is not in the tools list."
+                    + " Add it to tools: [%s] or remove default-action.", origin, line(ref), tool, tool));
         }
     }
 

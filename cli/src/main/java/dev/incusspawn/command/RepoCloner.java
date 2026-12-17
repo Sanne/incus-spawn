@@ -1,5 +1,6 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.Platform;
 import dev.incusspawn.config.HostResourceSetup;
 import dev.incusspawn.config.ImageDef;
@@ -32,6 +33,9 @@ import static dev.incusspawn.command.BuildProgress.formatStepLine;
 import static dev.incusspawn.command.BuildProgress.lastNonEmptyLine;
 import static dev.incusspawn.command.GuestProvisioning.expandHome;
 import static dev.incusspawn.incus.Container.shellQuote;
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.lines;
 
 /**
  * Prepares and clones a template's repositories, then primes them after raw host references are detached.
@@ -252,8 +256,8 @@ class RepoCloner {
             } catch (Exception e) {
                 why = e.getMessage();
             }
-            BuildOutput.warn("The build could not hide /dev/.incus-mounts from Podman again (" + why + ").",
-                    "Rootful 'podman run --privileged' fails in this build; the template hides it again at every boot.");
+            BuildOutput.warn(format("The build could not hide /dev/.incus-mounts from Podman again (%s).", line(why)),
+                    TerminalText.literal("Rootful 'podman run --privileged' fails in this build; the template hides it again at every boot."));
         }
 
         public synchronized boolean detach(int idx) {
@@ -280,7 +284,7 @@ class RepoCloner {
                 for (int idx : attached) releasePrepared(idx);
                 attached.clear();
             } catch (Exception e) {
-                BuildOutput.warn("Could not detach the repositories' prepared copies from the build: " + e.getMessage());
+                BuildOutput.warn(format("Could not detach the repositories' prepared copies from the build: %s", lines(e.getMessage())));
             }
         }
     }
@@ -324,7 +328,7 @@ class RepoCloner {
             if (java.util.Objects.equals(resolved.template(), imageDef.getName())) {
                 repos.add(resolved.repo());
             } else if (declared.contains(ImageDef.repoDestination(resolved.repo()))) {
-                BuildOutput.ok("Inherited " + repoDisplayName(resolved.repo()) + " (from " + resolved.template() + ")");
+                BuildOutput.ok(format("Inherited %s (from %s)", line(repoDisplayName(resolved.repo())), line(resolved.template())));
             }
         }
         // Prime commands this layer adds to a clone an ancestor made (#2828): that clone is in the
@@ -338,7 +342,7 @@ class RepoCloner {
         preparationFailures.clear();
         preparationNotRetained.clear();
 
-        try (var reposGroup = BuildOutput.group("Repositories", repos.size() + " to prepare")) {
+        try (var reposGroup = BuildOutput.group(TerminalText.literal("Repositories"), format("%s to prepare", TerminalText.number(repos.size())))) {
 
             var config = SpawnConfig.load();
 
@@ -461,15 +465,16 @@ class RepoCloner {
                 }
             }
 
-            if (showTimings) preparationTimings.forEach((idx, timing) -> BuildOutput.note(labels.get(idx) + ": " + timing));
-            cleanupDeferred.forEach(idx -> BuildOutput.note(labels.get(idx) + ": Git staging cleanup deferred"));
+            if (showTimings) preparationTimings.forEach((idx, timing) -> BuildOutput.note(format("%s: %s", line(labels.get(idx)), line(timing))));
+            cleanupDeferred.forEach(idx -> BuildOutput.note(format("%s: Git staging cleanup deferred", line(labels.get(idx)))));
             // isx's words, then Git's quoted: the step lines hold one line each.
-            preparationFailures.forEach((idx, failed) -> BuildOutput.warn(labels.get(idx)
-                    + ": " + failed.getMessage() + (repos.get(idx).isHostSource() ? "." : "; it is cloned inside the build instead."),
-                    failed.details().toArray(String[]::new)));
-            preparationNotRetained.forEach((idx, why) -> BuildOutput.warn(labels.get(idx) + ": " + why));
+            preparationFailures.forEach((idx, failed) -> BuildOutput.warn(format(
+                    repos.get(idx).isHostSource() ? "%s: %s." : "%s: %s; it is cloned inside the build instead.",
+                    line(labels.get(idx)), lines(failed.getMessage())),
+                    TerminalText.each(failed.details().toArray(String[]::new))));
+            preparationNotRetained.forEach((idx, why) -> BuildOutput.warn(format("%s: %s", line(labels.get(idx)), lines(why))));
             for (int i = 0; i < checkoutProblems.length; i++) {
-                if (checkoutProblems[i] != null) BuildOutput.warn(labels.get(i) + ": " + checkoutProblems[i]);
+                if (checkoutProblems[i] != null) BuildOutput.warn(format("%s: %s", line(labels.get(i)), lines(checkoutProblems[i])));
             }
 
             assertNoStepFailures(repos, states, "prepare");
@@ -490,7 +495,7 @@ class RepoCloner {
         try {
             container.shAsUser("agentuser", settleIndexScript(repos.stream().map(r -> expandHome(r.getPath())).toList()));
         } catch (RuntimeException e) {
-            BuildOutput.note("Git indexes not refreshed: " + failureText(e));
+            BuildOutput.note(format("Git indexes not refreshed: %s", lines(failureText(e))));
         }
     }
 
@@ -1187,9 +1192,10 @@ class RepoCloner {
                 var log = progress.log() == null ? "" : progress.log();
                 // The command's start, then the end of its log as a guest's lines, under one warning;
                 // the report keeps more.
-                var shownLines = new ArrayList<>(firstOf(command.strip().lines().toList()));
-                shownLines.addAll(List.of(BuildOutput.lastOf(BuildOutput.guestLines(log))));
-                BuildOutput.warn(step + " output: " + name, shownLines.toArray(String[]::new));
+                var shownLines = new ArrayList<TerminalText>();
+                for (var commandLine : firstOf(command.strip().lines().toList())) shownLines.add(line(commandLine));
+                shownLines.addAll(List.of(TerminalText.lastOf(TerminalText.guestLines(log))));
+                BuildOutput.warn(format("%s output: %s", line(step), line(name)), shownLines.toArray(TerminalText[]::new));
                 output.append(header).append('\n');
                 output.append((command + BuildOutput.lastLines(log, 100)).strip()).append('\n');
                 output.append(footer).append("\n\n");
@@ -1220,12 +1226,12 @@ class RepoCloner {
      */
     private static void reportPlain(String label, StepProgress progress) {
         if (progress != null && progress.state() == StepState.DONE) {
-            BuildOutput.step("Ready " + label + (progress.note() != null && !progress.note().isEmpty()
-                    ? " (" + progress.note() + ")" : ""));
+            BuildOutput.step(progress.note() != null && !progress.note().isEmpty()
+                    ? format("Ready %s (%s)", line(label), line(progress.note())) : format("Ready %s", line(label)));
         } else {
-            var detail = progress == null || progress.detail() == null || progress.detail().isEmpty()
-                    ? "" : ": " + progress.detail();
-            BuildOutput.warn("Preparing " + label + " failed" + detail);
+            BuildOutput.warn(progress == null || progress.detail() == null || progress.detail().isEmpty()
+                    ? format("Preparing %s failed", line(label))
+                    : format("Preparing %s failed: %s", line(label), line(progress.detail())));
         }
     }
 

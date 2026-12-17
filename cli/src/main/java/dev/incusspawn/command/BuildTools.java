@@ -1,5 +1,6 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.Warnings;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.SpawnConfig;
@@ -104,7 +105,7 @@ public final class BuildTools {
         for (var toolRef : imageDef.getTools()) {
             resolveWithDeps(toolRef.getName(), toolRef.getParams(), resolved,
                 new LinkedHashSet<>(), explicit, explicitlyResolved, true,
-                toolDefLoader, cdiTools, in(imageDef), quiet ? null : problem -> Warnings.warn(problem.message()),
+                toolDefLoader, cdiTools, in(imageDef), quiet ? null : problem -> Warnings.warn(TerminalText.lines(problem.message())),
                 autoAdded, configLoader);
         }
         return new ArrayList<>(resolved.values());
@@ -433,7 +434,7 @@ public final class BuildTools {
         }
         return dev.incusspawn.tool.MemoryNeed.of(installed.tools().values().stream()
                 .map(t -> new dev.incusspawn.tool.MemoryNeed.Declared(t.name(), t.setup().resources(), t.parameters()))
-                .toList(), Warnings::warn);
+                .toList(), skipped -> Warnings.warn(TerminalText.lines(skipped)));
     }
 
     /**
@@ -532,9 +533,9 @@ public final class BuildTools {
                     + OutputFormat.oneLine(String.join(", ", fixed)) + ", so set it in the tools of template "
                     + OutputFormat.oneLine(template) + ".";
         }
-        Warnings.warn("The tool " + name + " keeps the parameters " + OutputFormat.oneLine(String.valueOf(kept))
-                + " that template " + OutputFormat.oneLine(template) + " set up, not the "
-                + OutputFormat.oneLine(String.valueOf(asked)) + " a requires entry asks for. " + advice);
+        Warnings.warn(TerminalText.format("The tool %s keeps the parameters %s that template %s set up, not the %s a requires entry asks for. %s",
+                TerminalText.line(name), TerminalText.line(kept), TerminalText.line(template), TerminalText.line(asked),
+                TerminalText.lines(advice)));
     }
 
     /** {@code value} of {@code key} as {@link dev.incusspawn.tool.ParameterResolver} resolves it: a boolean lower-cased. */

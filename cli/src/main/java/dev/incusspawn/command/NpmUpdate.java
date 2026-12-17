@@ -1,5 +1,6 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.incus.GuestExec;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;
@@ -27,7 +28,7 @@ final class NpmUpdate {
         var problems = NpmGlobalInstall.repairAfterUpdate(container);
         if (!problems.isEmpty()) {
             // The step fails as a failed npm update -g does (GuestUpdate.finish), saying what is broken
-            BuildOutput.stepFail(String.join("\n", problems));
+            BuildOutput.stepFail(TerminalText.lines(String.join("\n", problems)));
             return false;
         }
         BuildOutput.stepDone();
