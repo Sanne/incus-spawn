@@ -166,7 +166,7 @@ public class ShellCommand extends BaseCommand {
                         Function<TaskJoin.Entry, String> reclaim, Output out) {
         out.step(format("A person's agent holds %s's conversation in %s: %s.",
                 line(entry.id()), line(name), line(TaskJoin.holder(entry, now))));
-        if (!askYesNo(prompts, "End it with SIGHUP and join " + entry.id() + "? Whatever they typed and did not send is lost.", false)) {
+        if (!askYesNo(prompts, "End it with SIGHUP and join " + line(entry.id()).text() + "? Whatever they typed and did not send is lost.", false)) {
             out.step("Did not end it.");
             return false;
         }

@@ -114,6 +114,17 @@ class ShellCommandTaskTest {
         assertEquals(new RecordingOutput.Event(RecordingOutput.Kind.ERROR, "Did not take it back: it did not exit."), refused.events().getLast());
     }
 
+    /** The task id comes from the guest, so the question that names it cannot drive the terminal. */
+    @Test
+    void takeAsksWithATaskIdThatCannotDriveTheTerminal() {
+        var hostile = new TaskJoin.Entry("t1\u001b[2J", "claude", "finished", null, "", "s1", "/a",
+                4242L, true, Instant.ofEpochSecond(0));
+        var prompts = ScriptedPrompts.lines("n");
+        ShellCommand.take(hostile, "box", Instant.ofEpochSecond(3 * 3600), prompts, e -> null, new RecordingOutput());
+        assertEquals(1, prompts.questions().size(), prompts.questions().toString());
+        assertFalse(prompts.questions().getFirst().contains("\u001b"), prompts.questions().getFirst());
+    }
+
     @Test
     void anAttachedTaskSRefusalNamesTake() {
         var why = TaskJoin.refusal(new TaskJoin.Outcome.Busy(HELD), "box");
