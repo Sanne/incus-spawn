@@ -2463,7 +2463,7 @@ class CredentialSetup {
         var decision = followers.isEmpty() ? DefaultChange.SWITCH
                 : askDefaultChange(config, namespace, from, to, followers, prompts);
         if (decision == DefaultChange.CANCEL) {
-            BuildOutput.step("Default left as '" + from + "'.");
+            BuildOutput.step(from.isEmpty() ? "Default left as it was." : "Default left as '" + from + "'.");
             return false;
         }
         if (decision == DefaultChange.KEEP) {
@@ -2489,8 +2489,10 @@ class CredentialSetup {
     private DefaultChange askDefaultChange(SpawnConfig config, String namespace, String from, String to,
                                            Map<String, InstanceRegistry.AccountState> followers, Prompts prompts) {
         if (prompts == null) return DefaultChange.CANCEL;   // no terminal: never change principals unasked
-        BuildOutput.step("These instances follow the " + namespace + " default and would switch from '"
-                + from + "' to '" + to + "':");
+        // With no account serving them now (only 'inherit' can be the default then, #3146) there is none to keep them on
+        var canKeep = !from.isEmpty();
+        BuildOutput.step("These instances follow the " + namespace + " default and would switch from "
+                + (canKeep ? "'" + from + "'" : "no account") + " to '" + to + "':");
         var setup = dev.incusspawn.config.AccountSelection.namespaceSetups(config).get(namespace);
         var refused = new java.util.ArrayList<String>();
         followers.forEach((name, state) -> {
@@ -2504,18 +2506,22 @@ class CredentialSetup {
             BuildOutput.step(String.join(", ", refused) + (refused.size() == 1 ? " was" : " were")
                     + " built for another auth mode than '" + to + "': " + (refused.size() == 1 ? "its " : "their ")
                     + namespace + " requests would be refused until pinned to an account " + (refused.size() == 1 ? "it" : "they")
-                    + " can use. Keeping " + (followers.size() == 1 ? "it" : "them") + " on '" + from
-                    + "' avoids that.");
+                    + " can use." + (canKeep ? " Keeping " + (followers.size() == 1 ? "it" : "them") + " on '" + from
+                    + "' avoids that." : ""));
         }
         while (true) {
-            var line = prompts.ask("Enter to switch them, k to keep them on '" + from + "' (pins it for them),"
-                    + " c to cancel: ");
+            var line = prompts.ask(canKeep
+                    ? "Enter to switch them, k to keep them on '" + from + "' (pins it for them), c to cancel: "
+                    : "Enter to switch them, c to cancel: ");
             if (line == null) return DefaultChange.CANCEL;   // EOF: never change principals unasked
             switch (line.strip().toLowerCase(java.util.Locale.ROOT)) {
                 case "", "s" -> { return DefaultChange.SWITCH; }
-                case "k" -> { return DefaultChange.KEEP; }
+                case "k" -> {
+                    if (canKeep) return DefaultChange.KEEP;
+                    prompts.say("Please answer Enter or c.");
+                }
                 case "c" -> { return DefaultChange.CANCEL; }
-                default -> prompts.say("Please answer Enter, k or c.");
+                default -> prompts.say(canKeep ? "Please answer Enter, k or c." : "Please answer Enter or c.");
             }
         }
     }

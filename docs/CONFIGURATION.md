@@ -178,6 +178,7 @@ Select `inherit` like any other account, in any of these ways:
 - `isx branch inner-1 --account github=inherit`;
 - `isx account set inner-1 github=inherit`;
 - a template's `accounts:`;
+- `isx account default github=inherit`, which writes the next item's line;
 - `default: inherit` under `github:` in the inner `config.yaml`.
 
 isx gives each instance a proof, a token that the instance sends in place of a credential.
@@ -188,7 +189,7 @@ CA trust and the outer network policy still apply.
 
 `inherit` does not share anything else.
 A nested process with no proof, a forged proof-shaped token, or an independent account gets no inherited credential.
-Outside an isx instance, `inherit` is refused when you branch, and so is any request that relies on it.
+Outside an isx instance, `inherit` is refused when you branch or set it as the default, and so is any request that relies on it.
 You cannot name an account of your own `inherit`.
 
 `isx doctor` counts an inherited default as configured inside an instance whose secret `isx doctor` can read, and warns about the default otherwise.
