@@ -69,24 +69,24 @@ class BridgeSubnetCheckTest {
                 "10.166.11.0/24 dev incusbr0 proto kernel scope link src 10.166.11.1",
                 "192.168.1.0/24 dev wlp3s0");
         var subnet = BridgeSubnetCheck.findNonConflictingSubnet("10.166.11.1/24", routes);
-        assertEquals("172.16.0.1/24", subnet);
+        assertEquals("172.16.128.1/24", subnet);
     }
 
     @Test
     void findNonConflictingSubnetSkipsConflicting() {
         var routes = List.of(
-                "172.16.0.0/24 dev somedev",
-                "172.16.1.0/24 dev somedev2");
+                "172.16.128.0/24 dev somedev",
+                "172.16.129.0/24 dev somedev2");
         var subnet = BridgeSubnetCheck.findNonConflictingSubnet("10.166.11.1/24", routes);
-        assertEquals("172.16.2.1/24", subnet);
+        assertEquals("172.16.130.1/24", subnet);
     }
 
     @Test
     void findNonConflictingSubnetSkipsCurrentBridgeSubnet() {
         var routes = List.of(
-                "172.16.0.0/24 dev incusbr0 proto kernel scope link src 172.16.0.1");
-        var subnet = BridgeSubnetCheck.findNonConflictingSubnet("172.16.0.1/24", routes);
-        assertEquals("172.16.1.1/24", subnet);
+                "172.16.128.0/24 dev incusbr0 proto kernel scope link src 172.16.128.1");
+        var subnet = BridgeSubnetCheck.findNonConflictingSubnet("172.16.128.1/24", routes);
+        assertEquals("172.16.129.1/24", subnet);
     }
 
     @Test
@@ -104,11 +104,11 @@ class BridgeSubnetCheckTest {
     @Test
     void dockerPoolsAreTheLastResort() {
         var routes = List.of("10.0.0.0/8 dev wt0 table 7120", "172.16.0.0/16 via 10.0.0.1 dev tun0",
-                "172.17.0.0/16 dev docker0 proto kernel scope link src 172.17.0.1 linkdown");
-        assertEquals("172.18.0.1/24", BridgeSubnetCheck.findNonConflictingSubnet("10.166.11.1/24", routes));
+                "172.24.0.0/16 dev docker0 proto kernel scope link src 172.24.0.1 linkdown");
+        assertEquals("172.25.0.1/24", BridgeSubnetCheck.findNonConflictingSubnet("10.166.11.1/24", routes));
         var allOf172 = List.of("10.0.0.0/8 dev wt0 table 7120", "172.16.0.0/12 via 10.0.0.1 dev tun0",
                 "192.168.1.0/24 dev wlp3s0 proto kernel scope link src 192.168.1.100");
-        assertEquals("192.168.0.1/24", BridgeSubnetCheck.findNonConflictingSubnet("10.166.11.1/24", allOf172));
+        assertEquals("192.168.128.1/24", BridgeSubnetCheck.findNonConflictingSubnet("10.166.11.1/24", allOf172));
     }
 
     @Test
@@ -169,7 +169,7 @@ class BridgeSubnetCheckTest {
                 "local 10.26.206.1 dev incusbr0 table local proto kernel scope host",
                 "broadcast 10.26.206.255 dev incusbr0 table local proto kernel scope link");
         var subnet = BridgeSubnetCheck.findNonConflictingSubnet("10.26.206.1/24", routes);
-        assertEquals("172.16.0.1/24", subnet);
+        assertEquals("172.16.128.1/24", subnet);
     }
 
     // Entries from the kernel's local table (local, broadcast) must not trigger
@@ -215,7 +215,7 @@ class BridgeSubnetCheckTest {
             assertTrue(result.conflictDetected());
             assertEquals("10.166.11.1/24", result.oldSubnet());
             assertTrue(result.conflictingRoute().contains("10.0.0.0/8"));
-            assertEquals("172.16.0.1/24", result.newSubnet());
+            assertEquals("172.16.128.1/24", result.newSubnet());
         }
         verify(incus, never()).networkConfigSet(anyString(), anyString(), anyString());
     }
@@ -227,9 +227,9 @@ class BridgeSubnetCheckTest {
 
         try (var routes = mockStatic(BridgeSubnetCheck.class, CALLS_REAL_METHODS)) {
             routes.when(BridgeSubnetCheck::getHostRoutes).thenReturn(VPN_ROUTES);
-            assertEquals("172.16.0.1/24", BridgeSubnetCheck.detectAndFix(incus).newSubnet());
+            assertEquals("172.16.128.1/24", BridgeSubnetCheck.detectAndFix(incus).newSubnet());
         }
-        verify(incus).networkConfigSet("incusbr0", "ipv4.address", "172.16.0.1/24");
+        verify(incus).networkConfigSet("incusbr0", "ipv4.address", "172.16.128.1/24");
     }
 
     // On Linux the diagnostic points at the narrow remedy, not at all of isx init (#1203).
@@ -317,7 +317,7 @@ class BridgeSubnetCheckTest {
     void aSubnetOutsideDockerPoolsIsFoundBesideNetBird() {
         var routes = dockerAndNetBird();
         assertNotNull(BridgeSubnetCheck.findConflictingRoute("10.166.11.1/24", routes));
-        assertEquals("172.16.0.1/24", BridgeSubnetCheck.findNonConflictingSubnet("10.166.11.1/24", routes));
+        assertEquals("172.16.128.1/24", BridgeSubnetCheck.findNonConflictingSubnet("10.166.11.1/24", routes));
     }
 
     /** NetBird often routes wide parts of 10.0.0.0/8: the search finds the gap between them. */
@@ -378,7 +378,7 @@ class BridgeSubnetCheckTest {
         var routes = new java.util.ArrayList<String>();
         for (int i = 0; i < 65536; i += 2) routes.add("10." + (i >> 8) + "." + (i & 0xff) + ".0/24 dev wt0 table 7120");
         routes.add("172.16.0.0/16 dev tun0");
-        assertEquals("10.0.1.1/24", BridgeSubnetCheck.findNonConflictingSubnet("10.0.0.1/24", routes));
+        assertEquals("10.128.1.1/24", BridgeSubnetCheck.findNonConflictingSubnet("10.0.0.1/24", routes));
         routes.add("10.0.0.0/8 dev tun0");
         routes.add("172.16.0.0/12 dev tun0");
         routes.add("192.168.0.0/16 dev tun0");
@@ -391,7 +391,7 @@ class BridgeSubnetCheckTest {
     void halfRoutesOfAFullTunnelVpnAreNotAConflict() {
         var routes = List.of("0.0.0.0/1 via 10.8.0.1 dev tun0", "128.0.0.0/1 via 10.8.0.1 dev tun0");
         assertNull(BridgeSubnetCheck.findConflictingRoute("10.166.11.1/24", routes));
-        assertEquals("172.16.0.1/24", BridgeSubnetCheck.findNonConflictingSubnet("10.166.11.1/24", routes));
+        assertEquals("172.16.128.1/24", BridgeSubnetCheck.findNonConflictingSubnet("10.166.11.1/24", routes));
     }
 
     /** A network already routed through the bridge is taken: moving the bridge onto it would shadow that route. */
@@ -399,8 +399,18 @@ class BridgeSubnetCheckTest {
     void aRouteThroughTheBridgeIsTakenButNeverAConflict() {
         var routes = List.of(
                 "10.166.11.0/24 dev incusbr0 proto kernel scope link src 10.166.11.1",
-                "172.16.0.0/24 via 10.166.11.50 dev incusbr0");
+                "172.16.128.0/24 via 10.166.11.50 dev incusbr0");
         assertNull(BridgeSubnetCheck.findConflictingRoute("10.166.11.1/24", routes));
-        assertEquals("172.16.1.1/24", BridgeSubnetCheck.findNonConflictingSubnet("10.166.11.1/24", routes));
+        assertEquals("172.16.129.1/24", BridgeSubnetCheck.findNonConflictingSubnet("10.166.11.1/24", routes));
+    }
+
+    /** Each range is searched from its middle, so the bridge avoids the low subnets home routers hand out. */
+    @Test
+    void theBridgeAvoidsHomeRouterSubnets() {
+        assertEquals("10.128.0.1/24", BridgeSubnetCheck.findNonConflictingSubnet("10.166.11.1/24",
+                List.of("172.16.0.0/16 via 10.0.0.1 dev tun0")));
+        // The lower half is still searched when the upper one is taken
+        assertEquals("10.0.0.1/24", BridgeSubnetCheck.findNonConflictingSubnet("10.166.11.1/24",
+                List.of("172.16.0.0/16 via 192.168.1.9 dev tun0", "10.128.0.0/9 dev wt0 table 7120")));
     }
 }
