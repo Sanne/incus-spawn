@@ -165,9 +165,15 @@ public final class AutoRemoteService {
             }
         }
         var cache = new GitRemoteUtils.ConfigCache();
-        var config = loadedConfig != null ? loadedConfig : SpawnConfig.load();
-        if (!config.getHostPaths().isEmpty() || !config.getRepoPaths().isEmpty()) {
-            collectCodeDirectoryTargets(metadata, config, loadedDefs, cache, targets, messages);
+        try {
+            var config = loadedConfig != null ? loadedConfig : SpawnConfig.load();
+            if (!config.getHostPaths().isEmpty() || !config.getRepoPaths().isEmpty()) {
+                collectCodeDirectoryTargets(metadata, config, loadedDefs, cache, targets, messages);
+            }
+        } catch (RuntimeException e) {
+            // The host sources' remotes found above are still added, as they were before
+            messages.add(Message.warn(format("could not look for git remotes in the code directories: %s",
+                    line(e.getMessage()))));
         }
         messages.addAll(addAll(instanceName, distinctConfigs(targets), cache));
         return messages;

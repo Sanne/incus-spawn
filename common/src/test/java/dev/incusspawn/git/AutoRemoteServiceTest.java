@@ -425,4 +425,30 @@ class AutoRemoteServiceTest {
         assertThat(runGit(host, "remote", "get-url", "origin")).contains("corporate.invalid");
     }
 
+    @Test
+    void aFailedCodeDirectoryScanStillAddsTheHostSourceRemotes() throws Exception {
+        var host = tempDir.resolve("private");
+        Files.createDirectories(host);
+        runGit(host, "init");
+        // A code directory is configured, so the scan runs after the host sources were found
+        var configDir = tempDir.resolve(".config/incus-spawn");
+        Files.createDirectories(configDir);
+        Files.writeString(configDir.resolve("config.yaml"), "host-path: \"" + tempDir + "\"\n");
+        // What an ambiguous repository name does in the scan: it throws
+        java.util.Map<String, dev.incusspawn.config.ImageDef> defs = new java.util.HashMap<>() {
+            @Override
+            public dev.incusspawn.config.ImageDef get(Object key) {
+                throw new IllegalStateException("Found multiple host directories for repo 'app'");
+            }
+        };
+        var sources = io.hyperfoil.tools.jjq.value.JqValues.serialize(io.hyperfoil.tools.jjq.value.JqValues.fromJavaObject(
+                java.util.Map.of("/home/agentuser/private", host.toString())));
+
+        var messages = AutoRemoteService.add("work", instance("tpl-app", sources), null, defs);
+
+        assertThat(runGit(host, "remote", "get-url", "work")).contains("isx://work//home/agentuser/private");
+        assertThat(messages).anyMatch(m -> m.warning() && m.text().toString().contains("Found multiple host directories"));
+        assertThat(messages).anyMatch(m -> !m.warning() && m.text().toString().contains("Added git remote 'work'"));
+    }
+
 }
