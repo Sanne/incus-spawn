@@ -1,5 +1,6 @@
 package dev.incusspawn.proxy;
 
+import dev.incusspawn.util.HostFile;
 import dev.incusspawn.Environment;
 import dev.incusspawn.FileTrees;
 import dev.incusspawn.config.Jjq;
@@ -1332,7 +1333,7 @@ class ArtifactCacheHandler {
             var temp = tempFile;
             var held = claim;
             closed.onComplete(v -> vertx.executeBlocking(() -> {
-                if (temp != null) Files.deleteIfExists(temp);
+                if (temp != null) HostFile.delete(temp).madeHere().ifPresent();
                 return null;
             }, false).onComplete(deleted -> {
                 if (held != null) held.dropped();
@@ -1360,7 +1361,7 @@ class ArtifactCacheHandler {
             if (expected == null) {
                 ProxyLog.trace("No usable " + checksum.extension + " for " + ref + ", not caching");
                 recordDeclined(ArtifactCacheStats.Declined.NO_CHECKSUM);
-                Files.deleteIfExists(tempFile);
+                HostFile.delete(tempFile).madeHere().ifPresent();
                 return;
             }
             // Only a download that can be verified is worth expanding; hash inline during gunzip
@@ -1382,7 +1383,7 @@ class ArtifactCacheHandler {
                     ProxyLog.trace("Not caching " + ref + ": no disk room to expand its gzip body");
                     recordDeclined(ArtifactCacheStats.Declined.NO_DISK_ROOM);
                 }
-                Files.deleteIfExists(tempFile);
+                HostFile.delete(tempFile).madeHere().ifPresent();
                 return;
             }
             switch (VerifiedArtifactStore.verifyAndCommit(tempFile, cacheFile, checksum, expected, precomputedHash,
@@ -1402,7 +1403,7 @@ class ArtifactCacheHandler {
         } catch (Exception e) {
             ProxyLog.trace("Failed to finalize cache for " + ref + ": " + e.getMessage());
             recordDeclined(ArtifactCacheStats.Declined.FAILED);
-            try { Files.deleteIfExists(tempFile); } catch (IOException ignored) {}
+            HostFile.delete(tempFile).madeHere().quietly();
         } finally {
             if (kept) claim.kept();
             else claim.dropped();
@@ -1504,7 +1505,7 @@ class ArtifactCacheHandler {
             return Gunzip.EXPANDED;
         } finally {
             if (decompFile != null) {
-                try { Files.deleteIfExists(decompFile); } catch (IOException ignored) {}
+                HostFile.delete(decompFile).madeHere().quietly();
             }
         }
     }
@@ -1917,10 +1918,11 @@ class ArtifactCacheHandler {
         }
     }
 
+    // A tarball and its sidecars are made by the npm cache's own commit alone, as the artifact store's are
     private static void evictNpmTarball(Path cacheFile) throws IOException {
-        Files.deleteIfExists(cacheFile);
-        Files.deleteIfExists(Path.of(cacheFile + ".shasum"));
-        Files.deleteIfExists(Path.of(cacheFile + ".etag"));
+        HostFile.delete(cacheFile).madeHere().ifPresent();
+        HostFile.delete(Path.of(cacheFile + ".shasum")).madeHere().ifPresent();
+        HostFile.delete(Path.of(cacheFile + ".etag")).madeHere().ifPresent();
     }
 
     /**
@@ -3383,7 +3385,7 @@ class ArtifactCacheHandler {
             for (var dir : Environment.unverifiedLegacyCacheDirs()) {
                 if (Files.isDirectory(dir)) {
                     ProxyLog.info("Deleting cache stored without verification: " + dir);
-                    FileTrees.delete(dir);
+                    HostFile.delete(dir).insideOwnDirectory().tree();
                 }
             }
             return null;

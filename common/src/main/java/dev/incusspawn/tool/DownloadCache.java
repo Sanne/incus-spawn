@@ -1,5 +1,6 @@
 package dev.incusspawn.tool;
 
+import dev.incusspawn.util.HostFile;
 import dev.incusspawn.FileTrees;
 import dev.incusspawn.RuntimeConstants;
 import dev.incusspawn.util.HostLock;
@@ -554,7 +555,7 @@ public class DownloadCache {
                 } else if (OLD_NAME.matcher(name).matches() && Files.isRegularFile(file)) {
                     if (olderThan(file, STALE_OLD_NAME, now)) deleteQuietly(file);
                 } else if (abandonedStaging(file, name, now)) {
-                    FileTrees.deleteQuietlyGivingOwnerWrite(file);
+                    HostFile.delete(file).under(cacheDir).treeQuietlyGivingOwnerWrite();
                 }
             }
         } catch (IOException ignored) {
@@ -662,12 +663,9 @@ public class DownloadCache {
         }
     }
 
-    private static void deleteQuietly(Path file) {
-        try {
-            Files.deleteIfExists(file);
-        } catch (IOException ignored) {
-            // Another process's sweep, or a file that cannot go now and is tried again next time
-        }
+    /** Deletes an entry of the cache; a failure is another process's sweep, or a file tried again next time. */
+    private void deleteQuietly(Path file) {
+        HostFile.delete(file).under(cacheDir).quietly();
     }
 
     private Path lockFile(String filename) {
@@ -711,7 +709,7 @@ public class DownloadCache {
             partial = next;
             spliced = false;
             if (meta == null) return;
-            Files.deleteIfExists(meta);
+            HostFile.delete(meta).madeHere().ifPresent();
             Files.write(file, new byte[0]);
             if (next != null) {
                 Files.writeString(meta, url + "\n" + next.validator() + "\n" + next.length() + "\n");
@@ -763,8 +761,8 @@ public class DownloadCache {
             partial = null;
             spliced = false;
             digest = null;
-            if (meta != null) Files.deleteIfExists(meta);
-            Files.deleteIfExists(file);
+            if (meta != null) HostFile.delete(meta).madeHere().ifPresent();
+            HostFile.delete(file).madeHere().ifPresent();
         }
 
         /** As {@link #discard}, leaving what cannot be deleted now to a later sweep. */

@@ -50,7 +50,7 @@ final class PrivatePartitions {
                 if (!OLDER_LEFTOVER.matcher(entry.getFileName().toString()).matches()) continue;
                 try {
                     if (Files.getLastModifiedTime(entry, LinkOption.NOFOLLOW_LINKS).toMillis() < cutoff) {
-                        Files.deleteIfExists(entry);
+                        HostFile.delete(entry).under(dir).ifPresent();
                     }
                 } catch (NoSuchFileException gone) {
                     // Removed by another proxy between the listing and the look

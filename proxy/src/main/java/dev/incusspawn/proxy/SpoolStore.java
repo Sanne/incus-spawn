@@ -1,5 +1,6 @@
 package dev.incusspawn.proxy;
 
+import dev.incusspawn.util.HostFile;
 import io.vertx.core.Future;
 import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
@@ -87,7 +88,7 @@ interface SpoolStore {
             Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwx------"));
             // Only a crash between a file's open and its unlink leaves one behind
             try (var leftovers = Files.list(dir)) {
-                for (var file : leftovers.toList()) Files.deleteIfExists(file);
+                for (var file : leftovers.toList()) HostFile.delete(file).under(dir).ifPresent();
             }
             reserve = DiskReserve.of("the spool", dir);
         }

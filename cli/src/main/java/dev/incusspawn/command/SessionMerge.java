@@ -433,9 +433,9 @@ public final class SessionMerge {
             try (var files = Files.list(dir)) {
                 for (var file : files.toList()) {
                     var name = file.getFileName().toString();
-                    if (name.endsWith(".json") && !keep.contains(name)) Files.deleteIfExists(file);
+                    if (name.endsWith(".json") && !keep.contains(name)) HostFile.delete(file).under(dir).ifPresent();
                     // A write a crash interrupted left its copy behind; one under way is younger
-                    else if (KeptReads.staleTemporary(file)) Files.deleteIfExists(file);
+                    else if (KeptReads.staleTemporary(file)) HostFile.delete(file).under(dir).ifPresent();
                 }
             } catch (IOException | RuntimeException e) {
                 // A summary left behind is shown for no instance: only its file stays
