@@ -93,6 +93,7 @@ Incus resolves a fingerprint by prefix, so `downloadAndAliasImage` refuses a che
 The upstream watch (`.github/workflows/upstream-watch.yml`, item `base-image` of `upstream/manifest.yaml`, #2036) opens a PR to bump the built-in fallback when the images repo (`Sanne/incus-spawn-images`) publishes a newer release of the same Fedora line, polled every six hours (design/upstream.md "The model").
 Only the tag is taken as given: every checksum comes from the release's `SHA256SUMS`/`SHA256SUMS.v2` for the names the definition's URLs download (`.github/scripts/base-image-sums.sh`, sourced by `upstream/engine/source-github-release.sh`, #1678).
 A release of a newer Fedora opens an issue instead of a PR, since every template rebuilds on it; `release_line` and `move_line` move the image alias and both URLs' file names to the tag's line when a person makes that bump (#1862).
+That person also runs `git grep -n -i -E 'fedora[-:/ ]?<old>\b'` over the whole tree, site and code comments included, and rewrites each mention that states the old release as current to name where the release is set, leaving history as it is (design/templates.md "Base image").
 Fedora 45 releases publish `SHA256SUMS.v2` alone, so `fetch_release_sums` needs only one of the two files.
 `upstream-verify` checks `minimal.yaml`'s four checksums against the release on every PR that changes it, and requires the watch's own PR to be exactly the engine's regeneration.
 This tracking behavior is unrelated to `INIT_VERSION`.
