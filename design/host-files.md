@@ -182,6 +182,8 @@ It names why the delete is safe, and `seen` is what `HostFile.look` found at the
 A file put in its place since, by a person or another isx, is refused with a `HostFile.Failure` that says why isx meant to delete it and that it changed.
 A file isx wrote outside its own directories, the proxy's systemd unit and its launch agents, takes `because` once its text shows it is still isx's (`ProxyService.deleteWritten`).
 A link at the name, or a file that does not hold the line isx writes, stays, and the uninstall says so.
+The check comes before the stop or the `launchctl bootout`, so a service of the person's at that name is not stopped either.
+An `isx-` link in the zmx directory, which is the person's, is deleted only while it is still the symbolic link isx looked at, so a session of theirs by that name stays.
 
 **A link is deleted itself, never its target.**
 A tree delete removes the links in it and follows none, so nothing outside the tree goes.
