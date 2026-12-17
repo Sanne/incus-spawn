@@ -84,4 +84,60 @@ class BranchHostRemotesTest {
         assertThat(said.events(RecordingOutput.Kind.STEP)).extracting(RecordingOutput.Event::msg).contains(added());
         assertThat(runGit(checkout, "remote", "get-url", "dev-1")).contains("isx://dev-1//home/agentuser/app");
     }
+
+    /**
+     * The branch's start does not wait for the remotes: the add is held (its checkout's Git config
+     * includes a pipe nobody has written to) until the branch has reached the inbox, a step of the
+     * configured branch that follows the remotes' start. Where the remotes were added first, the
+     * add finishes before the branch gets there, and the watchdog only keeps that run from hanging.
+     */
+    @Test
+    void theBranchGetsPastItsStartWhileItsRemotesAreStillBeingAdded() throws Exception {
+        var gate = Path.of(System.getProperty("user.home")).resolve("gate");
+        runProcess("mkfifo", gate.toString());
+        runGit(checkout, "config", "include.path", gate.toString());
+        var inbox = Files.createDirectories(Path.of(System.getProperty("user.home")).resolve("inbox"));
+        var reached = new java.util.concurrent.CountDownLatch(1);
+        var remoteAddedAtInbox = new java.util.concurrent.atomic.AtomicBoolean();
+        var daemon = daemon().onWriteContaining(InstanceLifecycle.INBOX_PATH, () -> {
+            remoteAddedAtInbox.set(readConfig().contains("[remote \"dev-1\"]"));
+            reached.countDown();
+        });
+        // Opens the pipe for each Git process that reads the config, once the branch has got past
+        var feeder = Thread.ofPlatform().daemon().start(() -> {
+            try {
+                reached.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                while (!Thread.currentThread().isInterrupted()) {
+                    Files.writeString(gate, "");
+                }
+            } catch (Exception e) {
+                // Stopped
+            }
+        });
+        try {
+            RecordingOutput.during(() -> branch(daemon, inbox));
+        } finally {
+            feeder.interrupt();
+            // The pipe is not served any more: Git must not read it again
+            Files.writeString(checkout.resolve(".git/config"),
+                    readConfig().replaceAll("(?m)^\\[include\\]\\R\\s*path = .*\\R", ""));
+        }
+
+        assertThat(remoteAddedAtInbox).as("the remote was already added when the branch attached its inbox").isFalse();
+        assertThat(runGit(checkout, "remote")).contains("dev-1");
+    }
+
+    private String readConfig() {
+        try {
+            return Files.readString(checkout.resolve(".git/config"));
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
+
+    private static void runProcess(String... command) throws Exception {
+        var process = new ProcessBuilder(command).redirectErrorStream(true).start();
+        process.getInputStream().readAllBytes();
+        assertThat(process.waitFor()).isZero();
+    }
 }

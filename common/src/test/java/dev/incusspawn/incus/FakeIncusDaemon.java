@@ -54,6 +54,7 @@ public final class FakeIncusDaemon implements IncusTransport {
     /** An exec asked for: its command, and the environment it asked for on top of the defaults. */
     public record Exec(List<String> command, Map<String, String> environment) {}
     private final List<String> refusedWrites = new ArrayList<>();
+    private final Map<String, Runnable> writeHooks = new LinkedHashMap<>();
     private boolean refuseDeletes;
     /** Bridged-NIC ACLs by default, as every Incus isx is tested against has them (#1979). */
     private final List<String> apiExtensions = new ArrayList<>(List.of(NIC_ACL_EXTENSION));
@@ -429,6 +430,12 @@ public final class FakeIncusDaemon implements IncusTransport {
     }
 
     private final Map<String, RawResponse> refusedFilePushes = new LinkedHashMap<>();
+
+    /** On any instance PUT or PATCH whose body contains {@code needle}, run {@code hook} first, on the writer's thread; the write goes through. */
+    public synchronized FakeIncusDaemon onWriteContaining(String needle, Runnable hook) {
+        writeHooks.put(needle, hook);
+        return this;
+    }
 
     /**
      * Refuse any instance PUT or PATCH whose body contains {@code needle}, as Incus refuses a
@@ -1398,6 +1405,9 @@ public final class FakeIncusDaemon implements IncusTransport {
             }
             var text = new String(body, java.nio.charset.StandardCharsets.UTF_8);
             if (refusedWrites.stream().anyMatch(text::contains)) return badRequest();
+            writeHooks.forEach((needle, hook) -> {
+                if (text.contains(needle)) hook.run();
+            });
         }
         if (rest.isEmpty() && method.equals("PUT")) {
             // A full replacement: how Incus removes devices (PATCH cannot).
