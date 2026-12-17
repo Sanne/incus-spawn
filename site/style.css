@@ -941,6 +941,20 @@ kbd {
   overflow: hidden;
 }
 
+.overview-zoom {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: zoom-in;
+}
+
+.overview-zoom:focus-visible {
+  outline-offset: -2px;
+}
+
 .overview-frame picture,
 .overview-frame img {
   display: block;
@@ -948,6 +962,96 @@ kbd {
 
 .overview-frame img {
   width: 100%;
+  height: auto;
+}
+
+.zoom-hint {
+  position: absolute;
+  right: 0.75rem;
+  bottom: 0.75rem;
+  padding: 0.3rem 0.65rem;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  opacity: 0;
+  transition: opacity 0.15s;
+  pointer-events: none;
+}
+
+.overview-zoom:hover .zoom-hint,
+.overview-zoom:focus-visible .zoom-hint {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .zoom-hint {
+    opacity: 0.9;
+  }
+}
+
+.img-lightbox {
+  max-width: min(96vw, 1600px);
+  max-height: 94vh;
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg-elev);
+  color: var(--fg);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+
+.img-lightbox::backdrop {
+  background: rgba(5, 7, 10, 0.78);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+}
+
+.img-lightbox-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.75rem;
+  padding: 0.55rem 0.85rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-soft);
+  font-size: 0.82rem;
+}
+
+.img-lightbox-open {
+  color: var(--fg-muted);
+  font-weight: 500;
+}
+
+.img-lightbox-open:hover {
+  color: var(--accent);
+}
+
+.img-lightbox-close {
+  padding: 0.3rem 0.65rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--bg-elev);
+  color: var(--fg);
+  font-family: var(--font-body);
+  font-size: 0.8rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.img-lightbox-close:hover {
+  border-color: var(--fg-subtle);
+}
+
+.img-lightbox-img {
+  display: block;
+  max-width: min(96vw, 1600px);
+  max-height: calc(94vh - 46px);
+  width: auto;
   height: auto;
 }
 
@@ -1607,6 +1711,12 @@ kbd {
   background: var(--term-bg);
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
+}
+
+/* Reserve the 80x26 player's exact aspect ratio (80*0.6 + 1.5em by 26*1.333 + 1.5em)
+   until asciinema-player mounts, preventing layout shift on load and scroll. */
+.castbox:empty {
+  aspect-ratio: 495 / 362;
 }
 
 .castbox .ap-wrapper,

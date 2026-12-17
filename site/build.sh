@@ -65,13 +65,22 @@ OUT_DIR="$OUT_DIR" node -e '
   const hash = f => require("crypto").createHash("sha256")
     .update(fs.readFileSync(path.join(out, f))).digest("hex").slice(0, 10);
   const css = hash("style.css"), js = hash("copy.js"), search = hash("search.js"), idx = hash("search-index.json");
+  const imgDir = path.join(out, "img");
+  const imgs = fs.existsSync(imgDir)
+    ? fs.readdirSync(imgDir).map(f => [
+        new RegExp(`(\\/?img\\/${f.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\\\$&")})(?=["\\s])`, "g"),
+        `$1?v=${hash(path.join("img", f))}`
+      ])
+    : [];
   for (const f of fs.readdirSync(out, { recursive: true }).filter(f => f.endsWith(".html"))) {
     const p = path.join(out, f);
-    fs.writeFileSync(p, fs.readFileSync(p, "utf8")
+    let html = fs.readFileSync(p, "utf8")
       .replace(/href="(\/?)style\.css"/g, `href="$1style.css?v=${css}"`)
       .replace(/src="(\/?)copy\.js"/g, `src="$1copy.js?v=${js}"`)
       .replace(/src="(\/?)search\.js"/g, `src="$1search.js?v=${search}"`)
-      .replace(/data-search-index="(\/?)search-index\.json"/g, `data-search-index="$1search-index.json?v=${idx}"`));
+      .replace(/data-search-index="(\/?)search-index\.json"/g, `data-search-index="$1search-index.json?v=${idx}"`);
+    for (const [re, rep] of imgs) html = html.replace(re, rep);
+    fs.writeFileSync(p, html);
   }
 '
 

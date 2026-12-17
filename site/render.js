@@ -287,9 +287,18 @@ function rewriteLinks(body, page) {
     const linked = bySrc.get(file);
     return 'href="' + (linked ? linked.url : GITHUB + file) + (hash || '') + '"';
   // A picture under site/ is deployed at the site's root (build.sh copies it there).
+  // When a 1280w sibling exists next to a WebP, advertise both widths for smaller mobile downloads.
   }).replace(/\b(src|srcset)="([^":]*)"/g, (m, attr, target) => {
     const file = path.posix.normalize(path.posix.join(path.posix.dirname(page.src), target));
-    return file.startsWith('site/') ? attr + '="/' + file.slice('site/'.length) + '"' : m;
+    if (!file.startsWith('site/')) return m;
+    const url = '/' + file.slice('site/'.length);
+    if (attr === 'srcset' && url.endsWith('.webp')) {
+      const small = file.slice(0, -5) + '-1280.webp';
+      if (fs.existsSync(path.join(root, small))) {
+        return 'srcset="/' + small.slice('site/'.length) + ' 1280w, ' + url + ' 2720w" sizes="(max-width: 820px) calc(100vw - 3rem), 760px"';
+      }
+    }
+    return attr + '="' + url + '"';
   });
 }
 
