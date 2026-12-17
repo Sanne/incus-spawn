@@ -1339,4 +1339,16 @@ class McpToolsTest {
         assertFalse(exec.path("isError").asBoolean(false), text(exec));
         assertEquals("t1-kept", exec.path("structuredContent").path("task_id").asText(), "not run a second time");
     }
+
+    /**
+     * Codex ends one MCP call at 300 s by default, its clock starting before isx's, and progress does
+     * not extend it: a wait that long reaches the model as a failed call, not as "nothing finished" (#3218).
+     */
+    @Test
+    void theLongestWaitAnswersWellBeforeCodexsDefaultDeadline() {
+        int codexDefaultDeadlineSeconds = 300;
+        assertTrue(McpTools.MAX_WAIT_SECONDS <= codexDefaultDeadlineSeconds - 60,
+                "wait_any's default of " + McpTools.MAX_WAIT_SECONDS + " s leaves no margin before Codex's "
+                        + codexDefaultDeadlineSeconds + " s deadline");
+    }
 }
