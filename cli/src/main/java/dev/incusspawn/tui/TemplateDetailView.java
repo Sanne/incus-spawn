@@ -57,8 +57,11 @@ final class TemplateDetailView {
         /** Transitive tool dependencies that the explicit list does not name. */
         List<String> autoDeps(List<String> explicitTools);
 
-        /** The host checkout a repo URL is linked to, or null. */
-        Path hostRepoMatch(String cloneUrl);
+        /**
+         * The host checkout a repo URL is linked to, empty when the host has none, or null while it
+         * is still being looked for off the UI thread; {@link #invalidate()} follows its answer.
+         */
+        Optional<Path> hostRepoMatch(String cloneUrl);
 
         boolean definitionChanged(String template);
 
@@ -90,7 +93,7 @@ final class TemplateDetailView {
     private int scrollOffset;
     private int pageHeight = 10; // content rows, as last rendered
 
-    // Resolved once per F3 session: hostRepoMatch may load config and scan host git checkouts.
+    // Resolved once per F3 session: hostRepoMatch loads config and scans host git checkouts, off the UI thread.
     private final Map<String, Optional<Path>> hostRepoCache = new HashMap<>();
     // Rendered lines are invariant across scroll keypresses and 25 FPS ticks until state changes.
     private List<Line> cachedLines;
@@ -120,13 +123,23 @@ final class TemplateDetailView {
         cachedLines = null;
     }
 
-    private Path cachedHostRepoMatch(String cloneUrl) {
-        if (cloneUrl == null) return null;
+    /** The host checkout {@code cloneUrl} is linked to, empty when none, null while it is looked for. */
+    private Optional<Path> cachedHostRepoMatch(String cloneUrl) {
+        if (cloneUrl == null) return Optional.empty();
         var cached = hostRepoCache.get(cloneUrl);
-        if (cached != null) return cached.orElse(null);
+        if (cached != null) return cached;
         var resolved = source.hostRepoMatch(cloneUrl);
-        hostRepoCache.put(cloneUrl, Optional.ofNullable(resolved));
+        if (resolved != null) hostRepoCache.put(cloneUrl, resolved);
         return resolved;
+    }
+
+    /** The line saying whether {@code repo} is linked to a host checkout, without its indent. */
+    private String hostLink(ImageDef.RepoEntry repo) {
+        if (repo.isHostSource()) return "Linked to host repository at " + repo.getHostSource();
+        var match = cachedHostRepoMatch(repo.getUrl());
+        if (match == null) return "Looking for a host checkout of it";
+        return match.map(path -> "Linked to host repository at " + path)
+                .orElse("Not linked: the host has no checkout of it");
     }
 
     /** Handle view and scroll keys; false for keys the caller owns. */
@@ -327,10 +340,7 @@ final class TemplateDetailView {
                             Span.styled("    prime (" + added.template() + "): ", labelStyle),
                             Span.styled(added.repo().primeText(), lineStyle))));
                 }
-                var hostMatch = repo.isHostSource() ? repo.getHostSource() : cachedHostRepoMatch(repo.getUrl());
-                lines.add(Line.styled(hostMatch != null
-                        ? "    Linked to host repository at " + hostMatch
-                        : "    Not linked: the host has no checkout of it", dimStyle));
+                lines.add(Line.styled("    " + hostLink(repo), dimStyle));
             }
         }
         lines.add(Line.styled("", lineStyle));
@@ -640,10 +650,7 @@ final class TemplateDetailView {
                             Span.styled(contentIndent + "  prime: ", labelStyle),
                             Span.styled(repo.primeText(), lineStyle))));
                 }
-                var hostMatch = repo.isHostSource() ? repo.getHostSource() : cachedHostRepoMatch(repo.getUrl());
-                lines.add(Line.styled(contentIndent + (hostMatch != null
-                        ? "  Linked to host repository at " + hostMatch
-                        : "  Not linked: the host has no checkout of it"), dimStyle));
+                lines.add(Line.styled(contentIndent + "  " + hostLink(repo), dimStyle));
             }
 
             for (var hr : def.getHostResources()) {

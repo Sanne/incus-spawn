@@ -93,6 +93,8 @@ class TuiDigitKeysTest {
                 return "1.2.3";
             }
         };
+        // The branch dialog opens at once, as a test reads it
+        tui.dialogReader = Runnable::run;
         var def = new ImageDef();
         def.setName("tpl-minimal");
         def.setImage("fedora-44");
