@@ -444,6 +444,14 @@ public final class ProxyService {
             return true;
         }
 
+        // A unit that is not isx's is neither stopped nor disabled, as it is not deleted
+        try {
+            written(Environment.proxyServiceFile(), UNIT_MARK, "proxy's systemd unit");
+        } catch (IOException e) {
+            BuildOutput.error(format("Could not remove the proxy's systemd unit or its start script: %s", line(e.getMessage())));
+            return false;
+        }
+
         BuildOutput.stepStart("Stopping and disabling proxy service");
         // A stop systemctl refuses for a unit that is not running (no user manager, a unit never
         // loaded) still lets its files go; a unit still running keeps them.
@@ -458,8 +466,8 @@ public final class ProxyService {
         BuildOutput.stepDone();
 
         try {
-            Files.deleteIfExists(Environment.proxyServiceFile());
-            Files.deleteIfExists(proxyStartScript());
+            deleteWritten(Environment.proxyServiceFile(), UNIT_MARK, "proxy's systemd unit");
+            HostFile.delete(proxyStartScript()).insideOwnDirectory().ifPresent();
         } catch (IOException e) {
             BuildOutput.error(format("Could not remove the proxy's systemd unit or its start script: %s", line(e.getMessage())));
             return false;
@@ -1196,9 +1204,11 @@ public final class ProxyService {
         // A responding proxy outranks our inability to find its binary on PATH: something is
         // serving, so removing its agent would break a working install over a resolution quirk.
         if (ProxyHealthCheck.isHealthy("127.0.0.1")) return false;
-        runQuiet("launchctl", "bootout", "gui/" + getUid() + "/" + PROXY_LABEL);
         try {
-            Files.deleteIfExists(proxyPlistFile());
+            // A launch agent that is not isx's is neither unloaded nor deleted
+            written(proxyPlistFile(), plistMark(PROXY_LABEL), "proxy's launch agent");
+            runQuiet("launchctl", "bootout", "gui/" + getUid() + "/" + PROXY_LABEL);
+            deleteWritten(proxyPlistFile(), plistMark(PROXY_LABEL), "proxy's launch agent");
         } catch (IOException e) {
             BuildOutput.warn(format("Could not remove the proxy launch agent: %s", line(e.getMessage())),
                     format("Remove %s by hand to stop launchd retrying it.", line(proxyPlistFile())));
@@ -1270,6 +1280,39 @@ public final class ProxyService {
         return launchctlPrintOutput.lines().map(String::strip)
                 .filter(l -> l.startsWith("pid = "))
                 .findFirst().map(l -> l.substring("pid = ".length())).orElse(null);
+    }
+
+    /** The line of {@link #serviceUnitContent()} that every unit isx wrote holds, older ones included. */
+    static final String UNIT_MARK = "Description=incus-spawn MITM authentication proxy";
+
+    /** What a launch agent isx wrote for {@code label} holds. */
+    static String plistMark(String label) {
+        return "<string>" + label + "</string>";
+    }
+
+    /**
+     * Deletes {@code file}, which isx wrote outside its own directories, only while it is still the
+     * one isx wrote: a file, never a link, whose text holds {@code mark}, unchanged since isx read
+     * it. Another file at its name is left, with an error saying so. False when nothing is there.
+     */
+    static boolean deleteWritten(Path file, String mark, String what) throws IOException {
+        var seen = written(file, mark, what);
+        if (!seen.present()) return false;
+        return HostFile.delete(file).because("it is the " + what + " isx wrote", seen).ifPresent();
+    }
+
+    /**
+     * What is at {@code file}'s name, when nothing is or it is the one isx wrote: a file, never a
+     * link, whose text holds {@code mark}. Anything else is an error saying isx leaves it.
+     */
+    static HostFile.Seen written(Path file, String mark, String what) throws IOException {
+        var seen = HostFile.look(file);
+        if (!seen.present()) return seen;
+        var text = seen.link() ? null : HostFile.readStringIfPresent(file).orElse(null);
+        if (text == null || !text.contains(mark)) {
+            throw new IOException(file + " is not the " + what + " isx wrote, so isx leaves it");
+        }
+        return seen;
     }
 
     private static Path proxyStartScript() {
@@ -1714,12 +1757,14 @@ public final class ProxyService {
     /** Removes both launch agents; false when a plist stays, which launchd loads again at the next login. */
     private static boolean uninstallMacOs() {
         var uid = getUid();
-        runQuiet("launchctl", "bootout", "gui/" + uid, proxyPlistFile().toString());
-        runQuiet("launchctl", "bootout", "gui/" + uid, vmPlistFile().toString());
         var removed = true;
-        for (var plist : List.of(proxyPlistFile(), vmPlistFile())) {
+        for (var label : List.of(PROXY_LABEL, VM_LABEL)) {
+            var plist = launchAgentsDir().resolve(label + ".plist");
             try {
-                Files.deleteIfExists(plist);
+                // A launch agent that is not isx's is neither unloaded nor deleted
+                written(plist, plistMark(label), "launch agent");
+                runQuiet("launchctl", "bootout", "gui/" + uid, plist.toString());
+                deleteWritten(plist, plistMark(label), "launch agent");
             } catch (IOException e) {
                 BuildOutput.error(format("Could not remove the launch agent %s: %s", line(plist), line(e.getMessage())));
                 removed = false;

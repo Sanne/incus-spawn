@@ -74,7 +74,6 @@ class HostFileDeleteGateTest {
             Map.entry("common/src/main/java/dev/incusspawn/proxy/CertificateAuthority.java", OWN),
             Map.entry("common/src/main/java/dev/incusspawn/proxy/EventLogFold.java", OWN),
             Map.entry("common/src/main/java/dev/incusspawn/proxy/HostRouteSecret.java", OWN),
-            Map.entry("common/src/main/java/dev/incusspawn/proxy/ProxyService.java", OUTSIDE),
             Map.entry("common/src/main/java/dev/incusspawn/proxy/SessionStore.java", OWN),
             Map.entry("common/src/main/java/dev/incusspawn/tool/DownloadCache.java", CACHE),
             Map.entry("common/src/main/java/dev/incusspawn/tool/PinnedSkills.java", CACHE),

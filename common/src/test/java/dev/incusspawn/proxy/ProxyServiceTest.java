@@ -389,6 +389,8 @@ class ProxyServiceTest {
 
             // A unit still running after its stop keeps its files
             Files.delete(unit.resolve("stuck"));
+            Files.delete(unit);
+            Files.writeString(unit, ProxyService.serviceUnitContent());
             var running = RecordingOutput.during(() -> assertFalse(ProxyService.uninstall(() -> true)));
             assertEquals(List.of("Could not stop the proxy service; its files stay."),
                     running.events(RecordingOutput.Kind.ERROR).stream().map(RecordingOutput.Event::msg).toList());
@@ -398,6 +400,28 @@ class ProxyServiceTest {
             ProxyService.replaceCommandRunner(command -> false);
             assertTrue(ProxyService.uninstall(() -> false));
             assertFalse(Files.exists(unit));
+        } finally {
+            ProxyService.replaceCommandRunner(saved);
+            System.setProperty("user.home", originalHome);
+        }
+    }
+
+    /** A unit at isx's name that is not isx's is neither stopped, disabled nor deleted. */
+    @Test
+    void uninstallLeavesAUnitThatIsNotIsxsRunning() throws Exception {
+        assumeTrue(Platform.isLinux(), "the systemd unit is the service here");
+        var originalHome = System.getProperty("user.home");
+        System.setProperty("user.home", tempDir.toString());
+        var ran = new java.util.ArrayList<String>();
+        var saved = ProxyService.replaceCommandRunner(command -> ran.add(String.join(" ", command)));
+        try {
+            var unit = Environment.proxyServiceFile();
+            Files.createDirectories(unit.getParent());
+            Files.writeString(unit, "[Unit]\nDescription=my own proxy\n");
+            var refused = RecordingOutput.during(() -> assertFalse(ProxyService.uninstall(() -> false)));
+            assertEquals(1, refused.events(RecordingOutput.Kind.ERROR).size(), refused.events()::toString);
+            assertEquals(List.of(), ran.stream().filter(c -> c.startsWith("systemctl")).toList());
+            assertEquals("[Unit]\nDescription=my own proxy\n", Files.readString(unit));
         } finally {
             ProxyService.replaceCommandRunner(saved);
             System.setProperty("user.home", originalHome);
@@ -801,5 +825,28 @@ class ProxyServiceTest {
     void aRestartThatLeftTheServiceDownSaysWhatToRunNext() {
         assertArrayEquals(new String[] {ProxyService.CHECK_LOGS, ProxyService.START_AGAIN}, ProxyService.notRestartedAdvice(false));
         assertArrayEquals(new String[] {ProxyService.CHECK_LOGS}, ProxyService.notRestartedAdvice(true));
+    }
+
+    @Test
+    void anUninstallDeletesTheUnitIsxWroteAndLeavesAnyOtherFile() throws IOException {
+        var unit = Files.writeString(tempDir.resolve("isx.service"), ProxyService.serviceUnitContent());
+        assertTrue(ProxyService.deleteWritten(unit, ProxyService.UNIT_MARK, "proxy's systemd unit"));
+        assertFalse(Files.exists(unit));
+        assertFalse(ProxyService.deleteWritten(unit, ProxyService.UNIT_MARK, "proxy's systemd unit"), "nothing there");
+
+        var someoneElses = Files.writeString(tempDir.resolve("other.service"), "[Unit]\nDescription=my own proxy\n");
+        var refused = assertThrows(IOException.class,
+                () -> ProxyService.deleteWritten(someoneElses, ProxyService.UNIT_MARK, "proxy's systemd unit"));
+        assertEquals(someoneElses + " is not the proxy's systemd unit isx wrote, so isx leaves it", refused.getMessage());
+        assertTrue(Files.exists(someoneElses));
+    }
+
+    @Test
+    void anUninstallLeavesALinkAtTheUnitsName() throws IOException {
+        var target = Files.writeString(tempDir.resolve("dotfiles.service"), ProxyService.serviceUnitContent());
+        var link = Files.createSymbolicLink(tempDir.resolve("isx.service"), target);
+        assertThrows(IOException.class, () -> ProxyService.deleteWritten(link, ProxyService.UNIT_MARK, "proxy's systemd unit"));
+        assertTrue(Files.isSymbolicLink(link));
+        assertTrue(Files.exists(target));
     }
 }
