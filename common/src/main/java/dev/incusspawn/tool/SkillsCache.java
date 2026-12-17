@@ -1,5 +1,6 @@
 package dev.incusspawn.tool;
 
+import dev.incusspawn.util.HostFile;
 import static dev.incusspawn.util.TerminalText.format;
 import static dev.incusspawn.util.TerminalText.line;
 
@@ -145,7 +146,7 @@ public class SkillsCache {
             Files.writeString(tmp, response.headers().firstValue("ETag").orElse("") + "\n" + snapshot);
             Files.move(tmp, cached, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         } finally {
-            Files.deleteIfExists(tmp);
+            HostFile.delete(tmp).madeHere().ifPresent();
         }
         return snapshot;
     }

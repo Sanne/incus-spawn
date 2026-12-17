@@ -92,7 +92,7 @@ public final class TerminalThemeDetector {
                 Files.getFileAttributeView(silent, BasicFileAttributeView.class, LinkOption.NOFOLLOW_LINKS)
                         .setTimes(FileTime.from(now), null, null);
             } else {
-                Files.deleteIfExists(silent);
+                HostFile.delete(silent).under(dir).ifPresent();
             }
         } catch (IOException e) {
             // Not remembered: the next command asks again

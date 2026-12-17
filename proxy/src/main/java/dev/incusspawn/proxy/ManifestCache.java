@@ -1,5 +1,6 @@
 package dev.incusspawn.proxy;
 
+import dev.incusspawn.util.HostFile;
 import dev.incusspawn.Environment;
 import dev.incusspawn.config.Jjq;
 
@@ -114,7 +115,7 @@ final class ManifestCache {
             Files.writeString(temp, digest, StandardCharsets.US_ASCII);
             Files.move(temp, tag, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         } finally {
-            Files.deleteIfExists(temp);
+            HostFile.delete(temp).madeHere().ifPresent();
         }
     }
 
@@ -144,7 +145,7 @@ final class ManifestCache {
             Files.createDirectories(marker.getParent());
             if (!Files.exists(marker)) Files.writeString(marker, domain + "/" + name + "@" + digest, StandardCharsets.UTF_8);
         } else {
-            Files.deleteIfExists(marker);
+            HostFile.delete(marker).under(dir()).ifPresent();
         }
     }
 

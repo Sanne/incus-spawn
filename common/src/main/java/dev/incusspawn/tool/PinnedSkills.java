@@ -299,13 +299,13 @@ public final class PinnedSkills {
             publish(staging, target);
         } finally {
             // Never masks why staging failed: a leftover staging directory is harmless.
-            FileTrees.deleteQuietly(staging);
+            HostFile.delete(staging).madeHere().treeQuietly();
         }
     }
 
     /** Moves the staged directory into place; one that another build published first is kept. */
-    private static void publish(Path staging, Path target) throws IOException {
-        if (Files.exists(target) && !isComplete(target)) FileTrees.delete(target);
+    private void publish(Path staging, Path target) throws IOException {
+        if (Files.exists(target) && !isComplete(target)) HostFile.delete(target).under(cacheDir).tree();
         try {
             Files.move(staging, target, StandardCopyOption.ATOMIC_MOVE);
         } catch (FileAlreadyExistsException e) {

@@ -1,5 +1,6 @@
 package dev.incusspawn.proxy;
 
+import dev.incusspawn.util.HostFile;
 import dev.incusspawn.Environment;
 
 import java.io.IOException;
@@ -178,7 +179,7 @@ final class ConfirmedCacheStore {
         // The same tag twice is the same bytes: the copy there may be serving, so it stays
         var existingAttrs = VerifiedArtifactStore.attributesOrNull(body);
         if (existingAttrs != null && existingAttrs.isRegularFile() && existingAttrs.size() == length) {
-            Files.deleteIfExists(temp);
+            HostFile.delete(temp).madeHere().ifPresent();
         } else {
             Files.move(temp, body, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         }
@@ -193,7 +194,7 @@ final class ConfirmedCacheStore {
             Files.writeString(temp, text, StandardCharsets.UTF_8);
             Files.move(temp, dir.resolve(name), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         } finally {
-            Files.deleteIfExists(temp);
+            HostFile.delete(temp).madeHere().ifPresent();
         }
     }
 
@@ -221,7 +222,7 @@ final class ConfirmedCacheStore {
             }
         }
         // The kept copy may have been superseded before: it is current again
-        Files.deleteIfExists(objectDir.resolve(keep + SUPERSEDED));
+        HostFile.delete(objectDir.resolve(keep + SUPERSEDED)).under(dir()).ifPresent();
     }
 
     /** Records a serve of {@code copy}, so the least recently served copies are the ones evicted. */
@@ -260,11 +261,11 @@ final class ConfirmedCacheStore {
                                     attrs != null ? attrs.size() : 0,
                                     attrs != null ? attrs.lastModifiedTime().toMillis() : Long.MAX_VALUE));
                         } else if (name.startsWith(TEMP_PREFIX) && modified(file) < staleTemp) {
-                            Files.deleteIfExists(file);
+                            HostFile.delete(file).under(dir()).ifPresent();
                         } else if (name.endsWith(SUPERSEDED)
                                 && !Files.exists(file.resolveSibling(name.substring(0, name.length() - SUPERSEDED.length())))) {
                             // A mark a concurrent commit left beside a copy it removed
-                            Files.deleteIfExists(file);
+                            HostFile.delete(file).under(dir()).ifPresent();
                         }
                     }
                     // One an earlier pass or isx left empty: gone with this pass
@@ -303,19 +304,21 @@ final class ConfirmedCacheStore {
                 var name = file.getFileName().toString();
                 if (COPY_NAME.matcher(name).matches() || name.startsWith(TEMP_PREFIX)) return;
             }
-            for (var file : left) Files.deleteIfExists(file);
+            for (var file : left) HostFile.delete(file).under(dir()).ifPresent();
             try {
-                Files.deleteIfExists(object);
-            } catch (java.nio.file.DirectoryNotEmptyException written) {
+                HostFile.delete(object).under(dir()).ifPresent();
+            } catch (HostFile.Failure failed) {
                 // A file came meanwhile, outside the lock: the directory is in use again
+                if (!(failed.getCause() instanceof java.nio.file.DirectoryNotEmptyException)) throw failed;
             }
         }
     }
 
     private static void remove(Path body) throws IOException {
-        Files.deleteIfExists(body.resolveSibling(body.getFileName() + SUPERSEDED));
-        Files.deleteIfExists(body.resolveSibling(body.getFileName() + HEAD));
-        Files.deleteIfExists(body);
+        var root = dir();
+        HostFile.delete(body.resolveSibling(body.getFileName() + SUPERSEDED)).under(root).ifPresent();
+        HostFile.delete(body.resolveSibling(body.getFileName() + HEAD)).under(root).ifPresent();
+        HostFile.delete(body).under(root).ifPresent();
     }
 
     private static long modified(Path file) {

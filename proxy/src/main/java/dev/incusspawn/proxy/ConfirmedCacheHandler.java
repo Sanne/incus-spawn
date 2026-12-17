@@ -1,5 +1,6 @@
 package dev.incusspawn.proxy;
 
+import dev.incusspawn.util.HostFile;
 import dev.incusspawn.config.ConfirmedCache;
 import dev.incusspawn.util.HttpValidator;
 
@@ -602,7 +603,7 @@ final class ConfirmedCacheHandler {
     }
 
     private void deleteQuietly(Path temp) {
-        vertx.executeBlocking(() -> Files.deleteIfExists(temp), false);
+        vertx.executeBlocking(() -> HostFile.delete(temp).madeHere().quietly(), false);
     }
 
     /** Serves {@code copy}, whole or the one range asked for, with the headers stored beside it. */

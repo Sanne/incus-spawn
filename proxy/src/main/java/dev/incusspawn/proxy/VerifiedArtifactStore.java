@@ -1,5 +1,6 @@
 package dev.incusspawn.proxy;
 
+import dev.incusspawn.util.HostFile;
 import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
@@ -142,7 +143,7 @@ final class VerifiedArtifactStore {
         var hex = checksum.hex(expected);
         var actual = hex == null ? null : (precomputedHash != null ? precomputedHash : checksum.hashOf(download));
         if (hex == null || !hex.equals(actual)) {
-            Files.deleteIfExists(download);
+            HostFile.delete(download).madeHere().ifPresent();
             return REJECTED;
         }
         var vouching = storeSidecar ? checksum.storedFile(artifact)
@@ -154,14 +155,14 @@ final class VerifiedArtifactStore {
         synchronized (lockFor(artifact)) {
             // A vouching file left without its artifact vouches for nothing
             if (vouching != null && confirmedAfter(vouching, lookedUp) && Files.isRegularFile(artifact)) {
-                Files.deleteIfExists(download);
+                HostFile.delete(download).madeHere().ifPresent();
                 return SUPERSEDED;
             }
             // In this order a crash at any point leaves no sidecar describing other
             // bytes: sidecars of a previous copy go first, the checksum comes last,
             // and an artifact without a stored checksum is hashed before one is trusted
             if (storeSidecar) deleteSidecarsLocked(artifact);
-            for (var suffix : alongside.keySet()) Files.deleteIfExists(sibling(artifact, suffix));
+            for (var suffix : alongside.keySet()) HostFile.delete(sibling(artifact, suffix)).madeHere().ifPresent();
             // Replaced in one step, so a concurrent reader never finds it missing
             Files.move(download, artifact,
                     StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
@@ -202,7 +203,7 @@ final class VerifiedArtifactStore {
             Files.copy(source, temp, StandardCopyOption.REPLACE_EXISTING);
             return commit(temp, artifact, checksum, expected, null, true, NOTHING_ALONGSIDE, lookedUp);
         } finally {
-            Files.deleteIfExists(temp);
+            HostFile.delete(temp).madeHere().ifPresent();
         }
     }
 
@@ -503,7 +504,7 @@ final class VerifiedArtifactStore {
     static boolean dropSidecar(Path artifact, FileState answered, Sidecar sidecar) throws IOException {
         synchronized (lockFor(artifact)) {
             if (!isCopy(artifact, answered)) return false;
-            Files.deleteIfExists(sidecar.storedFile(artifact));
+            HostFile.delete(sidecar.storedFile(artifact)).madeHere().ifPresent();
             return true;
         }
     }
@@ -516,14 +517,15 @@ final class VerifiedArtifactStore {
 
     // The artifact goes first: a sidecar left without its artifact is ignored,
     // but an artifact left without its sidecars would still be served.
+    // A copy and its sidecars are made by this class's commit alone, so every delete here says madeHere
     private static void evictLocked(Path artifact) throws IOException {
-        Files.deleteIfExists(artifact);
+        HostFile.delete(artifact).madeHere().ifPresent();
         deleteSidecarsLocked(artifact);
     }
 
     private static void deleteSidecarsLocked(Path artifact) throws IOException {
         for (var s : Sidecar.ALL) {
-            Files.deleteIfExists(s.storedFile(artifact));
+            HostFile.delete(s.storedFile(artifact)).madeHere().ifPresent();
         }
     }
 
@@ -563,7 +565,7 @@ final class VerifiedArtifactStore {
             Files.move(temp, target,
                     StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         } finally {
-            Files.deleteIfExists(temp);
+            HostFile.delete(temp).madeHere().ifPresent();
         }
     }
 }
