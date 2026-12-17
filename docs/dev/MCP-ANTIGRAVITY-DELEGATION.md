@@ -93,6 +93,10 @@ isx gives agy a stdio server instead, `/usr/local/lib/isx/mcp-bridge.cjs`, which
 The bridge keeps no credential and none is written into `mcp_config.json`.
 A file (`--header` and `--header-file`) is read when each request is sent, so a rotation reaches the next request.
 A variable (`--bearer-env`) is the bridge's environment as agy started it, so a changed proof, after `isx account reset-proofs`, reaches it only when agy starts the bridge again.
+The bridge sets no deadline of its own: it sends through Node's `http` and `https` modules with no socket timeout, so the agent's deadline and its cancellation decide when a call ends (#3320).
+Node's `fetch` would end every call whose answer stays silent for 300 s, and a script cannot lift that limit on it.
+When the agent cancels a call, the bridge passes the cancellation on and ends that call's request itself, since a server need not answer it.
+What it gives up: a call the agent neither cancels nor ends by stopping the bridge waits as long as the server does.
 The script is root's file in the guest, written by the build (`McpStdioBridge.install`, from `AntigravitySetup` and from `McpClients.ANTIGRAVITY` when it registers a server that needs it), so the agent cannot rewrite it.
 
 Two servers use it:

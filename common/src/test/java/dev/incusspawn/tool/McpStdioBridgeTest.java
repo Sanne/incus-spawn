@@ -196,6 +196,57 @@ class McpStdioBridgeTest {
         }
     }
 
+    /** A server need not answer a cancelled request nor end its stream, and no deadline of the bridge's ends it (#3320). */
+    @Test
+    void endsTheRequestOfACallTheAgentCancelledWithoutAnsweringIt() throws Exception {
+        var node = node();
+        var held = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var cancelled = new java.util.concurrent.CountDownLatch(1);
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.setExecutor(java.util.concurrent.Executors.newCachedThreadPool());
+        server.createContext("/mcp", ex -> {
+            var body = new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            if (body.contains("\"slow\"")) {
+                ex.getResponseHeaders().add("Content-Type", "text/event-stream");
+                ex.sendResponseHeaders(200, 0);
+                ex.getResponseBody().flush();
+                held.countDown();
+                try { release.await(30, TimeUnit.SECONDS); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                ex.close();
+                return;
+            }
+            if (body.contains("notifications/cancelled")) cancelled.countDown();
+            ex.sendResponseHeaders(202, -1);
+            ex.close();
+        });
+        server.start();
+        try {
+            var script = dir.resolve("bridge.cjs");
+            Files.writeString(script, McpStdioBridge.script());
+            var pb = new ProcessBuilder(node, script.toString(), "--url", "http://127.0.0.1:" + server.getAddress().getPort() + "/mcp",
+                    "--bearer-env", "ISX_TEST_TOKEN");
+            pb.environment().put("ISX_TEST_TOKEN", "tok-1");
+            var process = pb.start();
+            var in = process.getOutputStream();
+            in.write("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"slow\"}\n".getBytes());
+            in.flush();
+            assertTrue(held.await(20, TimeUnit.SECONDS), "the call reached the server");
+            in.write("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":7}}\n".getBytes());
+            in.flush();
+            assertTrue(cancelled.await(20, TimeUnit.SECONDS), "the cancellation is passed on");
+            var closed = System.nanoTime();
+            in.close();
+            // Still waiting on the held call, the bridge would give it its 5 s of grace before ending
+            assertTrue(process.waitFor(20, TimeUnit.SECONDS));
+            assertTrue(System.nanoTime() - closed < TimeUnit.SECONDS.toNanos(4), "the cancelled call no longer held the bridge");
+            assertEquals("", new String(process.getInputStream().readAllBytes()), "a cancelled request gets no answer of the bridge's");
+        } finally {
+            release.countDown();
+            server.stop(0);
+        }
+    }
+
     private static String node() {
         for (var d : System.getenv("PATH").split(":")) {
             if (Files.isExecutable(Path.of(d, "node"))) return Path.of(d, "node").toString();
