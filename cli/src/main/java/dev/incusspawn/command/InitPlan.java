@@ -247,8 +247,20 @@ final class InitPlan {
         record.put("purpose", entry.purpose());
         record.put("check_commands", a.checks());
         record.put("sudo_script", a.state() == State.DONE ? List.of()
-                : a.changes().stream().filter(c -> c.who() == Who.SUDO).flatMap(c -> c.script().stream()).toList());
+                : runnableAlone(a.changes().stream().filter(c -> c.who() == Who.SUDO).flatMap(c -> c.script().stream()).toList()));
         return record;
+    }
+
+    /**
+     * A step's root lines as {@code sudo_script} gives them: led by the definition of the function
+     * that writes a file when a line calls it, so they do not need the script for it. The script
+     * defines it once at its top instead, and a change's key is taken from its own lines alone.
+     */
+    static List<String> runnableAlone(List<String> lines) {
+        if (lines.stream().noneMatch(l -> l.contains(dev.incusspawn.util.RootFile.FUNCTION + " "))) return lines;
+        var out = new java.util.ArrayList<>(WRITE_FUNCTION.lines().toList());
+        out.addAll(lines);
+        return out;
     }
 
     /** What the {@code table} format says of who must do a step. */

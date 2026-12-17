@@ -185,7 +185,7 @@ With `--format=json` each step is an object with these fields, in order:
 
 `plain` prints the same fields, one step per line, as the formats below describe.
 The last field, `sudo_script`, holds the step's lines of the script `isx init --no-sudo` writes.
-A line that writes a file calls `isx_write_root_file`, a function the script defines at its top, so a step's lines run only inside that script.
+A step whose lines write a file starts with the definition of `isx_write_root_file`, the function they call, which the script itself defines once at its top.
 
 ### Without sudo
 

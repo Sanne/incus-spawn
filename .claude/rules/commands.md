@@ -258,7 +258,7 @@ A `sudo` through either releases the terminal only when sudo asks (`SudoPrompt.r
 The subid write is a `RootFile` write like the others below, so its one sudo asks through `SudoPrompt.run` as well.
 A root-owned file the run writes goes through `RootFile`: `stage` the content, then run its `replace` (a file of isx's own, given its mode), `replaceKeepingMode` (a file of the system's) or `replaceSudoers` (a sudoers rule, checked by `visudo` as the copy that lands) through the step's runner, never `sudo cp`, `sudo install` or `sudo tee` onto the target, which leave it half written on a power loss (design/host-files.md "Root-owned host files are renamed into place by root").
 `InitStepOutputTest` pins all three; `InitFirewallOutputTest` pins the firewall steps.
-A `--no-sudo` script line that writes a root-owned file calls `RootFile.FUNCTION` with the same arguments, its content on stdin, never `install`, `cp`, `tee` or a redirect onto the target; `InitPlan.script` defines the function in the header.
+A `--no-sudo` script line that writes a root-owned file calls `RootFile.FUNCTION` with the same arguments, its content on stdin, never `install`, `cp`, `tee` or a redirect onto the target; `InitPlan.script` defines the function in the header, and the plan's `sudo_script` puts the definition before a step's lines that call it (`InitPlan.runnableAlone`), never into a change's own lines, so its record key stays the same.
 
 **`isx init --plan`** (#2073) lists the same `InitStep`s (`planSteps`, in the run's order, with the unnumbered dependencies or VM, and the git remote helper), each assessed by its planner.
 A planner only reads: no sudo in any form (`query` refuses it; Sanne on #2091), no prompt, Incus GETs alone, and on macOS no VM start.
@@ -272,7 +272,7 @@ Credential Setup's planner adds `HostAgentProbe.note` to its `note`: the coding 
 The probe reads files and the environment only, never runs an agent or opens the Keychain, and returns no credential (`HostAgentProbeTest` puts one in every fixture); an agent whose files do not read or parse is not found.
 
 **`isx init --no-sudo`** (#2074) runs nothing as root: `Privilege.forbid()` makes every guarded runner refuse a command that elevates (`Privilege.check`, called by `InitCommand`'s runners, `CowPoolBacking.runCapturingStderr`, `ProxyService.runQuiet`, `UfwCheck.readBeforeRules` and the rest; `PrivilegeGateTest` holds every file naming `"sudo"` to it).
-`privilegedStepsLeft` plans, collects every sudo change of a step not done (`InitPlan.privileged`), writes their root lines (`InitPlan.Change.script`, the plan's `sudo_script`) as one script to `Environment.privilegedInitScript()`, and exits `EXIT_WAITING_ON_PERSON` (75).
+`privilegedStepsLeft` plans, collects every sudo change of a step not done (`InitPlan.privileged`), writes their root lines (`InitPlan.Change.script`, the plan's `sudo_script` without the function's definition) as one script to `Environment.privilegedInitScript()`, and exits `EXIT_WAITING_ON_PERSON` (75).
 A change with no lines (no package manager) is the person's and stops the run with exit 1.
 On apt, an install's lines start with `HostSetup.APT_REFRESH` (`installChange`), which runs `apt-get update` once per script and only warns when it fails, so a fresh Debian or Ubuntu host's lists are there before its first install.
 The run with sudo does the same through `HostSetup.install`: `sudo apt-get update` once before its first apt install (dependencies, Incus, firewalld), a failure only warned about (`InitAptRefreshTest`).
@@ -292,7 +292,7 @@ The old gateway is kept in `Environment.initBridgeMovedFile()` until the record 
 A redirect the record shows run but still missing is warned about and the step ends incomplete (`warnIncomplete`), never as done.
 Storage & Network has a `--no-sudo` branch: no pool stops the run naming `sudo incus admin init --minimal`, and no CoW pool (the script tolerates a failed create) is warned about with its create command, never created.
 `Privilege.elevates` reads every argument of a wrapper (`env`, `timeout`, `nice`, `nohup`, `stdbuf`, `setsid`, `ionice`, `chrt`) and of a `sh`, `bash`, `dash`, `zsh` or `ksh` script for an elevating command word.
-`InitNoSudoTest` pins the fresh host's script, that it is the plan's `sudo_script`, the record, and the guard.
+`InitNoSudoTest` pins the fresh host's script, that it is the plan's `sudo_script` with the function defined once, the record, and the guard.
 
 **`isx init` without a terminal** (#2075): `--search-path`, `--code-dir`, `--fork-templates`, `--service`/`--no-service` and `--git-identity-from-host` answer the questions that are not secrets, terminal or not; `checkAnswers` refuses a missing directory or a contradiction before anything runs.
 No option, variable or stdin path takes a secret (`InitAnswersTest.noOptionOfInitTakesASecret` names every option): Credential Setup without a terminal chooses nothing, and the credential is the person's `isx account add`.
