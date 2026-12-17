@@ -40,7 +40,12 @@ final class McpTools {
     static final int DEFAULT_DIFF_BYTES = 256 * 1024;
     static final int MAX_DIFF_BYTES = 1024 * 1024;
     static final int DEFAULT_REPORT_BYTES = 16 * 1024;
-    static final int MAX_WAIT_SECONDS = 300;
+    /**
+     * The default and longest {@code wait_any}, and the longest {@code task_status} wait: a minute under
+     * Codex's default deadline for one MCP call (300 s), whose clock starts first, so a wait isx answers
+     * reaches a client whose entry isx did not write (design/mcp.md "MCP server").
+     */
+    static final int MAX_WAIT_SECONDS = 240;
 
     private static final Pattern SKILL = Pattern.compile("[A-Za-z0-9][A-Za-z0-9_:.-]{0,63}");
 

@@ -249,6 +249,11 @@ The answer is as untrusted as any output and lossy besides, so the tool descript
 
 **Fewer calls per tick.**
 `wait_any` blocks until any of several tasks finishes, probing each instance once per two seconds, instead of the coordinator polling N tasks in turn.
+Its longest wait, which is also its default and the longest `task_status` wait, is set by `McpTools.MAX_WAIT_SECONDS`, a minute under Codex's default deadline for one MCP call (#3218).
+Codex's clock starts first and progress notifications do not extend it, so a wait as long as that deadline would reach the model as a failed call instead of an answer that nothing has finished.
+The registration below raises the deadline only in the entries isx writes, and the margin covers one a person wrote or copied from `isx mcp config`.
+opencode waits hours by default, and Pi starts its deadline again at each progress notification, which isx sends every second when asked.
+What this gives up: an idle coordinator calls the wait a little more often.
 `delegate(skill, args)` runs `/<skill> <args>` so that the brief lives in the instance, versioned with the template, and the coordinator sends a name.
 The delegate's permission mode is always passed explicitly (`--permission-mode bypassPermissions`, as isx's managed settings already set).
 A headless agent that meets a permission prompt has nobody to answer it.
@@ -690,7 +695,7 @@ The pieces, and why each is the way it is:
   Its marker is `/var/lib/isx/mcp-client-registered-codex`.
   Its config check looks for the endpoint in the `mcp_servers.isx` table because a custom bridge may already use the same endpoint under another name.
   Codex ends every MCP call at its own default deadline, which progress notifications do not extend.
-  That deadline equals the longest `wait_any` and `wait_task` (`McpTools.MAX_WAIT_SECONDS`), and Codex's clock starts first, so a full wait would be cut before it answers, and a foreground `exec` Codex cancels is killed with its work.
+  A foreground `exec` that outlasts that deadline is cancelled by Codex and killed with its work.
   So the registration adds `tool_timeout_sec` to that table, set by `McpClientRegistration.CODEX_TOOL_TIMEOUT_SECONDS`: longer than any wait, and than most commands.
   `codex mcp add` has no option for it and drops it when it rewrites the table, so `CODEX_TOOL_TIMEOUT_SCRIPT` writes the line after each add, and the config check also requires the key, so a start repairs an entry a hand-run add replaced.
   `isx mcp register codex` runs the same script on the host.
