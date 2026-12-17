@@ -144,7 +144,7 @@ class OutputBindingTest {
         }
         // The copying, holding and underHeader terminals, and BuildOutput.bound(), forward through it
         assertTrue(Output.copying(BuildOutput.terminal(), Output.diagnosticsTo(m -> {})) instanceof ForwardingOutput);
-        assertTrue(Output.underHeader(BuildOutput.terminal(), "Starting dev") instanceof ForwardingOutput);
+        assertTrue(Output.underHeader(BuildOutput.terminal(), TerminalText.literal("Starting dev")) instanceof ForwardingOutput);
         assertTrue(BuildOutput.bound() instanceof ForwardingOutput);
     }
 

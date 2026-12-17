@@ -418,11 +418,11 @@ public interface Output {
      * with no detail: for a command that already opened a block with that header around shared code
      * that opens its own when called standalone (such as {@code isx start}).
      */
-    static Output underHeader(Output target, String header) {
+    static Output underHeader(Output target, TerminalText header) {
         return new ForwardingOutput() {
             @Override Output delegate() { return target; }
             @Override public Block header(TerminalText msg, TerminalText detail) {
-                return detail == null && msg != null && header.equals(msg.text()) ? Block.noop() : super.header(msg, detail);
+                return detail == null && msg != null && header.text().equals(msg.text()) ? Block.noop() : super.header(msg, detail);
             }
         };
     }

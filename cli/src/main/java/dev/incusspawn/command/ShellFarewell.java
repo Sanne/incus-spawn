@@ -1,7 +1,7 @@
 package dev.incusspawn.command;
 
 import dev.incusspawn.util.BuildOutput;
-import dev.incusspawn.util.OutputFormat;
+import dev.incusspawn.util.TerminalText;
 
 import java.util.List;
 
@@ -25,14 +25,14 @@ final class ShellFarewell {
      * terminal. It says what isx did, never the state it did not read, since something run
      * inside the shell may have stopped the instance.
      */
-    static List<String> left(String name) {
-        var shown = OutputFormat.oneLine(name);
-        return List.of("Left " + shown + ", which isx leaves running.",
-                "Return: isx shell " + shown + ". Stop it: isx stop " + shown + ".");
+    static List<TerminalText> left(String name) {
+        var shown = TerminalText.line(name);
+        return List.of(TerminalText.format("Left %s, which isx leaves running.", shown),
+                TerminalText.format("Return: isx shell %s. Stop it: isx stop %s.", shown, shown));
     }
 
     /** Says {@link #left} as notes. */
     static void say(String name) {
-        left(name).forEach(BuildOutput::note);
+        for (var line : left(name)) BuildOutput.note(line);
     }
 }

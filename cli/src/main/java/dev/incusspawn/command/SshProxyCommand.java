@@ -4,7 +4,7 @@ import dev.incusspawn.incus.GuestExec;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Output;
-import dev.incusspawn.util.OutputFormat;
+import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.util.TerminalOutput;
 import dev.incusspawn.util.TerminalStreams;
 import org.aesh.command.CommandDefinition;
@@ -19,6 +19,9 @@ import dev.incusspawn.tui.InstanceLockManager;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.PrintStream;
+
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
 
 @CommandDefinition(
         name = "ssh-proxy",
@@ -100,12 +103,12 @@ public class SshProxyCommand extends BaseCommand {
      */
     boolean ensureRunning(IncusClient incus, InstanceLockManager locks) throws InterruptedException {
         if (!start) return checkInstanceRunning(incus);
-        var shown = OutputFormat.oneLine(instance);
+        var shown = line(instance);
         try {
             // One read: whether it exists, runs, and holds this boot's secret
             var read = incus.instanceMetadataOrThrow(instance);
             if (read == null) {
-                BuildOutput.error("no instance named '" + shown + "' found.", "Run 'isx list' to see available instances.");
+                BuildOutput.error(format("no instance named '%s' found.", shown), TerminalText.literal("Run 'isx list' to see available instances."));
                 return false;
             }
             // Every connection runs this, git and scp included: one already up with this boot's secret,
@@ -127,7 +130,7 @@ public class SshProxyCommand extends BaseCommand {
             if (!e.reported()) InstancePrep.reportRefusal(e.getMessage());
             return false;
         } catch (RuntimeException e) {
-            BuildOutput.error("could not start '" + shown + "': " + OutputFormat.oneLine(failure(e)));
+            BuildOutput.error(format("could not start '%s': %s", shown, line(failure(e))));
             return false;
         }
     }
@@ -186,17 +189,17 @@ public class SshProxyCommand extends BaseCommand {
      * boot lacks its secret is given it, as {@code isx mcp} gives one (#1975); one read when it holds it.
      */
     boolean checkInstanceRunning(dev.incusspawn.incus.IncusClient incus) {
-        var shown = OutputFormat.oneLine(instance);
+        var shown = line(instance);
         try {
             var read = incus.instanceMetadataOrThrow(instance);
             var status = read == null ? "" : read.path("status").asText("");
             if (status.isEmpty()) {
-                BuildOutput.error("no instance named '" + shown + "' found.", "Run 'isx list' to see available instances.");
+                BuildOutput.error(format("no instance named '%s' found.", shown), TerminalText.literal("Run 'isx list' to see available instances."));
                 return false;
             }
             if (!"Running".equalsIgnoreCase(status)) {
-                BuildOutput.error("'" + shown + "' is not running: its status is " + OutputFormat.oneLine(status) + ".",
-                        "Start it with 'isx start " + shown + "', then connect again.");
+                BuildOutput.error(format("'%s' is not running: its status is %s.", shown, line(status)),
+                        format("Start it with 'isx start %s', then connect again.", shown));
                 return false;
             }
             // Restored running by Incus after a host reboot, it has an empty /run/isx: give it its
@@ -213,7 +216,7 @@ public class SshProxyCommand extends BaseCommand {
             }
             return true;
         } catch (Exception e) {
-            BuildOutput.error("could not read the status of '" + shown + "': " + OutputFormat.oneLine(failure(e)));
+            BuildOutput.error(format("could not read the status of '%s': %s", shown, line(failure(e))));
             return false;
         }
     }

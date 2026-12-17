@@ -6,6 +6,7 @@ import dev.incusspawn.config.Jjq;
 import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Output;
+import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.incus.BridgeRead;
 import dev.incusspawn.incus.BridgeSubnetCheck;
 import dev.incusspawn.incus.FirewallDetector;
@@ -86,7 +87,7 @@ public class InstancePrep {
             BuildOutput.error("could not prepare the instance.");
             return;
         }
-        BuildOutput.error(lines.getFirst(), lines.subList(1, lines.size()).toArray(String[]::new));
+        BuildOutput.error(TerminalText.line(lines.getFirst()), TerminalText.each(lines.subList(1, lines.size()).toArray(String[]::new)));
     }
 
     /**
@@ -207,7 +208,7 @@ public class InstancePrep {
      * Where {@link #repairBeforeUse} reports, so each front end can keep its own output: the
      * repairs' and the start's progress and warnings, and each repair made.
      */
-    public record Notices(Output output, BiConsumer<String, String> repaired) {}
+    public record Notices(Output output, BiConsumer<TerminalText, TerminalText> repaired) {}
 
     /**
      * The repairs an instance may owe before it is used, as {@code isx shell} and the TUI's shell
@@ -274,12 +275,15 @@ public class InstancePrep {
         try {
             // The listing's own STATIC_IP: no second read of the instance, nor of the bridge
             if (InstanceNetwork.fixStaticIpIfNeeded(incus, name, storedIp, bridge, out.output(), machineType)) {
-                out.repaired().accept("Network address moved", name + " has an address on the bridge's current subnet now.");
+                out.repaired().accept(TerminalText.literal("Network address moved"),
+                        TerminalText.format("%s has an address on the bridge's current subnet now.", TerminalText.line(name)));
                 return true;
             }
         } catch (Exception e) {
-            out.output().warn("Could not move " + name + " to the bridge's current subnet: " + e.getMessage(),
-                    "It may not reach the network until it is moved. The next 'isx shell " + name + "' tries again.");
+            out.output().warn(TerminalText.format("Could not move %s to the bridge's current subnet: %s",
+                            TerminalText.line(name), TerminalText.lines(e.getMessage())),
+                    TerminalText.format("It may not reach the network until it is moved. The next 'isx shell %s' tries again.",
+                            TerminalText.line(name)));
             // The move may have rewritten the NIC before it failed: the caller's read is stale
             return true;
         }
@@ -290,7 +294,8 @@ public class InstancePrep {
         try {
             // The nameserver is the gateway of the flow's one bridge read
             if (ProxyConfig.fixResolvConfIfNeeded(incus, name, ProxyConfig.resolveGatewayIp(bridge))) {
-                out.repaired().accept("DNS settings updated", "/etc/resolv.conf in " + name + " names the bridge's DNS server now.");
+                out.repaired().accept(TerminalText.literal("DNS settings updated"),
+                        TerminalText.format("/etc/resolv.conf in %s names the bridge's DNS server now.", TerminalText.line(name)));
             }
         } catch (Exception ignored) {
         }
@@ -304,7 +309,7 @@ public class InstancePrep {
         InstanceLifecycle.UseStart started = null;
         if (stopped) {
             // A header, as ensureReady's start has: the start's own steps go under it
-            try (var ignored = out.output().header("Starting " + container, null)) {
+            try (var ignored = out.output().header(TerminalText.format("Starting %s", TerminalText.line(container)), null)) {
                 // A moved instance is started from a fresh read: the old one names the old address,
                 // which the readiness wait would pin SSH to
                 started = moved ? InstanceLifecycle.startForUseReporting(incus, container, machineType, out.output())
@@ -317,8 +322,10 @@ public class InstancePrep {
 
         // The start's own read of the instance, or the caller's read when already running
         var current = started != null ? started.instance() : instance;
-        if (CertificateAuthority.fixContainerCaIfNeeded(incus, container, current, out.output()::warn)) {
-            out.repaired().accept("Proxy certificate updated", container + " trusts the proxy's current certificate now.");
+        if (CertificateAuthority.fixContainerCaIfNeeded(incus, container, current,
+                warning -> out.output().warn(TerminalText.lines(warning)))) {
+            out.repaired().accept(TerminalText.literal("Proxy certificate updated"),
+                    TerminalText.format("%s trusts the proxy's current certificate now.", TerminalText.line(container)));
         }
         return started;
     }

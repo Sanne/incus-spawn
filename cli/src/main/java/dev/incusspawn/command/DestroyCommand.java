@@ -12,6 +12,7 @@ import dev.incusspawn.tui.InstanceLockManager;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Output;
 import dev.incusspawn.util.OutputFormat;
+import dev.incusspawn.util.TerminalText;
 import org.aesh.command.CommandDefinition;
 import org.aesh.command.CommandResult;
 import org.aesh.command.option.Argument;
@@ -23,6 +24,10 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.literal;
 
 @CommandDefinition(
         name = "destroy",
@@ -78,7 +83,7 @@ public class DestroyCommand extends BaseCommand {
             // The arguments before config.yaml, whose own problems would otherwise hide theirs
             var problem = Metadata.ownerProblem(owner, ownerId);
             if (problem != null) {
-                BuildOutput.error(problem);
+                BuildOutput.error(line(problem));
                 return CommandResult.valueOf(1);
             }
             return destroyOwned(RuntimeServices.incus(), RuntimeServices.lockManager(), SpawnConfig.load().drivers(), name);
@@ -98,22 +103,22 @@ public class DestroyCommand extends BaseCommand {
     CommandResult destroyOwned(IncusClient incus, InstanceLockManager lockManager, Drivers drivers, String target) {
         var problem = Metadata.ownerProblem(owner, ownerId);
         if (problem != null) {
-            BuildOutput.error(problem);
+            BuildOutput.error(line(problem));
             return CommandResult.valueOf(1);
         }
         // The grant first, before anything is asked of Incus
-        var driver = drivers.find(owner, BuildOutput::warn);
+        var driver = drivers.find(owner, warning -> BuildOutput.warn(TerminalText.lines(warning)));
         if (driver == null || !driver.destroy()) {
-            BuildOutput.error("config.yaml does not let " + owner + " destroy its instances.",
-                    "To let it, add to " + SpawnConfig.file() + ":",
-                    "drivers:", "  " + owner + ":", "    destroy: true");
+            BuildOutput.error(format("config.yaml does not let %s destroy its instances.", line(owner)),
+                    format("To let it, add to %s:", line(SpawnConfig.file())),
+                    literal("drivers:"), format("  %s:", line(owner)), literal("    destroy: true"));
             return CommandResult.valueOf(1);
         }
-        var shown = OutputFormat.oneLine(target);
+        var shown = line(target);
         // One read: gone, not the tool's, or the tool's. One that cannot be read fails, never "gone"
         var instance = incus.instanceMetadataOrThrow(target);
         if (instance == null) {
-            BuildOutput.ok(shown + " is already gone");
+            BuildOutput.ok(format("%s is already gone", shown));
             return CommandResult.SUCCESS;
         }
         if (!ownedByTheTool(instance)) return notTheTools(shown);
@@ -126,7 +131,7 @@ public class DestroyCommand extends BaseCommand {
             }
             case LockAttempt.Acquired(var handle) -> acquired = handle;
         }
-        try (var lock = acquired; var block = BuildOutput.header("Destroying " + shown)) {
+        try (var lock = acquired; var block = BuildOutput.header(format("Destroying %s", shown))) {
             // Read again under the mark: whether it was there to judge, and whether it still is the tool's
             var judged = new boolean[1];
             Optional<List<String>> deleted;
@@ -140,18 +145,18 @@ public class DestroyCommand extends BaseCommand {
                 // cleanup failing: either way the instance is not there, and its address is freed
                 if (incus.instanceMetadataOrThrow(target) != null) throw e;
                 InstanceDestroyer.refreshProxy();
-                if (judged[0]) BuildOutput.warn("Destroyed " + shown + ", but: " + failure(e));
-                block.success(judged[0] ? "Destroyed " + shown : shown + " is already gone");
+                if (judged[0]) BuildOutput.warn(format("Destroyed %s, but: %s", shown, TerminalText.lines(failure(e))));
+                block.success(format(judged[0] ? "Destroyed %s" : "%s is already gone", shown));
                 return CommandResult.SUCCESS;
             }
             if (deleted.isPresent()) {
                 InstanceDestroyer.refreshProxy();
                 InstanceDestroyer.saidRemoved(deleted.get(), BuildOutput.bound());
-                block.success("Destroyed " + shown);
+                block.success(format("Destroyed %s", shown));
                 return CommandResult.SUCCESS;
             }
             if (!judged[0]) {
-                block.success(shown + " is already gone");
+                block.success(format("%s is already gone", shown));
                 return CommandResult.SUCCESS;
             }
             return notTheTools(shown);
@@ -164,26 +169,27 @@ public class DestroyCommand extends BaseCommand {
                 && (ownerId == null || ownerId.equals(config.pathText(Metadata.OWNER_ID, "")));
     }
 
-    private CommandResult notTheTools(String shown) {
-        BuildOutput.error("did not destroy '" + shown + "': " + owner + " does not own it"
-                + (ownerId == null ? "" : " under the id " + ownerId) + ".");
+    private CommandResult notTheTools(TerminalText shown) {
+        BuildOutput.error(ownerId == null
+                ? format("did not destroy '%s': %s does not own it.", shown, line(owner))
+                : format("did not destroy '%s': %s does not own it under the id %s.", shown, line(owner), line(ownerId)));
         return CommandResult.valueOf(1);
     }
 
     CommandResult destroySingle(IncusClient incus, InstanceLockManager lockManager, String target) {
 
-        var shown = OutputFormat.oneLine(target);
+        var shown = line(target);
         // One read for whether it exists, its type and its owner
         var instance = incus.instanceMetadataOrThrow(target);
         if (instance == null) {
-            BuildOutput.error("no instance or template named '" + shown + "' found.",
-                    "Run 'isx list' to see available instances and templates.");
+            BuildOutput.error(format("no instance or template named '%s' found.", shown),
+                    literal("Run 'isx list' to see available instances and templates."));
             return CommandResult.valueOf(1);
         }
         // An orchestrator's instance (#1720): deleting it under the tool would break the tool's
         // view of it, so a person is asked, and a script must say --skip-confirmation
         var ownedBy = instance.path("config").pathText(Metadata.OWNER, "");
-        if (!ownedBy.isEmpty() && !confirmDestructive(OutputFormat.oneLine(ownedBy) + " controls '" + shown
+        if (!ownedBy.isEmpty() && !confirmDestructive(OutputFormat.oneLine(ownedBy) + " controls '" + shown.text()
                 + "' and still expects it. Destroy it anyway?", skipConfirmation, "--skip-confirmation")) {
             return CommandResult.SUCCESS;
         }
@@ -198,11 +204,11 @@ public class DestroyCommand extends BaseCommand {
             case LockAttempt.Acquired(var handle) -> acquired = handle;
         }
 
-        try (var lock = acquired; var block = BuildOutput.header("Destroying " + shown)) {
+        try (var lock = acquired; var block = BuildOutput.header(format("Destroying %s", shown))) {
             var type = instance.path("config").pathText(Metadata.TYPE, "");
             var isTemplate = Metadata.TYPE_BASE.equals(type) || Metadata.TYPE_PROJECT.equals(type);
             if (isTemplate) {
-                BuildOutput.note("'" + shown + "' is a template: 'isx branch' cannot copy it again until it is rebuilt.");
+                BuildOutput.note(format("'%s' is a template: 'isx branch' cannot copy it again until it is rebuilt.", shown));
                 BuildOutput.note("The instances already branched from it keep working.");
             }
 
@@ -212,7 +218,7 @@ public class DestroyCommand extends BaseCommand {
             BuildOutput.stepDone();
             InstanceDestroyer.saidRemoved(removedFrom, BuildOutput.bound());
 
-            block.success("Destroyed " + shown);
+            block.success(format("Destroyed %s", shown));
         }
         return CommandResult.SUCCESS;
     }
@@ -237,16 +243,16 @@ public class DestroyCommand extends BaseCommand {
 
     private CommandResult destroyAll(List<String> names, List<String> shown, String kind) throws Exception {
         if (names.isEmpty()) {
-            BuildOutput.step("There are no " + kind + "s to destroy.");
+            BuildOutput.step(format("There are no %ss to destroy.", line(kind)));
             return CommandResult.SUCCESS;
         }
 
-        groupOfSteps("Will destroy " + count(names.size(), kind), shown);
+        groupOfSteps("Will destroy " + count(names.size(), kind).text(), shown);
 
         if (!confirmDestructive("Destroy all listed " + kind + "s?", skipConfirmation, "--skip-confirmation")) return CommandResult.SUCCESS;
 
         var incus = RuntimeServices.incus();
-        try (var block = BuildOutput.header("Destroying " + count(names.size(), kind))) {
+        try (var block = BuildOutput.header(format("Destroying %s", count(names.size(), kind)))) {
             return summarize(block, destroyNames(incus, names), kind);
         }
     }
@@ -257,27 +263,27 @@ public class DestroyCommand extends BaseCommand {
      */
     static CommandResult summarize(Output.Block block, DestroyResult result, String kind) {
         if (result.skipped == 0 && result.failed == 0) {
-            block.success("Destroyed " + count(result.destroyed, kind));
+            block.success(format("Destroyed %s", count(result.destroyed, kind)));
             return CommandResult.SUCCESS;
         }
         var total = result.destroyed + result.skipped + result.failed;
-        var why = new ArrayList<String>();
-        if (result.skipped > 0) why.add(result.skipped + " in use by another isx process");
-        if (result.failed > 0) why.add(result.failed + " failed, as shown above");
-        BuildOutput.error("could not destroy " + (result.skipped + result.failed) + " of " + count(total, kind)
-                + ": " + String.join(", ", why) + ".",
-                result.skipped > 0 ? new String[] {InstanceStart.BUSY_ADVICE} : new String[0]);
+        var skipped = format("%s in use by another isx process", TerminalText.number(result.skipped));
+        var failed = format("%s failed, as shown above", TerminalText.number(result.failed));
+        var why = result.skipped == 0 ? failed : result.failed == 0 ? skipped : format("%s, %s", skipped, failed);
+        BuildOutput.error(format("could not destroy %s of %s: %s.",
+                        TerminalText.number(result.skipped + result.failed), count(total, kind), why),
+                result.skipped > 0 ? new TerminalText[] {literal(InstanceStart.BUSY_ADVICE)} : new TerminalText[0]);
         return CommandResult.valueOf(1);
     }
 
     /** {@code 1 instance}, {@code 2 instances}. */
-    static String count(int n, String kind) {
-        return n + " " + kind + (n == 1 ? "" : "s");
+    static TerminalText count(int n, String kind) {
+        return format(n == 1 ? "%s %s" : "%s %ss", TerminalText.number(n), line(kind));
     }
 
     /** That another isx process holds {@code shown}'s lock, and what to do. */
-    private static void reportBusy(String shown) {
-        BuildOutput.error("'" + shown + "' is in use by another isx process.", InstanceStart.BUSY_ADVICE);
+    private static void reportBusy(TerminalText shown) {
+        BuildOutput.error(format("'%s' is in use by another isx process.", shown), literal(InstanceStart.BUSY_ADVICE));
     }
 
     static List<String> listClones(IncusClient incus) {
@@ -355,7 +361,7 @@ public class DestroyCommand extends BaseCommand {
                         continue;
                     }
                     case LockAttempt.Busy() -> {
-                        BuildOutput.stepStart("Destroying " + n);
+                        BuildOutput.stepStart(format("Destroying %s", line(n)));
                         BuildOutput.stepFail("in use by another isx process");
                         skipped++;
                         continue;
@@ -363,14 +369,14 @@ public class DestroyCommand extends BaseCommand {
                     case LockAttempt.Acquired(var handle) -> acquired = handle;
                 }
                 try (var lock = acquired) {
-                    BuildOutput.stepStart("Destroying " + n);
+                    BuildOutput.stepStart(format("Destroying %s", line(n)));
                     try {
                         var removedFrom = InstanceDestroyer.deleteHeld(incus, n);
                         BuildOutput.stepDone();
                         InstanceDestroyer.saidRemovedUnderStep(removedFrom, BuildOutput.bound());
                         destroyed++;
                     } catch (Exception e) {
-                        BuildOutput.stepFail(e.getMessage());
+                        BuildOutput.stepFail(TerminalText.lines(failure(e)));
                         failures++;
                     }
                 }
@@ -397,7 +403,7 @@ public class DestroyCommand extends BaseCommand {
                     .<LockAttempt>map(LockAttempt.Acquired::new)
                     .orElseGet(LockAttempt.Busy::new);
         } catch (UncheckedIOException e) {
-            var why = "could not lock " + name + ": " + failure(e.getCause());
+            var why = format("could not lock %s: %s", line(name), TerminalText.lines(failure(e.getCause())));
             if (fails) BuildOutput.error(why);
             else BuildOutput.warn(why);
             return new LockAttempt.Failed();

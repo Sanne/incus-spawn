@@ -11,6 +11,7 @@ import dev.incusspawn.mcp.TaskJoin;
 import dev.incusspawn.tool.ActionResolver;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Output;
+import dev.incusspawn.util.TerminalText;
 import org.aesh.command.CommandDefinition;
 import org.aesh.command.CommandResult;
 import org.aesh.command.option.Argument;
@@ -19,6 +20,10 @@ import org.aesh.command.option.Option;
 import java.time.Instant;
 import java.util.List;
 import java.util.function.Function;
+
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.literal;
 
 @CommandDefinition(
         name = "shell",
@@ -53,11 +58,12 @@ public class ShellCommand extends BaseCommand {
     @Override
     protected CommandResult doExecute() throws Exception {
         if (taskId != null && !task) {
-            BuildOutput.error("a task id needs --task.", "isx shell " + name + " --task " + taskId);
+            BuildOutput.error(literal("a task id needs --task."), format("isx shell %s --task %s", line(name), line(taskId)));
             return CommandResult.valueOf(1);
         }
         if (take && !task) {
-            BuildOutput.error("--take takes a task's conversation back, so it needs --task.", "isx shell " + name + " --task --take");
+            BuildOutput.error(literal("--take takes a task's conversation back, so it needs --task."),
+                    format("isx shell %s --task --take", line(name)));
             return CommandResult.valueOf(1);
         }
         var shellSession = shellSession(session, noAttach, task, BuildOutput.bound());
@@ -90,11 +96,11 @@ public class ShellCommand extends BaseCommand {
             if (config.containsKey(Metadata.MCP_OWNER)) {
                 // Only an isx mcp instance can hold a delegated task: one guest read, for it alone.
                 var hint = hint(incus);
-                if (hint != null) BuildOutput.step(hint);
+                if (hint != null) BuildOutput.step(line(hint));
             }
         }
 
-        BuildOutput.step("Connecting to " + name);
+        BuildOutput.step(format("Connecting to %s", line(name)));
         ZmxSocketForward.interactiveShell(incus, name, "agentuser", prep, shell.menu());
         // Not after a task's conversation, whose end the guest reports itself
         if (joined == null) ShellFarewell.say(name);
@@ -119,8 +125,8 @@ public class ShellCommand extends BaseCommand {
         if (noAttach) return ShellSession.NONE;
         if (session == null) return ShellSession.DEFAULT;
         if (!ShellSession.isValidName(session)) {
-            out.error("'" + session + "' is not a session name.",
-                    "A session name is 1 to 32 letters, digits, '-' or '_', and does not start with '-'.");
+            out.error(format("'%s' is not a session name.", line(session)),
+                    literal("A session name is 1 to 32 letters, digits, '-' or '_', and does not start with '-'."));
             return null;
         }
         return ShellSession.named(session);
@@ -132,7 +138,7 @@ public class ShellCommand extends BaseCommand {
         try {
             entries = TaskJoin.read(incus, name);
         } catch (RuntimeException e) {
-            BuildOutput.error(failure(e));
+            BuildOutput.error(TerminalText.lines(failure(e)));
             return null;
         }
         var outcome = TaskJoin.resolve(entries, taskId);
@@ -143,7 +149,7 @@ public class ShellCommand extends BaseCommand {
                     ? busy.entry() : null;
         }
         if (outcome instanceof TaskJoin.Outcome.Join join) {
-            BuildOutput.step("Joining " + join.entry().id() + " (" + join.entry().agent() + ") in " + name + ".");
+            BuildOutput.step(format("Joining %s (%s) in %s.", line(join.entry().id()), line(join.entry().agent()), line(name)));
             return join.entry();
         }
         var recent = outcome instanceof TaskJoin.Outcome.Busy busy && busy.entry().running()
@@ -158,17 +164,18 @@ public class ShellCommand extends BaseCommand {
      */
     static boolean take(TaskJoin.Entry entry, String name, Instant now, Prompts prompts,
                         Function<TaskJoin.Entry, String> reclaim, Output out) {
-        out.step("A person's agent holds " + entry.id() + "'s conversation in " + name + ": " + TaskJoin.holder(entry, now) + ".");
+        out.step(format("A person's agent holds %s's conversation in %s: %s.",
+                line(entry.id()), line(name), line(TaskJoin.holder(entry, now))));
         if (!askYesNo(prompts, "End it with SIGHUP and join " + entry.id() + "? Whatever they typed and did not send is lost.", false)) {
             out.step("Did not end it.");
             return false;
         }
         var why = reclaim.apply(entry);
         if (why != null) {
-            out.error(why);
+            out.error(TerminalText.lines(why));
             return false;
         }
-        out.step("Took " + entry.id() + "'s conversation back; joining it (" + entry.agent() + ") in " + name + ".");
+        out.step(format("Took %s's conversation back; joining it (%s) in %s.", line(entry.id()), line(entry.agent()), line(name)));
         return true;
     }
 
@@ -178,14 +185,16 @@ public class ShellCommand extends BaseCommand {
      */
     static void explain(TaskJoin.Outcome outcome, String name, Instant now, List<String> recent, Output out) {
         if (outcome instanceof TaskJoin.Outcome.Several several) {
-            out.error(several.entries().size() + " delegated tasks in " + name + "; join one:", several.entries().stream()
-                    .map(entry -> TaskJoin.describe(entry, now) + ": " + TaskJoin.hostCommand(name, entry.id()))
-                    .toArray(String[]::new));
+            out.error(format("%s delegated tasks in %s; join one:", TerminalText.number(several.entries().size()), line(name)),
+                    several.entries().stream()
+                            .map(entry -> format("%s: %s", line(TaskJoin.describe(entry, now)), line(TaskJoin.hostCommand(name, entry.id()))))
+                            .toArray(TerminalText[]::new));
             return;
         }
         var why = TaskJoin.refusal(outcome, name);
         if (why == null) return;
-        out.error(recent.isEmpty() ? why : why + " Lately it:", recent.toArray(String[]::new));
+        out.error(recent.isEmpty() ? TerminalText.lines(why) : format("%s Lately it:", TerminalText.lines(why)),
+                TerminalText.each(recent.toArray(String[]::new)));
     }
 
     /** What a busy task did lately, or nothing when the guest cannot say: never in the way of why it is busy. */

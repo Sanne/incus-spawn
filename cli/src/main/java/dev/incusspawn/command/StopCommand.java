@@ -7,13 +7,17 @@ import dev.incusspawn.lifecycle.HostIntegration;
 import dev.incusspawn.lifecycle.InstanceDestroyer;
 import dev.incusspawn.tui.InstanceLockManager;
 import dev.incusspawn.util.BuildOutput;
-import dev.incusspawn.util.OutputFormat;
+import dev.incusspawn.util.TerminalText;
 import org.aesh.command.CommandDefinition;
 import org.aesh.command.CommandResult;
 import org.aesh.command.option.Argument;
 
 import java.io.UncheckedIOException;
 import java.time.Duration;
+
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.lines;
 
 /**
  * {@code isx stop <name>}: stop a running instance (#1720), for a script or an orchestrator
@@ -44,13 +48,13 @@ public class StopCommand extends BaseCommand {
     java.util.function.Supplier<KeptReads> kept = KeptReads::host;
 
     CommandResult stop(IncusClient incus, InstanceLockManager locks) throws InterruptedException {
-        var shown = OutputFormat.oneLine(name);
+        var shown = line(name);
         // Before a lock file is made for the name, as isx destroy checks
         if (!incus.exists(name)) {
-            BuildOutput.error("no instance named '" + shown + "' found.", "Run 'isx list' to see available instances.");
+            BuildOutput.error(format("no instance named '%s' found.", shown), TerminalText.literal("Run 'isx list' to see available instances."));
             return CommandResult.valueOf(1);
         }
-        try (var block = BuildOutput.header("Stopping " + shown)) {
+        try (var block = BuildOutput.header(format("Stopping %s", shown))) {
             try (var held = InstanceStart.lock(locks, name, Metadata.OP_STOPPING, BuildOutput.bound(), wait)) {
                 boolean stopped;
                 // The status as the marked read saw it: no request of its own
@@ -74,17 +78,18 @@ public class StopCommand extends BaseCommand {
                             () -> HostIntegration.stopFailedAll(incus, name, BuildOutput.bound()));
                 } catch (RuntimeException e) {
                     if (shuttingDown.get()) BuildOutput.stepBreak();
-                    BuildOutput.error("could not stop " + shown + ": " + failure(e));
+                    BuildOutput.error(format("could not stop %s: %s", shown, lines(failure(e))));
                     return CommandResult.valueOf(1);
                 }
                 if (!stopped && !"Stopped".equals(status.get())) {
                     // A frozen guest cannot shut down, and isx does not decide to force it
-                    BuildOutput.error(shown + " is " + OutputFormat.oneLine(status.get()).toLowerCase(java.util.Locale.ROOT)
-                            + ", not running, so it cannot shut down.", "Resume it first, then stop it.");
+                    BuildOutput.error(format("%s is %s, not running, so it cannot shut down.",
+                            shown, line(status.get().toLowerCase(java.util.Locale.ROOT))),
+                            TerminalText.literal("Resume it first, then stop it."));
                     return CommandResult.valueOf(1);
                 }
                 if (!stopped) {
-                    block.success(shown + " is already stopped");
+                    block.success(format("%s is already stopped", shown));
                     return CommandResult.SUCCESS;
                 }
                 BuildOutput.stepDone();
@@ -92,10 +97,10 @@ public class StopCommand extends BaseCommand {
                 InstancePrep.reportRefusal(e.getMessage());
                 return CommandResult.valueOf(1);
             } catch (UncheckedIOException e) {
-                BuildOutput.error("could not lock " + shown + ": " + failure(e.getCause()));
+                BuildOutput.error(format("could not lock %s: %s", shown, lines(failure(e.getCause()))));
                 return CommandResult.valueOf(1);
             }
-            block.success("Stopped " + shown);
+            block.success(format("Stopped %s", shown));
             return CommandResult.SUCCESS;
         }
     }

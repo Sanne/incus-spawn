@@ -61,6 +61,17 @@ class TerminalTextGateTest {
     /** The sources held to the type, relative to the cli module: whole packages end in '/'. */
     static final List<String> MIGRATED = List.of(
             "../common/src/main/java/dev/incusspawn/",
+            "src/main/java/dev/incusspawn/command/DestroyCommand.java",
+            "src/main/java/dev/incusspawn/command/ExecCommand.java",
+            "src/main/java/dev/incusspawn/command/InstancePrep.java",
+            "src/main/java/dev/incusspawn/command/InstanceStart.java",
+            "src/main/java/dev/incusspawn/command/ListCommand.java",
+            "src/main/java/dev/incusspawn/command/PurposeCommand.java",
+            "src/main/java/dev/incusspawn/command/ShellCommand.java",
+            "src/main/java/dev/incusspawn/command/ShellFarewell.java",
+            "src/main/java/dev/incusspawn/command/SshProxyCommand.java",
+            "src/main/java/dev/incusspawn/command/StartCommand.java",
+            "src/main/java/dev/incusspawn/command/StopCommand.java",
             "src/main/java/dev/incusspawn/command/VmCommand.java");
 
     /**

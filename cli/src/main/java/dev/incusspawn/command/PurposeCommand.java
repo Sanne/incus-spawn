@@ -7,6 +7,7 @@ import dev.incusspawn.incus.InstanceUpdate;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.OutputFormat;
+import dev.incusspawn.util.TerminalText;
 import org.aesh.command.CommandDefinition;
 import org.aesh.command.CommandResult;
 import org.aesh.command.option.Argument;
@@ -14,6 +15,9 @@ import org.aesh.command.option.Arguments;
 import org.aesh.command.option.Option;
 
 import java.util.List;
+
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
 
 /**
  * {@code isx purpose <name> [text]} (#2239): show or change what an instance is for. A person's
@@ -44,7 +48,7 @@ public class PurposeCommand extends BaseCommand {
     }
 
     CommandResult purpose(IncusClient incus) {
-        var shown = OutputFormat.oneLine(name);
+        var shown = line(name);
         var hasText = text != null && !text.isEmpty();
         if (clear && hasText) {
             BuildOutput.error("--clear takes no text.");
@@ -52,13 +56,13 @@ public class PurposeCommand extends BaseCommand {
         }
         var read = incus.readInstance(name);
         if (Jjq.isMissing(read.metadata())) {
-            BuildOutput.error("no instance named '" + shown + "' found.", "Run 'isx list' to see available instances.");
+            BuildOutput.error(format("no instance named '%s' found.", shown), TerminalText.literal("Run 'isx list' to see available instances."));
             return CommandResult.valueOf(1);
         }
         var config = read.metadata().path("config");
         var type = config.pathText(Metadata.TYPE, "");
         if (Metadata.TYPE_BASE.equals(type) || Metadata.TYPE_PROJECT.equals(type)) {
-            BuildOutput.error(shown + " is a template, and a purpose is for instances only.");
+            BuildOutput.error(format("%s is a template, and a purpose is for instances only.", shown));
             return CommandResult.valueOf(1);
         }
         if (!clear && !hasText) {
@@ -68,17 +72,17 @@ public class PurposeCommand extends BaseCommand {
         }
         if (clear) {
             incus.update(name, read, new InstanceUpdate().unset(Metadata.PURPOSE));
-            BuildOutput.ok("Cleared the purpose of " + shown);
+            BuildOutput.ok(format("Cleared the purpose of %s", shown));
             return CommandResult.SUCCESS;
         }
         var purpose = String.join(" ", text).strip();
         var problem = Metadata.purposeProblem(purpose);
         if (problem != null) {
-            BuildOutput.error(problem + "; to remove the purpose, use --clear");
+            BuildOutput.error(format("%s; to remove the purpose, use --clear", line(problem)));
             return CommandResult.valueOf(1);
         }
         incus.update(name, read, new InstanceUpdate().config(Metadata.PURPOSE, purpose));
-        BuildOutput.ok("Set the purpose of " + shown);
+        BuildOutput.ok(format("Set the purpose of %s", shown));
         return CommandResult.SUCCESS;
     }
 }
