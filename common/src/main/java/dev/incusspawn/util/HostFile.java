@@ -514,8 +514,8 @@ public final class HostFile {
     /**
      * Starts a delete of {@code path} (#3194, design/host-files.md "A delete says why the path is
      * isx's"). The first stage says why it is isx's to delete, so a delete that cannot say does not
-     * compile: {@link Why#insideOwnDirectory()}, {@link Why#madeHere()} or
-     * {@link Why#because(String, Seen)}. A link at the name is deleted itself, never its target.
+     * compile: {@link Why#insideOwnDirectory()}, {@link Why#madeHere()},
+     * {@link Why#under(Path)} or {@link Why#because(String, Seen)}. A link at the name is deleted itself, never its target.
      */
     public static Why delete(Path path) {
         return new Deletion(path);
@@ -539,6 +539,17 @@ public final class HostFile {
          * code is the proof.
          */
         Delete madeHere();
+
+        /**
+         * It is under {@code root}, a directory the caller keeps for isx, such as a cache's or a
+         * store's root, that the caller made or was given by code that did. Checked on the path's
+         * spelling alone, with no file system access: it must hold no {@code ..} and lie strictly
+         * under {@code root}, else the delete is refused with a {@link Failure}. This
+         * is the cheap form of {@link #insideOwnDirectory()} for deletes at a high rate, such as a
+         * cache's eviction, and for a root a test may put anywhere; unlike it, a link on the way
+         * inside {@code root} is not noticed.
+         */
+        Delete under(Path root);
 
         /**
          * Anything else: {@code why} it is safe, in a person's terms, and {@code seen}, what isx
@@ -617,6 +628,9 @@ public final class HostFile {
     /** The reason a delete outside isx's own directories gives. */
     private static final String NOT_OWN = "not isx's own";
 
+    /** The reason a delete outside the root it named gives. */
+    private static final String NOT_UNDER = "not under its root";
+
     /** The reason a delete of an entry that changed since isx looked gives. */
     private static final String CHANGED = "changed";
 
@@ -665,6 +679,8 @@ public final class HostFile {
     private static final class Deletion implements Why, Delete {
         private final Path path;
         private boolean own;
+        /** The root a delete {@link #under} named and the path is not under, or null. */
+        private Path outside;
         private String why;
         private Seen seen;
 
@@ -674,6 +690,18 @@ public final class HostFile {
 
         @Override public Delete insideOwnDirectory() { own = true; return this; }
         @Override public Delete madeHere() { return this; }
+
+        @Override
+        public Delete under(Path root) {
+            var base = root.toAbsolutePath().normalize();
+            var spelled = path.toAbsolutePath().normalize();
+            // A .. is refused, not resolved: the delete runs on the path as spelled, where the
+            // system follows a link before the .. after it
+            boolean dotDot = false;
+            for (var element : path) dotDot |= element.toString().equals("..");
+            if (dotDot || spelled.equals(base) || !spelled.startsWith(base)) outside = base;
+            return this;
+        }
 
         @Override
         public Delete because(String why, Seen seen) {
@@ -687,6 +715,7 @@ public final class HostFile {
         /** Whether there may be something to delete; refuses what is not isx's to delete. */
         private boolean allowed() throws Failure {
             try {
+                if (outside != null) throw new FileSystemException(path.toString(), outside.toString(), NOT_UNDER);
                 if (own) {
                     var inside = inOwnDirectory(path);
                     if (inside.isEmpty()) return false;
@@ -707,6 +736,9 @@ public final class HostFile {
             if (NOT_OWN.equals(reason)) {
                 return new Failure("isx did not delete " + path + ": it is not in isx's own directories.",
                         path, null, e);
+            }
+            if (NOT_UNDER.equals(reason)) {
+                return new Failure("isx did not delete " + path + ": it is not under " + outside + ".", path, null, e);
             }
             if (CHANGED.equals(reason)) {
                 return new Failure("isx did not delete " + path + ", which it deletes only because " + why

@@ -132,6 +132,48 @@ class HostFileDeleteTest {
     }
 
     @Test
+    void aFileUnderItsRootIsDeleted() throws IOException {
+        var root = Files.createDirectory(home.resolve("store"));
+        var file = Files.writeString(Files.createDirectory(root.resolve("ab")).resolve("entry"), "x");
+        assertTrue(HostFile.delete(file).under(root).ifPresent());
+        assertFalse(Files.exists(file));
+    }
+
+    @Test
+    void aDeleteUnderARootRefusesWhatDotDotLeadsOutOf() throws IOException {
+        var root = Files.createDirectory(home.resolve("store"));
+        var file = Files.writeString(home.resolve("notes.txt"), "mine");
+        var refused = assertThrows(HostFile.Failure.class,
+                () -> HostFile.delete(root.resolve("../notes.txt")).under(root).ifPresent());
+        assertEquals("isx did not delete " + root.resolve("../notes.txt") + ": it is not under " + root + ".",
+                refused.getMessage());
+        assertTrue(Files.exists(file));
+    }
+
+    /** The system follows {@code sub} before the {@code ..} after it, so the path is refused, never resolved. */
+    @Test
+    void aDeleteUnderARootRefusesDotDotEvenWhenItsSpellingStaysInside(@TempDir Path elsewhere) throws IOException {
+        var root = Files.createDirectory(home.resolve("store"));
+        Files.createSymbolicLink(root.resolve("sub"), Files.createDirectory(elsewhere.resolve("dir")));
+        var victim = Files.writeString(elsewhere.resolve("victim"), "mine");
+        Files.writeString(root.resolve("victim"), "isx's");
+        assertThrows(HostFile.Failure.class, () -> HostFile.delete(root.resolve("sub/../victim")).under(root).ifPresent());
+        assertEquals("mine", Files.readString(victim));
+        assertTrue(Files.exists(root.resolve("victim")));
+    }
+
+    @Test
+    void aDeleteUnderARootRefusesTheRootItselfAndItsSiblings() throws IOException {
+        var root = Files.createDirectory(home.resolve("store"));
+        var sibling = Files.writeString(home.resolve("store-old"), "x");
+        assertThrows(HostFile.Failure.class, () -> HostFile.delete(root).under(root).tree());
+        assertThrows(HostFile.Failure.class, () -> HostFile.delete(sibling).under(root).ifPresent());
+        assertFalse(HostFile.delete(sibling).under(root).quietly());
+        assertTrue(Files.exists(root));
+        assertTrue(Files.exists(sibling));
+    }
+
+    @Test
     void aDeleteBecauseGoesWhileTheFileIsTheOneSeen() throws IOException {
         var file = Files.writeString(home.resolve("key"), "broken");
         var seen = HostFile.look(file);
