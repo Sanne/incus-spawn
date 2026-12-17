@@ -97,14 +97,14 @@ Everything below is produced by `site/build.sh` from files in `site/`, unless a 
 **Headers** (`site/_headers`): the demo casts are served as `text/plain`, because Cloudflare does not compress the
 `application/octet-stream` an unknown extension gets (`hero.cast` 84 KB -> 12 KB). Files with a version in their name
 (`vendor/asciinema-player-*`, `vendor/fonts/*`) are cached for a year as `immutable`, so **replacing one means a new
-file name**. `style.css`, `copy.js`, `search.js` and `search-index.json` are cached the same way: `build.sh` links them
+file name**. `style.css`, `copy.js`, `search.js`, `search-index.json` and `/img/*` are cached the same way: `build.sh` links them
 with `?v=<content hash>`, so every change gets a new address. That also keeps pages and stylesheet in step: the pages
 are revalidated on every visit, and a stylesheet cached under a fixed address once left returning visitors with new HTML
 and old CSS.
 
 **Fonts** (`site/vendor/fonts/`, written by `site/subset-fonts.py`, which also writes the `fonts:begin`/`fonts:end`
 block in `style.css`). Inter, JetBrains Mono and Space Grotesk are self-hosted: no request leaves isx.run. Per family:
-- `*-core.woff2`: ASCII and the site's punctuation, the file every page needs, preloaded for Inter and Space Grotesk.
+- `*-core.woff2`: ASCII and the site's punctuation, the file every page needs, preloaded for Inter, Space Grotesk and JetBrains Mono.
   It keeps every weight: cutting the weight axis saved ~11 KB but shifted the text's anti-aliasing.
 - `*-latin.woff2`, `*-latin-ext.woff2`: Google Fonts' files, unchanged, for every other character. A browser only
   fetches them for a page that has such a character, so no character falls back to another font.
@@ -116,7 +116,7 @@ The script's output is reproducible. After changing it, compare screenshots of t
 files were checked to render pixel-identically to Google's.
 
 **Demo casts** (`site/demo/`, made with `record-all.sh`, which drives `record.py` and `compress.py`, see `SCRIPT.md`). The asciinema player is
-loaded with `defer`, so it does not hold up the first paint. How the player is set up matters:
+loaded with `defer`, so it does not hold up the first paint, and `.castbox:empty` reserves the 80x26 player's aspect ratio (`495 / 362`) to prevent layout shift before it mounts. How the player is set up matters:
 - It sizes the terminal from one character it measures in `terminalFontFamily` at a hard-coded 15px, ignoring both
   `terminalFontSize` and the theme's font. So `index.html` passes JetBrains Mono as `terminalFontFamily`, creates each
   player only once that font has loaded, and uses `fit: "width"`; `style.css` makes every terminal frame 80 columns
