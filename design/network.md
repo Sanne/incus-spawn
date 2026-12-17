@@ -113,11 +113,12 @@ NetBird looks up its own table, 7120, only after the main table has no route mor
 When the VPN's name servers are there, the host itself stops resolving names.
 So `BridgeSubnetCheck` moves the bridge off any route of any table (`ip route show table all`), and `isx init` stops when it finds no subnet to move to, before a build fails with an error that names neither.
 
-The new subnet is the first free `/24` of the ranges `BridgeSubnetCheck.SEARCH` lists, the whole of `10.0.0.0/8` among them.
+The new subnet is the first free `/24` of the ranges `BridgeSubnetCheck.PREFERRED` lists, the whole of `10.0.0.0/8` among them.
 They lie outside Docker's default address pools, whose unused networks keep their routes, and outside the CGNAT range NetBird and Tailscale use.
 The search reads the routes once and skips each one whole, since a VPN often routes wide parts of `10.0.0.0/8`.
 A default route never counts, an exit node's or a full-tunnel VPN's two `/1` halves included, since any more specific route beats it.
-It gives up the rest of `172.16.0.0/12`, which Docker's pools take first.
+Only when the preferred ranges are full does it search Docker's default pools, as a last resort (Sanne, #3302).
+A person whose VPN routes all of the preferred ranges can then still finish `isx init`, and the bridge may sit beside Docker's networks, never on a subnet one of them routes.
 
 When no subnet is free, `isx init`, `isx doctor` and the warnings of a branch and a start say the same thing (`BridgeSubnetCheck.noFreeSubnet`).
 They group the routes in the way by the program that made them, from the device and table, and name the command that frees them: `docker network prune` for Docker's, `podman network prune` for Podman's, `virsh` for libvirt's.

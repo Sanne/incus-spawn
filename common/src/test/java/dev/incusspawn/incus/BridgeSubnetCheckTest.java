@@ -91,9 +91,24 @@ class BridgeSubnetCheckTest {
 
     @Test
     void findNonConflictingSubnetReturnsNullWhenAllConflict() {
-        var routes = List.of("172.16.0.0/12 via 10.0.0.1 dev tun0", "10.0.0.0/8 dev wt0 table 7120");
+        var routes = List.of("172.16.0.0/12 via 10.0.0.1 dev tun0", "10.0.0.0/8 dev wt0 table 7120",
+                "192.168.0.0/16 via 10.0.0.1 dev tun0");
         var subnet = BridgeSubnetCheck.findNonConflictingSubnet("10.166.11.1/24", routes);
         assertNull(subnet);
+    }
+
+    /**
+     * With all of 172.16.0.0/16 and 10.0.0.0/8 routed, the bridge goes to a free /24 of Docker's
+     * pools as a last resort, never onto a Docker network's route (Sanne, #3302).
+     */
+    @Test
+    void dockerPoolsAreTheLastResort() {
+        var routes = List.of("10.0.0.0/8 dev wt0 table 7120", "172.16.0.0/16 via 10.0.0.1 dev tun0",
+                "172.17.0.0/16 dev docker0 proto kernel scope link src 172.17.0.1 linkdown");
+        assertEquals("172.18.0.1/24", BridgeSubnetCheck.findNonConflictingSubnet("10.166.11.1/24", routes));
+        var allOf172 = List.of("10.0.0.0/8 dev wt0 table 7120", "172.16.0.0/12 via 10.0.0.1 dev tun0",
+                "192.168.1.0/24 dev wlp3s0 proto kernel scope link src 192.168.1.100");
+        assertEquals("192.168.0.1/24", BridgeSubnetCheck.findNonConflictingSubnet("10.166.11.1/24", allOf172));
     }
 
     @Test
@@ -337,15 +352,14 @@ class BridgeSubnetCheckTest {
         assertNull(result.newSubnet());
         var lines = BridgeSubnetCheck.noFreeSubnet(result);
         var text = String.join("\n", lines);
-        assertTrue(text.contains("172.16.0.0/16 and 10.0.0.0/8"), text);
-        assertTrue(text.contains("Docker networks hold 1 route (br-0123456789ab), 1 of them unused"), text);
+        assertTrue(text.contains("172.16.0.0/16 and 10.0.0.0/8, then Docker's 172.16.0.0/12 and 192.168.0.0/16"), text);
+        // Docker's pools are the last resort, so its unused networks there are named as taking them
+        assertTrue(text.contains("Docker networks hold 32 routes (docker0, br-000000000012, br-000000000013 and 29 more), 32 of them unused"), text);
         assertTrue(text.contains("'docker network prune'"), text);
         assertTrue(text.contains("Podman networks hold 1 route (podman1)") && text.contains("'podman network prune'"), text);
         assertTrue(text.contains("libvirt networks hold 1 route (virbr1)"), text);
         assertTrue(text.contains("NetBird holds 2 routes, which isx cannot move: 10.0.0.0/8 dev wt0 table 7120, 172.16.128.0/17 dev wt0 table 7120."), text);
         assertTrue(text.contains("Other routes: 172.16.64.0/18 dev tun0."), text);
-        // Docker's own pools are not in the search, so their routes are not named as blocking it
-        assertFalse(text.contains("docker0"), text);
         // The NetBird route the bridge overlaps is named once, with the others
         assertEquals(1, lines.stream().filter(l -> l.startsWith("NetBird")).count(), text);
     }
@@ -366,6 +380,8 @@ class BridgeSubnetCheckTest {
         routes.add("172.16.0.0/16 dev tun0");
         assertEquals("10.0.1.1/24", BridgeSubnetCheck.findNonConflictingSubnet("10.0.0.1/24", routes));
         routes.add("10.0.0.0/8 dev tun0");
+        routes.add("172.16.0.0/12 dev tun0");
+        routes.add("192.168.0.0/16 dev tun0");
         assertTimeoutPreemptively(java.time.Duration.ofSeconds(5),
                 () -> assertNull(BridgeSubnetCheck.findNonConflictingSubnet("10.0.0.1/24", routes)));
     }

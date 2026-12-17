@@ -534,7 +534,8 @@ class InitPlanTest {
     void aBridgeWithNoFreeSubnetStopsInitAndNamesWhatHoldsThem(@TempDir Path root) {
         var init = init(root);
         init.routes = List.of("10.0.0.0/8 dev wt0 table 7120",
-                "172.16.0.0/16 dev br-0123456789ab proto kernel scope link src 172.16.0.1 linkdown");
+                "172.16.0.0/16 dev br-0123456789ab proto kernel scope link src 172.16.0.1 linkdown",
+                "172.16.0.0/12 via 192.168.1.9 dev tun0", "192.168.0.0/16 via 192.168.1.9 dev tun0");
         var output = new RecordingOutput();
         try (var bound = BuildOutput.bind(output)) {
             var stopped = assertThrows(IllegalStateException.class, () -> init.host().checkBridgeSubnet());

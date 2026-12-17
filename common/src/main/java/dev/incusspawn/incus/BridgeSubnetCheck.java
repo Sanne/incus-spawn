@@ -33,14 +33,25 @@ public final class BridgeSubnetCheck {
     }
 
     /**
-     * Where isx looks for the bridge's {@code /24}, first to last (#3294). Both lie outside
-     * Docker's default address pools (172.17.0.0/16 to 172.31.0.0/16, then 192.168.0.0/16) and
-     * outside the CGNAT range NetBird and Tailscale use (100.64.0.0/10), so an unused Docker
-     * network or a mesh VPN's peers do not take them. All of {@code 10.0.0.0/8} is searched,
-     * since a VPN often routes wide parts of it.
+     * Where isx looks first for the bridge's {@code /24} (#3294). Both lie outside Docker's
+     * default address pools ({@link #LAST_RESORT}) and outside the CGNAT range NetBird and
+     * Tailscale use (100.64.0.0/10), so an unused Docker network or a mesh VPN's peers do not take
+     * them. All of {@code 10.0.0.0/8} is searched, since a VPN often routes wide parts of it.
      */
-    private static final List<CidrUtils.Cidr> SEARCH = List.of(
+    private static final List<CidrUtils.Cidr> PREFERRED = List.of(
             CidrUtils.parseCidr("172.16.0.0/16"), CidrUtils.parseCidr("10.0.0.0/8"));
+
+    /**
+     * Docker's default address pools, searched only when {@link #PREFERRED} is full (Sanne, #3302):
+     * a host whose VPN routes all of it can still finish {@code isx init}. The bridge may then sit
+     * beside Docker's networks, but never on a subnet a route holds, Docker's included.
+     */
+    private static final List<CidrUtils.Cidr> LAST_RESORT = List.of(
+            CidrUtils.parseCidr("172.16.0.0/12"), CidrUtils.parseCidr("192.168.0.0/16"));
+
+    /** Every range isx searches, first to last. */
+    private static final List<CidrUtils.Cidr> SEARCH = java.util.stream.Stream
+            .concat(PREFERRED.stream(), LAST_RESORT.stream()).toList();
 
     private static final long SUBNET_SIZE = 256;
 
@@ -57,7 +68,11 @@ public final class BridgeSubnetCheck {
 
     /** Where {@link #findNonConflictingSubnet} looks, for a message. */
     public static String candidateRange() {
-        return SEARCH.stream().map(c -> CidrUtils.longToIp(c.network()) + "/" + c.prefixLen())
+        return ranges(PREFERRED) + ", then Docker's " + ranges(LAST_RESORT);
+    }
+
+    private static String ranges(List<CidrUtils.Cidr> list) {
+        return list.stream().map(c -> CidrUtils.longToIp(c.network()) + "/" + c.prefixLen())
                 .collect(java.util.stream.Collectors.joining(" and "));
     }
 
