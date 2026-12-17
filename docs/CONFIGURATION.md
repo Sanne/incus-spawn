@@ -161,6 +161,7 @@ To let the agent's own GitHub account work on your repositories, see [GitHub acc
 Changing a default switches every instance that follows it to the new account; `isx init` lists those instances first and lets you keep them on their current account.
 
 Renaming an account with `isx account rename` updates the instances using that account.
+Two accounts of one credential cannot have names that differ only in case, such as `Work` and `work`.
 Before `isx account remove` removes an account, it tells you what still uses it.
 `isx account default` changes the default.
 
