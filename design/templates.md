@@ -183,7 +183,9 @@ It replaced the event-driven `update-base-image.yml`, which the images repo woke
 The checksums in `minimal.yaml` are what every base-image download is verified against, and they were merged wrong more than once while the dispatch path copied them from the payload.
 The watch reads every checksum from the release's own `SHA256SUMS` and `SHA256SUMS.v2` (`.github/scripts/base-image-sums.sh`, sourced by the engine's `github-release` source type).
 The names looked up are those `image_url` and `vm_image_url` download, with the tag and arch filled in.
-A release of a newer Fedora is an issue for a person, never a PR, since every template rebuilds on it; that bump moves the image alias and both URLs' file names from the built-in's release line, such as `fedora-44`, to the tag's (`release_line`, `move_line`, #1862).
+A release of a newer Fedora is an issue for a person, never a PR, since every template rebuilds on it; that bump moves the image alias and both URLs' file names from the built-in's release line to the tag's (`release_line`, `move_line`, #1862).
+The same bump sweeps the whole tree (`.claude/rules/build.md`) for text that names the old release as current, since no test does (#3262).
+A scan that fails on any other release unless its line reads as history was weighed and not built: on the tree it was weighed on, four of its eleven mentions were accurate history that no wording marks, such as what a Fedora 44 release carried.
 A missing or malformed sum, or one the two files disagree on, stops the run naming the asset.
 The PR lists each checksum beside its asset.
 `upstream-verify` checks the four checksums against the release on every PR that changes `minimal.yaml`, a bump by hand included, so the pairing of rootfs, VM disk and arch is checked as well as the digits.
