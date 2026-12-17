@@ -126,10 +126,23 @@ class InitNoSudoTest {
         var init = fresh(root);
         RecordingOutput.during(init::privilegedStepsLeft);
         var script = Files.readString(Environment.privilegedInitScript());
-        var planned = InitCommand.planEntries(init.planSteps(false)).stream()
-                .flatMap(e -> ((List<?>) InitPlan.record(e).get("sudo_script")).stream()).map(String::valueOf).toList();
+        var function = InitPlan.WRITE_FUNCTION.lines().toList();
+        var calls = 0;
+        var planned = new java.util.ArrayList<String>();
+        for (var entry : InitCommand.planEntries(init.planSteps(false))) {
+            var lines = new java.util.ArrayList<String>(((List<?>) InitPlan.record(entry).get("sudo_script")).stream().map(String::valueOf).toList());
+            // A step whose lines write a file runs alone: its sudo_script starts with the function they call,
+            // which the script defines once at its top instead
+            if (lines.stream().anyMatch(l -> l.contains(dev.incusspawn.util.RootFile.FUNCTION + " "))) {
+                calls++;
+                assertEquals(function, lines.subList(0, function.size()), entry.step());
+                lines.subList(0, function.size()).clear();
+            }
+            planned.addAll(lines);
+        }
+        assertTrue(calls > 0, "a fresh host's plan writes files");
         assertFalse(planned.isEmpty());
-        planned = planned.stream().filter(l -> !l.isEmpty()).toList();
+        planned.removeIf(String::isEmpty);
         // Between the root check and the record, the script's own lines are comments alone
         // and the function that writes a file, defined once before every step's lines
         assertTrue(script.contains("\n" + InitPlan.WRITE_FUNCTION + "\n"), script);
