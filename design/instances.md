@@ -689,7 +689,27 @@ Names come from untrusted places (a project-local `name:`, an agent's `template`
 `isx branch` cannot do the same.
 Whether its `--from` names a template is only known from a lookup, which has to be made under the hold, so a mistyped `--from`, or a branch of a plain instance, leaves a lock file behind.
 That is an empty file per name the user typed, against a branch that never has to wait out a swap.
-A template's name may be at most 52 characters, since `isx build` and `isx project create` both build it as `<name>-rebuilding` first and Incus allows 63; both refuse a longer one before doing anything (`BuildCommand.reportNameTooLong`).
+A template's name leaves room for `<name>-rebuilding` within Incus's limit (`BuildCommand.MAX_TEMPLATE_NAME_LENGTH`), since `isx build` and `isx project create` both build it under that name first.
+It may not end in `-rebuilding` or `-failed-build`, since listings, `isx update-all` and `isx doctor` take such a template for a build's own instance.
+Both commands refuse such a name before doing anything (`BuildCommand.templateNameProblem`).
+
+**A build deletes only the instances it made (#3224).**
+A build, an update and a project create work under `<name>-rebuilding`, and a failed build is kept as `<name>-failed-build`.
+Each deleted whatever held those names, so a person's branch named `web-failed-build` was lost to a failed `isx build web`.
+Now the instance each makes carries the name it was made under (`Metadata.BUILD_NAME`), from the request that makes it, and no copy inherits it.
+Only an instance under its own stamped name is deleted as theirs (`Metadata.madeByBuild`).
+What an older isx left counts by the marks it has: a failed build by its type and parent, or untyped by its `building` lineage, a temporary copy by its untrusted lineage, and neither when typed a clone.
+An untyped one is replaced by the next failed build but not listed by `isx clean`, so docs/dev/MIGRATIONS.md has how to find and destroy it.
+A build, update or create that finds another instance under its temporary name refuses, naming it.
+A failed build that finds `<name>-failed-build` taken, or unreadable, stays under `<name>-rebuilding`, typed as a failed build.
+The next build, update or project create of the template deletes it, since each works under that name.
+So does one whose `<name>-failed-build` would be longer than Incus allows: the limit leaves room for `-rebuilding` alone, so no template that built before is refused now.
+A failed create or copy diagnoses, keeps or deletes only an instance it made, so one refused because another instance took the name meanwhile leaves that instance alone.
+A promotion types the build a failed build before renaming it and stamps the new name after, so one stopped between still counts as its template's failed build.
+`isx clean` deletes a failed build only while it still is one, holding the template's build lock for one under `-rebuilding`, since a build may otherwise take that name over meanwhile.
+`isx clean` and `isx doctor` tell failed builds by that type, never by the name.
+What it gives up: a person must rename or destroy their instance before the template's next build, rather than names being reserved for builds.
+A template keeps its stamp after the swap, harmless since the swap renamed it away from the stamped name.
 A process holds one shared `fcntl` lock for all its readers, released with the last of them (`HostLock.acquireShared`), because closing any channel on the file drops every lock the process holds on it.
 
 What it costs.

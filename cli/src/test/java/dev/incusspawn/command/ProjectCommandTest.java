@@ -105,7 +105,7 @@ class ProjectCommandTest {
         long gib = 1024L * 1024 * 1024;
         for (var freedByTheDelete : List.of(true, false)) {
             var daemon = new FakeIncusDaemon().container(PARENT, Map.of(Metadata.TYPE, Metadata.TYPE_BASE))
-                    .container(BUILD, Map.of(Metadata.TYPE, Metadata.TYPE_PROJECT))
+                    .container(BUILD, Map.of(Metadata.TYPE, Metadata.TYPE_PROJECT, Metadata.BUILD_NAME, BUILD))
                     .poolSpace("default", 57 * gib, 60 * gib);
             var incus = spy(daemon.client());
             doReturn("").when(incus).waitForReady(anyString(), any(), anyString(), anyMap());
@@ -124,7 +124,7 @@ class ProjectCommandTest {
                     if (freedByTheDelete) daemon.poolSpace("default", 40 * gib, 60 * gib);
                 }
                 return null;
-            }).when(incus).deleteIfExists(BUILD);
+            }).when(incus).delete(eq(BUILD), eq(true), any());
 
             var recorded = RecordingOutput.during(() ->
                     assertEquals(freedByTheDelete ? 0 : 1, create(incus, config(null))));
@@ -133,6 +133,21 @@ class ProjectCommandTest {
                     .anyMatch(e -> e.msg().startsWith("Cannot create " + NAME + ": the storage pool 'default'"));
             assertEquals(!freedByTheDelete, refused, recorded::toString);
         }
+    }
+
+    /** #3224: an instance a person named as the project's build is not deleted as what a create left. */
+    @Test
+    void aPersonsInstanceUnderTheBuildsNameIsLeftAlone() {
+        var daemon = new FakeIncusDaemon().container(PARENT, Map.of(Metadata.TYPE, Metadata.TYPE_BASE))
+                .container(BUILD, Map.of(Metadata.TYPE, Metadata.TYPE_CLONE));
+        var incus = spy(daemon.client());
+
+        var said = RecordingOutput.during(() -> assertEquals(1, create(incus, config(null))));
+
+        assertTrue(incus.exists(BUILD));
+        verify(incus, never()).copy(anyString(), eq(BUILD), anyMap());
+        assertTrue(said.events(RecordingOutput.Kind.ERROR).stream()
+                .anyMatch(e -> e.msg().contains("has the name isx works under to build " + NAME)), said::toString);
     }
 
     @Test
@@ -428,8 +443,9 @@ class ProjectCommandTest {
         doThrow(new IllegalStateException("timed out")).when(incus).waitForReady(eq(BUILD), any(), anyString(), anyMap());
 
         assertThrows(IllegalStateException.class, () -> create(incus, config(null)));
-        // The stale one before the build, and this one after it
-        verify(incus, times(2)).deleteIfExists(BUILD);
+        // This one, after it: there was no stale one before the build
+        verify(incus).delete(eq(BUILD), eq(true), any());
+        assertFalse(incus.exists(BUILD));
     }
 
     @Test
@@ -475,7 +491,7 @@ class ProjectCommandTest {
         verify(incus, never()).delete(eq(NAME), anyBoolean());
         verify(incus, never()).deleteIfExists(NAME);
         verify(incus, never()).rename(anyString(), anyString());
-        verify(incus).copy(PARENT, BUILD, ProjectCommand.PROJECT_BUILD);
+        verify(incus).copy(PARENT, BUILD, ProjectCommand.projectBuild(BUILD));
         verify(incus).delete(BUILD, true);
     }
 
@@ -496,7 +512,7 @@ class ProjectCommandTest {
         assertEquals(0, create(incus, config("make")));
 
         var order = inOrder(incus);
-        order.verify(incus).copy(PARENT, BUILD, ProjectCommand.PROJECT_BUILD);
+        order.verify(incus).copy(PARENT, BUILD, ProjectCommand.projectBuild(BUILD));
         order.verify(incus).execInContainer(BUILD, "agentuser", "make");
         order.verify(incus).stop(BUILD);
         order.verify(incus).deleteIfExists(NAME);
@@ -509,8 +525,8 @@ class ProjectCommandTest {
         doThrow(new IncusException("rename failed")).when(incus).rename(BUILD, NAME);
 
         assertThrows(IncusException.class, () -> create(incus, config(null)));
-        // Only the stale one before the build: past the swap's delete, it may be the only template there is
-        verify(incus, times(1)).deleteIfExists(BUILD);
+        // Past the swap's delete, it may be the only template there is
+        verify(incus, never()).deleteIfExists(BUILD);
     }
 
     @Test
@@ -524,7 +540,7 @@ class ProjectCommandTest {
         doAnswer(inv -> {
             heldAt.put("copy", TemplateLockProbe.held(PARENT));
             return inv.callRealMethod();
-        }).when(incus).copy(PARENT, BUILD, ProjectCommand.PROJECT_BUILD);
+        }).when(incus).copy(PARENT, BUILD, ProjectCommand.projectBuild(BUILD));
         doAnswer(inv -> {
             heldAt.put("start", TemplateLockProbe.held(PARENT));
             return inv.callRealMethod();

@@ -498,3 +498,27 @@ Then rebuild the template with `isx build tpl-isx-ci-linux`.
 ### How to verify
 
 A `unit-tests` job on the server prints `/opt/graalvm` as its GraalVM home in its "Use the instance's GraalVM" step.
+
+## A failed build an older isx kept without its type
+
+Until #3224, a failed build was renamed to `<template>-failed-build` first and typed as a failed build after, and that second write could fail.
+Since #3224, `isx clean` and `isx doctor` find failed builds by that type, so they no longer list such an instance.
+The template's next failed build still replaces it, by the `building` lineage it kept.
+
+### How to tell
+
+```shell
+incus list --format csv -c n | grep -- '-failed-build$' | while read -r n; do
+  printf '%s %s\n' "$n" "$(incus config get "$n" user.incus-spawn.type)"
+done
+```
+
+A name with an empty type, or one other than `failed-build` and `clone`, is affected when `incus config get <name> user.incus-spawn.untrusted-lineage` prints `building`.
+
+### What to change
+
+Run `isx destroy <name>` for each affected instance once nothing in it is needed.
+
+### How to verify
+
+`isx clean` and `isx doctor` list no failed build of that name, and `incus list` no longer shows it.

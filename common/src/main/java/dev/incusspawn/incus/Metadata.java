@@ -301,6 +301,42 @@ public final class Metadata {
     public static final String UNTRUSTED_BUILDING = "building";
 
     /**
+     * The name a build, an update or a project create gave the instance it works in, written by the
+     * request that makes it, and changed to the new name when a failed build is kept under another
+     * (#3224). Only an instance whose name is this stamp's is one isx may delete or replace as that
+     * work's: a person's instance merely named {@code <template>-rebuilding} or
+     * {@code <template>-failed-build} carries none, since no copy inherits it
+     * ({@link #isOwnershipKey}). A template keeps it after its swap, which renames it away from it.
+     */
+    public static final String BUILD_NAME = PREFIX + "build-name";
+
+    /**
+     * Whether the instance named {@code name}, with this config, is one a build, an update or a
+     * project create made under that name ({@link #BUILD_NAME}). One an isx from before the stamp
+     * made counts too, and so does a failed build whose promotion stopped part way: a failed build
+     * by its {@code failed-build} type and the template it names as parent, or untyped by the
+     * {@code building} lineage it kept, the temporary copy by its {@link #UNTRUSTED_LINEAGE}. Neither is ever a branch, which
+     * is typed a clone from its copy request on, and the callers ask only of those two names.
+     */
+    public static boolean madeByBuild(String name, Function<String, String> config) {
+        var stamped = Objects.requireNonNullElse(config.apply(BUILD_NAME), "");
+        if (stamped.equals(name)) return true;
+        var type = Objects.requireNonNullElse(config.apply(TYPE), "");
+        // Kept under its template's name: before the stamp, or by a promotion stopped between its
+        // rename and the stamp's write, which still names the build's temporary name
+        if (TYPE_FAILED_BUILD.equals(type)
+                && name.equals(Objects.requireNonNullElse(config.apply(PARENT), "") + "-" + TYPE_FAILED_BUILD)) {
+            return true;
+        }
+        if (!stamped.isEmpty() || TYPE_CLONE.equals(type) || TYPE_FAILED_BUILD.equals(type)) return false;
+        var lineage = Objects.requireNonNullElse(config.apply(UNTRUSTED_LINEAGE), "");
+        // An older isx renamed a failed build before typing it, a write that could fail: one left
+        // so still carries the lineage its build container had from its first request
+        if (name.endsWith("-" + TYPE_FAILED_BUILD)) return UNTRUSTED_BUILDING.equals(lineage);
+        return !lineage.isBlank();
+    }
+
+    /**
      * Why an instance with this config is nobody's template (#936), "" when nothing says so: the
      * {@link #UNTRUSTED_LINEAGE} stamp, or a {@code failed-build} type (promoted before the stamp
      * existed). What a branch's copy request stamps, so that a signal added here reaches new
@@ -381,10 +417,11 @@ public final class Metadata {
 
     /**
      * Whether {@code key} says who controls the instance: {@code isx mcp}'s stamps and an external
-     * owner's ({@link #OWNER}). A copy belongs to whoever made the copy, so it never inherits one.
+     * owner's ({@link #OWNER}), and the build's that works in it ({@link #BUILD_NAME}). A copy
+     * belongs to whoever made the copy, so it never inherits one.
      */
     public static boolean isOwnershipKey(String key) {
-        return isMcpKey(key) || key.equals(OWNER) || key.equals(OWNER_ID) || key.equals(PURPOSE);
+        return isMcpKey(key) || key.equals(OWNER) || key.equals(OWNER_ID) || key.equals(PURPOSE) || key.equals(BUILD_NAME);
     }
 
     /**

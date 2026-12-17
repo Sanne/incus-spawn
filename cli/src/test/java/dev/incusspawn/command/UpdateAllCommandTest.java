@@ -292,7 +292,7 @@ class UpdateAllCommandTest {
     void aLeftoverCopyIsDeletedBeforeThePoolIsJudged() {
         long gib = 1024L * 1024 * 1024;
         var incus = incus();
-        daemon.instance(COPY, "container", "Stopped", Map.of(Metadata.TYPE, Metadata.TYPE_BASE));
+        daemon.instance(COPY, "container", "Stopped", Map.of(Metadata.TYPE, Metadata.TYPE_BASE, Metadata.BUILD_NAME, COPY));
         daemon.poolSpace("default", 57 * gib, 60 * gib);
         // Deleting the leftover gives its space back, as Incus does once the delete settles
         doAnswer(inv -> {
@@ -300,7 +300,7 @@ class UpdateAllCommandTest {
             inv.callRealMethod();
             if (existed) daemon.poolSpace("default", 40 * gib, 60 * gib);
             return null;
-        }).when(incus).deleteIfExists(COPY);
+        }).when(incus).delete(eq(COPY), eq(true), any());
 
         assertEquals(0, update(incus));
         assertFalse(incus.exists(COPY));
@@ -420,11 +420,25 @@ class UpdateAllCommandTest {
         }
     }
 
+    /** #3224: an instance a person named as the update's copy is not deleted as one: its template's update is refused. */
+    @Test
+    void aPersonsInstanceUnderTheCopysNameIsLeftAlone() {
+        var incus = markedTemplate();
+        daemon.instance(COPY, "container", "Stopped", Map.of(Metadata.TYPE, Metadata.TYPE_CLONE, MARK, "theirs"));
+
+        var said = RecordingOutput.during(() -> assertEquals(1, update(incus)));
+
+        assertEquals("theirs", daemon.instance(COPY).path("config").pathText(MARK, ""));
+        assertEquals("built", daemon.instance(NAME).path("config").pathText(MARK, ""));
+        assertTrue(said.events(RecordingOutput.Kind.ERROR).stream()
+                .anyMatch(e -> e.msg().contains("has the name isx works under to build " + NAME)), said::toString);
+    }
+
     /** A copy an interrupted update left running, which nothing works in any more, is deleted as a build deletes one. */
     @Test
     void aCopyAnInterruptedUpdateLeftRunningIsReplaced() {
         var incus = markedTemplate();
-        daemon.instance(COPY, "container", "Running", Map.of(Metadata.TYPE, Metadata.TYPE_BASE, MARK, "left behind"));
+        daemon.instance(COPY, "container", "Running", Map.of(Metadata.TYPE, Metadata.TYPE_BASE, MARK, "left behind", Metadata.BUILD_NAME, COPY));
 
         assertEquals(0, update(incus));
 
@@ -541,7 +555,7 @@ class UpdateAllCommandTest {
     @Test
     void aLeftoverCopyIsNotUpdatedAsATemplate() {
         var incus = incus();
-        daemon.instance(COPY, "container", "Stopped", Map.of(Metadata.TYPE, Metadata.TYPE_BASE, MARK, "left behind"));
+        daemon.instance(COPY, "container", "Stopped", Map.of(Metadata.TYPE, Metadata.TYPE_BASE, MARK, "left behind", Metadata.BUILD_NAME, COPY));
 
         assertEquals(0, new UpdateAllCommand().updateAll(incus));
 

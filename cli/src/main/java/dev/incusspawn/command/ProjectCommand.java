@@ -35,11 +35,14 @@ import static dev.incusspawn.incus.Container.shellQuote;
 )
 public class ProjectCommand extends BaseCommand {
 
-    /** What an {@code isx project} build carries from its copy on (#936). */
-    static final Map<String, String> PROJECT_BUILD = Map.of(
-            Metadata.UNTRUSTED_LINEAGE, Metadata.TYPE_PROJECT,
-            // The parent's size is not the project template's, which is measured once it is built
-            Metadata.DISK_REFERENCED, "");
+    /** What the {@code isx project} build {@code buildName} carries from its copy on (#936, #3224). */
+    static Map<String, String> projectBuild(String buildName) {
+        return Map.of(
+                Metadata.UNTRUSTED_LINEAGE, Metadata.TYPE_PROJECT,
+                Metadata.BUILD_NAME, buildName,
+                // The parent's size is not the project template's, which is measured once it is built
+                Metadata.DISK_REFERENCED, "");
+    }
 
     @Override
     protected CommandResult doExecute() throws Exception {
@@ -96,7 +99,7 @@ public class ProjectCommand extends BaseCommand {
                 BuildOutput.error("project name is required (either as argument or in incus-spawn.yaml 'name' field).");
                 return 1;
             }
-            if (BuildCommand.reportNameTooLong(imageName)) return 1;
+            if (BuildCommand.reportUnbuildableName(imageName)) return 1;
             // No other isx works under the build's name meanwhile: each deletes what it finds there (#1760)
             var building = TemplateLock.building(imageName);
             if (building.isEmpty()) {
@@ -134,8 +137,10 @@ public class ProjectCommand extends BaseCommand {
                     }
 
                     if (BuildCommand.reportStrandedStorage(incus, imageName, buildName)) return 1;
-                    // What a create that died before its swap left behind
-                    incus.deleteIfExists(buildName);
+                    // What a create that died before its swap left behind; an instance none made there is not (#3224)
+                    var leftover = BuildCommand.holderOf(incus, buildName);
+                    if (BuildCommand.reportNameHeld(imageName, buildName, leftover)) return 1;
+                    if (leftover != null) incus.delete(buildName, true, leftover);
                     // After that delete: a create killed once it filled the pool would otherwise refuse every retry (#2555)
                     if (BuildCommand.reportPoolTooFull(incus, "create", imageName)) return 1;
                     try {
@@ -143,7 +148,7 @@ public class ProjectCommand extends BaseCommand {
                         BuildOutput.stepStart("Cloning from " + parent);
                         // Untrusted from the copy on, and for good: what a project's setup ran is never
                         // its parent template, done or not (#936)
-                        incus.copy(parent, buildName, PROJECT_BUILD);
+                        incus.copy(parent, buildName, projectBuild(buildName));
                         // Copied: another isx's rebuild of the parent may go ahead
                         parentHeld.close();
                         // The parent's own settings are the project template's, but not its Secure Boot
@@ -151,7 +156,8 @@ public class ProjectCommand extends BaseCommand {
                         built = build(incus, buildName, imageName, parent, machineType, projectConfig);
                     } catch (RuntimeException e) {
                         try {
-                            incus.deleteIfExists(buildName);
+                            // Only its own: a copy refused because another instance took the name made nothing (#3224)
+                            BuildCommand.deleteIfMadeByBuild(incus, buildName);
                         } catch (RuntimeException deleteFailed) {
                             e.addSuppressed(deleteFailed);
                         }

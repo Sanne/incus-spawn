@@ -9,6 +9,39 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class MetadataTest {
 
+    /** #3224: what a build may delete under its names, by the stamp it wrote, or the marks an older isx left. */
+    @Test
+    void onlyABuildsOwnInstanceIsMadeByBuild() {
+        // Stamped by the request that made it, under this name
+        assertTrue(made("web-rebuilding", java.util.Map.of(Metadata.BUILD_NAME, "web-rebuilding")));
+        assertTrue(made("web-failed-build", java.util.Map.of(Metadata.BUILD_NAME, "web-failed-build")));
+        // A template keeps its stamp after its swap renamed it; renamed again by a person, likewise
+        assertFalse(made("web-rebuilding", java.util.Map.of(Metadata.BUILD_NAME, "x-rebuilding",
+                Metadata.UNTRUSTED_LINEAGE, Metadata.UNTRUSTED_BUILDING)));
+        // An older isx's: its temporary copy untrusted from its first request, its failed build typed so
+        assertTrue(made("web-rebuilding", java.util.Map.of(Metadata.TYPE, Metadata.TYPE_BASE,
+                Metadata.UNTRUSTED_LINEAGE, Metadata.UNTRUSTED_BUILDING)));
+        assertTrue(made("web-rebuilding", java.util.Map.of(Metadata.UNTRUSTED_LINEAGE, Metadata.TYPE_PROJECT)));
+        assertTrue(made("web-failed-build", java.util.Map.of(Metadata.TYPE, Metadata.TYPE_FAILED_BUILD, Metadata.PARENT, "web")));
+        assertFalse(made("web-failed-build", java.util.Map.of(Metadata.TYPE, Metadata.TYPE_FAILED_BUILD, Metadata.PARENT, "app")));
+        // An older isx's promotion that renamed it and then failed to type it
+        assertTrue(made("web-failed-build", java.util.Map.of(Metadata.TYPE, Metadata.TYPE_BASE,
+                Metadata.UNTRUSTED_LINEAGE, Metadata.UNTRUSTED_BUILDING)));
+        assertFalse(made("web-failed-build", java.util.Map.of(Metadata.UNTRUSTED_LINEAGE, Metadata.TYPE_PROJECT)));
+        // A promotion stopped between its rename and the stamp's write: typed, still named for its build
+        assertTrue(made("web-failed-build", java.util.Map.of(Metadata.BUILD_NAME, "web-rebuilding",
+                Metadata.TYPE, Metadata.TYPE_FAILED_BUILD, Metadata.PARENT, "web")));
+        // A person's branch, of an untrusted template included, and an instance isx knows nothing of
+        assertFalse(made("web-rebuilding", java.util.Map.of(Metadata.TYPE, Metadata.TYPE_CLONE,
+                Metadata.UNTRUSTED_LINEAGE, Metadata.TYPE_PROJECT)));
+        assertFalse(made("web-failed-build", java.util.Map.of(Metadata.TYPE, Metadata.TYPE_CLONE, Metadata.PARENT, "web")));
+        assertFalse(made("web-rebuilding", java.util.Map.of()));
+    }
+
+    private static boolean made(String name, java.util.Map<String, String> config) {
+        return Metadata.madeByBuild(name, config::get);
+    }
+
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 9, 25, 8, 0, 0);
 
     private static String stamp(LocalDateTime t) {
