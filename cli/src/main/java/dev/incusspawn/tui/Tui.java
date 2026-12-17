@@ -219,6 +219,8 @@ public class Tui {
     private boolean liveRefreshErrorShown;
     // The minute the age column ("3h ago") was last rendered for -- see Metadata.ageRefreshKey.
     private java.time.LocalDateTime rowsAgeKey;
+    /** The clock the age column is rendered for; tests move it on a minute. */
+    java.util.function.Supplier<java.time.LocalDateTime> rowsClock = java.time.LocalDateTime::now;
     // Every instance name in the last listing (templates included): what "still exists" means
     // for the action guards and for closing a dialog whose target was deleted elsewhere.
     java.util.Set<String> liveInstanceNames = java.util.Set.of();
@@ -1133,6 +1135,8 @@ public class Tui {
         allEntries = new ArrayList<>(entries);
         templateDetail.invalidate();
         rebuildRowData();
+        // Only here, after a listing that loaded: the one a failed reload left empty forgets nothing
+        forgetGoneFromOverview(allEntries);
     }
 
     static final long PROXY_AUTH_CHECK_INTERVAL_MS = 30_000;
@@ -3528,7 +3532,7 @@ public class Tui {
     }
 
     private void rebuildRowData() {
-        rowsAgeKey = Metadata.ageRefreshKey(java.time.LocalDateTime.now());
+        rowsAgeKey = Metadata.ageRefreshKey(rowsClock.get());
         if (searchActive && allTemplateEntries != null) {
             applySearchFilter();
         } else {
@@ -3615,6 +3619,53 @@ public class Tui {
     private final java.util.Map<String, GuestRead> mergeStandsIn = new java.util.concurrent.ConcurrentHashMap<>();
     /** The overview's failures already said, by what failed: each is said once until that part works again, or {@code r}. */
     private final java.util.Set<String> overviewFailing = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /**
+     * Drops what the overview recorded of instances no longer listed, which would otherwise grow
+     * for as long as the TUI stays open, the reading shown included; one that takes a gone one's
+     * name starts afresh, and a merge asked or owed of an earlier incarnation is forgotten too.
+     */
+    private void forgetGoneFromOverview(List<InstanceInfo> rows) {
+        var listed = rows.stream().map(InstanceInfo::name).collect(java.util.stream.Collectors.toSet());
+        guestFresh.keySet().retainAll(listed);
+        effortAtRead.keySet().retainAll(listed);
+        keptShown.keySet().retainAll(listed);
+        mergeStandsIn.keySet().retainAll(listed);
+        var incarnations = rows.stream().map(Tui::mergeKey).collect(java.util.stream.Collectors.toSet());
+        mergeAskedAt.keySet().retainAll(incarnations);
+        pendingMerges.values().removeIf(pending -> !incarnations.contains(mergeKey(pending.instance())));
+        synchronized (overviewLock) {
+            var shown = overviewReading;
+            if (shown != null && !(listed.containsAll(shown.guests().keySet()) && listed.containsAll(shown.merged().keySet()))) {
+                var guests = new java.util.HashMap<>(shown.guests());
+                guests.keySet().retainAll(listed);
+                var merged = new java.util.HashMap<>(shown.merged());
+                merged.keySet().retainAll(listed);
+                overviewReading = new OverviewCommand.Reading(shown.log(), Map.copyOf(guests), shown.pulls(), Map.copyOf(merged));
+            }
+        }
+        overviewFailing.removeIf(what -> what.startsWith(MERGE_FAILED) && !listed.contains(what.substring(MERGE_FAILED.length())));
+    }
+
+    /** What {@link #warnOnce} calls a failed merge of an instance, before its name. */
+    private static final String MERGE_FAILED = "merge ";
+
+    /** The instances the overview's own records name; for tests. */
+    java.util.Set<String> overviewRemembers() {
+        var names = new java.util.TreeSet<String>();
+        names.addAll(guestFresh.keySet());
+        names.addAll(effortAtRead.keySet());
+        names.addAll(keptShown.keySet());
+        names.addAll(mergeStandsIn.keySet());
+        mergeAskedAt.keySet().forEach(key -> names.add(key.substring(0, key.indexOf(' '))));
+        names.addAll(pendingMerges.keySet());
+        var shown = overviewReading;
+        if (shown != null) {
+            names.addAll(shown.guests().keySet());
+            names.addAll(shown.merged().keySet());
+        }
+        return names;
+    }
 
     /** Says {@code message} unless the failure {@code what} was already said and has not ended since. */
     private void warnOnce(String what, String message) {
@@ -3846,7 +3897,7 @@ public class Tui {
                                 merges.put(row.name(), step.known());
                                 if (step.call() == null) complete.add(row.name());
                             } catch (RuntimeException e) {
-                                warnOnce("merge " + row.name(), "Could not merge " + row.name() + "'s sessions: " + e.getMessage());
+                                warnOnce(MERGE_FAILED + row.name(), "Could not merge " + row.name() + "'s sessions: " + e.getMessage());
                             }
                         }
                         if (!merges.isEmpty() && !publishOverview(read, r -> r.withMerges(merges))) return;
@@ -3935,7 +3986,7 @@ public class Tui {
                     return;
                 }
                 var step = merger.step(row, guest);
-                worked("merge " + name);
+                worked(MERGE_FAILED + name);
                 if (step.call() == null) {
                     // A cache hit: nothing waits for a call any more
                     finishGuest(read, () -> {
@@ -3949,7 +4000,9 @@ public class Tui {
                     // A working agent's sessions change at every read, so the watch would ask the
                     // model again every few seconds: the merge is owed, and the watch's tick asks
                     // it once OVERVIEW_FRESH has passed since the last, the summary shown staying until then
-                    var notBefore = mergeAskedAt.get(mergeKey(row)).plus(OVERVIEW_FRESH);
+                    // A listing that no longer shows this incarnation may have forgotten when it was asked
+                    var asked = mergeAskedAt.get(mergeKey(row));
+                    var notBefore = (asked != null ? asked : now).plus(OVERVIEW_FRESH);
                     finishGuest(read, () -> {
                         pendingMerges.put(name, new PendingMerge(read, merger, row, guest, step, notBefore));
                         done.run();
@@ -3964,7 +4017,7 @@ public class Tui {
                     mergePreviewed();
                 }
             } catch (RuntimeException e) {
-                warnOnce("merge " + name, "Could not merge " + name + "'s sessions: " + e.getMessage());
+                warnOnce(MERGE_FAILED + name, "Could not merge " + name + "'s sessions: " + e.getMessage());
                 finishGuest(read, doneDroppingOwed);
             }
         });
@@ -4247,7 +4300,7 @@ public class Tui {
      */
     private boolean tickLiveRefresh(TableState tableState) {
         boolean repaint = false;
-        var ageKey = Metadata.ageRefreshKey(java.time.LocalDateTime.now());
+        var ageKey = Metadata.ageRefreshKey(rowsClock.get());
         if (rowsAgeKey != null && !ageKey.equals(rowsAgeKey)) {
             rebuildRowData();
             repaint = true;

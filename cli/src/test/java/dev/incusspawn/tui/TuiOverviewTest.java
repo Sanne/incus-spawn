@@ -411,6 +411,39 @@ class TuiOverviewTest {
         assertTrue(ws.contains("read 4 days ago, while it ran, so it"), ws);
     }
 
+    /** A TUI left open for days sees many instances come and go: what it read of one ends with it. */
+    @Test
+    void anInstanceThatIsGoneIsForgotten() throws Exception {
+        var tui = tui(120);
+        workTab(tui);
+        readsFinish();
+        merges.forEach(Runnable::run);
+        assertEquals(java.util.Set.of("mine", "ws"), tui.overviewRemembers(), "both rows were read");
+
+        daemon.client().delete("mine", true);
+        daemon.client().delete("ws", true);
+        tui.loader.applyLiveInstances(InstanceListing.collectEntries(daemon.client().listJson()), null);
+
+        assertEquals(java.util.Set.of(), tui.overviewRemembers());
+    }
+
+    /** A failed reload empties the table, but the instances are still there: what was read of them stays. */
+    @Test
+    void aFailedReloadForgetsNothing() throws Exception {
+        var tui = tui(120);
+        workTab(tui);
+        readsFinish();
+        merges.forEach(Runnable::run);
+        assertEquals(java.util.Set.of("mine", "ws"), tui.overviewRemembers());
+
+        tui.clearListingAfterError();
+        var later = java.time.LocalDateTime.now().plusMinutes(1);
+        tui.rowsClock = () -> later;
+        assertTrue(tui.handleEvent(dev.tamboui.tui.event.TickEvent.of(1), runner), "the minute tick rebuilt the rows");
+
+        assertEquals(java.util.Set.of("mine", "ws"), tui.overviewRemembers());
+    }
+
     @Test
     void aShownReadingOfADestroyedInstanceIsNotCarriedToANewOneOfTheSameName() {
         var daemon = new FakeIncusDaemon().instance("ws", "container", "Stopped", Map.of(Metadata.TYPE, "branch"))
