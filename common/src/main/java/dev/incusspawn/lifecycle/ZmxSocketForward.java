@@ -747,7 +747,7 @@ public final class ZmxSocketForward {
                 var target = dir.resolve(Files.readSymbolicLink(entry)).normalize();
                 Path base = target.startsWith(instances) ? instances : target.startsWith(legacy) ? legacy : null;
                 if (base == null || target.startsWith(dirs.linksRoot())) continue;
-                deleteQuietly(entry);
+                deleteLinkQuietly(entry);
                 if (target.getParent() != null && base.equals(target.getParent().getParent())) {
                     names.add(target.getParent().getFileName().toString());
                 }
@@ -770,10 +770,11 @@ public final class ZmxSocketForward {
 
     /** {@code link} pointing at {@code target}, unless something that is not a link is in its way. */
     private static void linkTo(Path link, Path target) throws IOException {
-        if (Files.isSymbolicLink(link)) {
+        var seen = HostFile.look(link);
+        if (seen.link()) {
             if (target.equals(Files.readSymbolicLink(link))) return;
-            HostFile.delete(link).madeHere().ifPresent();
-        } else if (Files.exists(link, LinkOption.NOFOLLOW_LINKS)) {
+            HostFile.delete(link).because(OWN_LINK, seen).ifPresent();
+        } else if (seen.present()) {
             return;
         }
         Files.createSymbolicLink(link, target);
@@ -850,7 +851,7 @@ public final class ZmxSocketForward {
                 if (spared.size() < room && stillHeld(instanceDir, links, session)) {
                     spared.add(session);
                 } else {
-                    deleteQuietly(link);
+                    deleteLinkQuietly(link);
                 }
             }
         }
@@ -873,7 +874,7 @@ public final class ZmxSocketForward {
         var prefix = sessionLinkPrefix(name);
         try (var links = Files.newDirectoryStream(dir, entry -> entry.getFileName().toString().startsWith(prefix))) {
             for (var link : links) {
-                if (Files.isSymbolicLink(link)) deleteQuietly(link);
+                deleteLinkQuietly(link);
             }
         }
     }
@@ -915,12 +916,12 @@ public final class ZmxSocketForward {
         // a link in its way.
         try {
             if (Files.isDirectory(zmxDir, LinkOption.NOFOLLOW_LINKS) && uid == OwnDirectory.uidOf(zmxDir)) {
-                deleteQuietly(zmxDir.resolve(link));
+                deleteLinkQuietly(zmxDir.resolve(link));
                 deleteSessionLinks(zmxDir, name);
             } else {
                 var dir = ownDir(zmxDir, uid);
                 if (dir != null) {
-                    deleteQuietly(dir.resolve(link));
+                    deleteLinkQuietly(dir.resolve(link));
                     deleteSessionLinks(dir, name);
                 }
             }
@@ -960,13 +961,30 @@ public final class ZmxSocketForward {
     }
 
     /**
-     * Deletes an entry isx made, a failure ignored: a link of its own in the host zmx directory or
-     * in its links directory, a link it was about to move into place, or the probe's directory.
+     * Deletes an entry isx made, a failure ignored: a hard link in its own links directory, a link
+     * it was about to move into place, or the probe's directory. What isx deletes in the zmx
+     * directory, which is the person's, goes through {@link #deleteLinkQuietly}.
      */
     private static void deleteQuietly(Path link) {
         HostFile.delete(link).madeHere().quietly();
     }
 
+    /** Why isx deletes an {@code isx-} link in the zmx directory, which is the person's. */
+    private static final String OWN_LINK = "it is a link isx made there to an instance's zmx sessions";
+
+    /**
+     * Deletes {@code link} in the zmx directory, which is the person's, only while it is a symbolic
+     * link, the very one isx looked at: a socket or file of theirs at the name stays. A failure is
+     * ignored, as by {@link #deleteQuietly}.
+     */
+    private static void deleteLinkQuietly(Path link) {
+        try {
+            var seen = HostFile.look(link);
+            if (seen.link()) HostFile.delete(link).because(OWN_LINK, seen).quietly();
+        } catch (HostFile.Failure unread) {
+            // Its next cleanup tries again
+        }
+    }
 
     /**
      * The zmx dir as a real directory that is the user's alone, or null when

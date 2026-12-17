@@ -662,6 +662,20 @@ class ZmxSocketForwardTest {
         assertTrue(Files.isSymbolicLink(othersSession));
     }
 
+    /**
+     * The zmx directory is the person's: an {@code isx-<name>} entry there that is not a link,
+     * such as a session of their own by that name, stays through a destroy.
+     */
+    @Test
+    void cleanupLeavesWhatIsNotALinkInTheZmxDirectory() throws IOException {
+        Files.createDirectories(containerDir());
+        var theirs = Files.writeString(symlink(), "a session of the person's own");
+
+        ZmxSocketForward.cleanup(NAME, dirs, new RecordingOutput());
+
+        assertEquals("a session of the person's own", Files.readString(theirs));
+    }
+
     // -- host links never resolve through the guest's tree (#1832) --
 
     /** The inode a path resolves to, through any links: what host zmx would {@code connect()} to. */
