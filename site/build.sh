@@ -12,6 +12,7 @@ cp "$SCRIPT_DIR/index.html" "$OUT_DIR/"
 cp "$SCRIPT_DIR/404.html" "$OUT_DIR/"
 cp "$SCRIPT_DIR/style.css" "$OUT_DIR/"
 cp "$SCRIPT_DIR/copy.js" "$OUT_DIR/"
+cp "$SCRIPT_DIR/search.js" "$OUT_DIR/"
 cp "$SCRIPT_DIR/favicon.svg" "$OUT_DIR/"
 cp "$SCRIPT_DIR/robots.txt" "$OUT_DIR/"
 # IndexNow key file: proves the pings sent after a deploy (pages.yml) come from this site.
@@ -63,12 +64,14 @@ OUT_DIR="$OUT_DIR" node -e '
   const fs = require("fs"), path = require("path"), out = process.env.OUT_DIR;
   const hash = f => require("crypto").createHash("sha256")
     .update(fs.readFileSync(path.join(out, f))).digest("hex").slice(0, 10);
-  const css = hash("style.css"), js = hash("copy.js");
+  const css = hash("style.css"), js = hash("copy.js"), search = hash("search.js"), idx = hash("search-index.json");
   for (const f of fs.readdirSync(out, { recursive: true }).filter(f => f.endsWith(".html"))) {
     const p = path.join(out, f);
     fs.writeFileSync(p, fs.readFileSync(p, "utf8")
       .replace(/href="(\/?)style\.css"/g, `href="$1style.css?v=${css}"`)
-      .replace(/src="(\/?)copy\.js"/g, `src="$1copy.js?v=${js}"`));
+      .replace(/src="(\/?)copy\.js"/g, `src="$1copy.js?v=${js}"`)
+      .replace(/src="(\/?)search\.js"/g, `src="$1search.js?v=${search}"`)
+      .replace(/data-search-index="(\/?)search-index\.json"/g, `data-search-index="$1search-index.json?v=${idx}"`));
   }
 '
 

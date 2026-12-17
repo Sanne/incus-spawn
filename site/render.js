@@ -22,6 +22,170 @@ const TITLE_SUFFIX = ' — isx';
 const TITLE_MAX = 65;
 const tpl = fs.readFileSync(path.join(root, 'site/docs.html'), 'utf8');
 
+const escape = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const decode = s => s.replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+  .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+const text = html => decode(html.replace(/<[^>]+>/g, ''));
+// The same id GitHub gives the heading, for the simple headings these files use.
+const slug = s => s.toLowerCase().replace(/[^\w\s-]/g, '').replace(/\s+/g, '-').replace(/-+$/, '');
+
+// Lightweight build-time syntax highlighting for the languages the docs use (yaml, shell, json,
+// python). Zero client JS, lossless (copy.js reads code.textContent, which ignores spans).
+const span = (cls, s) => '<span class="hl-' + cls + '">' + escape(s) + '</span>';
+
+function highlightYamlLine(line) {
+  if (/^\s*#/.test(line)) return span('comment', line);
+  let out = '';
+  let i = 0;
+  // Leading indent and optional list dash
+  const lead = line.match(/^(\s*)(-\s+)?/);
+  if (lead[1]) { out += escape(lead[1]); i += lead[1].length; }
+  if (lead[2]) { out += span('op', '-') + escape(lead[2].slice(1)); i += lead[2].length; }
+  // Mapping key:
+  const key = line.slice(i).match(/^([A-Za-z0-9_./-]+)(?=\s*:(?:\s|$))/);
+  if (key) {
+    out += span('key', key[1]);
+    i += key[1].length;
+  }
+  let inSingle = false, inDouble = false;
+  while (i < line.length) {
+    const ch = line[i];
+    if (!inSingle && !inDouble && ch === '#' && (i === 0 || /\s/.test(line[i - 1]))) {
+      out += span('comment', line.slice(i));
+      break;
+    }
+    if (!inSingle && ch === '"') {
+      let j = i + 1;
+      while (j < line.length && (line[j] !== '"' || line[j - 1] === '\\')) j++;
+      if (j < line.length) j++;
+      out += span('str', line.slice(i, j));
+      i = j;
+      continue;
+    }
+    if (!inDouble && ch === "'") {
+      let j = i + 1;
+      while (j < line.length && line[j] !== "'") j++;
+      if (j < line.length) j++;
+      out += span('str', line.slice(i, j));
+      i = j;
+      continue;
+    }
+    if (!inSingle && !inDouble) {
+      const lit = line.slice(i).match(/^(?:true|false|null|\d+(?:\.\d+)?)(?=$|[\s,\]}])/);
+      if (lit && (i === 0 || /[\s:\[{,]/.test(line[i - 1]))) {
+        out += span('lit', lit[0]);
+        i += lit[0].length;
+        continue;
+      }
+    }
+    out += escape(ch);
+    i++;
+  }
+  return out;
+}
+
+function highlightShellLine(line) {
+  if (/^\s*#/.test(line)) return span('comment', line);
+  let out = '';
+  let i = 0;
+  while (i < line.length) {
+    const ch = line[i];
+    if (ch === '#' && (i === 0 || /\s/.test(line[i - 1]))) {
+      out += span('comment', line.slice(i));
+      break;
+    }
+    if (ch === '"') {
+      let j = i + 1;
+      while (j < line.length && (line[j] !== '"' || line[j - 1] === '\\')) j++;
+      if (j < line.length) j++;
+      out += span('str', line.slice(i, j));
+      i = j;
+      continue;
+    }
+    if (ch === "'") {
+      let j = i + 1;
+      while (j < line.length && line[j] !== "'") j++;
+      if (j < line.length) j++;
+      out += span('str', line.slice(i, j));
+      i = j;
+      continue;
+    }
+    if (ch === '$') {
+      const v = line.slice(i).match(/^\$(?:\{[^}]+\}|[A-Za-z_][A-Za-z0-9_]*)/);
+      if (v) { out += span('var', v[0]); i += v[0].length; continue; }
+    }
+    if (ch === '-' && (i === 0 || /\s/.test(line[i - 1]))) {
+      const flag = line.slice(i).match(/^--?[A-Za-z0-9][A-Za-z0-9_-]*/);
+      if (flag) { out += span('flag', flag[0]); i += flag[0].length; continue; }
+    }
+    const op = line.slice(i).match(/^(?:&&|\|\||>>|2>&1|[|><\\])/);
+    if (op) { out += span('op', op[0]); i += op[0].length; continue; }
+    out += escape(ch);
+    i++;
+  }
+  return out;
+}
+
+function highlightJson(code) {
+  return code.replace(/("(?:\\.|[^"\\])*")(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|[&<>"]/g, (m, str, colon, lit) => {
+    if (str) return span(colon ? 'key' : 'str', str) + (colon || '');
+    if (lit || /^-?\d/.test(m)) return span('lit', m);
+    return escape(m);
+  });
+}
+
+const PY_KW = new Set(['def', 'class', 'import', 'from', 'as', 'return', 'if', 'elif', 'else', 'for', 'in', 'while', 'with', 'try', 'except', 'finally', 'raise', 'True', 'False', 'None', 'and', 'or', 'not', 'is', 'pass', 'break', 'continue', 'async', 'await']);
+function highlightPythonLine(line) {
+  let out = '';
+  let i = 0;
+  while (i < line.length) {
+    const ch = line[i];
+    if (ch === '#') { out += span('comment', line.slice(i)); break; }
+    if (ch === '"' || ch === "'") {
+      let j = i + 1;
+      while (j < line.length && (line[j] !== ch || line[j - 1] === '\\')) j++;
+      if (j < line.length) j++;
+      out += span('str', line.slice(i, j));
+      i = j;
+      continue;
+    }
+    const word = line.slice(i).match(/^[A-Za-z_][A-Za-z0-9_]*/);
+    if (word) {
+      out += PY_KW.has(word[0]) ? span('kw', word[0]) : escape(word[0]);
+      i += word[0].length;
+      continue;
+    }
+    const num = line.slice(i).match(/^\d+(?:\.\d+)?/);
+    if (num && (i === 0 || !/[A-Za-z0-9_]/.test(line[i - 1]))) {
+      out += span('lit', num[0]);
+      i += num[0].length;
+      continue;
+    }
+    out += escape(ch);
+    i++;
+  }
+  return out;
+}
+
+function highlightCode(code, lang) {
+  const l = (lang || '').toLowerCase();
+  if (l === 'yaml' || l === 'yml') return code.split('\n').map(highlightYamlLine).join('\n');
+  if (l === 'shell' || l === 'bash' || l === 'sh' || l === 'zsh') return code.split('\n').map(highlightShellLine).join('\n');
+  if (l === 'json') return highlightJson(code);
+  if (l === 'python' || l === 'py') return code.split('\n').map(highlightPythonLine).join('\n');
+  return escape(code);
+}
+
+marked.use({
+  renderer: {
+    code({ text: code, lang }) {
+      const info = (lang || '').trim().split(/\s+/)[0];
+      if (!info) return '<pre><code>' + escape(code) + '\n</code></pre>\n';
+      return '<pre><code class="language-' + escape(info) + '">' + highlightCode(code, info) + '\n</code></pre>\n';
+    },
+  },
+});
+
 // Every page: its source, relative to the root, and its address on the site. They are listed in
 // reading order: the reference a user looks things up in, any page not named here, then the
 // project's vision.
@@ -61,6 +225,16 @@ const frontMatter = md => {
   return { fields, md: md.slice(m[0].length) };
 };
 
+// Guide categories for the /guides index and sidebar reading order. Any new guide not listed here
+// falls into a trailing "More guides" group automatically so nothing is ever dropped.
+const GUIDE_GROUPS = [
+  { heading: 'Getting started', slugs: ['next', 'project-template', 'agent-commits'] },
+  { heading: 'Coding agents', slugs: ['claude-code', 'codex-cli', 'ollama', 'delegate-over-mcp'] },
+  { heading: 'Workflows and infrastructure', slugs: ['zmx', 'herdr', 'orca', 'reposilite', 'github-actions-runner'] },
+  { heading: 'Contributing to projects', slugs: ['contribute-to-quarkus', 'contribute-to-hibernate-orm', 'openjdk'] },
+];
+const guideOrder = GUIDE_GROUPS.flatMap(g => g.slugs);
+
 // The guides, and their index page, which is written here from them once they are a section (SECTION_FROM)
 const GUIDES = 'docs/guides';
 const guides = (fs.existsSync(path.join(root, GUIDES)) ? fs.readdirSync(path.join(root, GUIDES)) : [])
@@ -74,7 +248,11 @@ for (const guide of guides) {
   guide.description = fields.description;
   guide.searchTitle = fields.title;
 }
-guides.sort((a, b) => a.name.localeCompare(b.name));
+guides.sort((a, b) => {
+  const ai = guideOrder.indexOf(a.name), bi = guideOrder.indexOf(b.name);
+  const ar = ai >= 0 ? ai : guideOrder.length, br = bi >= 0 ? bi : guideOrder.length;
+  return ar - br || a.name.localeCompare(b.name);
+});
 // The guides become a section of the site, an index at /guides and a group in the sidebar, once
 // there are this many; until then each guide is a page of its own, reached by the links to it.
 // The nav's Guides link comes with the section: GuidesTest reads this number to hold the two together.
@@ -84,18 +262,23 @@ const guideIndex = {
   src: GUIDES, url: '/guides', guide: true, searchTitle: 'Guides to safe sandboxes for AI coding agents',
   description: 'Guides to isx, one task each: from an installed isx to an agent at work in a sandbox of its own.',
 };
+const guideByName = new Map(guides.map(g => [g.name, g]));
+const categorized = new Set();
+const guideSections = GUIDE_GROUPS.map(g => {
+  const items = g.slugs.map(s => guideByName.get(s)).filter(Boolean);
+  items.forEach(item => categorized.add(item.name));
+  return { heading: g.heading, items };
+}).filter(g => g.items.length > 0);
+const uncategorized = guides.filter(g => !categorized.has(g.name));
+if (uncategorized.length > 0) guideSections.push({ heading: 'More guides', items: uncategorized });
+
+const guideItem = g => '- [' + (g.md.match(/^# (.*)$/m) || [, g.name])[1] + '](' + g.url + '): ' + g.description + '\n';
 guideIndex.md = '# Guides\n\n' + guideIndex.description + '\n'
   + 'The [documentation](/docs) is the reference each guide links to for its options.\n\n'
-  + guides.map(g => '- [' + (g.md.match(/^# (.*)$/m) || [, g.name])[1] + '](' + g.url + '): ' + g.description + '\n').join('');
+  + guideSections.map(s => '## ' + s.heading + '\n\n' + s.items.map(guideItem).join('')).join('\n');
 const guidePages = section ? [guideIndex].concat(guides) : guides;
 const all = pages.concat(guidePages);
 const bySrc = new Map(all.map(p => [p.src, p]));
-
-const decode = s => s.replace(/&quot;/g, '"').replace(/&#39;/g, "'")
-  .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
-const text = html => decode(html.replace(/<[^>]+>/g, ''));
-// The same id GitHub gives the heading, for the simple headings these files use.
-const slug = s => s.toLowerCase().replace(/[^\w\s-]/g, '').replace(/\s+/g, '-').replace(/-+$/, '');
 
 function rewriteLinks(body, page) {
   return body.replace(/href="([^"#:]*)(#[^"]*)?"/g, (m, target, hash) => {
@@ -152,8 +335,7 @@ function tabs(body, consumedIds) {
 // paste, so it gets the Copy button the homepage's install box has (copy.js): it is wrapped in a
 // .copy-box, which the script finds. A bare fence is output or a file tree, and gets none.
 const copyBoxes = body => body.replace(/<pre><code class="language-[\s\S]*?<\/pre>/g, '<div class="copy-box">$&</div>');
-
-const escape = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+const wrapTables = body => body.replace(/<table>[\s\S]*?<\/table>/g, '<div class="table-wrap">$&</div>');
 
 for (const page of all) {
   page.md ??= fs.readFileSync(path.join(root, page.src), 'utf8');
@@ -196,7 +378,7 @@ for (const page of all) {
     return '<' + tag + ' id="' + id + '">' + linked + '</' + tag + '>';
   });
   page.consumedIds = [];
-  page.body = rewriteLinks(copyBoxes(tabs(body, page.consumedIds)), page);
+  page.body = wrapTables(rewriteLinks(copyBoxes(tabs(body, page.consumedIds)), page));
 }
 
 // Where a link to /docs#<id> goes when the README no longer has that id: the page that has it
@@ -236,23 +418,43 @@ const groups = page => {
   return page.guide ? both.reverse() : both;
 };
 
+const renderPageGroups = page => groups(page).map(g => '<p class="toc-heading">' + g.heading + '</p><ul>'
+  + g.list.map(p => '<li class="toc-item"><a href="' + p.url + '"' + (p === page ? ' aria-current="page" class="active"' : '') + '>'
+    + label(p) + '</a></li>').join('') + '</ul>').join('');
+
 for (const page of all) {
   const { body, tocItems, consumedIds, top } = page;
+  const visibleToc = tocItems.filter(item => !consumedIds.includes(item.id));
+  const pageLists = renderPageGroups(page);
 
-  let toc = '<nav class="docs-toc" aria-label="Table of contents"><ul>';
-  toc += '<li class="toc-item"><a href="#' + top + '">Overview</a></li>';
-  tocItems.filter(item => !consumedIds.includes(item.id)).forEach(item => {
-    toc += '<li class="toc-item' + (item.level === 3 ? ' toc-item-nested' : '') + '"><a href="#' + item.id + '">' + escape(item.text) + '</a></li>';
-  });
-  toc += '</ul>' + groups(page).map(g => '<p class="toc-heading">' + g.heading + '</p><ul>'
-    + g.list.map(p => '<li class="toc-item"><a href="' + p.url + '"' + (p === page ? ' aria-current="page" class="active"' : '') + '>'
-      + label(p) + '</a></li>').join('') + '</ul>').join('') + '</nav>';
+  const sidebar = '<nav class="docs-sidebar" aria-label="Documentation">' + pageLists + '</nav>';
 
-  // The TOC is hidden on narrow screens, so the page lists also follow the content there
-  const more = '<nav class="docs-pages" aria-label="Pages">' + groups(page).map(g => '<p class="toc-heading">' + g.heading + '</p><ul>'
-    + g.list.map(p => '<li><a href="' + p.url + '">' + label(p) + '</a></li>').join('') + '</ul>').join('') + '</nav>';
-  let html = tpl.replace('<!-- README_CONTENT -->', () => body + more).replace('<!-- TOC -->', () => toc)
-    .replace('<!-- MOVED -->', () => page === pages[0] ? redirect : '');
+  const tocList = '<ul><li class="toc-item"><a href="#' + top + '">Overview</a></li>'
+    + visibleToc.map(item => '<li class="toc-item' + (item.level === 3 ? ' toc-item-nested' : '') + '"><a href="#' + item.id + '">' + escape(item.text) + '</a></li>').join('')
+    + '</ul>';
+  const toc = visibleToc.length > 0
+    ? '<nav class="docs-toc" aria-label="On this page"><p class="toc-heading">On this page</p>' + tocList + '</nav>'
+    : '';
+
+  // Compact drawers at the top of the page when the sidebars hide on narrow/medium viewports
+  const mobileNav = '<div class="docs-mobile-nav">'
+    + '<details class="docs-drawer docs-drawer-pages"><summary>Pages</summary><nav aria-label="Documentation pages">' + pageLists + '</nav></details>'
+    + (visibleToc.length > 0
+      ? '<details class="docs-drawer docs-drawer-toc"><summary>On this page</summary><nav aria-label="On this page">' + tocList + '</nav></details>'
+      : '')
+    + '</div>';
+
+  const navTarget = page.guide ? '/guides' : '/docs';
+  const navLabel = page.guide ? 'Guides' : 'Docs';
+  let html = tpl
+    .replace('<!-- SIDEBAR -->', () => sidebar)
+    .replace('<!-- MOBILE_NAV -->', () => mobileNav)
+    .replace('<!-- README_CONTENT -->', () => body)
+    .replace('<!-- TOC -->', () => toc)
+    .replace('<!-- MOVED -->', () => page === pages[0] ? redirect : '')
+    .replace('<li><a href="' + navTarget + '">' + navLabel + '</a></li>',
+      '<li><a href="' + navTarget + '" aria-current="page" class="active">' + navLabel + '</a></li>');
+
   if (page !== pages[0]) {
     const url = 'https://isx.run' + page.url;
     const desc = page.guide ? page.description : description(body);
@@ -277,6 +479,36 @@ for (const page of all) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, html);
 }
+
+// Static client-side search index (loaded lazily by search.js): page intros + every h2/h3 section
+const cleanText = (html, max) => {
+  const s = text(html.replace(/<h1[^>]*>[\s\S]*?<\/h1>/, '')).replace(/\s+/g, ' ').trim();
+  if (s.length <= max) return s;
+  const cut = s.lastIndexOf(' ', max);
+  return s.slice(0, cut > 40 ? cut : max);
+};
+const searchIndex = [];
+for (const page of all) {
+  if (page === guideIndex) continue;
+  const g = page.guide ? 1 : 0;
+  const re = /<h[23] id="([^"]*)">([\s\S]*?)<\/h[23]>/g;
+  const heads = [];
+  let m;
+  while ((m = re.exec(page.body)) !== null) {
+    if (page.consumedIds.includes(m[1])) continue;
+    heads.push({ id: m[1], title: text(m[2]), start: m.index, end: m.index + m[0].length });
+  }
+  const introEnd = heads.length ? heads[0].start : page.body.length;
+  searchIndex.push({ u: page.url, p: page.title, t: page.title, b: cleanText(page.body.slice(0, introEnd), 320), g });
+  for (let i = 0; i < heads.length; i++) {
+    const end = i + 1 < heads.length ? heads[i + 1].start : page.body.length;
+    searchIndex.push({
+      u: page.url + '#' + heads[i].id, p: page.title, t: heads[i].title,
+      b: cleanText(page.body.slice(heads[i].end, end), 260), g,
+    });
+  }
+}
+fs.writeFileSync(path.join(out, 'search-index.json'), JSON.stringify(searchIndex));
 
 // Sitemap, with each page's date
 const entries = [{ url: '/', mod: lastmod('site/index.html') }]

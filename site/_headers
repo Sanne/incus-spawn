@@ -12,10 +12,14 @@
   Access-Control-Allow-Origin: *
 
 # Versioned file names: a change ships under a new name, so browsers may keep these.
-# style.css and copy.js are linked as <name>?v=<content hash> (build.sh), so they count as versioned too.
+# style.css, copy.js, search.js and search-index.json are linked with ?v=<content hash> (build.sh).
 /style.css
   Cache-Control: public, max-age=31536000, immutable
 /copy.js
+  Cache-Control: public, max-age=31536000, immutable
+/search.js
+  Cache-Control: public, max-age=31536000, immutable
+/search-index.json
   Cache-Control: public, max-age=31536000, immutable
 /vendor/asciinema-player-*
   Cache-Control: public, max-age=31536000, immutable
