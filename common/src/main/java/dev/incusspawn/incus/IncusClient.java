@@ -2278,6 +2278,10 @@ public class IncusClient {
     private final Map<String, Set<InstanceSubvolumes.Ref>> batchSubvolumes = new HashMap<>();
     /** Bumped by every {@link #forgetBatchListings}, so a listing made across one is never kept. */
     private long batchListingGeneration;
+    /** The host-wide {@link #renames} token {@link #batchSubvolumes} were listed under; null before the first. */
+    private String batchRenameToken;
+    /** Renames and moves by any isx process on this host, which a batch's listings must not predate (#3298). */
+    RenameGeneration renames = RenameGeneration.ofHost();
     /**
      * The threads with a {@link DeleteBatch} open, and how many each: only their deletes reuse the
      * batch's listings, since a delete another thread makes on the shared client (the TUI's) may be
@@ -2314,6 +2318,7 @@ public class IncusClient {
                     batchAccounting.clear();
                     batchPools = null;
                     batchSubvolumes.clear();
+                    batchRenameToken = null;
                 }
             }
             settle.forEach(IncusClient.this::settleDeletes);
@@ -2350,8 +2355,20 @@ public class IncusClient {
      * (failed) listing is never kept, so one failure does not switch the check off for the batch.
      */
     private Set<InstanceSubvolumes.Ref> subvolumesForDelete(String pool, InstanceSubvolumes.Ref ref) {
+        boolean inBatch;
+        synchronized (deleteBatchLock) {
+            inBatch = inOwnBatch();
+        }
+        if (!inBatch) return freshSubvolumes(pool);
+        // Read before listing: a rename another process makes while this one lists changes it again
+        var token = renames.read();
         long generation;
         synchronized (deleteBatchLock) {
+            if (!token.equals(batchRenameToken)) {
+                // Another isx process renamed or moved an instance since the batch listed (#3298)
+                batchSubvolumes.clear();
+                batchRenameToken = token;
+            }
             var cached = inOwnBatch() ? batchSubvolumes.get(pool) : null;
             if (cached != null && cached.contains(ref)) return cached;
             generation = batchListingGeneration;
@@ -2360,7 +2377,9 @@ public class IncusClient {
         if (!parsed.isEmpty()) {
             synchronized (deleteBatchLock) {
                 // Not when a rename or move dropped the listings while this one was made: it may be from its middle
-                if (inOwnBatch() && generation == batchListingGeneration) batchSubvolumes.put(pool, parsed);
+                if (inOwnBatch() && generation == batchListingGeneration && token.equals(batchRenameToken)) {
+                    batchSubvolumes.put(pool, parsed);
+                }
             }
         }
         return parsed;
@@ -2372,14 +2391,17 @@ public class IncusClient {
     }
 
     /**
-     * Drops an open {@link DeleteBatch}'s btrfs listings: a rename or move through this client
+     * Drops the btrfs listings of every open {@link DeleteBatch} on this host: a rename or move
      * moves a subvolume, and a listing from before it could confirm a record whose storage left.
+     * This client's batches drop theirs at once; another process's see {@link #renames} change
+     * at their next delete.
      */
     private void forgetBatchListings() {
         synchronized (deleteBatchLock) {
             batchSubvolumes.clear();
             batchListingGeneration++;
         }
+        renames.bump();
     }
 
     public DeleteBatch deleteBatch() {

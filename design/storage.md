@@ -358,8 +358,12 @@ Four consumers use it, and each **fails open** when the pool cannot be listed (n
   The batch belongs to the client, which the TUI shares across threads, so every check other than a delete lists afresh, and so does a delete on a thread that did not open the batch.
   A failed pool listing is never kept either.
   A rename or move through the same client drops the batch's listings, before and after it, since it moves a subvolume the listing placed.
-  What the batch gives up is a rename in another isx process: a half-done swap there, while a batch is open here, leaves a listing that still places the moved subvolume under its old name.
-  That record's delete then passes the check and strands its data, where before batches the window was the milliseconds between one listing and its DELETE.
+  Every rename and move also writes a fresh random token to `instance-renames` in the lock directory (`RenameGeneration`, #3298).
+  A batch reads that file before each delete and lists the pool afresh when the token changed, so a half-done swap in another isx process is not confirmed against a listing from before it.
+  This costs one small file read per delete, and no extra listing while nothing was renamed.
+  A token, not a counter: two processes that rename at once may each write theirs, and either one differs from what a batch saw before them.
+  What the batch still gives up is a rename outside isx on this host, such as a raw `incus rename` or isx on another host using the same Incus, the same limit `TemplateLock` has.
+  A token that cannot be written leaves the old window open for that rename; one that cannot be read makes every delete list afresh.
 - `IncusClient.rename` checks afterwards that Incus lists the new name and that the subvolume moved with it.
   That turns a half-completed rename (the build's swap, promotion to `-failed-build`, a TUI rename) into an error at the rename rather than a latent orphan.
 - `BuildCommand.buildSingleImage` refuses up front when either `<name>` or `<name>-rebuilding` is an orphan or a dangling record, since its swap would otherwise fail only after the whole build.
