@@ -67,7 +67,7 @@ class UnbakedGitIdentityTest {
                                              boolean lacks, List<String> warnings) {
         gh.lacks = lacks;
         return BuildAccounts.settleIdentities(null, config, Map.of("github", gh), Map.of(), List.of("github"),
-                inherited, Output.diagnosticsTo(warnings::add));
+                inherited, Set.of(), Output.diagnosticsTo(warnings::add));
     }
 
     private static Map<String, String> verified(String identity) {
@@ -151,7 +151,7 @@ class UnbakedGitIdentityTest {
         var setups = Map.<String, ToolSetup>of("github", new GhSetup());
         var baked = AccountSelection.bakedIdentities(withToken(),
                 AccountSelection.effectiveSelection(Map.of(), setups), setups);
-        assertEquals(Set.of("github"), BuildAccounts.toRederive(baked, Map.of(), Set.of("github"), setups));
+        assertEquals(Set.of("github"), BuildAccounts.toRederive(baked, Map.of(), Set.of("github"), setups, Set.of()));
     }
 
     @Test
@@ -196,52 +196,52 @@ class UnbakedGitIdentityTest {
     @Test
     void aChildBuiltOnceATokenIsConfiguredReDerivesItsParentsMissingIdentity() {
         assertEquals(Set.of("github"), BuildAccounts.toRederive(Map.of("github", ME),
-                Map.of("github", Metadata.ACCOUNT_IDENTITY_NONE), Set.of("github"), SETUPS));
+                Map.of("github", Metadata.ACCOUNT_IDENTITY_NONE), Set.of("github"), SETUPS, Set.of()));
     }
 
     @Test
     void aChildBuiltStillWithoutATokenHasNothingToReDerive() {
         assertEquals(Set.of(), BuildAccounts.toRederive(Map.of(),
-                Map.of("github", Metadata.ACCOUNT_IDENTITY_NONE), Set.of("github"), SETUPS));
+                Map.of("github", Metadata.ACCOUNT_IDENTITY_NONE), Set.of("github"), SETUPS, Set.of()));
     }
 
     /** The user's template: built before the marker, with gh, no token and so no stamp. */
     @Test
     void aParentWithGhButNoStampAndNoIdentityIsReDerived() {
         assertEquals(Set.of("github"), BuildAccounts.toRederive(Map.of("github", ME),
-                Map.of(), Set.of("github"), SETUPS));
+                Map.of(), Set.of("github"), SETUPS, Set.of()));
     }
 
     /** The gap: an older isx stamped the child of an identity-less parent from config.yaml. */
     @Test
     void aParentStampedWithTheWantedIdentityButLackingItIsReDerived() {
         assertEquals(Set.of("github"), BuildAccounts.toRederive(Map.of("github", ME),
-                Map.of("github", ME), Set.of("github"), SETUPS));
+                Map.of("github", ME), Set.of("github"), SETUPS, Set.of()));
     }
 
     /** Built before stamps existed, with an identity: kept, as the build would have before. */
     @Test
     void aParentWithAnIdentityButNoStampKeepsIt() {
         assertEquals(Set.of(), BuildAccounts.toRederive(Map.of("github", ME),
-                Map.of(), Set.of(), SETUPS), "a lookup that cannot fail cannot fail the build");
+                Map.of(), Set.of(), SETUPS, Set.of()), "a lookup that cannot fail cannot fail the build");
     }
 
     @Test
     void aParentBuiltForTheSameIdentityIsLeftAlone() {
         assertEquals(Set.of(), BuildAccounts.toRederive(Map.of("github", ME),
-                Map.of("github", ME), Set.of(), SETUPS));
+                Map.of("github", ME), Set.of(), SETUPS, Set.of()));
     }
 
     @Test
     void aParentBuiltForAnotherIdentityIsReDerived() {
         assertEquals(Set.of("github"), BuildAccounts.toRederive(Map.of("github", ME),
-                Map.of("github", "other#0123456789ab"), Set.of(), SETUPS));
+                Map.of("github", "other#0123456789ab"), Set.of(), SETUPS, Set.of()));
     }
 
     @Test
     void aNamespaceThatCannotReDeriveIsNeverReDerived() {
         assertEquals(Set.of(), BuildAccounts.toRederive(Map.of("claude", "api-key"),
-                Map.of("claude", "oauth"), Set.of("claude"), SETUPS));
+                Map.of("claude", "oauth"), Set.of("claude"), SETUPS, Set.of()));
     }
 
     // ── what a branch does with it ───────────────────────────────────────────

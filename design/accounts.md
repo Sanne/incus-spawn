@@ -561,6 +561,9 @@ A stamp from a build that recorded only the name cannot say whether its token ha
 Child templates are covered by `BuildAccounts.settleIdentities` (from `BuildCommand`), which re-derives an inherited identity that no longer matches after tool setup (before it, a child adding gh to a parent without it would get its identity written first, and gh's setup, finding a `.gitconfig`, would skip its git defaults).
 Otherwise the stamp written at the end of the build would claim the current identity over the parent's `.gitconfig` and hide it from the branch-time reconcile too.
 Since every build stamps every namespace, instances without gh carry a GitHub stamp as well; `GhSetup.rebakeForAccount` does nothing where gh is not installed.
+A tool whose install and reconfigure already write the whole re-derive from the build's accounts declares that namespace (`ToolSetup.setupBakesIdentityOf`), and a build that ran either skips the re-derive the parent's stamp would ask for (#3300).
+Antigravity CLI does, for `gemini`, so a layer that installs it does not write its mode twice; a layer that only inherits it is still re-derived, since nothing else brings it to the layer's own account.
+gh does not, since its setup keeps an identity already present, and a namespace the guest lacks is re-derived whatever ran.
 It runs from every point a pin can change or first take effect: `isx branch --account` after the instance starts, `isx account set` while it is running, and `InstancePrep.readyForUse` on the next shell, from `isx shell`, `isx run` or the TUI, after the other `fix*` reconcilers.
 The TUI's shell skipped it until #907, so an account changed on a stopped instance and opened from the TUI pushed as the new account and committed as the old one.
 Reconciling only in `InstancePrep` was not enough.
