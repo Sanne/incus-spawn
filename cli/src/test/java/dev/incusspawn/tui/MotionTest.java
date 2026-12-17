@@ -234,6 +234,31 @@ class MotionTest {
         assertFalse(motion.moving());
     }
 
+    /** The spinner steps every {@link Motion#SPINNER_FRAME_MS}: a frame between two steps would draw the same screen. */
+    @Test
+    void aSpinnerAloneDrawsOnlyWhenItsGlyphChanges() {
+        now.set(13 * Motion.SPINNER_FRAME_MS);
+        var motion = started(null);
+        var drawn = motion.spinner();
+        now.addAndGet(Motion.FRAME_MS);
+        assertTrue(motion.moving(), "the spinner still asks for frames");
+        assertFalse(motion.frameDue(), "its glyph is the one drawn");
+        now.addAndGet(Motion.SPINNER_FRAME_MS - Motion.FRAME_MS);
+        assertTrue(motion.frameDue(), "its glyph changed");
+        motion.beginFrame();
+        assertNotEquals(drawn, motion.spinner());
+    }
+
+    @Test
+    void aSpinnerBesideAShimmerDrawsEveryFrame() {
+        var motion = started(null);
+        motion.spinner();
+        motion.shimmer(ROW);
+        motion.process(row("bench-native"));
+        now.addAndGet(Motion.FRAME_MS);
+        assertTrue(motion.frameDue(), "the band moves on every frame");
+    }
+
     @Test
     void sixteenColoursGetTheSpinnerAlone() {
         var motion = new Motion(TuiTheme.of(true, null, ColorDepth.ANSI), now::get, null);
