@@ -28,6 +28,8 @@ public class DocsLinksTest {
 
     private static final Path ROOT = Path.of("..").toAbsolutePath().normalize();
     private static final Pattern LINK = Pattern.compile("\\]\\(([^)\\s]+)\\)");
+    /** An HTML image source attribute: {@code src="..."} or {@code srcset="..."}. */
+    private static final Pattern HTML_SRC = Pattern.compile("\\b(?:src|srcset)=\"([^\"]+)\"");
     /** A line that holds one picture and nothing else. */
     private static final Pattern PICTURE = Pattern.compile("!\\[[^\\]]*]\\([^)\\s]+\\)");
     private final Map<Path, Set<String>> anchorsByFile = new HashMap<>();
@@ -77,10 +79,25 @@ public class DocsLinksTest {
 
     @Test
     void readmeStaysAQuickRead() throws IOException {
-        // A picture is not text to read, so its line and the blank line after it are not counted.
+        // A picture is not text to read, so its lines and the blank line after it are not counted.
         var all = Files.readAllLines(ROOT.resolve("README.md"));
         var lines = all.size();
+        var inPicture = false;
         for (int i = 0; i < all.size(); i++) {
+            var trimmed = all.get(i).strip();
+            if (inPicture) {
+                lines--;
+                if (trimmed.equals("</picture>")) {
+                    inPicture = false;
+                    if (i + 1 < all.size() && all.get(i + 1).isBlank()) lines--;
+                }
+                continue;
+            }
+            if (trimmed.equals("<picture>")) {
+                inPicture = true;
+                lines--;
+                continue;
+            }
             if (!PICTURE.matcher(all.get(i)).matches()) continue;
             lines -= i + 1 < all.size() && all.get(i + 1).isBlank() ? 2 : 1;
         }
@@ -103,6 +120,14 @@ public class DocsLinksTest {
                     if (!target.startsWith(ROOT) || !Files.exists(target)) broken.add(where + " (no such file)");
                     else if (hash >= 0 && target.toString().endsWith(".md")
                             && !cachedAnchors(target).contains(href.substring(hash + 1))) broken.add(where + " (no such heading)");
+                }
+                var img = HTML_SRC.matcher(line.getValue());
+                while (img.find()) {
+                    var src = img.group(1);
+                    if (src.matches("^[a-z]+:.*") || src.startsWith("/")) continue;
+                    var target = file.getParent().resolve(src).normalize();
+                    var where = ROOT.relativize(file) + ":" + line.getKey() + " " + src;
+                    if (!target.startsWith(ROOT) || !Files.exists(target)) broken.add(where + " (no such file)");
                 }
             }
         }

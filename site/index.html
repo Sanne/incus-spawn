@@ -198,8 +198,15 @@ sudo apt update &amp;&amp; sudo apt install incus-spawn</code></pre>
     Each agent works in a machine branched from a template. Its requests leave through a proxy
     on your computer, which adds the credentials the machine never holds.
   </p>
-  <!-- The diagram is site/overview.svg: build.sh puts it in place of the next line. -->
-  <div class="overview-frame" role="region" aria-label="Diagram: how isx fits together" tabindex="0"><!-- overview.svg --></div>
+  <div class="overview-frame">
+    <picture>
+      <source srcset="img/isx-arch-diagram-light.webp" media="(prefers-color-scheme: light)">
+      <img src="img/isx-arch-diagram-dark.webp"
+           width="2720" height="1530"
+           loading="lazy" decoding="async"
+           alt="How isx fits together: on your computer, a template branches into a machine for each agent, and their requests reach the internet through the isx proxy, which holds the real credentials">
+    </picture>
+  </div>
 </section>
 
 <main class="features">
