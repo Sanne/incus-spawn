@@ -28,6 +28,8 @@ public class DocsLinksTest {
 
     private static final Path ROOT = Path.of("..").toAbsolutePath().normalize();
     private static final Pattern LINK = Pattern.compile("\\]\\(([^)\\s]+)\\)");
+    /** A line that holds one picture and nothing else. */
+    private static final Pattern PICTURE = Pattern.compile("!\\[[^\\]]*]\\([^)\\s]+\\)");
     private final Map<Path, Set<String>> anchorsByFile = new HashMap<>();
 
     /** A heading's id the way site/render.js makes it from the heading's text. */
@@ -75,8 +77,14 @@ public class DocsLinksTest {
 
     @Test
     void readmeStaysAQuickRead() throws IOException {
-        var lines = Files.readAllLines(ROOT.resolve("README.md")).size();
-        assertTrue(lines <= 450, "README.md has " + lines + " lines; move reference material to docs/");
+        // A picture is not text to read, so its line and the blank line after it are not counted.
+        var all = Files.readAllLines(ROOT.resolve("README.md"));
+        var lines = all.size();
+        for (int i = 0; i < all.size(); i++) {
+            if (!PICTURE.matcher(all.get(i)).matches()) continue;
+            lines -= i + 1 < all.size() && all.get(i + 1).isBlank() ? 2 : 1;
+        }
+        assertTrue(lines <= 450, "README.md has " + lines + " lines of text; move reference material to docs/");
     }
 
     @Test

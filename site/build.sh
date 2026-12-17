@@ -24,7 +24,7 @@ if [ -f "$SCRIPT_DIR/screenshot.png" ]; then
 fi
 
 # The overview diagram: inline in the landing page, where it takes the page's fonts, which an <img>
-# cannot load, and a file of its own at /overview.svg for anything that links the picture.
+# cannot load, and a file of its own at /overview.svg for /docs, which shows the README's picture.
 cp "$SCRIPT_DIR/overview.svg" "$OUT_DIR/"
 OUT_DIR="$OUT_DIR" node -e '
   const fs = require("fs"), path = require("path"), out = process.env.OUT_DIR;
