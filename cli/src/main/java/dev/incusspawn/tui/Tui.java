@@ -1195,6 +1195,7 @@ public class Tui {
             repaint |= backgroundTasks.consumeCompletedNotification();
             // The event log read off the UI thread may find more for the Work tab's search
             refilterIfStale();
+            repaint |= runUiTasks();
             repaint |= tickLiveRefresh(tableState);
             watchOverview();
             // An account change that ended while another dialog covered the details reads them again
@@ -1984,7 +1985,7 @@ public class Tui {
             mode = Mode.CONFIRM_STOP_FOR_RENAME;
             return;
         }
-        applyEdit();
+        startEdit(false);
     }
 
     /** Whether the edit dialog holds a new name: Enter and the stop-first confirm ask the same. */
@@ -2005,38 +2006,113 @@ public class Tui {
 
     /**
      * Write the edit dialog's purpose, when it changed, then rename the instance, when its name
-     * changed; a rename needs it stopped. One metadata write for the purpose, none when unchanged
-     * (#2239). A failed purpose write is reported and the rename still made, so a stop is never wasted.
+     * changed; a rename needs it stopped, which {@code stopFirst} does before either. One metadata
+     * write for the purpose, none when unchanged (#2239). A failed purpose write is reported and the
+     * rename still made, so a stop is never wasted. It all runs as a background task, so the table
+     * stays live through the stop (#3273); what it changed on screen is put there on the UI thread.
      */
-    private void applyEdit() {
-        var newName = edit.name();
-        var purpose = edit.purpose();
+    private void startEdit(boolean stopFirst) {
+        var source = renameSourceName;
+        var newName = editRenames() ? edit.name() : null;
+        var purpose = editChangesPurpose() ? edit.purpose() : null;
+        // As any stop isx makes, the kept reading is taken before it, from the listing on screen
+        var listed = stopFirst ? listedInstance(source) : null;
+        var incarnation = listed == null ? "" : dev.incusspawn.command.OverviewCommand.incarnation(listed);
+        var lastUsed = listed == null ? "" : lastUsedAt(listed);
+        if (!backgroundTasks.tryClaim(source)) {
+            statusMessage = busy(source);
+            return;
+        }
+        // Before the task runs: a light refresh an Incus event starts may land before it ends, and
+        // must already move the cursor to the new name and close the details on the old one quietly
+        if (newName != null) {
+            renamedSinceListing = new Renamed(source, newName);
+            renaming.add(source);
+        }
+        var doing = stopFirst ? "Stopping and renaming " : newName != null ? "Renaming " : "Setting the purpose of ";
+        var done = stopFirst ? "Stopped and renamed " : newName != null ? "Renamed " : "Set the purpose of ";
+        backgroundTasks.submit(doing + source, done + source, source, () -> {
+            try {
+                var outcome = edit(source, stopFirst, incarnation, lastUsed, newName, purpose);
+                onUiThread.add(() -> finishEdit(source, newName, purpose, outcome));
+                // The tasks panel shows a failed edit as failed, not as done
+                if (outcome.stopFailed() != null) throw new IllegalStateException(outcome.stopFailed());
+                if (newName != null && !outcome.renamed()) throw new IllegalStateException(outcome.renameMessage());
+                if (newName == null && outcome.purposeFailed() != null) throw new IllegalStateException(outcome.purposeFailed());
+            } finally {
+                backgroundTasks.releaseClaim(source);
+                needsRepaint.set(true);
+            }
+        });
+        // A runner that ran it already, as the tests' does, is shown now
+        runUiTasks();
+    }
+
+    /** What an edit did: a failed stop, or each half's message, null for a half not asked for. */
+    private record EditOutcome(String stopFailed, String purposeDone, String purposeFailed,
+                               String renameMessage, boolean renamed) {}
+
+    /** The I/O of an edit, off the UI thread: the stop, the purpose and the rename. */
+    private EditOutcome edit(String source, boolean stopFirst, String incarnation, String lastUsed,
+                             String newName, String purpose) {
+        if (stopFirst) {
+            try {
+                // As any stop isx makes: an open herdr must not start it again before the rename (#2041)
+                HostIntegration.stopAll(incus, source, drawing, () -> {
+                    overviewKept.get().beforeStop(incus, source, incarnation, lastUsed);
+                    incus.stop(source);
+                });
+            } catch (Exception e) {
+                return new EditOutcome("Failed to stop " + source + ": " + e.getMessage(), null, null, null, false);
+            }
+        }
         String purposeDone = null;
         String purposeFailed = null;
-        if (editChangesPurpose()) {
+        if (purpose != null) {
             try {
-                if (purpose.isEmpty()) incus.configUnset(renameSourceName, Metadata.PURPOSE);
-                else incus.configSet(renameSourceName, Metadata.PURPOSE, purpose);
-                purposeDone = (purpose.isEmpty() ? "Cleared the purpose of " : "Set the purpose of ") + renameSourceName;
+                if (purpose.isEmpty()) incus.configUnset(source, Metadata.PURPOSE);
+                else incus.configSet(source, Metadata.PURPOSE, purpose);
+                purposeDone = (purpose.isEmpty() ? "Cleared the purpose of " : "Set the purpose of ") + source;
             } catch (Exception e) {
                 // The rename still goes ahead: a stop the person agreed to must not be for nothing
                 purposeFailed = "Failed to set the purpose: " + e.getMessage();
             }
         }
-        if (editRenames()) {
-            boolean renamed = rename(newName);
-            if (renamed) renamedSinceListing = new Renamed(renameSourceName, newName);
+        if (newName == null) return new EditOutcome(null, purposeDone, purposeFailed, null, false);
+        try {
+            rename(source, newName);
+            return new EditOutcome(null, purposeDone, purposeFailed, "Renamed " + source + " to " + newName, true);
+        } catch (Exception e) {
+            return new EditOutcome(null, purposeDone, purposeFailed, "Failed to rename: " + e.getMessage(), false);
+        }
+    }
+
+    /** Show what an edit did, on the UI thread, and refresh the listing it changed. */
+    private void finishEdit(String source, String newName, String purpose, EditOutcome outcome) {
+        renaming.remove(source);
+        if (!outcome.renamed() && renamedSinceListing != null && renamedSinceListing.from().equals(source)) {
+            renamedSinceListing = null;
+        }
+        if (outcome.stopFailed() != null) {
+            statusMessage = outcome.stopFailed();
+            return;
+        }
+        if (newName != null) {
             // The details followed the old name, which is gone once the rename succeeded
-            if (renamed && mode == Mode.INSTANCE_DETAIL) mode = Mode.BROWSE;
-            if (purposeFailed != null) {
-                statusMessage = purposeFailed + ". " + statusMessage;
-            } else if (purposeDone != null && renamed) {
-                statusMessage += (purpose.isEmpty() ? ", and cleared its purpose" : ", and set its purpose");
-            } else if (purposeDone != null) {
-                statusMessage = purposeDone + ". " + statusMessage;
+            if (outcome.renamed() && mode == Mode.INSTANCE_DETAIL && source.equals(detailInstanceName)) {
+                mode = Mode.BROWSE;
             }
+            var message = outcome.renameMessage();
+            if (outcome.purposeFailed() != null) {
+                message = outcome.purposeFailed() + ". " + message;
+            } else if (outcome.purposeDone() != null && outcome.renamed()) {
+                message += (purpose.isEmpty() ? ", and cleared its purpose" : ", and set its purpose");
+            } else if (outcome.purposeDone() != null) {
+                message = outcome.purposeDone() + ". " + message;
+            }
+            statusMessage = message;
         } else {
-            statusMessage = purposeFailed != null ? purposeFailed : purposeDone;
+            statusMessage = outcome.purposeFailed() != null ? outcome.purposeFailed() : outcome.purposeDone();
         }
         // No definition on disk changed: the light refresh, off the UI thread, shows the new name or purpose.
         // It skips the debounce, since until it lands the row names an instance a rename removed.
@@ -2046,38 +2122,47 @@ public class Tui {
         refreshAfterBackground();
     }
 
+    /** The instances this TUI is renaming: the old name going away is no news to announce. */
+    private final java.util.Set<String> renaming = new java.util.HashSet<>();
 
-    /** Rename the stopped instance the edit dialog is on to {@code newName}, setting the status line; whether it was renamed. */
-    private boolean rename(String newName) {
+    /** What a background task left for the UI thread to do, run by the tick in order. */
+    private final java.util.concurrent.ConcurrentLinkedQueue<Runnable> onUiThread =
+            new java.util.concurrent.ConcurrentLinkedQueue<>();
+
+    /** Run what background tasks left for the UI thread; whether there was any. */
+    private boolean runUiTasks() {
+        boolean ran = false;
+        for (Runnable task; (task = onUiThread.poll()) != null; ) {
+            task.run();
+            ran = true;
+        }
+        return ran;
+    }
+
+    /** Rename the stopped instance {@code source} to {@code newName}, off the UI thread; throws when Incus did not. */
+    private void rename(String source, String newName) {
+        var instance = incus.rename(source, newName);
+        // Its kept reading follows it, or it would show none until it runs again (#2752)
+        overviewKept.get().renamed(source, newName, instance.pathText("created_at", "").strip());
         try {
-            var instance = incus.rename(renameSourceName, newName);
-            // Its kept reading follows it, or it would show none until it runs again (#2752)
-            overviewKept.get().renamed(renameSourceName, newName, instance.pathText("created_at", "").strip());
-            try {
-                InstanceLifecycle.removeHostIntegration(renameSourceName, drawing);
-                var config = instance.path("config");
-                var buildSource = config.pathText(Metadata.BUILD_SOURCE, "");
-                // First, so a failure below cannot leave the instance without the block
-                // removeHostIntegration just deleted.
-                if (SshKeyManager.exists()
-                        && RuntimeSetup.hasSshCapability(config.pathText(Metadata.SSH_SETUP, ""), buildSource)) {
-                    // The instance is stopped, so its address is the one it is stamped with.
-                    // Gateway resolves Hostname before it runs the ProxyCommand (#211, #1612).
-                    SshKeyManager.addHostEntry(newName, config.pathText(Metadata.STATIC_IP, ""));
-                }
-                AutoRemoteService.addRemotes(newName, instance, drawing);
-                // The zmx device still points at the old name's directory,
-                // which removeHostIntegration just deleted — re-point it.
-                ZmxSocketForward.configureIfShared(incus, newName, IncusClient.machineType(instance),
-                        buildSource, drawing);
-            } catch (Exception ignore) {
-                // best-effort: instance is renamed, host integration may partially fail
+            InstanceLifecycle.removeHostIntegration(source, drawing);
+            var config = instance.path("config");
+            var buildSource = config.pathText(Metadata.BUILD_SOURCE, "");
+            // First, so a failure below cannot leave the instance without the block
+            // removeHostIntegration just deleted.
+            if (SshKeyManager.exists()
+                    && RuntimeSetup.hasSshCapability(config.pathText(Metadata.SSH_SETUP, ""), buildSource)) {
+                // The instance is stopped, so its address is the one it is stamped with.
+                // Gateway resolves Hostname before it runs the ProxyCommand (#211, #1612).
+                SshKeyManager.addHostEntry(newName, config.pathText(Metadata.STATIC_IP, ""));
             }
-            statusMessage = "Renamed " + renameSourceName + " to " + newName;
-            return true;
-        } catch (Exception e) {
-            statusMessage = "Failed to rename: " + e.getMessage();
-            return false;
+            AutoRemoteService.addRemotes(newName, instance, drawing);
+            // The zmx device still points at the old name's directory,
+            // which removeHostIntegration just deleted — re-point it.
+            ZmxSocketForward.configureIfShared(incus, newName, IncusClient.machineType(instance),
+                    buildSource, drawing);
+        } catch (Exception ignore) {
+            // best-effort: instance is renamed, host integration may partially fail
         }
     }
 
@@ -2316,32 +2401,9 @@ public class Tui {
     }
 
     private boolean handleConfirmStopForRenameEvent(KeyEvent key, TuiRunner tui, TableState tableState) {
-        if (key.isChar('y') || key.isChar('Y')) {
-            if (vanished(renameSourceName)) return true;
-            mode = editReturn;
-            progressMessage = "Stopping " + renameSourceName + "...";
-            tui.draw(frame -> render(frame, tableState));
-            try {
-                // As any stop isx makes: an open herdr must not start it again before the rename (#2041)
-                var source = renameSourceName;
-                var listed = listedInstance(source);
-                var incarnation = listed == null ? "" : dev.incusspawn.command.OverviewCommand.incarnation(listed);
-                var lastUsed = listed == null ? "" : lastUsedAt(listed);
-                HostIntegration.stopAll(incus, source, drawing, () -> {
-                    overviewKept.get().beforeStop(incus, source, incarnation, lastUsed);
-                    incus.stop(source);
-                });
-                progressMessage = null;
-                applyEdit();
-            } catch (Exception e) {
-                progressMessage = null;
-                statusMessage = "Failed to stop " + renameSourceName + ": " + e.getMessage();
-                mode = editReturn;
-            }
-        } else {
-            // Back where the edit was opened from: the table, or the details (#2621)
-            mode = editReturn;
-        }
+        // Back where the edit was opened from: the table, or the details (#2621)
+        mode = editReturn;
+        if ((key.isChar('y') || key.isChar('Y')) && !vanished(renameSourceName)) startEdit(true);
         return true;
     }
 
@@ -4488,7 +4550,8 @@ public class Tui {
         var target = dialogTarget();
         if (target == null || liveInstanceNames.contains(target)) return;
         mode = Mode.BROWSE;
-        statusMessage = target + " no longer exists";
+        // Renamed here: the edit says so when it ends
+        if (!renaming.contains(target)) statusMessage = target + " no longer exists";
     }
 
     /**

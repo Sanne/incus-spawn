@@ -459,6 +459,7 @@ Full reloads remain on `r` and on TUI re-entry, so `render()` no longer runs `re
 A full reload asked for while the TUI draws (`r`, Ctrl+L, a clean that freed space) reads the definitions, the listing, the pool and the accounting status on a background thread, and the tick merges what it read, so the screen stays live meanwhile (#3273).
 A press while one runs is served by it, and light refreshes wait for it, since it reads the listing too.
 The merge, the tool definitions and the rare rfer probe stay on the UI thread: the tool loader is shared, and a key must never find the stamps' fallback tools missing between the two.
+The edit dialog's purpose write and rename, and the stop a rename needs first, run as a background task the same way; the old name vanishing from a refresh that lands first closes its details without calling it gone.
 Re-entry after a shell reloads before its first frame, since nothing of the TUI is on screen to keep live.
 What this gives up: after a task such as a destroy, the btrfs accounting status, its repair poll and the referenced-size backfill are read again only on `r` or TUI re-entry.
 

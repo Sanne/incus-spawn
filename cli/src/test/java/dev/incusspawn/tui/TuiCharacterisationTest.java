@@ -183,6 +183,18 @@ class TuiCharacterisationTest {
         for (var key : keys) tui.handleEvent(key, runner);
     }
 
+    /** Let the edit the last key started end on its task's thread, then the tick show what it did (#3273). */
+    private void editEnds(Tui tui) {
+        for (int i = 0; i < started.size(); i++) {
+            try {
+                assertTrue(started.get(i).join(java.time.Duration.ofSeconds(30)), "a task is still running: " + started.get(i));
+            } catch (InterruptedException e) {
+                throw new AssertionError(e);
+            }
+        }
+        tui.handleEvent(dev.tamboui.tui.event.TickEvent.of(1), runner);
+    }
+
     private void typeText(Tui tui, String text) {
         for (char c : text.toCharArray()) press(tui, KeyEvent.ofChar(c));
     }
@@ -613,6 +625,7 @@ class TuiCharacterisationTest {
         press(tui, KeyEvent.ofKey(KeyCode.TAB));
         typeText(tui, "review");
         press(tui, ENTER, KeyEvent.ofChar('y'));
+        editEnds(tui);
         assertEquals(Tui.Mode.BROWSE, tui.mode());
         assertEquals("review", daemon.instance("work-1x").path("config").path(Metadata.PURPOSE).asText(""));
         assertEquals("Renamed work-1 to work-1x, and set its purpose", tui.statusMessage);
@@ -633,6 +646,7 @@ class TuiCharacterisationTest {
         press(tui, TAB, KeyEvent.ofKey(KeyCode.F6), KeyEvent.ofKey(KeyCode.TAB));
         typeText(tui, "review #12");
         press(tui, ENTER);
+        editEnds(tui);
         assertEquals(Tui.Mode.BROWSE, tui.mode());
         assertEquals("review #12", daemon.instance("work-1").path("config").path(Metadata.PURPOSE).asText());
         assertEquals(List.of(), daemon.stateActions(), "a purpose alone stops nothing");
@@ -648,6 +662,7 @@ class TuiCharacterisationTest {
         press(tui, KeyEvent.ofKey(KeyCode.TAB));
         typeText(tui, "bisect");
         press(tui, ENTER);
+        editEnds(tui);
         assertEquals(Tui.Mode.BROWSE, tui.mode());
         assertEquals("bisect", daemon.instance("vm-1-b").path("config").path(Metadata.PURPOSE).asText());
         assertEquals("Renamed vm-1 to vm-1-b, and set its purpose", tui.statusMessage);
@@ -664,6 +679,7 @@ class TuiCharacterisationTest {
         press(tui, KeyEvent.ofKey(KeyCode.TAB));
         typeText(tui, "bisect");
         press(tui, ENTER);
+        editEnds(tui);
         assertEquals("", daemon.instance("vm-1-b").path("config").path(Metadata.PURPOSE).asText(""));
         assertTrue(tui.statusMessage.startsWith("Failed to set the purpose: ")
                 && tui.statusMessage.endsWith("Renamed vm-1 to vm-1-b"), tui.statusMessage);
@@ -681,6 +697,7 @@ class TuiCharacterisationTest {
         press(tui, KeyEvent.ofChar('p'));
         typeText(tui, "docs");
         press(tui, ENTER);
+        editEnds(tui);
         assertEquals(Tui.Mode.INSTANCE_DETAIL, tui.mode(), "so does Enter");
         assertEquals("docs", daemon.instance("work-1").path("config").path(Metadata.PURPOSE).asText());
     }
