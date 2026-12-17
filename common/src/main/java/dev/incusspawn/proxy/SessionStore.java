@@ -215,7 +215,7 @@ public abstract class SessionStore<T> {
             var file = file(account);
             readCache.remove(file);
             try {
-                Files.deleteIfExists(file);
+                HostFile.delete(file).under(root.get()).ifPresent();
                 // Best effort: the session is gone, and a leftover is tried again by the next save
                 try {
                     removeTemporaries(file);
@@ -252,7 +252,7 @@ public abstract class SessionStore<T> {
             var fromFile = file(from);
             readCache.remove(fromFile);
             try {
-                Files.deleteIfExists(fromFile);
+                HostFile.delete(fromFile).under(root.get()).ifPresent();
                 // Best effort: the session is gone, and a leftover is tried again by the next save
                 try {
                     removeTemporaries(fromFile);
@@ -355,7 +355,7 @@ public abstract class SessionStore<T> {
         var dir = file.getParent();
         if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) return;
         // The one name an earlier isx gave its temporary copy
-        Files.deleteIfExists(dir.resolve(file.getFileName() + ".tmp"));
+        HostFile.delete(dir.resolve(file.getFileName() + ".tmp")).under(dir).ifPresent();
         HostFile.removeLeftovers(file);
     }
 

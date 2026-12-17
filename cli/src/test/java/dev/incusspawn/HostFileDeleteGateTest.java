@@ -45,47 +45,29 @@ class HostFileDeleteGateTest {
     private static final String CACHE = "evicts or replaces entries of a cache in isx's cache directory" + NOT_YET;
     /** Removes a scratch file, staging directory or temporary copy the same code made. */
     private static final String SCRATCH = "removes a scratch file, a staging directory or a temporary copy it made" + NOT_YET;
-    /** Removes a file of its own in isx's state or configuration directory. */
-    private static final String OWN = "removes a file of its own in isx's state or configuration directory" + NOT_YET;
-    /** Removes a file isx wrote outside its own directories, such as a service unit, a launch agent or another program's entry. */
-    private static final String OUTSIDE = "removes a file isx wrote outside its own directories, which needs a check that it is still isx's" + NOT_YET;
 
     /** Who may still delete a file without {@code HostFile.delete}, each with why. */
     static final Map<String, String> EXEMPT = Map.ofEntries(
             Map.entry("cli/src/main/java/dev/incusspawn/command/BuildCommand.java", SCRATCH),
             Map.entry("cli/src/main/java/dev/incusspawn/command/DoctorCommand.java", SCRATCH),
-            Map.entry("cli/src/main/java/dev/incusspawn/command/HostSetup.java", OWN),
             Map.entry("cli/src/main/java/dev/incusspawn/command/KeptReads.java", SCRATCH),
             Map.entry("cli/src/main/java/dev/incusspawn/command/SessionMerge.java", CACHE),
             Map.entry("cli/src/main/java/dev/incusspawn/command/SkillInstaller.java", SCRATCH),
             Map.entry("cli/src/main/java/dev/incusspawn/command/SupportBundle.java", SCRATCH),
             Map.entry("cli/src/main/java/dev/incusspawn/command/UpdateBaseCommand.java", SCRATCH),
-            Map.entry("cli/src/main/java/dev/incusspawn/tui/FlockInstanceLockManager.java", OWN),
             Map.entry("cli/src/main/java/dev/incusspawn/tui/TerminalThemeDetector.java", CACHE),
             Map.entry("cli/src/main/java/dev/incusspawn/tui/Tui.java", SCRATCH),
-            Map.entry("common/src/main/java/dev/incusspawn/git/AutoRemoteService.java", OWN),
             Map.entry("common/src/main/java/dev/incusspawn/git/GitPreparation.java", CACHE),
             Map.entry("common/src/main/java/dev/incusspawn/git/PreparationGit.java", SCRATCH),
-            Map.entry("common/src/main/java/dev/incusspawn/incus/VmAgentFailure.java", OWN),
-            Map.entry("common/src/main/java/dev/incusspawn/lifecycle/HcIntegration.java", OWN),
-            Map.entry("common/src/main/java/dev/incusspawn/lifecycle/HerdrIntegration.java", OWN),
-            Map.entry("common/src/main/java/dev/incusspawn/lifecycle/RexIntegration.java", OWN),
-            Map.entry("common/src/main/java/dev/incusspawn/lifecycle/ZmxSocketForward.java", OWN),
-            Map.entry("common/src/main/java/dev/incusspawn/proxy/CertificateAuthority.java", OWN),
-            Map.entry("common/src/main/java/dev/incusspawn/proxy/EventLogFold.java", OWN),
-            Map.entry("common/src/main/java/dev/incusspawn/proxy/HostRouteSecret.java", OWN),
-            Map.entry("common/src/main/java/dev/incusspawn/proxy/SessionStore.java", OWN),
             Map.entry("common/src/main/java/dev/incusspawn/tool/DownloadCache.java", CACHE),
             Map.entry("common/src/main/java/dev/incusspawn/tool/PinnedSkills.java", CACHE),
             Map.entry("common/src/main/java/dev/incusspawn/tool/SkillsCache.java", CACHE),
             Map.entry("common/src/main/java/dev/incusspawn/tool/YamlToolSetup.java", SCRATCH),
             Map.entry("common/src/main/java/dev/incusspawn/util/MacKeychainTrust.java", SCRATCH),
             Map.entry("common/src/main/java/dev/incusspawn/util/RootFile.java", SCRATCH),
-            Map.entry("common/src/main/java/dev/incusspawn/vm/VmManager.java", OWN),
             Map.entry("proxy/src/main/java/dev/incusspawn/proxy/ArtifactCacheHandler.java", CACHE),
             Map.entry("proxy/src/main/java/dev/incusspawn/proxy/ConfirmedCacheHandler.java", CACHE),
             Map.entry("proxy/src/main/java/dev/incusspawn/proxy/ConfirmedCacheStore.java", CACHE),
-            Map.entry("proxy/src/main/java/dev/incusspawn/proxy/EventLog.java", OWN),
             Map.entry("proxy/src/main/java/dev/incusspawn/proxy/ManifestCache.java", CACHE),
             Map.entry("proxy/src/main/java/dev/incusspawn/proxy/PrivatePartitions.java", CACHE),
             Map.entry("proxy/src/main/java/dev/incusspawn/proxy/SpoolStore.java", CACHE),

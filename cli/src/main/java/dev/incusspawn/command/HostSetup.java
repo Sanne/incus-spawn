@@ -1247,7 +1247,7 @@ class HostSetup {
     private void forgetBridgeMove() {
         movedFromGateway = null;
         try {
-            Files.deleteIfExists(Environment.initBridgeMovedFile());
+            HostFile.delete(Environment.initBridgeMovedFile()).insideOwnDirectory().ifPresent();
         } catch (IOException e) {
             // Left behind, it names a move whose record holds it, which movedRedirect drops again
         }

@@ -165,7 +165,7 @@ final class EventLogFold {
         }
         try {
             // The one fixed name an isx before HostFile gave its copy, which nothing else would remove
-            Files.deleteIfExists(sums.resolveSibling(sums.getFileName() + ".tmp"));
+            HostFile.delete(sums.resolveSibling(sums.getFileName() + ".tmp")).under(sums.getParent()).ifPresent();
         } catch (IOException | RuntimeException leftover) {
             // tried again at the next fold
         }

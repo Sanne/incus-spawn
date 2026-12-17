@@ -948,7 +948,7 @@ public class CertificateAuthority {
         OwnDirectory.create(caKeyFile().getParent());
         // A new key pair is a real rotation, not an SKI upgrade: drop any record of a
         // superseded cert so images built against it are not mistaken for repairable.
-        Files.deleteIfExists(caSupersededCertFile());
+        HostFile.delete(caSupersededCertFile()).insideOwnDirectory().ifPresent();
 
         var keyGen = KeyPairGenerator.getInstance("RSA");
         keyGen.initialize(2048);
@@ -973,7 +973,7 @@ public class CertificateAuthority {
             if (there != null && there.getPublicKey().equals(keyPair.getPublic())) {
                 return new CertificateAuthority(keyPair.getPrivate(), there);
             }
-            Files.deleteIfExists(caCertFile());
+            HostFile.delete(caCertFile()).insideOwnDirectory().ifPresent();
         }
         // Not reported: the live step around this, in generate(), says it is made (#2542)
         return withCertificate(keyPair.getPrivate(), keyPair.getPublic());
@@ -1003,7 +1003,7 @@ public class CertificateAuthority {
         try {
             return load();
         } catch (StaleCertificate stale) {
-            Files.deleteIfExists(caCertFile());
+            HostFile.delete(caCertFile()).insideOwnDirectory().ifPresent();
             return certifying.make();
         }
     }

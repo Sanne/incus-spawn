@@ -1,5 +1,6 @@
 package dev.incusspawn.git;
 
+import dev.incusspawn.util.HostFile;
 import static dev.incusspawn.util.TerminalText.format;
 import static dev.incusspawn.util.TerminalText.line;
 
@@ -321,7 +322,7 @@ public final class AutoRemoteService {
             }
         }
         if (!failed) {
-            try { java.nio.file.Files.deleteIfExists(HostRepoSources.cleanupFile(instanceName)); }
+            try { HostFile.delete(HostRepoSources.cleanupFile(instanceName)).insideOwnDirectory().ifPresent(); }
             catch (java.io.IOException e) { out.warn(format("could not remove remote cleanup record: %s", line(e.getMessage()))); }
         }
     }

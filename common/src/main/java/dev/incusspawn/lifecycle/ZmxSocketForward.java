@@ -1,5 +1,6 @@
 package dev.incusspawn.lifecycle;
 
+import dev.incusspawn.util.HostFile;
 import io.hyperfoil.tools.jjq.value.JqValue;
 import dev.incusspawn.config.BuildSource;
 import dev.incusspawn.incus.IncusClient;
@@ -771,7 +772,7 @@ public final class ZmxSocketForward {
     private static void linkTo(Path link, Path target) throws IOException {
         if (Files.isSymbolicLink(link)) {
             if (target.equals(Files.readSymbolicLink(link))) return;
-            Files.delete(link);
+            HostFile.delete(link).madeHere().ifPresent();
         } else if (Files.exists(link, LinkOption.NOFOLLOW_LINKS)) {
             return;
         }
@@ -943,14 +944,14 @@ public final class ZmxSocketForward {
         }
         // isx's own hard links go with it, as no guest can reach them
         try {
-            FileTrees.delete(links);
+            HostFile.delete(links).under(dirs.instances()).tree();
         } catch (IOException e) {
             out.warn(format("Could not remove the zmx links of %s, %s: %s", line(name), line(links), lines(e.getMessage())));
         }
         // zmx keeps its logs/ in the shared dir, so the tree goes, and no
         // symlink a guest left in it is followed (#1772)
         try {
-            FileTrees.delete(instanceDir);
+            HostFile.delete(instanceDir).under(dirs.instances()).tree();
         } catch (IOException e) {
             out.warn(format("Could not remove the directory of the zmx sessions of %s, %s: %s", line(name), line(instanceDir), lines(e.getMessage())),
                     literal("A guest whose user is not yours on the host can leave files you cannot delete."),
@@ -958,12 +959,14 @@ public final class ZmxSocketForward {
         }
     }
 
+    /**
+     * Deletes an entry isx made, a failure ignored: a link of its own in the host zmx directory or
+     * in its links directory, a link it was about to move into place, or the probe's directory.
+     */
     private static void deleteQuietly(Path link) {
-        try {
-            Files.deleteIfExists(link);
-        } catch (IOException ignored) {
-        }
+        HostFile.delete(link).madeHere().quietly();
     }
+
 
     /**
      * The zmx dir as a real directory that is the user's alone, or null when

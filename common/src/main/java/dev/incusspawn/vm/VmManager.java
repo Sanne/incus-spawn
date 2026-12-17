@@ -510,7 +510,7 @@ public final class VmManager {
             // a slow answer): a launcher that exited leaves it behind. Removed, or with no pid file
             // left to clean up every later command would list this user's processes again.
             if (nothingListensOn(control)) {
-                try { Files.deleteIfExists(control); } catch (IOException ignored) {}
+                HostFile.delete(control).insideOwnDirectory().quietly();
             }
             return false;
         }
@@ -1495,7 +1495,7 @@ public final class VmManager {
     /** {@link #recordLauncher(Path, long, Path)} for an identity read before the launch; {@code null} leaves no record. */
     static void recordLauncher(Path record, long pid, LauncherIdentity identity) {
         if (identity == null) {
-            try { Files.deleteIfExists(record); } catch (IOException ignored) {}
+            HostFile.delete(record).insideOwnDirectory().quietly();
             return;
         }
         writeRecord(record, new LaunchRecord(pid, identity));
@@ -1648,8 +1648,8 @@ public final class VmManager {
             return linkedBin.toString();
         }
         // The links themselves, not their targets: a dangling link is not "exists" but still blocks the new link.
-        Files.deleteIfExists(linkedBin);
-        Files.deleteIfExists(macosDir.resolve(LEGACY_HYPERVISOR));
+        HostFile.delete(linkedBin).under(bundle).ifPresent();
+        HostFile.delete(macosDir.resolve(LEGACY_HYPERVISOR)).under(bundle).ifPresent();
 
         Files.createDirectories(macosDir);
         // Compared with what this build writes before every launch, so one a crash emptied is written again
@@ -1834,7 +1834,7 @@ public final class VmManager {
         var tmp = Environment.vmDiskImage().resolveSibling("disk.img.tmp");
 
         // Clean up incomplete extraction from a prior crash.
-        try { Files.deleteIfExists(tmp); } catch (IOException ignored) {}
+        HostFile.delete(tmp).madeHere().quietly();
 
         if (Files.exists(Environment.vmDiskImage())) {
             String diskVersion;
@@ -1885,7 +1885,7 @@ public final class VmManager {
                     StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (IOException e) {
             BuildOutput.stepBreak();
-            try { Files.deleteIfExists(tmp); } catch (IOException ignored) {}
+            HostFile.delete(tmp).madeHere().quietly();
             throw new VmException("Failed to extract disk image: " + e.getMessage(), e);
         }
         BuildOutput.stepDone();
@@ -1963,7 +1963,7 @@ public final class VmManager {
             }
             BuildOutput.stepStart("Deleting data disk");
             try {
-                Files.deleteIfExists(Environment.vmDataImage());
+                HostFile.delete(Environment.vmDataImage()).insideOwnDirectory().ifPresent();
             } catch (IOException e) {
                 BuildOutput.stepBreak();
                 throw new VmException("Failed to delete data disk: " + e.getMessage(), e);
@@ -1999,7 +1999,7 @@ public final class VmManager {
 
     public static void forgetDataDiskReset() {
         try {
-            Files.deleteIfExists(dataDiskResetMarker());
+            HostFile.delete(dataDiskResetMarker()).insideOwnDirectory().ifPresent();
         } catch (IOException e) {
             // The hint stays one more listing.
         }
@@ -2129,8 +2129,8 @@ public final class VmManager {
             if (newKernel) Files.move(nextKernel, kernel, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
             if (newImage) Files.move(nextImage, image, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } finally {
-            Files.deleteIfExists(nextKernel);
-            Files.deleteIfExists(nextImage);
+            HostFile.delete(nextKernel).madeHere().ifPresent();
+            HostFile.delete(nextImage).madeHere().ifPresent();
         }
 
         writeVersion(versionFile, version);
@@ -2213,7 +2213,7 @@ public final class VmManager {
                     Files.move(tmp, dest, StandardCopyOption.REPLACE_EXISTING,
                             StandardCopyOption.ATOMIC_MOVE);
                 } catch (IOException | RuntimeException e) {
-                    try { Files.deleteIfExists(tmp); } catch (IOException ignored) {}
+                    HostFile.delete(tmp).madeHere().quietly();
                     throw e;
                 }
             } else {
@@ -2223,7 +2223,7 @@ public final class VmManager {
                     Files.copy(cached, tmp, StandardCopyOption.REPLACE_EXISTING);
                     Files.move(tmp, dest, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
                 } catch (IOException | RuntimeException e) {
-                    try { Files.deleteIfExists(tmp); } catch (IOException ignored) {}
+                    HostFile.delete(tmp).madeHere().quietly();
                     throw e;
                 }
             }
@@ -2291,14 +2291,14 @@ public final class VmManager {
 
 
     static void cleanupStaleFiles() {
-        try { Files.deleteIfExists(Environment.vmPidFile()); } catch (IOException ignored) {}
-        try { Files.deleteIfExists(Environment.vmLauncherRecord()); } catch (IOException ignored) {}
-        try { Files.deleteIfExists(Environment.vmControlSocket()); } catch (IOException ignored) {}
+        HostFile.delete(Environment.vmPidFile()).insideOwnDirectory().quietly();
+        HostFile.delete(Environment.vmLauncherRecord()).insideOwnDirectory().quietly();
+        HostFile.delete(Environment.vmControlSocket()).insideOwnDirectory().quietly();
         for (var legacy : LEGACY_FILES) {
-            try { Files.deleteIfExists(Environment.vmStateDir().resolve(legacy)); } catch (IOException ignored) {}
+            HostFile.delete(Environment.vmStateDir().resolve(legacy)).insideOwnDirectory().quietly();
         }
-        try { Files.deleteIfExists(Environment.vmVsockSocket()); } catch (IOException ignored) {}
-        try { Files.deleteIfExists(Environment.vmAgentSocket()); } catch (IOException ignored) {}
+        HostFile.delete(Environment.vmVsockSocket()).insideOwnDirectory().quietly();
+        HostFile.delete(Environment.vmAgentSocket()).insideOwnDirectory().quietly();
     }
 
     static String humanMemorySize(int memoryMiB) {
