@@ -117,10 +117,9 @@ public final class McpClientRegistration {
 
     /**
      * How long Codex waits for one call to the server, in seconds: a day. Codex ends every MCP
-     * call after its own default of 300 seconds, a deadline progress notifications do not extend,
-     * so its clock, which starts first, fired before {@code wait_any} or {@code wait_task} gave
-     * their answer at 300 seconds, and a foreground {@code exec}, which has no limit, was killed
-     * when Codex cancelled it. A day outlasts any wait and covers long commands; a hung call is
+     * call at its own default deadline, which progress notifications do not extend, so a foreground
+     * {@code exec}, which has no limit, would be killed when Codex cancelled it (design/mcp.md
+     * "MCP server: delegating work to isx instances"). A day covers long commands; a hung call is
      * still ended by cancelling it. Set explicitly, it also stops depending on Codex's default.
      */
     public static final int CODEX_TOOL_TIMEOUT_SECONDS = 86400;
