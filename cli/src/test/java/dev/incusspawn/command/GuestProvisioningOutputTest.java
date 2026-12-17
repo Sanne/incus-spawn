@@ -44,6 +44,26 @@ class GuestProvisioningOutputTest {
         assertEquals(1, warnings.getFirst().details().size(), warnings.getFirst().toString());
     }
 
+    /** A package name a template declares is listed on one line that cannot drive the terminal (#3163). */
+    @Test
+    void aPackageNameIsListedOnOneSafeLine() {
+        var incus = mock(IncusClient.class, call ->
+                call.getMethod().getReturnType() == IncusClient.ExecResult.class ? OK : null);
+        var imageDef = new ImageDef();
+        imageDef.setPackages(List.of("foo\u001b]0;pwned\u0007\nbar"));
+
+        var recorded = RecordingOutput.during(() -> {
+            try {
+                GuestProvisioning.installAllPackages(GuestFlushes.KEPT, Container.forBuildSteps(incus, "test"), imageDef,
+                        List.of(), List.of(), Map.of());
+            } catch (RuntimeException ignored) {
+                // Only the list is under test: what the mocked dnf answers does not matter
+            }
+        });
+
+        assertEquals(List.of("foo ]0;pwned  bar"), recorded.events(RecordingOutput.Kind.LIST).getFirst().details());
+    }
+
     /** Masking services is work the build did, so a live step that ends in its ✓ (#1791). */
     @Test
     void maskingServicesIsALiveStep() {
