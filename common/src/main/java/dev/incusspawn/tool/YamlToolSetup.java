@@ -1,5 +1,6 @@
 package dev.incusspawn.tool;
 
+import dev.incusspawn.util.HostFile;
 import static dev.incusspawn.util.TerminalText.format;
 import static dev.incusspawn.util.TerminalText.line;
 
@@ -408,7 +409,7 @@ public class YamlToolSetup implements ToolSetup {
                     "chmod -- a+r " + Container.shellQuote(destination)));
         } finally {
             removeMount(container, deviceName, mountPath);
-            FileTrees.deleteQuietlyGivingOwnerWrite(stagingDir);
+            HostFile.delete(stagingDir).madeHere().treeQuietlyGivingOwnerWrite();
         }
     }
 
@@ -552,7 +553,7 @@ public class YamlToolSetup implements ToolSetup {
                     linksScript(dl)));
         } finally {
             removeMount(container, deviceName, mountPath);
-            FileTrees.deleteQuietlyGivingOwnerWrite(extractDir);
+            HostFile.delete(extractDir).madeHere().treeQuietlyGivingOwnerWrite();
         }
     }
 
@@ -572,7 +573,7 @@ public class YamlToolSetup implements ToolSetup {
             }
             makeLinks(dl, container);
         } finally {
-            FileTrees.deleteQuietlyGivingOwnerWrite(extractDir);
+            HostFile.delete(extractDir).madeHere().treeQuietlyGivingOwnerWrite();
         }
     }
 

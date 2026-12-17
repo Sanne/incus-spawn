@@ -1,5 +1,6 @@
 package dev.incusspawn.git;
 
+import dev.incusspawn.util.HostFile;
 import dev.incusspawn.Environment;
 import dev.incusspawn.config.GitCacheConfig;
 import dev.incusspawn.config.GitTransferConfig;
@@ -313,7 +314,7 @@ public final class GitPreparation {
             validatePin(result, request.branch());
             delete(previous);
             delete(sibling);
-            Files.deleteIfExists(tips);
+            HostFile.delete(tips).madeHere().ifPresent();
             return publish(key, request, lease, staged, incremental ? "incremental clean snapshot"
                     : seededBySibling ? "sibling-seeded clean snapshot"
                     : reference != null ? "reference-seeded clean snapshot"
@@ -551,8 +552,8 @@ public final class GitPreparation {
             }
             return targets;
         } finally {
-            Files.deleteIfExists(input);
-            Files.deleteIfExists(output);
+            HostFile.delete(input).madeHere().ifPresent();
+            HostFile.delete(output).madeHere().ifPresent();
         }
     }
 
@@ -574,8 +575,8 @@ public final class GitPreparation {
             }
             return held;
         } finally {
-            Files.deleteIfExists(input);
-            Files.deleteIfExists(output);
+            HostFile.delete(input).madeHere().ifPresent();
+            HostFile.delete(output).madeHere().ifPresent();
         }
     }
 
@@ -671,16 +672,16 @@ public final class GitPreparation {
                         "-c", "protocol.git.allow=never", "pack-objects", "--stdout", "--revs", "--no-use-bitmap-index"));
                 // Without the alternate, index-pack --strict must resolve every link inside the export, which
                 // proves it self-contained. --stdin installs the standard pack-<hash> pair in our owned store.
-                Files.delete(alternate);
+                HostFile.delete(alternate).madeHere().ifPresent();
                 run(result, pack, null, List.of("index-pack", "--stdin", "--strict"));
-                Files.delete(pack);
-                Files.delete(roots);
+                HostFile.delete(pack).madeHere().ifPresent();
+                HostFile.delete(roots).madeHere().ifPresent();
             }
             var refsInput = lease.path.resolve("refs");
             Files.write(refsInput, selected.entrySet().stream()
                     .map(e -> "update " + e.getKey() + " " + e.getValue()).toList());
             run(result, refsInput, null, List.of("update-ref", "--stdin"));
-            Files.delete(refsInput);
+            HostFile.delete(refsInput).madeHere().ifPresent();
             String head;
             if (branch != null && !branch.isBlank()) {
                 // A requested checkout also works when the host is detached at an unexported commit.
@@ -786,7 +787,7 @@ public final class GitPreparation {
             try {
                 indexBorrowed(target, borrowed, result, phase);
             } finally {
-                Files.deleteIfExists(borrowed.export());
+                HostFile.delete(borrowed.export()).madeHere().ifPresent();
                 elapsed(timings, "verify", start);
             }
             return;
@@ -807,7 +808,7 @@ public final class GitPreparation {
                         && strictReceives(Files.readString(trace, StandardCharsets.ISO_8859_1)) == children(result.resolve("objects/pack"))
                                 .stream().filter(p -> p.getFileName().toString().endsWith(".pack")).count();
             } finally {
-                Files.deleteIfExists(trace);
+                HostFile.delete(trace).madeHere().ifPresent();
             }
             // Small network clones may unpack received objects. Normalize those once.
             if (loose) {
@@ -863,7 +864,7 @@ public final class GitPreparation {
         // --strict also makes fsck's warnings fatal, such as zero-padded modes or bad dates in old history.
         // Fetch again without it and let the full fsck decide, as it alone did before the receive was strict.
         delete(result);
-        Files.deleteIfExists(trace);
+        HostFile.delete(trace).madeHere().ifPresent();
         try {
             fetchSnapshot(url, target, result, null, false, live(phase, "Recloning Git snapshot for a full check"), Map.of());
         } catch (IOException failed) {
@@ -897,10 +898,10 @@ public final class GitPreparation {
                     "--no-use-bitmap-index", "--progress"), LOCAL, progress);
             return new Borrowed(export, id);
         } catch (IOException failed) {
-            Files.deleteIfExists(export);
+            HostFile.delete(export).madeHere().ifPresent();
             throw failed;
         } finally {
-            Files.deleteIfExists(roots);
+            HostFile.delete(roots).madeHere().ifPresent();
             delete(borrowing);
         }
     }
@@ -1038,7 +1039,7 @@ public final class GitPreparation {
             lines.add("delete refs/isx/fetched");
             Files.write(input, lines);
             run(result, input, null, List.of("update-ref", "--stdin"));
-            Files.delete(input);
+            HostFile.delete(input).madeHere().ifPresent();
             writeHead(result, name);
             if (!target.equals(selection(result))) throw new IOException("Incremental Git snapshot has another selection");
             if (Files.exists(result.resolve("shallow")) || Files.exists(result.resolve("objects/info/alternates"))
@@ -1102,8 +1103,8 @@ public final class GitPreparation {
             run(result, input, output, List.of("rev-list", "--objects", "--no-object-names", "--stdin", "--not", "--all"));
             return Files.size(output) == 0;
         } finally {
-            Files.deleteIfExists(input);
-            Files.deleteIfExists(output);
+            HostFile.delete(input).madeHere().ifPresent();
+            HostFile.delete(output).madeHere().ifPresent();
         }
     }
 
@@ -1236,7 +1237,7 @@ public final class GitPreparation {
             return "update " + s.substring(0, space) + " " + s.substring(space + 1);
         }).toList());
         run(result, input, null, List.of("update-ref", "--stdin"));
-        Files.delete(input);
+        HostFile.delete(input).madeHere().ifPresent();
         Files.writeString(result.resolve("HEAD"), Files.readString(source.resolve("HEAD")));
         git(result, "pack-refs", "--all");
     }

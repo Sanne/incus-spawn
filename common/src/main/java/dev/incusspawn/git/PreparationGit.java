@@ -1,5 +1,6 @@
 package dev.incusspawn.git;
 
+import dev.incusspawn.util.HostFile;
 import dev.incusspawn.config.GitTransferConfig;
 import dev.incusspawn.util.Subprocess;
 
@@ -237,10 +238,13 @@ final class PreparationGit {
         }
     }
 
+    /**
+     * Deletes a tree preparation made in a lease of its own, a work directory, a staged
+     * repository or a scratch file, links removed and never followed.
+     */
     static void delete(Path path) throws IOException {
-        if (!Files.exists(path)) return;
-        try (var stream = Files.walk(path)) {
-            for (var p : stream.sorted(Comparator.reverseOrder()).toList()) Files.delete(p);
-        }
+        var deletion = HostFile.delete(path).madeHere();
+        if (Files.isDirectory(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) deletion.tree();
+        else deletion.ifPresent();
     }
 }

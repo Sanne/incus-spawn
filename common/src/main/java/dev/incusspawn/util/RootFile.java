@@ -152,8 +152,8 @@ public final class RootFile implements AutoCloseable {
     private static void removeQuietly(Path staged, Path dir) {
         try {
             HostFile.removeLeftovers(staged);
-            Files.deleteIfExists(staged);
-            Files.deleteIfExists(dir);
+            HostFile.delete(staged).madeHere().ifPresent();
+            HostFile.delete(dir).madeHere().ifPresent();
         } catch (IOException ignored) {
             // A private directory in the temporary directory, holding only what root was given anyway
         }

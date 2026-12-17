@@ -1,5 +1,6 @@
 package dev.incusspawn.git;
 
+import dev.incusspawn.util.HostFile;
 import dev.incusspawn.config.GitCacheConfig;
 import dev.incusspawn.util.HostLock;
 
@@ -36,6 +37,13 @@ final class PreparationCache {
 
     PreparationCache(Path root, GitCacheConfig policy) throws IOException {
         this(root, policy, WRITER_TIMEOUT);
+    }
+
+    /** Deletes an entry of the cache, or a lease in it, a stray file included, links removed and never followed. */
+    private void evict(Path path) throws IOException {
+        var deletion = HostFile.delete(path).under(root);
+        if (Files.isDirectory(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) deletion.tree();
+        else deletion.ifPresent();
     }
 
     /** The writer wait is a parameter so a test need not wait out the real one. */
@@ -80,7 +88,7 @@ final class PreparationCache {
                 return lease;
             } catch (IOException | RuntimeException e) {
                 channel.close();
-                delete(path);
+                evict(path);
                 throw e;
             }
         }
@@ -122,7 +130,7 @@ final class PreparationCache {
             IOException handleFailure = null;
             try (var ignored = catalogue()) {
                 handleFailure = releaseHandle();
-                delete(path);
+                evict(path);
             } catch (Throwable t) {
                 var releaseFailure = releaseHandle();
                 if (releaseFailure != null) t.addSuppressed(releaseFailure);
@@ -198,7 +206,7 @@ final class PreparationCache {
             }
             // An oversized replacement must retire the old generation too; readers keep their own pins.
             for (var old : children(parent)) {
-                if (!old.equals(target) && old.getFileName().toString().startsWith(key + "-")) delete(old);
+                if (!old.equals(target) && old.getFileName().toString().startsWith(key + "-")) evict(old);
             }
             var evicted = prune();
             // Snapshots that each fit but not together would otherwise evict each other on every build, silently.
@@ -246,7 +254,7 @@ final class PreparationCache {
             boolean fresh = entry.modified() > cutoff;
             if (total <= budget && count <= maxEntries && fresh) continue;
             if (fresh && total > budget) evicted.add(entry.size());
-            delete(entry.path());
+            evict(entry.path());
             total -= entry.size();
             count--;
         }
@@ -258,10 +266,10 @@ final class PreparationCache {
         for (var path : children(root.resolve("work"))) {
             synchronized (ACTIVE) { if (ACTIVE.containsKey(path)) continue; }
             var lease = path.resolve("lease");
-            if (!Files.isRegularFile(lease)) { delete(path); continue; }
+            if (!Files.isRegularFile(lease)) { evict(path); continue; }
             try (var channel = FileChannel.open(lease, StandardOpenOption.WRITE)) {
                 try (var lock = channel.tryLock()) {
-                    if (lock != null) delete(path);
+                    if (lock != null) evict(path);
                 }
             } catch (OverlappingFileLockException e) {
                 // An active lease through another spelling of the cache root: leave it alone.

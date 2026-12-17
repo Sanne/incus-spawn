@@ -595,6 +595,15 @@ public final class HostFile {
          */
         void treeGivingOwnerWrite(Collection<Path> keep) throws Failure;
 
+        /** As {@link #treeGivingOwnerWrite}, keeping nothing, a failure ignored: for a staging tree unpacked from an archive. */
+        default void treeQuietlyGivingOwnerWrite() {
+            try {
+                treeGivingOwnerWrite(List.of());
+            } catch (Failure leftOver) {
+                // best effort
+            }
+        }
+
         /** As {@link #tree()}, a failure ignored. */
         default void treeQuietly() {
             try {

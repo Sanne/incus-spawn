@@ -402,11 +402,8 @@ public final class MacKeychainTrust {
             }
             if (interrupted) Thread.currentThread().interrupt();
             for (var t : temps) {
-                try {
-                    Files.deleteIfExists(t);
-                } catch (IOException ignored) {
-                    // A leftover holds only public certificates and trust settings
-                }
+                // A leftover holds only public certificates and trust settings
+                HostFile.delete(t).madeHere().quietly();
             }
         }
     }
