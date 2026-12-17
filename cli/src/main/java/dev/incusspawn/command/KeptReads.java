@@ -135,7 +135,7 @@ public record KeptReads(Path dir) {
         if (answer == null) return;
         put(to, incarnation, answer);
         try {
-            Files.deleteIfExists(dir.resolve(key(from, incarnation) + ".json"));
+            HostFile.delete(dir.resolve(key(from, incarnation) + ".json")).under(dir).ifPresent();
         } catch (IOException | RuntimeException e) {
             // Shown for no instance once the old name is gone: the next full overview removes it
         }
@@ -149,9 +149,9 @@ public record KeptReads(Path dir) {
         try (var files = Files.list(dir)) {
             for (var file : files.toList()) {
                 var fileName = file.getFileName().toString();
-                if (fileName.endsWith(".json") && !keep.contains(fileName)) Files.deleteIfExists(file);
+                if (fileName.endsWith(".json") && !keep.contains(fileName)) HostFile.delete(file).under(dir).ifPresent();
                 // A write a crash interrupted left the guest's answer behind; one under way is younger
-                else if (staleTemporary(file)) Files.deleteIfExists(file);
+                else if (staleTemporary(file)) HostFile.delete(file).under(dir).ifPresent();
             }
         } catch (IOException | RuntimeException e) {
             // A reading left behind is shown for no instance: only its file stays

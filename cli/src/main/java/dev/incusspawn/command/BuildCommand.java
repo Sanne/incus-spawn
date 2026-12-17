@@ -1,5 +1,6 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.util.HostFile;
 import io.hyperfoil.tools.jjq.value.JqValue;
 import dev.incusspawn.BuildInfo;
 import dev.incusspawn.ClientLog;
@@ -1820,7 +1821,7 @@ public class BuildCommand extends BaseCommand {
                 BuildOutput.warn("The failure report is in " + shown(hostLog) + ".");
             } catch (Exception e) {
                 BuildOutput.warn("Could not save the failure report to " + shown(hostLog) + ": " + shown(BaseCommand.failure(e)));
-                try { Files.deleteIfExists(tmp); } catch (Exception ignored) {}
+                HostFile.delete(tmp).madeHere().quietly();
             }
         }
 
@@ -1868,7 +1869,7 @@ public class BuildCommand extends BaseCommand {
             return null;
         }
         try {
-            Files.deleteIfExists(file);
+            HostFile.delete(file).insideOwnDirectory().ifPresent();
             if (diagnosedVmLog.isBlank()) return null;
             Files.createDirectories(file.getParent());
             BuildLog.ownerOnly(file);

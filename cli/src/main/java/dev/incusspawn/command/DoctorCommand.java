@@ -1,5 +1,6 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.util.HostFile;
 import dev.incusspawn.incus.GuestExec;
 import dev.incusspawn.BuildInfo;
 import dev.incusspawn.Environment;
@@ -1726,8 +1727,8 @@ public class DoctorCommand extends BaseCommand {
         if (f.status() == Status.FAIL) {
             return new Finding(f.status(), f.label(), f.detail(),
                     new Remediation("Delete the corrupted image, which the next start extracts again", true, () -> {
-                        Files.deleteIfExists(diskImage);
-                        Files.deleteIfExists(Environment.vmDiskVersion());
+                        HostFile.delete(diskImage).insideOwnDirectory().ifPresent();
+                        HostFile.delete(Environment.vmDiskVersion()).insideOwnDirectory().ifPresent();
                     }));
         }
         return f;

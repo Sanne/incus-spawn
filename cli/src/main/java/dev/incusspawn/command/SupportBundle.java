@@ -1,5 +1,6 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.util.HostFile;
 import dev.incusspawn.BuildInfo;
 import dev.incusspawn.Environment;
 import dev.incusspawn.FileTrees;
@@ -141,7 +142,7 @@ final class SupportBundle {
             archiveDirectory(dir, archive);
             return new Result(archive, redactedPaths, scrubCount(), files.size());
         } finally {
-            FileTrees.deleteQuietly(dir);
+            HostFile.delete(dir).madeHere().treeQuietly();
         }
     }
 

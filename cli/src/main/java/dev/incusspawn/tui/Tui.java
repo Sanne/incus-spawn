@@ -1,5 +1,6 @@
 package dev.incusspawn.tui;
 
+import dev.incusspawn.util.HostFile;
 import dev.incusspawn.command.BaseCommand;
 import dev.incusspawn.command.GuestRead;
 import dev.incusspawn.command.KeptReads;
@@ -954,7 +955,7 @@ public class Tui {
                             java.time.Instant buildStart = null;
                             if (buildTarget != null) {
                                 try {
-                                    java.nio.file.Files.deleteIfExists(Environment.buildFailureLogFile(buildTarget));
+                                    HostFile.delete(Environment.buildFailureLogFile(buildTarget)).insideOwnDirectory().ifPresent();
                                     buildStart = java.time.Instant.now();
                                 } catch (Exception ignored) {}
                             } else {

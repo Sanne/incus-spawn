@@ -1,5 +1,6 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.util.HostFile;
 import dev.incusspawn.baseimage.BaseImageReleases;
 import dev.incusspawn.baseimage.BaseImageReleases.Checksums;
 import dev.incusspawn.baseimage.BaseImageReleases.Release;
@@ -138,7 +139,7 @@ public class UpdateBaseCommand extends BaseCommand {
     }
 
     private CommandResult trackLatest(Output.Block block, String latestTag) throws IOException {
-        boolean removed = Files.deleteIfExists(BaseImagePin.file());
+        boolean removed = HostFile.delete(BaseImagePin.file()).insideOwnDirectory().ifPresent();
         if (removeLegacyPin() || removed) {
             BuildOutput.note("Removed version pin.");
         }
@@ -161,7 +162,10 @@ public class UpdateBaseCommand extends BaseCommand {
      */
     private static boolean removeLegacyPin() throws IOException {
         var legacy = BaseImagePin.legacyFile();
-        return BaseImagePin.isLegacyPin(legacy) && Files.deleteIfExists(legacy);
+        // Looked at first, so a file the person writes there after the check stays
+        var seen = HostFile.look(legacy);
+        return BaseImagePin.isLegacyPin(legacy)
+                && HostFile.delete(legacy).because("it is a version pin an older isx update-base wrote", seen).ifPresent();
     }
 
     /**

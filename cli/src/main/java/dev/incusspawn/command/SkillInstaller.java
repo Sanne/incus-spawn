@@ -1,5 +1,6 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.util.HostFile;
 import dev.incusspawn.command.BuildCommand.BuildFailedException;
 import dev.incusspawn.command.BuildTools.ResolvedTool;
 import dev.incusspawn.config.HostResourceSetup;
@@ -147,7 +148,7 @@ final class SkillInstaller {
                         BuildOutput.error("could not fetch skill '" + resolved + "': " + BaseCommand.failure(e));
                         throw new BuildFailedException();
                     } finally {
-                        if (staging != null) FileTrees.deleteQuietly(staging);
+                        if (staging != null) HostFile.delete(staging).madeHere().treeQuietly();
                     }
                 }
 
