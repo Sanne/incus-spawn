@@ -1,10 +1,15 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.GuestExec;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.MachineType;
 import dev.incusspawn.util.BuildOutput;
+
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.lines;
 
 /**
  * The network wait, system update and git fetch steps shared by {@code isx update-all} and
@@ -40,7 +45,7 @@ final class GuestUpdate {
         BuildOutput.stepStart("Waiting for network");
         var failure = GuestNetwork.waitUntilOnline(incus, name, machineType);
         if (failure != null) {
-            BuildOutput.stepFail(failure);
+            BuildOutput.stepFail(lines(failure));
             return false;
         }
         BuildOutput.stepDone();
@@ -66,7 +71,7 @@ final class GuestUpdate {
         try {
             flushes.beforeTransaction();
         } catch (RuntimeException e) {
-            BuildOutput.stepFail("Could not prepare package installs: " + e.getMessage());
+            BuildOutput.stepFail(format("Could not prepare package installs: %s", lines(e.getMessage())));
             return false;
         }
         BuildOutput.stepStart("Running system updates");
@@ -84,7 +89,7 @@ final class GuestUpdate {
             flushes.restore(java.util.Set.of(), "update");
             return true;
         } catch (RuntimeException e) {
-            BuildOutput.stepFail(e.getMessage());
+            BuildOutput.stepFail(lines(e.getMessage()));
             return false;
         }
     }
@@ -97,12 +102,12 @@ final class GuestUpdate {
         try {
             var result = GuestExec.in(incus, name).unbounded(GuestExec.BUILD_STEP).root("sh", "-c", EMPTY_TMP_SCRIPT).captureEnds().orThrow();
             if (!result.success()) {
-                BuildOutput.warn("Could not empty /tmp in " + name + "; what is left there stays in the template.",
-                        result.stderr().strip());
+                BuildOutput.warn(format("Could not empty /tmp in %s; what is left there stays in the template.", line(name)),
+                        TerminalText.guest(result.stderr().strip()));
             }
         } catch (RuntimeException e) {
-            BuildOutput.warn("Could not empty /tmp in " + name + "; what is left there stays in the template.",
-                    String.valueOf(e.getMessage()));
+            BuildOutput.warn(format("Could not empty /tmp in %s; what is left there stays in the template.", line(name)),
+                    lines(e.getMessage()));
         }
     }
 
@@ -120,11 +125,11 @@ final class GuestUpdate {
      */
     static boolean finish(IncusClient.ExecResult result, String what) {
         if (!result.success()) {
-            var output = new StringBuilder(what + " failed (exit code " + result.exitCode() + ")");
+            var output = format("%s failed (exit code %s)", line(what), TerminalText.number(result.exitCode()));
             for (var stream : new String[] {result.stdout(), result.stderr()}) {
-                if (!stream.isBlank()) output.append('\n').append(BuildOutput.lastLines(stream, TAIL_LINES));
+                if (!stream.isBlank()) output = format("%s\n%s", output, TerminalText.guest(BuildOutput.lastLines(stream, TAIL_LINES)));
             }
-            BuildOutput.stepFail(output.toString());
+            BuildOutput.stepFail(output);
             return false;
         }
         BuildOutput.stepDone();

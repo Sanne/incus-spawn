@@ -1,5 +1,6 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.command.BuildTools.ResolvedTool;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.incus.Container;
@@ -16,6 +17,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.lines;
 
 /**
  * Registers the MCP servers the image's tools declare ({@code mcp:}, {@link
@@ -50,9 +55,9 @@ final class McpServerRegistration {
                 .filter(java.util.Objects::nonNull).toList();
         if (clients.isEmpty()) {
             if (!servers.isEmpty()) {
-                BuildOutput.warn("No agent in this template takes MCP servers",
-                        "Not registered: " + servers.stream().map(s -> s.server().name()).collect(Collectors.joining(", ")),
-                        "Add claude, codex, pi, opencode, gemini-cli, antigravity, copilot or bob to the template to use them");
+                BuildOutput.warn(TerminalText.literal("No agent in this template takes MCP servers"),
+                        format("Not registered: %s", line(servers.stream().map(s -> s.server().name()).collect(Collectors.joining(", ")))),
+                        TerminalText.literal("Add claude, codex, pi, opencode, gemini-cli, antigravity, copilot or bob to the template to use them"));
             }
             // Without reading the record, which costs every agent-less build an exec: a record
             // names only agents installed in this rootfs, and a copied rootfs never loses a tool.
@@ -66,8 +71,8 @@ final class McpServerRegistration {
 
         requireCommands(container, servers);
         var record = new ArrayList<String>();
-        try (var group = BuildOutput.group("MCP servers", servers.stream()
-                .map(s -> s.server().name()).collect(Collectors.joining(", ")))) {
+        try (var group = BuildOutput.group(TerminalText.literal("MCP servers"), line(servers.stream()
+                .map(s -> s.server().name()).collect(Collectors.joining(", "))))) {
             for (var client : clients) {
                 var taken = new ArrayList<McpServer>();
                 for (var server : servers) {
@@ -75,14 +80,15 @@ final class McpServerRegistration {
                     if (why == null) {
                         taken.add(server.server());
                     } else {
-                        BuildOutput.warn(client.agent() + " does not get the MCP server " + server.server().name(), why);
+                        BuildOutput.warn(format("%s does not get the MCP server %s", line(client.agent()), line(server.server().name())),
+                                lines(why));
                     }
                 }
                 // What isx wrote before and does not write now, a server the agent refuses included
                 var names = taken.stream().map(McpServer::name).collect(Collectors.toSet());
                 var stale = recorded.getOrDefault(client.agent(), Set.of()).stream()
                         .filter(name -> !names.contains(name)).toList();
-                BuildOutput.stepStart("Registering with " + client.agent());
+                BuildOutput.stepStart(format("Registering with %s", line(client.agent())));
                 client.apply(container, taken, stale);
                 BuildOutput.stepDone();
                 for (var server : taken) record.add(client.agent() + " " + server.name());
@@ -130,7 +136,7 @@ final class McpServerRegistration {
                         resolved = dev.incusspawn.proxy.ToolProxyResolver.resolve(config.tree(), setups,
                                 ImageDef.resolveAccounts(imageDef, defs));
                     } catch (dev.incusspawn.config.AccountResolver.UnknownAccountException e) {
-                        BuildOutput.warn("No repeated MCP server is registered", e.getMessage());
+                        BuildOutput.warn(TerminalText.literal("No repeated MCP server is registered"), lines(e.getMessage()));
                         resolved = List.of();
                     }
                 }
@@ -155,7 +161,7 @@ final class McpServerRegistration {
             var declared = new ArrayList<>(tool.setup().mcpServers(tool.parameters()));
             for (var entry : tool.setup().mcpForEach()) {
                 declared.addAll(McpServer.forEach(entry, tool.parameters(), served.of(tool.name(), entry),
-                        why -> BuildOutput.warn(OutputFormat.oneLine(why))));
+                        why -> BuildOutput.warn(line(why))));
             }
             for (var server : declared) {
                 var previous = byName.putIfAbsent(server.name(), new Declared(tool.name(), server.expandRepos(repoPaths)));

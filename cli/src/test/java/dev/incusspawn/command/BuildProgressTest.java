@@ -261,6 +261,16 @@ class BuildProgressTest {
         assertTrue(failure[0].stepOutput().contains("RuntimeException: transport boom"), "the stack trace is the report's log");
     }
 
+    /** A step that has no detail yet shows none beside its label, never the word "null". */
+    @Test
+    void aStepWithNoDetailShowsNone() {
+        var said = dev.incusspawn.util.RecordingOutput.during(() -> BuildProgress.runWithSpinner("Doing x", "Failed to do x",
+                state -> state.set(0, BuildProgress.StepProgress.done(null))));
+        var progress = said.events(dev.incusspawn.util.RecordingOutput.Kind.STEP_PROGRESS);
+        assertEquals(1, progress.size(), said.events()::toString);
+        assertEquals(null, progress.getFirst().msg(), said.events()::toString);
+    }
+
     /** A step that succeeded only on dnf's retry says so beside its ✓. */
     @Test
     void aDnfStepThatNeededARefreshSaysSo() {

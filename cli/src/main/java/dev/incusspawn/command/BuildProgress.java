@@ -1,5 +1,6 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusClient;
@@ -96,12 +97,17 @@ final class BuildProgress {
      */
     private static void runStep(String rawLabel, StepProgress initial, java.util.function.Supplier<String> detail,
                                 String failureMessage, Consumer<AtomicReferenceArray<StepProgress>> work) {
-        var label = OutputFormat.oneLine(rawLabel);  // it can hold definition text (#1610)
+        var label = TerminalText.line(rawLabel);  // it can hold definition text (#1610)
         // Read on the spinner's thread while the work records its progress on this one
         var state = new AtomicReferenceArray<StepProgress>(1);
         state.set(0, initial);
         BuildOutput.stepStart(label);
-        BuildOutput.stepProgress(detail != null ? detail : () -> state.get(0).detail());
+        java.util.function.Supplier<String> shown = detail != null ? detail : () -> state.get(0).detail();
+        // No detail yet (a spinner's step starts without one) shows none, never "null"
+        BuildOutput.bound().stepProgress(() -> {
+            var now = shown.get();
+            return now == null ? null : TerminalText.line(now);
+        });
         try {
             work.accept(state);
         } catch (RuntimeException e) {
@@ -112,7 +118,8 @@ final class BuildProgress {
         }
         var progress = state.get(0);
         if (progress.state() == StepState.DONE) {
-            BuildOutput.stepDone(blankToNull(progress.note()));
+            var note = blankToNull(progress.note());
+            BuildOutput.stepDone(note == null ? null : TerminalText.line(note));
             return;
         }
         BuildOutput.stepBreak();
@@ -120,13 +127,14 @@ final class BuildProgress {
         var failure = new IncusException(failureMessage + (stepDetail == null ? "" : ": " + stepDetail));
         var hasLog = progress.log() != null && !progress.log().isBlank();
         // The log is guest text, made safe already; the report keeps what the warning leaves out
-        var tail = hasLog ? BuildOutput.lastOf(BuildOutput.guestLines(progress.log())) : new String[0];
+        var tail = hasLog ? TerminalText.lastOf(TerminalText.guestLines(progress.log())) : new TerminalText[0];
         // Without a log, the exception says all there is, and the command reports it
         if (!hasLog) throw failure;
         // A detail that is the log's last line is said once, under the warning
-        var last = tail[tail.length - 1].strip();
-        BuildOutput.warn(stepDetail == null || stepDetail.equals(last) ? label + " failed" : label + " failed: " + stepDetail, tail);
-        throw failure.withStepOutput(label + " failed:\n" + progress.log().strip() + "\n\n");
+        var last = tail[tail.length - 1].text().strip();
+        BuildOutput.warn(stepDetail == null || stepDetail.equals(last) ? TerminalText.format("%s failed", label)
+                : TerminalText.format("%s failed: %s", label, TerminalText.line(stepDetail)), tail);
+        throw failure.withStepOutput(label.text() + " failed:\n" + progress.log().strip() + "\n\n");
     }
 
     private static String blankToNull(String text) {

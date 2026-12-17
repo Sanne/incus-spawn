@@ -1,5 +1,6 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.Environment;
 import dev.incusspawn.config.SecretRedactor;
 import dev.incusspawn.incus.CommandLog;
@@ -166,8 +167,9 @@ final class BuildLog implements CommandLog, AutoCloseable {
     public synchronized void close() {
         closeWriter();
         if (failure != null) {
-            BuildOutput.warn("Could not save the build log" + (file == null ? "" : " to " + OutputFormat.oneLine(file.toString())) + ": "
-                    + OutputFormat.oneLine(failure));
+            BuildOutput.warn(file == null
+                    ? TerminalText.format("Could not save the build log: %s", TerminalText.line(failure))
+                    : TerminalText.format("Could not save the build log to %s: %s", TerminalText.line(file), TerminalText.line(failure)));
             failure = null;
         }
     }

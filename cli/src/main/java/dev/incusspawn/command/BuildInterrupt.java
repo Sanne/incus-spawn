@@ -1,5 +1,6 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.util.BuildOutput;
 import sun.misc.Signal;
 import sun.misc.SignalHandler;
@@ -73,8 +74,9 @@ final class BuildInterrupt implements SignalHandler {
             Signal.handle(sigint, handler);
             Signal.raise(sigint);
         } else {
-            BuildOutput.stepWarn("Press Ctrl+C again within " + WINDOW.toSeconds()
-                    + " seconds to interrupt the build (some terminals send Ctrl+C for Ctrl+Shift+C).");
+            BuildOutput.stepWarn(TerminalText.format(
+                    "Press Ctrl+C again within %s seconds to interrupt the build (some terminals send Ctrl+C for Ctrl+Shift+C).",
+                    TerminalText.number(WINDOW.toSeconds())));
         }
     }
 }
