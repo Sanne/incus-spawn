@@ -176,6 +176,49 @@ class McpServerEntryTest {
                 McpClients.PI.addScript(HTTP));
     }
 
+    /** A declared {@code call-timeout} (#3221): read as a duration, refused outside its bounds, part of the fingerprint. */
+    @Test
+    void aCallTimeoutIsReadRefusedOutsideItsBoundsAndFingerprinted() throws Exception {
+        var tool = def("name: t\nmcp:\n  - name: s\n    command: [a]\n    call-timeout: 30m\n");
+        assertEquals(List.of(), tool.unknownKeyWarnings());
+        assertNull(ToolDefValidator.refusal(tool));
+        assertEquals(java.time.Duration.ofMinutes(30), new YamlToolSetup(tool).mcpServers(Map.of()).getFirst().callTimeout());
+        assertNull(new YamlToolSetup(def("name: t\nmcp:\n  - name: s\n    command: [a]\n")).mcpServers(Map.of()).getFirst().callTimeout(),
+                "without the key each agent keeps its own default");
+        assertNotEquals(def("name: t\nmcp:\n  - name: s\n    command: [a]\n").contentFingerprint(), tool.contentFingerprint());
+        assertEquals(java.time.Duration.ofDays(1), McpServer.parseCallTimeout("1d"));
+        for (var bad : List.of("0", "30", "2d", "25h", "-5m", "1.5h", "soon")) {
+            var refused = ToolDefValidator.refusal(def("name: t\nmcp:\n  - name: s\n    command: [a]\n    call-timeout: \"" + bad + "\"\n"));
+            assertNotNull(refused, bad);
+            assertTrue(refused.contains("call-timeout"), refused);
+        }
+        // A bare YAML number, which has no unit
+        assertNotNull(ToolDefValidator.refusal(def("name: t\nmcp:\n  - name: s\n    command: [a]\n    call-timeout: 60\n")));
+    }
+
+    /**
+     * Codex ends a call at its own default unless the server's table says otherwise, and
+     * {@code codex mcp add} cannot say it (#3221): the add is followed by the edit that writes
+     * {@code tool_timeout_sec} into that server's table alone.
+     */
+    @Test
+    void codexGetsTheCallTimeoutInTheServersOwnTable(@org.junit.jupiter.api.io.TempDir java.nio.file.Path home) throws Exception {
+        var timed = new McpServer(STDIO.name(), STDIO.description(), STDIO.command(), STDIO.env(), null, null,
+                java.time.Duration.ofMinutes(30));
+        var script = McpClients.CODEX.addScript(timed);
+        assertTrue(script.startsWith(McpClients.CODEX.addScript(STDIO) + " && sh -c "), script);
+        assertTrue(script.contains("-v n=1800 "), script);
+
+        var config = home.resolve("config.toml");
+        var before = "[mcp_servers.other]\ncommand = \"o\"\n\n[mcp_servers.jasolo]\ncommand = \"java\"\n";
+        java.nio.file.Files.writeString(config, before);
+        var edit = new ProcessBuilder("sh", "-c", McpClients.codexToolTimeoutScript("jasolo", 1800));
+        edit.environment().put("CODEX_HOME", home.toString());
+        assertEquals(0, edit.start().waitFor());
+        assertEquals("[mcp_servers.other]\ncommand = \"o\"\n\n[mcp_servers.jasolo]\ntool_timeout_sec = 1800\ncommand = \"java\"\n",
+                java.nio.file.Files.readString(config));
+    }
+
     @Test
     void opencodeKeepsItsConfigAndTheEntriesIsxDidNotMake() {
         var config = """

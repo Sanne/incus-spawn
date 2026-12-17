@@ -63,7 +63,36 @@ public final class McpClients {
         return json.build().toJsonString();
     }
 
-    /** Codex: {@code codex mcp add}, which replaces an entry of the same name and keeps the rest of {@code config.toml}. */
+    /**
+     * Shell that writes {@code tool_timeout_sec = <seconds>} into the table of the server
+     * {@code name} in Codex's {@code config.toml} ({@code CODEX_HOME}, else {@code ~/.codex}, as
+     * Codex finds it), right after the table's header, unless the table already has the key:
+     * {@code codex mcp add} has no option for it, and an add rewrites the table without it, so it
+     * runs after every add, for a tool's server at build ({@link #CODEX}) as for isx's own on the
+     * host and at each start ({@code McpClientRegistration}). A symlink to the file, such as a
+     * dotfiles manager makes on a host, is followed, so the link is kept. The new text goes to a
+     * copy beside the file, made by {@code cp -p} under {@code umask 077} so it has the file's
+     * mode and is never readable by others, and is renamed over it, so a killed edit never leaves
+     * the file cut short. A file without the table fails, and changes nothing.
+     *
+     * @param name a server name ({@link McpServer#NAME}), which Codex writes as a bare TOML key
+     */
+    public static String codexToolTimeoutScript(String name, long seconds) {
+        if (!McpServer.NAME.matcher(name).matches()) throw new IllegalArgumentException("Not a server name: " + name);
+        var table = "[mcp_servers." + name + "]";
+        return "umask 077; f=${CODEX_HOME:-$HOME/.codex}/config.toml; "
+                + "f=$(realpath \"$f\" 2>/dev/null || printf '%s' \"$f\"); t=$f.isx-$$; "
+                + "cp -p \"$f\" \"$t\" && awk -v n=" + seconds + " '"
+                + "FNR==NR { if (/^\\[/) m=($0==\"" + table + "\"); else if (m && /^[ \\t]*tool_timeout_sec[ \\t]*=/) k=1; next } "
+                + "{ print } $0==\"" + table + "\" { h=1; if (!k) print \"tool_timeout_sec = \" n } END { exit !h }"
+                + "' \"$f\" \"$f\" > \"$t\" && mv -f \"$t\" \"$f\"; r=$?; rm -f \"$t\"; exit $r";
+    }
+
+    /**
+     * Codex: {@code codex mcp add}, which replaces an entry of the same name and keeps the rest of
+     * {@code config.toml}, then the server's {@code call-timeout} as its {@code tool_timeout_sec}
+     * ({@link #codexToolTimeoutScript}), which the add cannot set.
+     */
     public static final McpClient CODEX = new McpClient() {
         @Override public String agent() { return "codex"; }
 
@@ -77,7 +106,9 @@ public final class McpClients {
                 args.addAll(List.of("--url", server.url()));
                 if (server.bearerTokenEnv() != null) args.addAll(List.of("--bearer-token-env-var", server.bearerTokenEnv()));
             }
-            return McpClient.quoted(args) + " >/dev/null";
+            var add = McpClient.quoted(args) + " >/dev/null";
+            if (server.callTimeout() == null) return add;
+            return add + " && sh -c " + Container.shellQuote(codexToolTimeoutScript(server.name(), server.callTimeout().toSeconds()));
         }
 
         @Override public String removeScript(String name) {
