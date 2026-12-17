@@ -310,6 +310,8 @@ The frame under an effect is the finished one, and a key pressed while a row is 
 
 **An idle TUI draws nothing.**
 The TUI is left open for days, so motion asks for frames only while something moves, 25 a second, and stops asking when it ends.
+A spinner alone draws a frame only when its glyph changes, every `Motion.SPINNER_FRAME_MS`, since the frames between would draw the same screen.
+Its frames are measured in docs/dev/PERFORMANCE-NOTES.md "The TUI at rest and with a spinner".
 With nothing under way the TUI wakes as often as it did before this page.
 
 **Motion can be turned off.**

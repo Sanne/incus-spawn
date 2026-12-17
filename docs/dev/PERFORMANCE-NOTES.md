@@ -2941,3 +2941,23 @@ Reading it:
 The same was tried on the lines `JsonlSessions` reads, with the six closing candidates of one Claude Code transcript, 2.4 KiB on average.
 A line costs 3.6 to 3.8 µs today, 2.6 µs parsed from its bytes, 2.2 µs as a `JqDocument` with four queries, and 5.4 to 8.1 µs as four queries over its bytes.
 An instance's read parses at most a few dozen such lines after an exec in the guest that takes milliseconds, so nothing was changed there.
+
+## The TUI at rest and with a spinner (issue #3273)
+
+Measured 2026-12-17 in an isx instance (Incus container, AMD Ryzen 9 9950X3D2, Fedora 45), on the JVM (OpenJDK 25.0.5.1).
+`scripts/tui-demo.sh` ran in a 200 by 50 tmux pane, and after 20 s of warm-up the process's CPU time and its threads' context switches were read from `/proc` over 60 s.
+
+| Screen | Build | CPU in 60 s | Context switches a second |
+|---|---|---|---|
+| No instance, nothing moves | `main` | 120 to 180 ms | 74 to 75 |
+| No instance, the tick at 1 s instead of 100 ms | `main`, changed for the run | 90 ms | 62 |
+| A restarting row at 16 colours: a spinner alone | `main` | 1,010 ms | 119 |
+| The same | with the change | 790 ms | 78 |
+
+At rest, most wakeups are tamboui's own: its input reader and its event loop each wait at most 40 ms (`TuiConfig.DEFAULT_POLL_TIMEOUT`), so each wakes about 25 times a second.
+The reader's wait also bounds how soon the TUI hands the terminal to a shell, so it was left as it is.
+The TUI's tick wakes 10 times a second; at 1 s it saved about 30 to 90 ms of CPU a minute, which did not pay for routing every result from another thread through a wakeup of its own.
+With the change a spinner alone is drawn only when its glyph changes: `strace` counted 125 writes to the terminal in 10 s, one for each of its steps.
+
+A frame of the main screen with 60 instances, rendered headless into a 200 by 50 buffer, took 130 to 160 µs at the median, by colour depth, and allocated 510 to 590 KB; with 8 instances, about 100 µs and 430 KB.
+So drawing is not what an idle or a moving TUI spends its time on.

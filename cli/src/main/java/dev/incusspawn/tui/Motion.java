@@ -62,6 +62,8 @@ final class Motion {
     /** A tint on an area: when it started, how long it fades for, and how strong it starts. */
     private record Tint(long start, long ms, double strength) {}
     private boolean spinnerShown;
+    /** The spinner's step the last frame drew, or -1. */
+    private long spinnerStep = -1;
     /** Whether this frame drew a shimmer, and whether it drew its tints yet. */
     private boolean shimmered;
     private boolean tinted;
@@ -119,7 +121,8 @@ final class Motion {
     String spinner() {
         if (!on()) return SPINNER_STILL;
         spinnerShown = true;
-        return SPINNER[(int) (millis.getAsLong() / SPINNER_FRAME_MS % SPINNER.length)];
+        spinnerStep = millis.getAsLong() / SPINNER_FRAME_MS;
+        return SPINNER[(int) (spinnerStep % SPINNER.length)];
     }
 
     /**
@@ -239,11 +242,18 @@ final class Motion {
 
     /**
      * Whether a frame event draws: while something moves, and once more after it stopped, so the
-     * last tint is drawn away.
+     * last tint is drawn away. A spinner alone steps every {@link #SPINNER_FRAME_MS}, so a frame
+     * that would draw the glyph already shown is skipped.
      */
     boolean frameDue() {
         boolean due = moving() || movedLastFrame;
         movedLastFrame = moving();
+        if (due && spinnerAlone() && millis.getAsLong() / SPINNER_FRAME_MS == spinnerStep) return false;
         return due;
+    }
+
+    /** Whether the last frame's only motion was the spinner. */
+    private boolean spinnerAlone() {
+        return spinnerShown && !shimmered && shimmers.isEmpty() && flashes.isEmpty();
     }
 }
