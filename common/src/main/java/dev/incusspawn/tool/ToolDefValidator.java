@@ -650,6 +650,7 @@ public class ToolDefValidator {
         sample.setCommand(entry.getCommand());
         sample.setEnv(entry.getEnv());
         sample.setBearerTokenEnv(entry.getBearerTokenEnv());
+        sample.setCallTimeout(entry.getCallTimeout());
         return sample;
     }
 

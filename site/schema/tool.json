@@ -247,6 +247,7 @@
           "env": {"type": ["object", "null"], "additionalProperties": {"type": "string"}, "description": "Environment variables for a stdio server."},
           "url": {"type": "string", "description": "The HTTPS address of a remote server."},
           "bearer-token-env": {"type": "string", "description": "The variable an agent reads the bearer token from when it connects. One of the tool's own proxy placeholders."},
+          "call-timeout": {"type": "string", "pattern": "^[0-9]+[smhd]$", "description": "How long an agent waits for one call to the server before it gives up, as a whole number and one unit (90s, 30m, 2h, 1d), at most 1d. Without it each agent keeps its own default."},
           "for-each": {"type": "string", "description": "A proxy.configuration list to register this url server once for, per item the proxy serves. The name holds ${<list>.label}, and the url's host is the ${<list>.<field>} a for-each auth entry over the same list serves."}
         }
       }

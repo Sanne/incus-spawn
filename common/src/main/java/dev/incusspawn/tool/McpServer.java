@@ -1,5 +1,6 @@
 package dev.incusspawn.tool;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -16,9 +17,12 @@ import java.util.regex.Pattern;
  *
  * @param description what the server offers, for an agent that shows it to the model (Pi); may be null
  * @param bearerTokenEnv may be null, and is only set with {@code url}
+ * @param callTimeout how long an agent waits for one call to the server ({@code call-timeout}),
+ *                    or null for each agent's own default; each {@link McpClient} writes it in its
+ *                    agent's own form, or says it cannot
  */
 public record McpServer(String name, String description, List<String> command, Map<String, String> env,
-                        String url, String bearerTokenEnv) {
+                        String url, String bearerTokenEnv, Duration callTimeout) {
 
     /** What a server may be named: one an agent's CLI takes as one argument, and none of their option syntax. */
     public static final Pattern NAME = Pattern.compile("[a-z0-9][a-z0-9_-]{0,63}");
@@ -43,9 +47,31 @@ public record McpServer(String name, String description, List<String> command, M
      */
     public static final String REPO_PATHS = "${isx_repo_paths}";
 
+    /**
+     * The longest {@code call-timeout} an entry may set: a day, what isx's own {@code isx} server
+     * is given in Codex. A longer one would only stop an agent ending a call that hangs.
+     */
+    public static final Duration MAX_CALL_TIMEOUT = Duration.ofDays(1);
+
     public McpServer {
         command = List.copyOf(command);
         env = java.util.Collections.unmodifiableMap(new LinkedHashMap<>(env));
+    }
+
+    /** A server whose calls each agent times out by its own default. */
+    public McpServer(String name, String description, List<String> command, Map<String, String> env,
+                     String url, String bearerTokenEnv) {
+        this(name, description, command, env, url, bearerTokenEnv, null);
+    }
+
+    /**
+     * {@code call-timeout} as written ({@code 90s}, {@code 30m}, {@code 2h}, {@code 1d}): a whole
+     * number with one unit, more than zero and at most {@link #MAX_CALL_TIMEOUT}; null when absent
+     * or not such a duration, which {@link #problem} refuses.
+     */
+    public static Duration parseCallTimeout(String value) {
+        var parsed = dev.incusspawn.config.ArtifactCacheConfig.parseDuration(value);
+        return parsed == null || parsed.isZero() || parsed.compareTo(MAX_CALL_TIMEOUT) > 0 ? null : parsed;
     }
 
     public boolean stdio() { return url == null; }
@@ -58,7 +84,8 @@ public record McpServer(String name, String description, List<String> command, M
         entry.getEnv().forEach((k, v) -> env.put(k,
                 UNSET_PARAM.matcher(sub.apply(v == null ? "" : v)).replaceAll("")));
         return new McpServer(entry.getName(), entry.getDescription(),
-                entry.getCommand().stream().map(sub).toList(), env, entry.getUrl(), entry.getBearerTokenEnv());
+                entry.getCommand().stream().map(sub).toList(), env, entry.getUrl(), entry.getBearerTokenEnv(),
+                parseCallTimeout(entry.getCallTimeout()));
     }
 
     /** Every {@code ${...}} reference. */
@@ -87,6 +114,7 @@ public record McpServer(String name, String description, List<String> command, M
             expanded.setDescription(sub.apply(entry.getDescription()));
             expanded.setUrl(sub.apply(entry.getUrl()));
             expanded.setBearerTokenEnv(entry.getBearerTokenEnv());
+            expanded.setCallTimeout(entry.getCallTimeout());
             var problem = problem(expanded);
             if (problem == null && java.util.stream.Stream.of(expanded.getName(), expanded.getDescription(), expanded.getUrl())
                     .anyMatch(text -> text != null && REF.matcher(text).find())) {
@@ -97,7 +125,7 @@ public record McpServer(String name, String description, List<String> command, M
                 continue;
             }
             result.add(new McpServer(expanded.getName(), expanded.getDescription(), List.of(), Map.of(),
-                    expanded.getUrl(), expanded.getBearerTokenEnv()));
+                    expanded.getUrl(), expanded.getBearerTokenEnv(), parseCallTimeout(expanded.getCallTimeout())));
         }
         return result;
     }
@@ -132,7 +160,7 @@ public record McpServer(String name, String description, List<String> command, M
             var value = v.replace(REPO_PATHS, joined);
             if (!value.isEmpty()) expanded.put(k, value);
         });
-        return new McpServer(name, description, args, expanded, url, bearerTokenEnv);
+        return new McpServer(name, description, args, expanded, url, bearerTokenEnv, callTimeout);
     }
 
     /**
@@ -166,6 +194,9 @@ public record McpServer(String name, String description, List<String> command, M
         }
         for (var key : entry.getEnv().keySet()) {
             if (!ENV_NAME.matcher(key).matches()) return "env key '" + key + "' is not a variable name";
+        }
+        if (entry.getCallTimeout() != null && parseCallTimeout(entry.getCallTimeout()) == null) {
+            return "'call-timeout' must be a whole number with one unit (s, m, h or d), more than zero and at most 1d";
         }
         return null;
     }

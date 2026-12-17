@@ -191,6 +191,9 @@ public class ToolDef extends FingerprintCache {
         /** A {@code proxy.configuration} list this entry is registered once for each item of ({@link ConfigEntry#getForEach}). */
         @JqName("for-each")
         private String forEach;
+        /** How long an agent waits for one call to the server, as {@link McpServer#parseCallTimeout} reads it, or null for each agent's own default. */
+        @JqName("call-timeout")
+        private String callTimeout;
 
         public String getName() { return name; }
         public void setName(String name) { this.name = name; }
@@ -206,6 +209,8 @@ public class ToolDef extends FingerprintCache {
         public void setBearerTokenEnv(String bearerTokenEnv) { this.bearerTokenEnv = bearerTokenEnv; }
         public String getForEach() { return forEach; }
         public void setForEach(String forEach) { this.forEach = forEach == null || forEach.isBlank() ? null : forEach; }
+        public String getCallTimeout() { return callTimeout; }
+        public void setCallTimeout(String callTimeout) { this.callTimeout = callTimeout == null || callTimeout.isBlank() ? null : callTimeout; }
     }
 
     /**
@@ -736,6 +741,8 @@ public class ToolDef extends FingerprintCache {
                     .append(String.join("\u0000", m.command)).append(',').append(m.url).append(',')
                     .append(m.bearerTokenEnv).append(',');
             if (m.forEach != null) sb.append("for-each=").append(m.forEach).append(',');
+            // Only when declared, so an entry without it keeps its fingerprint
+            if (m.callTimeout != null) sb.append("call-timeout=").append(m.callTimeout).append(',');
             new TreeMap<>(m.env).forEach((k, v) -> sb.append(k).append('=').append(v).append(';'));
             sb.append('\n');
         }

@@ -6,6 +6,7 @@ import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.tool.AntigravitySetup;
 import dev.incusspawn.tool.ClaudeSetup;
 import dev.incusspawn.tool.CodexSetup;
+import dev.incusspawn.tool.McpClients;
 import dev.incusspawn.tool.McpStdioBridge;
 import dev.incusspawn.tool.ToolDef;
 
@@ -124,23 +125,8 @@ public final class McpClientRegistration {
      */
     public static final int CODEX_TOOL_TIMEOUT_SECONDS = 86400;
 
-    /**
-     * Shell that writes {@code tool_timeout_sec} into the server's table of Codex's
-     * {@code config.toml} ({@code CODEX_HOME}, else {@code ~/.codex}, as Codex finds it), right
-     * after the table's header, unless the table already has the key: {@code codex mcp add} has no
-     * option for it, and an add rewrites the table without it, so it runs after every add, in an
-     * instance as on the host. A symlink to the file, such as a dotfiles manager makes on a host,
-     * is followed, so the link is kept. The new text goes to a copy beside the file, made by
-     * {@code cp -p} under {@code umask 077} so it has the file's mode and is never readable by
-     * others, and is renamed over it, so a killed edit never leaves the file cut short. A file
-     * without the table fails, and changes nothing.
-     */
-    public static final String CODEX_TOOL_TIMEOUT_SCRIPT = "umask 077; f=${CODEX_HOME:-$HOME/.codex}/config.toml; "
-            + "f=$(realpath \"$f\" 2>/dev/null || printf '%s' \"$f\"); t=$f.isx-$$; "
-            + "cp -p \"$f\" \"$t\" && awk -v n=" + CODEX_TOOL_TIMEOUT_SECONDS + " '"
-            + "FNR==NR { if (/^\\[/) m=($0==\"" + CODEX_TABLE + "\"); else if (m && /^[ \\t]*tool_timeout_sec[ \\t]*=/) k=1; next } "
-            + "{ print } $0==\"" + CODEX_TABLE + "\" { h=1; if (!k) print \"tool_timeout_sec = \" n } END { exit !h }"
-            + "' \"$f\" \"$f\" > \"$t\" && mv -f \"$t\" \"$f\"; r=$?; rm -f \"$t\"; exit $r";
+    /** Codex's timeout edit for the server ({@link McpClients#codexToolTimeoutScript}), on the host as in an instance. */
+    public static final String CODEX_TOOL_TIMEOUT_SCRIPT = McpClients.codexToolTimeoutScript(SERVER_NAME, CODEX_TOOL_TIMEOUT_SECONDS);
 
     /** The same per-config checks used by start, combined for the branch diagnostic. */
     static final String ANY_CONFIG_HAS_ENTRY = "{ " + String.join(" || ",
