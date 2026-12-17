@@ -10,6 +10,8 @@
 //   node isx-mcp-bridge.cjs --url <https url> --header <Name> --header-file <path>
 'use strict';
 const fs = require('fs');
+const http = require('http');
+const https = require('https');
 const readline = require('readline');
 
 const args = process.argv.slice(2);
@@ -42,6 +44,29 @@ let protocolVersion;
 let initialized = Promise.resolve();
 let initMessage;
 
+// Requests go through node:http, never fetch: fetch ends a call whose answer stays silent for
+// 300 s, and a .cjs cannot hand it a dispatcher without that limit (#3320). This agent sets no
+// socket timeout, so the agent's own deadline and its cancellation decide when a call ends. A
+// server need not answer a request it was told is cancelled, nor close its stream, so the bridge
+// ends that request's POST itself (inFlight).
+const target = new URL(url);
+const transport = target.protocol === 'https:' ? https : http;
+const connections = new transport.Agent({ keepAlive: true });
+
+/** Sends one request; its response, with the part of fetch's shape the bridge reads. */
+function request(method, headers, body, signal) {
+  return new Promise((resolve, reject) => {
+    const req = transport.request(target, { method, headers, agent: connections, signal }, (res) => resolve({
+      status: res.statusCode,
+      ok: res.statusCode >= 200 && res.statusCode < 300,
+      headers: { get: (name) => { const v = res.headers[name.toLowerCase()]; return Array.isArray(v) ? v.join(', ') : v; } },
+      body: res,
+    }));
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
 const out = (message) => process.stdout.write(JSON.stringify(message) + '\n');
 const fail = (id, text) => { if (id !== undefined && id !== null) out({ jsonrpc: '2.0', id, error: { code: -32000, message: text } }); };
 
@@ -66,14 +91,25 @@ async function* events(body) {
 /** Each JSON-RPC text of a response: the data of every event of a stream, or its body whole. */
 async function* texts(response) {
   if ((response.headers.get('content-type') || '').includes('text/event-stream')) yield* events(response.body);
-  else yield await response.text();
+  else {
+    const chunks = [];
+    for await (const chunk of response.body) chunks.push(chunk);
+    yield Buffer.concat(chunks).toString('utf8');
+  }
 }
 
-const discard = async (response) => { if (response.body) await response.body.cancel().catch(() => {}); };
+/** Drops a response's body: a stream may never end, so it is cut; any other is read to its end, keeping the connection. */
+const discard = (response) => {
+  if ((response.headers.get('content-type') || '').includes('text/event-stream')) response.body.destroy();
+  else response.body.resume();
+};
 
 const shutdown = new AbortController();
 
-function post(message) {
+/** What ends the POST of each request still running, by its JSON-RPC id: the agent's cancellation of it. */
+const inFlight = new Map();
+
+function post(message, signal) {
   const headers = {
     'Content-Type': 'application/json',
     Accept: 'application/json, text/event-stream',
@@ -81,8 +117,8 @@ function post(message) {
   };
   if (sessionId) headers['Mcp-Session-Id'] = sessionId;
   if (protocolVersion) headers['MCP-Protocol-Version'] = protocolVersion;
-  // A redirect would carry the secret header to another origin
-  return fetch(url, { method: 'POST', headers, body: JSON.stringify(message), redirect: 'error', signal: shutdown.signal });
+  // node:http follows no redirect, so the secret header never reaches another origin: a redirect is answered as an error
+  return request('POST', headers, JSON.stringify(message), signal ? AbortSignal.any([shutdown.signal, signal]) : shutdown.signal);
 }
 
 /** The server ended our session (another client initialized, or it restarted): initialize again, with what agy sent the first time. */
@@ -94,46 +130,47 @@ function renew() {
     const response = await post({ ...initMessage, id: 'isx-renew' });
     const session = response.headers.get('mcp-session-id');
     if (session) sessionId = session;
-    if (!response.ok) { await discard(response); return false; }
+    if (!response.ok) { discard(response); return false; }
     for await (const text of texts(response)) {
       try {
         const parsed = JSON.parse(text);
         if (parsed && parsed.result && parsed.result.protocolVersion) protocolVersion = parsed.result.protocolVersion;
       } catch (e) { /* not the answer */ }
     }
-    await discard(await post({ jsonrpc: '2.0', method: 'notifications/initialized' }));
+    discard(await post({ jsonrpc: '2.0', method: 'notifications/initialized' }));
     return true;
   })().catch(() => false).finally(() => { renewing = null; });
   return renewing;
 }
 
-async function send(message, retried) {
+async function send(message, retried, cancel) {
   const isRequest = message.method !== undefined && message.id !== undefined;
   const isInitialize = isRequest && message.method === 'initialize';
-  const failed = (text) => { if (isRequest) fail(message.id, text); };
+  // A request the agent cancelled gets no answer of the bridge's: the agent waits for none
+  const failed = (text) => { if (isRequest && !(cancel && cancel.signal.aborted)) fail(message.id, text); };
   if (isInitialize) initMessage = message;
   else await initialized;
   const used = sessionId;
   let response;
   try {
-    response = await post(message);
+    response = await post(message, cancel && cancel.signal);
   } catch (e) {
-    return failed('the MCP server could not be reached: ' + (e.cause && e.cause.code || e.message));
+    return failed('the MCP server could not be reached: ' + (e.code || e.message));
   }
   const session = response.headers.get('mcp-session-id');
   if (session) sessionId = session;
   if (response.status === 404 && used && !isInitialize && !retried && initMessage) {
-    await discard(response);
-    if (sessionId !== used || await renew()) return send(message, true);
+    discard(response);
+    if (sessionId !== used || await renew()) return send(message, true, cancel);
     return failed('the MCP server ended the session and would not start another');
   }
   if (response.status === 202 || !isRequest) {
-    await discard(response);
+    discard(response);
     if (!response.ok) failed('the MCP server answered ' + response.status);
     return;
   }
   if (!response.ok) {
-    await discard(response);
+    discard(response);
     return failed('the MCP server answered ' + response.status);
   }
   let answered = false;
@@ -165,9 +202,16 @@ rl.on('line', (line) => {
   let message;
   try { message = JSON.parse(line); } catch (e) { return; }
   if (message === null || typeof message !== 'object' || Array.isArray(message)) return;
-  const run = send(message, false).catch((e) => {
-    if (message.method !== undefined) fail(message.id, e.message);
-  });
+  if (message.method === 'notifications/cancelled' && message.params) {
+    const cancel = inFlight.get(JSON.stringify(message.params.requestId));
+    if (cancel) cancel.abort();
+  }
+  const key = message.method !== undefined && message.id !== undefined ? JSON.stringify(message.id) : undefined;
+  const cancel = key !== undefined ? new AbortController() : undefined;
+  if (cancel) inFlight.set(key, cancel);
+  const run = send(message, false, cancel).catch((e) => {
+    if (message.method !== undefined && !(cancel && cancel.signal.aborted)) fail(message.id, e.message);
+  }).finally(() => { if (cancel && inFlight.get(key) === cancel) inFlight.delete(key); });
   if (message.method === 'initialize') initialized = run;
   pending.add(run);
   run.finally(() => pending.delete(run));
@@ -181,7 +225,7 @@ rl.on('close', async () => {
     clearTimeout(grace);
   }
   if (sessionId) {
-    try { await fetch(url, { method: 'DELETE', headers: { 'Mcp-Session-Id': sessionId, ...credentialHeaders() }, redirect: 'error', signal: AbortSignal.timeout(2000) }); } catch (e) { /* ending anyway */ }
+    try { discard(await request('DELETE', { 'Mcp-Session-Id': sessionId, ...credentialHeaders() }, undefined, AbortSignal.timeout(2000))); } catch (e) { /* ending anyway */ }
   }
   process.exit(0);
 });

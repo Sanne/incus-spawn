@@ -952,6 +952,7 @@ Each adapter writes it where its agent reads a per-server deadline: Claude Code'
 `codex mcp add` and `pi mcp add` have no option for it.
 So Codex's adapter runs the edit the coordinator entry already needed (`McpClients.codexToolTimeoutScript`, which `McpClientRegistration` calls for `isx`), and Pi's merges the key into the entry its add wrote.
 Both adds replace an entry whole, and every build registers every server again, so a dropped `call-timeout` leaves no key behind although the record names servers only.
+Where a stdio bridge carries the server, it adds no deadline of its own (docs/dev/MCP-ANTIGRAVITY-DELEGATION.md "MCP servers: a stdio bridge").
 Without the key no entry names a deadline, so each agent keeps its default, and no agent's global setting is ever changed for one server's sake.
 It is at most a day, what `isx` itself gets in Codex, and the loader refuses a value outside its bounds.
 What it gives up: past its own default, an agent no longer ends a hung call by itself.
