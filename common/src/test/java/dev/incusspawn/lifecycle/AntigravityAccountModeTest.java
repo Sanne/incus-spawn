@@ -14,7 +14,10 @@ import org.junit.jupiter.api.extension.ExtendWith;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -171,6 +174,44 @@ class AntigravityAccountModeTest {
         assertNull(new GeminiSetup().rebakeForAccount(Container.forBuildSteps(withoutAgy, NAME), "home"),
                 "Gemini CLI alone reads its key at launch: nothing to restart");
         verify(withoutAgy, never()).shellExec(eq(NAME), eq("sh"), eq("-c"), contains("isx-zz-antigravity.sh"));
+    }
+
+    /**
+     * A child built on a parent stamped {@code api-key} whose own layer installs agy for a Google
+     * account (#3300): the install already wrote that mode, so the build does not write it again,
+     * and still stamps it.
+     */
+    @Test
+    void aBuildWhoseSetupBakedTheModeDoesNotRederiveIt() throws Exception {
+        var gemini = new RecordingGemini();
+        var stamps = settle(gemini, Set.of(new dev.incusspawn.tool.AntigravitySetup().setupBakesIdentityOf()));
+        assertEquals(List.of(), gemini.rebaked);
+        assertEquals("google", stamps.get(Metadata.accountIdentityKey("gemini")));
+    }
+
+    /** A child that only inherits agy has nothing else to bring it to its own account. */
+    @Test
+    void aBuildThatOnlyInheritsAgyStillRederivesIt() throws Exception {
+        var gemini = new RecordingGemini();
+        var stamps = settle(gemini, Set.of());
+        assertEquals(List.of("home"), gemini.rebaked);
+        assertEquals("google", stamps.get(Metadata.accountIdentityKey("gemini")));
+    }
+
+    /** {@link BuildAccounts#settleIdentities} for a child pinned to the Google account, on a parent stamped api-key. */
+    private static Map<String, String> settle(RecordingGemini gemini, Set<String> bakedBySetup) throws Exception {
+        return BuildAccounts.settleIdentities(null, config(), Map.of("gemini", gemini), Map.of("gemini", "home"),
+                List.of(), Map.of("gemini", "api-key"), bakedBySetup, dev.incusspawn.util.Output.diagnosticsTo(w -> {}));
+    }
+
+    private static final class RecordingGemini extends GeminiSetup {
+        final List<String> rebaked = new ArrayList<>();
+
+        @Override
+        public String rebakeForAccount(Container container, String accountName) {
+            rebaked.add(accountName);
+            return null;
+        }
     }
 
     private static IncusClient stubIncus(boolean agyInstalled) {

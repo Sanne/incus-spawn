@@ -301,16 +301,22 @@ public final class BuildAccounts {
      * @param lacking   namespaces whose tool is in the image without its identity
      *                  ({@link dev.incusspawn.tool.ToolSetup#lacksBakedIdentity})
      * @param setups    tool setups keyed by namespace
+     * @param bakedBySetup namespaces a tool's install or reconfigure in this build already baked
+     *                  from the build's accounts ({@link dev.incusspawn.tool.ToolSetup#setupBakesIdentityOf}):
+     *                  the parent's stamp no longer describes the guest, so it asks for no
+     *                  re-derive (#3300). A namespace the guest lacks is re-derived all the same.
      */
     public static java.util.Set<String> toRederive(Map<String, String> wanted, Map<String, String> inherited,
                                                    java.util.Set<String> lacking,
-                                                   Map<String, dev.incusspawn.tool.ToolSetup> setups) {
+                                                   Map<String, dev.incusspawn.tool.ToolSetup> setups,
+                                                   java.util.Set<String> bakedBySetup) {
         var result = new java.util.LinkedHashSet<String>();
         wanted.forEach((namespace, identity) -> {
             var setup = setups.get(namespace);
             if (lacking.contains(namespace)) {
                 if (setup != null && setup.canRebakeForAccount()) result.add(namespace);
-            } else if (AccountSelection.needsRederive(setup, inherited.get(namespace), identity)) {
+            } else if (!bakedBySetup.contains(namespace)
+                    && AccountSelection.needsRederive(setup, inherited.get(namespace), identity)) {
                 result.add(namespace);
             }
         });
@@ -330,6 +336,7 @@ public final class BuildAccounts {
      * @param rederivable the namespaces to ask the guest about
      *                    ({@link AccountSelection#rederivableNamespaces})
      * @param inherited   the parent's stamps ({@link #inheritedIdentities})
+     * @param bakedBySetup the namespaces this build's tool setup already baked ({@link #toRederive})
      * @return the stamps the finished template gets
      */
     public static Map<String, String> settleIdentities(dev.incusspawn.incus.Container container,
@@ -338,6 +345,7 @@ public final class BuildAccounts {
                                                        Map<String, String> selection,
                                                        java.util.Collection<String> rederivable,
                                                        Map<String, String> inherited,
+                                                       java.util.Set<String> bakedBySetup,
                                                        Output out) {
         // Every namespace gets a say, not just the ones this template selected: the build baked
         // *some* auth mode either way, and a later swap has to be checked against it. A null
@@ -351,7 +359,7 @@ public final class BuildAccounts {
         }
         java.util.function.Function<String, String> accountFor = namespace ->
                 dev.incusspawn.config.AccountResolver.effectiveAccount(config, namespace, selection.get(namespace));
-        var rederived = toRederive(wanted, inherited, lacking, setups);
+        var rederived = toRederive(wanted, inherited, lacking, setups, bakedBySetup);
         rederived.forEach(namespace -> {
             var account = accountFor.apply(namespace);
             out.stepStart(format("Updating %s identity for account '%s'", line(namespace), line(account)));

@@ -326,6 +326,15 @@ public interface ToolSetup {
     default boolean rederivesWhenUnstamped() { return false; }
 
     /**
+     * The namespace whose re-derive this tool's {@code install} and {@code reconfigure} already
+     * do in full, from the account selection they are handed, or null. A build that ran either
+     * then skips that namespace's re-derive, which would write the same files again (#3300).
+     * The namespace's owner is asked to re-derive, but it may be another tool that writes the
+     * files: agy's mode is the {@code gemini} identity.
+     */
+    default String setupBakesIdentityOf() { return null; }
+
+    /**
      * Bring an already-built instance in line with a different account, re-deriving whatever
      * {@link #bakedAccountIdentity} describes. Only called when
      * {@link #canRebakeForAccount()} is true.

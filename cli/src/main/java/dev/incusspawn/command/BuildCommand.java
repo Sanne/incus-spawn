@@ -1893,11 +1893,11 @@ public class BuildCommand extends BaseCommand {
         // Install hooks can authenticate (gh derives the Git identity here). A login must already
         // see each tool's placeholder, so the delivered proof profile can replace it.
         writeEnvFile(container, imageDef, defs, allTools, canonicalName);
-        runToolSetup(container, toolResolution, accountSelection);
+        var bakedBySetup = runToolSetup(container, toolResolution, accountSelection);
         // After tool setup, not before: a parent without gh still carries a GitHub stamp, and
         // writing an identity first would create the .gitconfig whose absence is how gh's setup
         // knows to write its git defaults.
-        var identityStamps = settleIdentities(container, imageDef, defs, started.inheritedIdentities());
+        var identityStamps = settleIdentities(container, imageDef, defs, started.inheritedIdentities(), bakedBySetup);
         verifyTools(container, toolResolution.effective());
         var trust = new GuestProvisioning.TrustBinding(container);
         // Before the repos' primes, which may use a JDK this layer just installed.
@@ -2175,6 +2175,7 @@ public class BuildCommand extends BaseCommand {
         var chain = ImageDef.chain(imageDef, defs);
 
         List<ResolvedTool> allTools = List.of();
+        var bakedBySetup = new java.util.LinkedHashSet<String>();
         var projectTools = SkillInstaller.ProjectTools.of(toolDefLoader);
         var trust = new GuestProvisioning.TrustBinding(container);
         for (var layer : chain) {
@@ -2188,7 +2189,7 @@ public class BuildCommand extends BaseCommand {
 
             allTools = mergeTools(allTools, toolResolution.effective());
             writeEnvFile(container, imageDef, defs, allTools, canonicalName);
-            runToolSetup(container, toolResolution, ImageDef.resolveAccounts(imageDef, defs));
+            bakedBySetup.addAll(runToolSetup(container, toolResolution, ImageDef.resolveAccounts(imageDef, defs)));
             maskServices(container, layer);
             installSkills(container, layer, defs, toolResolution.effective(), projectTools);
             // Before the layer's primes, which may use a JDK its tools just installed, run
@@ -2199,7 +2200,7 @@ public class BuildCommand extends BaseCommand {
         updateClaudeJsonTrust(container, imageDef, defs);
         updateCodexTrust(container, imageDef, defs);
         updateAntigravityTrust(container, imageDef, defs);
-        var identityStamps = settleIdentities(container, imageDef, defs, started.inheritedIdentities());
+        var identityStamps = settleIdentities(container, imageDef, defs, started.inheritedIdentities(), bakedBySetup);
         // The last layer's env file already holds every tool: nothing since changed what it writes
         GuestProvisioning.verifyTools(container, allTools, true);
         // As in buildFromParent: once, over every layer's tools, after every layer's repos.
@@ -2755,15 +2756,17 @@ public class BuildCommand extends BaseCommand {
      * branches. A failure to re-derive fails the build rather than produce a template whose
      * stamp lies.
      *
+     * @param bakedBySetup the namespaces a tool's install or reconfigure in this build already
+     *                     baked from its accounts ({@link GuestProvisioning#runToolSetup})
      * @return the stamps {@link #putBuildVersion} adds to the template's metadata once the build is done
      */
     private Map<String, String> settleIdentities(Container container, ImageDef imageDef, Map<String, ImageDef> defs,
-                                                 Map<String, String> inherited) {
+                                                 Map<String, String> inherited, java.util.Set<String> bakedBySetup) {
         var config = SpawnConfig.load();
         var setups = AccountSelection.namespaceSetups(config, toolDefLoader);
         var rederivable = AccountSelection.rederivableNamespaces(imageDef, defs, toolDefLoader.allToolSetups(), setups);
         var stamps = BuildAccounts.settleIdentities(container, config, setups, ImageDef.resolveAccounts(imageDef, defs),
-                rederivable, inherited, BuildOutput.bound());
+                rederivable, inherited, bakedBySetup, BuildOutput.bound());
         var gitHub = dev.incusspawn.config.AccountResolver.usableAccountNames(config, dev.incusspawn.tool.GhSetup.NAMESPACE).isEmpty()
                 ? AgentGitIdentity.GitHub.NONE
                 : rederivable.contains(dev.incusspawn.tool.GhSetup.NAMESPACE) ? AgentGitIdentity.GitHub.INSTALLED

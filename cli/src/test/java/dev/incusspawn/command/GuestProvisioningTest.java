@@ -1158,13 +1158,17 @@ class GuestProvisioningTest {
             @Override public void reconfigure(Container c, Map<String, String> params, Map<String, String> accounts) {
                 seen.add(accounts);
             }
+            @Override public String setupBakesIdentityOf() { return "gemini"; }
         };
         var resolution = new BuildTools.ToolResolution(
                 List.of(new BuildTools.ResolvedTool("agy", agy, Map.of(), true)), List.of(), List.of());
 
-        RecordingOutput.during(() -> GuestProvisioning.runToolSetup(container, resolution, Map.of("gemini", "home")));
+        var baked = new java.util.ArrayList<java.util.Set<String>>();
+        RecordingOutput.during(() -> baked.add(GuestProvisioning.runToolSetup(container, resolution, Map.of("gemini", "home"))));
 
         assertEquals(List.of(Map.of("gemini", "home")), seen);
+        // So the build does not re-derive what the reconfigure just wrote (#3300)
+        assertEquals(List.of(java.util.Set.of("gemini")), baked);
     }
 
     // --- Shared DNF cache volume: VM mount, teardown, and the cleanup guard ---

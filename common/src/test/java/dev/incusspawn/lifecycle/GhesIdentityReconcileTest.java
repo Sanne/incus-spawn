@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -51,7 +52,7 @@ class GhesIdentityReconcileTest {
         ghes.lacks = true;
         var warnings = new ArrayList<String>();
         var stamps = BuildAccounts.settleIdentities(null, new SpawnConfig(), Map.of(NS, ghes), Map.of(), List.of(NS),
-                Map.of(), Output.diagnosticsTo(warnings::add));
+                Map.of(), Set.of(), Output.diagnosticsTo(warnings::add));
         assertEquals(Metadata.ACCOUNT_IDENTITY_NONE, stamps.get(Metadata.accountIdentityKey(NS)));
         assertEquals(List.of(), warnings, "nothing to say: no account was asked for");
         assertEquals(List.of(), ghes.rebaked);

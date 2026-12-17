@@ -358,6 +358,10 @@ public class AntigravitySetup implements ToolSetup {
         configure(c, googleSignIn(accountSelection));
     }
 
+    /** Both hooks run {@link #configure} for the build's account, which is all the gemini re-derive does. */
+    @Override
+    public String setupBakesIdentityOf() { return GeminiSetup.NAMESPACE; }
+
     /** Whether the build's {@code gemini} account is a Google sign-in, so agy runs in that mode. */
     static boolean googleSignIn(Map<String, String> accountSelection) {
         return GeminiSetup.selectsGoogleAccount(SpawnConfig.load(), accountSelection);
