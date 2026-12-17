@@ -106,8 +106,8 @@
           <button class="tab-btn" data-tab="linux">Other</button>
         </div>
         <div class="tab-panel active" id="tab-fedora">
-          <pre><code>sudo dnf copr enable sanne/incus-spawn
-sudo rpm --import https://download.copr.fedorainfracloud.org/results/sanne/incus-spawn/pubkey.gpg
+          <pre><code>sudo dnf install -y 'dnf5-command(copr)'   # on RHEL 9: 'dnf-command(copr)'
+sudo dnf copr enable sanne/incus-spawn
 sudo dnf install incus-spawn</code></pre>
         </div>
         <div class="tab-panel" id="tab-ubuntu">
@@ -139,7 +139,8 @@ sudo apt update &amp;&amp; sudo apt install incus-spawn</code></pre>
 
       <div class="os-group" data-os-group="jbang">
         <div class="tab-panel active" id="tab-jbang">
-          <code>jbang app install isx@Sanne/incus-spawn<br>jbang app install isx-proxy@Sanne/incus-spawn</code>
+          <pre><code>jbang app install isx@Sanne/incus-spawn
+jbang app install isx-proxy@Sanne/incus-spawn</code></pre>
         </div>
       </div>
     </div>
@@ -232,7 +233,7 @@ sudo apt update &amp;&amp; sudo apt install incus-spawn</code></pre>
         one with one command.
       </p>
     </div>
-    <div class="cast-frame"><div class="cast-title">isx · copy-on-write branches</div><div class="term-static"><pre><code><span class="t-hi">tpl-java</span>  <span class="t-dim">(stopped template, ~2GB)</span>
+    <div class="cast-frame"><div class="cast-title">isx · copy-on-write branches</div><div class="term-static"><pre><code><span class="t-hi">tpl-agent</span>  <span class="t-dim">(stopped template, ~2GB)</span>
   &#9500;&#9472;&#9472; <span class="t-ok">fix-nasty-bug</span>    <span class="t-dim">(running, uses ~50MB extra)</span>
   &#9500;&#9472;&#9472; <span class="t-ok">review-pr-423</span>    <span class="t-dim">(running, uses ~30MB extra)</span>
   &#9492;&#9472;&#9472; experiment       <span class="t-dim">(stopped, uses ~10MB extra)</span></code></pre></div></div>

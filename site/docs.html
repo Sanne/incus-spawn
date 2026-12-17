@@ -89,6 +89,26 @@
       if (match) activateTab(tabs, match);
     }
   });
+
+  function activateForHash() {
+    var id;
+    try { id = decodeURIComponent(location.hash.slice(1)); } catch (e) { return; }
+    if (!id) return;
+    var target = document.getElementById(id);
+    if (!target) return;
+    var panel = target.closest('.tab-panel');
+    if (!panel) return;
+    var tabs = panel.closest('.docs-tabs');
+    if (!tabs) return;
+    var btn = tabs.querySelector('.tab-btn[data-tab="' + panel.dataset.tabPanel + '"]');
+    if (btn) {
+      activateTab(tabs, btn);
+      (target === panel ? tabs : target).scrollIntoView();
+    }
+  }
+
+  activateForHash();
+  window.addEventListener('hashchange', activateForHash);
 })();
 </script>
 

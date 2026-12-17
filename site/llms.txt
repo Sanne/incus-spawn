@@ -22,6 +22,7 @@ If a person asked you to install isx and set it up, follow [Install with your ag
   | Pi | `pi` |
   | opencode | `opencode` |
   | Gemini CLI | `gemini-cli` |
+  | Antigravity CLI | `antigravity` |
   | Bob Shell | `bob` |
   | GitHub Copilot CLI | `copilot` |
 
@@ -70,7 +71,7 @@ Each guide is one task, from an installed isx to a working result.
 - [Branching](https://isx.run/docs#branching): creating machines from templates, network modes, and fetching an agent's commits
 - [Installation](https://isx.run/docs#installation): platforms, updating and uninstalling
 - [Templates](https://isx.run/docs/templates): defining, building and rebuilding templates
-- [Agents](https://isx.run/docs/agents): Claude Code, Codex CLI, Pi, opencode, Gemini CLI, Bob Shell and GitHub Copilot CLI, agent skills and environment notes
+- [Agents](https://isx.run/docs/agents): Claude Code, Codex CLI, Pi, opencode, Gemini CLI, Antigravity CLI, Bob Shell and GitHub Copilot CLI, agent skills and environment notes
 - [Tools](https://isx.run/docs/tools): built-in tools, and adding your own with YAML definitions
 - [Configuration](https://isx.run/docs/configuration): files, credential accounts (several per service, chosen per instance), exposed host ports for a service on your host such as Ollama, and caching
 - [GitHub accounts for agents](https://isx.run/docs/github): how an agent's own GitHub account works on your repositories, through a fork, an organization or collaborator access, and what the token can do in each
