@@ -53,7 +53,8 @@
   </script>
   <link rel="canonical" href="https://isx.run/">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <meta name="theme-color" content="#0b0d10">
+  <meta name="theme-color" content="#0b0d10" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)">
   <!-- The player's styles only matter for the casts, not the first paint: load them
        without blocking, but before style.css so the site's player theme still wins. -->
   <link rel="stylesheet" href="vendor/asciinema-player-3.13.5.css" media="print" onload="this.media='all'">
@@ -64,6 +65,7 @@
   <link rel="preload" href="vendor/fonts/jetbrains-mono-v24-core.woff2" as="font" type="font/woff2" crossorigin>
 </head>
 <body>
+<a class="skip-link" href="#main">Skip to content</a>
 <nav class="site-nav">
   <div class="nav-inner">
     <a class="logo" href="./"><span class="logo-mark" aria-hidden="true">&gt;_</span>isx</a>
@@ -77,7 +79,7 @@
   </div>
 </nav>
 
-<header class="hero">
+<header class="hero" id="main">
   <div class="hero-bg" aria-hidden="true"></div>
   <div class="hero-inner">
     <p class="eyebrow-pill"><span class="dot"></span>Open source &middot; Linux &amp; macOS &middot; runs locally</p>
@@ -93,54 +95,54 @@
 
     <div class="install-tabs" id="install">
       <div class="install-head">
-        <div class="tab-buttons os-tabs">
-          <button class="tab-btn active" data-os="linux">Linux</button>
-          <button class="tab-btn" data-os="macos">macOS</button>
-          <button class="tab-btn" data-os="jbang">JBang</button>
+        <div class="tab-buttons os-tabs" role="tablist" aria-label="Operating system">
+          <button type="button" class="tab-btn active" role="tab" aria-selected="true" aria-controls="os-linux" data-os="linux">Linux</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="os-macos" data-os="macos">macOS</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="os-jbang" data-os="jbang">JBang</button>
         </div>
       </div>
 
-      <div class="os-group active" data-os-group="linux">
-        <div class="tab-buttons sub-tabs">
-          <button class="tab-btn active" data-tab="fedora">Fedora / RHEL</button>
-          <button class="tab-btn" data-tab="ubuntu">Ubuntu / Debian</button>
-          <!-- <button class="tab-btn" data-tab="arch">Arch</button> -->
-          <button class="tab-btn" data-tab="linux">Other</button>
+      <div class="os-group active" id="os-linux" role="tabpanel" data-os-group="linux">
+        <div class="tab-buttons sub-tabs" role="tablist" aria-label="Linux distribution">
+          <button type="button" class="tab-btn active" role="tab" aria-selected="true" aria-controls="tab-fedora" data-tab="fedora">Fedora / RHEL</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="tab-ubuntu" data-tab="ubuntu">Ubuntu / Debian</button>
+          <!-- <button type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="tab-arch" data-tab="arch">Arch</button> -->
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="tab-linux" data-tab="linux">Other</button>
         </div>
-        <div class="tab-panel active" id="tab-fedora">
+        <div class="tab-panel active" id="tab-fedora" role="tabpanel">
           <pre><code>sudo dnf install -y 'dnf5-command(copr)'   # on RHEL 9: 'dnf-command(copr)'
 sudo dnf copr enable sanne/incus-spawn
 sudo dnf install incus-spawn</code></pre>
         </div>
-        <div class="tab-panel" id="tab-ubuntu">
+        <div class="tab-panel" id="tab-ubuntu" role="tabpanel">
           <pre><code>curl -fsSL https://sanne.github.io/isx-apt-releases/public.gpg | sudo gpg --yes --dearmor -o /usr/share/keyrings/incus-spawn.gpg
 sudo rm -f /etc/apt/sources.list.d/incus-spawn.list
 curl -fsSL https://sanne.github.io/isx-apt-releases/incus-spawn.sources | sudo tee /etc/apt/sources.list.d/incus-spawn.sources &gt;/dev/null
 sudo apt update &amp;&amp; sudo apt install incus-spawn</code></pre>
         </div>
-        <!-- <div class="tab-panel" id="tab-arch">
+        <!-- <div class="tab-panel" id="tab-arch" role="tabpanel">
           <code>yay -S incus-spawn</code>
         </div> -->
-        <div class="tab-panel" id="tab-linux">
+        <div class="tab-panel" id="tab-linux" role="tabpanel">
           <code>curl -fsSL https://isx.run | sh</code>
         </div>
       </div>
 
-      <div class="os-group" data-os-group="macos">
-        <!-- <div class="tab-buttons sub-tabs">
-          <button class="tab-btn active" data-tab="brew">Homebrew</button>
-          <button class="tab-btn" data-tab="nix">Nix</button>
+      <div class="os-group" id="os-macos" role="tabpanel" data-os-group="macos">
+        <!-- <div class="tab-buttons sub-tabs" role="tablist" aria-label="macOS package manager">
+          <button type="button" class="tab-btn active" role="tab" aria-selected="true" aria-controls="tab-brew" data-tab="brew">Homebrew</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="tab-nix" data-tab="nix">Nix</button>
         </div> -->
-        <div class="tab-panel active" id="tab-brew">
+        <div class="tab-panel active" id="tab-brew" role="tabpanel">
           <code>brew install Sanne/tap/incus-spawn</code>
         </div>
-        <!-- <div class="tab-panel" id="tab-nix">
+        <!-- <div class="tab-panel" id="tab-nix" role="tabpanel">
           <code>nix profile install github:Sanne/incus-spawn</code>
         </div> -->
       </div>
 
-      <div class="os-group" data-os-group="jbang">
-        <div class="tab-panel active" id="tab-jbang">
+      <div class="os-group" id="os-jbang" role="tabpanel" data-os-group="jbang">
+        <div class="tab-panel active" id="tab-jbang" role="tabpanel">
           <pre><code>jbang app install isx@Sanne/incus-spawn
 jbang app install isx-proxy@Sanne/incus-spawn</code></pre>
         </div>
@@ -388,26 +390,60 @@ jbang app install isx-proxy@Sanne/incus-spawn</code></pre>
   }
 
   function activateOS(os) {
-    document.querySelectorAll('.os-tabs .tab-btn').forEach(function(b) { b.classList.remove('active'); });
+    document.querySelectorAll('.os-tabs .tab-btn').forEach(function(b) {
+      b.classList.remove('active');
+      b.setAttribute('aria-selected', 'false');
+    });
     document.querySelectorAll('.os-group').forEach(function(g) { g.classList.remove('active'); });
     var btn = document.querySelector('.os-tabs .tab-btn[data-os="' + os + '"]');
-    if (btn) btn.classList.add('active');
+    if (btn) {
+      btn.classList.add('active');
+      btn.setAttribute('aria-selected', 'true');
+    }
     var group = document.querySelector('.os-group[data-os-group="' + os + '"]');
     if (group) group.classList.add('active');
+  }
+
+  function activateSub(btn) {
+    var group = btn.closest('.os-group');
+    group.querySelectorAll('.sub-tabs .tab-btn').forEach(function(b) {
+      b.classList.remove('active');
+      b.setAttribute('aria-selected', 'false');
+    });
+    group.querySelectorAll('.tab-panel').forEach(function(p) { p.classList.remove('active'); });
+    btn.classList.add('active');
+    btn.setAttribute('aria-selected', 'true');
+    group.querySelector('#tab-' + btn.dataset.tab).classList.add('active');
+  }
+
+  function bindTabKeys(list, activate) {
+    var btns = Array.prototype.slice.call(list.querySelectorAll('[role="tab"]'));
+    list.addEventListener('keydown', function(e) {
+      var i = btns.indexOf(document.activeElement);
+      if (i < 0) return;
+      var next = i;
+      if (e.key === 'ArrowRight') next = (i + 1) % btns.length;
+      else if (e.key === 'ArrowLeft') next = (i - 1 + btns.length) % btns.length;
+      else if (e.key === 'Home') next = 0;
+      else if (e.key === 'End') next = btns.length - 1;
+      else return;
+      e.preventDefault();
+      btns[next].focus();
+      activate(btns[next]);
+    });
   }
 
   document.querySelectorAll('.os-tabs .tab-btn').forEach(function(btn) {
     btn.addEventListener('click', function() { activateOS(btn.dataset.os); });
   });
+  var osList = document.querySelector('.os-tabs');
+  if (osList) bindTabKeys(osList, function(b) { activateOS(b.dataset.os); });
 
-  document.querySelectorAll('.sub-tabs .tab-btn').forEach(function(btn) {
-    btn.addEventListener('click', function() {
-      var group = btn.closest('.os-group');
-      group.querySelectorAll('.sub-tabs .tab-btn').forEach(function(b) { b.classList.remove('active'); });
-      group.querySelectorAll('.tab-panel').forEach(function(p) { p.classList.remove('active'); });
-      btn.classList.add('active');
-      group.querySelector('#tab-' + btn.dataset.tab).classList.add('active');
+  document.querySelectorAll('.sub-tabs').forEach(function(sub) {
+    sub.querySelectorAll('.tab-btn').forEach(function(btn) {
+      btn.addEventListener('click', function() { activateSub(btn); });
     });
+    bindTabKeys(sub, activateSub);
   });
 
   activateOS(detectOS());
@@ -450,8 +486,10 @@ document.addEventListener("DOMContentLoaded", function () {
       poster: opts.poster, loop: !!opts.loop, autoPlay: !!opts.autoPlay
     });
     if (!opts.loop) {
-      var card = document.createElement("div");
+      var card = document.createElement("button");
+      card.type = "button";
       card.className = "endcard";
+      card.setAttribute("aria-label", "Replay demo");
       card.innerHTML = "<span>&#8718;&nbsp; demo finished · click to replay</span>";
       box.appendChild(card);
       player.addEventListener("ended", function () { box.classList.add("done"); });

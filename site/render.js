@@ -327,13 +327,13 @@ function tabs(body, consumedIds) {
     // Any content before the first heading (intro text)
     let html = match.slice(match.indexOf('-->') + 3, found[0].start).trim();
     html += '<div class="docs-tabs" data-tabs="os">';
-    html += '<div class="tab-buttons">';
+    html += '<div class="tab-buttons" role="tablist" aria-label="Platform">';
     found.forEach((tab, i) => {
-      html += '<button class="tab-btn' + (i === 0 ? ' active' : '') + '" data-tab="' + i + '" data-os="' + tab.os + '">' + escape(tab.text) + '</button>';
+      html += '<button type="button" class="tab-btn' + (i === 0 ? ' active' : '') + '" role="tab" aria-selected="' + (i === 0 ? 'true' : 'false') + '" aria-controls="' + tab.id + '" data-tab="' + i + '" data-os="' + tab.os + '">' + escape(tab.text) + '</button>';
     });
     html += '</div>';
     found.forEach((tab, i) => {
-      html += '<div class="tab-panel' + (i === 0 ? ' active' : '') + '" data-tab-panel="' + i + '" id="' + tab.id + '">' + tab.content + '</div>';
+      html += '<div class="tab-panel' + (i === 0 ? ' active' : '') + '" role="tabpanel" data-tab-panel="' + i + '" id="' + tab.id + '">' + tab.content + '</div>';
     });
     html += '</div>';
     return html;
