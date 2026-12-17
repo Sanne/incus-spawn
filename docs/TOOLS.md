@@ -1074,6 +1074,7 @@ mcp:
   - name: my-remote
     url: https://mcp.example.com/mcp
     bearer-token-env: MY_REMOTE_TOKEN
+    call-timeout: 30m
 ```
 
 A server is either a stdio `command` with an optional `env`, or an `https://` `url`.
@@ -1095,6 +1096,15 @@ Its name holds `${servers.label}`, and its URL starts with `https://${servers.ho
 
 The build registers one server for each host the proxy serves, so a skipped host gets no server.
 A server added to `config.yaml` reaches an agent at the next template build.
+
+Each agent gives up on a call to a server after its own default time, which differs between agents.
+Codex, for one, ends any call after a few minutes, even while the server reports progress.
+
+`call-timeout` sets how long every agent waits for one call to this server: a whole number with one unit (`90s`, `30m`, `2h`, `1d`), at most a day.
+Without it, each agent keeps its default.
+
+The longer the timeout, the longer a call that hangs keeps its agent waiting, unless the user cancels it.
+Some agents also apply this time to starting the server and listing its tools.
 
 A tool whose `env` names a credential is refused, so no credential is written into any agent's config.
 The name `isx` is reserved for isx's own server.
