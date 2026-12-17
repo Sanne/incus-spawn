@@ -1,5 +1,6 @@
 package dev.incusspawn.lifecycle;
 
+import dev.incusspawn.util.HostFile;
 import dev.incusspawn.config.Jjq;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.Metadata;
@@ -345,7 +346,7 @@ public final class HerdrIntegration implements HostIntegration {
                 // of that name must not be taken as already added (review of #1823)
                 var orphan = orphans().resolve(id);
                 IntegrationRecord.write(orphan, name + "\n");
-                Files.deleteIfExists(record);
+                HostFile.delete(record).under(records.get()).ifPresent();
                 out.warn(format("Could not remove %s from herdr: herdr is not on the PATH.", shown),
                         format("Remove it yourself: herdr machine remove %s", line(id)));
                 return false;
@@ -360,7 +361,7 @@ public final class HerdrIntegration implements HostIntegration {
                 }
                 removedMachine = true;
             }
-            Files.deleteIfExists(record);
+            HostFile.delete(record).under(records.get()).ifPresent();
             return removedMachine;
         } catch (IOException | RuntimeException e) {
             if (removedMachine) {
@@ -392,7 +393,7 @@ public final class HerdrIntegration implements HostIntegration {
                 var id = orphan.getFileName().toString();
                 if (!HERDR_ID_PATTERN.matcher(id).matches()) continue;
                 if (listed(id) && !host.run(QUICK, List.of(TOOL, "machine", "remove", id)).ok()) continue;
-                Files.deleteIfExists(orphan);
+                HostFile.delete(orphan).under(records.get()).ifPresent();
             }
         } catch (IOException | RuntimeException e) {
             out.warn(format("Could not remove earlier instances' machines from herdr: %s", TerminalText.lines(e.getMessage())));

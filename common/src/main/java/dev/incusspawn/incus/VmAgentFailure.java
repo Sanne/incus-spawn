@@ -1,5 +1,6 @@
 package dev.incusspawn.incus;
 
+import dev.incusspawn.util.HostFile;
 import dev.incusspawn.Environment;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.OutputFormat;
@@ -95,7 +96,7 @@ public final class VmAgentFailure {
                 Files.createDirectories(dir.getParent());
                 if (!Files.isDirectory(dir)) Files.createDirectory(dir,
                         PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
-                Files.deleteIfExists(file);
+                HostFile.delete(file).insideOwnDirectory().ifPresent();
                 Files.createFile(file,
                         PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
             } else {

@@ -1,5 +1,6 @@
 package dev.incusspawn.lifecycle;
 
+import dev.incusspawn.util.HostFile;
 import dev.incusspawn.config.Jjq;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.Metadata;
@@ -279,7 +280,7 @@ public final class HcIntegration implements HostIntegration {
                 // of that name must not be taken as already added (review of #1823)
                 var orphan = orphans().resolve(id + "." + name);
                 IntegrationRecord.write(orphan, "");
-                Files.deleteIfExists(record);
+                HostFile.delete(record).under(records.get()).ifPresent();
                 out.warn(format("Could not remove %s from hc: hc is not on the PATH.", shown),
                         format("Remove it yourself: hc machine rm %s", shown));
                 return false;
@@ -297,7 +298,7 @@ public final class HcIntegration implements HostIntegration {
                     removedMachine = true;
                 }
             }
-            Files.deleteIfExists(record);
+            HostFile.delete(record).under(records.get()).ifPresent();
             return removedMachine;
         } catch (IOException | RuntimeException e) {
             if (removedMachine) {
@@ -334,7 +335,7 @@ public final class HcIntegration implements HostIntegration {
                 if (!parts.matches()) continue;
                 var current = listedName(machines, parts.group(1), parts.group(2));
                 if (current != null && !host.run(QUICK, List.of(HC, "machine", "rm", current, "--json")).ok()) continue;
-                Files.deleteIfExists(orphan);
+                HostFile.delete(orphan).under(records.get()).ifPresent();
             }
         } catch (IOException | RuntimeException e) {
             out.warn(format("Could not remove earlier instances' machines from hc: %s", lines(e.getMessage())));

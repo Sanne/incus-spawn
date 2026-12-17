@@ -1,5 +1,6 @@
 package dev.incusspawn.tui;
 
+import dev.incusspawn.util.HostFile;
 import dev.incusspawn.Environment;
 
 import java.io.IOException;
@@ -224,7 +225,7 @@ public class FlockInstanceLockManager implements InstanceLockManager {
                 try {
                     withGlobalLock(() -> {
                         releaseHeld(expected);
-                        Files.deleteIfExists(lockDir.resolve(instanceName + ".lock"));
+                        HostFile.delete(lockDir.resolve(instanceName + ".lock")).under(lockDir).ifPresent();
                         return null;
                     });
                 } catch (IOException ignored) {

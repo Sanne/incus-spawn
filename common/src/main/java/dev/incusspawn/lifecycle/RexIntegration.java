@@ -1,5 +1,6 @@
 package dev.incusspawn.lifecycle;
 
+import dev.incusspawn.util.HostFile;
 import dev.incusspawn.config.Jjq;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.Metadata;
@@ -200,7 +201,7 @@ public final class RexIntegration implements HostIntegration {
                 // of that name must not be taken as already added
                 var orphan = orphans().resolve(id.substring("host:".length()));
                 IntegrationRecord.write(orphan, name + "\n");
-                Files.deleteIfExists(record);
+                HostFile.delete(record).under(records.get()).ifPresent();
                 out.warn(format("Could not remove %s from Rex: %s", shown, host.onPath(TOOL)
                                 ? literal("the rex on the PATH did not answer as Superlogical's Rex.") : literal("Superlogical's rex is not on the PATH.")),
                         format("Remove it yourself: rex hosts remove %s", shown));
@@ -219,7 +220,7 @@ public final class RexIntegration implements HostIntegration {
                     removedHost = true;
                 }
             }
-            Files.deleteIfExists(record);
+            HostFile.delete(record).under(records.get()).ifPresent();
             return removedHost;
         } catch (IOException | RuntimeException e) {
             if (removedHost) {
@@ -250,7 +251,7 @@ public final class RexIntegration implements HostIntegration {
             for (var orphan : orphaned) {
                 var label = labelOf(hosts, "host:" + orphan.getFileName());
                 if (label != null && !rex("hosts", "remove", "--", label).ok()) continue;
-                Files.deleteIfExists(orphan);
+                HostFile.delete(orphan).under(records.get()).ifPresent();
             }
         } catch (IOException | RuntimeException e) {
             out.warn(format("Could not remove earlier instances' hosts from Rex: %s", lines(e.getMessage())));

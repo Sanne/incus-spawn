@@ -145,7 +145,7 @@ public final class HostRouteSecret {
         try {
             return OwnDirectory.uidOf(probe);
         } finally {
-            Files.deleteIfExists(probe);
+            HostFile.delete(probe).madeHere().ifPresent();
         }
     }
 
@@ -213,7 +213,7 @@ public final class HostRouteSecret {
             for (var entry : entries) {
                 try {
                     if (Files.getLastModifiedTime(entry, LinkOption.NOFOLLOW_LINKS).toMillis() < cutoff) {
-                        Files.deleteIfExists(entry);
+                        HostFile.delete(entry).under(dir).ifPresent();
                     }
                 } catch (java.nio.file.NoSuchFileException completed) {
                     // Another creator removed its temporary between the listing and this stat.

@@ -1,5 +1,6 @@
 package dev.incusspawn.proxy;
 
+import dev.incusspawn.util.HostFile;
 import dev.incusspawn.Environment;
 import dev.incusspawn.util.RollingLog;
 import io.hyperfoil.tools.jjq.value.JqObject;
@@ -338,7 +339,7 @@ final class EventLog implements AutoCloseable {
                 // Gone before anything moves: one that survived a failed move would be folded next time, counted twice.
                 // Counted only once it is gone, so a delete that fails does not count the same lines again later
                 long lost = lines(oldest);
-                Files.delete(oldest);
+                HostFile.delete(oldest).under(file.getParent()).ifPresent();
                 foldFailures = 0;
                 dropped.addAndGet(lost);
             }
