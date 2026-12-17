@@ -57,7 +57,7 @@ public final class McpClientRegistration {
     /** Claude Code's user-scope config, where the entry lives. */
     static final String CLAUDE_CONFIG = ClaudeSetup.CLAUDE_JSON_PATH;
     /** Pi's user-level MCP config, where its entry lives. */
-    static final String PI_CONFIG = AGENT_HOME + "/.pi/agent/mcp.json";
+    static final String PI_CONFIG = dev.incusspawn.tool.PiSetup.MCP_CONFIG_PATH;
     /** opencode's global config, which {@code OpencodeSetup} writes and its {@code mcp} section is in. */
     static final String OPENCODE_CONFIG = AGENT_HOME + "/.config/opencode/opencode.json";
     /** Antigravity CLI's MCP config, which {@code mcpServers} is in. */

@@ -4,6 +4,7 @@ import dev.incusspawn.config.Jjq;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusException;
 import io.hyperfoil.tools.jjq.value.JqArray;
+import io.hyperfoil.tools.jjq.value.JqNumber;
 import io.hyperfoil.tools.jjq.value.JqObject;
 import io.hyperfoil.tools.jjq.value.JqValues;
 
@@ -43,9 +44,12 @@ public final class McpClients {
         }
     };
 
-    /** The entry {@code claude mcp add-json} takes for {@code server}. */
+    /**
+     * The entry {@code claude mcp add-json} takes for {@code server}, its call timeout as
+     * {@code timeout} in milliseconds, which overrides {@code MCP_TOOL_TIMEOUT} for this server.
+     */
     static String claudeJson(McpServer server) {
-        var json = JqObject.builder(4);
+        var json = JqObject.builder(5);
         if (server.stdio()) {
             var args = JqArray.arrayBuilder();
             server.command().subList(1, server.command().size()).forEach(args::add);
@@ -60,6 +64,7 @@ public final class McpClients {
                         + server.bearerTokenEnv() + "\"");
             }
         }
+        millisTimeout(json, server, "timeout");
         return json.build().toJsonString();
     }
 
@@ -145,7 +150,39 @@ public final class McpClients {
         @Override public String removeScript(String name) {
             return "{ pi mcp remove " + Container.shellQuote(name) + " >/dev/null 2>&1 || true; }";
         }
+
+        /** The adds, then the call timeouts, which {@code pi mcp add} has no option for, merged into the entries it wrote. */
+        @Override public void apply(Container container, List<McpServer> servers, List<String> stale) {
+            McpClient.super.apply(container, servers, stale);
+            var timed = servers.stream().filter(server -> server.callTimeout() != null).toList();
+            if (timed.isEmpty()) return;
+            var read = container.exec("cat", PiSetup.MCP_CONFIG_PATH);
+            if (!read.success()) {
+                throw new IncusException("Could not read " + PiSetup.MCP_CONFIG_PATH + " to set Pi's MCP call timeouts");
+            }
+            container.writeFile(PiSetup.MCP_CONFIG_PATH, piTimeouts(read.stdout(), timed));
+            container.chown(PiSetup.MCP_CONFIG_PATH, "agentuser:agentuser");
+        }
     };
+
+    /**
+     * {@code config}, Pi's {@code mcp.json}, with each of {@code servers}' call timeout as its
+     * entry's {@code timeout}, in seconds. {@code pi mcp add} replaces an entry whole, so a server
+     * whose timeout was dropped needs no edit: its add already took the key out.
+     */
+    static String piTimeouts(String config, List<McpServer> servers) {
+        if (!(Jjq.parseForeign(config, PiSetup.MCP_CONFIG_PATH) instanceof JqObject root)
+                || !(root.get("mcpServers") instanceof JqObject mcp)) {
+            throw new IncusException(PiSetup.MCP_CONFIG_PATH + " has no mcpServers object");
+        }
+        for (var server : servers) {
+            if (!(mcp.get(server.name()) instanceof JqObject entry)) {
+                throw new IncusException(PiSetup.MCP_CONFIG_PATH + " has no entry for " + server.name());
+            }
+            mcp = mcp.with(server.name(), entry.with("timeout", JqNumber.of(server.callTimeout().toSeconds())));
+        }
+        return JqValues.toPrettyJsonString(root.with("mcpServers", mcp)) + "\n";
+    }
 
     /**
      * opencode: its entries merged into the {@code mcp} object of the user config isx writes, in
@@ -208,13 +245,14 @@ public final class McpClients {
      * variable opened by {@code variableOpening}.
      */
     private static JqObject geminiForm(McpServer server, String urlKey, String variableOpening) {
-        var entry = JqObject.builder(4);
+        var entry = JqObject.builder(5);
         if (server.stdio()) {
             stdio(entry, server);
         } else {
             entry.put(urlKey, server.url());
             bearerHeader(entry, server, variableOpening);
         }
+        millisTimeout(entry, server, "timeout");
         return entry.build();
     }
 
@@ -230,7 +268,7 @@ public final class McpClients {
             jsonFile("antigravity", AntigravitySetup.MCP_CONFIG_PATH, true, McpClients::antigravityEntry));
 
     static JqObject antigravityEntry(McpServer server) {
-        var entry = JqObject.builder(4);
+        var entry = JqObject.builder(5);
         if (server.stdio()) {
             stdio(entry, server);
         } else if (server.bearerTokenEnv() != null) {
@@ -240,6 +278,8 @@ public final class McpClients {
         } else {
             entry.put("serverUrl", server.url());
         }
+        // In seconds; it replaces agy's connect and list limit too, which a call timeout outlasts
+        if (server.callTimeout() != null) entry.put("timeoutSeconds", JqNumber.of(server.callTimeout().toSeconds()));
         return entry.build();
     }
 
@@ -263,7 +303,7 @@ public final class McpClients {
     public static final McpClient COPILOT = jsonFile("copilot", CopilotSetup.MCP_CONFIG_PATH, true, McpClients::copilotEntry);
 
     static JqObject copilotEntry(McpServer server) {
-        var entry = JqObject.builder(5);
+        var entry = JqObject.builder(6);
         if (server.stdio()) {
             entry.put("type", "local");
             stdio(entry, server);
@@ -271,7 +311,13 @@ public final class McpClients {
             entry.put("type", "http").put("url", server.url());
             bearerHeader(entry, server, "${");
         }
+        millisTimeout(entry, server, "timeout");
         return entry.put("tools", JqArray.arrayBuilder().add("*").build()).build();
+    }
+
+    /** The server's call timeout as {@code key}, in milliseconds, the unit every agent but Codex, Pi and Antigravity CLI reads. */
+    private static void millisTimeout(JqObject.Builder entry, McpServer server, String key) {
+        if (server.callTimeout() != null) entry.put(key, JqNumber.of(server.callTimeout().toMillis()));
     }
 
     private static void stdio(JqObject.Builder entry, McpServer server) {
@@ -337,7 +383,7 @@ public final class McpClients {
     }
 
     private static JqObject opencodeEntry(McpServer server) {
-        var entry = JqObject.builder(4);
+        var entry = JqObject.builder(5);
         if (server.stdio()) {
             var command = JqArray.arrayBuilder();
             server.command().forEach(command::add);
@@ -351,6 +397,8 @@ public final class McpClients {
                         .put(AUTHORIZATION, "Bearer {env:" + server.bearerTokenEnv() + "}").build());
             }
         }
+        // It also bounds connecting and listing the tools, which a call timeout outlasts
+        millisTimeout(entry, server, "timeout");
         return entry.put("enabled", true).build();
     }
 }

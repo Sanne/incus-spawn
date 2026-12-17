@@ -22,6 +22,8 @@ public class PiSetup implements ToolSetup {
      * {@code ~/.pi/agent/AGENTS.md} stays theirs, and loads before it.
      */
     public static final String CONTEXT_PATH = "/AGENTS.md";
+    /** Pi's user-level MCP config, whose {@code mcpServers} {@code pi mcp add} writes. */
+    public static final String MCP_CONFIG_PATH = "/home/agentuser/.pi/agent/mcp.json";
 
     /**
      * The extension that puts Claude Code's status line in Pi's footer: that this is isx, its

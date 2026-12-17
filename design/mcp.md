@@ -945,6 +945,19 @@ So jasolo scans the clones the template made for it with no configuration, and a
 A `command` argument after the program that is the placeholder alone becomes one argument per path, as a server taking its roots as arguments wants, and none when there are none (#2871).
 A variable left empty is not set, which is what an unset parameter means to a server.
 
+**A server's call timeout is the entry's, written in each agent's own form** (#3221).
+Every agent ends a call to a server at a default deadline of its own, and they differ; Codex's is one that progress notifications do not extend.
+So a server whose calls run long declares `call-timeout:`, a duration as `config.yaml` writes one, carried on `McpServer.callTimeout` and in the tool's fingerprint, so a changed value rebuilds the template.
+Each adapter writes it where its agent reads a per-server deadline: Claude Code's `timeout`, opencode's, Gemini CLI's, Bob Shell's and Copilot's `timeout` in milliseconds, Antigravity CLI's `timeoutSeconds`, Pi's `timeout` in seconds and Codex's `tool_timeout_sec`.
+`codex mcp add` and `pi mcp add` have no option for it.
+So Codex's adapter runs the edit the coordinator entry already needed (`McpClients.codexToolTimeoutScript`, which `McpClientRegistration` calls for `isx`), and Pi's merges the key into the entry its add wrote.
+Both adds replace an entry whole, and every build registers every server again, so a dropped `call-timeout` leaves no key behind although the record names servers only.
+Without the key no entry names a deadline, so each agent keeps its default, and no agent's global setting is ever changed for one server's sake.
+It is at most a day, what `isx` itself gets in Codex, and the loader refuses a value outside its bounds.
+What it gives up: past its own default, an agent no longer ends a hung call by itself.
+Several agents also spend the same deadline on their other requests to the server, such as listing its tools, so a server that never answers is waited for that long; the entry's author takes that on.
+A project-local tool may set it too, since it only changes how long an agent in the guest waits.
+
 **Alternatives:**
 - *Each tool's `run_as_user` calling each agent's CLI*, as `atlassian-mcp` and pinchtab did: every tool repeats the code for every agent, a tool listed before an agent finds no CLI, and a server never reaches an agent a child template adds.
 - *Registering at each tool's own install*: the same two gaps, plus Codex and opencode losing the entries when their setup rewrites the config.

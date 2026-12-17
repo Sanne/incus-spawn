@@ -219,6 +219,49 @@ class McpServerEntryTest {
                 java.nio.file.Files.readString(config));
     }
 
+    /**
+     * Every agent has a per-server call timeout of its own (#3221): Claude Code, opencode, Gemini
+     * CLI, Bob Shell and Copilot in milliseconds, Antigravity CLI and Pi in seconds. An entry
+     * without one carries no key, so each agent keeps its default.
+     */
+    @Test
+    void everyAgentGetsTheCallTimeoutInItsOwnForm() {
+        var timeout = java.time.Duration.ofMinutes(30);
+        var stdio = new McpServer(STDIO.name(), STDIO.description(), STDIO.command(), STDIO.env(), null, null, timeout);
+        var http = new McpServer(HTTP.name(), null, List.of(), Map.of(), HTTP.url(), HTTP.bearerTokenEnv(), timeout);
+        java.util.function.Function<JqObject, String> timeoutOf = entry -> String.valueOf(entry.get("timeout"));
+
+        assertEquals("1800000", timeoutOf.apply((JqObject) JqValues.parseStrict(McpClients.claudeJson(stdio))));
+        assertEquals("1800000", timeoutOf.apply((JqObject) JqValues.parseStrict(McpClients.claudeJson(http))));
+        for (var entry : List.of(McpClients.geminiEntry(stdio), McpClients.geminiEntry(http), McpClients.bobEntry(http),
+                McpClients.copilotEntry(stdio), McpClients.copilotEntry(http))) {
+            assertEquals("1800000", timeoutOf.apply(entry), entry.toJsonString());
+        }
+        var opencode = (JqObject) ((JqObject) ((JqObject) JqValues.parseStrict(McpClients.opencodeConfig("{}", List.of(stdio, http), List.of())))
+                .get("mcp")).get("atlassian");
+        assertEquals("1800000", timeoutOf.apply(opencode));
+        // agy takes seconds, the bridge it starts for a token in a variable included
+        assertEquals("1800", String.valueOf(McpClients.antigravityEntry(stdio).get("timeoutSeconds")));
+        assertEquals("1800", String.valueOf(McpClients.antigravityEntry(http).get("timeoutSeconds")));
+
+        // pi mcp add has no option for it, so it is merged into the entry the add wrote
+        var pi = (JqObject) JqValues.parseStrict(McpClients.piTimeouts("""
+                {"mcpServers": {"mine": {"command": "m"}, "jasolo": {"command": "java", "exposure": "direct"}}, "other": 1}
+                """, List.of(stdio)));
+        assertEquals("{\"command\":\"m\"}", ((JqObject) pi.get("mcpServers")).get("mine").toJsonString());
+        assertEquals("{\"command\":\"java\",\"exposure\":\"direct\",\"timeout\":1800}",
+                ((JqObject) pi.get("mcpServers")).get("jasolo").toJsonString());
+        assertEquals("1", pi.get("other").toJsonString());
+
+        // Without the key, no agent's entry names a timeout
+        for (var entry : List.of(McpClients.claudeJson(STDIO), McpClients.claudeJson(HTTP), McpClients.geminiEntry(HTTP).toJsonString(),
+                McpClients.bobEntry(HTTP).toJsonString(), McpClients.copilotEntry(STDIO).toJsonString(),
+                McpClients.antigravityEntry(HTTP).toJsonString(), McpClients.opencodeConfig("{}", List.of(STDIO, HTTP), List.of()),
+                McpClients.CODEX.addScript(STDIO))) {
+            assertFalse(entry.toLowerCase(java.util.Locale.ROOT).contains("timeout"), entry);
+        }
+    }
+
     @Test
     void opencodeKeepsItsConfigAndTheEntriesIsxDidNotMake() {
         var config = """
