@@ -1238,10 +1238,15 @@ class CredentialSetup {
     }
 
     static String askAccountName(Prompts prompts, java.util.Set<String> taken, String prompt) {
+        return askAccountName(prompts, taken, prompt, null);
+    }
+
+    /** As above, for a new name of the account {@code renaming}, or a new account when null. */
+    static String askAccountName(Prompts prompts, java.util.Set<String> taken, String prompt, String renaming) {
         while (true) {
             var name = readInput(prompts.ask(prompt));
             if (name.isEmpty()) return "";
-            var problem = accountNameProblem(name, taken);
+            var problem = accountNameProblem(name, taken, renaming);
             if (problem.isEmpty()) return name;
             prompts.say(problem);
         }
@@ -2230,7 +2235,7 @@ class CredentialSetup {
             prompts.say("No account named '" + from + "'.");
             return;
         }
-        var to = askAccountName(prompts, accounts, "New name for '" + from + "', or Enter to cancel: ");
+        var to = askAccountName(prompts, accounts, "New name for '" + from + "', or Enter to cancel: ", from);
         if (to.isEmpty()) return;
         renameAccount(config, namespace, from, to);
     }
@@ -2244,7 +2249,15 @@ class CredentialSetup {
      * only the case is refused for the same reason: on macOS moving the session would delete it.
      */
     static String accountNameProblem(String name, java.util.Set<String> taken) {
+        return accountNameProblem(name, taken, null);
+    }
+
+    /** As above, for a new name of the account {@code renaming}, or a new account when null. */
+    static String accountNameProblem(String name, java.util.Set<String> taken, String renaming) {
         if (taken.contains(name)) return "There is already an account named '" + name + "'.";
+        if (renaming != null && renaming.equalsIgnoreCase(name)) {
+            return "An account's name cannot change only in case: on a Mac its sign-in would be lost.";
+        }
         for (var other : taken) {
             if (other.equalsIgnoreCase(name)) {
                 return "There is already an account named '" + other

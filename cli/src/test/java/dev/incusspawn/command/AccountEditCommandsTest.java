@@ -289,7 +289,8 @@ class AccountEditCommandsTest {
         assertEquals(1, AccountCommand.rename(init, config, "github=personal", "acme"));
         // A session's directory is named after the account, and macOS does not tell case apart
         assertEquals(1, AccountCommand.rename(init, config, "github=personal", "Acme"));
-        assertEquals(1, AccountCommand.rename(init, config, "github=personal", "Personal"));
+        var out = said(() -> assertEquals(1, AccountCommand.rename(init, config, "github=personal", "Personal")));
+        assertTrue(out.contains("cannot change only in case"), out);
         assertEquals(1, AccountCommand.rename(init, config, "github=personal", "inherit"));
         assertEquals(1, AccountCommand.rename(init, config, "github=personal", "a b"));
         // A dotted name would be read as nested keys: listed, yet given no credential
