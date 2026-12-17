@@ -21,7 +21,8 @@ paths:
   Throw or warn with the `HostFile.Failure` as it is, never with advice worded by hand (design/host-files.md).
 - A host file is deleted through `HostFile.delete(path)`, never `Files.delete*` or `FileTrees` (`HostFileDeleteGateTest`).
   A file isx cannot make again, such as the SSH key, takes `because(why, HostFile.look(path))` with the look taken where isx decided, even inside isx's own directories, so one put in its place since stays.
-  `insideOwnDirectory()` is for the rest of isx's configuration, cache, state and data directories, and `madeHere()` only for a scratch file the same code made (design/host-files.md "A delete says why the path is isx's").
+  `insideOwnDirectory()` is for the rest of isx's configuration, cache, state and data directories, `under(root)` for an entry of a directory the class keeps, such as a cache's or a store's root, and `madeHere()` only for a file the same code made (design/host-files.md "A delete says why the path is isx's").
+  A file isx wrote outside its own directories, such as a systemd unit or a launch agent, is deleted with `because` only once its text shows it is still isx's (`ProxyService.deleteWritten`).
 - `ImageDef.loadAll()`: discovers all image definitions across resolution layers
 - `ToolDefLoader`: discovers tools across resolution layers
 - A key added to `ImageDef`, `ToolDef`, `McpConfig`, `SpawnConfig`, one of their entries or the `KEYS` of a raw `config.yaml` or `mcp.yaml` section needs a property, with a description, in its schema under `site/schema/` (`template.json`, `tool.json`, `mcp.json`, `config.json`), which editors read: `EditorSchemasTest` fails without it (design/templates.md "A schema for editors").
