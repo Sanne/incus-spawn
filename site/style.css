@@ -718,6 +718,48 @@ kbd {
 }
 
 /* ==========================================================================
+   Overview diagram (site/overview.svg, inlined by build.sh)
+   ========================================================================== */
+
+.overview {
+  max-width: 1240px;
+  margin: var(--section-gap) auto 0;
+  padding: 0 1.5rem;
+  text-align: center;
+}
+
+.overview h2 {
+  font-family: var(--font-display);
+  font-size: clamp(1.75rem, 3.2vw, 2.4rem);
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+
+.overview p {
+  max-width: 640px;
+  margin: 0.9rem auto 0;
+  color: var(--fg-muted);
+  font-size: 1.02rem;
+  text-wrap: balance;
+}
+
+/* Below its minimum width the diagram's text is too small to read, so the frame scrolls sideways. */
+.overview-frame {
+  margin-top: 2.5rem;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.overview-frame svg {
+  display: block;
+  width: 100%;
+  min-width: 880px;
+  height: auto;
+}
+
+/* ==========================================================================
    Feature sections
    ========================================================================== */
 

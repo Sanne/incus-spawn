@@ -1,0 +1,120 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="ov" viewBox="0 0 1504 568" role="img" aria-labelledby="ov-title ov-desc">
+<title id="ov-title">How isx fits together</title>
+<desc id="ov-desc">On your computer, isx branches a template into machines, one for each agent, as copy-on-write Incus system containers. Every machine's requests leave through the isx proxy, which swaps placeholders for the real credentials that stay on the host, and caches build dependencies, on the way to the internet. Your git repo pushes to and fetches from a machine. An optional agent on the host drives isx through isx mcp.</desc>
+<style>
+.ov {
+  --ov-ink: #0e1116; --ov-muted: #4b5563; --ov-dash: #6b7280;
+  --ov-panel: #ffffff; --ov-panel-line: #c9ced6; --ov-box: #ffffff; --ov-plain: #fafafa; --ov-net: #eef0f3;
+  --ov-green: #059669; --ov-green-text: #047857; --ov-region: #ecfdf5; --ov-template: #a7f3d0;
+  --ov-proxy: #0f1216; --ov-proxy-text: #e8eaed; --ov-proxy-note: #6ee7b7;
+  font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 20px;
+}
+@media (prefers-color-scheme: dark) {
+  .ov {
+    --ov-ink: #e8eaed; --ov-muted: #a1a9b3; --ov-dash: #6f7883;
+    --ov-panel: #12151a; --ov-panel-line: #2b3038; --ov-box: #1b2027; --ov-plain: #12151a; --ov-net: #262c35;
+    --ov-green: #34d399; --ov-green-text: #6ee7b7; --ov-region: #10221d; --ov-template: #14583f;
+    --ov-proxy: #e8eaed; --ov-proxy-text: #0e1116; --ov-proxy-note: #047857;
+  }
+}
+.ov text { fill: var(--ov-ink); text-anchor: middle; }
+.ov .ov-start { text-anchor: start; }
+.ov .ov-name { font-family: "Space Grotesk", Inter, system-ui, sans-serif; font-size: 22px; font-weight: 700; }
+.ov .ov-mono { font-family: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 18px; font-weight: 500; }
+.ov .ov-strong { font-weight: 600; }
+.ov .ov-green-text { fill: var(--ov-green-text); }
+.ov .ov-muted { fill: var(--ov-muted); font-size: 19px; }
+.ov .ov-box { fill: var(--ov-box); stroke: var(--ov-ink); stroke-width: 2; }
+.ov .ov-line { fill: none; stroke: var(--ov-ink); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.ov .ov-line-green { stroke: var(--ov-green); }
+.ov .ov-dashed { stroke-dasharray: 8 8; }
+.ov .ov-head { fill: var(--ov-ink); }
+.ov .ov-head-green { fill: var(--ov-green); }
+.ov .ov-proxy-text text { fill: var(--ov-proxy-text); }
+.ov .ov-proxy-text .ov-proxy-note { fill: var(--ov-proxy-note); font-size: 18px; }
+</style>
+<defs>
+<marker id="ov-head" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path class="ov-head" d="M0 0 L4 2 L0 4 Z"/></marker>
+<marker id="ov-head-green" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path class="ov-head-green" d="M0 0 L4 2 L0 4 Z"/></marker>
+</defs>
+
+<rect x="16.5" y="16.5" width="1261" height="535" rx="16" style="fill: var(--ov-panel); stroke: var(--ov-panel-line)"/>
+<rect x="389" y="65" width="572" height="478" rx="16" class="ov-dashed" style="fill: var(--ov-region); stroke: var(--ov-green); stroke-width: 2"/>
+<text class="ov-start ov-strong" x="56" y="48">your computer (the host)</text>
+<text class="ov-start ov-strong ov-green-text" x="408" y="94">Incus system containers · no hypervisor</text>
+
+<path class="ov-line ov-dashed" d="M142 184V265" marker-end="url(#ov-head)"/>
+<path class="ov-line" d="M252 316H397" marker-end="url(#ov-head)"/>
+<path class="ov-line" d="M668 164V450"/>
+<path class="ov-line" d="M668 164H705" marker-end="url(#ov-head)"/>
+<path class="ov-line" d="M624 316H705" marker-end="url(#ov-head)"/>
+<path class="ov-line" d="M668 450H705" marker-end="url(#ov-head)"/>
+<path class="ov-line ov-dashed" d="M252 486H705" marker-end="url(#ov-head)"/>
+<path class="ov-line ov-line-green" d="M942 164H986V468H942"/>
+<path class="ov-line ov-line-green" d="M942 316H1021" marker-end="url(#ov-head-green)"/>
+<path class="ov-line ov-line-green" d="M1143 164V223" marker-end="url(#ov-head-green)"/>
+<path class="ov-line ov-line-green" d="M1258 316H1321" marker-end="url(#ov-head-green)"/>
+
+<rect x="33" y="97" width="218" height="86" rx="12" class="ov-dashed" style="fill: var(--ov-plain); stroke: var(--ov-dash); stroke-width: 2"/>
+<text class="ov-name" x="142" y="134">host agent</text>
+<text x="142" y="160">optional</text>
+<text class="ov-mono ov-start" x="156" y="234">isx mcp</text>
+
+<rect class="ov-box" x="33" y="273" width="218" height="86" rx="12"/>
+<text class="ov-name" x="142" y="310">you + isx</text>
+<text x="142" y="336">CLI and TUI</text>
+<text class="ov-mono" x="320" y="298" style="font-size: 17px">isx branch</text>
+
+<rect class="ov-box" x="33" y="451" width="218" height="70" rx="12"/>
+<text class="ov-name" x="142" y="494">your git repo</text>
+<text class="ov-mono" x="503" y="470">git push and fetch</text>
+
+<rect class="ov-box" x="405" y="243" width="218" height="146" rx="12" style="fill: var(--ov-template)"/>
+<text class="ov-name" x="514" y="271">template</text>
+<text x="514" y="297">tools installed</text>
+<text x="514" y="323">git sources cloned</text>
+<text x="514" y="349">warm dependency</text>
+<text x="514" y="375">caches</text>
+<text class="ov-green-text" x="514" y="416">copy-on-write branches</text>
+
+<rect class="ov-box" x="713" y="113" width="228" height="102" rx="12"/>
+<text class="ov-name" x="827" y="145">machine</text>
+<text x="827" y="171">agent: Claude Code</text>
+<text x="827" y="197">full Linux, with sudo</text>
+
+<rect class="ov-box" x="713" y="265" width="228" height="102" rx="12"/>
+<text class="ov-name" x="827" y="297">machine</text>
+<text x="827" y="323">agent: Codex CLI</text>
+<text x="827" y="349">full Linux, with sudo</text>
+
+<rect class="ov-box" x="713" y="417" width="228" height="102" rx="12"/>
+<text class="ov-name" x="827" y="449">machine</text>
+<text x="827" y="475">agent: Antigravity</text>
+<text x="827" y="501">full Linux, with sudo</text>
+
+<rect class="ov-box" x="1029" y="81" width="228" height="82" rx="12" style="stroke: var(--ov-green)"/>
+<text class="ov-name" x="1143" y="116">real credentials</text>
+<text x="1143" y="142">stay on the host</text>
+
+<g class="ov-proxy-text">
+<rect x="1029" y="231" width="228" height="170" rx="12" style="fill: var(--ov-proxy); stroke: var(--ov-ink); stroke-width: 2"/>
+<text class="ov-name" x="1143" y="261">isx proxy</text>
+<text x="1143" y="287">swaps placeholders</text>
+<text x="1143" y="313">for real credentials</text>
+<text class="ov-proxy-note" x="1143" y="337">transparently caches</text>
+<text class="ov-proxy-note" x="1143" y="361">build dependencies,</text>
+<text class="ov-proxy-note" x="1143" y="385">e.g. container images</text>
+</g>
+<text class="ov-muted ov-start" x="1024" y="442">Also: machines as KVM VMs.</text>
+<text class="ov-muted ov-start" x="1024" y="466">On macOS it all runs inside</text>
+<text class="ov-muted ov-start" x="1024" y="490">one Linux VM.</text>
+
+<rect class="ov-box" x="1329" y="227" width="158" height="178" rx="12" style="fill: var(--ov-net)"/>
+<text class="ov-name" x="1408" y="258">internet</text>
+<text x="1408" y="284">model APIs</text>
+<text x="1408" y="310">GitHub</text>
+<text x="1408" y="336">Docker repos</text>
+<text x="1408" y="362">Maven repos</text>
+<text x="1408" y="388">and more</text>
+</svg>
