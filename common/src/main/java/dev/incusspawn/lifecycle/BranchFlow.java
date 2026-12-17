@@ -758,10 +758,39 @@ public final class BranchFlow {
                 cpu, memory, disk, networkMode, source, preflight.accounts(),
                 preflight.accountOrigins(), enableKvm, req.extraConfig(), req.start()), preflight.bridgeOf(incus));
         announceAccountSelection(preflight.accounts());
-        // From the configuration's own read: nothing since has changed what integration reads
-        InstanceLifecycle.integrateWithHost(incus, name, configured, InstanceType.INSTANCE, machineType,
-                preflight.settings(), preflight.defs());
+        // From the configuration's own read: nothing since has changed what integration reads.
+        // The host checkouts' git remotes are added while the branch starts: nothing in the
+        // instance needs them, and with many checkouts they took a visible share of the wait
+        var remotes = InstanceLifecycle.integrateWithHostInBackground(incus, name, configured,
+                InstanceType.INSTANCE, machineType, preflight.settings(), preflight.defs());
+        // Finished before any return: reported among the branch's steps, and complete before the
+        // shell takes the terminal or a failed branch's cleanup looks for its remotes
+        RuntimeSetup.RuntimeConfig started;
+        try {
+            started = startConfigured(incus, preflight, secret, placeholders, machineType, enableKvm);
+        } catch (RuntimeException | Error e) {
+            // The failure may have struck mid-step, and the remotes' own step must not nest in it
+            BuildOutput.abandonStep();
+            try {
+                remotes.finish(BuildOutput.bound());
+            } catch (Error finishing) {
+                // The failure being reported is the first one
+                e.addSuppressed(finishing);
+            }
+            throw e;
+        }
+        remotes.finish(BuildOutput.bound());
+        return started;
+    }
 
+    /** The configured branch's KVM, inbox and, unless the request says otherwise, its start. */
+    private static RuntimeSetup.RuntimeConfig startConfigured(IncusClient incus, Preflight preflight,
+                                                              InstanceSecret.Delivery secret,
+                                                              List<ProofToken.Placeholder> placeholders,
+                                                              MachineType machineType, boolean enableKvm) {
+        var req = preflight.request();
+        var name = req.name();
+        var networkMode = req.networkMode();
         // Inherited KVM passthrough was already dropped by configureBranch when not enabled.
         if (enableKvm) {
             var whyNot = KvmPassthrough.configureKvm(incus, name, hostPathExists);

@@ -291,6 +291,112 @@ class AutoRemoteServiceTest {
         assertThat(record).exists();
     }
 
+    /**
+     * More checkouts than are added at once: each gets its remote, and they are reported in the
+     * order the scan found them, however the parallel adds finished.
+     */
+    @Test
+    void everyCheckoutGetsItsRemoteAndTheyAreReportedInTheOrderFound() throws Exception {
+        var count = AutoRemoteService.PARALLEL_ADDS * 2 + 1;
+        var dirs = new java.util.ArrayList<Path>();
+        for (int i = 0; i < count; i++) {
+            var dir = tempDir.resolve("code/app-" + i);
+            Files.createDirectories(dir);
+            runGit(dir, "init");
+            runGit(dir, "remote", "add", "origin", "https://github.com/owner/app.git");
+            dirs.add(dir);
+        }
+        appTemplate("host-path: \"" + tempDir.resolve("code") + "\"");
+        var found = GitRemoteUtils.findAllCandidateRepoDirs(dev.incusspawn.config.SpawnConfig.load());
+        var incus = mock(IncusClient.class);
+        when(incus.instanceMetadataOrThrow("work")).thenReturn(instance("tpl-app", ""));
+
+        var said = new RecordingOutput();
+        AutoRemoteService.addRemotes(incus, "work", said);
+
+        assertThat(said.warnings()).isEmpty();
+        assertThat(said.events(RecordingOutput.Kind.STEP)).extracting(RecordingOutput.Event::msg)
+                .containsExactlyElementsOf(found.stream().map(d -> "Added git remote 'work' in " + d).toList());
+        for (var dir : dirs) {
+            assertThat(runGit(dir, "remote", "get-url", "work")).contains("isx://work//home/agentuser/app");
+        }
+    }
+
+    /**
+     * A worktree shares its main checkout's config, and a symlink reaches the same one: the remote
+     * is added to that config once, since two adds of one name to one config at once would race for its lock.
+     */
+    @Test
+    void oneConfigFileIsOneTarget() throws Exception {
+        var main = tempDir.resolve("code/app");
+        Files.createDirectories(main);
+        runGit(main, "init");
+        runGit(main, "config", "user.name", "Test User");
+        runGit(main, "config", "user.email", "test@example.com");
+        runGit(main, "commit", "--allow-empty", "-m", "Initial commit");
+        var worktree = tempDir.resolve("code/app-wt");
+        runGit(main, "worktree", "add", worktree.toString());
+        var link = Files.createSymbolicLink(tempDir.resolve("link"), main);
+        var other = tempDir.resolve("code/other");
+        Files.createDirectories(other);
+        runGit(other, "init");
+
+        var targets = AutoRemoteService.distinctConfigs(List.of(
+                new AutoRemoteService.Target(main, "/a"), new AutoRemoteService.Target(worktree, "/b"),
+                new AutoRemoteService.Target(link, "/c"), new AutoRemoteService.Target(other, "/d")));
+
+        assertThat(targets).extracting(AutoRemoteService.Target::containerPath).containsExactly("/a", "/d");
+    }
+
+    /** Adding in the background reports nothing until finished, then each remote once, on the finisher's output. */
+    @Test
+    void backgroundRemotesAreReportedWhenFinishedAndOnlyOnce() throws Exception {
+        var dir = tempDir.resolve("code/app");
+        Files.createDirectories(dir);
+        runGit(dir, "init");
+        runGit(dir, "remote", "add", "origin", "https://github.com/owner/app.git");
+        appTemplate("host-path: \"" + tempDir.resolve("code") + "\"");
+
+        var bound = RecordingOutput.during(() -> {
+            var pending = AutoRemoteService.addRemotesInBackground("work", instance("tpl-app", ""), null, null);
+            var said = new RecordingOutput();
+            pending.finish(said);
+            pending.finish(said);
+
+            assertThat(said.events(RecordingOutput.Kind.STEP)).extracting(RecordingOutput.Event::msg)
+                    .containsExactly("Added git remote 'work' in " + dir);
+            assertThat(said.warnings()).isEmpty();
+        });
+        // The background thread reports through the finisher, never the bound output
+        assertThat(bound.events()).isEmpty();
+        assertThat(runGit(dir, "remote", "get-url", "work")).contains("isx://work//home/agentuser/app");
+    }
+
+    /** The remotes are a convenience: a failure in the background is a warning, never the branch's failure. */
+    @Test
+    void aBackgroundFailureIsAWarning() {
+        var pending = AutoRemoteService.addRemotesInBackground("work", instance("tpl-app", "[1]"), null, null);
+        var said = new RecordingOutput();
+
+        pending.finish(said);
+
+        assertThat(said.warnings()).singleElement().asString().contains("work");
+    }
+
+    /** {@code config.yaml} with {@code configYaml}, and a template {@code tpl-app} that clones owner/app. */
+    private void appTemplate(String configYaml) throws IOException {
+        var configDir = tempDir.resolve(".config/incus-spawn");
+        Files.createDirectories(configDir.resolve("images"));
+        Files.writeString(configDir.resolve("config.yaml"), configYaml);
+        Files.writeString(configDir.resolve("images/app.yaml"), """
+                name: tpl-app
+                parent: tpl-minimal
+                repos:
+                  - url: https://github.com/owner/app.git
+                    path: /home/agentuser/app
+                """);
+    }
+
     private static io.hyperfoil.tools.jjq.value.JqValue instance(String template, String sources) {
         return io.hyperfoil.tools.jjq.value.JqValues.fromJavaObject(
                 java.util.Map.of("config", java.util.Map.of(Metadata.PARENT, template,

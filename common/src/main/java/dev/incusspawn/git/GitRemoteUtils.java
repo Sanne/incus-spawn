@@ -379,7 +379,8 @@ public final class GitRemoteUtils {
         return remotes;
     }
 
-    private static Path resolveGitConfig(Path repoDir) {
+    /** The config file {@code repoDir}'s remotes live in: a worktree shares its main checkout's. */
+    static Path resolveGitConfig(Path repoDir) {
         var dotGit = repoDir.resolve(".git");
         if (Files.isDirectory(dotGit)) {
             return dotGit.resolve("config");
