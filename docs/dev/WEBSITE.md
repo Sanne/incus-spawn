@@ -97,9 +97,10 @@ Everything below is produced by `site/build.sh` from files in `site/`, unless a 
 **Headers** (`site/_headers`): the demo casts are served as `text/plain`, because Cloudflare does not compress the
 `application/octet-stream` an unknown extension gets (`hero.cast` 84 KB -> 12 KB). Files with a version in their name
 (`vendor/asciinema-player-*`, `vendor/fonts/*`) are cached for a year as `immutable`, so **replacing one means a new
-file name**. `style.css` is cached the same way: `build.sh` links it as `style.css?v=<content hash>`, so every change
-gets a new address. That also keeps pages and stylesheet in step: the pages are revalidated on every visit, and a
-stylesheet cached under a fixed address once left returning visitors with new HTML and old CSS.
+file name**. `style.css`, `copy.js`, `search.js` and `search-index.json` are cached the same way: `build.sh` links them
+with `?v=<content hash>`, so every change gets a new address. That also keeps pages and stylesheet in step: the pages
+are revalidated on every visit, and a stylesheet cached under a fixed address once left returning visitors with new HTML
+and old CSS.
 
 **Fonts** (`site/vendor/fonts/`, written by `site/subset-fonts.py`, which also writes the `fonts:begin`/`fonts:end`
 block in `style.css`). Inter, JetBrains Mono and Space Grotesk are self-hosted: no request leaves isx.run. Per family:
@@ -181,3 +182,9 @@ A code block in `README.md`, `docs/*.md` or `docs/guides/*.md` gets the homepage
 Every heading below a page's title on the docs and guide pages carries the id GitHub gives it, and `site/render.js` makes its text a link to that id.
 A reader copies a section's address from the heading itself, which shows a `#` on hover, and always on a touch screen.
 A heading that holds a link of its own keeps its plain text, since a link cannot hold another.
+
+## Docs layout, search and highlighting
+
+The docs and guide pages use a three-column layout on wide screens: the site's page list on the left (`.docs-sidebar`), the article in the middle, and the page's own headings on the right (`.docs-toc`).
+On narrower viewports, collapsible `<details>` drawers at the top of the article (`.docs-mobile-nav`) replace the hidden sidebars so a reader never has to scroll to the bottom of a long page to switch pages.
+`site/render.js` also generates `/search-index.json` (page intros and `h2`/`h3` sections), which `site/search.js` loads lazily when the reader clicks Search or presses `/` or `Cmd/Ctrl+K`, and applies build-time syntax highlighting to fenced YAML, shell, JSON and Python blocks with no client-side script.
