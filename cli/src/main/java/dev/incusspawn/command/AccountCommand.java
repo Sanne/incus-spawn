@@ -580,7 +580,8 @@ public class AccountCommand extends BaseCommand {
         var named = named(config, spec);
         if (named == null) return 1;
         var problem = CredentialSetup.accountNameProblem(to,
-                new LinkedHashSet<>(dev.incusspawn.config.NamespaceAccounts.names(config, named.namespace())));
+                new LinkedHashSet<>(dev.incusspawn.config.NamespaceAccounts.names(config, named.namespace())),
+                named.account());
         if (!problem.isEmpty()) {
             BuildOutput.error("cannot rename '" + named.account() + "' to '" + OutputFormat.oneLine(to) + "'.", problem);
             return 1;
