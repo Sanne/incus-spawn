@@ -104,9 +104,9 @@ function rewriteLinks(body, page) {
     const linked = bySrc.get(file);
     return 'href="' + (linked ? linked.url : GITHUB + file) + (hash || '') + '"';
   // A picture under site/ is deployed at the site's root (build.sh copies it there).
-  }).replace(/src="([^":]*)"/g, (m, target) => {
+  }).replace(/\b(src|srcset)="([^":]*)"/g, (m, attr, target) => {
     const file = path.posix.normalize(path.posix.join(path.posix.dirname(page.src), target));
-    return file.startsWith('site/') ? 'src="/' + file.slice('site/'.length) + '"' : m;
+    return file.startsWith('site/') ? attr + '="/' + file.slice('site/'.length) + '"' : m;
   });
 }
 

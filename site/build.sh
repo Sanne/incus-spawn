@@ -23,16 +23,11 @@ if [ -f "$SCRIPT_DIR/screenshot.png" ]; then
   cp "$SCRIPT_DIR/screenshot.png" "$OUT_DIR/"
 fi
 
-# The overview diagram: inline in the landing page, where it takes the page's fonts, which an <img>
-# cannot load, and a file of its own at /overview.svg for /docs, which shows the README's picture.
-cp "$SCRIPT_DIR/overview.svg" "$OUT_DIR/"
-OUT_DIR="$OUT_DIR" node -e '
-  const fs = require("fs"), path = require("path"), out = process.env.OUT_DIR;
-  const page = path.join(out, "index.html"), mark = "<!-- overview.svg -->";
-  const html = fs.readFileSync(page, "utf8");
-  if (html.split(mark).length !== 2) throw new Error("index.html must hold " + mark + " exactly once");
-  fs.writeFileSync(page, html.replace(mark, () => fs.readFileSync(path.join(out, "overview.svg"), "utf8").trim()));
-'
+# Diagrams and site images
+if [ -d "$SCRIPT_DIR/img" ]; then
+  mkdir -p "$OUT_DIR/img"
+  cp -R "$SCRIPT_DIR"/img/. "$OUT_DIR/img/"
+fi
 
 # Vendored player + font subset
 mkdir -p "$OUT_DIR/vendor"

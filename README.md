@@ -23,7 +23,11 @@ isx is a safe sandbox for them: it gives each agent what you would give a new te
   Each agent runs without permission prompts, and commits under the identity you assign it.
   It has no credentials to leak, and what it runs, installs or deletes is in its own machine, which you can throw away.
 
-![How isx fits together: on your computer, a template branches into a machine for each agent, and their requests reach the internet through the isx proxy, which holds the real credentials](site/overview.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/img/isx-arch-diagram-dark.webp">
+  <source media="(prefers-color-scheme: light)" srcset="site/img/isx-arch-diagram-light.webp">
+  <img alt="How isx fits together: on your computer, a template branches into a machine for each agent, and their requests reach the internet through the isx proxy, which holds the real credentials" src="site/img/isx-arch-diagram-dark.webp" width="2720" height="1530">
+</picture>
 
 Each agent works in its own machine and asks for no approval, so you can run many side by side and build automations that run with nobody watching.
 isx runs on Linux and macOS, on your own devices, with no cloud service to sign up for, and your repositories and credentials stay there.

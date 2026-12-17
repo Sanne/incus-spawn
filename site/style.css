@@ -718,7 +718,7 @@ kbd {
 }
 
 /* ==========================================================================
-   Overview diagram (site/overview.svg, inlined by build.sh)
+   Overview diagram (site/img/isx-arch-diagram-{dark,light}.webp)
    ========================================================================== */
 
 .overview {
@@ -745,17 +745,21 @@ kbd {
   text-wrap: balance;
 }
 
-/* Below its minimum width the diagram's text is too small to read, so the frame scrolls sideways. */
 .overview-frame {
   margin-top: 2.5rem;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
+  border-radius: var(--radius);
+  background: var(--bg-elev);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
 }
 
-.overview-frame svg {
+.overview-frame picture,
+.overview-frame img {
   display: block;
+}
+
+.overview-frame img {
   width: 100%;
-  min-width: 880px;
   height: auto;
 }
 
@@ -1195,8 +1199,18 @@ kbd {
   margin: 2.5rem 0;
 }
 
+.docs-content picture {
+  display: block;
+  margin-bottom: 1.25rem;
+}
+
+.docs-content picture img {
+  display: block;
+}
+
 .docs-content img {
   max-width: 100%;
+  height: auto;
   border-radius: var(--radius-sm);
 }
 
