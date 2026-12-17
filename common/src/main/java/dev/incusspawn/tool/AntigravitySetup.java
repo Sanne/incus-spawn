@@ -403,7 +403,7 @@ public class AntigravitySetup implements ToolSetup {
      */
     static boolean rebakeIfInstalled(Container container, boolean googleSignIn) {
         if (!container.sh("[ -e " + COMMAND + " ]").success()) return false;
-        configure(container, googleSignIn);
+        applyMode(container, googleSignIn); // under the step its caller started
         return true;
     }
 
@@ -446,6 +446,12 @@ public class AntigravitySetup implements ToolSetup {
      */
     private static void configure(Container c, boolean googleSignIn) {
         BuildOutput.stepStart("Configuring Antigravity CLI" + (googleSignIn ? " for a Google account" : ""));
+        applyMode(c, googleSignIn);
+        BuildOutput.stepDone();
+    }
+
+    /** {@link #configure}'s work, with no step of its own. */
+    private static void applyMode(Container c, boolean googleSignIn) {
         var read = c.sh("if [ -f " + SETTINGS_PATH + " ]; then cat " + SETTINGS_PATH + "; fi")
                 .assertSuccess("Failed to read Antigravity CLI's settings");
         c.shAsUser("agentuser", "mkdir -p " + CLI_DIR + "/cache " + RULES_DIR + " && " + linkSkillsScript())
@@ -463,7 +469,6 @@ public class AntigravitySetup implements ToolSetup {
         c.sh("[ -s " + ONBOARDING_PATH + " ] || { " + Container.heredoc("cat > " + ONBOARDING_PATH, ONBOARDING.strip())
                         + "\nchown agentuser:agentuser " + ONBOARDING_PATH + "; }")
                 .assertSuccess("Failed to write Antigravity CLI's onboarding state");
-        BuildOutput.stepDone();
     }
 
     /** {@link #settingsJson(String, boolean)} for the API key mode. */

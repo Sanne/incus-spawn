@@ -9,6 +9,7 @@ import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.tool.GeminiSetup;
+import dev.incusspawn.util.RecordingOutput;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
@@ -212,6 +213,22 @@ class AntigravityAccountModeTest {
             rebaked.add(accountName);
             return null;
         }
+    }
+
+    /**
+     * A re-derive runs under the step its caller started (a build's or {@code isx account set}'s
+     * "Updating gemini identity"): a step of agy's own inside it ended the caller's as a failure.
+     */
+    @Test
+    void aRederiveStartsNoStepOfItsOwn() throws Exception {
+        var configDir = Path.of(System.getProperty("user.home"), ".config/incus-spawn");
+        Files.createDirectories(configDir);
+        Files.writeString(configDir.resolve("config.yaml"), CONFIG);
+
+        var recorded = RecordingOutput.during(() ->
+                new GeminiSetup().rebakeForAccount(Container.forBuildSteps(stubIncus(true), NAME), "home"));
+        assertEquals(List.of(), recorded.events().stream()
+                .filter(e -> e.kind() == RecordingOutput.Kind.STEP_START).toList());
     }
 
     private static IncusClient stubIncus(boolean agyInstalled) {
