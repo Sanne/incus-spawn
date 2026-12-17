@@ -126,6 +126,67 @@ class TuiBackgroundRefreshTest {
         assertEquals("Running", tui.entries.getFirst().status());
     }
 
+    /** `r` reads Incus off the UI thread, keeps the screen live meanwhile, and the tick shows what it read (#3273). */
+    @Test
+    void aFullReloadReadsIncusOffTheUiThread() throws Exception {
+        var daemon = new FakeIncusDaemon()
+                .instance("ws", "container", "Stopped", Map.of(
+                        Metadata.TYPE, "branch", Metadata.PARENT, "tpl-minimal", Metadata.PROFILE, "tpl-minimal"));
+        var reloads = new ArrayList<Runnable>();
+        var tui = openTui(daemon, new ArrayList<>(), true);
+        tui.fullReloadRunner = reloads::add;
+        daemon.instance("ws", "container", "Running", Map.of(
+                Metadata.TYPE, "branch", Metadata.PARENT, "tpl-minimal", Metadata.PROFILE, "tpl-minimal"));
+        int requestsBefore = daemon.requests().size();
+
+        tui.handleEvent(KeyEvent.ofChar('r'), runner);
+        assertEquals(requestsBefore, daemon.requests().size(), "the key asks Incus nothing on the UI thread");
+        assertEquals(1, reloads.size(), "the reload's reads are handed to the runner");
+        tui.handleEvent(KeyEvent.ofChar('r'), runner);
+        assertEquals(1, reloads.size(), "a press while one runs is served by it");
+        assertEquals("Stopped", tui.entries.getFirst().status(), "the listing on screen stays until the read lands");
+
+        reloads.removeFirst().run();
+        assertTrue(tui.handleEvent(TickEvent.of(1), runner), "the tick shows what the reload read");
+        assertEquals("Running", tui.entries.getFirst().status());
+    }
+
+    /** A reload's failure that a later reload overtook, as re-entry after a shell does, is no longer true and is not shown. */
+    @Test
+    void aFailedFullReloadOvertakenByAnotherShowsNoError() throws Exception {
+        var daemon = new FakeIncusDaemon()
+                .instance("ws", "container", "Stopped", Map.of(
+                        Metadata.TYPE, "branch", Metadata.PARENT, "tpl-minimal", Metadata.PROFILE, "tpl-minimal"));
+        var reloads = new ArrayList<Runnable>();
+        var tui = openTui(daemon, new ArrayList<>(), true);
+        tui.fullReloadRunner = reloads::add;
+
+        tui.handleEvent(KeyEvent.ofChar('r'), runner);
+        tui.loader.reloadData();
+        daemon.failInstanceListing();
+        reloads.removeFirst().run();
+        tui.handleEvent(TickEvent.of(1), runner);
+        assertEquals(Tui.Mode.BROWSE, tui.mode());
+    }
+
+    /** A full reload that Incus fails on the table opens the error, as it did when it ran on the key. */
+    @Test
+    void aFailedFullReloadShowsTheError() throws Exception {
+        var daemon = new FakeIncusDaemon()
+                .instance("ws", "container", "Stopped", Map.of(
+                        Metadata.TYPE, "branch", Metadata.PARENT, "tpl-minimal", Metadata.PROFILE, "tpl-minimal"));
+        var reloads = new ArrayList<Runnable>();
+        var tui = openTui(daemon, new ArrayList<>(), true);
+        tui.fullReloadRunner = reloads::add;
+
+        tui.handleEvent(KeyEvent.ofChar('r'), runner);
+        daemon.failInstanceListing();
+        reloads.removeFirst().run();
+        tui.handleEvent(TickEvent.of(1), runner);
+        assertEquals(Tui.Mode.ERROR, tui.mode());
+        assertEquals("Stopped", tui.entries.getFirst().status(), "the rows it had stay");
+    }
+
     private static Map<String, String> branchWithGithub(String account) {
         return Map.of(Metadata.TYPE, "branch", Metadata.PARENT, "tpl-minimal", Metadata.PROFILE, "tpl-minimal",
                 Metadata.ACCOUNT_PREFIX + "github", account);

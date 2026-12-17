@@ -91,7 +91,7 @@ final class ListingLoader {
     // The kernel's view of the btrfs pool's qgroup accounting, refreshed each reload (cheap: a sysfs
     // read, or one agent round trip on macOS). While it reads `untrusted()` every size the pool
     // reports — stamped or live, rfer or exclusive — is frozen at some stale value, so no stamp is
-    // backfilled and no base weight folded from it; refreshAccountingStatus() also kicks off the
+    // backfilled and no base weight folded from it; the reload's read also kicks off the
     // background repair. Null only when there is no btrfs pool to ask about (non-btrfs pool, or the
     // pool name isn't resolved yet); a status that simply couldn't be read is a non-null UNAVAILABLE.
     // Both cases are treated as trusted, so sizes are taken at face value as before the check existed.
@@ -102,7 +102,7 @@ final class ListingLoader {
     // since any stamp recorded while the counters were frozen is wrong. Deliberately latched across
     // a spell of unreadable status (a flaky agent): we still don't know the repair landed, so the
     // eventual consistent read must still trigger revalidation. It does NOT keep driving the fast
-    // poll cadence though — see refreshAccountingStatus.
+    // poll cadence though — see beginReload.
     private boolean accountingRepairPending;
 
     private boolean stampsSuspect;
@@ -137,29 +137,120 @@ final class ListingLoader {
             - Tui.PROXY_AUTH_CHECK_INTERVAL_MS + PROXY_AUTH_INITIAL_DEFER_MS;
 
     /**
-     * Reload all data from Incus and image definitions. Populates both the
-     * template panel (from ImageDef + Incus state) and the instance panel
+     * Reload all data from Incus and image definitions, on the calling thread: the first entry
+     * of a session, and every re-entry after a shell, which have nothing on screen to keep live.
+     * Populates both the template panel (from ImageDef + Incus state) and the instance panel
      * (non-template instances only).
      */
     void reloadData() {
-        // This reload reads everything, so it satisfies every request raised before it. Requests
-        // raised while it runs (events arriving mid-reload) set the flag again and still get served.
+        applyReload(readReload(beginReload()));
+    }
+
+    /**
+     * What a full reload's read needs from the UI thread, taken when it starts: the pool once
+     * resolved, and whether the accounting status is due a read.
+     */
+    record ReloadRequest(long generation, String pool, boolean poolIsCow, boolean poolIsBtrfs,
+                         boolean accountingDue) {}
+
+    /**
+     * What a full reload read off the UI thread: the definitions, the listing, the pool and,
+     * when it was due, the accounting status. {@code error} is the Incus failure that left the
+     * rest unread.
+     */
+    record ReloadRead(ReloadRequest request, dev.incusspawn.config.LayeredDefinitions<dev.incusspawn.config.ImageDef> layers,
+                      List<InstanceInfo> instances, String pool, boolean poolIsCow, boolean poolIsBtrfs,
+                      IncusClient.PoolUsage usage, dev.incusspawn.incus.BtrfsUsage.QgroupStatus qgroup,
+                      long qgroupReadMs, RuntimeException error) {}
+
+    /**
+     * Start a full reload, on the UI thread. It satisfies every refresh request raised before it,
+     * and drops any light refresh already in flight, whose listing it replaces.
+     */
+    ReloadRequest beginReload() {
+        // Requests raised while it runs (events arriving mid-reload) set the flag again and still get served.
         // Start follow-ups stay scheduled: they exist for an IPv4 that appears after this read.
         tui.liveRefreshRequested.set(false);
         tui.needsRefresh.set(false);
         tui.dataGeneration++;
-        tui.lastDataLoadMs = System.currentTimeMillis();
-        // The instance listing (GET /1.0/instances?recursion=2) is the heaviest single call.
-        // Run it in the background while the main thread does filesystem I/O and pool probes.
-        var instancesFuture = java.util.concurrent.CompletableFuture.supplyAsync(this::collectEntries);
+        tui.fullReloadGeneration = tui.dataGeneration;
+        // Poll fast only while a repair is pending AND the last read actually told us something.
+        // If the status has become unreadable (a wedged agent on macOS, each read costing up to its
+        // 5s watchdog), polling every 2s buys nothing and just hammers a failing channel — so back
+        // off to the normal cadence until it answers again.
+        boolean canObserveRepair = accountingRepairPending && qgroupStatus != null && qgroupStatus.available();
+        long interval = canObserveRepair ? ACCOUNTING_REPAIR_POLL_MS : ACCOUNTING_CHECK_INTERVAL_MS;
+        boolean accountingDue = qgroupStatus == null || System.currentTimeMillis() - accountingCheckMs >= interval;
+        return new ReloadRequest(tui.dataGeneration, usagePoolName, usagePoolIsCow, usagePoolIsBtrfs, accountingDue);
+    }
 
-        // Re-read tool defs from disk alongside the image defs below, so edited tool YAML
-        // is reflected in the "△ definition changed" flag. Must precede addFallbacks(),
-        // which re-populates the freshly cleared cache. Its warnings reach the log itself.
-        tui.toolDefLoader.reload();
+    /**
+     * The reads of a full reload, safe off the UI thread: they touch no state the TUI draws.
+     * Definition warnings go to the TUI's own log, whichever output is bound when they are found.
+     */
+    ReloadRead readReload(ReloadRequest request) {
+        // The instance listing (GET /1.0/instances?recursion=2) is the heaviest single call.
+        // Run it in the background while this thread reads the definitions and probes the pool.
+        var instancesFuture = java.util.concurrent.CompletableFuture.supplyAsync(
+                () -> clearStalePendingOps(collectEntries()));
         // Through Warnings rather than straight into the log: each reload finds the same
         // problems again, and Warnings reports a message once until the user presses 'r'.
-        tui.imageLayers = dev.incusspawn.config.ImageDef.loadLayers(Warnings::warn);
+        var drawing = tui.drawing;
+        var layers = dev.incusspawn.config.ImageDef.loadLayers(message -> Warnings.warn(drawing, message));
+
+        var pool = request.pool();
+        boolean poolIsCow = request.poolIsCow();
+        boolean poolIsBtrfs = request.poolIsBtrfs();
+        IncusClient.PoolUsage usage = null;
+        try {
+            if (pool == null) {
+                var probe = tui.incus.probeCowPool();
+                var cow = probe.poolName();
+                pool = cow != null ? cow : tui.incus.findUsablePool();
+                poolIsCow = cow != null;
+                poolIsBtrfs = probe.isBtrfs();
+            }
+            if (pool != null) usage = tui.incus.getPoolUsageBytes(pool);
+        } catch (Exception e) {
+            // The gauge goes blank; the pool is probed again by the next reload
+        }
+
+        List<InstanceInfo> instances;
+        try {
+            instances = instancesFuture.join();
+        } catch (java.util.concurrent.CompletionException e) {
+            var cause = e.getCause();
+            if (cause instanceof Error err) throw err;
+            if (cause instanceof RuntimeException re) {
+                return new ReloadRead(request, layers, null, pool, poolIsCow, poolIsBtrfs, usage, null, 0, re);
+            }
+            throw new RuntimeException(cause);
+        }
+
+        // Its repair, a background `btrfs quota rescan`, is throttled inside BtrfsUsage
+        dev.incusspawn.incus.BtrfsUsage.QgroupStatus qgroup = null;
+        long qgroupReadMs = 0;
+        if (poolIsBtrfs && pool != null && request.accountingDue()) {
+            qgroupReadMs = System.currentTimeMillis();
+            qgroup = dev.incusspawn.incus.BtrfsUsage.repairIfInconsistent(pool);
+        }
+        return new ReloadRead(request, layers, instances, pool, poolIsCow, poolIsBtrfs, usage, qgroup, qgroupReadMs, null);
+    }
+
+    /**
+     * Put what a full reload read on screen, on the UI thread: the definitions, the merged rows and
+     * the disk model. Throws the Incus failure that left the listing unread, after the definitions
+     * are in.
+     */
+    void applyReload(ReloadRead read) {
+        tui.lastDataLoadMs = System.currentTimeMillis();
+        // Re-read tool defs from disk alongside the image defs, so edited tool YAML
+        // is reflected in the "△ definition changed" flag. Must precede addFallbacks(),
+        // which re-populates the freshly cleared cache. Its warnings reach the log itself.
+        // On this thread: the loader is shared, and the stamps' fallbacks below must not be missing
+        // while an event handler resolves a tool.
+        tui.toolDefLoader.reload();
+        tui.imageLayers = read.layers();
         tui.imageDefs = tui.imageLayers.defs();
         mergedFromStamps.clear();
         // Tool conflicts don't flow through image loadAll; surface them here too so
@@ -168,25 +259,16 @@ final class ListingLoader {
             Warnings.warn(conflict.shortMessage());
         }
 
-        // Pool usage runs here (before the merge) so the base-image weight can be attributed
-        // to the root template before the row lists are snapshotted for rendering.
-        refreshPoolUsage();
+        usagePoolName = read.pool();
+        usagePoolIsCow = read.poolIsCow();
+        usagePoolIsBtrfs = read.poolIsBtrfs();
+        applyPoolUsage(read.usage());
+        if (read.error() != null) throw read.error();
 
-        List<InstanceInfo> allInstances;
-        try {
-            allInstances = instancesFuture.join();
-        } catch (java.util.concurrent.CompletionException e) {
-            var cause = e.getCause();
-            if (cause instanceof Error err) throw err;
-            if (cause instanceof RuntimeException re) throw re;
-            throw new RuntimeException(cause);
-        }
-
-        allInstances = clearStalePendingOps(allInstances);
-        mergeInstances(allInstances);
+        mergeInstances(read.instances());
 
         refreshHealth();
-        refreshAccountingStatus();
+        applyAccountingStatus(read);
         applyDiskModel(true);
         tui.publishRows();
     }
@@ -384,25 +466,10 @@ final class ListingLoader {
     }
 
     /**
-     * Refresh the cached storage-pool usage for the gauge, and raise a one-shot
-     * status warning when the pool crosses the critical threshold. Prefers a CoW
-     * pool but falls back to any usable pool so the gauge also works on dir pools.
+     * Take the pool usage for the gauge, and raise a one-shot status warning when the pool
+     * crosses the critical threshold. The pool read prefers a CoW pool but falls back to any
+     * usable pool, so the gauge also works on dir pools.
      */
-    private void refreshPoolUsage() {
-        try {
-            if (usagePoolName == null) {
-                var probe = tui.incus.probeCowPool();
-                var cow = probe.poolName();
-                usagePoolName = cow != null ? cow : tui.incus.findUsablePool();
-                usagePoolIsCow = cow != null;
-                usagePoolIsBtrfs = probe.isBtrfs();
-            }
-            applyPoolUsage(usagePoolName == null ? null : tui.incus.getPoolUsageBytes(usagePoolName));
-        } catch (Exception e) {
-            applyPoolUsage(null);
-        }
-    }
-
     private void applyPoolUsage(IncusClient.PoolUsage usage) {
         tui.poolUsage = usage;
         if (tui.poolUsage == null || tui.poolUsage.totalBytes() == 0) {
@@ -626,27 +693,20 @@ final class ListingLoader {
     }
 
     /**
-     * Read the pool's qgroup accounting status and, if it's inconsistent, start the repair — a
-     * background {@code btrfs quota rescan}, throttled inside {@code BtrfsUsage} so calling this on
-     * every reload is fine. The kernel clears the flag when the rescan completes (seconds on a
+     * Take the pool's qgroup accounting status a reload read, which also started the repair when
+     * it was inconsistent. The kernel clears the flag when the rescan completes (seconds on a
      * developer-sized pool); the reload that first sees it consistent again marks the stamps
      * suspect, because any recorded while the counters were frozen are wrong.
      */
-    private void refreshAccountingStatus() {
+    private void applyAccountingStatus(ReloadRead read) {
         if (!usagePoolIsBtrfs || usagePoolName == null) {
             qgroupStatus = null;
             return;
         }
-        long now = System.currentTimeMillis();
-        // Poll fast only while a repair is pending AND the last read actually told us something.
-        // If the status has become unreadable (a wedged agent on macOS, each read costing up to its
-        // 5s watchdog), polling every 2s buys nothing and just hammers a failing channel — so back
-        // off to the normal cadence until it answers again.
-        boolean canObserveRepair = accountingRepairPending && qgroupStatus != null && qgroupStatus.available();
-        long interval = canObserveRepair ? ACCOUNTING_REPAIR_POLL_MS : ACCOUNTING_CHECK_INTERVAL_MS;
-        if (qgroupStatus != null && now - accountingCheckMs < interval) return;
-        accountingCheckMs = now;
-        qgroupStatus = dev.incusspawn.incus.BtrfsUsage.repairIfInconsistent(usagePoolName);
+        // Not due on this reload's cadence: the last status stands
+        if (read.qgroup() == null) return;
+        accountingCheckMs = read.qgroupReadMs();
+        qgroupStatus = read.qgroup();
         if (qgroupStatus.untrusted()) {
             accountingRepairPending = true;
             if (!accountingWarningShown && tui.statusMessage == null) {

@@ -194,7 +194,8 @@ public class Tui {
     // listing (plus the pool gauge), fetched off the UI thread and swapped in on it. The TUI's
     // own background tasks use the same off-thread light refresh, so render() never runs
     // reloadData(). The heavy parts of reloadData() (definitions on disk, btrfs accounting probes)
-    // run only on `r` and TUI re-entry; the proxy and appliance checks also run on a task's refresh.
+    // run only on `r` (off the UI thread too) and TUI re-entry; the proxy and appliance checks also
+    // run on a task's refresh.
     // See design/terminal.md "Keeping a long-lived TUI current".
     private InstanceEventWatcher eventWatcher;
     // `tui-live-refresh: false` in config.yaml: no subscription and no polling -- only `r`,
@@ -203,6 +204,12 @@ public class Tui {
     final AtomicBoolean liveRefreshRequested = new AtomicBoolean(false);
     private final AtomicBoolean liveRefreshInFlight = new AtomicBoolean(false);
     private final AtomicReference<LiveSnapshot> pendingLiveSnapshot = new AtomicReference<>();
+    // The full reload of `r`, Ctrl+L or a clean: read off the UI thread, applied by the tick
+    private final AtomicBoolean fullReloadInFlight = new AtomicBoolean(false);
+    private final AtomicReference<FullReload> pendingFullReload = new AtomicReference<>();
+    /** Runs a full reload's reads off the UI thread; tests swap this to reload synchronously. */
+    java.util.function.Consumer<Runnable> fullReloadRunner =
+            task -> Thread.ofVirtual().name("tui-full-reload").start(task);
     /** Runs a light listing fetch off the UI thread; tests swap this to drive refreshes synchronously. */
     java.util.function.Consumer<Runnable> liveRefreshRunner =
             task -> Thread.ofVirtual().name("tui-live-refresh").start(task);
@@ -213,6 +220,8 @@ public class Tui {
     private static final long[] START_FOLLOW_UP_DELAYS_MS = {3_000, 10_000};
     // Bumped by every full reload, so a light fetch that started before it can't overwrite it.
     long dataGeneration;
+    // The dataGeneration the latest full reload began at: only a newer full reload overtakes one
+    long fullReloadGeneration;
     private long lastLiveRefreshMs;
     long lastDataLoadMs;
     // Only while the event feed is down (older daemon, flaky appliance): poll slowly instead.
@@ -1198,7 +1207,7 @@ public class Tui {
         // Browse mode releases the hold itself, before the key sets its own message
         if (holdingStatus && (searchActive || mode != Mode.BROWSE)) releaseHeldStatus();
         // Ctrl+L redraws the whole screen in any mode, wiping anything else that wrote to the
-        // terminal (#1681). In browse mode it reloads first, so the screen is not blank meanwhile.
+        // terminal (#1681). In browse mode it also starts a reload; the rows on screen are redrawn meanwhile.
         if (key.hasCtrl() && key.isCharIgnoreCase('l')) {
             if (!searchActive && mode == Mode.BROWSE) handleBrowseEvent(key, tui, tableState);
             tui.terminal().clear();
@@ -2278,7 +2287,7 @@ public class Tui {
         if (cleanResult == null) {
             mode = Mode.BROWSE;
         } else {
-            if (cleanResult.found()) refreshData(tableState);
+            if (cleanResult.found()) refreshDataAfterChange(tableState);
             mode = Mode.CLEAN_RESULT;
         }
         return true;
@@ -4202,16 +4211,86 @@ public class Tui {
         return rowToEntry != null && row < rowToEntry.size() ? rowToEntry.get(row) : null;
     }
 
+    /**
+     * The full reload `r`, Ctrl+L and a clean that freed something ask for (#3273). Its reads run
+     * off the UI thread, so the screen stays live while it reloads the definitions, the listing,
+     * the pool and the accounting status; the tick puts the result on screen. A press while one
+     * runs is served by it.
+     */
     private void refreshData(TableState tableState) {
-        try {
-            preservingSelection(tableState, loader::reloadData);
-        } catch (IncusException e) {
-            errorMessage = e.getMessage();
-            mode = Mode.ERROR;
+        if (fullReloadInFlight.get()) return;
+        startFullReload(tableState);
+    }
+
+    /**
+     * A full reload after a change made here, such as a clean: one already running read from
+     * before it, so another follows it.
+     */
+    private void refreshDataAfterChange(TableState tableState) {
+        if (fullReloadInFlight.get()) {
+            fullReloadAgain = true;
             return;
+        }
+        startFullReload(tableState);
+    }
+
+    /** Set when a change asked for a full reload while one from before it ran: the tick starts it. */
+    private boolean fullReloadAgain;
+
+    private void startFullReload(TableState tableState) {
+        fullReloadAgain = false;
+        var request = loader.beginReload();
+        fullReloadInFlight.set(true);
+        fullReloadRunner.accept(() -> {
+            FullReload done = null;
+            try {
+                done = new FullReload(request.generation(), loader.readReload(request), null);
+            } catch (RuntimeException e) {
+                done = new FullReload(request.generation(), null, e);
+            } finally {
+                // Even an Error ends the reload, or every later `r` and light refresh would wait for it forever
+                if (done != null) pendingFullReload.set(done);
+                fullReloadInFlight.set(false);
+                needsRepaint.set(true);
+            }
+        });
+        // A runner that ran it already, as the tests' does, is applied now
+        applyFullReload(tableState);
+    }
+
+    /** A full reload's read, or why it failed before Incus was asked, with the generation it began at. */
+    private record FullReload(long generation, ListingLoader.ReloadRead read, RuntimeException failure) {}
+
+    /** Put a finished full reload on screen; false when none is waiting. */
+    private boolean applyFullReload(TableState tableState) {
+        var done = pendingFullReload.getAndSet(null);
+        if (done == null) return false;
+        RuntimeException failure = done.failure();
+        // A reload begun after this one (re-entry after a shell) holds data at least as new, and its
+        // failure is no longer true. An edit's light refresh bumps only dataGeneration, and must not
+        // drop the `r` that was pressed
+        if (done.generation() != fullReloadGeneration) return false;
+        if (failure == null) {
+            try {
+                preservingSelection(tableState, () -> loader.applyReload(done.read()));
+            } catch (RuntimeException e) {
+                failure = e;
+            }
+        }
+        if (failure != null) {
+            var message = failure instanceof IncusException ? failure.getMessage() : BaseCommand.failure(failure);
+            // Pressed on the table, it says so as it did; a dialog opened meanwhile is not taken away
+            if (mode == Mode.BROWSE) {
+                errorMessage = message;
+                mode = Mode.ERROR;
+            } else {
+                statusMessage = "Failed to refresh from Incus: " + message;
+            }
+            return true;
         }
         closeDialogIfTargetVanished();
         refreshDetailAccountsIfStale();
+        return true;
     }
 
     /** The proxy and appliance checks, off the UI thread; tests override it to count calls. */
@@ -4323,7 +4402,8 @@ public class Tui {
         // Background-task completions (`needsRefresh`) run off-thread even when `tui-live-refresh`
         // is disabled, so `render()` never blocks the UI thread on Incus I/O.
         boolean wanted = (liveRefreshEnabled && liveRefreshRequested.get()) || needsRefresh.get();
-        if (wanted && !liveRefreshInFlight.get() && now - lastLiveRefreshMs >= REFRESH_DEBOUNCE_MS) {
+        // A full reload in flight reads the listing too, and is newer: requests wait for it
+        if (wanted && !liveRefreshInFlight.get() && !fullReloadInFlight.get() && now - lastLiveRefreshMs >= REFRESH_DEBOUNCE_MS) {
             liveRefreshRequested.set(false);
             // A task's own refresh also re-checks the proxy and the appliance, as its full
             // reload did: nothing else does between presses of `r`.
@@ -4332,6 +4412,8 @@ public class Tui {
             startLiveRefresh();
         }
 
+        if (applyFullReload(tableState)) repaint = true;
+        if (fullReloadAgain && !fullReloadInFlight.get()) startFullReload(tableState);
         var snapshot = pendingLiveSnapshot.getAndSet(null);
         if (snapshot != null) {
             applyLiveSnapshot(snapshot, tableState);
@@ -4417,6 +4499,7 @@ public class Tui {
         return eventWatcher != null && eventWatcher.isConnected()
                 && !liveRefreshRequested.get() && !needsRefresh.get()
                 && !liveRefreshInFlight.get()
+                && !fullReloadInFlight.get() && pendingFullReload.get() == null
                 && pendingLiveSnapshot.get() == null;
     }
 
