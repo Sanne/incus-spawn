@@ -9,6 +9,7 @@ import dev.incusspawn.incus.ExecScript;
 import dev.incusspawn.lifecycle.InstanceLifecycle;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.OutputFormat;
+import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.util.TerminalStreams;
 import org.aesh.command.CommandDefinition;
 import org.aesh.command.CommandResult;
@@ -26,6 +27,9 @@ import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
+
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
 
 /**
  * {@code isx exec <instance> -- <command> [args...]}: run one command in a running instance and wait
@@ -89,18 +93,18 @@ public class ExecCommand extends BaseCommand {
         }
         var name = args.getFirst();
         var command = args.subList(1, args.size()).stream().map(Container::shellQuote).collect(Collectors.joining(" "));
-        var shown = OutputFormat.oneLine(name);
+        var shown = line(name);
         String script;
         String runId = runId();
         try {
             var environment = environment(env);
             var instance = incus.instanceMetadataOrThrow(name);
             if (instance == null) {
-                BuildOutput.error("no instance named '" + shown + "' found.", "Run 'isx list' to see available instances.");
+                BuildOutput.error(format("no instance named '%s' found.", shown), TerminalText.literal("Run 'isx list' to see available instances."));
                 return CommandResult.valueOf(ISX_FAILED);
             }
             if (!"Running".equals(instance.path("status").asText(""))) {
-                BuildOutput.error(shown + " is not running.", "Start it with 'isx start " + shown + "'.");
+                BuildOutput.error(format("%s is not running.", shown), format("Start it with 'isx start %s'.", shown));
                 return CommandResult.valueOf(ISX_FAILED);
             }
             // A box Incus restarted by itself lacks its secret, without which the proxy refuses its proofs.
@@ -119,7 +123,7 @@ public class ExecCommand extends BaseCommand {
                     environment, command, null);
         } catch (RuntimeException e) {
             BuildOutput.abandonStep();
-            BuildOutput.error("could not run the command in " + shown + ": " + OutputFormat.oneLine(failure(e)));
+            BuildOutput.error(format("could not run the command in %s: %s", shown, line(failure(e))));
             return CommandResult.valueOf(ISX_FAILED);
         }
 
@@ -151,7 +155,7 @@ public class ExecCommand extends BaseCommand {
             // whether the command started is unknown, so it is ended in case it did.
             killRun.run();
             BuildOutput.abandonStep();
-            BuildOutput.error("could not run the command in " + shown + ": " + OutputFormat.oneLine(failure(e)));
+            BuildOutput.error(format("could not run the command in %s: %s", shown, line(failure(e))));
             return CommandResult.valueOf(ISX_FAILED);
         } finally {
             removeHook(hook);
@@ -167,7 +171,7 @@ public class ExecCommand extends BaseCommand {
             // Incus lost the operation or gave up waiting for it, or the instance stopped under it:
             // no exit code to pass on, and the command may still be running.
             killRun.run();
-            BuildOutput.error("the command in " + shown + " ended without an exit code.");
+            BuildOutput.error(format("the command in %s ended without an exit code.", shown));
             return CommandResult.valueOf(ISX_FAILED);
         }
         return CommandResult.valueOf(exit);
@@ -188,10 +192,10 @@ public class ExecCommand extends BaseCommand {
             var ended = GuestExec.in(incus, name).within(KILL_LIMIT)
                     .loginShell("agentuser", ExecScript.kill(runId)).capture(KILL_OUTPUT_BYTES);
             if (ended instanceof GuestExec.Outcome.TimedOut) {
-                var shown = OutputFormat.oneLine(name);
-                BuildOutput.warn("The command in " + shown + " may still be running: isx could not end it within "
-                                + KILL_LIMIT.toSeconds() + " s.",
-                        "Restart the instance to end it: 'isx stop " + shown + "', then 'isx start " + shown + "'.");
+                var shown = line(name);
+                BuildOutput.warn(format("The command in %s may still be running: isx could not end it within %s s.",
+                                shown, TerminalText.number(KILL_LIMIT.toSeconds())),
+                        format("Restart the instance to end it: 'isx stop %s', then 'isx start %s'.", shown, shown));
             }
         } catch (RuntimeException e) {
             // The instance stopped or Incus is gone: there is nothing left running to end

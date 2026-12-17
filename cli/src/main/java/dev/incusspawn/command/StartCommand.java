@@ -5,7 +5,7 @@ import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.tui.InstanceLockManager;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Output;
-import dev.incusspawn.util.OutputFormat;
+import dev.incusspawn.util.TerminalText;
 import org.aesh.command.CommandDefinition;
 import org.aesh.command.CommandResult;
 import org.aesh.command.option.Argument;
@@ -35,8 +35,8 @@ public class StartCommand extends BaseCommand {
     }
 
     CommandResult start(IncusClient incus, InstanceLockManager locks) throws InterruptedException {
-        var shown = OutputFormat.oneLine(name);
-        var header = "Starting " + shown;
+        var shown = TerminalText.line(name);
+        var header = TerminalText.format("Starting %s", shown);
         try (var block = BuildOutput.header(header)) {
             try {
                 InstanceStart.start(incus, locks, name, Output.underHeader(BuildOutput.bound(), header),
@@ -45,7 +45,7 @@ public class StartCommand extends BaseCommand {
                 if (!e.reported()) InstancePrep.reportRefusal(e.getMessage());
                 return CommandResult.valueOf(1);
             }
-            block.success(shown + " ready");
+            block.success(TerminalText.format("%s ready", shown));
             return CommandResult.SUCCESS;
         }
     }

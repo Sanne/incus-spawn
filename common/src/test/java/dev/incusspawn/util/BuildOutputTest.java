@@ -116,7 +116,7 @@ class BuildOutputTest {
     @Test
     void underHeaderOmitsOnlyTheMatchingHeaderAndForwardsOtherHeaders() {
         BuildOutput.forceAnsi = false;
-        var nested = Output.underHeader(BuildOutput.bound(), "Starting dev");
+        var nested = Output.underHeader(BuildOutput.bound(), TerminalText.literal("Starting dev"));
         try (var outer = BuildOutput.header("Starting dev")) {
             try (var ignored = nested.header("Starting dev", null)) {
                 nested.step("Starting container");

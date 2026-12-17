@@ -5,6 +5,7 @@ import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.tui.InstanceLockManager;
 import dev.incusspawn.util.Output;
 import dev.incusspawn.util.OutputFormat;
+import dev.incusspawn.util.TerminalText;
 
 import java.time.Duration;
 
@@ -89,7 +90,7 @@ public final class InstanceStart {
                             + span(wait) + ".\n" + BUSY_ADVICE, false);
                 }
                 if (!said) {
-                    out.stepStart("Waiting for another isx process using " + name);
+                    out.stepStart(TerminalText.format("Waiting for another isx process using %s", TerminalText.line(name)));
                     said = true;
                 }
                 Thread.sleep(POLL.toMillis());

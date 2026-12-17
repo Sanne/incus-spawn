@@ -124,7 +124,7 @@ final class ShellLaunch {
      */
     void repairBeforeUse(String name, MachineType machineType) {
         InstancePrep.repairBeforeUse(tui.incus, name, machineType, new InstancePrep.Notices(tui.drawing,
-                (title, detail) -> tui.statusMessage = title + ": " + detail));
+                (title, detail) -> tui.statusMessage = title.text() + ": " + detail.text()));
     }
 
     void shellInto(ActionContext target) {

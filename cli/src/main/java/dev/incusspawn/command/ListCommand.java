@@ -10,6 +10,7 @@ import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.util.Report;
+import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.vm.VmManager;
 import org.aesh.command.CommandDefinition;
 import org.aesh.command.CommandResult;
@@ -60,7 +61,7 @@ public class ListCommand extends BaseCommand {
                 VmManager.forgetDataDiskReset();
             }
         } catch (IncusException e) {
-            BuildOutput.error(e.getMessage());
+            BuildOutput.error(TerminalText.lines(failure(e)));
             return CommandResult.FAILURE;
         }
         return CommandResult.SUCCESS;

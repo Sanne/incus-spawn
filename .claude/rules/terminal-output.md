@@ -50,7 +50,8 @@ The proxy daemon's own lines go through `ProxyLog`, its one gate: `stdout` for i
 **Text the seam draws is `TerminalText` (#3163).**
 A message built at run time reaches `Output`/`BuildOutput` as a `TerminalText` (`common/util`): `literal` for isx's own constant wording, `line` for a value shown on one line, `lines` for a message that quotes another, such as an exception's, keeping its line feeds, `guest` for what a program printed (`guestLines` and `lastOf` for its lines as a warning's details), and `format`/`concat` to join them (`%s` only; a number is `number(n)`).
 In the files `TerminalTextGateTest.MIGRATED` lists, a `String` handed to the seam or to `Warnings.warn` must be a compile-time constant, a `Supplier<String>` (`stepProgress`) is refused, and a sink is never passed as a method reference (`out::step`).
-That list holds all of common but `Output.java` and `BuildOutput.java` (`SEAM`), whose `String` overloads stay until they are removed.
+That list holds all of common and the cli files moved so far.
+It leaves out `Output.java` and `BuildOutput.java` (`SEAM`), whose `String` overloads stay until they are removed.
 An output implements the `TerminalText` methods alone and never overrides a `String` overload, which hands its text on as given (`TerminalText.given`, the seam's alone); `OutputBindingTest` holds every output in common and the recorder to it.
 `Output.stepProgress` takes a `Supplier<TerminalText>`, since a `Supplier<String>` twin would erase to the same method; `BuildOutput` adapts the `String` forms.
 A helper's lines a warning shows as its details become `TerminalText.each(...)`; a lock's `Consumer<String>` warning becomes `degraded -> Warnings.warn(lines(degraded))`.
