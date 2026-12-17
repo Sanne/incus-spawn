@@ -38,6 +38,11 @@ class TuiBackgroundRefreshTest {
     }
 
     private Tui openTui(FakeIncusDaemon daemon, List<Runnable> queuedFetches, boolean liveRefreshEnabled) throws Exception {
+        return openTui(daemon, queuedFetches, liveRefreshEnabled, Runnable::run);
+    }
+
+    private Tui openTui(FakeIncusDaemon daemon, List<Runnable> queuedFetches, boolean liveRefreshEnabled,
+                        java.util.concurrent.Executor tasks) throws Exception {
         runner = TuiRunner.create(Tui.runnerConfig().backend(new HeadlessBackend(100, 24))
                 .shutdownHook(false).noTick().build());
         var tui = new Tui() {
@@ -49,7 +54,7 @@ class TuiBackgroundRefreshTest {
         tui.liveRefreshEnabled = liveRefreshEnabled;
         tui.liveRefreshRunner = queuedFetches::add;
         tui.useDefinitions(new LinkedHashMap<>(), new ToolDefLoader(List.of()), List.of());
-        tui.startSession(daemon.client(), new BackgroundTaskManager(Runnable::run), new FlockInstanceLockManager(),
+        tui.startSession(daemon.client(), new BackgroundTaskManager(tasks), new FlockInstanceLockManager(),
                 InstanceListing.collectEntries(daemon.client().listJson()));
         return tui;
     }
@@ -366,5 +371,36 @@ class TuiBackgroundRefreshTest {
         fetches.removeFirst().run();
         tui.handleEvent(TickEvent.of(2), runner);
         assertEquals("x", tui.entries.getFirst().metadata().path("config").pathText(Metadata.PURPOSE, ""));
+    }
+
+    /**
+     * Stopping a running instance for its new name, and the rename, run as a background task: the
+     * key asks Incus nothing, and the table stays live until the tick shows what the edit did (#3273).
+     */
+    @Test
+    void theStopAndRenameOfAnEditRunOffTheUiThread() throws Exception {
+        var daemon = new FakeIncusDaemon()
+                .instance("ws", "container", "Running", Map.of(
+                        Metadata.TYPE, "branch", Metadata.PARENT, "tpl-minimal", Metadata.PROFILE, "tpl-minimal"));
+        var tasks = new ArrayList<Runnable>();
+        var tui = openTui(daemon, new ArrayList<>(), false, tasks::add);
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.TAB), runner);
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.F6), runner);
+        tui.handleEvent(KeyEvent.ofChar('2'), runner);
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.ENTER), runner);
+        assertEquals(Tui.Mode.CONFIRM_STOP_FOR_RENAME, tui.mode());
+        daemon.clearRequests();
+
+        tui.handleEvent(KeyEvent.ofChar('y'), runner);
+        // The one read is the existence check every action makes while no event feed is up
+        assertEquals(List.of(), daemon.requests().stream().filter(r -> !r.startsWith("GET ")).toList(),
+                "the key stops and renames nothing on the UI thread");
+        assertEquals(Tui.Mode.BROWSE, tui.mode(), "the table is back while the task runs");
+        assertEquals(1, tasks.size());
+
+        tasks.removeFirst().run();
+        assertTrue(daemon.client().exists("ws2"));
+        tui.handleEvent(TickEvent.of(1), runner);
+        assertEquals("Renamed ws to ws2", tui.statusMessage);
     }
 }
