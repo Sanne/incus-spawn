@@ -525,11 +525,12 @@ public class AccountCommand extends BaseCommand {
     }
 
     private static int makeDefaultAsked(CredentialSetup setup, SpawnConfig config, String spec, Prompts prompts) {
-        var named = named(config, spec);
-        if (named == null) return 1;
+        var named = inheriting(config, spec);
+        if (named == null) named = named(config, spec);
+        if (named == null || named == REFUSED) return 1;
         var namespace = named.namespace();
         var account = named.account();
-        if (!AccountResolver.usableAccountNames(config, namespace).contains(account)) {
+        if (!AccountResolver.INHERIT.equals(account) && !AccountResolver.usableAccountNames(config, namespace).contains(account)) {
             BuildOutput.error("'" + account + "' is incomplete, so it cannot be the default.",
                     "Complete it with 'isx account add " + namespace + "'.");
             return 1;
@@ -570,9 +571,44 @@ public class AccountCommand extends BaseCommand {
                     "Run it in a terminal, or pin them first with 'isx account set'.");
             return 1;
         }
-        setup.changeDefaultAccount(config, namespace, account,
-                () -> dev.incusspawn.config.NamespaceAccounts.setDefault(config, namespace, account), prompts, states);
+        setup.changeDefaultAccount(config, namespace, account, () -> {
+            // A flat credential stays an account of its own beside the default: line
+            dev.incusspawn.config.NamespaceAccounts.materialize(config, namespace);
+            dev.incusspawn.config.NamespaceAccounts.setDefault(config, namespace, account);
+        }, prompts, states);
         return 0;
+    }
+
+    /** What {@link #inheriting} gives once it reported why {@code inherit} cannot be set. */
+    private static final Named REFUSED = new Named("", AccountResolver.INHERIT);
+
+    /**
+     * The reserved account {@code inherit} {@code spec} names as a default, as {@code default:
+     * inherit} in config.yaml sets it (#3146); null when {@code spec} names another account.
+     * {@link #REFUSED} once reported outside an isx instance, as {@code --account} refuses it,
+     * and for a namespace no tool declares, since nothing would check the name before writing it.
+     */
+    private static Named inheriting(SpawnConfig config, String spec) {
+        Map<String, String> parsed;
+        try {
+            parsed = AccountSelection.parse(spec == null ? List.of() : List.of(spec));
+        } catch (AccountSelection.InvalidSelectionException e) {
+            return null;
+        }
+        if (parsed.size() != 1 || !parsed.containsValue(AccountResolver.INHERIT)) return null;
+        var namespace = parsed.keySet().iterator().next();
+        if (!AccountSelection.namespaceSetups(config).containsKey(namespace)) {
+            BuildOutput.error("no tool takes a credential named '" + OutputFormat.oneLine(namespace) + "'.",
+                    "Run 'isx account list' to see the credentials.");
+            return REFUSED;
+        }
+        try {
+            AccountSelection.validate(config, parsed);
+        } catch (AccountResolver.UnknownAccountException e) {
+            BuildOutput.error("'inherit' cannot be the " + OutputFormat.oneLine(namespace) + " default here.", e.getMessage());
+            return REFUSED;
+        }
+        return new Named(namespace, AccountResolver.INHERIT);
     }
 
     /** {@code isx account rename}: the menu's 'n' with both names given, so it asks nothing. */

@@ -2,10 +2,14 @@ package dev.incusspawn.command;
 
 import dev.incusspawn.config.NamespaceAccounts;
 import dev.incusspawn.config.SpawnConfig;
+import dev.incusspawn.proxy.InheritedProof;
 import dev.incusspawn.util.RecordingOutput;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 
 import static dev.incusspawn.command.IsolatedHome.*;
@@ -238,6 +242,83 @@ class AccountEditCommandsTest {
         assertEquals("acme", saved("github.default"));
         assertEquals(List.of("box:github=personal"), init.pinned, "k keeps it on the old default");
     }
+
+    /**
+     * Inside an instance, {@code inherit} is set as {@code default: inherit} in config.yaml is
+     * (#3146), with no account of that name to find, and for a namespace with no account at all.
+     */
+    @Test
+    void defaultInheritInsideAnInstanceWritesTheLine(@TempDir Path dir) throws Exception {
+        var config = seed("{}");
+        nested(dir, true, () -> {
+            var out = said(() -> assertEquals(0, AccountCommand.makeDefault(new AccountMenuTest.StubbedInit(), config, "claude=inherit", null)));
+            assertTrue(out.contains("Default account is now 'inherit'."), out);
+        });
+        assertEquals("inherit", saved("claude.default"));
+    }
+
+    /** Instances following the default move onto the outer instance's account only when asked. */
+    @Test
+    void defaultInheritWithFollowersAsksAsAnyDefaultDoes(@TempDir Path dir) throws Exception {
+        var config = seed(TWO_ACCOUNTS);
+        var init = new AccountMenuTest.StubbedInit().following("box", false);
+        nested(dir, true, () -> {
+            assertEquals(1, AccountCommand.makeDefault(init, config, "github=inherit", null));
+            assertUnchanged(TWO_ACCOUNTS);
+            assertEquals(0, AccountCommand.makeDefault(init, config, "github=inherit", ScriptedPrompts.lines("k")));
+        });
+        assertEquals("inherit", saved("github.default"));
+        assertEquals(List.of("box:github=personal"), init.pinned, "k keeps it on the old default");
+    }
+
+    /** With no account serving the followers now, there is none to keep them on: k is not offered. */
+    @Test
+    void defaultInheritWithNoAccountOffersNoKeep(@TempDir Path dir) throws Exception {
+        var config = seed("{}");
+        var init = new AccountMenuTest.StubbedInit().following("box", false);
+        nested(dir, true, () -> assertEquals(0,
+                AccountCommand.makeDefault(init, config, "claude=inherit", ScriptedPrompts.lines("k", ""))));
+        assertEquals("inherit", saved("claude.default"));
+        assertEquals(List.of(), init.pinned, "nothing is pinned to an account that does not exist");
+    }
+
+    /** Outside an instance there is nothing to inherit from, and the refusal says so. */
+    @Test
+    void defaultInheritOutsideAnInstanceIsRefusedWithTheReason(@TempDir Path dir) throws Exception {
+        var config = seed(TWO_ACCOUNTS);
+        nested(dir, false, () -> {
+            var out = said(() -> assertEquals(1, AccountCommand.makeDefault(new AccountMenuTest.StubbedInit(), config, "github=inherit", null)));
+            assertTrue(out.contains("not running in an isx instance"), out);
+        });
+        assertUnchanged(TWO_ACCOUNTS);
+    }
+
+    /** A namespace no tool declares is refused, as a typo in it would otherwise be written. */
+    @Test
+    void defaultInheritOfANamespaceNoToolDeclaresIsRefused(@TempDir Path dir) throws Exception {
+        var config = seed(TWO_ACCOUNTS);
+        nested(dir, true, () -> {
+            var out = said(() -> assertEquals(1, AccountCommand.makeDefault(new AccountMenuTest.StubbedInit(), config, "githb=inherit", null)));
+            assertTrue(out.contains("githb"), out);
+        });
+        assertUnchanged(TWO_ACCOUNTS);
+    }
+
+    private static void nested(Path dir, boolean nested, ThrowingRunnable body) throws Exception {
+        var property = InheritedProof.SECRET_FILE_PROPERTY;
+        var original = System.getProperty(property);
+        var file = dir.resolve("instance-secret");
+        if (nested) Files.writeString(file, "11".repeat(32) + "\n");
+        System.setProperty(property, file.toString());
+        try {
+            body.run();
+        } finally {
+            if (original == null) System.clearProperty(property);
+            else System.setProperty(property, original);
+        }
+    }
+
+    private interface ThrowingRunnable { void run() throws Exception; }
 
     /** Not knowing who follows the default is not knowing that nobody does. */
     @Test
