@@ -69,7 +69,8 @@ Everything that copies from a template holds it shared (`TemplateLock.reading`) 
 A new path that copies a template takes `TemplateLock.reading` the same way.
 `isx project create` builds under `<name>-rebuilding` too and swaps through the same call, so a failed re-create keeps the previous template (a failed swap keeps the build).
 `isx update-all` and `isx project update` run in a copy under the same name and swap it in with `TemplateLock.replaceIf` only when every step succeeded and both the template and the copy are still the instances it started with, by `created_at` (`TemplateUpdate`, #1760); any failure deletes the copy and keeps the template.
-Builds, `isx project create` and updates of one template are serialized by `TemplateLock.building`, which never waits: they share `<name>-rebuilding`, and each deletes what it finds there.
+Builds, `isx project create` and updates of one template are serialized by `TemplateLock.building`, which never waits: they share `<name>-rebuilding`, and each deletes what it finds there only when `Metadata.madeByBuild` says a build made it, and refuses otherwise (#3224).
+Every instance they make carries `Metadata.BUILD_NAME` from the request that makes it (`BuildCommand.building`, `ProjectCommand.projectBuild`, `TemplateUpdate`), and a new path that makes or deletes one under a build's name does the same.
 Only names Incus accepts get a lock file (a project-local `name:` or an agent's argument is untrusted), and `isx mcp` takes the hold only after `TemplatePolicy.requireListed`.
 
 Package deduplication: `BuildCommand` collects all ancestor packages and subtracts them from the install list so derived images only install what's new.

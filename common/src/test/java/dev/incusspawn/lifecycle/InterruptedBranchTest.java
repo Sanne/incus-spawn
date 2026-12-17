@@ -83,6 +83,26 @@ class InterruptedBranchTest {
         assertEquals("orca", daemon.instance("orca-ws").path("config").path(Metadata.OWNER).asText());
     }
 
+    /**
+     * #3224: a template keeps the name its build worked under as a stamp. A branch of it named so
+     * must not carry it, from the copy request on, or the template's next build would delete the
+     * branch as its own leftover.
+     */
+    @Test
+    void aCopyNeverCarriesItsSourcesBuildName() {
+        var daemon = new FakeIncusDaemon()
+                .container("web", Map.of(Metadata.TYPE, Metadata.TYPE_BASE, Metadata.BUILD_NAME, "web-rebuilding"))
+                .refuseWritesContaining("limits.memory");
+        var request = new BranchFlow.Request("web", "web-rebuilding", false, false, NetworkMode.AIRGAP,
+                null, null, null, null, List.of(), false, Map.of());
+
+        assertThrows(RuntimeException.class,
+                () -> BranchFlow.create(daemon.client(), BranchFlow.preflight(daemon.client(), request, Map.of())));
+
+        var config = daemon.instance("web-rebuilding").path("config");
+        assertFalse(config.has(Metadata.BUILD_NAME), config.toString());
+    }
+
     @Test
     void aConfiguredCopyKeepsOnlyTheOwnerItsCallerStamps() {
         var daemon = new FakeIncusDaemon()

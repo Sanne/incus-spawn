@@ -1491,7 +1491,7 @@ public class DoctorCommand extends BaseCommand {
         for (var inst : instances) {
             var name = inst.get("name");
             if (isTemplate(inst)) continue;
-            if (name.endsWith("-failed-build")) continue;
+            if (Metadata.TYPE_FAILED_BUILD.equals(inst.get("isx-type"))) continue;
             if ("Stopped".equals(inst.get("status"))) {
                 stopped.add(name);
             }

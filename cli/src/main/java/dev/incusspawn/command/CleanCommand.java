@@ -6,7 +6,9 @@ import dev.incusspawn.Platform;
 import dev.incusspawn.RuntimeServices;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.lifecycle.InstanceDestroyer;
+import dev.incusspawn.lifecycle.TemplateLock;
 import dev.incusspawn.lifecycle.ZmxSocketForward;
 import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.vm.VmManager;
@@ -604,7 +606,7 @@ public class CleanCommand extends BaseCommand {
         try (var batch = incus.deleteBatch()) {
             for (var name : names) {
                 try {
-                    incus.delete(name, true);
+                    if (!deleteIfStillFailedBuild(incus, name)) continue;
                     count++;
                     deleted.accept(name);
                 } catch (Exception e) {
@@ -618,8 +620,35 @@ public class CleanCommand extends BaseCommand {
 
     /** Delete one failed build and tell the proxy, as {@link #deleteFailedBuilds} does. */
     static void deleteFailedBuild(IncusClient incus, String name) {
-        incus.delete(name, true);
-        InstanceDestroyer.refreshProxy();
+        if (deleteIfStillFailedBuild(incus, name)) InstanceDestroyer.refreshProxy();
+    }
+
+    /**
+     * Delete {@code name} while it is still a failed build, false when it is gone. A failed build
+     * may be kept under its template's {@code -rebuilding} name, which the template's next build,
+     * update or project create takes over (#3224): what the scan found may be that work's instance
+     * by the time a person confirms, and it is not deleted then.
+     */
+    private static boolean deleteIfStillFailedBuild(IncusClient incus, String name) {
+        if (!name.endsWith(BuildCommand.REBUILDING_SUFFIX)) return deleteWhileFailedBuild(incus, name);
+        // Held across the check and the delete, so no build takes the name over between them
+        var template = name.substring(0, name.length() - BuildCommand.REBUILDING_SUFFIX.length());
+        var building = TemplateLock.building(template);
+        if (building.isEmpty()) throw new IllegalStateException("a build or update of " + template + " is under way");
+        try (var held = building.get()) {
+            return deleteWhileFailedBuild(incus, name);
+        }
+    }
+
+    /** {@link #deleteIfStillFailedBuild} once nothing else may take {@code name} over meanwhile. */
+    private static boolean deleteWhileFailedBuild(IncusClient incus, String name) {
+        var meta = incus.instanceMetadata(name);
+        if (dev.incusspawn.config.Jjq.isMissing(meta)) return false;
+        if (!Metadata.TYPE_FAILED_BUILD.equals(meta.path("config").pathText(Metadata.TYPE, ""))) {
+            throw new IllegalStateException("it is no longer a failed build");
+        }
+        incus.delete(name, true, meta);
+        return true;
     }
 
     static List<String> findFailedBuilds(IncusClient incus) {
@@ -629,8 +658,8 @@ public class CleanCommand extends BaseCommand {
     static List<String> findFailedBuilds(List<java.util.Map<String, String>> instances) {
         var result = new ArrayList<String>();
         for (var inst : instances) {
-            var name = inst.get("name");
-            if (name.endsWith("-failed-build")) result.add(name);
+            // By the type the build stamped when it kept it, never by a name a person may give (#3224)
+            if (Metadata.TYPE_FAILED_BUILD.equals(inst.get("isx-type"))) result.add(inst.get("name"));
         }
         return result;
     }

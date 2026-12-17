@@ -239,8 +239,14 @@ Every build keeps the commands its definitions ran in `~/.local/state/incus-spaw
 These are each tool's `run`, `run_as_user` and `verify` commands and each repository's `prime`.
 The log is written as each command ends, so `tail -f` follows a build, and a failure report names it.
 
-A template's name may be at most 52 characters, since isx builds it as `<name>-rebuilding` first and swaps it in once built.
-isx refuses a longer name before it builds anything, the template's parents included.
+isx builds a template as `<name>-rebuilding` and swaps it in once built, and it keeps a failed build as `<name>-failed-build`.
+So a template's name must fit within Incus's limit with `-rebuilding` added, and cannot end as either name does.
+isx refuses such a name before it builds anything, the template's parents included.
+
+A build refuses to start when an instance isx did not make holds `<name>-rebuilding`.
+It leaves one holding `<name>-failed-build` alone, and keeps a failed build as `<name>-rebuilding` instead.
+The next build, update or project create of the template deletes that one.
+It does the same when `<name>-failed-build` would be too long for Incus.
 
 Several templates build in one invocation:
 
@@ -926,7 +932,7 @@ isx project create <name> [options]
 |--------|--------------|
 | `--config <path>` | Path to `incus-spawn.yaml` (default: detected from the current directory) |
 
-A project name may be at most 52 characters, since isx builds it as `<name>-rebuilding` first.
+A project name follows the same rule as a template's name, since isx builds it as `<name>-rebuilding` first.
 Re-creating an existing template builds the new one alongside it and replaces it only once the build succeeds.
 If a repository fails to clone or the pre-build fails, the command exits non-zero, deletes the incomplete build and keeps the previous template.
 

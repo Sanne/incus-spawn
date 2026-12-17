@@ -3,6 +3,7 @@ package dev.incusspawn.command;
 import dev.incusspawn.Environment;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.util.RecordingOutput;
 import io.hyperfoil.tools.jjq.value.JqValues;
@@ -29,9 +30,81 @@ class CleanCommandTest {
     private static IncusClient withInstances(String... names) {
         var incus = mock(IncusClient.class);
         var list = new ArrayList<Map<String, String>>();
-        for (var name : names) list.add(Map.of("name", name));
+        // A name ending in -failed-build is one a build keeps, stamped as such; any other is a person's
+        for (var name : names) {
+            var type = name.endsWith("-failed-build") ? Metadata.TYPE_FAILED_BUILD : Metadata.TYPE_CLONE;
+            list.add(Map.of("name", name, "isx-type", type));
+            when(incus.instanceMetadata(name)).thenReturn(typed(type));
+        }
         when(incus.list()).thenReturn(list);
         return incus;
+    }
+
+    /** An instance as Incus reports it, of this isx type. */
+    private static io.hyperfoil.tools.jjq.value.JqObject typed(String type) {
+        return io.hyperfoil.tools.jjq.value.JqObject.builder(1).put("config",
+                io.hyperfoil.tools.jjq.value.JqObject.builder(1).put(Metadata.TYPE, type).build()).build();
+    }
+
+    /**
+     * #3224: a failed build kept as {@code web-rebuilding} that a build of {@code web} replaced
+     * after the scan is that build's instance, not deleted when the person confirms.
+     */
+    @Test
+    void aFailedBuildReplacedSinceTheScanIsNotDeleted() {
+        var incus = withInstances("web-failed-build");
+        var build = typed(Metadata.TYPE_BASE);
+        when(incus.instanceMetadata("web-failed-build")).thenReturn(build);
+        var failed = new ArrayList<String>();
+
+        assertEquals(0, CleanCommand.deleteFailedBuilds(incus, List.of("web-failed-build"), name -> {},
+                (name, e) -> failed.add(name + ": " + e.getMessage())));
+
+        verify(incus, never()).delete(eq("web-failed-build"), anyBoolean(), any());
+        assertEquals(List.of("web-failed-build: it is no longer a failed build"), failed);
+    }
+
+    /** #3224: a failed build kept under a build's name is not deleted while a build of its template holds that name. */
+    @Test
+    void aFailedBuildUnderABuildsNameWaitsForTheBuild() throws InterruptedException {
+        var incus = withInstances();
+        when(incus.instanceMetadata("web-rebuilding")).thenReturn(typed(Metadata.TYPE_FAILED_BUILD));
+        var failed = new ArrayList<String>();
+
+        // The build is another thread, as it is another process or the TUI's build thread
+        var held = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var build = Thread.ofPlatform().start(() -> {
+            try (var hold = dev.incusspawn.lifecycle.TemplateLock.building("web").orElseThrow()) {
+                held.countDown();
+                release.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        try {
+            held.await();
+            assertEquals(0, CleanCommand.deleteFailedBuilds(incus, List.of("web-rebuilding"), name -> {},
+                    (name, e) -> failed.add(name + ": " + e.getMessage())));
+        } finally {
+            release.countDown();
+            build.join();
+        }
+        assertEquals(List.of("web-rebuilding: a build or update of web is under way"), failed);
+        verify(incus, never()).delete(eq("web-rebuilding"), anyBoolean(), any());
+
+        assertEquals(1, CleanCommand.deleteFailedBuilds(incus, List.of("web-rebuilding"), name -> {},
+                (name, e) -> { throw new AssertionError(name, e); }));
+    }
+
+    @Test
+    void anInstanceMerelyNamedLikeAFailedBuildIsNotOne() {
+        // A person's branch named so is not swept as a failed build (#3224)
+        var instances = List.of(
+                Map.of("name", "web-failed-build", "isx-type", Metadata.TYPE_CLONE),
+                Map.of("name", "web-kept", "isx-type", Metadata.TYPE_FAILED_BUILD));
+
+        assertEquals(List.of("web-kept"), CleanCommand.findFailedBuilds(instances));
     }
 
     @Test
@@ -42,9 +115,9 @@ class CleanCommandTest {
 
         assertEquals(2, CleanCommand.deleteFailedBuilds(incus, warnings));
 
-        verify(incus).delete("tpl-a-failed-build", true);
-        verify(incus).delete("tpl-b-failed-build", true);
-        verify(incus, never()).delete(eq("dev-1"), anyBoolean());
+        verify(incus).delete(eq("tpl-a-failed-build"), eq(true), any());
+        verify(incus).delete(eq("tpl-b-failed-build"), eq(true), any());
+        verify(incus, never()).delete(eq("dev-1"), anyBoolean(), any());
         assertEquals(1, IsolatedHome.proxySignals());
         assertEquals(List.of(), warnings);
     }
@@ -52,7 +125,7 @@ class CleanCommandTest {
     @Test
     void nothingDeletedSignalsNothing() {
         var incus = withInstances("tpl-a-failed-build");
-        doThrow(new RuntimeException("busy")).when(incus).delete("tpl-a-failed-build", true);
+        doThrow(new RuntimeException("busy")).when(incus).delete(eq("tpl-a-failed-build"), eq(true), any());
         var warnings = new ArrayList<String>();
 
         assertEquals(0, CleanCommand.deleteFailedBuilds(incus, warnings));
@@ -64,7 +137,7 @@ class CleanCommandTest {
     @Test
     void thePoolCleanupReportsEachAndTellsTheProxyOnce() {
         // isx clean pool lists and confirms the failed builds itself, then deletes the ones shown
-        var incus = withInstances();
+        var incus = withInstances("tpl-a-failed-build", "tpl-b-failed-build");
         var deleted = new ArrayList<String>();
 
         assertEquals(2, CleanCommand.deleteFailedBuilds(incus, List.of("tpl-a-failed-build", "tpl-b-failed-build"),
@@ -76,9 +149,9 @@ class CleanCommandTest {
 
     @Test
     void doctorsSingleDeleteTellsTheProxy() {
-        var incus = withInstances();
+        var incus = withInstances("tpl-a-failed-build");
         CleanCommand.deleteFailedBuild(incus, "tpl-a-failed-build");
-        verify(incus).delete("tpl-a-failed-build", true);
+        verify(incus).delete(eq("tpl-a-failed-build"), eq(true), any());
         assertEquals(1, IsolatedHome.proxySignals());
     }
 

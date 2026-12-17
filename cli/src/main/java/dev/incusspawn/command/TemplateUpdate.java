@@ -94,8 +94,11 @@ final class TemplateUpdate {
         // Which instance the update started from: a rebuild swapped in meanwhile is not replaced
         var copiedFrom = read.metadata().pathText("created_at", "");
 
-        // What a build or update that died before its swap left behind, as a build deletes it
-        incus.deleteIfExists(copy);
+        // What a build or update that died before its swap left behind, as a build deletes it; an
+        // instance none made there is not (#3224)
+        var leftover = BuildCommand.holderOf(incus, copy);
+        if (BuildCommand.reportNameHeld(template, copy, leftover)) return Result.REFUSED;
+        if (leftover != null) incus.delete(copy, true, leftover);
         // An update runs dnf and the template's steps in a copy, writing as a build does (#2555).
         // After that delete: an update killed once it filled the pool would otherwise refuse every retry
         if (BuildCommand.reportPoolTooFull(incus, "update", template)) return Result.REFUSED;
@@ -110,6 +113,7 @@ final class TemplateUpdate {
                 // was keeps its reason. Its size is measured again once it is updated.
                 incus.copy(template, copy, incus.planCopy(read.metadata()), Map.of(
                         Metadata.UNTRUSTED_LINEAGE, trustOnSwap ? Metadata.UNTRUSTED_BUILDING : lineage,
+                        Metadata.BUILD_NAME, copy,
                         Metadata.DISK_REFERENCED, ""));
             }
             copyCreated = createdAt(incus, copy);

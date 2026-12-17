@@ -67,6 +67,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -170,16 +171,71 @@ public class BuildCommand extends BaseCommand {
 
     public static final String REBUILDING_SUFFIX = "-rebuilding";
 
-    /** The longest template name that can be rebuilt: it is built as {@code <name>-rebuilding} first. */
+    /** What a failed build is kept as, after its template's name ({@link #promoteToFailedInstance}). */
+    public static final String FAILED_BUILD_SUFFIX = "-" + Metadata.TYPE_FAILED_BUILD;
+
+    /**
+     * The longest template name that can be built: it is built as {@code <name>-rebuilding} first.
+     * A failed build of a name too long to be kept as {@code <name>-failed-build} stays under that
+     * name instead (#3224), so no template that built before cannot be built now.
+     */
     static final int MAX_TEMPLATE_NAME_LENGTH = InstanceNames.MAX_LENGTH - REBUILDING_SUFFIX.length();
 
-    /** True once it has said that {@code name} is too long to be built under its temporary name. */
-    static boolean reportNameTooLong(String name) {
-        if (name.length() <= MAX_TEMPLATE_NAME_LENGTH) return false;
-        var shown = shown(name);
-        BuildOutput.error("'" + shown + "' is too long to build: it is built as '" + shown + REBUILDING_SUFFIX
-                + "' first, and Incus allows " + InstanceNames.MAX_LENGTH
-                + " characters, so a template name may have at most " + MAX_TEMPLATE_NAME_LENGTH + ".");
+    /**
+     * Why {@code name} cannot be a template's that isx builds, as words that follow the name, or null
+     * when it can: too long for the
+     * names its build works under, or ending as one of them does, which listings, {@code isx clean}
+     * and {@code isx update-all} would take for a build's own instance (#3224).
+     */
+    static String templateNameProblem(String name) {
+        if (name.length() > MAX_TEMPLATE_NAME_LENGTH) {
+            return "is too long to build: it is built as '<name>" + REBUILDING_SUFFIX + "' first, and Incus allows "
+                    + InstanceNames.MAX_LENGTH + " characters, so a template name may have at most " + MAX_TEMPLATE_NAME_LENGTH;
+        }
+        for (var suffix : List.of(REBUILDING_SUFFIX, FAILED_BUILD_SUFFIX)) {
+            if (name.endsWith(suffix)) {
+                return "cannot be built: a name ending in '" + suffix + "' is one isx gives a build's own instance";
+            }
+        }
+        return null;
+    }
+
+    /** True once it has said why {@code name} cannot be built ({@link #templateNameProblem}). */
+    static boolean reportUnbuildableName(String name) {
+        var problem = templateNameProblem(name);
+        if (problem == null) return false;
+        BuildOutput.error("'" + shown(name) + "' " + problem + ".", "Rename the template.");
+        return true;
+    }
+
+    /**
+     * The instance named {@code name} as one read returns it, or null when there is none or Incus
+     * did not answer, as {@link IncusClient#deleteIfExists} reads it: a name still held then fails the copy.
+     */
+    static io.hyperfoil.tools.jjq.value.JqValue holderOf(IncusClient incus, String name) {
+        var meta = incus.instanceMetadata(name);
+        return dev.incusspawn.config.Jjq.isMissing(meta) ? null : meta;
+    }
+
+    /** Delete the instance named {@code name} only when a build, an update or a project create made it under that name. */
+    static void deleteIfMadeByBuild(IncusClient incus, String name) {
+        var holder = holderOf(incus, name);
+        if (holder != null && Metadata.madeByBuild(name, key -> holder.path("config").pathText(key, null))) {
+            incus.delete(name, true, holder);
+        }
+    }
+
+    /**
+     * True once it has said that {@code name}, which a build, an update or a project create of
+     * {@code template} works under, is held by an instance that work did not make (#3224): it
+     * would otherwise be deleted as what an earlier run left. {@code holder} is that instance as
+     * Incus returned it, null when there is none.
+     */
+    static boolean reportNameHeld(String template, String name, io.hyperfoil.tools.jjq.value.JqValue holder) {
+        if (holder == null || Metadata.madeByBuild(name, key -> holder.path("config").pathText(key, null))) return false;
+        BuildOutput.error("The instance " + shown(name) + " has the name isx works under to build " + shown(template)
+                        + ", and isx did not make it there.",
+                "Rename it, or 'isx destroy " + shown(name) + "' if you no longer need it, then try again.");
         return true;
     }
     private static final String INBOX_FAILURE_PATH = "/home/agentuser/inbox/BUILD_FAILURE.txt";
@@ -913,7 +969,7 @@ public class BuildCommand extends BaseCommand {
         }
         chain.add(imageDef.getName());
         // Before any of it is built: a child that cannot be built is no reason to rebuild its parents
-        if (chain.stream().anyMatch(BuildCommand::reportNameTooLong)) throw new BuildFailedException(imageDef.getName());
+        if (chain.stream().anyMatch(BuildCommand::reportUnbuildableName)) throw new BuildFailedException(imageDef.getName());
         // One question for the chain, not one per existing image (#1069). Like a single build,
         // a chain that replaces nothing does not ask. Each asked holding it, so one caught in
         // another isx's swap is not taken for missing and replaced without asking (#1212).
@@ -984,7 +1040,7 @@ public class BuildCommand extends BaseCommand {
         var canonicalName = imageDef.getName();
         var tempName = canonicalName + REBUILDING_SUFFIX;
         buildLog = null;  // the last template's: this one's opens once its build goes ahead
-        if (reportNameTooLong(canonicalName)) throw new BuildFailedException(canonicalName);
+        if (reportUnbuildableName(canonicalName)) throw new BuildFailedException(canonicalName);
 
         try (var block = BuildOutput.buildHeader(canonicalName, buildIndex, buildTotal)) {
             // Refuse before anything is created: the same check runs again when the resources are
@@ -1011,7 +1067,9 @@ public class BuildCommand extends BaseCommand {
             // Before Rebuild? and the account prompts, so nobody answers them for a build that is refused
             // (#2555, #2405). With a leftover under tempName the check waits for its delete in buildHeld:
             // its space would otherwise refuse the build that frees it
-            boolean poolJudged = !incus.exists(tempName);
+            var leftover = holderOf(incus, tempName);
+            if (reportNameHeld(canonicalName, tempName, leftover)) throw new BuildFailedException(canonicalName);
+            boolean poolJudged = leftover == null;
             if (poolJudged && reportPoolTooFull(incus, canonicalName)) {
                 throw new BuildFailedException(canonicalName);
             }
@@ -1049,8 +1107,11 @@ public class BuildCommand extends BaseCommand {
         // What a build killed before its swap left behind. The pool is judged after its delete, or
         // a build killed once it filled the pool would refuse every retry (#2555); without one,
         // buildSingleImage judged it before its prompts. One it saw that is gone by now is judged here all the same.
-        boolean leftover = incus.exists(tempName);
-        if (leftover) incus.delete(tempName, true);
+        // Read again: what holds the name may have changed since buildSingleImage read it
+        var held = holderOf(incus, tempName);
+        if (reportNameHeld(canonicalName, tempName, held)) throw new BuildFailedException(canonicalName);
+        boolean leftover = held != null;
+        if (leftover) incus.delete(tempName, true, held);
         if ((leftover || !poolJudged) && reportPoolTooFull(incus, canonicalName)) {
             throw new BuildFailedException(canonicalName);
         }
@@ -1358,11 +1419,14 @@ public class BuildCommand extends BaseCommand {
     /**
      * Whether the build's container was created: only Incus answering that it does not exist says
      * no. A failure report that mentions a container which never existed is noise, one that hides
-     * a container left behind is worse.
+     * a container left behind is worse. An instance under the name that the build did not make,
+     * such as one that took it between the build's check and its create, is not the build's
+     * container either (#3224): it is not diagnosed, stripped of devices or kept as the failed build.
      */
     private boolean buildContainerExists(String buildName) {
         try {
-            return incus.instanceMetadataOrThrow(buildName) != null;
+            var meta = incus.instanceMetadataOrThrow(buildName);
+            return meta != null && Metadata.madeByBuild(buildName, key -> meta.path("config").pathText(key, null));
         } catch (Exception e) {
             return true;
         }
@@ -1547,7 +1611,7 @@ public class BuildCommand extends BaseCommand {
      * parent it copied (#936).
      */
     void copyFromParent(String parentSource, String buildName, IncusClient.CopyPlan copyPlan) {
-        incus.copy(parentSource, buildName, copyPlan, BUILDING);
+        incus.copy(parentSource, buildName, copyPlan, building(buildName));
     }
 
     /**
@@ -1567,19 +1631,44 @@ public class BuildCommand extends BaseCommand {
         }
     }
 
-    /** What a build container carries from its first request until its build has succeeded (#936). */
-    static final Map<String, String> BUILDING = Map.of(Metadata.UNTRUSTED_LINEAGE, Metadata.UNTRUSTED_BUILDING);
+    /**
+     * What the build container {@code buildName} carries from its first request: untrusted until its
+     * build has succeeded (#936), and known as the build's by its name (#3224).
+     */
+    static Map<String, String> building(String buildName) {
+        return Map.of(Metadata.UNTRUSTED_LINEAGE, Metadata.UNTRUSTED_BUILDING, Metadata.BUILD_NAME, buildName);
+    }
+
+    /**
+     * What holds {@code name}: a JSON null when nothing does, empty when Incus could not say, which
+     * is no reason to take the name.
+     */
+    private Optional<JqValue> heldBy(String name) {
+        try {
+            var meta = incus.instanceMetadataOrThrow(name);
+            return Optional.of(meta == null ? io.hyperfoil.tools.jjq.value.JqNull.NULL : meta);
+        } catch (RuntimeException e) {
+            return Optional.empty();
+        }
+    }
 
     /** {@code attached} names the host-resource devices the running build could not detach. */
     private void promoteToFailedInstance(String buildName, String canonicalName, MachineType machineType,
                                          List<String> attached) {
-        var promotedName = canonicalName + "-failed-build";
+        var promotedName = canonicalName + FAILED_BUILD_SUFFIX;
         try {
             // First, so a promotion that stops part way does not leave an instance skipping flushes (#2861)
             var preloadCleared = detached(() -> incus.configUnset(buildName, GuestFlushes.PRELOAD_KEY));
             BuildAccounts.revoke(incus, buildName);
             ProxyService.signalAccountRefresh();
-            incus.deleteIfExists(promotedName);
+            // An earlier failed build of it is replaced; an instance isx did not keep there is not (#3224),
+            // nor one it cannot read, and this one stays under the name it was built under instead,
+            // as it does when the name is too long for Incus
+            var holder = InstanceNames.isValid(promotedName) ? heldBy(promotedName) : Optional.<JqValue>empty();
+            boolean renamed = holder.isPresent() && (holder.get().isNull()
+                    || Metadata.madeByBuild(promotedName, key -> holder.get().path("config").pathText(key, null)));
+            if (!renamed) promotedName = buildName;
+            else if (!holder.get().isNull()) incus.delete(promotedName, true, holder.get());
             var cache = new GuestProvisioning(incus);
             var cacheHeld = !detached(() -> cache.unmountDnfCache(buildName, machineType));
             if (!"Stopped".equalsIgnoreCase(incus.getInstanceStatus(buildName))) {
@@ -1589,16 +1678,21 @@ public class BuildCommand extends BaseCommand {
             if (cacheHeld) cacheHeld = !detached(() -> incus.deviceRemove(buildName, DnfCacheDevice.NAME));
             // Likewise the host resources: their guest mounts went with the stop, so no unmount
             var hostMounted = !attached.isEmpty() && !detached(() -> incus.devicesRemoveAll(buildName, attached));
-            incus.rename(buildName, promotedName);
-            // A person may use it, so the commands run in it flush to disk again
-            if (!preloadCleared) GuestFlushes.clearPreload(incus, promotedName);
             // Untrusted since its first request, until trustBuilt after a swap this build never
-            // reached; this only says why. Should this write fail, it still is
-            incus.configSetAll(promotedName, Map.of(
+            // reached; this only says why. Should this write fail, it still is. Typed before the
+            // rename, so a promotion stopped after it is still a failed build of its template, which
+            // isx clean finds and the next failed build replaces (#3224)
+            incus.configSetAll(buildName, Map.of(
                     Metadata.TYPE, Metadata.TYPE_FAILED_BUILD,
                     Metadata.UNTRUSTED_LINEAGE, Metadata.TYPE_FAILED_BUILD,
                     Metadata.PARENT, canonicalName,
                     Metadata.CREATED, Metadata.now()));
+            if (renamed) {
+                incus.rename(buildName, promotedName);
+                incus.configSet(promotedName, Metadata.BUILD_NAME, promotedName);
+            }
+            // A person may use it, so the commands run in it flush to disk again
+            if (!preloadCleared) GuestFlushes.clearPreload(incus, promotedName);
             // The report's path was said on the line before; only the inbox copy is new here
             var details = new ArrayList<String>();
             if (!savedHostReport && savedFailureSummary) {
@@ -1612,6 +1706,11 @@ public class BuildCommand extends BaseCommand {
             }
             details.add("'isx destroy " + shown(promotedName) + "' deletes it.");
             // A warning, like the failure it follows: the instance to inspect is where to look next
+            if (!renamed) {
+                details.addFirst("isx could not name it " + shown(canonicalName + FAILED_BUILD_SUFFIX)
+                        + ", which another instance holds or which is too long, so it left it under the name it was built under."
+                        + " The next build, update or project create of " + shown(canonicalName) + " deletes it.");
+            }
             BuildOutput.warn("isx kept the failed build as the instance " + shown(promotedName)
                     + ", for you to look into.", details.toArray(String[]::new));
         } catch (Exception promoteError) {
@@ -2591,7 +2690,7 @@ public class BuildCommand extends BaseCommand {
         for (int attempt = 1; ; attempt++) {
             BuildOutput.stepStart(launching);
             try {
-                incus.create(image, buildName, machineType, BUILDING);
+                incus.create(image, buildName, machineType, building(buildName));
                 return prepareAndStart.get();
             } catch (IncusException e) {
                 BuildOutput.stepBreak();
@@ -2612,8 +2711,15 @@ public class BuildCommand extends BaseCommand {
         return image.contains(":") && !image.startsWith("sha256:");
     }
 
+    /**
+     * Whether the build's own instance failed to exec {@code /sbin/init}. An instance that took the
+     * name before the create, which the create's failure may be, is not the build's (#3224): it is
+     * neither read as the image's fault nor deleted with it.
+     */
     private boolean hasBrokenInit(String buildName) {
-        return incus.exists(buildName) && incus.getLog(buildName).contains("Exec format error");
+        var meta = holderOf(incus, buildName);
+        return meta != null && Metadata.madeByBuild(buildName, key -> meta.path("config").pathText(key, null))
+                && incus.getLog(buildName).contains("Exec format error");
     }
 
     /**

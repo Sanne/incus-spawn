@@ -3,6 +3,7 @@ package dev.incusspawn.tui;
 import dev.incusspawn.command.CleanCommand;
 import dev.incusspawn.incus.FakeIncusDaemon;
 import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.incus.Metadata;
 import dev.tamboui.tui.event.KeyCode;
 import dev.tamboui.tui.event.KeyEvent;
 import dev.tamboui.tui.event.KeyModifiers;
@@ -90,7 +91,7 @@ class CleanModalTest {
         // The scan found one failed build, which starts checked, and the pool holds it. The fake
         // pool reports no usage, so the before/after line is not part of this rendering.
         var daemon = new FakeIncusDaemon().pool("default", "btrfs")
-                .container("tpl-broken-failed-build", Map.of());
+                .container("tpl-broken-failed-build", Map.of(Metadata.TYPE, Metadata.TYPE_FAILED_BUILD));
         var dialog = dialog(new CleanCommand.CleanScan("default", null, List.of("tpl-broken-failed-build"),
                 List.of(), List.of(), false));
         dialog.clean(daemon.client());

@@ -814,17 +814,14 @@ public class TemplatesCommand extends BaseCommand {
 
     /**
      * Why {@code name} cannot be a new template's, or null when it can: it must be a valid instance
-     * name short enough to rebuild, and its file must not be the one a built-in's override uses
+     * name that isx can build ({@link BuildCommand#templateNameProblem}), and its file must not be the one a built-in's override uses
      * ({@code dev} would be {@code dev.yaml}, which {@code isx templates edit tpl-dev} opens).
      */
     public static String newTemplateNameProblem(String name) {
         var invalid = ImageDef.notAnInstanceName("Template name", name);
         if (invalid != null) return invalid;
-        if (name.length() > BuildCommand.MAX_TEMPLATE_NAME_LENGTH) {
-            return "Template name '" + name + "' is too long: a template is rebuilt as '<name>"
-                    + BuildCommand.REBUILDING_SUFFIX + "', so its name may have at most "
-                    + BuildCommand.MAX_TEMPLATE_NAME_LENGTH + " characters";
-        }
+        var unbuildable = BuildCommand.templateNameProblem(name);
+        if (unbuildable != null) return "Template name '" + name + "' " + unbuildable;
         var filename = ImageDef.filenameForName(name);
         // Case-blind: on a case-insensitive filesystem (macOS by default) Dev.yaml is dev.yaml
         if (ImageDef.BUILTIN_FILES.stream().anyMatch(filename::equalsIgnoreCase)) {

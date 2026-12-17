@@ -44,6 +44,7 @@ import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import static org.mockito.AdditionalMatchers.not;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
@@ -127,7 +128,7 @@ class BuildCommandTest {
             var incus = mock(IncusClient.class);
             when(incus.shellExecWithin(anyString(), any(java.time.Duration.class), anyInt(), any(String[].class)))
                     .thenThrow(new IncusException("exec channel wedged"));
-            when(incus.instanceMetadataOrThrow("tpl-minimal-rebuilding")).thenReturn(instance("container", Map.of()));
+            when(incus.instanceMetadataOrThrow("tpl-minimal-rebuilding")).thenReturn(instance("container", Map.of(Metadata.BUILD_NAME, "tpl-minimal-rebuilding")));
             var cmd = new BuildCommand();
             cmd.incus = incus;
 
@@ -153,7 +154,7 @@ class BuildCommandTest {
             var incus = mock(IncusClient.class);
             doThrow(new IncusException("Failed to rename tpl-minimal-rebuilding to tpl-minimal: file exists"))
                     .when(incus).rename("tpl-minimal-rebuilding", "tpl-minimal");
-            when(incus.instanceMetadataOrThrow("tpl-minimal-rebuilding")).thenReturn(instance("container", Map.of()));
+            when(incus.instanceMetadataOrThrow("tpl-minimal-rebuilding")).thenReturn(instance("container", Map.of(Metadata.BUILD_NAME, "tpl-minimal-rebuilding")));
             var cmd = spy(new BuildCommand());
             cmd.incus = incus;
             cmd.yes = true;
@@ -185,7 +186,7 @@ class BuildCommandTest {
                     .thenReturn(new IncusClient.ExecResult(0, "SDKMAN installed\n", ""));
             when(incus.execInContainer("tpl-app-rebuilding", "agentuser", "cd ~/app && ./gradlew dependencies"))
                     .thenReturn(new IncusClient.ExecResult(1, "", "ERROR: JAVA_HOME is not set\n"));
-            when(incus.instanceMetadataOrThrow("tpl-app-rebuilding")).thenReturn(instance("container", Map.of()));
+            when(incus.instanceMetadataOrThrow("tpl-app-rebuilding")).thenReturn(instance("container", Map.of(Metadata.BUILD_NAME, "tpl-app-rebuilding")));
             var cmd = spy(new BuildCommand());
             cmd.incus = incus;
             cmd.yes = true;
@@ -217,7 +218,7 @@ class BuildCommandTest {
         InitCommandTest.withHome(tmp, () -> {
             var incus = mock(IncusClient.class);
             when(incus.shellExec(anyString(), any(String[].class))).thenReturn(new IncusClient.ExecResult(0, "done\n", ""));
-            when(incus.instanceMetadataOrThrow("tpl-app-rebuilding")).thenReturn(instance("container", Map.of()));
+            when(incus.instanceMetadataOrThrow("tpl-app-rebuilding")).thenReturn(instance("container", Map.of(Metadata.BUILD_NAME, "tpl-app-rebuilding")));
             var cmd = spy(new BuildCommand());
             cmd.incus = incus;
             cmd.yes = true;
@@ -246,7 +247,7 @@ class BuildCommandTest {
             cmd.incus = incus;
             cmd.yes = true;
             doThrow(new IncusException("a build step failed")).when(cmd).buildInto(any(), any(), anyString());
-            when(incus.instanceMetadataOrThrow("tpl-minimal-rebuilding")).thenReturn(instance("container", Map.of()));
+            when(incus.instanceMetadataOrThrow("tpl-minimal-rebuilding")).thenReturn(instance("container", Map.of(Metadata.BUILD_NAME, "tpl-minimal-rebuilding")));
             var imageDef = new ImageDef();
             imageDef.setName("tpl-minimal");
 
@@ -255,7 +256,7 @@ class BuildCommandTest {
 
             var order = inOrder(incus);
             order.verify(incus).configUnset("tpl-minimal-rebuilding", GuestFlushes.PRELOAD_KEY);
-            order.verify(incus).deleteIfExists("tpl-minimal-failed-build");
+            order.verify(incus).instanceMetadataOrThrow("tpl-minimal-failed-build");
             order.verify(incus).rename("tpl-minimal-rebuilding", "tpl-minimal-failed-build");
             verify(incus, never()).configUnset("tpl-minimal-failed-build", GuestFlushes.PRELOAD_KEY);
         });
@@ -271,7 +272,7 @@ class BuildCommandTest {
             cmd.yes = true;
             doThrow(new IncusException("a build step failed")).when(cmd).buildInto(any(), any(), anyString());
             doThrow(new IncusException("busy")).when(incus).configUnset("tpl-minimal-rebuilding", GuestFlushes.PRELOAD_KEY);
-            when(incus.instanceMetadataOrThrow("tpl-minimal-rebuilding")).thenReturn(instance("container", Map.of()));
+            when(incus.instanceMetadataOrThrow("tpl-minimal-rebuilding")).thenReturn(instance("container", Map.of(Metadata.BUILD_NAME, "tpl-minimal-rebuilding")));
             var imageDef = new ImageDef();
             imageDef.setName("tpl-minimal");
 
@@ -294,18 +295,20 @@ class BuildCommandTest {
             cmd.incus = incus;
             cmd.yes = true;
             doThrow(new IncusException("a build step failed")).when(cmd).buildInto(any(), any(), anyString());
-            when(incus.instanceMetadataOrThrow("tpl-minimal-rebuilding")).thenReturn(instance("container", Map.of()));
+            when(incus.instanceMetadataOrThrow("tpl-minimal-rebuilding")).thenReturn(instance("container", Map.of(Metadata.BUILD_NAME, "tpl-minimal-rebuilding")));
             var imageDef = new ImageDef();
             imageDef.setName("tpl-minimal");
 
             assertThrows(BuildCommand.BuildFailedException.class,
                     () -> cmd.buildSingleImage(imageDef, Map.of("tpl-minimal", imageDef)));
 
-            verify(incus).rename("tpl-minimal-rebuilding", "tpl-minimal-failed-build");
             verify(incus, never()).configUnset(anyString(), eq(Metadata.UNTRUSTED_LINEAGE));
-            verify(incus).configSetAll(eq("tpl-minimal-failed-build"), argThat(config ->
+            // Typed before its rename, so a promotion stopped part way is still a failed build (#3224)
+            var order = inOrder(incus);
+            order.verify(incus).configSetAll(eq("tpl-minimal-rebuilding"), argThat(config ->
                     Metadata.TYPE_FAILED_BUILD.equals(config.get(Metadata.UNTRUSTED_LINEAGE))
                             && Metadata.TYPE_FAILED_BUILD.equals(config.get(Metadata.TYPE))));
+            order.verify(incus).rename("tpl-minimal-rebuilding", "tpl-minimal-failed-build");
         });
     }
 
@@ -323,7 +326,7 @@ class BuildCommandTest {
                 (releasedWhenStopped ? removal.doNothing() : removal)
                         .when(incus).deviceRemove("tpl-minimal-rebuilding", "dnf-cache");
                 when(incus.getInstanceStatus("tpl-minimal-rebuilding")).thenReturn("Running");
-                when(incus.instanceMetadataOrThrow("tpl-minimal-rebuilding")).thenReturn(instance("container", Map.of()));
+                when(incus.instanceMetadataOrThrow("tpl-minimal-rebuilding")).thenReturn(instance("container", Map.of(Metadata.BUILD_NAME, "tpl-minimal-rebuilding")));
                 var cmd = spy(new BuildCommand());
                 cmd.incus = incus;
                 cmd.yes = true;
@@ -372,7 +375,8 @@ class BuildCommandTest {
             assertFalse(out.contains("Container"), out);
             assertFalse(out.contains("BUILD_FAILURE.txt"), out);
             assertFalse(out.contains("kept the failed build"), out);
-            verify(incus, never()).instanceMetadata(anyString());
+            // Only the build's own check of its names, before the build
+            verify(incus, never()).instanceMetadata(not(eq("tpl-minimal-rebuilding")));
             verify(incus, never()).forceStop(anyString());
             verify(incus, never()).rename(anyString(), anyString());
             verify(incus, never()).configSetAll(anyString(), anyMap());
@@ -400,7 +404,8 @@ class BuildCommandTest {
 
             assertTrue(out[0].contains("Build interrupted for tpl-minimal"), out[0]);
             assertFalse(out[0].contains("Container"), out[0]);
-            verify(incus, never()).instanceMetadata(anyString());
+            // Only the build's own check of its names, before the build
+            verify(incus, never()).instanceMetadata(not(eq("tpl-minimal-rebuilding")));
             verify(incus, never()).forceStop(anyString());
             verify(incus, never()).rename(anyString(), anyString());
             verify(incus, never()).configSetAll(anyString(), anyMap());
@@ -432,7 +437,7 @@ class BuildCommandTest {
     void stepOutputOnExceptionReachesHostLog(@TempDir Path tmp) {
         InitCommandTest.withHome(tmp, () -> {
             var incus = mock(IncusClient.class);
-            when(incus.instanceMetadataOrThrow("tpl-java-rebuilding")).thenReturn(instance("container", Map.of()));
+            when(incus.instanceMetadataOrThrow("tpl-java-rebuilding")).thenReturn(instance("container", Map.of(Metadata.BUILD_NAME, "tpl-java-rebuilding")));
             var cmd = new BuildCommand();
             cmd.incus = incus;
 
@@ -455,7 +460,7 @@ class BuildCommandTest {
         // A prime's login shell sources the build's proofs; the report is scrubbed like the build log
         InitCommandTest.withHome(tmp, () -> {
             var incus = mock(IncusClient.class);
-            when(incus.instanceMetadataOrThrow("tpl-dev-rebuilding")).thenReturn(instance("container", Map.of()));
+            when(incus.instanceMetadataOrThrow("tpl-dev-rebuilding")).thenReturn(instance("container", Map.of(Metadata.BUILD_NAME, "tpl-dev-rebuilding")));
             var written = new java.util.ArrayList<String>();
             when(incus.shellExecWithin(eq("tpl-dev-rebuilding"), any(java.time.Duration.class), anyInt(), any(String[].class))).thenAnswer(inv -> {
                 written.add(String.join(" ", java.util.Arrays.copyOfRange(inv.getArguments(), 3, inv.getArguments().length, String[].class)));
@@ -489,7 +494,7 @@ class BuildCommandTest {
         // failed command's stderr
         InitCommandTest.withHome(tmp, () -> {
             var incus = mock(IncusClient.class);
-            when(incus.instanceMetadataOrThrow("tpl-dev-rebuilding")).thenReturn(instance("container", Map.of()));
+            when(incus.instanceMetadataOrThrow("tpl-dev-rebuilding")).thenReturn(instance("container", Map.of(Metadata.BUILD_NAME, "tpl-dev-rebuilding")));
             var written = new java.util.ArrayList<String>();
             when(incus.shellExecWithin(eq("tpl-dev-rebuilding"), any(java.time.Duration.class), anyInt(), any(String[].class))).thenAnswer(inv -> {
                 written.add(String.join(" ", java.util.Arrays.copyOfRange(inv.getArguments(), 3, inv.getArguments().length, String[].class)));
@@ -532,7 +537,7 @@ class BuildCommandTest {
         // command's output keeps no secret that only its raw form shows
         InitCommandTest.withHome(tmp, () -> {
             var incus = mock(IncusClient.class);
-            when(incus.instanceMetadataOrThrow("tpl-dev-rebuilding")).thenReturn(instance("container", Map.of()));
+            when(incus.instanceMetadataOrThrow("tpl-dev-rebuilding")).thenReturn(instance("container", Map.of(Metadata.BUILD_NAME, "tpl-dev-rebuilding")));
             var written = new java.util.ArrayList<String>();
             when(incus.shellExecWithin(eq("tpl-dev-rebuilding"), any(java.time.Duration.class), anyInt(), any(String[].class))).thenAnswer(inv -> {
                 written.add(String.join(" ", java.util.Arrays.copyOfRange(inv.getArguments(), 3, inv.getArguments().length, String[].class)));
@@ -568,7 +573,7 @@ class BuildCommandTest {
     void stepOutputIncludedInEarlyHostReport(@TempDir Path tmp) {
         InitCommandTest.withHome(tmp, () -> {
             var incus = mock(IncusClient.class);
-            when(incus.instanceMetadataOrThrow("tpl-dev-rebuilding")).thenReturn(instance("container", Map.of()));
+            when(incus.instanceMetadataOrThrow("tpl-dev-rebuilding")).thenReturn(instance("container", Map.of(Metadata.BUILD_NAME, "tpl-dev-rebuilding")));
             var cmd = new BuildCommand();
             cmd.incus = incus;
 
@@ -599,7 +604,7 @@ class BuildCommandTest {
     void anInterruptedBuildIsFailedOnceWhenItsThreadFailsAfterTheHook(@TempDir Path tmp) {
         InitCommandTest.withHome(tmp, () -> {
             var incus = mock(IncusClient.class);
-            when(incus.instanceMetadataOrThrow("tpl-minimal-rebuilding")).thenReturn(instance("container", Map.of()));
+            when(incus.instanceMetadataOrThrow("tpl-minimal-rebuilding")).thenReturn(instance("container", Map.of(Metadata.BUILD_NAME, "tpl-minimal-rebuilding")));
             when(incus.scanSubvolumes()).thenReturn(Optional.empty());
             when(incus.supportsVirtualMachines()).thenReturn(Optional.of(true));
             var cmd = spy(new BuildCommand());
@@ -631,7 +636,7 @@ class BuildCommandTest {
     void theBuildsThreadWaitsForTheExitHookKeepingItsFailure(@TempDir Path tmp) {
         InitCommandTest.withHome(tmp, () -> {
             var incus = mock(IncusClient.class);
-            when(incus.instanceMetadataOrThrow("tpl-minimal-rebuilding")).thenReturn(instance("container", Map.of()));
+            when(incus.instanceMetadataOrThrow("tpl-minimal-rebuilding")).thenReturn(instance("container", Map.of(Metadata.BUILD_NAME, "tpl-minimal-rebuilding")));
             when(incus.scanSubvolumes()).thenReturn(Optional.empty());
             when(incus.supportsVirtualMachines()).thenReturn(Optional.of(true));
             var cmd = spy(new BuildCommand());
@@ -670,7 +675,7 @@ class BuildCommandTest {
     void theExitHookTakesHostResourcesOffTheBuildItKeeps(@TempDir Path tmp) {
         InitCommandTest.withHome(tmp, () -> {
             var incus = mock(IncusClient.class);
-            when(incus.instanceMetadataOrThrow("tpl-minimal-rebuilding")).thenReturn(instance("container", Map.of()));
+            when(incus.instanceMetadataOrThrow("tpl-minimal-rebuilding")).thenReturn(instance("container", Map.of(Metadata.BUILD_NAME, "tpl-minimal-rebuilding")));
             when(incus.scanSubvolumes()).thenReturn(Optional.empty());
             when(incus.supportsVirtualMachines()).thenReturn(Optional.of(true));
             var cmd = spy(new BuildCommand());
@@ -702,7 +707,7 @@ class BuildCommandTest {
     void theExitHookWaitsSilentlyForTheBuildsOwnFailureHandling(@TempDir Path tmp) {
         InitCommandTest.withHome(tmp, () -> {
             var incus = mock(IncusClient.class);
-            when(incus.instanceMetadataOrThrow("tpl-minimal-rebuilding")).thenReturn(instance("container", Map.of()));
+            when(incus.instanceMetadataOrThrow("tpl-minimal-rebuilding")).thenReturn(instance("container", Map.of(Metadata.BUILD_NAME, "tpl-minimal-rebuilding")));
             when(incus.scanSubvolumes()).thenReturn(Optional.empty());
             when(incus.supportsVirtualMachines()).thenReturn(Optional.of(true));
             var cmd = spy(new BuildCommand());
@@ -739,7 +744,7 @@ class BuildCommandTest {
     void interruptDuringPromotionKeepsTheBuildsOwnReport(@TempDir Path tmp) {
         InitCommandTest.withHome(tmp, () -> {
             var incus = mock(IncusClient.class);
-            when(incus.instanceMetadataOrThrow("tpl-minimal-rebuilding")).thenReturn(instance("container", Map.of()));
+            when(incus.instanceMetadataOrThrow("tpl-minimal-rebuilding")).thenReturn(instance("container", Map.of(Metadata.BUILD_NAME, "tpl-minimal-rebuilding")));
             when(incus.scanSubvolumes()).thenReturn(Optional.empty());
             when(incus.supportsVirtualMachines()).thenReturn(Optional.of(true));
 
@@ -2317,7 +2322,8 @@ class BuildCommandTest {
             """;
 
     private static io.hyperfoil.tools.jjq.value.JqObject stoppedVm() {
-        return io.hyperfoil.tools.jjq.value.JqObject.builder(2).put("type", "virtual-machine").put("status", "Stopped").build();
+        return io.hyperfoil.tools.jjq.value.JqObject.builder(3).put("type", "virtual-machine").put("status", "Stopped")
+                .put("config", io.hyperfoil.tools.jjq.value.JqObject.builder(1).put(Metadata.BUILD_NAME, "tpl-vm-rebuilding").build()).build();
     }
 
     private static IncusClient vmBuildThatStopped(String qmpLog, String consoleLog) {
@@ -3181,6 +3187,165 @@ class BuildCommandTest {
         verifyNoInteractions(incus);
     }
 
+    /**
+     * #3224: a template of the longest name keeps its failed build, under the name it was built
+     * under: {@code -failed-build} is two characters longer than {@code -rebuilding}, and Incus
+     * refuses the 65 characters it would make. Typed a failed build, so listings show it.
+     */
+    @Test
+    void aFailedBuildOfTheLongestNameIsKeptUnderItsBuildName(@TempDir Path tmp) {
+        InitCommandTest.withHome(tmp, () -> {
+            var name = "t".repeat(BuildCommand.MAX_TEMPLATE_NAME_LENGTH);
+            var buildName = name + "-rebuilding";
+            var incus = mock(IncusClient.class);
+            var cmd = spy(new BuildCommand());
+            cmd.incus = incus;
+            cmd.yes = true;
+            doThrow(new IncusException("a build step failed")).when(cmd).buildInto(any(), any(), anyString());
+            when(incus.instanceMetadataOrThrow(buildName)).thenReturn(instance("container", Map.of(Metadata.BUILD_NAME, buildName)));
+            var imageDef = new ImageDef();
+            imageDef.setName(name);
+
+            assertThrows(BuildCommand.BuildFailedException.class,
+                    () -> cmd.buildSingleImage(imageDef, Map.of(name, imageDef)));
+
+            verify(incus, never()).rename(anyString(), anyString());
+            verify(incus).configSetAll(eq(buildName), argThat(config ->
+                    Metadata.TYPE_FAILED_BUILD.equals(config.get(Metadata.TYPE))));
+        });
+    }
+
+    /** #3224: a build whose create failed because another instance holds its name keeps nothing: that instance is not its own. */
+    @Test
+    void aFailedBuildDoesNotKeepAnInstanceItDidNotMake(@TempDir Path tmp) {
+        InitCommandTest.withHome(tmp, () -> {
+            var incus = mock(IncusClient.class);
+            var cmd = spy(new BuildCommand());
+            cmd.incus = incus;
+            cmd.yes = true;
+            doThrow(new IncusException("Instance already exists")).when(cmd).buildInto(any(), any(), anyString());
+            // Made under the name between the build's check and its create
+            when(incus.instanceMetadataOrThrow("web-rebuilding")).thenReturn(instance("container",
+                    Map.of(Metadata.TYPE, Metadata.TYPE_CLONE)));
+            var imageDef = new ImageDef();
+            imageDef.setName("web");
+
+            assertThrows(BuildCommand.BuildFailedException.class,
+                    () -> cmd.buildSingleImage(imageDef, Map.of("web", imageDef)));
+
+            verify(incus, never()).rename(anyString(), anyString());
+            verify(incus, never()).configSetAll(anyString(), anyMap());
+            verify(incus, never()).forceStop(anyString());
+        });
+    }
+
+    @Test
+    void aTemplateNameEndingAsABuildsOwnInstanceIsRefused() {
+        for (var name : List.of("web-rebuilding", "web-failed-build")) {
+            var incus = mock(IncusClient.class);
+            var cmd = new BuildCommand();
+            cmd.incus = incus;
+            var def = new ImageDef();
+            def.setName(name);
+
+            var said = RecordingOutput.during(() ->
+                    assertThrows(BuildCommand.BuildFailedException.class, () -> cmd.buildSingleImage(def, Map.of())));
+
+            assertTrue(said.events(RecordingOutput.Kind.ERROR).getFirst().msg().contains("is one isx gives a build's own instance"),
+                    said::toString);
+            verifyNoInteractions(incus);
+        }
+    }
+
+    /** #3224: an instance a person named {@code <template>-rebuilding} is not deleted as a build's leftover. */
+    @Test
+    void aBuildLeavesAPersonsInstanceUnderItsTemporaryName(@TempDir Path tmp) {
+        InitCommandTest.withHome(tmp, () -> {
+            var incus = mock(IncusClient.class);
+            when(incus.scanSubvolumes()).thenReturn(Optional.empty());
+            // A branch, which never carries a build's name stamp
+            when(incus.instanceMetadata("web-rebuilding")).thenReturn(instance("container",
+                    Map.of(Metadata.TYPE, Metadata.TYPE_CLONE, Metadata.PARENT, "web")));
+            var cmd = spy(new BuildCommand());
+            cmd.incus = incus;
+            cmd.yes = true;
+            var imageDef = new ImageDef();
+            imageDef.setName("web");
+
+            var said = RecordingOutput.during(() -> assertThrows(BuildCommand.BuildFailedException.class,
+                    () -> cmd.buildSingleImage(imageDef, Map.of("web", imageDef))));
+
+            verify(incus, never()).delete(eq("web-rebuilding"), anyBoolean());
+            verify(incus, never()).delete(eq("web-rebuilding"), anyBoolean(), any());
+            verify(incus, never()).deleteIfExists("web-rebuilding");
+            verify(cmd, never()).buildInto(any(), any(), anyString());
+            assertTrue(said.events(RecordingOutput.Kind.ERROR).getFirst().msg()
+                    .contains("has the name isx works under to build web"), said::toString);
+        });
+    }
+
+    /**
+     * #3224: a failed build does not replace an instance a person named {@code <template>-failed-build}:
+     * it stays under the name it was built under, marked as a failed build so listings show it and
+     * {@code isx clean} finds it.
+     */
+    @Test
+    void aFailedBuildLeavesAPersonsInstanceUnderItsName(@TempDir Path tmp) {
+        InitCommandTest.withHome(tmp, () -> {
+            var incus = mock(IncusClient.class);
+            var cmd = spy(new BuildCommand());
+            cmd.incus = incus;
+            cmd.yes = true;
+            doThrow(new IncusException("a build step failed")).when(cmd).buildInto(any(), any(), anyString());
+            when(incus.instanceMetadataOrThrow("web-rebuilding")).thenReturn(instance("container", Map.of(Metadata.BUILD_NAME, "web-rebuilding")));
+            when(incus.instanceMetadataOrThrow("web-failed-build")).thenReturn(instance("container",
+                    Map.of(Metadata.TYPE, Metadata.TYPE_CLONE, Metadata.PARENT, "web")));
+            var imageDef = new ImageDef();
+            imageDef.setName("web");
+
+            var said = RecordingOutput.during(() -> assertThrows(BuildCommand.BuildFailedException.class,
+                    () -> cmd.buildSingleImage(imageDef, Map.of("web", imageDef))));
+
+            verify(incus, never()).delete(eq("web-failed-build"), anyBoolean());
+            verify(incus, never()).delete(eq("web-failed-build"), anyBoolean(), any());
+            verify(incus, never()).deleteIfExists("web-failed-build");
+            verify(incus, never()).rename(anyString(), anyString());
+            verify(incus).configSetAll(eq("web-rebuilding"), argThat(config ->
+                    Metadata.TYPE_FAILED_BUILD.equals(config.get(Metadata.TYPE))));
+            verify(incus, never()).configSet(anyString(), eq(Metadata.BUILD_NAME), anyString());
+            assertTrue(said.events(RecordingOutput.Kind.WARN).stream()
+                    .anyMatch(e -> e.msg().contains("kept the failed build as the instance web-rebuilding")), said::toString);
+        });
+    }
+
+    /** A failed build kept earlier, by this isx or one from before the name stamp, is replaced by the next. */
+    @Test
+    void aFailedBuildReplacesTheOneKeptBefore(@TempDir Path tmp) {
+        for (var earlier : List.of(Map.of(Metadata.BUILD_NAME, "web-failed-build"),
+                Map.of(Metadata.TYPE, Metadata.TYPE_FAILED_BUILD, Metadata.PARENT, "web"))) {
+            InitCommandTest.withHome(tmp, () -> {
+                var incus = mock(IncusClient.class);
+                var cmd = spy(new BuildCommand());
+                cmd.incus = incus;
+                cmd.yes = true;
+                doThrow(new IncusException("a build step failed")).when(cmd).buildInto(any(), any(), anyString());
+                when(incus.instanceMetadataOrThrow("web-rebuilding")).thenReturn(instance("container", Map.of(Metadata.BUILD_NAME, "web-rebuilding")));
+                var held = instance("container", earlier);
+                when(incus.instanceMetadataOrThrow("web-failed-build")).thenReturn(held);
+                var imageDef = new ImageDef();
+                imageDef.setName("web");
+
+                assertThrows(BuildCommand.BuildFailedException.class,
+                        () -> cmd.buildSingleImage(imageDef, Map.of("web", imageDef)));
+
+                var order = inOrder(incus);
+                order.verify(incus).delete("web-failed-build", true, held);
+                order.verify(incus).rename("web-rebuilding", "web-failed-build");
+                order.verify(incus).configSet("web-failed-build", Metadata.BUILD_NAME, "web-failed-build");
+            });
+        }
+    }
+
     // ── a project-local template's text in build's refusals (#1228) ─────────────
 
     /**
@@ -3495,8 +3660,9 @@ class BuildCommandTest {
             var incus = mock(IncusClient.class);
             var deleted = new java.util.concurrent.atomic.AtomicBoolean();
             when(incus.scanSubvolumes()).thenReturn(Optional.empty());
-            when(incus.exists("tpl-isx-rebuilding")).thenAnswer(inv -> !deleted.get());
-            doAnswer(inv -> { deleted.set(true); return null; }).when(incus).delete("tpl-isx-rebuilding", true);
+            when(incus.instanceMetadata("tpl-isx-rebuilding")).thenAnswer(inv -> deleted.get() ? null
+                    : instance("container", Map.of(Metadata.BUILD_NAME, "tpl-isx-rebuilding")));
+            doAnswer(inv -> { deleted.set(true); return null; }).when(incus).delete(eq("tpl-isx-rebuilding"), eq(true), any());
             when(incus.findCowPool()).thenReturn("cow");
             // The leftover's space comes back with its delete
             when(incus.getPoolUsageBytes("cow")).thenAnswer(inv ->
@@ -3716,7 +3882,7 @@ class BuildCommandTest {
     void failedBuildRetriesOnlyTheStillAttachedDevicesAfterForceStop(@TempDir Path tmp) {
         InitCommandTest.withHome(tmp, () -> {
             var incus = mock(IncusClient.class);
-            when(incus.instanceMetadataOrThrow("tpl-minimal-rebuilding")).thenReturn(instance("container", Map.of()));
+            when(incus.instanceMetadataOrThrow("tpl-minimal-rebuilding")).thenReturn(instance("container", Map.of(Metadata.BUILD_NAME, "tpl-minimal-rebuilding")));
             when(incus.getInstanceStatus("tpl-minimal-rebuilding")).thenReturn("Running");
             when(incus.scanSubvolumes()).thenReturn(Optional.empty());
             when(incus.supportsVirtualMachines()).thenReturn(Optional.of(true));
@@ -3754,7 +3920,7 @@ class BuildCommandTest {
     void failedBuildDoesNotDetachAgainWhatTheFirstPassDetached(@TempDir Path tmp) {
         InitCommandTest.withHome(tmp, () -> {
             var incus = mock(IncusClient.class);
-            when(incus.instanceMetadataOrThrow("tpl-minimal-rebuilding")).thenReturn(instance("container", Map.of()));
+            when(incus.instanceMetadataOrThrow("tpl-minimal-rebuilding")).thenReturn(instance("container", Map.of(Metadata.BUILD_NAME, "tpl-minimal-rebuilding")));
             when(incus.getInstanceStatus("tpl-minimal-rebuilding")).thenReturn("Running");
             when(incus.scanSubvolumes()).thenReturn(Optional.empty());
             when(incus.supportsVirtualMachines()).thenReturn(Optional.of(true));
