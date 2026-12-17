@@ -454,7 +454,7 @@ public final class ProxyConfig {
             BuildOutput.stepDone();
             return true;
         } catch (Exception e) {
-            BuildOutput.abandonStep();
+            BuildOutput.abandonOwnStep();
             BuildOutput.warn(format("Could not remove isx's redirect rule from firewalld: %s", line(e.getMessage())),
                     STAYS_UNTIL_REMOVED);
             return false;
@@ -504,7 +504,7 @@ public final class ProxyConfig {
         } catch (Exception e) {
             // An interrupt is the caller's to act on, so it is set again before the step is given up
             if (e instanceof InterruptedException) Thread.currentThread().interrupt();
-            BuildOutput.abandonStep();
+            BuildOutput.abandonOwnStep();
             BuildOutput.warn(format("Could not remove isx's redirect rule from firewalld's saved rules: %s", line(e.getMessage())),
                     STAYS_UNTIL_REMOVED);
             return false;
@@ -541,7 +541,7 @@ public final class ProxyConfig {
             BuildOutput.stepDone();
             return true;
         } catch (Exception e) {
-            BuildOutput.abandonStep();
+            BuildOutput.abandonOwnStep();
             BuildOutput.warn(format("Could not remove isx's redirect rule from UFW: %s", line(e.getMessage())),
                     STAYS_UNTIL_REMOVED);
             return false;

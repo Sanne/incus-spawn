@@ -137,4 +137,5 @@ final class DetailsLoggedOutput extends ForwardingOutput {
     @Override public void frame(TerminalText... lines) { showHeld(); terminal.frame(lines); }
     // A live step that failed: its ✗, then what its command printed
     @Override public void abandonStep() { liveStep = false; terminal.abandonStep(); showHeld(); }
+    @Override public void abandonOwnStep() { liveStep = false; terminal.abandonOwnStep(); showHeld(); }
 }

@@ -198,6 +198,15 @@ public interface Output {
     default void abandonStep() {}
 
     /**
+     * The live step alone failed, and the code that started it goes on: a ✗ for it, if one is live,
+     * where {@link #abandonStep}, the exception path, also ends every step it superseded. For code
+     * whose work starts no step of its own, so the live step is its own.
+     */
+    default void abandonOwnStep() {
+        abandonStep();
+    }
+
+    /**
      * The outputs that remember what {@code Warnings} reported through this one: itself, unless
      * it only passes messages on, so a warning the TUI's log already holds is not added again by a
      * build that copies its warnings there.

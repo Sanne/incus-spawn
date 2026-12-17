@@ -188,6 +188,8 @@ public final class RecordingOutput implements Output {
     @Override public void pushWindowTitle(String title) { record(Kind.PUSH_WINDOW_TITLE, title); }
     @Override public void popWindowTitle() { record(Kind.POP_WINDOW_TITLE, null); }
     @Override public void stepStart(TerminalText msg) { record(Kind.STEP_START, textOf(msg)); }
+    // A live step's own failure: the same end as an abandon for every test that reads the events
+    @Override public void abandonOwnStep() { record(Kind.ABANDON_STEP, null); }
     /** The detail as it reads when it is given: a test sets the value before the call. */
     @Override public void stepProgress(java.util.function.Supplier<TerminalText> detail) { record(Kind.STEP_PROGRESS, textOf(detail.get())); }
     @Override public void stepDone(TerminalText detail) { record(Kind.STEP_DONE, textOf(detail)); }

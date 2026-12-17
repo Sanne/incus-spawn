@@ -307,6 +307,68 @@ class BuildOutputTest {
         assertEquals("    ✗ Verifying DNS resolution", lastLines().getLast());
     }
 
+    /** A step started inside a live one did not fail it: the outer is left as it was, never ✗,
+     *  and its own late stepDone draws nothing, since its line is already behind the inner one. */
+    @Test
+    void ansiStepStartedInsideALiveStepLeavesItUnfailed() {
+        BuildOutput.forceAnsi = true;
+        BuildOutput.stepStart("Updating gemini identity for account 'a'");
+        BuildOutput.stepStart("Configuring Antigravity CLI");
+        BuildOutput.stepDone();
+        BuildOutput.stepDone();
+        assertEquals(List.of("    … Updating gemini identity for account 'a'", "    ✓ Configuring Antigravity CLI"),
+                lastLines());
+    }
+
+    @Test
+    void aSupersededStepThatFailsStillShowsItsCross() {
+        BuildOutput.forceAnsi = true;
+        BuildOutput.stepStart("Updating identity");
+        BuildOutput.stepStart("Configuring");
+        BuildOutput.stepDone();
+        BuildOutput.stepBreak();
+        assertEquals(List.of("    … Updating identity", "    ✓ Configuring", "    ✗ Updating identity"), lastLines());
+    }
+
+    /**
+     * The nested step throws and the outer step's caller abandons in its catch: the exception ended
+     * both steps, so both are drawn failed there, and nothing is left to draw a ✗ under later output.
+     */
+    @Test
+    void anExceptionThroughANestedStepEndsTheStepsItLeft() {
+        BuildOutput.forceAnsi = true;
+        BuildOutput.stepStart("Updating identity");
+        BuildOutput.stepStart("Configuring");
+        BuildOutput.abandonStep();
+        BuildOutput.stepStart("Later step");
+        BuildOutput.stepDone();
+        BuildOutput.abandonStep(); // a command's own finally, after it succeeded
+        assertEquals(List.of("    … Updating identity", "    ✗ Configuring", "    ✗ Updating identity",
+                "    ✓ Later step"), lastLines());
+    }
+
+    /** A nested step that fails ends itself alone: the outer one still owes its end, and keeps it. */
+    @Test
+    void aFailedNestedStepLeavesTheOuterOnesEndOwed() {
+        BuildOutput.forceAnsi = true;
+        BuildOutput.stepStart("Updating identity");
+        BuildOutput.liveStep("Configuring", () -> false);
+        BuildOutput.stepDone();
+        assertEquals(List.of("    … Updating identity", "    ✗ Configuring"), lastLines());
+    }
+
+    @Test
+    void plainStepStartedInsideALiveStepLeavesNoStrayDone() {
+        BuildOutput.stepStart("Updating gemini identity");
+        BuildOutput.stepStart("Configuring Antigravity CLI");
+        BuildOutput.stepDone();
+        BuildOutput.stepDone();
+        assertEquals("""
+                    Updating gemini identity...
+                    Configuring Antigravity CLI... done.
+                """, text());
+    }
+
     @Test
     void ansiOutputPrintedMidStepFreezesTheLineAndStopsDrawingIt() throws Exception {
         BuildOutput.forceAnsi = true;
