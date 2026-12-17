@@ -969,11 +969,15 @@ public class TemplatesCommand extends BaseCommand {
      * sets it aside where no build reads it, so what the person wrote is kept.
      */
     private static void abandonCopy(Path file, String copy, String name) {
-        if (copy != null && copy.equals(readOrNull(file))) {
+        if (copy != null) {
             try {
-                Files.deleteIfExists(file);
-                BuildOutput.step("Aborted. Override file removed.");
-                return;
+                // Seen before the read, so a change after the read refuses the delete
+                var seen = HostFile.look(file);
+                if (copy.equals(readOrNull(file))) {
+                    HostFile.delete(file).because("it is the unchanged copy of the built-in", seen).ifPresent();
+                    BuildOutput.step("Aborted. Override file removed.");
+                    return;
+                }
             } catch (IOException e) {
                 // Set aside instead
             }

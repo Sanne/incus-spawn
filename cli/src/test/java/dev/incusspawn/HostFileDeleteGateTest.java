@@ -59,8 +59,6 @@ class HostFileDeleteGateTest {
             Map.entry("cli/src/main/java/dev/incusspawn/command/SessionMerge.java", CACHE),
             Map.entry("cli/src/main/java/dev/incusspawn/command/SkillInstaller.java", SCRATCH),
             Map.entry("cli/src/main/java/dev/incusspawn/command/SupportBundle.java", SCRATCH),
-            Map.entry("cli/src/main/java/dev/incusspawn/command/ToolsCommand.java",
-                    "removes a tool file the person was editing, in a directory that may be a search path" + NOT_YET),
             Map.entry("cli/src/main/java/dev/incusspawn/command/UpdateBaseCommand.java", SCRATCH),
             Map.entry("cli/src/main/java/dev/incusspawn/tui/FlockInstanceLockManager.java", OWN),
             Map.entry("cli/src/main/java/dev/incusspawn/tui/TerminalThemeDetector.java", CACHE),

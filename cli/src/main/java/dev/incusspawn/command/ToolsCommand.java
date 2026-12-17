@@ -1,6 +1,7 @@
 package dev.incusspawn.command;
 
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.HostFile;
 import dev.incusspawn.RuntimeServices;
 import dev.incusspawn.config.SchemaModeline;
 import dev.incusspawn.config.SpawnConfig;
@@ -458,10 +459,14 @@ public class ToolsCommand extends BaseCommand {
 
         /** Removes {@code file} while it is still {@code skeleton}, so a rerun starts afresh; else sets it aside. */
         private static void abandon(Path file, String skeleton) {
-            if (skeleton != null && skeleton.equals(readOrNull(file))) {
+            if (skeleton != null) {
                 try {
-                    Files.deleteIfExists(file);
-                    return;
+                    // Seen before the read, so a change after the read refuses the delete
+                    var seen = HostFile.look(file);
+                    if (skeleton.equals(readOrNull(file))) {
+                        HostFile.delete(file).because("it is still the skeleton isx wrote", seen).ifPresent();
+                        return;
+                    }
                 } catch (IOException e) {
                     // Set aside instead
                 }
@@ -528,14 +533,18 @@ public class ToolsCommand extends BaseCommand {
          */
         private static void setAside(Path file) {
             Path aside;
+            HostFile.Seen seen = null;
             try {
+                // What is moved: only that is deleted when the move fails
+                seen = HostFile.look(file);
                 aside = InvalidAside.move(file);
                 // Deleted in the editor: there is nothing left to set aside, and nothing to report
                 if (aside == null) return;
             } catch (IOException e) {
                 // Deleted rather than left: a file left here could stop every build, or shadow another tool
                 try {
-                    Files.deleteIfExists(file);
+                    if (seen == null) throw e;
+                    HostFile.delete(file).because("it is not valid and could not be moved aside", seen).ifPresent();
                     BuildOutput.warn("Removed " + file + ", which is not valid: it could not be moved aside ("
                             + cell(e.getMessage()) + ").");
                 } catch (IOException gone) {
