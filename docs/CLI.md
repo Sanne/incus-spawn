@@ -884,7 +884,7 @@ isx account <subcommand>
 | `default <ns>=<account>` | Make the account its credential's default, asking what the instances following the old default do |
 | `rename <ns>=<account> <new-name>` | Rename the account and update the instances pinned to it; templates that name the old name are listed, not changed |
 | `show <instance>` | The account the instance uses for each credential, and where it comes from |
-| `set <instance> <ns>=<account>...` | Pin the instance to these accounts; takes effect on its next request, except a switch to a ChatGPT account, which needs a stop and start |
+| `set <instance> <ns>=<account>...` | Pin the instance to these accounts; most changes take effect on its next request (exceptions in [Managing an instance's accounts](CONFIGURATION.md#managing-an-instances-accounts)) |
 | `unset <instance> <ns>...` | Remove the pins, so the instance follows the default again |
 | `reset-proofs <instance>` | Revoke shared proofs and deliver replacements, waiting for the proxy to acknowledge. Afterwards, restart tools and nested services yourself so they use the new tokens |
 

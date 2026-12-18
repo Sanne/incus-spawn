@@ -42,7 +42,7 @@ The other three flag a misspelled key.
 You can configure a credential more than once under different names, for example a personal and a client Claude subscription, or two GitHub identities.
 Each named copy is an account, and you choose which account each instance uses.
 
-You can even switch a running instance to another account, and most changes take effect without a restart (a switch to a ChatGPT account needs one, see [below](#managing-an-instances-accounts)).
+You can even switch a running instance to another account, and most changes take effect without a restart (the few that need one are listed [below](#managing-an-instances-accounts)).
 
 ```yaml
 claude:
@@ -150,7 +150,10 @@ Most account changes take effect on the instance's next request.
 An instance switched to another GitHub account takes that account's git identity on its next start or shell.
 Switching between Claude auth modes (Pro/Max, API key, Vertex) needs a template built for that mode ([#866](https://github.com/Sanne/incus-spawn/issues/866)).
 
-If you switch Codex from an API key to a ChatGPT account, stop and start the instance so isx delivers the ChatGPT session.
+If you switch Codex to, from or between ChatGPT accounts, stop and start the instance.
+The start delivers the new session or removes the old one.
+Until then, the proxy refuses Codex's API key requests on a ChatGPT account, and its ChatGPT requests on any account but the one it started with.
+
 See [using a ChatGPT subscription for Codex](FAQ.md#how-do-i-use-my-chatgpt-subscription-for-codex-without-paying-api-charges) for the commands.
 
 Moving `agy` between an API key account and a Google account rewrites its settings in place.
