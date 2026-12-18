@@ -41,7 +41,8 @@ The other three flag a misspelled key.
 
 You can configure a credential more than once under different names, for example a personal and a client Claude subscription, or two GitHub identities.
 Each named copy is an account, and you choose which account each instance uses.
-You can even switch a running instance to another account, with no restart.
+
+You can even switch a running instance to another account, and most changes take effect without a restart (a switch to a ChatGPT account needs one, see [below](#managing-an-instances-accounts)).
 
 ```yaml
 claude:

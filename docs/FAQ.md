@@ -12,7 +12,6 @@ If you choose an API key, OpenAI bills usage to that key's API account.
 
 The [isx ChatGPT sign-in](AGENTS.md#a-chatgpt-plan-experimental) is experimental and uses Codex's own client identity.
 OpenAI has not endorsed this integration.
-We tested browser sign-in with a ChatGPT Enterprise workspace and device-code sign-in only with a simulated service.
 
 Run `isx account add openai` on the host, or choose Codex during first-time setup with `isx init`.
 If you already have an API key configured, choose to add another account and give it a name such as `oss-pro`.
