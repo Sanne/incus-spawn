@@ -67,6 +67,21 @@ class ToolDefValidatorTest {
         assertEquals(List.of(), ToolDefValidator.validate(file).warnings(), "every use is repeated");
     }
 
+    @Test void aShellMenuActionOnTheMenusOwnKeyWarns(@TempDir Path dir) throws Exception {
+        var file = dir.resolve("menu.yaml");
+        Files.writeString(file, """
+                name: menu
+                actions:
+                  - {label: Docs, type: url, url: "https://example.com", shell_menu: true, shortcut: D}
+                  - {label: View, type: url, url: "https://example.com", shell_menu: true, shortcut: v}
+                  - {label: Off menu, type: url, url: "https://example.com", shortcut: d}
+                """);
+        var result = ToolDefValidator.validate(file);
+        assertFalse(result.hasErrors(), result.errors().toString());
+        assertEquals(List.of("action 'Docs' in 'menu' has the shortcut D, the shell menu's own key for leaving the session,"
+                + " so the menu leaves it out: choose another key"), result.warnings());
+    }
+
     @Test void lingeringThroughLoginctlWarnsAndTheLingerFileDoesNot(@TempDir Path dir) throws Exception {
         var file = dir.resolve("lingers.yaml");
         Files.writeString(file, """

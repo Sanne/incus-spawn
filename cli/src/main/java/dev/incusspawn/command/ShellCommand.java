@@ -101,9 +101,11 @@ public class ShellCommand extends BaseCommand {
         }
 
         BuildOutput.step(format("Connecting to %s", line(name)));
-        ZmxSocketForward.interactiveShell(incus, name, "agentuser", prep, shell.menu());
-        // Not after a task's conversation, whose end the guest reports itself
-        if (joined == null) ShellFarewell.say(name);
+        var through = ZmxSocketForward.interactiveShell(incus, name, "agentuser", prep, shell.menu());
+        // Not after a task's conversation, whose end the guest reports itself, unless the person
+        // left it through the menu: that cuts the guest off before it can say anything
+        if (joined == null) ShellFarewell.say(name, through);
+        else if (through != null) ShellFarewell.sayTask(name, joined.id(), through);
         // The guest said why on the terminal already; its exit status does not reach the host.
         if (joined != null && TaskJoin.refusedInGuest(incus, name, joined.id(), nonce)) return CommandResult.valueOf(1);
         return CommandResult.SUCCESS;

@@ -137,7 +137,7 @@ class ShellMenuTest {
 
     @Test
     void actionsWithoutAnIdAreAllOffered() {
-        var docs = action("tool", null, "url", true, null, "d");
+        var docs = action("tool", null, "url", true, null, "k");
         var site = action("tool", null, "url", true, null, "s");
         assertEquals(List.of(docs, site), ShellMenu.of(List.of(docs, site), null, null).actions());
     }
@@ -183,7 +183,7 @@ class ShellMenuTest {
         var docs = new ActionEntry();
         docs.setType("url");
         docs.setShellMenu(true);
-        docs.setShortcut("d");
+        docs.setShortcut("k");
         List<ToolAction> actions = List.of(
                 new YamlToolAction("idea-backend", gateway, a), new YamlToolAction("idea-backend", gateway, b),
                 new YamlToolAction("idea-backend", docs, a), new YamlToolAction("idea-backend", docs, b));
@@ -203,6 +203,16 @@ class ShellMenuTest {
         assertEquals(List.of(ok), ShellMenu.of(List.of(none, word, ok, nonAscii, space), null, null).actions());
         assertEquals(List.of(), ShellMenu.of(List.of(none, word), null, null).actions(),
                 "a menu of only unusable entries is empty, so F12 stays the shell's");
+    }
+
+    @Test
+    void theMenusOwnKeyIsNoToolsToTake() {
+        // The bar's Detach is on it: an action there would be shown beside it and never run
+        var ok = action("tool", "ok", "url", true, null, "v");
+        var lower = action("tool", "lower", "url", true, null, "d");
+        var upper = action("tool", "upper", "url", true, null, "D");
+        assertEquals('d', ShellMenu.LEAVE_KEY);
+        assertEquals(List.of(ok), ShellMenu.of(List.of(lower, ok, upper), null, null).actions());
     }
 
     @Test

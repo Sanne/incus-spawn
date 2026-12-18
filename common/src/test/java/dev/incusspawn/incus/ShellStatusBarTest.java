@@ -388,6 +388,118 @@ class ShellStatusBarTest {
     }
 
     @Test
+    void theMenusOwnEntryLeavesTheSessionAndPutsTheTerminalBack() {
+        var ended = new AtomicInteger();
+        bar.setLeave(ShellStatusBar.Leave.DETACH);
+        bar.onLeave(ended::incrementAndGet);
+        assertTrue(bar.interceptsF12(), "the entry alone makes F12 the bar's");
+        bar.setup(80, 24, true);
+        assertTrue(drained().contains(" F12: Menu"));
+        bar.showMenu();
+        assertTrue(drained().contains("[d] Detach"));
+        assertFalse(bar.left());
+
+        bar.handleMenuKey((byte) 'D');
+        assertEquals(1, ended.get(), "the connection is ended on the key, in either case");
+        assertTrue(bar.left());
+        assertEquals(ShellStatusBar.Leave.DETACH, bar.leftThrough());
+        assertFalse(bar.isMenuActive());
+        drained();
+
+        // The guest's program was cut off: what it changed on the terminal is put back, then the bar goes
+        bar.cleanup();
+        assertEquals(ShellStatusBar.RESET_MODES + "\0337\033[23;1H\033[J\033[r\0338", drained());
+    }
+
+    @Test
+    void aPlainShellsEntrySaysItEndsTheShellAndComesBeforeTheToolsActions() {
+        var runs = new AtomicInteger();
+        bar.setMenuActions(List.of(urlAction("v", ActionResult.ok("ok"), runs)), context());
+        bar.setLeave(ShellStatusBar.Leave.DISCONNECT);
+        bar.setup(80, 24, true);
+        bar.showMenu();
+        var out = drained();
+        assertTrue(out.contains("[d] Disconnect, ending this shell  [v] Open in VS Code"), out);
+
+        bar.handleMenuKey((byte) 'x');
+        assertTrue(drained().contains("Press d/v or Esc"));
+        assertFalse(bar.left());
+        assertEquals(null, bar.leftThrough());
+    }
+
+    @Test
+    void aNarrowTerminalCutsAToolsActionAndNeverTheMenusOwnEntry() {
+        bar.setMenuActions(List.of(urlAction("v", ActionResult.ok("ok"), new AtomicInteger())), context());
+        bar.setLeave(ShellStatusBar.Leave.DISCONNECT);
+        bar.setup(40, 24, true);
+        bar.showMenu();
+        var out = drained();
+        assertTrue(out.contains("[d] Disconnect, ending this shell"), out);
+        assertFalse(out.contains("Open in VS Code"), out);
+    }
+
+    @Test
+    void leavingAProgramsSavedScreenPutsTheCursorBackWhereThePersonsScreenHadIt() throws Exception {
+        bar.setLeave(ShellStatusBar.Leave.DETACH);
+        bar.onLeave(() -> { });
+        bar.setup(80, 24, true);
+        // tmux and vim enter their full screen this way, which saves the cursor
+        var enter = "\033[?1049h".getBytes(StandardCharsets.US_ASCII);
+        bar.writeOutput(enter, 0, enter.length, answer -> { });
+        bar.showMenu();
+        bar.handleMenuKey((byte) 'd');
+        drained();
+        bar.cleanup();
+        assertTrue(drained().startsWith(ShellStatusBar.RESET_MODES_SAVED_SCREEN));
+    }
+
+    @Test
+    void aReconnectKeepsTheProgramsSavedScreenForLeaving() throws Exception {
+        bar.setLeave(ShellStatusBar.Leave.DETACH);
+        bar.onLeave(() -> { });
+        bar.setup(80, 24, true);
+        var enter = "\033[?1049h".getBytes(StandardCharsets.US_ASCII);
+        bar.writeOutput(enter, 0, enter.length, answer -> { });
+        // The connection is cut: nothing resets the host terminal, which stays on that screen
+        bar.cleanup();
+        bar.setup(80, 24, true);
+        // The reattach redraws without entering the full screen again
+        var redraw = "\033[Hvim".getBytes(StandardCharsets.US_ASCII);
+        bar.writeOutput(redraw, 0, redraw.length, answer -> { });
+        bar.showMenu();
+        bar.handleMenuKey((byte) 'd');
+        drained();
+        bar.cleanup();
+        assertTrue(drained().startsWith(ShellStatusBar.RESET_MODES_SAVED_SCREEN));
+    }
+
+    @Test
+    void aProgramThatLeftItsSavedScreenIsNotLeftASecondTime() throws Exception {
+        bar.setLeave(ShellStatusBar.Leave.DETACH);
+        bar.onLeave(() -> { });
+        bar.setup(80, 24, true);
+        // Leaving 1049 again would move the cursor to a position the program never saved
+        var both = "\033[?1049h\033[?1049l".getBytes(StandardCharsets.US_ASCII);
+        bar.writeOutput(both, 0, both.length, answer -> { });
+        bar.showMenu();
+        bar.handleMenuKey((byte) 'd');
+        drained();
+        bar.cleanup();
+        assertTrue(drained().startsWith(ShellStatusBar.RESET_MODES));
+    }
+
+    @Test
+    void aBarWithNoEntryOfItsOwnAndNoActionsLeavesF12ToTheShell() {
+        assertFalse(bar.interceptsF12());
+        bar.setup(80, 24, true);
+        assertFalse(drained().contains("F12"));
+        // The key is nothing to such a bar
+        bar.showMenu();
+        bar.handleMenuKey((byte) 'd');
+        assertFalse(bar.left());
+    }
+
+    @Test
     void anUnknownKeyKeepsTheMenuOpenAndSaysWhatToPress() {
         var runs = new AtomicInteger();
         bar.setMenuActions(List.of(urlAction("v", ActionResult.ok("ok"), runs)), context());

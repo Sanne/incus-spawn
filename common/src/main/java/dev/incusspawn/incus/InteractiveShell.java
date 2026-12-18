@@ -39,9 +39,13 @@ final class InteractiveShell {
         return "bash -c '" + escaped + "'";
     }
 
-    public void interactiveShell(String container, String user, ShellPrep prep, ShellMenu menu) {
+    /**
+     * Runs the session, and returns the entry of the bar's menu the person left it through, or
+     * null when it ended any other way.
+     */
+    public ShellStatusBar.Leave interactiveShell(String container, String user, ShellPrep prep, ShellMenu menu) {
         if (!IncusClient.hasTerminal()) throw new NoTerminalForShellException(container);
-        session(container, user, prep, menu, System.getenv("TMUX") != null, System.getenv("TERM"));
+        return session(container, user, prep, menu, System.getenv("TMUX") != null, System.getenv("TERM"));
     }
 
     /**
@@ -51,7 +55,7 @@ final class InteractiveShell {
      * reconnect notice go through the bound output, whose terminal writes the title only on a
      * terminal; the status bar draws on the terminal's own stdout, which the guest is handed.
      */
-    void session(String container, String user, ShellPrep prep, ShellMenu menu, boolean inTmux, String term) {
+    ShellStatusBar.Leave session(String container, String user, ShellPrep prep, ShellMenu menu, boolean inTmux, String term) {
         var title = "isx:" + container;
         BuildOutput.pushWindowTitle(title);
 
@@ -98,12 +102,17 @@ final class InteractiveShell {
             var env = Map.of("HOME", homeDir);
 
             var statusBar = statusBar(container, term, menu);
+            if (statusBar != null) statusBar.setLeave(leave(prep, inTmux));
 
             var clearScreen = clearsScreen(prep);
             reconnecting(() -> {
                 var size = IncusApi.terminalSize();
                 return incus.http().execPty(container, shellArgs, 0, 0, null, env, size[0], size[1], statusBar, clearScreen);
             }, InteractiveShell::pause, () -> System.nanoTime() / 1_000_000);
+            var left = statusBar != null ? statusBar.leftThrough() : null;
+            // The guest's last line may be unfinished: what the caller says next starts its own
+            if (left != null) TerminalStreams.out().println();
+            return left;
         } finally {
             if (inTmux && savedWindowName != null) {
                 hostExecQuiet("tmux", "rename-window", savedWindowName);
@@ -128,6 +137,31 @@ final class InteractiveShell {
         var statusBar = new ShellStatusBar(container, TerminalStreams.out());
         statusBar.setMenuActions(menu.actions(), menu.context());
         return statusBar;
+    }
+
+    /**
+     * What leaving through the bar's menu does to this session, from what {@link #innerScript}
+     * will run: Detach where the shell or the command is in a zmx or tmux session, Disconnect
+     * where it is not. The script only learns in the guest whether the multiplexer is there, so
+     * whatever isx cannot tell from here is a Disconnect: a session asked for by name counts as
+     * kept only on an instance whose zmx or tmux auto-attaches, and one a person started by hand
+     * in a plain shell is not seen. Saying Detach for a shell that then ends would lose work;
+     * saying Disconnect for one that stays loses nothing.
+     */
+    static ShellStatusBar.Leave leave(ShellPrep prep, boolean inTmux) {
+        var kind = prep.session().kind();
+        boolean kept;
+        if (kind == ShellSession.Kind.NONE) {
+            kept = false;
+        } else if (prep.shellCommand() != null) {
+            // A command runs in zmx alone, never in tmux
+            kept = prep.autoAttachZmx();
+        } else if (kind == ShellSession.Kind.DEFAULT) {
+            kept = (prep.autoAttachTmux() || prep.autoAttachZmx()) && !inTmux;
+        } else {
+            kept = prep.autoAttachTmux() || prep.autoAttachZmx();
+        }
+        return kept ? ShellStatusBar.Leave.DETACH : ShellStatusBar.Leave.DISCONNECT;
     }
 
     /**

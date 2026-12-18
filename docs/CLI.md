@@ -350,6 +350,13 @@ isx pins a status bar at the bottom of the terminal.
 It shows the instance name and template, then its IP address, its network mode unless that is full, and the names of its repositories.
 Press F12 to open a quick-action menu with shortcuts from tool actions that set `shell_menu: true`.
 
+The menu's `d` leaves the session from the host, even when the instance does not answer.
+It reads Detach when the shell is in a zmx or tmux session, which keeps running.
+Otherwise it reads Disconnect, since the shell ends with whatever runs in it.
+A tmux you started by hand also reads Disconnect, since isx cannot see it.
+
+F12 belongs to the menu, so a program in the instance that binds the plain key no longer receives it.
+
 ## `isx start`
 
 Start an instance and make it ready for use, without opening a shell.

@@ -1,5 +1,7 @@
 package dev.incusspawn.command;
 
+import dev.incusspawn.incus.ShellStatusBar;
+import dev.incusspawn.mcp.TaskJoin;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.TerminalText;
 
@@ -13,7 +15,8 @@ import java.util.List;
  *
  * <p>Said by the commands that open a shell for a person at a terminal ({@code isx branch},
  * {@code isx shell}, {@code isx run}), not where they all meet in {@code InteractiveShell}: the
- * TUI comes back to its own screen, and a task's conversation ends with the guest's own word.
+ * TUI comes back to its own screen, and a task's conversation ends with the guest's own word,
+ * unless the person left it through the menu, which cuts the guest off first.
  */
 final class ShellFarewell {
 
@@ -26,13 +29,48 @@ final class ShellFarewell {
      * inside the shell may have stopped the instance.
      */
     static List<TerminalText> left(String name) {
+        return left(name, null);
+    }
+
+    /**
+     * {@link #left(String)} for a session left through the entry {@code through} of the bar's
+     * menu, or ended another way when that is null. The first line then names what the person
+     * chose. It does not say whether the shell survived: Disconnect is also what the menu offers
+     * for a session isx could not tell is kept.
+     */
+    static List<TerminalText> left(String name, ShellStatusBar.Leave through) {
         var shown = TerminalText.line(name);
-        return List.of(TerminalText.format("Left %s, which isx leaves running.", shown),
+        return List.of(leaving(through, shown),
                 TerminalText.format("Return: isx shell %s. Stop it: isx stop %s.", shown, shown));
     }
 
-    /** Says {@link #left} as notes. */
-    static void say(String name) {
-        for (var line : left(name)) BuildOutput.note(line);
+    /**
+     * {@link #left(String, ShellStatusBar.Leave)} for the conversation of task {@code taskId},
+     * left through the menu: returning is joining it again, since {@code isx shell} alone opens
+     * a login shell. The person's agent ended with the connection, so the task can be joined.
+     */
+    static List<TerminalText> leftTask(String name, String taskId, ShellStatusBar.Leave through) {
+        var shown = TerminalText.line(name);
+        return List.of(leaving(through, shown),
+                TerminalText.format("Return to the task: %s.", TerminalText.line(TaskJoin.hostCommand(name, taskId))),
+                TerminalText.format("Stop it: isx stop %s.", shown));
+    }
+
+    private static TerminalText leaving(ShellStatusBar.Leave through, TerminalText shown) {
+        if (through == null) return TerminalText.format("Left %s, which isx leaves running.", shown);
+        return switch (through) {
+            case DETACH -> TerminalText.format("Detached from %s, which isx leaves running.", shown);
+            case DISCONNECT -> TerminalText.format("Disconnected from %s, which isx leaves running.", shown);
+        };
+    }
+
+    /** Says {@link #left(String, ShellStatusBar.Leave)} as notes. */
+    static void say(String name, ShellStatusBar.Leave through) {
+        for (var line : left(name, through)) BuildOutput.note(line);
+    }
+
+    /** Says {@link #leftTask} as notes. */
+    static void sayTask(String name, String taskId, ShellStatusBar.Leave through) {
+        for (var line : leftTask(name, taskId, through)) BuildOutput.note(line);
     }
 }

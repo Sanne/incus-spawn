@@ -1150,6 +1150,7 @@ Two fields control where else an action shows.
   Only `url` actions can appear in that menu, as they open on the host without taking over the terminal.
 - `shortcut`: the single key that runs the action from that menu.
   It is one printable ASCII character, not shared with another menu action (case-insensitively); an action without a usable shortcut is left out of the menu with a warning.
+  The menu itself uses `d`, for [leaving the session](CLI.md#isx-shell).
 
 A `url` action may also set `macos_app`, the bundle identifier of the macOS app the URL ends up in, such as `com.jetbrains.gateway`.
 In the seconds after the URL opens, isx brings that app to the front a few times, for an app that would otherwise show its window behind the terminal.
