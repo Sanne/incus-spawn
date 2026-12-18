@@ -25,7 +25,7 @@ import static dev.incusspawn.command.InstanceListing.collectEntries;
 
 @CommandDefinition(
         name = "list",
-        description = "List all isx instances and templates",
+        description = "List all isx instances",
         generateHelp = true
 )
 public class ListCommand extends BaseCommand {

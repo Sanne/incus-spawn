@@ -15,6 +15,7 @@ import dev.incusspawn.config.TemplateFinding;
 import dev.incusspawn.config.TemplateReach;
 import dev.incusspawn.config.TemplateValidator;
 import dev.incusspawn.incus.Container;
+import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.IncusException;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.tool.ToolDefLoader;
@@ -27,6 +28,7 @@ import dev.incusspawn.util.Output;
 import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.util.Report;
 import dev.incusspawn.util.Subprocess;
+import dev.incusspawn.util.TerminalText;
 import org.aesh.command.CommandDefinition;
 import org.aesh.command.CommandResult;
 import org.aesh.command.option.Argument;
@@ -38,6 +40,7 @@ import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.FileAlreadyExistsException;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -62,14 +65,22 @@ import java.util.stream.Collectors;
 public class TemplatesCommand extends BaseCommand {
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
 
-    // Bare, the command is its list, so it takes list's --format.
+    // Bare, the command is its list, so it takes list's --format and build-state filters.
     @Option(name = "format", completer = Completers.Format.class, description = "Output format: table (default), plain or json")
     String format;
+
+    @Option(name = "built", description = "Only show templates that are built", hasValue = false)
+    boolean builtOnly;
+
+    @Option(name = "unbuilt", description = "Only show templates that are not built yet", hasValue = false)
+    boolean unbuiltOnly;
 
     @Override
     protected CommandResult doExecute() throws Exception {
         var list = new ListSub();
         list.format = format;
+        list.builtOnly = builtOnly;
+        list.unbuiltOnly = unbuiltOnly;
         return list.doExecute();
     }
 
@@ -83,48 +94,102 @@ public class TemplatesCommand extends BaseCommand {
                 hasValue = false)
         boolean verbose;
 
+        @Option(name = "built", description = "Only show templates that are built", hasValue = false)
+        boolean builtOnly;
+
+        @Option(name = "unbuilt", description = "Only show templates that are not built yet", hasValue = false)
+        boolean unbuiltOnly;
+
         // Output for scripts (#1036): see OutputFormat for what plain and json promise.
         @Option(name = "format", completer = Completers.Format.class, description = "Output format: table (default), plain or json")
         String format;
 
+        /** Package-private so tests can drive {@link #doExecute()} against a fake daemon. */
+        Supplier<IncusClient> incus = RuntimeServices::incus;
+
         @Override
         protected CommandResult doExecute() throws Exception {
             var outputFormat = OutputFormat.parse(format);
+            if (builtOnly && unbuiltOnly) {
+                throw new IllegalArgumentException("--built and --unbuilt are mutually exclusive");
+            }
             var defs = ImageDef.loadAll();
-            if (outputFormat != OutputFormat.TABLE) {
-                // The definitions are listed even when Incus cannot say which are built: those
-                // fields are then null, never "not built", and the reason goes to stderr.
-                List<TemplateStaleness.Built> built = null;
-                try {
-                    built = InstanceListing.builtTemplates(RuntimeServices.incus().listJsonConfig());
-                } catch (IncusException e) {
-                    // Only Incus failing to answer is "unknown"; anything else is a bug, reported as one.
-                    Warnings.warn("Could not read which templates are built: " + e.getMessage());
+            // Without a build-state filter, definitions are still listed when Incus cannot say
+            // which are built (unknown/null rather than "not built", with the reason on stderr).
+            // With --built or --unbuilt, fail closed so scripts never see a false empty list.
+            List<TemplateStaleness.Built> built = null;
+            try {
+                built = InstanceListing.builtTemplates(incus.get().listJsonConfig());
+            } catch (IncusException e) {
+                if (builtOnly || unbuiltOnly) {
+                    BuildOutput.error(TerminalText.format("Could not read which templates are built: %s",
+                            TerminalText.lines(failure(e))));
+                    return CommandResult.valueOf(1);
                 }
-                outputFormat.print(BuildOutput.results(), records(defs, built,
+                // Only Incus failing to answer is "unknown"; anything else is a bug, reported as one.
+                Warnings.warn("Could not read which templates are built: " + e.getMessage());
+            }
+            if (outputFormat != OutputFormat.TABLE) {
+                outputFormat.print(BuildOutput.results(), records(defs, built, builtOnly, unbuiltOnly,
                         () -> TemplateStaleness.toolFingerprints(defs.values(), RuntimeServices.toolDefLoader()),
                         BuildInfo.instance().version(), ZoneId.systemDefault()));
                 return CommandResult.SUCCESS;
             }
-            printTable(BuildOutput.results(), defs, verbose);
+            printTable(BuildOutput.results(), filter(defs, built, builtOnly, unbuiltOnly),
+                    built, verbose, LocalDateTime.now());
             return CommandResult.SUCCESS;
         }
 
         /**
-         * The {@code table} format: a name and description per row, which says which to build (#1441),
-         * and with {@code verbose} the source as well. A project-local template ships with a cloned
-         * repository, so its text is shown as {@code --format=plain} shows it: nothing in it can drive
-         * the terminal (#1133).
+         * The {@code table} format: name, build status, when it was built, and description per row
+         * (#1441), plus the source with {@code verbose}. A project-local template ships with a
+         * cloned repository, so its text is shown as {@code --format=plain} shows it: nothing in
+         * it can drive the terminal (#1133).
          */
-        static void printTable(PrintStream out, Map<String, ImageDef> defs, boolean verbose) {
-            var table = verbose ? Report.table("NAME", "SOURCE", "DESCRIPTION") : Report.table("NAME", "DESCRIPTION");
+        static void printTable(PrintStream out, Map<String, ImageDef> defs,
+                               List<TemplateStaleness.Built> built, boolean verbose, LocalDateTime now) {
+            var builtByName = builtByName(built);
+            var table = (verbose
+                    ? Report.table("NAME", "STATUS", "BUILT", "SOURCE", "DESCRIPTION")
+                    : Report.table("NAME", "STATUS", "BUILT", "DESCRIPTION"))
+                    .optional("BUILT");
             for (var entry : defs.entrySet()) {
+                var name = entry.getKey();
                 var def = entry.getValue();
+                var b = builtByName.get(name);
+                var status = built == null ? Report.cell("unknown", Report.Tone.CAUTION)
+                        : b != null ? Report.cell("built", Report.Tone.GOOD)
+                        : Report.cell("not built", Report.Tone.QUIET);
+                var builtAt = b == null || b.created().isEmpty() ? "-" : Metadata.ageDescription(b.created(), now);
                 var description = java.util.Objects.toString(def.getDescription(), "");
-                if (verbose) table.row(entry.getKey(), def.getSource(), description);
-                else table.row(entry.getKey(), description);
+                if (verbose) table.row(name, status, builtAt, def.getSource(), description);
+                else table.row(name, status, builtAt, description);
             }
             table.print(out);
+        }
+
+        private static Map<String, TemplateStaleness.Built> builtByName(List<TemplateStaleness.Built> built) {
+            var map = new LinkedHashMap<String, TemplateStaleness.Built>();
+            if (built != null) built.forEach(b -> map.put(b.name(), b));
+            return map;
+        }
+
+        private static Map<String, ImageDef> filter(Map<String, ImageDef> defs,
+                                                    List<TemplateStaleness.Built> built,
+                                                    boolean builtOnly, boolean unbuiltOnly) {
+            if (!builtOnly && !unbuiltOnly) return defs;
+            if (built == null) {
+                throw new IllegalStateException("cannot filter by build state when Incus listing is unavailable");
+            }
+            var builtByName = builtByName(built);
+            var filtered = new LinkedHashMap<String, ImageDef>();
+            defs.forEach((name, def) -> {
+                var isBuilt = builtByName.containsKey(name);
+                if ((builtOnly && isBuilt) || (unbuiltOnly && !isBuilt)) {
+                    filtered.put(name, def);
+                }
+            });
+            return filtered;
         }
 
         /**
@@ -137,12 +202,18 @@ public class TemplatesCommand extends BaseCommand {
         static List<Map<String, Object>> records(Map<String, ImageDef> defs, List<TemplateStaleness.Built> built,
                                                  Supplier<Map<String, String>> toolFingerprints,
                                                  String currentVersion, ZoneId zone) {
-            var builtByName = new LinkedHashMap<String, TemplateStaleness.Built>();
-            if (built != null) built.forEach(b -> builtByName.put(b.name(), b));
+            return records(defs, built, false, false, toolFingerprints, currentVersion, zone);
+        }
+
+        static List<Map<String, Object>> records(Map<String, ImageDef> defs, List<TemplateStaleness.Built> built,
+                                                 boolean builtOnly, boolean unbuiltOnly,
+                                                 Supplier<Map<String, String>> toolFingerprints,
+                                                 String currentVersion, ZoneId zone) {
+            var builtByName = builtByName(built);
             var staleness = TemplateStaleness.assess(builtByName.values(), defs, Set.of(),
                     toolFingerprints, currentVersion);
             var records = new ArrayList<Map<String, Object>>();
-            defs.forEach((name, def) -> {
+            filter(defs, built, builtOnly, unbuiltOnly).forEach((name, def) -> {
                 var record = new LinkedHashMap<String, Object>();
                 record.put("name", name);
                 record.put("parent", def.getParent());

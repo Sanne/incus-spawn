@@ -58,6 +58,8 @@ class ExitCodeTest {
                 {"unknown status 'frozen'", "overview", "--status=frozen"},
                 {"unknown format 'yaml'", "templates", "--format=yaml"},
                 {"unknown format 'yaml'", "templates", "list", "--format=yaml"},
+                {"--built and --unbuilt are mutually exclusive", "templates", "--built", "--unbuilt"},
+                {"--built and --unbuilt are mutually exclusive", "templates", "list", "--built", "--unbuilt"},
                 {"unknown format 'yaml'", "tools", "--format=yaml"},
                 {"unknown format 'yaml'", "tools", "list", "--format=yaml"},
                 {"unknown format 'yaml'", "tools", "show", "git", "--format=yaml"},

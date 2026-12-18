@@ -324,50 +324,79 @@ public class BranchCommand extends BaseCommand {
                 return null;
             }
         }
+        if (!validateOptions()) return null;
         var named = source != null ? source : detectSource();
         if (named == null) return null;
-        // From the lookup through the branch's start, so a rebuild cannot swap the template away meanwhile (#1212)
-        try (var held = TemplateLock.reading(named, BuildOutput.bound())) {
-            return create(named);
-        } catch (HostLock.HostLockException e) {
-            BuildOutput.error(lines(failure(e)));
-            return null;
-        }
+        return create(named);
     }
 
     /** {@link #create()} from the source it named, read once here for the whole preflight. */
     Created create(String named) {
-        var sourceInstance = resolveSource(named);
-        if (sourceInstance == null) return null;
+        return create(named, true);
+    }
 
-        if (airgap && proxyOnly) {
-            BuildOutput.error("--airgap and --proxy-only are mutually exclusive.");
+    private Created create(String named, boolean mayBuild) {
+        if (!validateOptions()) return null;
+        // From the lookup through the branch's start, so a rebuild cannot swap the template away meanwhile (#1212)
+        try (var held = TemplateLock.reading(named, BuildOutput.bound())) {
+            var sourceInstance = incus.instanceMetadataOrThrow(named);
+            if (sourceInstance != null) {
+                if (source == null) {
+                    BuildOutput.step(format("Branching from %s, which this project's incus-spawn.yaml names", line(named)));
+                }
+                return createFromSource(named, sourceInstance);
+            }
+        } catch (HostLock.HostLockException e) {
+            BuildOutput.error(lines(failure(e)));
             return null;
         }
-        var networkMode = airgap ? NetworkMode.AIRGAP
-                : proxyOnly ? NetworkMode.PROXY_ONLY : NetworkMode.FULL;
-        var unreachable = mcpClient ? BranchFlow.mcpClientUnreachable(networkMode) : null;
+        // Release TemplateLock.reading before prompting or building, since BuildCommand takes the exclusive swap lock.
+        if (handleMissingSource(named, mayBuild)) {
+            return create(named, false);
+        }
+        return null;
+    }
+
+    private boolean validateOptions() {
+        if (airgap && proxyOnly) {
+            BuildOutput.error("--airgap and --proxy-only are mutually exclusive.");
+            return false;
+        }
+        var unreachable = mcpClient ? BranchFlow.mcpClientUnreachable(networkMode()) : null;
         if (unreachable != null) {
             BuildOutput.error(format("%s; --mcp-client needs --proxy-only or full network.", lines(unreachable)));
-            return null;
+            return false;
         }
         if (gui && noGui) {
             BuildOutput.error("--gui and --no-gui are mutually exclusive.");
-            return null;
+            return false;
         }
         if (mcpClient && noMcpClient) {
             BuildOutput.error("--mcp-client and --no-mcp-client are mutually exclusive.");
-            return null;
+            return false;
         }
+        var kvmProblem = BranchFlow.kvmUnsupportedOnMacOs(kvm);
+        if (kvmProblem != null) {
+            BuildOutput.error(lines(kvmProblem));
+            return false;
+        }
+        return true;
+    }
+
+    private NetworkMode networkMode() {
+        return airgap ? NetworkMode.AIRGAP : proxyOnly ? NetworkMode.PROXY_ONLY : NetworkMode.FULL;
+    }
+
+    private Created createFromSource(String named, JqValue sourceInstance) {
         Boolean guiChoice = gui ? Boolean.TRUE : noGui ? Boolean.FALSE : null;
         Boolean kvmChoice = kvm ? Boolean.TRUE : noKvm ? Boolean.FALSE : null;
-        var request = new BranchFlow.Request(named, name, guiChoice, kvmChoice, networkMode,
+        var request = new BranchFlow.Request(named, name, guiChoice, kvmChoice, networkMode(),
                 inbox, cpuLimit, memoryLimit, diskLimit, accounts, !noStart,
                 stamps(), mcpClient ? Boolean.TRUE : noMcpClient ? Boolean.FALSE : null);
 
         BranchFlow.Preflight preflight;
         try {
-            preflight = BranchFlow.preflight(incus, request, ImageDef.loadAll(), asksForAccounts() ? new BranchFlow.MissingAccounts() {
+            preflight = BranchFlow.preflight(incus, request, loadDefinitions(), asksForAccounts() ? new BranchFlow.MissingAccounts() {
                 @Override
                 public boolean ask(String template, List<CredentialCheck.Missing> missing) {
                     return askForMissing(template, missing);
@@ -408,14 +437,51 @@ public class BranchCommand extends BaseCommand {
         return new InitCommand();
     }
 
+    /** Where interactive yes/no prompts are read from; overridden by tests. */
+    Prompts prompts() {
+        return Prompts.terminal();
+    }
+
+    /** Template definitions visible to this branch; overridden by tests. */
+    Map<String, ImageDef> loadDefinitions() {
+        return ImageDef.loadAll();
+    }
+
+    /** The build run when a person asks to build an unbuilt template first; overridden by tests. */
+    BuildCommand newBuild() {
+        return new BuildCommand();
+    }
+
+    /** Build {@code template} before branching from it; true when the build succeeded. */
+    boolean buildTemplate(String template) {
+        var build = newBuild();
+        build.names = List.of(template);
+        try {
+            return build.doExecute().getResultValue() == 0;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        } catch (Exception e) {
+            BuildOutput.abandonStep();
+            BuildOutput.error(lines(failure(e)));
+            return false;
+        } finally {
+            BuildOutput.abandonStep();
+        }
+    }
+
     /**
-     * Whether a missing account is asked for: only at a terminal, so without one the branch is
-     * refused where and as it always was, and not when a script reads the answer ({@code --format})
-     * or another tool drives the instance ({@code --owner}), which must fail fast rather than wait
-     * at a question on the terminal they run in.
+     * Whether this command may prompt a person at a terminal: never when a script reads the
+     * answer ({@code --format}) or another tool drives the instance ({@code --owner}), which must
+     * fail fast rather than wait at a question on the terminal they run in.
      */
+    private boolean canPrompt() {
+        return owner == null && OutputFormat.parse(format) == OutputFormat.TABLE;
+    }
+
+    /** Whether a missing account is asked for. */
     private boolean asksForAccounts() {
-        return owner == null && OutputFormat.parse(format) == OutputFormat.TABLE && accountSetup().prompts() != null;
+        return canPrompt() && accountSetup().prompts() != null;
     }
 
     /**
@@ -441,20 +507,48 @@ public class BranchCommand extends BaseCommand {
     /** Whether the GitHub step {@link #askForMissing} ran warned of the classic token it saved. */
     private boolean warnedOfClassicToken;
 
-    /** The source's metadata as given or {@linkplain #detectSource detected}, or null once missing is reported. */
-    private JqValue resolveSource(String named) {
-        var meta = incus.instanceMetadataOrThrow(named);
-        if (meta == null) {
-            var shown = line(named);
-            BuildOutput.error(source != null
-                    ? format("no template or instance named '%s' found to branch from.", shown)
-                    : format("this project's incus-spawn.yaml names '%s', which is not built.", shown),
-                    source != null ? TerminalText.literal("Run 'isx list' to see available instances and templates.")
-                            : format("'isx project create %s' builds it.", shown));
-            return null;
+    /**
+     * Explains why {@code named} was not found in Incus, or offers to build it first when it is a
+     * defined template and {@code mayBuild} is true. Returns {@code true} only when a build ran
+     * and succeeded so the caller should re-acquire the template lock and branch from it.
+     */
+    private boolean handleMissingSource(String named, boolean mayBuild) {
+        var shown = line(named);
+        if (source == null) {
+            BuildOutput.error(format("this project's incus-spawn.yaml names '%s', which is not built.", shown),
+                    format("'isx project create %s' builds it.", shown));
+            return false;
         }
-        if (source == null) BuildOutput.step(format("Branching from %s, which this project's incus-spawn.yaml names", line(named)));
-        return meta;
+        if (!loadDefinitions().containsKey(named)) {
+            BuildOutput.error(format("no template or instance named '%s' found to branch from.", shown),
+                    TerminalText.literal("Run 'isx list' to see available instances, or 'isx templates' to see templates."));
+            return false;
+        }
+        if (!mayBuild) {
+            reportNotBuilt(shown);
+            return false;
+        }
+        var prompts = canPrompt() ? prompts() : null;
+        if (prompts == null) {
+            reportNotBuilt(shown);
+            return false;
+        }
+        // Fail before building if the target instance name is already taken.
+        if (incus.exists(name)) {
+            BuildOutput.error(format("an instance named '%s' already exists.", line(name)));
+            return false;
+        }
+        prompts.say("Template '" + shown.text() + "' is not built yet.");
+        if (!askYesNo(prompts, "Build '" + shown.text() + "' first and branch '" + line(name).text() + "' from it?", true)) {
+            BuildOutput.step(format("Cancelled. Run 'isx build %s' to build it first.", shown));
+            return false;
+        }
+        return buildTemplate(named);
+    }
+
+    private static void reportNotBuilt(TerminalText shown) {
+        BuildOutput.error(format("template '%s' is not built yet.", shown),
+                format("Run 'isx build %s' to build it first.", shown));
     }
 
     /** The source the incus-spawn.yaml in the working directory names, or null once that is reported. */

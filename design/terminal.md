@@ -233,8 +233,9 @@ Each command with more than one failing state keeps its codes in one `exitCode` 
 `account list` prints `null` for `pinned_by`/`following` when Incus could not be asked, never an empty list, which would read as "nobody".
 `isx templates` adds each definition's build state and staleness at the end of its record (#1115): `built`, `built_at`, and the TUI's three marks as `version_outdated`, `definition_changed`, `parent_rebuilt`.
 Both read one judgement, `TemplateStaleness`, which takes only what it is handed.
-So the CLI pays for one `GET /1.0/instances?recursion=1` (the table output still asks Incus nothing) and fingerprints tools only when a built template's definition is compared, never the TUI's reload.
-As for `account list`, a listing that cannot be read makes those fields `null` rather than "not built".
+So the CLI pays for one `GET /1.0/instances?recursion=1` (for the table's build status and age as well) and fingerprints tools only for `plain`/`json` when a built template's definition is compared, never the TUI's reload.
+As for `account list`, a listing that cannot be read makes those fields `null` (and the table's status `unknown`) rather than "not built".
+`--built` and `--unbuilt` filter across all formats and fail closed with exit 1 when Incus cannot be reached, so a script never mistakes an unreadable listing for an empty result.
 Nothing the table tells a person about state is left out of the record.
 Problems a template's choice causes (`account show`'s `template_problem`), whether a proxy restart can clear drift (`restart_helps`), a leaking vsock forwarder (`vsock_connections_high`) and a pinned base image (`pinned`) are fields.
 `update-base --list` gives the current base image a record of its own (`listed: false`, last, no date) when it is not among the releases fetched -- older than all of them, unpublished or deleted, so not a statement about its age -- and a script always finds it.

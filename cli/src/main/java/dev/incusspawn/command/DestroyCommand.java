@@ -183,7 +183,7 @@ public class DestroyCommand extends BaseCommand {
         var instance = incus.instanceMetadataOrThrow(target);
         if (instance == null) {
             BuildOutput.error(format("no instance or template named '%s' found.", shown),
-                    literal("Run 'isx list' to see available instances and templates."));
+                    literal("Run 'isx list' to see available instances, or 'isx templates' to see templates."));
             return CommandResult.valueOf(1);
         }
         // An orchestrator's instance (#1720): deleting it under the tool would break the tool's
