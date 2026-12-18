@@ -274,7 +274,7 @@ Motion says that something is happening or has just happened, and is never decor
 |---|---|---|
 | A spinner before an instance's name, beside "Running:" and in a progress dialog | While an operation is under way | As long as it lasts |
 | A band of the caution colour crossing the name of what is being worked on | The same | One pass every 1.8 s |
-| A tint on a row, fading | The row's status changed, the row is new, or a read changed what the Work table says of it | 0.9 s |
+| A tint on a row, fading | The row's status changed, the row is new, a read changed what the Work table says of it, or the cursor came back to it from a shell, a branch or an action | 0.9 s |
 | A tint on a part of the Work tab's preview, fading | Its value arrived, or a read changed it, while the instance stayed selected | 0.9 s |
 | A tint on a tab, fading | Its count changed, other than by a search | 0.9 s |
 | A spinner in the Work tab's title, before "reading" | While the event log or the guests are being read | As long as it lasts |

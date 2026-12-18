@@ -356,8 +356,43 @@ public class Tui {
     /** Whether {@link #pendingShellCommand} runs outside the instance's tmux or zmx session: a joined task's does. */
     private boolean pendingCommandOnly;
     private ToolAction pendingToolAction;
-    // After returning from a shell/branch, focus this instance in the instances panel
-    private String returnToInstance;
+    /**
+     * The instance the terminal was lent out for, with the instances table as it stood: its rows'
+     * names in order (null for a row that is no instance) and the row to come back near when the
+     * instance is not listed on return. {@code listed} is whether it was listed on leaving, which
+     * a branch's new instance is not.
+     */
+    record Return(String name, List<String> rows, int row, boolean listed) {}
+
+    private Return returning;
+    /** The instance the last return put the cursor on, tinted once the runner draws; null otherwise. */
+    String returnedTo;
+
+    /** Whether the terminal lent out for {@code action} is for one instance, which the return selects again. */
+    private static boolean returnsToInstance(PendingAction action) {
+        return switch (action) {
+            case SHELL, SHELL_NEW_SESSION, SHELL_WITH_COMMAND, BRANCH, EXECUTE_ACTION -> true;
+            case NONE, BUILD_TEMPLATE, BUILD_THEN_BRANCH, EDIT_TEMPLATE, NEW_TEMPLATE, ADD_AI_HELP_ACCOUNT -> false;
+        };
+    }
+
+    /** Remembers {@code instance} and where its row is, for the return from a terminal lent out for it. */
+    void leaveFor(String instance) {
+        var rows = new ArrayList<String>(rowToEntry.size());
+        int row = -1;
+        for (int i = 0; i < rowToEntry.size(); i++) {
+            var entry = rowToEntry.get(i);
+            rows.add(entry == null ? null : entry.name());
+            if (entry != null && entry.name().equals(instance)) row = i;
+        }
+        // A search may hide its row: listed is about the instance, not the rows shown
+        boolean listed = row >= 0
+                || (allEntries != null && allEntries.stream().anyMatch(e -> e.name().equals(instance)));
+        if (row < 0 && instanceTableState != null && instanceTableState.selected() != null) {
+            row = instanceTableState.selected();
+        }
+        returning = new Return(instance, rows, row, listed);
+    }
     private String returnToTemplate;
 
     private static final int PAGE_SIZE = 10;
@@ -817,6 +852,9 @@ public class Tui {
         try (var runner = TuiRunner.create(runnerConfig().backend(backend)
                 .postRenderProcessor(new ColorFit(theme.depth())).build())) {
             motion.start();
+            // Says where the cursor landed after a shell, a branch or an action
+            if (returnedTo != null) motion.flash(MainScreen.instanceKey(returnedTo));
+            returnedTo = null;
             runner.run((event, tui) -> {
                 boolean redraw = event == Motion.FrameEvent.NEXT ? motion.frameDue() : handleEvent(event, tui);
                 motion.pump(tui);
@@ -931,22 +969,19 @@ public class Tui {
 
             // The terminal is lent out to the action, and the TUI redraws over whatever it prints
             // once it returns: every warning is printed and kept in the log (#1646, #1703).
+            if (returnsToInstance(pendingAction)) leaveFor(pendingActionTarget.name());
             try (var released = BuildOutput.bind(Output.copying(BuildOutput.terminal(), drawing))) {
                 switch (pendingAction) {
                     case SHELL -> {
-                        returnToInstance = pendingActionTarget.name();
                         shellLaunch.shellInto(pendingActionTarget);
                     }
                     case SHELL_NEW_SESSION -> {
-                        returnToInstance = pendingActionTarget.name();
                         shellLaunch.shellInto(pendingActionTarget, ShellSession.NEW);
                     }
                     case SHELL_WITH_COMMAND -> {
-                        returnToInstance = pendingActionTarget.name();
                         shellLaunch.shellInto(pendingActionTarget, pendingShellCommand, pendingCommandOnly);
                     }
                     case BRANCH -> {
-                        returnToInstance = pendingActionTarget.name();
                         try {
                             shellLaunch.createBranchFromModal(pendingActionTarget.name());
                             statusMessage = "Created branch " + pendingActionTarget.name();
@@ -1071,6 +1106,8 @@ public class Tui {
      */
     void enterSession(String reloadError) {
         var previousAction = pendingAction;
+        // A search left open by a task joined from it would hide rows on return, the instance's own included
+        if (searchActive) deactivateSearch();
         mode = Mode.BROWSE;
         if (reloadError != null) {
             errorMessage = reloadError;
@@ -1122,19 +1159,25 @@ public class Tui {
             }
         }
 
-        // If returning from a shell/branch, focus the target instance
-        if (returnToInstance != null) {
+        // Returning from a shell, a branch or an action: the cursor goes back to its instance
+        returnedTo = null;
+        if (returning != null) {
+            var back = returning;
+            returning = null;
             focus(Panel.INSTANCES);
-            boolean found = false;
-            for (int i = 0; i < rowToEntry.size(); i++) {
-                if (rowToEntry.get(i) != null && rowToEntry.get(i).name().equals(returnToInstance)) {
-                    instanceTableState.select(i);
-                    found = true;
-                    break;
+            if (selectInstanceNamed(instanceTableState, back.name())) {
+                returnedTo = back.name();
+            } else {
+                // A branch that made nothing had no row: the cursor stays on the instance it was on.
+                // An instance gone while the terminal was away: its nearest neighbour still listed,
+                // as for a deleted row
+                var at = back.row() >= 0 && back.row() < back.rows().size() ? back.rows().get(back.row()) : null;
+                boolean stayed = at != null && selectInstanceNamed(instanceTableState, at);
+                if (!stayed && !selectNeighbour(instanceTableState, back.rows(), back.row())) {
+                    selectFirstDataRow(instanceTableState);
                 }
+                if (back.listed() && reloadError == null) statusMessage = back.name() + " no longer exists";
             }
-            if (!found) selectFirstDataRow(instanceTableState);
-            returnToInstance = null;
         } else {
             selectFirstDataRow(instanceTableState);
             focus(Panel.TEMPLATES);
@@ -4515,13 +4558,23 @@ public class Tui {
             return;
         }
         if (selectInstanceNamed(tableState, selectedInstanceName)) return;
-        for (int i = rowBefore + 1; i < rowsBefore.size(); i++) {
-            if (rowsBefore.get(i) != null && selectInstanceNamed(tableState, rowsBefore.get(i).name())) return;
+        var namesBefore = new ArrayList<String>(rowsBefore.size());
+        for (var entry : rowsBefore) namesBefore.add(entry == null ? null : entry.name());
+        if (!selectNeighbour(tableState, namesBefore, rowBefore)) selectFirstDataRow(tableState);
+    }
+
+    /**
+     * Selects the instance nearest to {@code row} of {@code rowsBefore}, an earlier listing's names,
+     * that is still listed: the rows below it first, then those above. False when none is.
+     */
+    private boolean selectNeighbour(TableState tableState, List<String> rowsBefore, int row) {
+        for (int i = row + 1; i < rowsBefore.size(); i++) {
+            if (rowsBefore.get(i) != null && selectInstanceNamed(tableState, rowsBefore.get(i))) return true;
         }
-        for (int i = rowBefore - 1; i >= 0; i--) {
-            if (rowsBefore.get(i) != null && selectInstanceNamed(tableState, rowsBefore.get(i).name())) return;
+        for (int i = Math.min(row, rowsBefore.size()) - 1; i >= 0; i--) {
+            if (rowsBefore.get(i) != null && selectInstanceNamed(tableState, rowsBefore.get(i))) return true;
         }
-        selectFirstDataRow(tableState);
+        return false;
     }
 
     private boolean selectInstanceNamed(TableState tableState, String name) {

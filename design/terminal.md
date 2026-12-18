@@ -473,6 +473,13 @@ Dialogs whose target disappears are closed with the same notice on the next refr
 The detail and actions dialogs render the current table selection, so otherwise a refresh that moved the selection off a deleted row would silently repoint them at a different instance.
 A failing existence check does not block the action: an Incus hiccup should surface as the action's own error, not freeze the UI.
 
+**The cursor comes back to the instance the terminal was lent out for.**
+A shell, a branch and a deferred action each hand the terminal over for one instance (`Tui.returnsToInstance`), and a person back from it most often acts on that instance next, so the next session selects it by name and tints its row (`Tui.leaveFor`, `enterSession`).
+The instance may be gone by then, destroyed from another terminal or by `isx mcp`'s cleanup: the status line says `<name> no longer exists`, and the cursor goes to its nearest neighbour still listed, the rule a deleted row follows, never silently to the first row.
+A branch that failed made no instance, so nothing is said to be gone and the cursor stays on the instance it was on.
+A search left open, which only a task joined from it does, is closed on return: it could hide the very row the cursor comes back to.
+What it gives up: an instance renamed from another terminal meanwhile reads as gone, since the listing holds nothing that ties the two names together.
+
 **Ages as elapsed time.**
 A wall-clock age ("today 21:20") is wrong the moment the date changes unless re-rendered, and misleading across midnight even when it is.
 Ages are now elapsed-time wording ("3h ago") computed on whole minutes, so the text is a pure function of the current minute and the TUI re-renders rows exactly when the minute changes -- no Incus call involved.

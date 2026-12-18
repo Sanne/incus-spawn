@@ -374,6 +374,105 @@ class TuiCharacterisationTest {
         snapshot("main-gauge-hint", tui);
     }
 
+    private FakeIncusDaemon fourInstances() {
+        var daemon = new FakeIncusDaemon();
+        for (var name : List.of("a-1", "b-1", "c-1", "d-1")) {
+            daemon.instance(name, "container", "Stopped", branch("tpl-minimal", 3 * 60 + 30));
+        }
+        return daemon;
+    }
+
+    /** The TUI's next session after the terminal was lent out: a reload, then the session's start. */
+    private static void comeBack(Tui tui, FakeIncusDaemon daemon) {
+        tui.loader.mergeInstances(InstanceListing.collectEntries(daemon.client().listJson()));
+        tui.publishRows();
+        tui.enterSession(null);
+    }
+
+    @Test
+    void returningFromAnInstanceSelectsItAgain() {
+        var daemon = fourInstances();
+        var tui = tui(false, daemon);
+        press(tui, TAB, DOWN, DOWN);
+        assertEquals("c-1", tui.selectedInstance().name());
+
+        tui.leaveFor("c-1");
+        // Another instance appeared above it meanwhile: the row moved, the name did not
+        daemon.instance("a-0", "container", "Stopped", branch("tpl-minimal", 3 * 60 + 30));
+        tui.focusedPanel = Tui.Panel.TEMPLATES;
+        comeBack(tui, daemon);
+        assertEquals("c-1", tui.selectedInstance().name());
+        assertEquals(Tui.Panel.INSTANCES, tui.focusedPanel);
+        assertEquals("c-1", tui.returnedTo, "its row is tinted once the runner draws");
+        assertNull(tui.statusMessage);
+    }
+
+    @Test
+    void returningFromAnInstanceThatIsGoneSaysSoAndSelectsItsNeighbour() {
+        var daemon = fourInstances();
+        var tui = tui(false, daemon);
+        tui.leaveFor("c-1");
+        daemon.client().delete("c-1", true);
+        comeBack(tui, daemon);
+        assertEquals("d-1", tui.selectedInstance().name(), "the next row, not the first");
+        assertEquals("c-1 no longer exists", tui.statusMessage);
+        assertNull(tui.returnedTo);
+        assertEquals(Tui.Panel.INSTANCES, tui.focusedPanel);
+
+        tui.leaveFor("d-1");
+        daemon.client().delete("d-1", true);
+        comeBack(tui, daemon);
+        assertEquals("b-1", tui.selectedInstance().name(), "the previous row when it was the last");
+        assertEquals("d-1 no longer exists", tui.statusMessage);
+    }
+
+    @Test
+    void returningFromABranchSelectsTheNewInstanceOrStaysPutWhenItFailed() {
+        var daemon = fourInstances();
+        var tui = tui(false, daemon);
+        press(tui, TAB, DOWN);
+        assertEquals("b-1", tui.selectedInstance().name());
+
+        // A branch that failed made no instance: the cursor stays on the instance it was on, and
+        // nothing says an instance that never existed is gone
+        tui.leaveFor("new-1");
+        comeBack(tui, daemon);
+        assertEquals("b-1", tui.selectedInstance().name());
+        assertNull(tui.statusMessage);
+
+        tui.leaveFor("new-1");
+        daemon.instance("new-1", "container", "Running", branch("tpl-minimal", 1));
+        comeBack(tui, daemon);
+        assertEquals("new-1", tui.selectedInstance().name());
+    }
+
+    /** A task joined from the search leaves it open: the return shows every instance again. */
+    @Test
+    void returningClearsTheSearch() {
+        var daemon = fourInstances();
+        var tui = tui(false, daemon);
+        press(tui, TAB, KeyEvent.ofChar('/'));
+        typeText(tui, "c-");
+        assertTrue(tui.searchActive);
+        assertEquals(List.of("c-1"), tui.entries.stream().map(e -> e.name()).toList());
+
+        tui.leaveFor("c-1");
+        comeBack(tui, daemon);
+        assertFalse(tui.searchActive);
+        assertEquals(4, tui.entries.size());
+        assertEquals("c-1", tui.selectedInstance().name());
+
+        // And a search that hid the instance does not hide that it is gone
+        press(tui, KeyEvent.ofChar('/'));
+        typeText(tui, "a-");
+        tui.leaveFor("c-1");
+        daemon.client().delete("c-1", true);
+        comeBack(tui, daemon);
+        assertFalse(tui.searchActive);
+        assertEquals("c-1 no longer exists", tui.statusMessage);
+        assertEquals(3, tui.entries.size());
+    }
+
     /** A deleted instance's row leaves the cursor on its neighbour, not on the first row (#2622). */
     @Test
     void aDeletedInstanceLeavesTheCursorOnItsNeighbour() {
