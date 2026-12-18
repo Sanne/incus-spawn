@@ -47,6 +47,7 @@ public class ToolDefLoader {
             "agent-cli-tools.yaml",
             "atlassian-jira.yaml",
             "atlassian-mcp.yaml",
+            "docker.yaml",
             "headroom.yaml",
             "herdr.yaml",
             "graalvm.yaml",

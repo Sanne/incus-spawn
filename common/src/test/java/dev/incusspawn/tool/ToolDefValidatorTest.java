@@ -24,6 +24,16 @@ class ToolDefValidatorTest {
         assertEquals(List.of(), result.warnings());
     }
 
+    @Test void aToolThatConflictsWithItselfIsRefused(@TempDir Path dir) throws Exception {
+        var file = dir.resolve("self.yaml");
+        Files.writeString(file, """
+                name: self
+                conflicts: [podman, self]
+                """);
+        assertEquals(List.of("'self' lists itself under 'conflicts', so no template could install it"),
+                ToolDefValidator.validate(file).errors());
+    }
+
     @Test void aDownloadsArchIsX86OrAarch64(@TempDir Path dir) throws Exception {
         var file = dir.resolve("dl.yaml");
         Files.writeString(file, """

@@ -105,7 +105,7 @@ Key jobs:
   Apple's xctest writes each line as it goes, so the last `started` line names a test that hangs.
   Each of the relay's tests runs under a watchdog that names it and ends the run after 60 s; the step's 10-minute limit ends a hang outside any test.
   The tests of the launcher's own parts (`IsxVmCoreTests`) have no watchdog, so a hang there waits for that limit too, named by its `started` line.
-- **`isx-integration-tests-native`**: installs Incus on Ubuntu 24.04, uses native binaries from the build-native jobs, runs `isx init`, starts the MITM proxy (and fails unless its log says it runs on the epoll transport, #475), builds templates (`tpl-minimal`, `tpl-test-podman`, `tpl-test-podman-rootless`, `tpl-test-vm`, `tpl-test-codex`, `tpl-test-mcp`, `tpl-test-ssh`), then runs test scripts inside branched instances.
+- **`isx-integration-tests-native`**: installs Incus on Ubuntu 24.04, uses native binaries from the build-native jobs, runs `isx init`, starts the MITM proxy (and fails unless its log says it runs on the epoll transport, #475), builds templates (`tpl-minimal`, `tpl-test-podman`, `tpl-test-podman-rootless`, `tpl-test-docker`, `tpl-test-vm`, `tpl-test-codex`, `tpl-test-mcp`, `tpl-test-ssh`), then runs test scripts inside branched instances.
   `release.yml`'s native smoke step fails a Linux proxy binary that does not contain `EpollTransport`, since one without it still runs, on NIO.
   `test-proxy-only.sh` is the only real check of the proxy-only boundary (#1137): branches of `tpl-minimal` (no iptables) and `tpl-test-vm` must reach the proxy and nothing else after `isx branch`, after `incus restart`, and on a `--no-start` branch first started by `incus start`.
   It needs Incus's nftables firewall driver on the runner
@@ -366,7 +366,7 @@ The vsock-bridged boot in `integration-tests` exercises the client path to the a
 The appliance also provisions Incus with its own shell script and never calls `isx init` -- the "ensure default profile has a root disk and NIC" invariant is implemented twice, in `incus-spawn-vm-init` (shell, in-VM) and `IncusClient.ensureDefaultProfileDevices` (Java, host).
 Keep the two in sync.
 
-The `isx-integration-tests` job exercises five environments: a container (from `tpl-minimal`), a podman container with the default rootful socket (from `tpl-test-podman`), one with every non-default `podman` parameter (from `tpl-test-podman-rootless`), a codex container (from `tpl-test-codex`), and a VM (from `tpl-test-vm`).
+The `isx-integration-tests` job exercises six environments: a container (from `tpl-minimal`), a podman container with the default rootful socket (from `tpl-test-podman`), one with every non-default `podman` parameter (from `tpl-test-podman-rootless`), a Docker container with Compose (from `tpl-test-docker`), a codex container (from `tpl-test-codex`), and a VM (from `tpl-test-vm`).
 The accounts scripts below branch two further instances of their own.
 Test scripts live in `.github/scripts/`; a script pushed into a guest cannot use awk (the base image has none; grep, sed and bash do the job):
 
@@ -421,6 +421,7 @@ Test scripts live in `.github/scripts/`; a script pushed into a guest cannot use
   The fixture rejects clones without the synthetic selected credential, so a public repository cannot hide missing proof delivery.
 - **`test-podman-rootless.sh`**: pushed into the `tpl-test-podman-rootless` container (`mode: rootless`, `short-names: permissive`, `compose: true`), tests that `/run/docker.sock` and `/var/run/docker.sock` point at agentuser's socket with the system `podman.socket` left disabled, that an unqualified name pulls from docker.io without a prompt, that `podman-compose` is installed, and a PostgreSQL container run as agentuser.
   The short-name check pulls `testcontainers/ryuk`, which has no alias in Fedora's `shortnames.conf`; `alpine` and `postgres` do, so pulling them would pass under `enforcing` too.
+- **`test-docker.sh`**: pushed into the `tpl-test-docker` container (`compose: true`), tests that Docker comes from Docker's repository with its key pinned and imported, that `iptables` is `iptables-nft`, that `docker.socket` is enabled and agentuser reaches it through the `docker` group, a plain and a privileged container, and a Compose service on a published port.
 - **`test-codex.sh`**: pushed into the codex container, tests the built-in `codex` tool end to end -- that `CodexSetup` installed the CLI and wrote the template's `model`/`effort` parameters and the unattended settings into `~/.codex/config.toml` (including the selected permission profile's full filesystem and network tables).
   It checks that `codex exec` reports `danger-full-access`, that the login environment and `auth.json` hold the current proof, and that a request presenting that proof receives the real key for `api.openai.com`.
   An anonymous request must not expect injection under proof enforcement.

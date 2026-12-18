@@ -414,6 +414,13 @@ public interface ToolSetup {
     default java.util.List<String> requires() { return java.util.List.of(); }
 
     /**
+     * Tools that cannot be installed in the same template chain as this one, such as two that
+     * install the same command. Either side declaring it is enough: a build refuses a chain that
+     * holds both before it creates anything (design/templates.md "Tools that cannot share an image").
+     */
+    default java.util.List<String> conflicts() { return java.util.List.of(); }
+
+    /**
      * Adds {@code name} and everything it (transitively) {@linkplain #requires requires} to
      * {@code into}. A name missing from {@code allTools} is still added, just not expanded.
      */

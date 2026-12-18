@@ -54,6 +54,40 @@ class BuildToolsTest {
         }
     }
 
+    // --- conflictingTools ---
+
+    /** docker lists podman under conflicts: a template listing both is refused once, the declaring tool named first. */
+    @Test
+    void dockerAndPodmanInOneTemplateConflict() throws Exception {
+        var template = ImageDef.parseYaml("name: tpl-both\ntools:\n  - podman\n  - docker\n");
+
+        var lines = BuildTools.conflictingTools(template, Map.of("tpl-both", template), new ToolDefLoader(), List.of());
+
+        assertEquals(List.of("template 'tpl-both' installs both 'docker' and 'podman', which cannot share an image:"
+                + " 'docker' lists 'podman' under 'conflicts'."), lines);
+    }
+
+    /** The whole chain counts: a parent's podman clashes with the child's docker, and the line names the parent. */
+    @Test
+    void anAncestorsToolConflictsWithTheChilds() throws Exception {
+        var parent = ImageDef.parseYaml("name: tpl-parent\ntools:\n  - podman: {compose: true}\n");
+        var child = ImageDef.parseYaml("name: tpl-child\nparent: tpl-parent\ntools:\n  - docker\n");
+
+        var lines = BuildTools.conflictingTools(child, Map.of("tpl-parent", parent, "tpl-child", child),
+                new ToolDefLoader(), List.of());
+
+        assertEquals(List.of("template 'tpl-child' installs both 'docker' and 'podman' (from 'tpl-parent'),"
+                + " which cannot share an image: 'docker' lists 'podman' under 'conflicts'."), lines);
+    }
+
+    @Test
+    void dockerAloneConflictsWithNothing() throws Exception {
+        var template = ImageDef.parseYaml("name: tpl-docker\ntools:\n  - docker: {compose: true}\n");
+
+        assertEquals(List.of(), BuildTools.conflictingTools(template, Map.of("tpl-docker", template),
+                new ToolDefLoader(), List.of()));
+    }
+
     // --- collectEffectiveTools ---
 
     @Test

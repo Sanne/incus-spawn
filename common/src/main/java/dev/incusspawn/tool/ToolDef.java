@@ -41,6 +41,7 @@ public class ToolDef extends FingerprintCache {
     private List<EnvEntry> env = List.of();
     @io.hyperfoil.tools.jjq.mapper.JqConverter(ToolRefListConverter.ForRequires.class)
     private List<ToolRef> requires = List.of();
+    private List<String> conflicts = List.of();
     private String verify;
     @JqName("verify_as_root")
     private boolean verifyAsRoot;
@@ -81,6 +82,8 @@ public class ToolDef extends FingerprintCache {
     public void setEnv(List<EnvEntry> env) { this.env = items(env); }
     public List<ToolRef> getRequires() { return requires; }
     public void setRequires(List<ToolRef> requires) { this.requires = items(requires); }
+    public List<String> getConflicts() { return conflicts; }
+    public void setConflicts(List<String> conflicts) { this.conflicts = items(conflicts); }
     public String getVerify() { return verify; }
     public void setVerify(String verify) { this.verify = verify; }
     public boolean isVerifyAsRoot() { return verifyAsRoot; }
