@@ -5,20 +5,25 @@ Each answer says what to do first, then why.
 
 ### How do I use my ChatGPT subscription for Codex without paying API charges?
 
-On the host, run `isx account add openai`, choose a **ChatGPT** option, and answer yes after its notice.
-During first-time setup, choose Codex in `isx init` to get the same sign-in options.
-Open the sign-in link in a browser on the host, or choose the device-code option if your browser is on another computer.
+Sign in with ChatGPT on your host so Codex in the instance uses your plan's included allowance.
+isx keeps your ChatGPT sign-in tokens on the host.
+This also works with a ChatGPT Pro subscription from [Codex for Open Source](https://developers.openai.com/community/codex-for-oss).
+If you choose an API key, OpenAI bills usage to that key's API account.
 
-Sign in with the account that holds your subscription so Codex uses the plan's included allowance.
-This includes ChatGPT Pro through [Codex for Open Source](https://developers.openai.com/community/codex-for-oss).
-Choosing an OpenAI API key sends usage to that key's API billing account.
+The [isx ChatGPT sign-in](AGENTS.md#a-chatgpt-plan-experimental) is experimental and uses Codex's own client identity.
+OpenAI has not endorsed this integration.
+We tested browser sign-in with a ChatGPT Enterprise workspace and device-code sign-in only with a simulated service.
 
-If your instance already uses an API key, add the ChatGPT account under a separate name, such as `oss-pro`.
-For an instance named `dev`, run `isx account set dev openai=oss-pro` on the host, then stop and start the instance.
+Run `isx account add openai` on the host, or choose Codex during first-time setup with `isx init`.
+If you already have an API key configured, choose to add another account and give it a name such as `oss-pro`.
+
+Choose the ChatGPT browser option if you can open the link on the host, or the device-code option to use a browser on another device.
+After reading the notice, confirm if you want to continue, then sign in with the account that holds your subscription.
+
+To switch an existing instance named `dev` to the account named `oss-pro`, run `isx account set dev openai=oss-pro` on the host.
+Stop and start the instance so isx delivers the ChatGPT session.
 
 Open a fresh shell in the instance, start `codex`, and enter `/status` to check the account before sending a prompt.
-This sign-in is experimental, and isx signs in as Codex's own client, which OpenAI has not endorsed.
-Read [A ChatGPT plan, experimental](AGENTS.md#a-chatgpt-plan-experimental) before you choose it.
 
 ### Why does clicking a URL in Codex fail with "No valid browsers detected"?
 
