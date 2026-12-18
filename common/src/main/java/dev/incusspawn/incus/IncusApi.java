@@ -1488,6 +1488,9 @@ class IncusApi {
             controlThread = control;
 
             try (var ws = dataWs) {
+                // Leaving through the bar's menu closes isx's side, as a closed terminal does:
+                // Incus then ends the command, and a zmx or tmux session it was in stays.
+                if (statusBar != null) statusBar.onLeave(ws::close);
                 // Watcher: closes fd "0" when control closes.
                 Thread.ofVirtual().start(() -> {
                     joinQuietly(control);
@@ -1624,8 +1627,9 @@ class IncusApi {
             // An exit can end fd "0" a moment before control, so control gets a grace window. One
             // still open after it is closed by isx, which is neither an exit nor a cut: the
             // operation below says which, so a dropped fd "0" cannot hold the session forever.
+            // Not after the person left: control is isx's to close then, at once.
             try {
-                controlThread.join(ptyControlEndGraceMs);
+                if (!leftThroughMenu(statusBar)) controlThread.join(ptyControlEndGraceMs);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
@@ -1635,10 +1639,16 @@ class IncusApi {
             joinQuietly(controlThread);
         }
 
+        // The person ended it: no lost connection, whatever the sockets say, and nothing to wait for
+        if (leftThroughMenu(statusBar)) return false;
         if (controlLostConnection.get()) return true;
         // Interrupted, isx is leaving: the /wait would fail at once and read as a cut, and the
         // reconnect loop would announce a reconnect it then does not make.
         return !Thread.currentThread().isInterrupted() && !commandFinished(exec);
+    }
+
+    private static boolean leftThroughMenu(ShellStatusBar statusBar) {
+        return statusBar != null && statusBar.left();
     }
 
     /** How long a shell whose control socket ended waits for Incus to report its command finished. */

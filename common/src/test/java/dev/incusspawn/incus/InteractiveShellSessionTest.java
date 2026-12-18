@@ -175,6 +175,48 @@ class InteractiveShellSessionTest {
         }
     }
 
+    /**
+     * The menu says Detach only for a shell that a closed connection leaves running: every shape
+     * of session, against every guest, run as the login runs it. A Disconnect for a session that
+     * stays costs nothing, so only this direction is held.
+     */
+    @Test
+    void detachIsOfferedOnlyWhereTheScriptEntersASession() throws Exception {
+        var sessions = new ShellSession[] {
+                ShellSession.DEFAULT, ShellSession.named("work"), ShellSession.NEW, ShellSession.NONE};
+        var bools = new boolean[] {false, true};
+        int detaches = 0;
+        for (var session : sessions) for (var autoTmux : bools) for (var autoZmx : bools) for (var inTmux : bools) {
+            for (var command : new String[] {null, "claude"}) {
+                var prep = new ShellPrep(null, command, autoTmux, autoZmx, null, true, "tpl").withSession(session);
+                if (InteractiveShell.leave(prep, inTmux) != ShellStatusBar.Leave.DETACH) continue;
+                detaches++;
+                // The guest has what auto-attaches, as its template installed it
+                var ran = run(prep, inTmux, autoZmx, autoTmux);
+                assertTrue(ran.startsWith("zmx attach ") || ran.startsWith("tmux new-session "),
+                        session.kind() + " tmux=" + autoTmux + " zmx=" + autoZmx + " inTmux=" + inTmux
+                                + " command=" + command + " ran outside any session: " + ran);
+            }
+        }
+        assertTrue(detaches > 0);
+    }
+
+    @Test
+    void theMenusEntryFollowsTheSessionTheShellIsIn() {
+        assertEquals(ShellStatusBar.Leave.DETACH, InteractiveShell.leave(prep(false, true, ShellSession.DEFAULT), false));
+        assertEquals(ShellStatusBar.Leave.DETACH, InteractiveShell.leave(prep(true, false, ShellSession.DEFAULT), false));
+        // In the host's tmux the default session is skipped: the shell is a plain one
+        assertEquals(ShellStatusBar.Leave.DISCONNECT, InteractiveShell.leave(prep(false, true, ShellSession.DEFAULT), true));
+        assertEquals(ShellStatusBar.Leave.DETACH, InteractiveShell.leave(prep(false, true, ShellSession.named("work")), true));
+        assertEquals(ShellStatusBar.Leave.DISCONNECT, InteractiveShell.leave(prep(false, true, ShellSession.NONE), false));
+        assertEquals(ShellStatusBar.Leave.DISCONNECT, InteractiveShell.leave(prep(false, false, ShellSession.DEFAULT), false));
+        // Whether the guest has a multiplexer that does not auto-attach is not known here
+        assertEquals(ShellStatusBar.Leave.DISCONNECT, InteractiveShell.leave(prep(false, false, ShellSession.named("work")), false));
+        // A joined task's conversation runs outside any session
+        assertEquals(ShellStatusBar.Leave.DISCONNECT,
+                InteractiveShell.leave(prep(true, true, ShellSession.DEFAULT).withCommandOnly("claude --resume x"), false));
+    }
+
     @Test
     void aSessionNameNeedsNoQuotingAndHasNoDot() {
         assertTrue(ShellSession.isValidName("work_2-a"));

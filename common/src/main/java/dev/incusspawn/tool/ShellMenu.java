@@ -18,6 +18,12 @@ public record ShellMenu(List<ToolAction> actions, ActionContext context) {
 
     public static final ShellMenu NONE = new ShellMenu(List.of(), null);
 
+    /**
+     * The key of the menu's own entry, which leaves the session (Detach or Disconnect). No tool's
+     * action may take it, in either case.
+     */
+    public static final char LEAVE_KEY = 'd';
+
     /** Where a shell opens when the template names no {@code workdir}. */
     public static final String DEFAULT_WORKDIR = "/home/agentuser";
 
@@ -28,7 +34,8 @@ public record ShellMenu(List<ToolAction> actions, ActionContext context) {
      * An {@code expand: repos} action is offered once, for the repo the session starts in
      * ({@code workdir}, or the home directory), falling back to its first repo. Each entry needs a
      * key of its own: one without a single printable ASCII shortcut could not be run, and of two
-     * with the same key (in either case) only the first ever would, so those are left out.
+     * with the same key (in either case) only the first ever would, so those are left out, and so
+     * is one that asks for {@link #LEAVE_KEY}.
      */
     public static ShellMenu of(List<ToolAction> actions, String workdir, ActionContext context) {
         var effectiveWorkdir = workdir == null || workdir.isBlank() ? DEFAULT_WORKDIR : workdir;
@@ -55,6 +62,11 @@ public record ShellMenu(List<ToolAction> actions, ActionContext context) {
             if (key.isEmpty()) {
                 Warnings.warn(format("Action '%s' of %s is left out of the shell menu: its shortcut must be one printable ASCII key",
                         line(action.label()), line(action.toolName())));
+                continue;
+            }
+            if (Character.toLowerCase(key.get().charAt(0)) == LEAVE_KEY) {
+                Warnings.warn(format("Action '%s' of %s is left out of the shell menu: the key %s is the menu's own, for leaving the session",
+                        line(action.label()), line(action.toolName()), line(key.get())));
                 continue;
             }
             var previous = byKey.putIfAbsent(Character.toLowerCase(key.get().charAt(0)), action);

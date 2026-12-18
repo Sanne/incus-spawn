@@ -171,10 +171,10 @@ public class BranchCommand extends BaseCommand {
         // From the instance read before its start: its static address, and no request of its own
         var prefetched = created.prefetched();
         var menu = resolver.shellMenu(name, prefetched.instance(), prefetched.templateName(), prefetched.workdir());
-        ZmxSocketForward.interactiveShell(incus, name, "agentuser", shellPrep, menu);
+        var through = ZmxSocketForward.interactiveShell(incus, name, "agentuser", shellPrep, menu);
         // After the shell, which an action clears the screen for, so the person sees it
         diskHint(created, true);
-        ShellFarewell.say(name);
+        ShellFarewell.say(name, through);
         return CommandResult.SUCCESS;
     }
 

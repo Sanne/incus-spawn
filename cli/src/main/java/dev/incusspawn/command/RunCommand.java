@@ -71,9 +71,9 @@ public class RunCommand extends BaseCommand {
                 if (ref == null) BuildOutput.step(noDefault + ", opening a shell");
                 else BuildOutput.warn(noDefault + ".", "Opening a shell instead.");
                 var prep = prepared.shellPrep();
-                ZmxSocketForward.interactiveShell(incus, name, "agentuser", prep,
+                var through = ZmxSocketForward.interactiveShell(incus, name, "agentuser", prep,
                         resolver.shellMenu(name, instance, parent, prep.workdir()));
-                ShellFarewell.say(name);
+                ShellFarewell.say(name, through);
                 return CommandResult.SUCCESS;
             }
             toolAction = ActionResolver.findActionByRef(ref, allActions).orElseThrow();
@@ -122,8 +122,8 @@ public class RunCommand extends BaseCommand {
                     prep.workdir(), shellCmd, prep.autoAttachTmux(), prep.autoAttachZmx(),
                     prep.subnetDiagnostic(), prep.terminfoHandled(), prep.templateName());
             var menu = ShellMenu.of(allActions, prep.workdir(), context);
-            ZmxSocketForward.interactiveShell(incus, name, "agentuser", updatedPrep, menu);
-            ShellFarewell.say(name);
+            var through = ZmxSocketForward.interactiveShell(incus, name, "agentuser", updatedPrep, menu);
+            ShellFarewell.say(name, through);
             return CommandResult.SUCCESS;
         }
 

@@ -113,6 +113,8 @@ public class ToolDefValidator {
         errors.addAll(refusals(def, bareKeys));
         if (!bareKeys.isEmpty()) return;
 
+        warnings.addAll(takesTheShellMenusOwnKey(def));
+
         for (var entry : def.getParameters().entrySet()) {
             var name = entry.getKey();
             var param = entry.getValue();
@@ -318,6 +320,25 @@ public class ToolDefValidator {
         return List.of(OutputFormat.oneLine("a build step in '" + def.getName() + "' runs 'loginctl enable-linger',"
                 + " which fails without logind running during the build: write /var/lib/systemd/linger/<user> instead,"
                 + " and list dbus-broker and systemd-pam in 'packages' so logind starts at boot"));
+    }
+
+    /**
+     * A warning for each shell-menu action whose shortcut is the menu's own key for leaving the
+     * session: the menu leaves it out and warns on every shell, so its author hears of it here once.
+     */
+    static List<String> takesTheShellMenusOwnKey(ToolDef def) {
+        var warnings = new ArrayList<String>();
+        for (var action : def.getActions()) {
+            if (!action.isShellMenu() || !YamlToolAction.TYPE_URL.equals(action.getType())) continue;
+            var shortcut = action.getShortcut();
+            if (shortcut != null && shortcut.length() == 1
+                    && Character.toLowerCase(shortcut.charAt(0)) == ShellMenu.LEAVE_KEY) {
+                warnings.add(OutputFormat.oneLine("action '" + action.getLabel() + "' in '" + def.getName()
+                        + "' has the shortcut " + shortcut + ", the shell menu's own key for leaving the session,"
+                        + " so the menu leaves it out: choose another key"));
+            }
+        }
+        return warnings;
     }
 
     /**

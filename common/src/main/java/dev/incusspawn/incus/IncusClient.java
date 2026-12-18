@@ -977,12 +977,12 @@ public class IncusClient {
         }
     }
 
-    public void interactiveShell(String container, String user) {
-        interactiveShell(container, user, ShellPrep.from(this, container));
+    public ShellStatusBar.Leave interactiveShell(String container, String user) {
+        return interactiveShell(container, user, ShellPrep.from(this, container));
     }
 
-    public void interactiveShell(String container, String user, ShellPrep prep) {
-        interactiveShell(container, user, prep, ShellMenu.NONE);
+    public ShellStatusBar.Leave interactiveShell(String container, String user, ShellPrep prep) {
+        return interactiveShell(container, user, prep, ShellMenu.NONE);
     }
 
     /**
@@ -1003,8 +1003,9 @@ public class IncusClient {
         return InteractiveShell.hostTerminfo(term);
     }
 
-    public void interactiveShell(String container, String user, ShellPrep prep, ShellMenu menu) {
-        new InteractiveShell(this).interactiveShell(container, user, prep, menu);
+    /** Returns the entry of the bar's menu the person left the session through, or null. */
+    public ShellStatusBar.Leave interactiveShell(String container, String user, ShellPrep prep, ShellMenu menu) {
+        return new InteractiveShell(this).interactiveShell(container, user, prep, menu);
     }
 
     private static final Set<String> COW_DRIVERS = Set.of("btrfs", "zfs", "lvm");

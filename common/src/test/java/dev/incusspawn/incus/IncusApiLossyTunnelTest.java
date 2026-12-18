@@ -740,6 +740,46 @@ class IncusApiLossyTunnelTest {
     }
 
     @Test
+    @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD) // a hung session ignores interrupts
+    void leavingThroughTheBarsMenuEndsARunningSessionWithoutAReconnect() throws Exception {
+        // The guest's command never ends by itself: F12 then the menu's own key must end the
+        // session from the host's side, and not as a lost connection, which the shell would
+        // reconnect. Typed once the bar is drawn, as a person would.
+        var barOut = new ByteArrayOutputStream();
+        var bar = new ShellStatusBar("c1", barOut);
+        bar.setLeave(ShellStatusBar.Leave.DETACH);
+        var api = new IncusApi(new UnixSocketTransport(server.socketPath()), 50);
+        server.interactive = true;
+        server.runsForever = true;
+        var fifo = Files.createTempDirectory("isx-leave").resolve("stdin");
+        assertEquals(0, new ProcessBuilder("mkfifo", fifo.toString()).start().waitFor());
+        var typing = Thread.ofVirtual().start(() -> {
+            // Opened at once, which lets the session's own open of the FIFO return
+            try (var keys = Files.newOutputStream(fifo)) {
+                Eventually.holdsWithin(Duration.ofSeconds(5),
+                        () -> barOut.toString(StandardCharsets.UTF_8).contains("F12: Menu"));
+                keys.write("\033[24~d".getBytes(StandardCharsets.US_ASCII));
+                keys.flush();
+                Eventually.holdsWithin(Duration.ofSeconds(5), bar::left);
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        try (var stdin = java.nio.channels.FileChannel.open(fifo)) {
+            assertFalse(api.execPty("c1", List.of("bash"), null, null, null, null, 80, 24,
+                    bar, false, stdin, new ByteArrayOutputStream(), "xterm-256color"),
+                    "a session the person left is over: no reconnect");
+        }
+        typing.join();
+        assertTrue(bar.left());
+        var drawn = barOut.toString(StandardCharsets.UTF_8);
+        assertTrue(drawn.contains("[d] Detach"), drawn);
+        assertTrue(drawn.endsWith(ShellStatusBar.RESET_MODES + "\0337\033[23;1H\033[J\033[r\0338"), drawn);
+        Files.delete(fifo);
+        Files.delete(fifo.getParent());
+    }
+
+    @Test
     @Timeout(10)
     void execFailsLoudlyWhenAnFdHandshakeIsCutOff() {
         // The tunnel hangs up on the fd WebSocket before answering the upgrade. This used to

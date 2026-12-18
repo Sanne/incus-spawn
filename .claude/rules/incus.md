@@ -300,9 +300,11 @@ Why the menu takes the `STATIC_IP` stamp rather than asking `/state` is in desig
 `ShellMenuTest`, `ActionResolverRequestBudgetTest` and `InstancePrepTest` pin the requests.
 Everything the bar writes goes through its one buffered stream inside the render lock, each fixup wrapped in a single DECSC/DECRC pair (never nested: DECSC has one slot), and only where `OutputBoundary` says the child's output is between sequences and characters -- frame fixups, menu, flashes and resizes alike, except that a user-awaited paint is forced after `FORCED_PAINT_DELAY_MS` (a quiet child sends no next frame) and a mid-sequence resize skips its clear.
 Timers act only if still current, under the lock.
-The menu offers only `url` actions, run off the stdin thread.
+The menu offers only `url` actions, run off the stdin thread, and one entry of its own on `ShellMenu.LEAVE_KEY`, which no tool's action may take.
+That entry ends the session by closing isx's side of the connection; `execPty` must return it as ended, never as a lost connection, or the shell reconnects.
+Its label (`InteractiveShell.leave`) says Detach only where `innerScript` enters a zmx or tmux session, and Disconnect for everything isx cannot tell from the host (`InteractiveShellSessionTest`).
 `cleanup()` closes the bar: it must leave nothing behind, on exit and from the shutdown hook alike, and nothing may draw after it until the next `setup()` (every paint goes through `paintUnsync`, which checks).
-Menu actions run through `executeWithoutPrompting`, whose default refuses; F12 is intercepted only when the menu has actions.
+Menu actions run through `executeWithoutPrompting`, whose default refuses; F12 is intercepted only when the menu has an entry, which every shell's has since the leave entry.
 The TUI resolves its menu fresh (`ActionResolver.shellMenu`), not from its list cache.
 The input parser forwards everything that is not F12, a bare Esc at the end of a read immediately, swallows CSI and SS3 keys whole while the menu is open, and reports `consumed` so no byte after an event is lost.
 See design/instances.md "Shell status bar".

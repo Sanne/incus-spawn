@@ -1,6 +1,7 @@
 package dev.incusspawn.incus;
 
 import dev.incusspawn.tool.ActionContext;
+import dev.incusspawn.tool.ShellMenu;
 import dev.incusspawn.tool.ToolAction;
 
 import java.io.BufferedOutputStream;
@@ -35,6 +36,49 @@ public class ShellStatusBar {
     private static final byte[] CANCEL_SEQUENCE = "\030".getBytes(StandardCharsets.US_ASCII);
     private static final byte ESC = 0x1B;
     static final long FORCED_PAINT_DELAY_MS = 150;
+    /**
+     * Puts back what a program in the guest may have changed on the host terminal, for a session
+     * the person left through the menu: the program is cut off, so it resets nothing itself. The
+     * normal screen (1047, which unlike 1049 restores no cursor: right for a program that never
+     * saved one), no
+     * kitty or modifyOtherKeys key encoding, no mouse or focus reports, no bracketed paste, cursor
+     * keys and keypad as a shell expects them, no synchronized update left open, a visible cursor
+     * and default colours.
+     */
+    static final String RESET_MODES = "\033[?1047l" + resetInput();
+    /**
+     * {@link #RESET_MODES} for a program that entered its full screen with 1049, as tmux and vim
+     * do: leaving with 1049 also puts the cursor back where the person's own screen had it, so
+     * what isx says next continues that screen and is not written over the middle of it.
+     */
+    static final String RESET_MODES_SAVED_SCREEN = "\033[?1049l" + resetInput();
+
+    private static String resetInput() {
+        return "\033[=0u\033[>4;0m"
+                + "\033[?1000l\033[?1002l\033[?1003l\033[?1006l\033[?1004l\033[?2004l"
+                + "\033[?1l\033>\033[?2026l\033[?25h\033[0m";
+    }
+
+    /**
+     * What the menu's own entry does to the session, which decides only its label: the end isx
+     * makes is the same, closing its side of the connection, as a closed terminal does.
+     */
+    public enum Leave {
+        /** The shell is in a zmx or tmux session, which keeps running. */
+        DETACH("Detach"),
+        /** A plain shell: it ends, and what runs in it is hung up. */
+        DISCONNECT("Disconnect, ending this shell");
+
+        private final String label;
+
+        Leave(String label) {
+            this.label = label;
+        }
+
+        public String label() {
+            return label;
+        }
+    }
 
     private final String instanceName;
     private String templateName;
@@ -62,6 +106,11 @@ public class ShellStatusBar {
     private volatile boolean menuActive = false;
     private volatile String flashMessage;
     private volatile String menuHint;
+    /** The menu's own entry, or null for a bar that offers none. */
+    private volatile Leave leave;
+    /** Ends the connection the session is on; set for each connection before its input is read. */
+    private volatile Runnable leaveHook;
+    private volatile boolean left;
     // Pre-encoded steady-state repaint of the bar's rows (the region and the cursor's save and
     // restore are written around it), invalidated under lock whenever size, menu, flash, or
     // context changes.
@@ -104,12 +153,35 @@ public class ShellStatusBar {
         return menuActions;
     }
 
+    /** Offers {@code leave} in the menu under {@link ShellMenu#LEAVE_KEY}; null offers no such entry. */
+    public void setLeave(Leave leave) {
+        synchronized (lock) {
+            this.leave = leave;
+            this.cachedRepaint = null;
+        }
+    }
+
+    /** What ends the connection when the person leaves through the menu: each connection sets its own. */
+    public void onLeave(Runnable hook) {
+        this.leaveHook = hook;
+    }
+
+    /** Whether the person left through the menu: the session is over, and no reconnect follows. */
+    public boolean left() {
+        return left;
+    }
+
+    /** The entry the person left through, or null when the session ended another way. */
+    public Leave leftThrough() {
+        return left ? leave : null;
+    }
+
     /**
-     * Whether F12 is the bar's. Not with an empty menu: then it is the shell's, as without a
-     * bar (mc and others bind it).
+     * Whether F12 is the bar's: whenever its menu has an entry, an action or its own for leaving,
+     * which every shell isx opens has. Only a bar with neither leaves F12 to the shell.
      */
     public boolean interceptsF12() {
-        return !menuActions.isEmpty();
+        return leave != null || !menuActions.isEmpty();
     }
 
     public boolean isMenuActive() {
@@ -125,7 +197,9 @@ public class ShellStatusBar {
     public void setup(int width, int height, boolean clear) {
         synchronized (lock) {
             open = true;
-            childOutput = new OutputBoundary();
+            // A reconnect's cleanup left the host terminal on the full screen a program entered
+            // with 1049, and a reattach need not enter it again: leaving must still use 1049.
+            childOutput = new OutputBoundary(childOutput.onSavedScreen());
             this.width = width;
             this.height = height;
             this.cachedRepaint = null;
@@ -347,6 +421,10 @@ public class ShellStatusBar {
         private boolean csiPrivate, csiBang;
         /** Whether its intermediate is {@code "}, whether it is DEC private ({@code ?}), and whether a parameter is 3. */
         private boolean csiQuote, csiQuestion, csiHas3;
+        /** Whether a parameter is 1049, the full screen that saves the cursor on the way in. */
+        private boolean csiHas1049;
+        /** Whether the child is on the screen it entered with 1049 and has not left. */
+        private boolean savedScreen;
         /** The parameter being read, to tell a 3 among several. */
         private int csiCurrent;
         /** Whether the ESC sequence being read has an intermediate byte: then {@code c} is not RIS. */
@@ -367,6 +445,15 @@ public class ShellStatusBar {
             return childRegionBottom > 0 && childRegionBottom <= rows;
         }
 
+        OutputBoundary() {
+            this(false);
+        }
+
+        /** With {@code savedScreen}, the host terminal is still on a full screen entered with 1049. */
+        OutputBoundary(boolean savedScreen) {
+            this.savedScreen = savedScreen;
+        }
+
         /** The bar replaced whatever region the child had. */
         void barRegion() {
             childRegionBottom = 0;
@@ -376,6 +463,11 @@ public class ShellStatusBar {
         void ground() {
             state = State.GROUND;
             continuationBytes = 0;
+        }
+
+        /** Whether the child entered a full screen with 1049 and is still on it. */
+        boolean onSavedScreen() {
+            return savedScreen;
         }
 
         boolean atBoundary() {
@@ -428,6 +520,7 @@ public class ShellStatusBar {
                             if (b == 'p' && csiQuote) childRegionBottom = 0;
                             if ((b == 'h' || b == 'l') && csiQuestion && csiHas3) childRegionBottom = 0;
                             if (b == 't' && !csiNotPlain && csiParam == 0 && (csiTop == 18 || csiTop == 19)) return i;
+                            if ((b == 'h' || b == 'l') && csiQuestion && csiHas1049) savedScreen = b == 'h';
                             if (b == 'r' && !csiNotPlain) regionSet();
                             // DECSTR, a soft reset, gives the terminal its full screen back
                             if (b == 'p' && csiBang && !csiPrivate) childRegionBottom = 0;
@@ -460,6 +553,7 @@ public class ShellStatusBar {
 
         private void endParameter() {
             if (csiCurrent == 3) csiHas3 = true;
+            if (csiCurrent == 1049) csiHas1049 = true;
             csiCurrent = 0;
         }
 
@@ -482,11 +576,14 @@ public class ShellStatusBar {
         private State afterEscape(int b) {
             if (b == '[') {
                 csiTop = csiBottom = csiParam = 0;
-                csiNotPlain = csiPrivate = csiBang = csiQuote = csiQuestion = csiHas3 = false;
+                csiNotPlain = csiPrivate = csiBang = csiQuote = csiQuestion = csiHas3 = csiHas1049 = false;
                 csiCurrent = 0;
             }
             // RIS, a full reset, gives the terminal its full screen back
-            if (b == 'c' && !escIntermediate) childRegionBottom = 0;
+            if (b == 'c' && !escIntermediate) {
+                childRegionBottom = 0;
+                savedScreen = false;
+            }
             if (b == 0x1B) escIntermediate = false;
             else if (b >= 0x20 && b <= 0x2F) escIntermediate = true;
             return switch (b) {
@@ -516,6 +613,7 @@ public class ShellStatusBar {
             cancelTimerUnsync();
             // A child killed mid-sequence would swallow what follows into it.
             if (!childOutput.atBoundary()) emit(CANCEL_SEQUENCE);
+            if (left) emit(childOutput.onSavedScreen() ? RESET_MODES_SAVED_SCREEN : RESET_MODES);
             // Erase both bar rows, and give back the full screen with the cursor where the
             // shell left it: resetting the scroll region homes the cursor, hence the save.
             if (drawn) {
@@ -562,6 +660,13 @@ public class ShellStatusBar {
             return;
         }
         char ch = (char) (key & 0xFF);
+        if (leave != null && Character.toLowerCase(ch) == ShellMenu.LEAVE_KEY) {
+            hideMenu();
+            left = true;
+            var hook = leaveHook;
+            if (hook != null) hook.run();
+            return;
+        }
         for (var action : menuActions) {
             var shortcut = action.shortcut();
             if (shortcut.isPresent() && shortcut.get().length() == 1
@@ -572,13 +677,11 @@ public class ShellStatusBar {
             }
         }
         var sb = new StringBuilder("Press ");
-        for (int i = 0; i < menuActions.size(); i++) {
-            var s = menuActions.get(i).shortcut();
-            if (s.isPresent()) {
-                if (i > 0) sb.append("/");
-                sb.append(s.get());
-            }
+        if (leave != null) sb.append(ShellMenu.LEAVE_KEY).append("/");
+        for (var action : menuActions) {
+            action.shortcut().ifPresent(s -> sb.append(s).append("/"));
         }
+        if (sb.charAt(sb.length() - 1) == '/') sb.setLength(sb.length() - 1);
         sb.append(" or Esc");
         synchronized (lock) {
             menuHint = sb.toString();
@@ -652,7 +755,7 @@ public class ShellStatusBar {
         String bottomContent;
         if (flashMessage != null) {
             bottomContent = " " + flashMessage;
-        } else if (!menuActions.isEmpty()) {
+        } else if (interceptsF12()) {
             bottomContent = " F12: Menu";
         } else {
             bottomContent = "";
@@ -702,9 +805,15 @@ public class ShellStatusBar {
             return;
         }
         var actionsLine = new StringBuilder(" ");
-        if (menuActions.isEmpty()) {
+        var offered = leave;
+        if (menuActions.isEmpty() && offered == null) {
             actionsLine.append("No actions available");
         } else {
+            // First, so a narrow terminal cuts a tool's action short and never this entry,
+            // whose last words say whether the shell survives
+            if (offered != null) {
+                actionsLine.append("[").append(ShellMenu.LEAVE_KEY).append("] ").append(offered.label()).append("  ");
+            }
             for (var action : menuActions) {
                 var shortcut = action.shortcut();
                 if (shortcut.isPresent()) {

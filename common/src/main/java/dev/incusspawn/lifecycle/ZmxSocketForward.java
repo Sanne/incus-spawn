@@ -392,16 +392,20 @@ public final class ZmxSocketForward {
      * registered, a pass runs every {@link #POLL_PAUSE} instead.  It runs on a virtual thread of
      * its own, so the shell waits for none of it.  One quiet pass follows the shell, for a session
      * it made or ended (#2059): the shell's preparation already said whatever is wrong.</p>
+     *
+     * @return the entry of the bar's menu the person left the session through, or null
      */
-    public static void interactiveShell(IncusClient incus, String name, String user,
+    public static dev.incusspawn.incus.ShellStatusBar.Leave interactiveShell(IncusClient incus, String name, String user,
                                         IncusClient.ShellPrep prep, dev.incusspawn.tool.ShellMenu menu) {
-        Runnable shell = () -> incus.interactiveShell(name, user, prep, menu);
+        var through = new java.util.concurrent.atomic.AtomicReference<dev.incusspawn.incus.ShellStatusBar.Leave>();
+        Runnable shell = () -> through.set(incus.interactiveShell(name, user, prep, menu));
         var zmxDir = sharedHostZmxDir();
         if (zmxDir == null) {
             shell.run();
         } else {
             watched(name, HostDirs.of(zmxDir), shell);
         }
+        return through.get();
     }
 
     /** {@code shell} with the instance's links kept current while it runs and once it returns. */
