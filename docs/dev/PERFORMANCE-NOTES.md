@@ -2977,3 +2977,18 @@ That is about 8% of one CPU of the guest per working agent, spent beside the age
 With ten agents at work it was most of a CPU, for as long as the Work tab stayed on screen.
 A gap of 20 s between reads of one guest takes that to about 2% per agent: three reads a minute in place of twelve.
 The WORK and DONE columns then lag by at most about 25 s (the gap and the watch's interval), against about 5 s before; the merged summary already lags by up to `Tui.OVERVIEW_FRESH`.
+
+## A light refresh of an unchanged listing (issue #3273)
+
+Measured 2026-12-18 in the same isx instance, on the JVM (OpenJDK 25.0.5.1), headless against `FakeIncusDaemon`.
+`ListingLoader.applyLiveInstances` ran on the same listing 3,000 times after 3,000 warm-up runs, over three rounds; this is the UI thread's share of a light refresh, after the listing was read off it.
+
+| Instances | Per refresh | Allocated per refresh |
+|---|---|---|
+| 8 | 21 to 24 µs | 73 to 76 KB |
+| 60 | 85 to 102 µs | 468 KB |
+| 200 | 280 µs | 1,540 KB |
+
+A light refresh runs at most once a second, so even at 200 instances that is under 0.03% of one CPU.
+A frame drawn after it took 115 to 145 µs at 200 by 50, as before.
+So checking whether the listing changed, to skip the rebuild, would save too little to be worth the state it adds.
