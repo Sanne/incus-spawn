@@ -9,6 +9,7 @@ import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Output;
 import dev.incusspawn.util.OutputFormat;
+import dev.incusspawn.util.TerminalText;
 import org.aesh.command.CommandDefinition;
 import org.aesh.command.CommandResult;
 import org.aesh.command.option.Argument;
@@ -21,6 +22,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.lines;
 
 @CommandDefinition(
         name = "update-base",
@@ -69,7 +74,7 @@ public class UpdateBaseCommand extends BaseCommand {
             try {
                 available = releases.fetchReleases();
             } catch (IOException e) {
-                BuildOutput.error("could not read the base image's releases: " + failure(e));
+                BuildOutput.error(format("could not read the base image's releases: %s", lines(failure(e))));
                 return CommandResult.valueOf(1);
             }
             outputFormat.print(BuildOutput.results(), releaseRecords(available, latestOf(available, unpinned),
@@ -80,11 +85,11 @@ public class UpdateBaseCommand extends BaseCommand {
         try (var block = BuildOutput.header("Checking for base image updates")) {
             var currentTag = minimal.getImageTag();
             var isPinned = minimal.isPinned();
-            BuildOutput.step("Current base image: " + (currentTag != null ? OutputFormat.oneLine(currentTag) : "unknown")
-                    + (isPinned ? " [pinned]" : ""));
+            BuildOutput.step(format(isPinned ? "Current base image: %s [pinned]" : "Current base image: %s",
+                    currentTag != null ? line(currentTag) : TerminalText.literal("unknown")));
             if (BaseImagePin.isLegacyPin(minimal)) {
-                BuildOutput.note(OutputFormat.oneLine(minimal.getSource()) + " is a pin an earlier isx wrote, which hides changes to the built-in "
-                        + BaseImagePin.TEMPLATE + "; pinning again or --latest replaces it.");
+                BuildOutput.note(format("%s is a pin an earlier isx wrote, which hides changes to the built-in "
+                        + BaseImagePin.TEMPLATE + "; pinning again or --latest replaces it.", line(minimal.getSource())));
             }
 
             BuildOutput.stepStart("Fetching available releases");
@@ -92,7 +97,7 @@ public class UpdateBaseCommand extends BaseCommand {
             try {
                 available = releases.fetchReleases();
             } catch (IOException e) {
-                BuildOutput.stepFail("Could not read the base image's releases: " + e.getMessage());
+                BuildOutput.stepFail(format("Could not read the base image's releases: %s", lines(e.getMessage())));
                 return CommandResult.valueOf(1);
             }
             BuildOutput.stepDone();
@@ -146,13 +151,13 @@ public class UpdateBaseCommand extends BaseCommand {
         var stillPinned = ImageDef.loadTrusted().get(BaseImagePin.TEMPLATE);
         if (stillPinned != null && stillPinned.isPinned()) {
             // A definition of the user's own that pins its image itself: theirs to change
-            BuildOutput.warn(OutputFormat.oneLine(stillPinned.getSource()) + " sets 'pinned: true' itself, so builds stay on "
-                    + OutputFormat.oneLine(stillPinned.getImageTag()) + "; remove it there to track the latest base image.");
+            BuildOutput.warn(format("%s sets 'pinned: true' itself, so builds stay on %s; remove it there to track the latest base image.",
+                    line(stillPinned.getSource()), line(stillPinned.getImageTag())));
             return CommandResult.SUCCESS;
         }
         block.success("Now tracking the latest base image");
-        BuildOutput.note("The newest release (" + latestTag
-                + ") will be resolved and installed on the next 'isx build tpl-minimal'.");
+        BuildOutput.note(format("The newest release (%s) will be resolved and installed on the next 'isx build tpl-minimal'.",
+                line(latestTag)));
         return CommandResult.SUCCESS;
     }
 
@@ -190,7 +195,7 @@ public class UpdateBaseCommand extends BaseCommand {
                 .findFirst()
                 .orElse(null);
         if (selected == null) {
-            BuildOutput.error("'" + OutputFormat.oneLine(tag) + "' is not a release of the base image.");
+            BuildOutput.error(format("'%s' is not a release of the base image.", line(tag)));
             printReleaseList(available, latestOf(available, current), current.getImageTag());
             return CommandResult.valueOf(1);
         }
@@ -202,31 +207,30 @@ public class UpdateBaseCommand extends BaseCommand {
                     new BaseImageReleases.Names(current.getImage(), current.getImageUrl(), current.getVmImageUrl()),
                     current.getImageTag(), selected.tag());
         } catch (IllegalArgumentException e) {
-            BuildOutput.error("cannot pin " + selected.tag() + ", a release of "
-                    + BaseImageReleases.releaseLine(selected.tag()) + ": " + OutputFormat.oneLine(e.getMessage()) + ".",
-                    "Pin a release of " + BaseImageReleases.releaseLine(current.getImageTag())
-                            + ", or name the release line once in tpl-minimal's image and file names.");
+            BuildOutput.error(format("cannot pin %s, a release of %s: %s.", line(selected.tag()),
+                            line(BaseImageReleases.releaseLine(selected.tag())), line(e.getMessage())),
+                    format("Pin a release of %s, or name the release line once in tpl-minimal's image and file names.",
+                            line(BaseImageReleases.releaseLine(current.getImageTag()))));
             return CommandResult.valueOf(1);
         }
 
-        BuildOutput.stepStart("Fetching checksums for " + selected.tag());
+        BuildOutput.stepStart(format("Fetching checksums for %s", line(selected.tag())));
         var checksums = releases.fetchChecksums(selected, names.imageUrl(), names.vmImageUrl());
         if (checksums == null) {
-            BuildOutput.stepFail("No readable SHA256SUMS.v2 or SHA256SUMS in release " + selected.tag() + ".");
+            BuildOutput.stepFail(format("No readable SHA256SUMS.v2 or SHA256SUMS in release %s.", line(selected.tag())));
             return CommandResult.valueOf(1);
         }
         // A pin is used on any host it is copied to: an arch it has no checksum for would
         // download unverified there.
         if (!BaseImageReleases.coversEveryArch(checksums.container())) {
-            BuildOutput.stepFail("Release " + selected.tag() + " does not list a checksum for "
-                    + BaseImageReleases.assetName(names.imageUrl(), selected.tag(), "<arch>")
-                    + " on every architecture.");
+            BuildOutput.stepFail(format("Release %s does not list a checksum for %s on every architecture.", line(selected.tag()),
+                    line(BaseImageReleases.assetName(names.imageUrl(), selected.tag(), "<arch>"))));
             return CommandResult.valueOf(1);
         }
         BuildOutput.stepDone();
 
         writePin(names, selected.tag(), checksums);
-        block.success("Pinned base image to " + selected.tag());
+        block.success(format("Pinned base image to %s", line(selected.tag())));
         BuildOutput.note("The new base image will be downloaded on the next 'isx build tpl-minimal'.");
         return CommandResult.SUCCESS;
     }
@@ -291,17 +295,17 @@ public class UpdateBaseCommand extends BaseCommand {
         // download unverified on the arch that has none.
         var vm = names.vmImageUrl() != null && BaseImageReleases.coversEveryArch(checksums.vm());
         if (!vm && names.vmImageUrl() != null) {
-            BuildOutput.warn("Release " + tag + " does not have a VM image this isx can use.",
-                    "VM templates built on this pin start from the Incus image server's image instead.");
+            BuildOutput.warn(format("Release %s does not have a VM image this isx can use.", line(tag)),
+                    TerminalText.literal("VM templates built on this pin start from the Incus image server's image instead."));
         }
         var pin = new BaseImagePin(names.image(), names.imageUrl(), vm ? names.vmImageUrl() : null,
                 tag, new TreeMap<>(checksums.container()), vm ? new TreeMap<>(checksums.vm()) : null);
         var file = BaseImagePin.file();
         pin.write(file);
-        BuildOutput.note("Wrote " + file);
+        BuildOutput.note(format("Wrote %s", line(file)));
         if (removeLegacyPin()) {
-            BuildOutput.note("Removed " + BaseImagePin.legacyFile() + ", the pin an earlier isx wrote: built-in changes to "
-                    + BaseImagePin.TEMPLATE + " apply again.");
+            BuildOutput.note(format("Removed %s, the pin an earlier isx wrote: built-in changes to "
+                    + BaseImagePin.TEMPLATE + " apply again.", line(BaseImagePin.legacyFile())));
         }
     }
 

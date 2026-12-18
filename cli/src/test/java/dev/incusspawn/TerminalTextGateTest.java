@@ -91,6 +91,9 @@ class TerminalTextGateTest {
             "src/main/java/dev/incusspawn/command/SshProxyCommand.java",
             "src/main/java/dev/incusspawn/command/StartCommand.java",
             "src/main/java/dev/incusspawn/command/StopCommand.java",
+            "src/main/java/dev/incusspawn/command/TemplateUpdate.java",
+            "src/main/java/dev/incusspawn/command/UpdateAllCommand.java",
+            "src/main/java/dev/incusspawn/command/UpdateBaseCommand.java",
             "src/main/java/dev/incusspawn/command/VmCommand.java");
 
     /**
