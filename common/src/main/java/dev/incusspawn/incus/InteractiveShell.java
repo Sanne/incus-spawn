@@ -104,7 +104,7 @@ final class InteractiveShell {
             var statusBar = statusBar(container, term, menu);
             if (statusBar != null) statusBar.setLeave(leave(prep, inTmux));
 
-            var clearScreen = clearsScreen(prep);
+            var clearScreen = clearsScreen(prep, inTmux);
             reconnecting(() -> {
                 var size = IncusApi.terminalSize();
                 return incus.http().execPty(container, shellArgs, 0, 0, null, env, size[0], size[1], statusBar, clearScreen);
@@ -168,10 +168,26 @@ final class InteractiveShell {
      * Whether the session clears the visible terminal before the guest draws (#2569).
      * Actions such as Claude Code render inline from the cursor's row, so without zmx or a status
      * bar to clear the screen first, {@code isx branch}'s own output stays above them in the top
-     * half of the display. Plain shells keep the output above their prompt, as before.
+     * half of the display. A shell that zmx attaches starts on a clean screen too, since zmx's
+     * attach erases it; isx clears it first so what the branch printed is in the scrollback
+     * rather than erased (#3319). Other shells keep the output above their prompt, as before.
      */
-    static boolean clearsScreen(ShellPrep prep) {
-        return prep.shellCommand() != null;
+    static boolean clearsScreen(ShellPrep prep, boolean inTmux) {
+        return prep.shellCommand() != null || attachesZmx(prep, inTmux);
+    }
+
+    /**
+     * Whether the login shell is entered in zmx, as {@link #innerScript} decides. Only a build whose
+     * zmx auto-attaches is known to have it: elsewhere tmux or a plain shell may follow, which keep
+     * the screen.
+     */
+    private static boolean attachesZmx(ShellPrep prep, boolean inTmux) {
+        if (!prep.autoAttachZmx() || prep.autoAttachTmux()) return false;
+        return switch (prep.session().kind()) {
+            case NONE -> false;
+            case NAMED, NEW -> true;
+            case DEFAULT -> !inTmux;
+        };
     }
 
     /**

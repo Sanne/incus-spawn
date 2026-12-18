@@ -190,9 +190,10 @@ public class ShellStatusBar {
 
     /**
      * Start drawing, for a session (or a reconnect) whose output starts fresh. With
-     * {@code clear}, an action's session, the visible screen is cleared first (#2569). Without it,
-     * a plain shell, what is above the cursor stays: the screen scrolls up by the bar's rows only
-     * where the cursor stands on them, and the cursor stays on its line of text.
+     * {@code clear}, a session that starts on a clean screen, the visible screen is cleared first
+     * (#2569), once what is above the cursor has been scrolled into the scrollback (#3319). Without
+     * it, a plain shell, what is above the cursor stays: the screen scrolls up by the bar's rows
+     * only where the cursor stands on them, and the cursor stays on its line of text.
      */
     public void setup(int width, int height, boolean clear) {
         synchronized (lock) {
@@ -203,6 +204,7 @@ public class ShellStatusBar {
             this.width = width;
             this.height = height;
             this.cachedRepaint = null;
+            if (clear) emit(scrollAway(height));
             if (!clear && fits(height)) {
                 // An index at the bottom row scrolls; elsewhere it only moves down. Coming back
                 // up leaves the cursor's line above the bar's rows, which the region then excludes.
@@ -216,6 +218,18 @@ public class ShellStatusBar {
             }
             paintUnsync(clear);
         }
+    }
+
+    /**
+     * Scrolls the rows above the cursor up out of the screen, into the terminal's scrollback.
+     * An erase of the screen keeps nothing there in most terminals, and what the branch printed
+     * (the checkouts that gained a remote) was lost with it (#3319). From column one of the
+     * cursor's row, one index fewer than the screen's rows first moves down to the bottom and
+     * then scrolls by exactly the rows above the cursor, so no blank row is added. It needs the
+     * screen's own margins, which a session starts with: lines scrolled out of a region are lost.
+     */
+    static byte[] scrollAway(int height) {
+        return ("\r" + "\033D".repeat(Math.max(0, height - 1))).getBytes(StandardCharsets.US_ASCII);
     }
 
     public void resize(int newWidth, int newHeight) {

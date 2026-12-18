@@ -1568,6 +1568,8 @@ class IncusApi {
                     statusBar.setup(width, height, clearScreen);
                 } else if (clearScreen && canClearScreen(term)) {
                     try {
+                        // What the branch printed goes to the scrollback first (#3319)
+                        stdout.write(ShellStatusBar.scrollAway(height));
                         stdout.write(CLEAR_SCREEN);
                         stdout.flush();
                     } catch (IOException ignored) {}

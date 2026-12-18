@@ -140,7 +140,21 @@ class ShellStatusBarTest {
     @Test
     void anActionsSessionStartsOnACleanScreen() {
         bar.setup(80, 24, true);
-        assertTrue(drained().startsWith("\033[1;22r\033[2J\033[1;1H"));
+        assertTrue(drained().startsWith(SCROLLED_AWAY_24 + "\033[1;22r\033[2J\033[1;1H"));
+    }
+
+    /** A carriage return, then one index fewer than 24 rows: whatever row the cursor is on. */
+    private static final String SCROLLED_AWAY_24 = "\r" + "\033D".repeat(23);
+
+    @Test
+    void whatABranchPrintedIsScrolledIntoTheScrollbackBeforeTheClear() {
+        // #3319: an erase does not keep the screen's text in most terminals' scrollback, so the
+        // lines above the cursor are scrolled up out of the screen first, with no region set,
+        // which is where a terminal keeps them.
+        bar.setup(80, 24, true);
+        var out = drained();
+        assertTrue(out.startsWith(SCROLLED_AWAY_24), "the screen scrolled up before anything else: " + out);
+        assertTrue(out.indexOf("\033[2J") > SCROLLED_AWAY_24.length() - 1, "cleared only after: " + out);
     }
 
     @Test
@@ -161,7 +175,7 @@ class ShellStatusBarTest {
     void anActionsSessionWithNoRoomForTheBarStillStartsOnACleanScreen() {
         // #2569 holds without the bar: the screen is cleared, and no region or bar row is drawn.
         bar.setup(80, 2, true);
-        assertEquals("\033[2J\033[1;1H", drained());
+        assertEquals("\r\033D\033[2J\033[1;1H", drained());
     }
 
     @Test

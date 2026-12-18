@@ -683,9 +683,11 @@ class IncusApiLossyTunnelTest {
     @Timeout(10)
     void actionShellClearsVisibleDisplayBeforeGuestOutput() throws IOException {
         // #2569: an action (Claude Code) starts on a clean screen from row 1 rather than below
-        // `isx branch` output, without 3J or the alternate screen.
+        // `isx branch` output, without 3J or the alternate screen. That output is scrolled into
+        // the scrollback first (#3319).
         var drawn = runPty(true, "xterm-256color");
-        assertEquals("\033[2J\033[Hclaude ready\r\n", drawn);
+        assertEquals(new String(ShellStatusBar.scrollAway(24), java.nio.charset.StandardCharsets.US_ASCII)
+                + "\033[2J\033[Hclaude ready\r\n", drawn);
     }
 
     @Test
