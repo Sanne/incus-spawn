@@ -468,6 +468,7 @@ What this gives up: after a task such as a destroy, the btrfs accounting status,
 **Races are closed at the point of action.**
 No refresh latency makes "the list is current" true at the instant a key is pressed, so actions re-check existence immediately before running and report "no longer exists" in the TUI instead of an Incus error.
 While the subscription is up and every received event has been applied, the listing itself answers -- asking Incus on each keypress would let a wedged daemon freeze the UI -- and only otherwise does the check cost one `GET /1.0/instances/<name>`.
+An action on several marked instances checks them all with one `GET /1.0/instances`, whose answer holds only their names.
 The one gap, an event still in transit, is covered by the action's own error handling and by the shell path re-checking before it connects.
 Dialogs whose target disappears are closed with the same notice on the next refresh.
 The detail and actions dialogs render the current table selection, so otherwise a refresh that moved the selection off a deleted row would silently repoint them at a different instance.

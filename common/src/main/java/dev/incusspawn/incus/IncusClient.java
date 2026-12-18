@@ -3245,6 +3245,24 @@ public class IncusClient {
     }
 
     /**
+     * The names of the default project's instances, from one listing without recursion: each is
+     * a URL, so the answer stays small however much the instances hold.
+     */
+    public java.util.Set<String> instanceNames() {
+        var resp = http().get("/1.0/instances");
+        if (!resp.isSuccess()) {
+            throw new IncusException("Failed to list instances: " + resp.body().path("error").asText());
+        }
+        var names = new java.util.HashSet<String>();
+        for (var url : resp.body().getField("metadata").asList()) {
+            var path = url.asText("");
+            var name = path.substring(path.lastIndexOf('/') + 1);
+            if (!name.isEmpty()) names.add(name);
+        }
+        return names;
+    }
+
+    /**
      * Push a file into a container.
      */
     public void filePush(String source, String container, String destPath) {
