@@ -112,7 +112,7 @@ After any reload, `closeDialogIfTargetVanished()` closes a dialog whose instance
 The detail/actions dialogs follow the table selection, so without this they would silently switch to another row.
 And right before acting, `vanished(name)` checks (instance action keys via `isInstanceActionKey`, template branch/delete, the confirm/rename/branch/actions dialogs' Enter).
 While `listIsCurrent()` -- subscribed, and no refresh requested, in flight or waiting to be applied -- it answers from `liveInstanceNames` with no Incus call, so a wedged daemon can't freeze the UI on a keypress.
-Otherwise it does one `incus.exists()`.
+Otherwise it does one `incus.exists()`, and `anyVanished()` checks several marked instances with one `incus.instanceNames()`.
 `ShellLaunch.shellInto()` re-checks the status itself, covering an event still in transit.
 A failed existence check lets the action proceed rather than blocking the UI.
 

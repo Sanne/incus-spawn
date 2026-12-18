@@ -1241,6 +1241,12 @@ public final class FakeIncusDaemon implements IncusTransport {
             }
             return sync(JqObject.of("status", status != null ? status : "Success"));
         }
+        if (path.equals("/1.0/instances") && method.equals("GET")) {
+            if (instanceListingFails) return error(500, "instance listing failed");
+            var urls = new ArrayList<JqValue>();
+            for (var name : instances.keySet()) urls.add(JqString.of("/1.0/instances/" + name));
+            return sync(JqArray.of(urls));
+        }
         if (path.startsWith("/1.0/instances?") && method.equals("GET")) {
             if (instanceListingFails) return error(500, "instance listing failed");
             if (listingOverride != null) return sync(listingOverride);

@@ -131,6 +131,25 @@ class TuiInstanceMarksTest {
         return TuiSnapshot.toText(TuiSnapshot.render(80, 24, tui::render));
     }
 
+    @Test
+    void theMarkedAreCheckedWithOneRequestWhenTheListingCannotSay() {
+        var tui = withAlphaAndGammaMarked();
+        daemon.clearRequests();
+        press(tui, KeyEvent.ofKey(KeyCode.F8));
+        assertEquals(Tui.Mode.CONFIRM_DELETE, tui.mode());
+        assertEquals(List.of("GET /1.0/instances"), daemon.requests(),
+                "no event feed: one listing answers for both marked instances");
+    }
+
+    @Test
+    void aMarkedInstanceGoneIsSaidAndNothingIsAsked() {
+        var tui = withAlphaAndGammaMarked();
+        daemon.client().delete("gamma", true);
+        press(tui, KeyEvent.ofKey(KeyCode.F8));
+        assertEquals(Tui.Mode.BROWSE, tui.mode());
+        assertTrue(screen(tui).contains("gamma no longer exists"), screen(tui));
+    }
+
     /** alpha and gamma marked, the cursor left on beta between them. */
     private Tui withAlphaAndGammaMarked() {
         var tui = tui();

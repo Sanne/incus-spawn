@@ -1663,7 +1663,7 @@ public class Tui {
             statusMessage = busy(busy.get());
             return;
         }
-        if (marked.stream().anyMatch(e -> vanished(e.name()))) return;
+        if (anyVanished(marked.stream().map(InstanceInfo::name).toList())) return;
         if (isDestroyKey(key)) {
             deleteConfirm = DeleteConfirm.ofSeveral(modal, derivedFirst(marked.stream().map(InstanceInfo::name).toList()),
                     DeleteConfirm.Kind.INSTANCE);
@@ -4703,10 +4703,32 @@ public class Tui {
             }
         }
         if (exists) return false;
+        sayVanished(name);
+        return true;
+    }
+
+    /**
+     * {@link #vanished} for several instances, the first one gone said. When the listing cannot
+     * answer, several are checked with one listing request rather than one check each.
+     */
+    private boolean anyVanished(List<String> names) {
+        if (names.size() < 2 || listIsCurrent()) return names.stream().anyMatch(this::vanished);
+        java.util.Set<String> existing;
+        try {
+            existing = incus.instanceNames();
+        } catch (RuntimeException e) {
+            return false;
+        }
+        var gone = names.stream().filter(name -> !existing.contains(name)).findFirst();
+        gone.ifPresent(this::sayVanished);
+        return gone.isPresent();
+    }
+
+    /** Says the instance no longer exists and refreshes the listing. */
+    private void sayVanished(String name) {
         mode = Mode.BROWSE;
         statusMessage = name + " no longer exists";
         needsRefresh.set(true);
-        return true;
     }
 
     // --- Data ---
