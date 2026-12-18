@@ -145,9 +145,12 @@ isx account unset review-1 github       # follow the default again
 In the TUI, F3 on an instance shows its accounts and the `a` key changes them.
 The branch dialog (F4) lets you pick accounts too.
 
-Changes take effect on the instance's next request, with no restart.
+Most account changes take effect on the instance's next request.
 An instance switched to another GitHub account takes that account's git identity on its next start or shell.
-The exception is switching between Claude auth modes (Pro/Max, API key, Vertex), which needs a template built for that mode ([#866](https://github.com/Sanne/incus-spawn/issues/866)).
+Switching between Claude auth modes (Pro/Max, API key, Vertex) needs a template built for that mode ([#866](https://github.com/Sanne/incus-spawn/issues/866)).
+
+If you switch Codex from an API key to a ChatGPT account, stop and start the instance so isx delivers the ChatGPT session.
+See [using a ChatGPT subscription for Codex](FAQ.md#how-do-i-use-my-chatgpt-subscription-for-codex-without-paying-api-charges) for the commands.
 
 Moving `agy` between an API key account and a Google account rewrites its settings in place.
 A running `agy` keeps its old mode, so `isx account set` tells you to start it again from a new `isx shell`.
