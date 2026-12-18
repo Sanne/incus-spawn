@@ -139,7 +139,7 @@ public final class StagingStore {
         var dir = sessionDir(sessionId);
         var manifest = WorkshopManifest.create(sessionId, readTier, instanceName, baseTemplate,
                 workspaceRepo, clock.instant());
-        OwnDirectory.create(dir);
+        OwnDirectory.createPrivate(dir);
         var file = dir.resolve(MANIFEST_FILENAME);
         var created = HostFile.at(file).durable().notFollowingLinks().ownerOnly().createOnce(manifest.toJson());
         if (!created) {
@@ -381,7 +381,7 @@ public final class StagingStore {
      */
     HostLock lock(String sessionId) throws IOException {
         validateSessionId(sessionId);
-        var locks = OwnDirectory.create(stagingRoot.resolve(LOCKS_DIRNAME));
+        var locks = OwnDirectory.createPrivate(stagingRoot.resolve(LOCKS_DIRNAME));
         return HostLock.acquire(locks.resolve(sessionId + ".lock"),
                 "changing workshop session " + sessionId, waiting -> {});
     }
@@ -394,7 +394,7 @@ public final class StagingStore {
 
     private void writeManifest(WorkshopManifest manifest) throws IOException {
         var dir = sessionDir(manifest.metadata().sessionId());
-        OwnDirectory.create(dir);
+        OwnDirectory.createPrivate(dir);
         var file = dir.resolve(MANIFEST_FILENAME);
         HostFile.at(file).durable().notFollowingLinks().ownerOnly().replace(manifest.toJson());
     }

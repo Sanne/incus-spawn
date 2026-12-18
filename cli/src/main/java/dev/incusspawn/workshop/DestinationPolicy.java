@@ -1,5 +1,6 @@
 package dev.incusspawn.workshop;
 
+import dev.incusspawn.Environment;
 import dev.incusspawn.config.HostResourceSetup;
 import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.config.SpawnConfig;
@@ -151,6 +152,7 @@ public final class DestinationPolicy {
         var seenReal = new LinkedHashSet<Path>();
 
         var userReal = canonicalize(userImagesDir);
+        var configReal = canonicalize(Environment.configDir());
         var userWritable = isDirectoryWritableOrCreatable(userImagesDir);
         seenReal.add(userReal);
         result.add(new TrustedDestination(userImagesDir, userReal, Layer.USER,
@@ -160,6 +162,9 @@ public final class DestinationPolicy {
             var imagesDir = root.resolve("images").toAbsolutePath().normalize();
             if (!Files.isDirectory(imagesDir)) continue;
             var real = canonicalize(imagesDir);
+            // A linked images/ is trusted only where its root is, and never into isx's own
+            // configuration, where a create of 'config' would otherwise write config.yaml.
+            if (!real.startsWith(canonicalize(root)) || (real.startsWith(configReal) && !real.equals(userReal))) continue;
             if (!seenReal.add(real)) continue;
             var writable = Files.isWritable(imagesDir);
             result.add(new TrustedDestination(imagesDir, real, Layer.SEARCH_PATH,

@@ -1258,6 +1258,8 @@ Staging a new template may also target any other configured writable trusted des
 Edits and deletes resolve to the definition's real source file on disk rather than writing a shadowing copy into `~/.config/incus-spawn/images/`, and record the base file's SHA-256.
 Deleting a built-in template is refused; editing one explicitly marks a user override in `~/.config/incus-spawn/images/`.
 A source file that is a symbolic link is refused, since the apply never writes through a link.
+A `searchPaths` entry whose `images/` resolves outside that entry, or into isx's configuration directory other than its `images/`, is no destination, so a create of `config` cannot write `config.yaml`.
+The staging directories are created readable by their owner alone.
 Two staged entries that would write or delete the same file are refused at staging and again at apply: an override of `tpl-java` and a create of `java` both land in `java.yaml`.
 Every change to a session's manifest holds a per-session `HostLock` from its load to its write, so the workshop MCP server staging and the host reviewer applying never overwrite each other's change.
 
@@ -1273,7 +1275,10 @@ Before writing or deleting any file, it re-validates the chosen batch or partial
 Writes run in topological order (parents before children) through `HostFile` without following links, and deletes follow in reverse topological order (children before parents) through `HostFile.delete` with an explicit ownership reason.
 When a write or delete fails partway, the apply undoes every change it already made, newest first, so the host is as it was and the session still lists every entry (`PartialApplyException`).
 A change whose undo fails too is on disk, so it is removed from the session, which a retry would otherwise refuse as a conflict forever.
-A failure to record the applied entries in the session undoes the apply the same way.
+A failure to record the applied entries in the session undoes the apply the same way, unless the reloaded session no longer lists them: the save landed, so the files are kept and the result carries a warning.
+An undo removes or restores only what the apply wrote, so a file another process created or saved meanwhile is left alone.
+Each edit checks its file again just before writing it, so an editor save during the apply refuses the edit rather than being overwritten.
+An edit, or the undo of a delete, keeps a file that other users could not read from them: it writes it readable by its owner alone.
 What this gives up: workshop sessions cannot mutate project-local `.incus-spawn/` templates, and a concurrent edit on the host requires re-staging instead of merging automatically.
 In return, no unreviewed proposal reaches active host configuration, and an approved subset is applied whole or not at all, unless an undo itself fails, which the failure names.
 

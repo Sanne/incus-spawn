@@ -15,8 +15,11 @@ import dev.incusspawn.workshop.WorkshopManifest.StagedEntry;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermission;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -97,9 +100,10 @@ public final class StagingApplier {
 
     /** The file operations an apply makes: a seam, so a test can fail one partway. */
     interface Disk {
-        boolean createOnce(Path target, byte[] content) throws IOException;
+        /** Create {@code target} unless something is there; {@code ownerOnly} keeps it 0600, else 0644. */
+        boolean createOnce(Path target, byte[] content, boolean ownerOnly) throws IOException;
 
-        void replace(Path target, byte[] content) throws IOException;
+        void replace(Path target, byte[] content, boolean ownerOnly) throws IOException;
 
         void delete(Path target, String why, HostFile.Seen seen) throws IOException;
 
@@ -109,13 +113,15 @@ public final class StagingApplier {
 
     static final Disk HOST_DISK = new Disk() {
         @Override
-        public boolean createOnce(Path target, byte[] content) throws IOException {
-            return HostFile.at(target).durable().notFollowingLinks().readable().createOnce(content);
+        public boolean createOnce(Path target, byte[] content, boolean ownerOnly) throws IOException {
+            var file = HostFile.at(target).durable().notFollowingLinks();
+            return (ownerOnly ? file.ownerOnly() : file.readable()).createOnce(content);
         }
 
         @Override
-        public void replace(Path target, byte[] content) throws IOException {
-            HostFile.at(target).durable().notFollowingLinks().readable().replace(content);
+        public void replace(Path target, byte[] content, boolean ownerOnly) throws IOException {
+            var file = HostFile.at(target).durable().notFollowingLinks();
+            (ownerOnly ? file.ownerOnly() : file.readable()).replace(content);
         }
 
         @Override
@@ -132,10 +138,18 @@ public final class StagingApplier {
     /** Outcome of an apply attempt. */
     public sealed interface ApplyResult permits ApplyResult.Applied, ApplyResult.ValidationFailed, ApplyResult.Conflict {
 
-        /** All selected entries were applied cleanly in topological order. */
-        record Applied(List<AppliedChange> changes) implements ApplyResult {
+        /**
+         * All selected entries were applied in topological order. {@code warning}, when not null,
+         * says what went wrong after they were applied and recorded, such as a session save that
+         * reported a failure after it landed.
+         */
+        record Applied(List<AppliedChange> changes, String warning) implements ApplyResult {
             public Applied {
                 changes = List.copyOf(changes);
+            }
+
+            public Applied(List<AppliedChange> changes) {
+                this(changes, null);
             }
         }
 
@@ -200,7 +214,7 @@ public final class StagingApplier {
             Iterable<ToolSetup> cdiTools
     ) throws IOException {
         return applySubset(manifest, selectedIds, policy, liveDefs, config, toolDefLoader, cdiTools, HOST_DISK,
-                changes -> {});
+                changes -> null);
     }
 
     static ApplyResult applySubset(
@@ -266,6 +280,7 @@ public final class StagingApplier {
         var conflicts = new ArrayList<FileConflict>();
         var seenForDelete = new HashMap<String, HostFile.Seen>();
         var original = new HashMap<String, byte[]>();
+        var ownerOnly = new HashMap<String, Boolean>();
         for (var entry : selected) {
             var target = entry.targetPath();
             switch (entry.operation()) {
@@ -283,7 +298,10 @@ public final class StagingApplier {
                         }
                     } else {
                         var bytes = checkBaseSha(entry, target, conflicts);
-                        if (bytes != null) original.put(entry.id(), bytes);
+                        if (bytes != null) {
+                            original.put(entry.id(), bytes);
+                            ownerOnly.put(entry.id(), isOwnerOnly(target));
+                        }
                     }
                 }
                 case DELETE -> {
@@ -292,6 +310,7 @@ public final class StagingApplier {
                     if (bytes != null) {
                         seenForDelete.put(entry.id(), seen);
                         original.put(entry.id(), bytes);
+                        ownerOnly.put(entry.id(), isOwnerOnly(target));
                     }
                 }
             }
@@ -307,56 +326,83 @@ public final class StagingApplier {
         var undos = new ArrayList<Undo>(ordered.size());
         for (var entry : ordered) {
             var target = entry.targetPath();
+            var candidate = entry.candidateYaml() == null ? null : utf8(entry.candidateYaml());
+            var before = original.get(entry.id());
+            var keepPrivate = ownerOnly.getOrDefault(entry.id(), false);
             try {
                 switch (entry.operation()) {
                     case CREATE -> {
                         ensureParentDirectory(target.getParent(), trustedByEntry.get(entry.id()));
-                        createOrRefuse(disk, target, entry.candidateYaml());
-                        undos.add(() -> disk.deleteCreated(target));
+                        createOrRefuse(disk, target, candidate, false);
+                        undos.add(() -> deleteIfStillOurs(disk, target, candidate));
                     }
                     case EDIT -> {
                         if (createsOverride(entry)) {
                             ensureParentDirectory(target.getParent(), trustedByEntry.get(entry.id()));
-                            createOrRefuse(disk, target, entry.candidateYaml());
-                            undos.add(() -> disk.deleteCreated(target));
+                            createOrRefuse(disk, target, candidate, false);
+                            undos.add(() -> deleteIfStillOurs(disk, target, candidate));
                         } else {
-                            disk.replace(target, utf8(entry.candidateYaml()));
-                            var before = original.get(entry.id());
-                            undos.add(() -> disk.replace(target, before));
+                            // Checked again just before the write: the earlier entries' durable
+                            // writes leave time for an editor to save this file since step 3.
+                            requireStill(target, before);
+                            disk.replace(target, candidate, keepPrivate);
+                            undos.add(() -> {
+                                requireStill(target, candidate);
+                                disk.replace(target, before, keepPrivate);
+                            });
                         }
                     }
                     case DELETE -> {
                         var reason = "approved workshop deletion of template '" + entry.name() + "'";
                         disk.delete(target, reason, seenForDelete.get(entry.id()));
-                        var before = original.get(entry.id());
-                        undos.add(() -> createOrRefuse(disk, target, before));
+                        undos.add(() -> createOrRefuse(disk, target, before, keepPrivate));
                     }
                 }
+            } catch (CreateRefused e) {
+                // Another process made the file: nothing at the target is this apply's to undo.
+                throw new PartialApplyException(entry, e, undo(applied, undos));
             } catch (IOException | RuntimeException e) {
                 var left = undo(applied, undos);
                 // The failed operation itself may have changed the file before failing (a write
                 // syncs its directory after the rename), so it is undone too when it did.
-                if (!undoFailedOperation(disk, entry, original.get(entry.id()))) {
+                if (!undoFailedOperation(disk, entry, candidate, before, keepPrivate)) {
                     left.add(new AppliedChange(entry, target, entry.operation()));
                 }
                 throw new PartialApplyException(entry, e, left);
             }
             applied.add(new AppliedChange(entry, target, entry.operation()));
         }
+        String warning;
         try {
-            commit.record(applied);
+            warning = commit.record(applied);
         } catch (IOException | RuntimeException e) {
             // Unrecorded, the session would still list changes already on disk and every retry
             // would conflict with them, so they are undone as for a failed write.
             throw new PartialApplyException(null, e, undo(applied, undos));
         }
-        return new ApplyResult.Applied(applied);
+        return new ApplyResult.Applied(applied, warning);
     }
 
-    /** Records the changes an apply made, before it returns; a failure undoes them. */
+    /**
+     * Records the changes an apply made, before it returns; a failure undoes them. Answers a
+     * warning for {@link ApplyResult.Applied#warning()}, or null.
+     */
     @FunctionalInterface
     interface Commit {
-        void record(List<AppliedChange> applied) throws IOException;
+        String record(List<AppliedChange> applied) throws IOException;
+    }
+
+    /** Removes applied entries from a session's manifest: a seam, so a test can fail the save. */
+    @FunctionalInterface
+    interface Removal {
+        void remove(String sessionId, List<String> entryIds) throws IOException;
+    }
+
+    /** A create found something at its target: the file is another process's, never undone. */
+    private static final class CreateRefused extends IOException {
+        CreateRefused(Path target) {
+            super("Concurrent host file creation detected at " + target);
+        }
     }
 
     /** Undo one change an apply made. */
@@ -380,30 +426,26 @@ public final class StagingApplier {
 
     /**
      * Undo whatever the failed operation on {@code entry} left on disk; answers false when it
-     * changed the file and that could not be undone. {@code before} is the file's verified
-     * content for an edit or a delete.
+     * changed the file and that could not be undone. Only content this apply wrote is undone:
+     * {@code candidate} is what it writes, {@code before} the file's verified content for an
+     * edit or a delete.
      */
-    private static boolean undoFailedOperation(Disk disk, StagedEntry entry, byte[] before) {
+    private static boolean undoFailedOperation(Disk disk, StagedEntry entry, byte[] candidate, byte[] before,
+                                               boolean ownerOnly) {
         var target = entry.targetPath();
         try {
             var current = HostFile.readIfPresent(target);
+            var wroteCandidate = candidate != null && current.isPresent() && Arrays.equals(current.get(), candidate);
             switch (entry.operation()) {
                 case CREATE -> {
-                    if (current.isPresent() && java.util.Arrays.equals(current.get(), utf8(entry.candidateYaml()))) {
-                        disk.deleteCreated(target);
-                    }
+                    if (wroteCandidate) disk.deleteCreated(target);
                 }
                 case EDIT -> {
-                    if (createsOverride(entry)) {
-                        if (current.isPresent() && java.util.Arrays.equals(current.get(), utf8(entry.candidateYaml()))) {
-                            disk.deleteCreated(target);
-                        }
-                    } else if (before != null && current.isPresent() && !java.util.Arrays.equals(current.get(), before)) {
-                        disk.replace(target, before);
-                    }
+                    if (wroteCandidate && createsOverride(entry)) disk.deleteCreated(target);
+                    else if (wroteCandidate && before != null) disk.replace(target, before, ownerOnly);
                 }
                 case DELETE -> {
-                    if (before != null && current.isEmpty()) createOrRefuse(disk, target, before);
+                    if (before != null && current.isEmpty()) createOrRefuse(disk, target, before, ownerOnly);
                 }
             }
             return true;
@@ -412,18 +454,40 @@ public final class StagingApplier {
         }
     }
 
+    /** Delete a file this apply created, only while it still holds what the apply wrote. */
+    private static void deleteIfStillOurs(Disk disk, Path target, byte[] written) throws IOException {
+        if (HostFile.readIfPresent(target).isEmpty()) return;
+        requireStill(target, written);
+        disk.deleteCreated(target);
+    }
+
+    /** Fail unless {@code target} holds exactly {@code expected}: someone else changed it otherwise. */
+    private static void requireStill(Path target, byte[] expected) throws IOException {
+        var current = HostFile.readIfPresent(target);
+        if (current.isEmpty() || !Arrays.equals(current.get(), expected)) {
+            throw new IOException(target + " was changed on the host during the apply");
+        }
+    }
+
+    /**
+     * Whether {@code file} is kept from other users, so a rewrite (owner-only or world-readable,
+     * the two modes it writes) keeps it from them: a 0640 file becomes 0600, never 0644.
+     */
+    private static boolean isOwnerOnly(Path file) throws IOException {
+        try {
+            var perms = Files.getPosixFilePermissions(file, LinkOption.NOFOLLOW_LINKS);
+            return !perms.contains(PosixFilePermission.OTHERS_READ);
+        } catch (UnsupportedOperationException notPosix) {
+            return false;
+        }
+    }
+
     private static boolean createsOverride(StagedEntry entry) {
         return entry.operation() == Operation.EDIT && entry.overridesBuiltIn() && entry.baseSha256() == null;
     }
 
-    private static void createOrRefuse(Disk disk, Path target, String content) throws IOException {
-        createOrRefuse(disk, target, utf8(content));
-    }
-
-    private static void createOrRefuse(Disk disk, Path target, byte[] content) throws IOException {
-        if (!disk.createOnce(target, content)) {
-            throw new IOException("Concurrent host file creation detected at " + target);
-        }
+    private static void createOrRefuse(Disk disk, Path target, byte[] content, boolean ownerOnly) throws IOException {
+        if (!disk.createOnce(target, content, ownerOnly)) throw new CreateRefused(target);
     }
 
     private static byte[] utf8(String content) {
@@ -445,14 +509,16 @@ public final class StagingApplier {
             Iterable<ToolSetup> cdiTools
     ) throws IOException {
         return applyAndCommit(store, sessionId, selectedIds, policy, liveDefs, config, toolDefLoader, cdiTools,
-                HOST_DISK);
+                HOST_DISK, store::removeAppliedEntriesLocked);
     }
 
     /**
      * {@link #applyAndCommit} through {@code disk}. The session's lock is held from loading the
      * manifest until it is rewritten, so nothing staged meanwhile is lost or applied unseen. A
      * change that a failed apply could not undo is removed from the session too, since it is on
-     * disk, and a retry would otherwise report a conflict with it forever.
+     * disk, and a retry would otherwise report a conflict with it forever. A save of the session
+     * that fails after it landed (its directory sync, say) keeps the applied files: the reloaded
+     * session no longer lists them, so undoing them would lose the approved change entirely.
      */
     static ApplyResult applyAndCommit(
             StagingStore store,
@@ -463,24 +529,19 @@ public final class StagingApplier {
             SpawnConfig config,
             ToolDefLoader toolDefLoader,
             Iterable<ToolSetup> cdiTools,
-            Disk disk
+            Disk disk,
+            Removal removal
     ) throws IOException {
         try (var ignored = store.lock(sessionId)) {
             var manifest = store.loadRequired(sessionId);
             ApplyResult result;
             try {
                 result = applySubset(manifest, selectedIds, policy, liveDefs, config, toolDefLoader, cdiTools, disk,
-                        applied -> {
-                            if (!applied.isEmpty()) {
-                                store.removeAppliedEntriesLocked(sessionId,
-                                        applied.stream().map(c -> c.entry().id()).toList());
-                            }
-                        });
+                        applied -> recordApplied(store, sessionId, applied, removal));
             } catch (PartialApplyException e) {
                 if (!e.leftOnDisk().isEmpty()) {
                     try {
-                        store.removeAppliedEntriesLocked(sessionId,
-                                e.leftOnDisk().stream().map(c -> c.entry().id()).toList());
+                        removal.remove(sessionId, e.leftOnDisk().stream().map(c -> c.entry().id()).toList());
                     } catch (IOException | RuntimeException notRecorded) {
                         e.addSuppressed(notRecorded);
                     }
@@ -488,6 +549,27 @@ public final class StagingApplier {
                 throw e;
             }
             return result;
+        }
+    }
+
+    private static String recordApplied(StagingStore store, String sessionId, List<AppliedChange> applied,
+                                        Removal removal) throws IOException {
+        if (applied.isEmpty()) return null;
+        var ids = applied.stream().map(c -> c.entry().id()).toList();
+        try {
+            removal.remove(sessionId, ids);
+            return null;
+        } catch (IOException | RuntimeException e) {
+            WorkshopManifest now;
+            try {
+                now = store.loadRequired(sessionId);
+            } catch (IOException | RuntimeException unread) {
+                e.addSuppressed(unread);
+                throw e;
+            }
+            if (ids.stream().anyMatch(id -> now.findEntry(id).isPresent())) throw e;
+            return "The applied changes are kept and the session no longer lists them,"
+                    + " but saving the session reported a failure: " + e.getMessage();
         }
     }
 
