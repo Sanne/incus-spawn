@@ -1138,6 +1138,17 @@ public class ImageDef extends DefinitionOrigin {
     }
 
     /**
+     * {@link #loadTrusted(List, Consumer)} as it would read with the files in {@code without}
+     * gone: what a delete of them exposes, a lower layer's definition of the same name included.
+     * Each path is compared absolute and normalized, as a definition's source is recorded.
+     */
+    public static Map<String, ImageDef> loadTrustedWithout(List<String> searchPaths, java.util.Set<Path> without,
+                                                           Consumer<String> warnings) {
+        var skipped = without.stream().map(p -> p.toAbsolutePath().normalize()).collect(java.util.stream.Collectors.toSet());
+        return loadAllWithConflicts(searchPaths, warnings, false, true, skipped).defs();
+    }
+
+    /**
      * The trusted definitions as {@link #loadTrusted()}, but without the base-image pin applied:
      * what {@code isx update-base} pins a release of.
      */
@@ -1153,16 +1164,24 @@ public class ImageDef extends DefinitionOrigin {
                                                                      Consumer<String> warnings,
                                                                      boolean includeProject,
                                                                      boolean applyPin) {
+        return loadAllWithConflicts(searchPaths, warnings, includeProject, applyPin, java.util.Set.of());
+    }
+
+    private static LayeredDefinitions<ImageDef> loadAllWithConflicts(List<String> searchPaths,
+                                                                     Consumer<String> warnings,
+                                                                     boolean includeProject,
+                                                                     boolean applyPin,
+                                                                     java.util.Set<Path> skipped) {
         var defs = new LayeredDefinitions<ImageDef>("image");
         loadBuiltins(defs, warnings);
-        loadFromDirectory(userImagesDir(), defs, warnings, null);
+        loadFromDirectory(userImagesDir(), defs, warnings, null, skipped);
         SearchPaths.problems(searchPaths).forEach(warnings);
         for (var searchPath : searchPaths) {
             var expandedPath = HostResourceSetup.expandHostTilde(searchPath);
-            loadFromDirectory(Path.of(expandedPath).resolve("images"), defs, warnings, null);
+            loadFromDirectory(Path.of(expandedPath).resolve("images"), defs, warnings, null, skipped);
         }
         if (applyPin) applyBaseImagePin(defs, warnings);
-        if (includeProject) loadFromDirectory(PROJECT_IMAGES_DIR, defs, warnings, projectRoot());
+        if (includeProject) loadFromDirectory(PROJECT_IMAGES_DIR, defs, warnings, projectRoot(), skipped);
         refuseParentCycles(defs, warnings);
         inheritTypes(defs.defs());
         coordinatorProblems(defs.defs()).forEach(warnings);
@@ -1292,12 +1311,13 @@ public class ImageDef extends DefinitionOrigin {
     }
 
     private static void loadFromDirectory(Path dir, LayeredDefinitions<ImageDef> defs, Consumer<String> warnings,
-                                          Path projectRoot) {
+                                          Path projectRoot, java.util.Set<Path> skipped) {
         if (!Files.isDirectory(dir)) return;
         defs.beginDirectory();
         try (var stream = Files.list(dir)) {
             var paths = stream
                     .filter(p -> p.toString().endsWith(".yaml") || p.toString().endsWith(".yml"))
+                    .filter(p -> !skipped.contains(p.toAbsolutePath().normalize()))
                     .sorted()
                     .toList();
             for (var path : paths) {

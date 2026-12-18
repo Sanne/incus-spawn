@@ -1257,14 +1257,23 @@ New templates default to `~/.config/incus-spawn/images/`, or to the directory na
 Staging a new template may also target any other configured writable trusted destination directory explicitly, so the agent can place a file in a `searchPaths` Git checkout when asked.
 Edits and deletes resolve to the definition's real source file on disk rather than writing a shadowing copy into `~/.config/incus-spawn/images/`, and record the base file's SHA-256.
 Deleting a built-in template is refused; editing one explicitly marks a user override in `~/.config/incus-spawn/images/`.
+A source file that is a symbolic link is refused, since the apply never writes through a link.
+Two staged entries that would write or delete the same file are refused at staging and again at apply: an override of `tpl-java` and a create of `java` both land in `java.yaml`.
+Every change to a session's manifest holds a per-session `HostLock` from its load to its write, so the workshop MCP server staging and the host reviewer applying never overwrite each other's change.
 
 Validating a multi-file refactoring (such as extracting a shared parent and reparenting children) one file at a time would reject every child before the parent lands.
 `OverlayValidator` builds a virtual overlay of live trusted definitions (`ImageDef.loadTrusted`) plus the staged entries, then checks the combined graph with `TemplateValidator`, `BuildTools`, `CredentialCheck`, parent-cycle detection, dangling-parent and orphaned-child checks and inherited repo conflict checks.
+A delete exposes what the host reads without the deleted file (`ImageDef.loadTrustedWithout`): the next lower layer's definition of the same name, whether a user file, a `searchPaths` file or a built-in.
+A create whose name the host now defines, or an edit whose name is now defined by a file other than the one it rewrites, is an error, since applying it would write a second definition that shadows the first.
+A delete whose name is now defined by another file is an error too, and the reach delta of a delete compares against the definition it exposes, so review sees what that definition adds.
 For edits it computes a `TemplateReach` delta matched by `(kind, detail)` multiset so host review can spotlight newly added host reach without false positives when list entries shift index.
 
 `StagingApplier` is a separate class from the staging store, destination policy and validator so the workshop MCP server holds no write path to active host directories.
 Before writing or deleting any file, it re-validates the chosen batch or partial subset as an overlay, re-checks path confinement and verifies every recorded base SHA-256 (and file absence for creates and new built-in overrides), refusing cleanly when any host file changed concurrently.
 Writes run in topological order (parents before children) through `HostFile` without following links, and deletes follow in reverse topological order (children before parents) through `HostFile.delete` with an explicit ownership reason.
+When a write or delete fails partway, the apply undoes every change it already made, newest first, so the host is as it was and the session still lists every entry (`PartialApplyException`).
+A change whose undo fails too is on disk, so it is removed from the session, which a retry would otherwise refuse as a conflict forever.
+A failure to record the applied entries in the session undoes the apply the same way.
 What this gives up: workshop sessions cannot mutate project-local `.incus-spawn/` templates, and a concurrent edit on the host requires re-staging instead of merging automatically.
-In return, no unreviewed proposal reaches active host configuration, and partial approvals cannot leave dangling parents or orphaned children on disk.
+In return, no unreviewed proposal reaches active host configuration, and an approved subset is applied whole or not at all, unless an undo itself fails, which the failure names.
 

@@ -236,6 +236,65 @@ class OverlayValidatorTest {
         assertTrue(benignDelta.removed().isEmpty());
     }
 
+    @Test
+    void deletingAShadowingFileExposesTheNextLowerLayer(@TempDir Path tmp) throws IOException {
+        var userImages = ImageDef.userImagesDir();
+        Files.createDirectories(userImages);
+        var userFile = userImages.resolve("tpl-foo.yaml");
+        Files.writeString(userFile, "name: tpl-foo\nparent: tpl-minimal\ndescription: user layer\n");
+        Files.writeString(userImages.resolve("tpl-bar.yaml"), "name: tpl-bar\nparent: tpl-foo\n");
+        var searchImages = tmp.resolve("checkout/images");
+        Files.createDirectories(searchImages);
+        var shadowing = searchImages.resolve("tpl-foo.yaml");
+        Files.writeString(shadowing, "name: tpl-foo\nparent: tpl-minimal\ndescription: search path layer\n");
+
+        var config = new SpawnConfig();
+        config.setSearchPaths(List.of(tmp.resolve("checkout").toString()));
+        var live = ImageDef.loadTrusted(config.getSearchPaths(), ignored -> {});
+        assertEquals(shadowing.toString(), live.get("tpl-foo").getSource());
+        var tools = ToolDefLoader.withoutProjectTools(config.getSearchPaths()).withoutReportingWarnings();
+
+        var result = OverlayValidator.validate(List.of(stagedDelete("tpl-foo", shadowing)), live, config, tools,
+                ToolDefLoader.CDI_TOOLS);
+        assertFalse(result.hasErrors(), () -> "unexpected errors: " + result.allErrors());
+        assertEquals(userFile.toString(), result.overlaidDefs().get("tpl-foo").getSource());
+    }
+
+    @Test
+    void aCreateEditOrDeleteTheHostOvertookSinceStagingIsAnError(@TempDir Path tmp) throws IOException {
+        var userImages = ImageDef.userImagesDir();
+        Files.createDirectories(userImages);
+        var editedFile = userImages.resolve("tpl-y.yaml");
+        Files.writeString(editedFile, "name: tpl-y\nparent: tpl-minimal\n");
+        var create = stagedCreate("tpl-x", userImages.resolve("tpl-x.yaml"), "name: tpl-x\nparent: tpl-minimal\n");
+        var edit = stagedEdit("tpl-y", editedFile, "name: tpl-y\nparent: tpl-minimal\ndescription: v2\n");
+        var deletedFile = userImages.resolve("tpl-z.yaml");
+        Files.writeString(deletedFile, "name: tpl-z\nparent: tpl-minimal\n");
+        var delete = stagedDelete("tpl-z", deletedFile);
+
+        var config = new SpawnConfig();
+        config.setSearchPaths(List.of(tmp.resolve("checkout").toString()));
+        var tools = ToolDefLoader.withoutProjectTools(config.getSearchPaths()).withoutReportingWarnings();
+        var before = ImageDef.loadTrusted(config.getSearchPaths(), ignored -> {});
+        assertFalse(OverlayValidator.validate(List.of(create, edit, delete), before, config, tools, ToolDefLoader.CDI_TOOLS)
+                .hasErrors());
+
+        // A git pull then brings tpl-x and a shadowing tpl-y into a searchPaths checkout.
+        var searchImages = tmp.resolve("checkout/images");
+        Files.createDirectories(searchImages);
+        Files.writeString(searchImages.resolve("tpl-x.yaml"), "name: tpl-x\nparent: tpl-minimal\n");
+        Files.writeString(searchImages.resolve("tpl-y.yaml"), "name: tpl-y\nparent: tpl-minimal\n");
+        Files.writeString(searchImages.resolve("tpl-z.yaml"), "name: tpl-z\nparent: tpl-minimal\n");
+        var after = ImageDef.loadTrusted(config.getSearchPaths(), ignored -> {});
+
+        var result = OverlayValidator.validate(List.of(create, edit, delete), after, config, tools,
+                ToolDefLoader.CDI_TOOLS);
+        assertTrue(result.forEntry("template:tpl-x").orElseThrow().hasErrors());
+        assertTrue(result.forEntry("template:tpl-y").orElseThrow().hasErrors());
+        // Deleting the user file now would leave the searchPaths tpl-z in effect, not remove it.
+        assertTrue(result.forEntry("template:tpl-z").orElseThrow().hasErrors());
+    }
+
     private static StagedEntry stagedCreate(String name, Path target, String yaml) {
         return new StagedEntry(StagedEntry.idFor(DefinitionKind.TEMPLATE, name), Operation.CREATE,
                 DefinitionKind.TEMPLATE, name, target, false, null, yaml, "create " + name, NOW);
