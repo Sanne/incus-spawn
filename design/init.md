@@ -148,7 +148,10 @@ A credential in the environment, or accounts already saved, take the full step i
 The step is about identity: as which account the agent deals with other people on GitHub.
 Its hint says so before the list: everything the agent does on GitHub is published under one account's name, and with a separate account for the agent other people can tell what the agent wrote from what the person wrote.
 That is the reason for the option the list recommends, which an earlier hint ("The agent acts on GitHub as this account") left to the option itself.
-The recommended option then gives the second reason, of access: the account's permissions are independent of the person's, and the agent can work only on the repositories that account owns, or those of an organization it belongs to.
+The recommended option then gives the second reason, of access: the account's permissions are independent of the person's, and with the token isx suggests the agent can work only on the repositories that account owns, or those of an organization it belongs to.
+The limit is said of that token, not of the account, because the token guide that follows offers a classic token for a repository the account only collaborates on (#3190).
+This keeps the option short and gives up naming collaborator access before the person chooses.
+Copilot CLI's variant says it of the account, since its guide offers no classic token.
 An earlier text said "the repositories you open to that account", which reads as inviting it as a collaborator, where the token isx's page creates cannot write (#2545).
 Its label is "A separate account for the agent": "An account of the agent's own" made the reader wait for the last word to learn what kind of account it is.
 The text does not claim that a separate account is the only way to limit access, since a restricted token of the person's own account limits it too, under their name; so the option for the `gh` login says that it uses gh's token, with all of the person's access.
