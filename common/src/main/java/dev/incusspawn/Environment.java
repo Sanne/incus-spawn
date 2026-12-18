@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.regex.Pattern;
 
 // WARNING: This class is configured with --initialize-at-run-time for native image.
 // Do NOT reference its non-constant fields from static field initializers in other classes —
@@ -285,6 +286,33 @@ public final class Environment {
      */
     public static Path rexHostsDir() {
         return home().resolve(".local/state/incus-spawn/rex-hosts");
+    }
+
+    /** Valid workshop staging session ID: ASCII letters, digits, '-' and '_', starting with alphanumeric. */
+    public static final Pattern STAGING_SESSION_ID = Pattern.compile("^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$");
+
+    /**
+     * Host-side staging root for {@code isx workshop} sessions (#3335):
+     * {@code ~/.local/state/incus-spawn/staging/}.
+     */
+    public static Path stagingDir() {
+        return home().resolve(".local/state/incus-spawn/staging");
+    }
+
+    /**
+     * Staging directory for one {@code isx workshop} session, refusing any session ID that could
+     * escape {@link #stagingDir()}.
+     */
+    public static Path stagingSessionDir(String sessionId) {
+        if (sessionId == null || !STAGING_SESSION_ID.matcher(sessionId).matches()) {
+            throw new IllegalArgumentException("Invalid workshop session ID: " + sessionId);
+        }
+        var root = stagingDir().toAbsolutePath().normalize();
+        var sessionDir = root.resolve(sessionId).normalize();
+        if (!sessionDir.startsWith(root) || !root.equals(sessionDir.getParent())) {
+            throw new IllegalArgumentException("Workshop session ID escapes staging directory: " + sessionId);
+        }
+        return sessionDir;
     }
 
     /** {@code <name>.log} in {@code subdir} of the state directory, refusing a name that escapes it. */

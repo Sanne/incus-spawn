@@ -49,7 +49,7 @@ public class SpawnConfig extends UnreadableFile {
             "host-path", "host-paths", "repo-paths", "incus-bridge-gateway", "preferred-agent",
             "tui-live-refresh", "disk-hint", "artifact-cache", "git-cache", "git-transfer", "ready-timeouts",
             "host-routes", "exposed-host-ports", "maven-repositories", "confirmed-cache", "maven-mirrors",
-            "drivers", "git-identity", "host-ca");
+            "drivers", "git-identity", "host-ca", "workshop");
 
     private ClaudeConfig claude = new ClaudeConfig();
     private GitHubConfig github = new GitHubConfig();
@@ -136,6 +136,11 @@ public class SpawnConfig extends UnreadableFile {
     @JqName("host-ca")
     @JqInclude(JqInclude.Include.NON_NULL)
     private Object hostCa;
+    // Host-side settings for isx workshop, such as the default destination for new templates
+    // (WorkshopConfig, #3335). Raw like host-ca, so a mistyped section loads and is written back as it was.
+    @JqName("workshop")
+    @JqInclude(JqInclude.Include.NON_NULL)
+    private Object workshop;
 
     /**
      * How a Claude account authenticates. Named for what the credential is, not what isx uses it for.
@@ -760,6 +765,15 @@ public class SpawnConfig extends UnreadableFile {
     /** The {@code host-ca:} section, or its defaults (disabled) when absent. */
     public HostCaConfig hostCa() { return HostCaConfig.of(hostCa); }
 
+    /** The {@code workshop:} section, or its defaults when absent or wrong (said through {@code warn}). */
+    public WorkshopConfig workshop(java.util.function.Consumer<String> warn) { return WorkshopConfig.of(workshop, warn); }
+
+    /** {@link #workshop(java.util.function.Consumer)}, a wrong section said through {@code Warnings}. */
+    public WorkshopConfig workshop() { return workshop(w -> dev.incusspawn.Warnings.warn(lines(w))); }
+
+    /** Sets {@code workshop:}; null clears the section so saving writes nothing. */
+    public void useWorkshop(WorkshopConfig config) { this.workshop = config == null ? null : config.toYaml(); }
+
     /**
      * Whether an {@code mcp:} section is left over from before {@code mcp.yaml} (#1331). It is
      * kept like any unknown key and never read: only for telling the user to move it.
@@ -928,6 +942,7 @@ public class SpawnConfig extends UnreadableFile {
         this.drivers = other.drivers;
         this.gitIdentity = other.gitIdentity;
         this.hostCa = other.hostCa;
+        this.workshop = other.workshop;
         getExtras().clear();
         getExtras().putAll(other.getExtras());
     }

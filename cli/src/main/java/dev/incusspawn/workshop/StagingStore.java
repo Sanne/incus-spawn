@@ -1,0 +1,360 @@
+package dev.incusspawn.workshop;
+
+import dev.incusspawn.Environment;
+import dev.incusspawn.OwnDirectory;
+import dev.incusspawn.config.SchemaModeline;
+import dev.incusspawn.util.HostFile;
+import dev.incusspawn.util.OutputFormat;
+import dev.incusspawn.workshop.WorkshopManifest.AllowedRead;
+import dev.incusspawn.workshop.WorkshopManifest.DefinitionKind;
+import dev.incusspawn.workshop.WorkshopManifest.Operation;
+import dev.incusspawn.workshop.WorkshopManifest.PendingReadRequest;
+import dev.incusspawn.workshop.WorkshopManifest.ReadTier;
+import dev.incusspawn.workshop.WorkshopManifest.StagedEntry;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.Collection;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+
+/**
+ * Host-side staging store for {@code isx workshop} sessions (#3335): persists each session's
+ * manifest under {@code ~/.local/state/incus-spawn/staging/<session-id>/manifest.json} strictly
+ * through {@link HostFile}.
+ *
+ * <p>Never writes to {@code ~/.config/incus-spawn/}, {@code searchPaths}, {@code config.yaml} or
+ * {@code mcp.yaml}. Enforces per-file byte size caps, staged entry count caps, session ID
+ * confinement and definition name validation.
+ */
+public final class StagingStore {
+
+    /** Default maximum UTF-8 byte size for any single staged YAML file (256 KiB). */
+    public static final int DEFAULT_MAX_ENTRY_BYTES = 256 * 1024;
+
+    /** Default maximum number of staged entries per workshop session. */
+    public static final int DEFAULT_MAX_ENTRIES = 32;
+
+    /** Maximum UTF-8 byte size for an agent-supplied summary string (4 KiB). */
+    public static final int DEFAULT_MAX_SUMMARY_BYTES = 4 * 1024;
+
+    /** Maximum number of pending read requests kept per workshop session. */
+    public static final int DEFAULT_MAX_PENDING_READS = 64;
+
+    static final String MANIFEST_FILENAME = "manifest.json";
+
+    /** Thrown when a staged proposal exceeds configured per-file or per-session caps. */
+    public static final class StagingLimitException extends IllegalArgumentException {
+        public StagingLimitException(String message) {
+            super(message);
+        }
+    }
+
+    private final Path stagingRoot;
+    private final int maxEntryBytes;
+    private final int maxEntries;
+    private final Clock clock;
+
+    public StagingStore() {
+        this(Environment.stagingDir(), DEFAULT_MAX_ENTRY_BYTES, DEFAULT_MAX_ENTRIES, Clock.systemUTC());
+    }
+
+    public StagingStore(Path stagingRoot) {
+        this(stagingRoot, DEFAULT_MAX_ENTRY_BYTES, DEFAULT_MAX_ENTRIES, Clock.systemUTC());
+    }
+
+    public StagingStore(Path stagingRoot, int maxEntryBytes, int maxEntries) {
+        this(stagingRoot, maxEntryBytes, maxEntries, Clock.systemUTC());
+    }
+
+    StagingStore(Path stagingRoot, int maxEntryBytes, int maxEntries, Clock clock) {
+        this.stagingRoot = Objects.requireNonNull(stagingRoot, "stagingRoot").toAbsolutePath().normalize();
+        if (maxEntryBytes <= 0) throw new IllegalArgumentException("maxEntryBytes must be positive");
+        if (maxEntries <= 0) throw new IllegalArgumentException("maxEntries must be positive");
+        this.maxEntryBytes = maxEntryBytes;
+        this.maxEntries = maxEntries;
+        this.clock = Objects.requireNonNull(clock, "clock");
+    }
+
+    public Path stagingRoot() {
+        return stagingRoot;
+    }
+
+    public int maxEntryBytes() {
+        return maxEntryBytes;
+    }
+
+    public int maxEntries() {
+        return maxEntries;
+    }
+
+    /** Resolve and validate the confined directory for {@code sessionId}. */
+    public Path sessionDir(String sessionId) {
+        validateSessionId(sessionId);
+        var dir = stagingRoot.resolve(sessionId).normalize();
+        if (!dir.startsWith(stagingRoot) || !stagingRoot.equals(dir.getParent())) {
+            throw new IllegalArgumentException("Session ID escapes staging directory: "
+                    + OutputFormat.oneLine(sessionId));
+        }
+        return dir;
+    }
+
+    /** Validate a session ID before resolving any filesystem path under the staging root. */
+    public static void validateSessionId(String sessionId) {
+        if (sessionId == null || !Environment.STAGING_SESSION_ID.matcher(sessionId).matches()) {
+            throw new IllegalArgumentException("Invalid workshop session ID: "
+                    + OutputFormat.oneLine(String.valueOf(sessionId)));
+        }
+    }
+
+    /**
+     * Create a new workshop session manifest. Fails if a manifest already exists for
+     * {@code sessionId}.
+     */
+    public WorkshopManifest createSession(String sessionId, ReadTier readTier, String instanceName,
+                                          String baseTemplate, String workspaceRepo) throws IOException {
+        Objects.requireNonNull(readTier, "readTier");
+        var dir = sessionDir(sessionId);
+        var manifest = WorkshopManifest.create(sessionId, readTier, instanceName, baseTemplate,
+                workspaceRepo, clock.instant());
+        OwnDirectory.create(dir);
+        var file = dir.resolve(MANIFEST_FILENAME);
+        var created = HostFile.at(file).durable().notFollowingLinks().ownerOnly().createOnce(manifest.toJson());
+        if (!created) {
+            throw new IllegalStateException("Workshop session already exists: " + sessionId);
+        }
+        return manifest;
+    }
+
+    /** Read the session manifest if present; empty when the session does not exist. */
+    public Optional<WorkshopManifest> load(String sessionId) throws IOException {
+        var file = sessionDir(sessionId).resolve(MANIFEST_FILENAME);
+        var json = HostFile.readStringIfPresent(file);
+        if (json.isEmpty()) return Optional.empty();
+        var manifest = WorkshopManifest.fromJson(json.get());
+        if (!sessionId.equals(manifest.metadata().sessionId())) {
+            throw new IOException("Manifest sessionId '" + manifest.metadata().sessionId()
+                    + "' does not match directory '" + sessionId + "'");
+        }
+        return Optional.of(manifest);
+    }
+
+    /** Read an existing session manifest, throwing {@link NoSuchFileException} if absent. */
+    public WorkshopManifest loadRequired(String sessionId) throws IOException {
+        return load(sessionId).orElseThrow(() -> new NoSuchFileException(
+                sessionDir(sessionId).resolve(MANIFEST_FILENAME).toString()));
+    }
+
+    /** All persisted session IDs under {@link #stagingRoot()}, sorted. */
+    public List<String> listSessions() throws IOException {
+        if (!Files.isDirectory(stagingRoot)) return List.of();
+        try (var stream = Files.list(stagingRoot)) {
+            return stream
+                    .filter(Files::isDirectory)
+                    .filter(dir -> Files.isRegularFile(dir.resolve(MANIFEST_FILENAME)))
+                    .map(dir -> dir.getFileName().toString())
+                    .filter(name -> Environment.STAGING_SESSION_ID.matcher(name).matches())
+                    .sorted()
+                    .toList();
+        }
+    }
+
+    /** Stage a new definition creation, applying the schema modeline and enforcing size/count caps. */
+    public StagedEntry stageCreate(String sessionId, DefinitionKind kind, String name,
+                                   DestinationPolicy.ResolvedTarget target, String candidateYaml,
+                                   String summary) throws IOException {
+        Objects.requireNonNull(target, "target");
+        DestinationPolicy.validateName(kind, name);
+        if (target.overridesBuiltIn() || target.baseSha256() != null) {
+            throw new IllegalArgumentException("A staged create must target a new file with no base SHA-256");
+        }
+        var yaml = applyModeline(kind, requireNonNullYaml(candidateYaml));
+        checkEntryBytes(yaml, name);
+        checkSummaryBytes(summary);
+
+        var manifest = loadRequired(sessionId);
+        var id = StagedEntry.idFor(kind, name);
+        checkEntryCount(manifest, id);
+        var now = clock.instant();
+        var entry = new StagedEntry(id, Operation.CREATE, kind, name, target.targetPath(),
+                false, null, yaml, summary, now);
+        writeManifest(manifest.withStagedEntry(entry, now));
+        return entry;
+    }
+
+    /** Stage an edit of an existing definition (or a user override of a built-in). */
+    public StagedEntry stageEdit(String sessionId, DefinitionKind kind, String name,
+                                 DestinationPolicy.ResolvedTarget target, String candidateYaml,
+                                 String summary) throws IOException {
+        Objects.requireNonNull(target, "target");
+        DestinationPolicy.validateName(kind, name);
+        if (!target.overridesBuiltIn() && target.baseSha256() == null) {
+            throw new IllegalArgumentException("A staged edit of an existing file requires its base SHA-256");
+        }
+        var yaml = target.overridesBuiltIn()
+                ? applyModeline(kind, requireNonNullYaml(candidateYaml))
+                : requireNonNullYaml(candidateYaml);
+        checkEntryBytes(yaml, name);
+        checkSummaryBytes(summary);
+
+        var manifest = loadRequired(sessionId);
+        var id = StagedEntry.idFor(kind, name);
+        checkEntryCount(manifest, id);
+        var now = clock.instant();
+        var entry = new StagedEntry(id, Operation.EDIT, kind, name, target.targetPath(),
+                target.overridesBuiltIn(), target.baseSha256(), yaml, summary, now);
+        writeManifest(manifest.withStagedEntry(entry, now));
+        return entry;
+    }
+
+    /** Stage deletion of an existing non-built-in definition. */
+    public StagedEntry stageDelete(String sessionId, DefinitionKind kind, String name,
+                                   DestinationPolicy.ResolvedTarget target, String summary) throws IOException {
+        Objects.requireNonNull(target, "target");
+        DestinationPolicy.validateName(kind, name);
+        if (target.overridesBuiltIn() || target.baseSha256() == null) {
+            throw new IllegalArgumentException("A staged delete requires an existing non-built-in file with base SHA-256");
+        }
+        checkSummaryBytes(summary);
+
+        var manifest = loadRequired(sessionId);
+        var id = StagedEntry.idFor(kind, name);
+        checkEntryCount(manifest, id);
+        var now = clock.instant();
+        var entry = new StagedEntry(id, Operation.DELETE, kind, name, target.targetPath(),
+                false, target.baseSha256(), null, summary, now);
+        writeManifest(manifest.withStagedEntry(entry, now));
+        return entry;
+    }
+
+    /** Replace the candidate YAML of an existing staged create or edit (for host review {@code $EDITOR} edits). */
+    public StagedEntry updateCandidateYaml(String sessionId, String entryId, String newYaml) throws IOException {
+        var manifest = loadRequired(sessionId);
+        var existing = manifest.findEntry(entryId)
+                .orElseThrow(() -> new IllegalArgumentException("No staged entry with ID: " + entryId));
+        if (existing.operation() == Operation.DELETE) {
+            throw new IllegalArgumentException("Cannot edit YAML of a staged delete: " + entryId);
+        }
+        var yaml = requireNonNullYaml(newYaml);
+        checkEntryBytes(yaml, existing.name());
+        var now = clock.instant();
+        var updated = new StagedEntry(existing.id(), existing.operation(), existing.kind(), existing.name(),
+                existing.targetPath(), existing.overridesBuiltIn(), existing.baseSha256(),
+                yaml, existing.summary(), now);
+        writeManifest(manifest.withStagedEntry(updated, now));
+        return updated;
+    }
+
+    /** Remove one staged entry by ID. Returns true if an entry was removed. */
+    public boolean unstage(String sessionId, String entryId) throws IOException {
+        var manifest = loadRequired(sessionId);
+        if (manifest.findEntry(entryId).isEmpty()) return false;
+        writeManifest(manifest.withoutStagedEntry(entryId, clock.instant()));
+        return true;
+    }
+
+    /** Remove entries that have already been applied to disk. */
+    public WorkshopManifest removeAppliedEntries(String sessionId, Collection<String> appliedIds) throws IOException {
+        var manifest = loadRequired(sessionId);
+        var updated = manifest.withoutStagedEntries(appliedIds, clock.instant());
+        writeManifest(updated);
+        return updated;
+    }
+
+    /** Record a pending read request when the agent requests a definition outside its grant. */
+    public WorkshopManifest recordPendingRead(String sessionId, PendingReadRequest request) throws IOException {
+        Objects.requireNonNull(request, "request");
+        var manifest = loadRequired(sessionId);
+        var replacing = manifest.pendingReadRequests().stream()
+                .anyMatch(p -> p.kind() == request.kind() && p.name().equals(request.name()));
+        if (!replacing && manifest.pendingReadRequests().size() >= DEFAULT_MAX_PENDING_READS) {
+            throw new StagingLimitException("Pending read request limit reached (" + DEFAULT_MAX_PENDING_READS + ")");
+        }
+        var updated = manifest.withPendingReadRequest(request, clock.instant());
+        writeManifest(updated);
+        return updated;
+    }
+
+    /** Approve reading one definition and add it to the session's per-file allowlist. */
+    public WorkshopManifest approveRead(String sessionId, DefinitionKind kind, String name, String path) throws IOException {
+        var manifest = loadRequired(sessionId);
+        var updated = manifest.withAllowedRead(new AllowedRead(kind, name, path), clock.instant());
+        writeManifest(updated);
+        return updated;
+    }
+
+    /** Deny and remove a pending read request. */
+    public WorkshopManifest denyRead(String sessionId, DefinitionKind kind, String name) throws IOException {
+        var manifest = loadRequired(sessionId);
+        var updated = manifest.withoutPendingReadRequest(kind, name, clock.instant());
+        writeManifest(updated);
+        return updated;
+    }
+
+    /** Update the session's read permission tier. */
+    public WorkshopManifest setReadTier(String sessionId, ReadTier tier) throws IOException {
+        Objects.requireNonNull(tier, "tier");
+        var manifest = loadRequired(sessionId);
+        var updated = manifest.withReadTier(tier, clock.instant());
+        writeManifest(updated);
+        return updated;
+    }
+
+    /** Delete the entire session staging directory and its manifest through {@link HostFile#delete}. */
+    public void discardSession(String sessionId) throws IOException {
+        var dir = sessionDir(sessionId);
+        HostFile.delete(dir).under(stagingRoot).tree();
+    }
+
+    private void writeManifest(WorkshopManifest manifest) throws IOException {
+        var dir = sessionDir(manifest.metadata().sessionId());
+        OwnDirectory.create(dir);
+        var file = dir.resolve(MANIFEST_FILENAME);
+        HostFile.at(file).durable().notFollowingLinks().ownerOnly().replace(manifest.toJson());
+    }
+
+    private static String requireNonNullYaml(String yaml) {
+        if (yaml == null || yaml.isBlank()) {
+            throw new IllegalArgumentException("Candidate YAML must not be blank");
+        }
+        return yaml;
+    }
+
+    private static String applyModeline(DefinitionKind kind, String yaml) {
+        return switch (kind) {
+            case TEMPLATE -> SchemaModeline.TEMPLATE.applyTo(yaml);
+            case TOOL -> SchemaModeline.TOOL.applyTo(yaml);
+        };
+    }
+
+    private void checkEntryBytes(String yaml, String name) {
+        int bytes = yaml.getBytes(StandardCharsets.UTF_8).length;
+        if (bytes > maxEntryBytes) {
+            throw new StagingLimitException("Staged YAML for '" + name + "' is " + bytes
+                    + " bytes, exceeding the " + maxEntryBytes + "-byte limit");
+        }
+    }
+
+    private static void checkSummaryBytes(String summary) {
+        if (summary == null) return;
+        int bytes = summary.getBytes(StandardCharsets.UTF_8).length;
+        if (bytes > DEFAULT_MAX_SUMMARY_BYTES) {
+            throw new StagingLimitException("Staged summary is " + bytes
+                    + " bytes, exceeding the " + DEFAULT_MAX_SUMMARY_BYTES + "-byte limit");
+        }
+    }
+
+    private void checkEntryCount(WorkshopManifest manifest, String entryId) {
+        if (manifest.findEntry(entryId).isPresent()) return;
+        if (manifest.stagedEntries().size() >= maxEntries) {
+            throw new StagingLimitException("Session already has " + manifest.stagedEntries().size()
+                    + " staged entries, reaching the " + maxEntries + "-entry limit");
+        }
+    }
+}

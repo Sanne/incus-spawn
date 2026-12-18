@@ -116,16 +116,28 @@ public final class BuildTools {
      * warns about, {@code error} when a build would stop on it (parameters that do not validate),
      * and the tools it reached that no earlier entry had, itself and what it requires.
      */
-    record EntryCheck(int entry, List<Problem> problems, String error, List<ToolSetup> reached) {}
+    public record EntryCheck(int entry, List<Problem> problems, String error, List<ToolSetup> reached) {}
 
     /**
      * Each of {@code imageDef}'s own {@code tools:} entries resolved as a build resolves them, for
-     * {@code isx templates validate}: what a build would only warn about, or stop on, is reported
-     * per entry instead, and an entry that stops resolution does not stop the next.
+     * {@code isx templates validate} and {@code isx workshop}: what a build would only warn about,
+     * or stop on, is reported per entry instead, and an entry that stops resolution does not stop
+     * the next.
      */
-    static List<EntryCheck> checkEntries(ImageDef imageDef, ToolDefLoader toolDefLoader,
-                                         Iterable<ToolSetup> cdiTools) {
-        var configLoader = lazyConfig();
+    public static List<EntryCheck> checkEntries(ImageDef imageDef, ToolDefLoader toolDefLoader,
+                                                Iterable<ToolSetup> cdiTools) {
+        return checkEntries(imageDef, toolDefLoader, cdiTools, lazyConfig());
+    }
+
+    /** {@link #checkEntries(ImageDef, ToolDefLoader, Iterable)} using an already-loaded {@code config}. */
+    public static List<EntryCheck> checkEntries(ImageDef imageDef, ToolDefLoader toolDefLoader,
+                                                Iterable<ToolSetup> cdiTools, SpawnConfig config) {
+        return checkEntries(imageDef, toolDefLoader, cdiTools, () -> config);
+    }
+
+    private static List<EntryCheck> checkEntries(ImageDef imageDef, ToolDefLoader toolDefLoader,
+                                                 Iterable<ToolSetup> cdiTools,
+                                                 java.util.function.Supplier<SpawnConfig> configLoader) {
         var explicit = LayerWrites.of(imageDef, toolDefLoader, cdiTools, configLoader);
         var resolved = new LinkedHashMap<String, ResolvedTool>();
         var explicitlyResolved = new HashSet<String>();
@@ -176,8 +188,8 @@ public final class BuildTools {
      * {@code message}: {@code tool} is the tool it is about, and {@code requiredBy} the tool whose
      * {@code requires} reached it, or null for one the template lists.
      */
-    record Problem(Kind kind, String tool, String requiredBy, String message) {
-        enum Kind { UNKNOWN, FEATURE_GATED, CYCLE, OVERRIDDEN }
+    public record Problem(Kind kind, String tool, String requiredBy, String message) {
+        public enum Kind { UNKNOWN, FEATURE_GATED, CYCLE, OVERRIDDEN }
     }
 
     /**

@@ -128,6 +128,7 @@ Measurements, with the conditions they were taken under, are in [docs/dev/PERFOR
   - Agent Context File
   - Which base image an instance runs
   - Fedora-specific
+  - Workshop staging, destination policy and overlay validation
 - [Instances: branching, configuration and lifecycle](design/instances.md)
   - Container Model
   - System containers vs application containers

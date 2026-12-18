@@ -1243,3 +1243,28 @@ The expected release is never fetched, so doctor and the list work offline; the 
 The base image and package management are Fedora-specific (`dnf`, and the Fedora release the `image:` of `minimal.yaml` names).
 This is intentional — supporting multiple distros adds complexity for a tool primarily targeting developer workstations where Fedora is a common choice.
 The YAML tool system is distro-agnostic in principle (tools can use any shell commands), but the built-in base image setup assumes Fedora.
+
+## Workshop staging, destination policy and overlay validation
+
+A coding agent authoring or refactoring templates in `isx workshop` must not write to `~/.config/incus-spawn/` or `searchPaths` directly, because a trusted template can mount host paths, export local Git history, enable GUI passthrough or grant coordinator control (#3334, #3335).
+Proposals therefore go to a host-side staging store under `~/.local/state/incus-spawn/staging/<session-id>/manifest.json` (`StagingStore`), written through `HostFile` with owner-only permissions and bounded by per-file byte and per-session entry caps.
+The manifest carries session metadata, the session's read-permission tier (`builtin`, `metadata` or `full`), its per-file read allowlist, pending read requests and staged `create`, `edit` and `delete` entries keyed by `(kind, name)`.
+`kind` is modeled from the start so custom YAML tools can share the same store in a later stage.
+
+Every target path is decided on the host by `DestinationPolicy`, never accepted from an agent.
+Template names are checked through `InstanceNames`, and path syntax is refused.
+New templates default to `~/.config/incus-spawn/images/`, or to the directory named by `workshop.templates-dir` in `config.yaml` (`WorkshopConfig`), which is restricted to `~/.config/incus-spawn/images/` or a configured writable `searchPaths` `images/` directory.
+Staging a new template may also target any other configured writable trusted destination directory explicitly, so the agent can place a file in a `searchPaths` Git checkout when asked.
+Edits and deletes resolve to the definition's real source file on disk rather than writing a shadowing copy into `~/.config/incus-spawn/images/`, and record the base file's SHA-256.
+Deleting a built-in template is refused; editing one explicitly marks a user override in `~/.config/incus-spawn/images/`.
+
+Validating a multi-file refactoring (such as extracting a shared parent and reparenting children) one file at a time would reject every child before the parent lands.
+`OverlayValidator` builds a virtual overlay of live trusted definitions (`ImageDef.loadTrusted`) plus the staged entries, then checks the combined graph with `TemplateValidator`, `BuildTools`, `CredentialCheck`, parent-cycle detection, dangling-parent and orphaned-child checks and inherited repo conflict checks.
+For edits it computes a `TemplateReach` delta matched by `(kind, detail)` multiset so host review can spotlight newly added host reach without false positives when list entries shift index.
+
+`StagingApplier` is a separate class from the staging store, destination policy and validator so the workshop MCP server holds no write path to active host directories.
+Before writing or deleting any file, it re-validates the chosen batch or partial subset as an overlay, re-checks path confinement and verifies every recorded base SHA-256 (and file absence for creates and new built-in overrides), refusing cleanly when any host file changed concurrently.
+Writes run in topological order (parents before children) through `HostFile` without following links, and deletes follow in reverse topological order (children before parents) through `HostFile.delete` with an explicit ownership reason.
+What this gives up: workshop sessions cannot mutate project-local `.incus-spawn/` templates, and a concurrent edit on the host requires re-staging instead of merging automatically.
+In return, no unreviewed proposal reaches active host configuration, and partial approvals cannot leave dangling parents or orphaned children on disk.
+
