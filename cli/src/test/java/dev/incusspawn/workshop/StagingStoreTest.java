@@ -190,4 +190,52 @@ class StagingStoreTest {
         Files.writeString(corruptDir.resolve(StagingStore.MANIFEST_FILENAME), "{not-valid-json");
         assertThrows(IOException.class, () -> store.load("corrupt"));
     }
+
+    @Test
+    void capsTheAgentSuppliedReadRequestAndTheAllowlist(@TempDir Path root) throws IOException {
+        var store = new StagingStore(root);
+        store.createSession("caps", ReadTier.METADATA, null, null, null);
+        assertThrows(StagingLimitException.class, () -> store.recordPendingRead("caps", new PendingReadRequest(
+                DefinitionKind.TEMPLATE, "tpl-a", "user", "/p", "r".repeat(StagingStore.MAX_REASON_BYTES + 1), T0)));
+        assertThrows(StagingLimitException.class, () -> store.recordPendingRead("caps", new PendingReadRequest(
+                DefinitionKind.TEMPLATE, "tpl-a", "l".repeat(StagingStore.MAX_LABEL_BYTES + 1), "/p", "why", T0)));
+        assertThrows(StagingLimitException.class, () -> store.recordPendingRead("caps", new PendingReadRequest(
+                DefinitionKind.TEMPLATE, "tpl-a", "user", "/" + "p".repeat(StagingStore.MAX_PATH_BYTES), "why", T0)));
+        assertThrows(StagingLimitException.class, () -> store.approveRead("caps", DefinitionKind.TEMPLATE, "tpl-a",
+                "/" + "p".repeat(StagingStore.MAX_PATH_BYTES)));
+
+        for (int i = 0; i < StagingStore.DEFAULT_MAX_ALLOWED_READS; i++) {
+            store.approveRead("caps", DefinitionKind.TEMPLATE, "tpl-" + i, null);
+        }
+        assertThrows(StagingLimitException.class,
+                () -> store.approveRead("caps", DefinitionKind.TEMPLATE, "tpl-one-more", null));
+        // Approving one already on the list again replaces it, so it is not refused.
+        store.approveRead("caps", DefinitionKind.TEMPLATE, "tpl-0", "/again");
+        assertTrue(store.loadRequired("caps").pendingReadRequests().isEmpty());
+    }
+
+    @Test
+    void concurrentChangesToOneSessionAreAllKept(@TempDir Path root) throws Exception {
+        var store = new StagingStore(root);
+        store.createSession("busy", ReadTier.FULL, null, null, null);
+        int writers = 12;
+        var start = new java.util.concurrent.CountDownLatch(1);
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(writers)) {
+            var futures = new java.util.ArrayList<java.util.concurrent.Future<?>>();
+            for (int i = 0; i < writers; i++) {
+                var name = "tpl-w" + i;
+                futures.add(pool.submit(() -> {
+                    start.await();
+                    store.stageCreate("busy", DefinitionKind.TEMPLATE, name,
+                            new ResolvedTarget(root.resolve("images").resolve(name + ".yaml"), root.resolve("images"),
+                                    Layer.USER, false, null),
+                            "name: " + name + "\nparent: tpl-minimal\n", "w");
+                    return null;
+                }));
+            }
+            start.countDown();
+            for (var f : futures) f.get();
+        }
+        assertEquals(writers, store.loadRequired("busy").stagedEntries().size());
+    }
 }

@@ -8,6 +8,7 @@ import dev.incusspawn.tool.ToolDefValidator;
 import dev.incusspawn.util.HostFile;
 import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.workshop.WorkshopManifest.DefinitionKind;
+import dev.incusspawn.workshop.WorkshopManifest.StagedEntry;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -16,6 +17,8 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -304,6 +307,24 @@ public final class DestinationPolicy {
                 + " is outside configured trusted destinations");
     }
 
+    /**
+     * Refuse {@code entries} when two of them write or delete the same host file: an override of
+     * {@code tpl-java} and a create of {@code java} both land in {@code java.yaml}, and the second
+     * write would fail after the first was made. Paths are compared with their directories'
+     * links resolved.
+     */
+    public static void requireDistinctTargets(Collection<StagedEntry> entries) {
+        var byTarget = new HashMap<Path, StagedEntry>();
+        for (var entry : entries) {
+            var other = byTarget.putIfAbsent(canonicalize(entry.targetPath()), entry);
+            if (other != null && !other.id().equals(entry.id())) {
+                throw new DestinationPolicyException("Staged " + other.operation().wireName() + " of '" + other.name()
+                        + "' and " + entry.operation().wireName() + " of '" + entry.name()
+                        + "' both target " + entry.targetPath() + "; unstage one of them");
+            }
+        }
+    }
+
     /** Compute lowercase hex SHA-256 of {@code bytes}. */
     public static String sha256Hex(byte[] bytes) {
         try {
@@ -326,6 +347,10 @@ public final class DestinationPolicy {
         }
         var sourcePath = Path.of(source).toAbsolutePath().normalize();
         var dest = verifyTargetConfined(kind, sourcePath);
+        if (Files.isSymbolicLink(sourcePath)) {
+            throw new DestinationPolicyException("Cannot " + action + " template '" + name
+                    + "': its source " + sourcePath + " is a symbolic link, which the workshop never writes through");
+        }
         if (Files.isDirectory(sourcePath, LinkOption.NOFOLLOW_LINKS)) {
             throw new DestinationPolicyException("Template source is a directory: " + sourcePath);
         }

@@ -4,6 +4,7 @@ import dev.incusspawn.Environment;
 import dev.incusspawn.OwnDirectory;
 import dev.incusspawn.config.SchemaModeline;
 import dev.incusspawn.util.HostFile;
+import dev.incusspawn.util.HostLock;
 import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.workshop.WorkshopManifest.AllowedRead;
 import dev.incusspawn.workshop.WorkshopManifest.DefinitionKind;
@@ -46,6 +47,21 @@ public final class StagingStore {
 
     /** Maximum number of pending read requests kept per workshop session. */
     public static final int DEFAULT_MAX_PENDING_READS = 64;
+
+    /** Maximum number of definitions on a session's read allowlist. */
+    public static final int DEFAULT_MAX_ALLOWED_READS = 256;
+
+    /** Maximum UTF-8 byte size of an agent-supplied read request's reason (4 KiB). */
+    public static final int MAX_REASON_BYTES = 4 * 1024;
+
+    /** Maximum UTF-8 byte size of a read request's or allowlist entry's path. */
+    public static final int MAX_PATH_BYTES = 4 * 1024;
+
+    /** Maximum UTF-8 byte size of a read request's definition name or layer. */
+    public static final int MAX_LABEL_BYTES = 256;
+
+    /** Directory under the staging root holding one lock file per session. */
+    static final String LOCKS_DIRNAME = ".locks";
 
     static final String MANIFEST_FILENAME = "manifest.json";
 
@@ -178,14 +194,17 @@ public final class StagingStore {
         checkEntryBytes(yaml, name);
         checkSummaryBytes(summary);
 
-        var manifest = loadRequired(sessionId);
-        var id = StagedEntry.idFor(kind, name);
-        checkEntryCount(manifest, id);
-        var now = clock.instant();
-        var entry = new StagedEntry(id, Operation.CREATE, kind, name, target.targetPath(),
-                false, null, yaml, summary, now);
-        writeManifest(manifest.withStagedEntry(entry, now));
-        return entry;
+        return locked(sessionId, () -> {
+            var manifest = loadRequired(sessionId);
+            var id = StagedEntry.idFor(kind, name);
+            checkEntryCount(manifest, id);
+            var now = clock.instant();
+            var entry = new StagedEntry(id, Operation.CREATE, kind, name, target.targetPath(),
+                    false, null, yaml, summary, now);
+            requireDistinctTarget(manifest, entry);
+            writeManifest(manifest.withStagedEntry(entry, now));
+            return entry;
+        });
     }
 
     /** Stage an edit of an existing definition (or a user override of a built-in). */
@@ -203,14 +222,17 @@ public final class StagingStore {
         checkEntryBytes(yaml, name);
         checkSummaryBytes(summary);
 
-        var manifest = loadRequired(sessionId);
-        var id = StagedEntry.idFor(kind, name);
-        checkEntryCount(manifest, id);
-        var now = clock.instant();
-        var entry = new StagedEntry(id, Operation.EDIT, kind, name, target.targetPath(),
-                target.overridesBuiltIn(), target.baseSha256(), yaml, summary, now);
-        writeManifest(manifest.withStagedEntry(entry, now));
-        return entry;
+        return locked(sessionId, () -> {
+            var manifest = loadRequired(sessionId);
+            var id = StagedEntry.idFor(kind, name);
+            checkEntryCount(manifest, id);
+            var now = clock.instant();
+            var entry = new StagedEntry(id, Operation.EDIT, kind, name, target.targetPath(),
+                    target.overridesBuiltIn(), target.baseSha256(), yaml, summary, now);
+            requireDistinctTarget(manifest, entry);
+            writeManifest(manifest.withStagedEntry(entry, now));
+            return entry;
+        });
     }
 
     /** Stage deletion of an existing non-built-in definition. */
@@ -223,44 +245,56 @@ public final class StagingStore {
         }
         checkSummaryBytes(summary);
 
-        var manifest = loadRequired(sessionId);
-        var id = StagedEntry.idFor(kind, name);
-        checkEntryCount(manifest, id);
-        var now = clock.instant();
-        var entry = new StagedEntry(id, Operation.DELETE, kind, name, target.targetPath(),
-                false, target.baseSha256(), null, summary, now);
-        writeManifest(manifest.withStagedEntry(entry, now));
-        return entry;
+        return locked(sessionId, () -> {
+            var manifest = loadRequired(sessionId);
+            var id = StagedEntry.idFor(kind, name);
+            checkEntryCount(manifest, id);
+            var now = clock.instant();
+            var entry = new StagedEntry(id, Operation.DELETE, kind, name, target.targetPath(),
+                    false, target.baseSha256(), null, summary, now);
+            requireDistinctTarget(manifest, entry);
+            writeManifest(manifest.withStagedEntry(entry, now));
+            return entry;
+        });
     }
 
     /** Replace the candidate YAML of an existing staged create or edit (for host review {@code $EDITOR} edits). */
     public StagedEntry updateCandidateYaml(String sessionId, String entryId, String newYaml) throws IOException {
-        var manifest = loadRequired(sessionId);
-        var existing = manifest.findEntry(entryId)
-                .orElseThrow(() -> new IllegalArgumentException("No staged entry with ID: " + entryId));
-        if (existing.operation() == Operation.DELETE) {
-            throw new IllegalArgumentException("Cannot edit YAML of a staged delete: " + entryId);
-        }
-        var yaml = requireNonNullYaml(newYaml);
-        checkEntryBytes(yaml, existing.name());
-        var now = clock.instant();
-        var updated = new StagedEntry(existing.id(), existing.operation(), existing.kind(), existing.name(),
-                existing.targetPath(), existing.overridesBuiltIn(), existing.baseSha256(),
-                yaml, existing.summary(), now);
-        writeManifest(manifest.withStagedEntry(updated, now));
-        return updated;
+        return locked(sessionId, () -> {
+            var manifest = loadRequired(sessionId);
+            var existing = manifest.findEntry(entryId)
+                    .orElseThrow(() -> new IllegalArgumentException("No staged entry with ID: " + entryId));
+            if (existing.operation() == Operation.DELETE) {
+                throw new IllegalArgumentException("Cannot edit YAML of a staged delete: " + entryId);
+            }
+            var yaml = requireNonNullYaml(newYaml);
+            checkEntryBytes(yaml, existing.name());
+            var now = clock.instant();
+            var updated = new StagedEntry(existing.id(), existing.operation(), existing.kind(), existing.name(),
+                    existing.targetPath(), existing.overridesBuiltIn(), existing.baseSha256(),
+                    yaml, existing.summary(), now);
+            writeManifest(manifest.withStagedEntry(updated, now));
+            return updated;
+        });
     }
 
     /** Remove one staged entry by ID. Returns true if an entry was removed. */
     public boolean unstage(String sessionId, String entryId) throws IOException {
-        var manifest = loadRequired(sessionId);
-        if (manifest.findEntry(entryId).isEmpty()) return false;
-        writeManifest(manifest.withoutStagedEntry(entryId, clock.instant()));
-        return true;
+        return locked(sessionId, () -> {
+            var manifest = loadRequired(sessionId);
+            if (manifest.findEntry(entryId).isEmpty()) return false;
+            writeManifest(manifest.withoutStagedEntry(entryId, clock.instant()));
+            return true;
+        });
     }
 
     /** Remove entries that have already been applied to disk. */
     public WorkshopManifest removeAppliedEntries(String sessionId, Collection<String> appliedIds) throws IOException {
+        return locked(sessionId, () -> removeAppliedEntriesLocked(sessionId, appliedIds));
+    }
+
+    /** {@link #removeAppliedEntries} for a caller already holding {@link #lock}. */
+    WorkshopManifest removeAppliedEntriesLocked(String sessionId, Collection<String> appliedIds) throws IOException {
         var manifest = loadRequired(sessionId);
         var updated = manifest.withoutStagedEntries(appliedIds, clock.instant());
         writeManifest(updated);
@@ -270,46 +304,92 @@ public final class StagingStore {
     /** Record a pending read request when the agent requests a definition outside its grant. */
     public WorkshopManifest recordPendingRead(String sessionId, PendingReadRequest request) throws IOException {
         Objects.requireNonNull(request, "request");
-        var manifest = loadRequired(sessionId);
-        var replacing = manifest.pendingReadRequests().stream()
-                .anyMatch(p -> p.kind() == request.kind() && p.name().equals(request.name()));
-        if (!replacing && manifest.pendingReadRequests().size() >= DEFAULT_MAX_PENDING_READS) {
-            throw new StagingLimitException("Pending read request limit reached (" + DEFAULT_MAX_PENDING_READS + ")");
-        }
-        var updated = manifest.withPendingReadRequest(request, clock.instant());
-        writeManifest(updated);
-        return updated;
+        checkBytes("read request name", request.name(), MAX_LABEL_BYTES);
+        checkBytes("read request layer", request.layer(), MAX_LABEL_BYTES);
+        checkBytes("read request path", request.path(), MAX_PATH_BYTES);
+        checkBytes("read request reason", request.reason(), MAX_REASON_BYTES);
+        return locked(sessionId, () -> {
+            var manifest = loadRequired(sessionId);
+            var replacing = manifest.pendingReadRequests().stream()
+                    .anyMatch(p -> p.kind() == request.kind() && p.name().equals(request.name()));
+            if (!replacing && manifest.pendingReadRequests().size() >= DEFAULT_MAX_PENDING_READS) {
+                throw new StagingLimitException("Pending read request limit reached (" + DEFAULT_MAX_PENDING_READS + ")");
+            }
+            var updated = manifest.withPendingReadRequest(request, clock.instant());
+            writeManifest(updated);
+            return updated;
+        });
     }
 
     /** Approve reading one definition and add it to the session's per-file allowlist. */
     public WorkshopManifest approveRead(String sessionId, DefinitionKind kind, String name, String path) throws IOException {
-        var manifest = loadRequired(sessionId);
-        var updated = manifest.withAllowedRead(new AllowedRead(kind, name, path), clock.instant());
-        writeManifest(updated);
-        return updated;
+        checkBytes("allowed read name", name, MAX_LABEL_BYTES);
+        checkBytes("allowed read path", path, MAX_PATH_BYTES);
+        return locked(sessionId, () -> {
+            var manifest = loadRequired(sessionId);
+            var replacing = manifest.readAllowlist().stream()
+                    .anyMatch(a -> a.kind() == kind && a.name().equals(name));
+            if (!replacing && manifest.readAllowlist().size() >= DEFAULT_MAX_ALLOWED_READS) {
+                throw new StagingLimitException("Read allowlist limit reached (" + DEFAULT_MAX_ALLOWED_READS + ")");
+            }
+            var updated = manifest.withAllowedRead(new AllowedRead(kind, name, path), clock.instant());
+            writeManifest(updated);
+            return updated;
+        });
     }
 
     /** Deny and remove a pending read request. */
     public WorkshopManifest denyRead(String sessionId, DefinitionKind kind, String name) throws IOException {
-        var manifest = loadRequired(sessionId);
-        var updated = manifest.withoutPendingReadRequest(kind, name, clock.instant());
-        writeManifest(updated);
-        return updated;
+        return locked(sessionId, () -> {
+            var manifest = loadRequired(sessionId);
+            var updated = manifest.withoutPendingReadRequest(kind, name, clock.instant());
+            writeManifest(updated);
+            return updated;
+        });
     }
 
     /** Update the session's read permission tier. */
     public WorkshopManifest setReadTier(String sessionId, ReadTier tier) throws IOException {
         Objects.requireNonNull(tier, "tier");
-        var manifest = loadRequired(sessionId);
-        var updated = manifest.withReadTier(tier, clock.instant());
-        writeManifest(updated);
-        return updated;
+        return locked(sessionId, () -> {
+            var manifest = loadRequired(sessionId);
+            var updated = manifest.withReadTier(tier, clock.instant());
+            writeManifest(updated);
+            return updated;
+        });
     }
 
     /** Delete the entire session staging directory and its manifest through {@link HostFile#delete}. */
     public void discardSession(String sessionId) throws IOException {
         var dir = sessionDir(sessionId);
-        HostFile.delete(dir).under(stagingRoot).tree();
+        try (var ignored = lock(sessionId)) {
+            HostFile.delete(dir).under(stagingRoot).tree();
+        }
+    }
+
+    /** One load, change and write of a session's manifest, run while {@link #lock} is held. */
+    @FunctionalInterface
+    interface ManifestChange<T> {
+        T run() throws IOException;
+    }
+
+    /**
+     * Take the session's lock, held across one load, change and write of its manifest, so the
+     * workshop MCP server staging and the host reviewer applying or approving never each write
+     * their own next version over the other's. Not reentrant: a holder calls only the
+     * {@code ...Locked} forms.
+     */
+    HostLock lock(String sessionId) throws IOException {
+        validateSessionId(sessionId);
+        var locks = OwnDirectory.create(stagingRoot.resolve(LOCKS_DIRNAME));
+        return HostLock.acquire(locks.resolve(sessionId + ".lock"),
+                "changing workshop session " + sessionId, waiting -> {});
+    }
+
+    private <T> T locked(String sessionId, ManifestChange<T> change) throws IOException {
+        try (var ignored = lock(sessionId)) {
+            return change.run();
+        }
     }
 
     private void writeManifest(WorkshopManifest manifest) throws IOException {
@@ -342,12 +422,25 @@ public final class StagingStore {
     }
 
     private static void checkSummaryBytes(String summary) {
-        if (summary == null) return;
-        int bytes = summary.getBytes(StandardCharsets.UTF_8).length;
-        if (bytes > DEFAULT_MAX_SUMMARY_BYTES) {
-            throw new StagingLimitException("Staged summary is " + bytes
-                    + " bytes, exceeding the " + DEFAULT_MAX_SUMMARY_BYTES + "-byte limit");
+        checkBytes("Staged summary", summary, DEFAULT_MAX_SUMMARY_BYTES);
+    }
+
+    private static void checkBytes(String what, String value, int max) {
+        if (value == null) return;
+        int bytes = value.getBytes(StandardCharsets.UTF_8).length;
+        if (bytes > max) {
+            throw new StagingLimitException(what + " is " + bytes + " bytes, exceeding the " + max + "-byte limit");
         }
+    }
+
+    /** Refuse an entry whose target file another staged entry already writes or deletes. */
+    private static void requireDistinctTarget(WorkshopManifest manifest, StagedEntry entry) {
+        var others = new java.util.ArrayList<StagedEntry>(manifest.stagedEntries().size() + 1);
+        for (var other : manifest.stagedEntries()) {
+            if (!other.id().equals(entry.id())) others.add(other);
+        }
+        others.add(entry);
+        DestinationPolicy.requireDistinctTargets(others);
     }
 
     private void checkEntryCount(WorkshopManifest manifest, String entryId) {

@@ -196,4 +196,36 @@ class DestinationPolicyTest {
         assertNotNull(ok);
         assertEquals(Layer.USER, ok.layer());
     }
+
+    @Test
+    void refusesASymlinkedSourceAndTwoStagedEntriesSharingAFile(@TempDir Path tmp) throws IOException {
+        var searchRoot = tmp.resolve("git-templates");
+        var searchImages = searchRoot.resolve("images");
+        Files.createDirectories(searchImages);
+        var realFile = tmp.resolve("elsewhere.yaml");
+        Files.writeString(realFile, "name: tpl-linked\nparent: tpl-minimal\n");
+        Files.createSymbolicLink(searchImages.resolve("tpl-linked.yaml"), realFile);
+
+        var config = new SpawnConfig();
+        config.setSearchPaths(List.of(searchRoot.toString()));
+        var policy = DestinationPolicy.of(config);
+        var live = ImageDef.loadTrusted(config.getSearchPaths(), ignored -> {});
+        assertTrue(live.containsKey("tpl-linked"));
+        assertThrows(DestinationPolicyException.class,
+                () -> policy.resolveEdit(DefinitionKind.TEMPLATE, "tpl-linked", live));
+        assertThrows(DestinationPolicyException.class,
+                () -> policy.resolveDelete(DefinitionKind.TEMPLATE, "tpl-linked", live));
+
+        // An override of tpl-java and a create of java both write java.yaml: the second is refused at staging.
+        var store = new StagingStore(tmp.resolve("staging"));
+        store.createSession("dup", WorkshopManifest.ReadTier.FULL, null, null, null);
+        store.stageEdit("dup", DefinitionKind.TEMPLATE, "tpl-java",
+                policy.resolveEdit(DefinitionKind.TEMPLATE, "tpl-java", live),
+                "name: tpl-java\nparent: tpl-dev\n", "override");
+        var create = policy.resolveCreate(DefinitionKind.TEMPLATE, "java", null, live);
+        assertEquals(ImageDef.userImagesDir().resolve("java.yaml"), create.targetPath());
+        assertThrows(DestinationPolicyException.class, () -> store.stageCreate("dup", DefinitionKind.TEMPLATE,
+                "java", create, "name: java\nparent: tpl-minimal\n", "create"));
+        assertEquals(1, store.loadRequired("dup").stagedEntries().size());
+    }
 }

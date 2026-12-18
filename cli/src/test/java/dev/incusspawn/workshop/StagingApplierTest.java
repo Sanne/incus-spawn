@@ -6,6 +6,8 @@ import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.tool.ToolDefLoader;
 import dev.incusspawn.workshop.StagingApplier.ApplyResult;
 import dev.incusspawn.workshop.WorkshopManifest.DefinitionKind;
+import dev.incusspawn.workshop.WorkshopManifest.Operation;
+import dev.incusspawn.workshop.WorkshopManifest.StagedEntry;
 import dev.incusspawn.workshop.WorkshopManifest.ReadTier;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -19,6 +21,8 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @ExtendWith(IsolatedHome.class)
@@ -246,5 +250,163 @@ class StagingApplierTest {
         // Re-applying the same override now detects that java.yaml already exists on the host.
         var second = StagingApplier.applyAll(store.loadRequired("override"), policy, live, config, tools, ToolDefLoader.CDI_TOOLS);
         assertInstanceOf(ApplyResult.Conflict.class, second);
+    }
+
+    @Test
+    void aWriteFailingPartwayUndoesEveryEarlierChangeAndKeepsTheSession(@TempDir Path tmp) throws IOException {
+        var fixture = PartialFixture.make(tmp);
+        // The delete runs last, after the create and the edit, and fails.
+        var disk = new FailingDisk(StagingApplier.HOST_DISK, Operation.DELETE, false);
+
+        var failure = assertThrows(StagingApplier.PartialApplyException.class, () -> StagingApplier.applyAndCommit(
+                fixture.store, "partial", fixture.ids(), fixture.policy, fixture.live, fixture.config, fixture.tools,
+                ToolDefLoader.CDI_TOOLS, disk));
+        assertEquals("tpl-old", failure.failed().name());
+        assertTrue(failure.leftOnDisk().isEmpty(), () -> "left on disk: " + failure.leftOnDisk());
+
+        // The host is as it was: no new parent, the child's original content, the old file still there.
+        assertFalse(Files.exists(fixture.parentFile));
+        assertEquals(PartialFixture.CHILD_YAML, Files.readString(fixture.childFile));
+        assertEquals(PartialFixture.OLD_YAML, Files.readString(fixture.oldFile));
+        assertEquals(3, fixture.store.loadRequired("partial").stagedEntries().size());
+
+        // So a retry is not refused by a conflict with the earlier attempt, and applies everything.
+        var retry = StagingApplier.applyAndCommit(fixture.store, "partial", fixture.ids(), fixture.policy,
+                fixture.live, fixture.config, fixture.tools, ToolDefLoader.CDI_TOOLS);
+        assertEquals(3, assertInstanceOf(ApplyResult.Applied.class, retry).changes().size());
+        assertTrue(Files.exists(fixture.parentFile));
+        assertFalse(Files.exists(fixture.oldFile));
+        assertTrue(fixture.store.loadRequired("partial").stagedEntries().isEmpty());
+    }
+
+    @Test
+    void aChangeThatCannotBeUndoneLeavesTheSession(@TempDir Path tmp) throws IOException {
+        var fixture = PartialFixture.make(tmp);
+        // The edit, second, fails, and so does undoing the create before it.
+        var disk = new FailingDisk(StagingApplier.HOST_DISK, Operation.EDIT, true);
+
+        var failure = assertThrows(StagingApplier.PartialApplyException.class, () -> StagingApplier.applyAndCommit(
+                fixture.store, "partial", fixture.ids(), fixture.policy, fixture.live, fixture.config, fixture.tools,
+                ToolDefLoader.CDI_TOOLS, disk));
+        assertEquals("tpl-kid", failure.failed().name());
+        assertEquals(List.of("tpl-base"), failure.leftOnDisk().stream().map(c -> c.entry().name()).toList());
+
+        assertTrue(Files.exists(fixture.parentFile));
+        assertEquals(PartialFixture.CHILD_YAML, Files.readString(fixture.childFile));
+        var remaining = fixture.store.loadRequired("partial").stagedEntries().stream()
+                .map(e -> e.name()).toList();
+        assertEquals(List.of("tpl-kid", "tpl-old"), remaining);
+    }
+
+    @Test
+    void failingToRecordTheAppliedChangesUndoesThem(@TempDir Path tmp) throws IOException {
+        var fixture = PartialFixture.make(tmp);
+        var failure = assertThrows(StagingApplier.PartialApplyException.class, () -> StagingApplier.applySubset(
+                fixture.store.loadRequired("partial"), fixture.ids(), fixture.policy, fixture.live, fixture.config,
+                fixture.tools, ToolDefLoader.CDI_TOOLS, StagingApplier.HOST_DISK,
+                applied -> { throw new IOException("No space left on device"); }));
+        assertNull(failure.failed());
+        assertTrue(failure.leftOnDisk().isEmpty());
+        assertFalse(Files.exists(fixture.parentFile));
+        assertEquals(PartialFixture.CHILD_YAML, Files.readString(fixture.childFile));
+        assertEquals(PartialFixture.OLD_YAML, Files.readString(fixture.oldFile));
+    }
+
+    @Test
+    void twoEntriesWritingOneFileAreRefusedBeforeAnyWrite(@TempDir Path tmp) throws IOException {
+        var config = new SpawnConfig();
+        var live = ImageDef.loadTrusted(List.of(), ignored -> {});
+        var policy = DestinationPolicy.of(config);
+        var tools = ToolDefLoader.withoutProjectTools(List.of()).withoutReportingWarnings();
+        var userImages = ImageDef.userImagesDir();
+        var t0 = java.time.Instant.parse("2026-12-18T12:00:00Z");
+        // A session written before staging refused this: an override of tpl-java and a create of
+        // java both land in java.yaml.
+        var override = new StagedEntry(StagedEntry.idFor(DefinitionKind.TEMPLATE, "tpl-java"), Operation.EDIT,
+                DefinitionKind.TEMPLATE, "tpl-java", userImages.resolve("java.yaml"), true, null,
+                "name: tpl-java\nparent: tpl-dev\n", "override", t0);
+        var create = new StagedEntry(StagedEntry.idFor(DefinitionKind.TEMPLATE, "java"), Operation.CREATE,
+                DefinitionKind.TEMPLATE, "java", userImages.resolve("java.yaml"), false, null,
+                "name: java\nparent: tpl-minimal\n", "create", t0);
+        var manifest = WorkshopManifest.create("dup", ReadTier.FULL, null, null, null, t0)
+                .withStagedEntry(override, t0).withStagedEntry(create, t0);
+
+        assertThrows(DestinationPolicy.DestinationPolicyException.class,
+                () -> StagingApplier.applyAll(manifest, policy, live, config, tools, ToolDefLoader.CDI_TOOLS));
+        assertFalse(Files.exists(userImages.resolve("java.yaml")));
+    }
+
+    /** A create of a parent, an edit moving a child onto it and a delete, staged in one session. */
+    private record PartialFixture(StagingStore store, DestinationPolicy policy, java.util.Map<String, ImageDef> live,
+                                  SpawnConfig config, ToolDefLoader tools, Path parentFile, Path childFile, Path oldFile) {
+        static final String CHILD_YAML = "name: tpl-kid\nparent: tpl-minimal\n";
+        static final String OLD_YAML = "name: tpl-old\nparent: tpl-minimal\n";
+
+        static PartialFixture make(Path tmp) throws IOException {
+            var userImages = ImageDef.userImagesDir();
+            Files.createDirectories(userImages);
+            var childFile = userImages.resolve("tpl-kid.yaml");
+            var oldFile = userImages.resolve("tpl-old.yaml");
+            Files.writeString(childFile, CHILD_YAML);
+            Files.writeString(oldFile, OLD_YAML);
+
+            var config = new SpawnConfig();
+            var live = ImageDef.loadTrusted(List.of(), ignored -> {});
+            var policy = DestinationPolicy.of(config);
+            var tools = ToolDefLoader.withoutProjectTools(List.of()).withoutReportingWarnings();
+            var store = new StagingStore(tmp.resolve("staging"));
+            store.createSession("partial", ReadTier.FULL, null, null, null);
+            store.stageCreate("partial", DefinitionKind.TEMPLATE, "tpl-base",
+                    policy.resolveCreate(DefinitionKind.TEMPLATE, "tpl-base", null, live),
+                    "name: tpl-base\nparent: tpl-minimal\n", "new parent");
+            store.stageEdit("partial", DefinitionKind.TEMPLATE, "tpl-kid",
+                    policy.resolveEdit(DefinitionKind.TEMPLATE, "tpl-kid", live),
+                    "name: tpl-kid\nparent: tpl-base\n", "move onto the new parent");
+            store.stageDelete("partial", DefinitionKind.TEMPLATE, "tpl-old",
+                    policy.resolveDelete(DefinitionKind.TEMPLATE, "tpl-old", live), "remove");
+            return new PartialFixture(store, policy, live, config, tools,
+                    userImages.resolve("tpl-base.yaml"), childFile, oldFile);
+        }
+
+        List<String> ids() throws IOException {
+            return store.loadRequired("partial").stagedEntries().stream().map(StagedEntry::id).toList();
+        }
+    }
+
+    /** The host's disk, failing the first operation of one kind, and optionally every undo of a create. */
+    private static final class FailingDisk implements StagingApplier.Disk {
+        private final StagingApplier.Disk real;
+        private final Operation failing;
+        private final boolean failUndoOfCreate;
+
+        FailingDisk(StagingApplier.Disk real, Operation failing, boolean failUndoOfCreate) {
+            this.real = real;
+            this.failing = failing;
+            this.failUndoOfCreate = failUndoOfCreate;
+        }
+
+        @Override
+        public boolean createOnce(Path target, byte[] content) throws IOException {
+            if (failing == Operation.CREATE) throw new IOException("disk full");
+            return real.createOnce(target, content);
+        }
+
+        @Override
+        public void replace(Path target, byte[] content) throws IOException {
+            if (failing == Operation.EDIT) throw new IOException("disk full");
+            real.replace(target, content);
+        }
+
+        @Override
+        public void delete(Path target, String why, dev.incusspawn.util.HostFile.Seen seen) throws IOException {
+            if (failing == Operation.DELETE) throw new IOException("read-only file system");
+            real.delete(target, why, seen);
+        }
+
+        @Override
+        public void deleteCreated(Path target) throws IOException {
+            if (failUndoOfCreate) throw new IOException("read-only file system");
+            real.deleteCreated(target);
+        }
     }
 }
