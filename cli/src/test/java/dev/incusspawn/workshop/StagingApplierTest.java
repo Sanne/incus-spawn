@@ -16,6 +16,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -260,13 +261,14 @@ class StagingApplierTest {
 
         var failure = assertThrows(StagingApplier.PartialApplyException.class, () -> StagingApplier.applyAndCommit(
                 fixture.store, "partial", fixture.ids(), fixture.policy, fixture.live, fixture.config, fixture.tools,
-                ToolDefLoader.CDI_TOOLS, disk));
+                ToolDefLoader.CDI_TOOLS, disk, fixture.store::removeAppliedEntriesLocked));
         assertEquals("tpl-old", failure.failed().name());
         assertTrue(failure.leftOnDisk().isEmpty(), () -> "left on disk: " + failure.leftOnDisk());
 
         // The host is as it was: no new parent, the child's original content, the old file still there.
         assertFalse(Files.exists(fixture.parentFile));
         assertEquals(PartialFixture.CHILD_YAML, Files.readString(fixture.childFile));
+        assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(fixture.childFile)));
         assertEquals(PartialFixture.OLD_YAML, Files.readString(fixture.oldFile));
         assertEquals(3, fixture.store.loadRequired("partial").stagedEntries().size());
 
@@ -277,6 +279,8 @@ class StagingApplierTest {
         assertTrue(Files.exists(fixture.parentFile));
         assertFalse(Files.exists(fixture.oldFile));
         assertTrue(fixture.store.loadRequired("partial").stagedEntries().isEmpty());
+        // An approved edit does not widen who can read the file it rewrites.
+        assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(fixture.childFile)));
     }
 
     @Test
@@ -287,7 +291,7 @@ class StagingApplierTest {
 
         var failure = assertThrows(StagingApplier.PartialApplyException.class, () -> StagingApplier.applyAndCommit(
                 fixture.store, "partial", fixture.ids(), fixture.policy, fixture.live, fixture.config, fixture.tools,
-                ToolDefLoader.CDI_TOOLS, disk));
+                ToolDefLoader.CDI_TOOLS, disk, fixture.store::removeAppliedEntriesLocked));
         assertEquals("tpl-kid", failure.failed().name());
         assertEquals(List.of("tpl-base"), failure.leftOnDisk().stream().map(c -> c.entry().name()).toList());
 
@@ -304,12 +308,75 @@ class StagingApplierTest {
         var failure = assertThrows(StagingApplier.PartialApplyException.class, () -> StagingApplier.applySubset(
                 fixture.store.loadRequired("partial"), fixture.ids(), fixture.policy, fixture.live, fixture.config,
                 fixture.tools, ToolDefLoader.CDI_TOOLS, StagingApplier.HOST_DISK,
-                applied -> { throw new IOException("No space left on device"); }));
+                applied -> {
+                    throw new IOException("No space left on device");
+                }));
         assertNull(failure.failed());
         assertTrue(failure.leftOnDisk().isEmpty());
         assertFalse(Files.exists(fixture.parentFile));
         assertEquals(PartialFixture.CHILD_YAML, Files.readString(fixture.childFile));
         assertEquals(PartialFixture.OLD_YAML, Files.readString(fixture.oldFile));
+    }
+
+    @Test
+    void aFileAnotherProcessCreatedIsNeverUndone(@TempDir Path tmp) throws IOException {
+        var fixture = PartialFixture.make(tmp);
+        var theirs = fixture.store.loadRequired("partial").findEntry("template:tpl-base").orElseThrow()
+                .candidateYaml().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        // Another process makes tpl-base.yaml, with the very bytes staged, just before this apply's create.
+        var disk = new DelegatingDisk(StagingApplier.HOST_DISK) {
+            @Override
+            public boolean createOnce(Path target, byte[] content, boolean ownerOnly) throws IOException {
+                if (target.equals(fixture.parentFile)) StagingApplier.HOST_DISK.createOnce(target, theirs, false);
+                return super.createOnce(target, content, ownerOnly);
+            }
+        };
+        var failure = assertThrows(StagingApplier.PartialApplyException.class, () -> StagingApplier.applyAndCommit(
+                fixture.store, "partial", fixture.ids(), fixture.policy, fixture.live, fixture.config, fixture.tools,
+                ToolDefLoader.CDI_TOOLS, disk, fixture.store::removeAppliedEntriesLocked));
+        assertEquals("tpl-base", failure.failed().name());
+        assertTrue(failure.leftOnDisk().isEmpty());
+        assertTrue(Files.exists(fixture.parentFile), "the other process's file is kept");
+        assertEquals(3, fixture.store.loadRequired("partial").stagedEntries().size());
+    }
+
+    @Test
+    void anEditorSaveDuringTheApplyIsNotOverwritten(@TempDir Path tmp) throws IOException {
+        var fixture = PartialFixture.make(tmp);
+        var saved = "name: tpl-kid\nparent: tpl-minimal\ndescription: saved in an editor\n";
+        // The create of tpl-base runs first; the child is saved in an editor while it syncs.
+        var disk = new DelegatingDisk(StagingApplier.HOST_DISK) {
+            @Override
+            public boolean createOnce(Path target, byte[] content, boolean ownerOnly) throws IOException {
+                var made = super.createOnce(target, content, ownerOnly);
+                if (target.equals(fixture.parentFile)) Files.writeString(fixture.childFile, saved);
+                return made;
+            }
+        };
+        var failure = assertThrows(StagingApplier.PartialApplyException.class, () -> StagingApplier.applyAndCommit(
+                fixture.store, "partial", fixture.ids(), fixture.policy, fixture.live, fixture.config, fixture.tools,
+                ToolDefLoader.CDI_TOOLS, disk, fixture.store::removeAppliedEntriesLocked));
+        assertEquals("tpl-kid", failure.failed().name());
+        assertTrue(failure.leftOnDisk().isEmpty());
+        assertEquals(saved, Files.readString(fixture.childFile));
+        assertFalse(Files.exists(fixture.parentFile));
+    }
+
+    @Test
+    void aSessionSaveThatFailsAfterItLandedKeepsTheAppliedFiles(@TempDir Path tmp) throws IOException {
+        var fixture = PartialFixture.make(tmp);
+        var outcome = StagingApplier.applyAndCommit(fixture.store, "partial", fixture.ids(), fixture.policy,
+                fixture.live, fixture.config, fixture.tools, ToolDefLoader.CDI_TOOLS, StagingApplier.HOST_DISK,
+                (session, ids) -> {
+                    fixture.store.removeAppliedEntriesLocked(session, ids);
+                    throw new IOException("Input/output error syncing the directory");
+                });
+        var applied = assertInstanceOf(ApplyResult.Applied.class, outcome);
+        assertEquals(3, applied.changes().size());
+        assertTrue(applied.warning().contains("Input/output error"), applied.warning());
+        assertTrue(Files.exists(fixture.parentFile));
+        assertFalse(Files.exists(fixture.oldFile));
+        assertTrue(fixture.store.loadRequired("partial").stagedEntries().isEmpty());
     }
 
     @Test
@@ -348,6 +415,7 @@ class StagingApplierTest {
             var childFile = userImages.resolve("tpl-kid.yaml");
             var oldFile = userImages.resolve("tpl-old.yaml");
             Files.writeString(childFile, CHILD_YAML);
+            Files.setPosixFilePermissions(childFile, PosixFilePermissions.fromString("rw-------"));
             Files.writeString(oldFile, OLD_YAML);
 
             var config = new SpawnConfig();
@@ -373,6 +441,35 @@ class StagingApplierTest {
         }
     }
 
+    /** A disk that passes every operation on; a test overrides the one it changes. */
+    private static class DelegatingDisk implements StagingApplier.Disk {
+        private final StagingApplier.Disk real;
+
+        DelegatingDisk(StagingApplier.Disk real) {
+            this.real = real;
+        }
+
+        @Override
+        public boolean createOnce(Path target, byte[] content, boolean ownerOnly) throws IOException {
+            return real.createOnce(target, content, ownerOnly);
+        }
+
+        @Override
+        public void replace(Path target, byte[] content, boolean ownerOnly) throws IOException {
+            real.replace(target, content, ownerOnly);
+        }
+
+        @Override
+        public void delete(Path target, String why, dev.incusspawn.util.HostFile.Seen seen) throws IOException {
+            real.delete(target, why, seen);
+        }
+
+        @Override
+        public void deleteCreated(Path target) throws IOException {
+            real.deleteCreated(target);
+        }
+    }
+
     /** The host's disk, failing the first operation of one kind, and optionally every undo of a create. */
     private static final class FailingDisk implements StagingApplier.Disk {
         private final StagingApplier.Disk real;
@@ -386,15 +483,15 @@ class StagingApplierTest {
         }
 
         @Override
-        public boolean createOnce(Path target, byte[] content) throws IOException {
+        public boolean createOnce(Path target, byte[] content, boolean ownerOnly) throws IOException {
             if (failing == Operation.CREATE) throw new IOException("disk full");
-            return real.createOnce(target, content);
+            return real.createOnce(target, content, ownerOnly);
         }
 
         @Override
-        public void replace(Path target, byte[] content) throws IOException {
+        public void replace(Path target, byte[] content, boolean ownerOnly) throws IOException {
             if (failing == Operation.EDIT) throw new IOException("disk full");
-            real.replace(target, content);
+            real.replace(target, content, ownerOnly);
         }
 
         @Override

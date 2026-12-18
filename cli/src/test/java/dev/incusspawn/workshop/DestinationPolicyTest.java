@@ -228,4 +228,22 @@ class DestinationPolicyTest {
                 "java", create, "name: java\nparent: tpl-minimal\n", "create"));
         assertEquals(1, store.loadRequired("dup").stagedEntries().size());
     }
+
+    @Test
+    void aSearchPathWhoseImagesLinkIntoTheConfigDirectoryIsNotADestination(@TempDir Path tmp) throws IOException {
+        var configDir = dev.incusspawn.Environment.configDir();
+        Files.createDirectories(configDir);
+        var searchRoot = tmp.resolve("checkout");
+        Files.createDirectories(searchRoot);
+        Files.createSymbolicLink(searchRoot.resolve("images"), configDir);
+
+        var config = new SpawnConfig();
+        config.setSearchPaths(List.of(searchRoot.toString()));
+        var policy = DestinationPolicy.of(config);
+        assertEquals(1, policy.trustedDestinations(DefinitionKind.TEMPLATE).size());
+        assertThrows(DestinationPolicyException.class,
+                () -> policy.verifyTargetConfined(DefinitionKind.TEMPLATE, searchRoot.resolve("images/config.yaml")));
+        assertThrows(DestinationPolicyException.class,
+                () -> policy.resolveDestination(DefinitionKind.TEMPLATE, searchRoot.resolve("images").toString()));
+    }
 }

@@ -299,22 +299,6 @@ public final class Environment {
         return home().resolve(".local/state/incus-spawn/staging");
     }
 
-    /**
-     * Staging directory for one {@code isx workshop} session, refusing any session ID that could
-     * escape {@link #stagingDir()}.
-     */
-    public static Path stagingSessionDir(String sessionId) {
-        if (sessionId == null || !STAGING_SESSION_ID.matcher(sessionId).matches()) {
-            throw new IllegalArgumentException("Invalid workshop session ID: " + sessionId);
-        }
-        var root = stagingDir().toAbsolutePath().normalize();
-        var sessionDir = root.resolve(sessionId).normalize();
-        if (!sessionDir.startsWith(root) || !root.equals(sessionDir.getParent())) {
-            throw new IllegalArgumentException("Workshop session ID escapes staging directory: " + sessionId);
-        }
-        return sessionDir;
-    }
-
     /** {@code <name>.log} in {@code subdir} of the state directory, refusing a name that escapes it. */
     private static Path stateLogFile(String subdir, String what, String name) {
         var dir = home().resolve(".local/state/incus-spawn").resolve(subdir);
