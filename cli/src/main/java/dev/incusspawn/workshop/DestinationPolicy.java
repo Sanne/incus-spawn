@@ -1,0 +1,425 @@
+package dev.incusspawn.workshop;
+
+import dev.incusspawn.config.HostResourceSetup;
+import dev.incusspawn.config.ImageDef;
+import dev.incusspawn.config.SpawnConfig;
+import dev.incusspawn.incus.InstanceNames;
+import dev.incusspawn.tool.ToolDefValidator;
+import dev.incusspawn.util.HostFile;
+import dev.incusspawn.util.OutputFormat;
+import dev.incusspawn.workshop.WorkshopManifest.DefinitionKind;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+/**
+ * Host destination policy for {@code isx workshop} (#3335): determines where new, edited and
+ * deleted definitions may land and refuses any path outside configured trusted directories.
+ *
+ * <p>Trusted destinations for templates are {@code ~/.config/incus-spawn/images/} and the
+ * {@code images/} subdirectory of each configured {@code searchPaths} entry. Project-local
+ * {@code .incus-spawn/} directories and arbitrary agent-supplied paths are never trusted
+ * destinations.
+ */
+public final class DestinationPolicy {
+
+    /** Which trusted layer a destination directory belongs to. */
+    public enum Layer {
+        USER,
+        SEARCH_PATH
+    }
+
+    /** One configured trusted destination directory. */
+    public record TrustedDestination(
+            Path directory,
+            Path realDirectory,
+            Layer layer,
+            String label,
+            boolean writable
+    ) {}
+
+    /**
+     * Resolved host target for a staged operation.
+     *
+     * @param targetPath       the exact host file to create, replace or delete
+     * @param destinationRoot  the trusted destination directory containing {@code targetPath}
+     * @param layer            whether the target lives in the user config dir or a {@code searchPaths} entry
+     * @param overridesBuiltIn true when editing a built-in creates a user override in {@code ~/.config/incus-spawn/images/}
+     * @param baseSha256       lowercase hex SHA-256 of the base file on disk at resolution time, or null for new files
+     */
+    public record ResolvedTarget(
+            Path targetPath,
+            Path destinationRoot,
+            Layer layer,
+            boolean overridesBuiltIn,
+            String baseSha256
+    ) {}
+
+    /** Thrown when a requested name, operation or destination violates the workshop destination policy. */
+    public static final class DestinationPolicyException extends IllegalArgumentException {
+        public DestinationPolicyException(String message) {
+            super(message);
+        }
+
+        public DestinationPolicyException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+
+    private final Path userImagesDir;
+    private final List<Path> searchPathRoots;
+    private final String configuredDefaultTemplatesDir;
+
+    private DestinationPolicy(Path userImagesDir, List<Path> searchPathRoots, String configuredDefaultTemplatesDir) {
+        this.userImagesDir = Objects.requireNonNull(userImagesDir, "userImagesDir").toAbsolutePath().normalize();
+        this.searchPathRoots = searchPathRoots.stream()
+                .map(p -> p.toAbsolutePath().normalize())
+                .toList();
+        this.configuredDefaultTemplatesDir = configuredDefaultTemplatesDir == null || configuredDefaultTemplatesDir.isBlank()
+                ? null : configuredDefaultTemplatesDir.strip();
+    }
+
+    /** Policy derived from the host's {@code config.yaml} and {@code ~/.config/incus-spawn/images/}. */
+    public static DestinationPolicy of(SpawnConfig config) {
+        Objects.requireNonNull(config, "config");
+        var roots = config.getSearchPaths().stream()
+                .map(p -> Path.of(HostResourceSetup.expandHostTilde(p)))
+                .toList();
+        return new DestinationPolicy(ImageDef.userImagesDir(), roots, config.workshop().templatesDir());
+    }
+
+    /** Policy with explicit directories, for tests. */
+    public static DestinationPolicy forPaths(Path userImagesDir, List<Path> searchPathRoots,
+                                             String configuredDefaultTemplatesDir) {
+        return new DestinationPolicy(userImagesDir, searchPathRoots, configuredDefaultTemplatesDir);
+    }
+
+    /**
+     * Validate a definition name, refusing any agent-supplied filesystem path or invalid identifier.
+     * Templates are validated through {@link InstanceNames#isValid}.
+     */
+    public static void validateName(DefinitionKind kind, String name) {
+        Objects.requireNonNull(kind, "kind");
+        if (name == null || name.isBlank()) {
+            throw new DestinationPolicyException("Definition name must not be blank");
+        }
+        if (containsPathSyntax(name)) {
+            throw new DestinationPolicyException("Refusing path-like definition name '"
+                    + OutputFormat.oneLine(name) + "': provide a definition name, not a filesystem path");
+        }
+        switch (kind) {
+            case TEMPLATE -> {
+                if (!InstanceNames.isValid(name)) {
+                    throw new DestinationPolicyException(ImageDef.notAnInstanceName("template name", name));
+                }
+            }
+            case TOOL -> {
+                var problem = ToolDefValidator.invalidName(name);
+                if (problem != null) {
+                    throw new DestinationPolicyException(problem);
+                }
+            }
+        }
+    }
+
+    /** True when {@code name} looks like a filesystem path rather than a plain definition name. */
+    private static boolean containsPathSyntax(String name) {
+        return name.contains("/") || name.contains("\\") || name.contains("..")
+                || name.startsWith("~") || name.startsWith(".");
+    }
+
+    /**
+     * All configured trusted destinations for {@code kind}, in layer order: the user directory
+     * first, then each configured {@code searchPaths} directory that has the kind's subdirectory.
+     */
+    public List<TrustedDestination> trustedDestinations(DefinitionKind kind) {
+        requireSupportedKind(kind);
+        var result = new ArrayList<TrustedDestination>();
+        var seenReal = new LinkedHashSet<Path>();
+
+        var userReal = canonicalize(userImagesDir);
+        var userWritable = isDirectoryWritableOrCreatable(userImagesDir);
+        seenReal.add(userReal);
+        result.add(new TrustedDestination(userImagesDir, userReal, Layer.USER,
+                "user (" + userImagesDir + ")", userWritable));
+
+        for (var root : searchPathRoots) {
+            var imagesDir = root.resolve("images").toAbsolutePath().normalize();
+            if (!Files.isDirectory(imagesDir)) continue;
+            var real = canonicalize(imagesDir);
+            if (!seenReal.add(real)) continue;
+            var writable = Files.isWritable(imagesDir);
+            result.add(new TrustedDestination(imagesDir, real, Layer.SEARCH_PATH,
+                    "search path (" + imagesDir + ")", writable));
+        }
+        return List.copyOf(result);
+    }
+
+    /**
+     * Default destination directory for creating a new definition of {@code kind}.
+     * Defaults to {@code ~/.config/incus-spawn/images/}; when {@code workshop.templates-dir} is set
+     * in {@code config.yaml}, it must resolve to {@code ~/.config/incus-spawn/images/} or a
+     * configured writable {@code searchPaths} {@code images/} directory.
+     */
+    public TrustedDestination defaultDestination(DefinitionKind kind) {
+        requireSupportedKind(kind);
+        if (configuredDefaultTemplatesDir == null) {
+            var user = trustedDestinations(kind).getFirst();
+            if (!user.writable()) {
+                throw new DestinationPolicyException(
+                        "Default template destination " + user.directory() + " is not writable");
+            }
+            return user;
+        }
+        return matchTrustedWritable(kind, configuredDefaultTemplatesDir,
+                "Configured workshop.templates-dir '" + OutputFormat.oneLine(configuredDefaultTemplatesDir) + "'");
+    }
+
+    /**
+     * Resolve an optional explicit destination directory for creating a new definition.
+     * When {@code requestedDestination} is null or blank, uses {@link #defaultDestination}.
+     */
+    public TrustedDestination resolveDestination(DefinitionKind kind, String requestedDestination) {
+        requireSupportedKind(kind);
+        if (requestedDestination == null || requestedDestination.isBlank()) {
+            return defaultDestination(kind);
+        }
+        return matchTrustedWritable(kind, requestedDestination.strip(),
+                "Requested destination '" + OutputFormat.oneLine(requestedDestination) + "'");
+    }
+
+    /** Resolve target path for staging a new template. */
+    public ResolvedTarget resolveCreate(DefinitionKind kind, String name, String requestedDestination,
+                                        Map<String, ImageDef> liveDefs) throws IOException {
+        requireSupportedKind(kind);
+        validateName(kind, name);
+        if (liveDefs.containsKey(name)) {
+            throw new DestinationPolicyException("Template '" + name
+                    + "' already exists; stage an edit instead of creating a duplicate");
+        }
+        var dest = resolveDestination(kind, requestedDestination);
+        var target = dest.directory().resolve(ImageDef.filenameForName(name)).normalize();
+        requireDirectChild(target, dest);
+        if (!HostFile.isAbsent(target)) {
+            throw new DestinationPolicyException("Target file already exists: " + target);
+        }
+        return new ResolvedTarget(target, dest.directory(), dest.layer(), false, null);
+    }
+
+    /**
+     * Resolve target path and base SHA-256 for editing an existing template.
+     *
+     * <p>Edits of user or {@code searchPaths} templates resolve to the template's real source file,
+     * never creating a shadowing copy in {@code ~/.config/incus-spawn/images/}. Editing a built-in
+     * template resolves to a user override in {@code ~/.config/incus-spawn/images/} with
+     * {@code overridesBuiltIn == true}.
+     */
+    public ResolvedTarget resolveEdit(DefinitionKind kind, String name,
+                                      Map<String, ImageDef> liveDefs) throws IOException {
+        requireSupportedKind(kind);
+        validateName(kind, name);
+        var existing = liveDefs.get(name);
+        if (existing == null) {
+            throw new DestinationPolicyException("Template '" + name
+                    + "' does not exist; stage a create instead of an edit");
+        }
+        if (existing.isBuiltIn()) {
+            var user = trustedDestinations(kind).getFirst();
+            if (!user.writable()) {
+                throw new DestinationPolicyException(
+                        "Cannot override built-in template '" + name + "': " + user.directory() + " is not writable");
+            }
+            var builtinFile = ImageDef.builtinFilenameFor(name);
+            var filename = builtinFile != null ? builtinFile : ImageDef.filenameForName(name);
+            var target = user.directory().resolve(filename).normalize();
+            requireDirectChild(target, user);
+            if (!HostFile.isAbsent(target)) {
+                throw new DestinationPolicyException(
+                        "Cannot create built-in override for '" + name + "': file already exists at " + target);
+            }
+            return new ResolvedTarget(target, user.directory(), Layer.USER, true, null);
+        }
+        return resolveExistingFile(kind, name, existing, "edit");
+    }
+
+    /**
+     * Resolve target path and base SHA-256 for deleting an existing template.
+     * Built-in templates can never be deleted.
+     */
+    public ResolvedTarget resolveDelete(DefinitionKind kind, String name,
+                                        Map<String, ImageDef> liveDefs) throws IOException {
+        requireSupportedKind(kind);
+        validateName(kind, name);
+        var existing = liveDefs.get(name);
+        if (existing == null) {
+            throw new DestinationPolicyException("Template '" + name + "' does not exist");
+        }
+        if (existing.isBuiltIn()) {
+            throw new DestinationPolicyException("Cannot delete built-in template '" + name + "'");
+        }
+        return resolveExistingFile(kind, name, existing, "delete");
+    }
+
+    /**
+     * Re-verify that {@code targetPath} (for example, loaded from a persisted staging manifest) is
+     * confined to one of the currently configured writable trusted destination directories.
+     */
+    public TrustedDestination verifyTargetConfined(DefinitionKind kind, Path targetPath) {
+        requireSupportedKind(kind);
+        if (targetPath == null) {
+            throw new DestinationPolicyException("Target path must not be null");
+        }
+        if (containsDotDot(targetPath)) {
+            throw new DestinationPolicyException("Target path contains '..': " + targetPath);
+        }
+        var normalized = targetPath.toAbsolutePath().normalize();
+        var parent = normalized.getParent();
+        var fileName = normalized.getFileName();
+        if (parent == null || fileName == null) {
+            throw new DestinationPolicyException("Invalid target path: " + targetPath);
+        }
+        var file = fileName.toString();
+        if (!file.endsWith(".yaml") && !file.endsWith(".yml")) {
+            throw new DestinationPolicyException("Target path must be a .yaml or .yml file: " + targetPath);
+        }
+        var parentReal = canonicalize(parent);
+        for (var dest : trustedDestinations(kind)) {
+            if (!dest.realDirectory().equals(parentReal)) continue;
+            if (!dest.writable()) {
+                throw new DestinationPolicyException("Destination directory is not writable: " + dest.directory());
+            }
+            return dest;
+        }
+        throw new DestinationPolicyException("Target path " + targetPath
+                + " is outside configured trusted destinations");
+    }
+
+    /** Compute lowercase hex SHA-256 of {@code bytes}. */
+    public static String sha256Hex(byte[] bytes) {
+        try {
+            var digest = MessageDigest.getInstance("SHA-256").digest(bytes);
+            return HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 not available", e);
+        }
+    }
+
+    private ResolvedTarget resolveExistingFile(DefinitionKind kind, String name, ImageDef existing,
+                                               String action) throws IOException {
+        var source = existing.getSource();
+        if (source == null || source.isBlank()) {
+            throw new DestinationPolicyException("Template '" + name + "' has no source file on disk");
+        }
+        if (existing.getProjectRoot() != null) {
+            throw new DestinationPolicyException("Cannot " + action + " project-local template '" + name
+                    + "': workshop operates only on trusted host definitions");
+        }
+        var sourcePath = Path.of(source).toAbsolutePath().normalize();
+        var dest = verifyTargetConfined(kind, sourcePath);
+        if (Files.isDirectory(sourcePath, LinkOption.NOFOLLOW_LINKS)) {
+            throw new DestinationPolicyException("Template source is a directory: " + sourcePath);
+        }
+        var bytes = HostFile.readIfPresent(sourcePath)
+                .orElseThrow(() -> new DestinationPolicyException(
+                        "Template '" + name + "' source file is missing: " + sourcePath));
+        return new ResolvedTarget(sourcePath, dest.directory(), dest.layer(), false, sha256Hex(bytes));
+    }
+
+    private TrustedDestination matchTrustedWritable(DefinitionKind kind, String rawDir, String description) {
+        if (rawDir.chars().anyMatch(Character::isISOControl)) {
+            throw new DestinationPolicyException(description + " contains control characters");
+        }
+        var expanded = Path.of(HostResourceSetup.expandHostTilde(rawDir));
+        if (containsDotDot(expanded)) {
+            throw new DestinationPolicyException(description + " must not contain '..'");
+        }
+        var requestedReal = canonicalize(expanded.toAbsolutePath().normalize());
+        for (var dest : trustedDestinations(kind)) {
+            if (!dest.realDirectory().equals(requestedReal)) continue;
+            if (!dest.writable()) {
+                throw new DestinationPolicyException(description + " (" + dest.directory() + ") is not writable");
+            }
+            return dest;
+        }
+        throw new DestinationPolicyException(description
+                + " is not " + userImagesDir + " or a configured writable searchPaths images/ directory");
+    }
+
+    private static void requireDirectChild(Path target, TrustedDestination dest) {
+        if (containsDotDot(target)) {
+            throw new DestinationPolicyException("Target path contains '..': " + target);
+        }
+        var parent = target.toAbsolutePath().normalize().getParent();
+        if (parent == null || !canonicalize(parent).equals(dest.realDirectory())) {
+            throw new DestinationPolicyException("Target path " + target
+                    + " escapes destination directory " + dest.directory());
+        }
+    }
+
+    private static void requireSupportedKind(DefinitionKind kind) {
+        Objects.requireNonNull(kind, "kind");
+        if (kind != DefinitionKind.TEMPLATE) {
+            throw new DestinationPolicyException("Staging kind '" + kind.wireName()
+                    + "' is not supported yet (templates only in stage 1)");
+        }
+    }
+
+    private static boolean containsDotDot(Path path) {
+        for (var part : path) {
+            if ("..".equals(part.toString())) return true;
+        }
+        return false;
+    }
+
+    private static boolean isDirectoryWritableOrCreatable(Path dir) {
+        if (Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) {
+            return Files.isDirectory(dir) && Files.isWritable(dir);
+        }
+        var ancestor = dir.toAbsolutePath().normalize().getParent();
+        while (ancestor != null && !Files.exists(ancestor)) {
+            ancestor = ancestor.getParent();
+        }
+        return ancestor != null && Files.isDirectory(ancestor) && Files.isWritable(ancestor);
+    }
+
+    /**
+     * Resolve symlinks as far up the path as exists on disk so comparisons remain accurate even
+     * when {@code ~/.config/incus-spawn/images} has not been created yet (for example on macOS
+     * where {@code /var} links to {@code /private/var}).
+     */
+    static Path canonicalize(Path path) {
+        var abs = path.toAbsolutePath().normalize();
+        try {
+            return abs.toRealPath();
+        } catch (IOException ignored) {
+            var tail = new ArrayList<Path>();
+            var cur = abs;
+            while (cur != null && !Files.exists(cur)) {
+                var fileName = cur.getFileName();
+                if (fileName != null) tail.add(fileName);
+                cur = cur.getParent();
+            }
+            if (cur == null) return abs;
+            Path resolved;
+            try {
+                resolved = cur.toRealPath();
+            } catch (IOException e) {
+                return abs;
+            }
+            for (int i = tail.size() - 1; i >= 0; i--) {
+                resolved = resolved.resolve(tail.get(i));
+            }
+            return resolved.normalize();
+        }
+    }
+}

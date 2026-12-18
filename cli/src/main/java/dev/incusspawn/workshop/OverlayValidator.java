@@ -1,0 +1,569 @@
+package dev.incusspawn.workshop;
+
+import dev.incusspawn.RuntimeServices;
+import dev.incusspawn.command.BuildTools;
+import dev.incusspawn.config.AccountResolver;
+import dev.incusspawn.config.AccountSelection;
+import dev.incusspawn.config.BaseImagePin;
+import dev.incusspawn.config.CredentialCheck;
+import dev.incusspawn.config.ImageDef;
+import dev.incusspawn.config.LayeredDefinitions;
+import dev.incusspawn.config.SpawnConfig;
+import dev.incusspawn.config.TemplateFinding;
+import dev.incusspawn.config.TemplateReach;
+import dev.incusspawn.config.TemplateValidator;
+import dev.incusspawn.incus.InstanceNames;
+import dev.incusspawn.proxy.ToolProxyResolver;
+import dev.incusspawn.tool.ToolDefLoader;
+import dev.incusspawn.tool.ToolDefValidator;
+import dev.incusspawn.tool.ToolSetup;
+import dev.incusspawn.tool.YamlToolSetup;
+import dev.incusspawn.util.OutputFormat;
+import dev.incusspawn.workshop.WorkshopManifest.DefinitionKind;
+import dev.incusspawn.workshop.WorkshopManifest.Operation;
+import dev.incusspawn.workshop.WorkshopManifest.StagedEntry;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+
+/**
+ * Validates a workshop session's staged batch as one virtual overlay on top of the host's live
+ * trusted definitions (#3335).
+ *
+ * <p>Validates the combined graph with {@link TemplateValidator}, tool and architecture checks
+ * ({@link BuildTools}), missing-account checks ({@link CredentialCheck}), parent-cycle and
+ * dangling-parent / orphaned-child checks, inherited repo conflict checks and {@link TemplateReach}
+ * deltas so host review can spotlight newly added host reach.
+ */
+public final class OverlayValidator {
+
+    private OverlayValidator() {}
+
+    /**
+     * Difference between a template's host reach before and after a staged change, matching entries
+     * by {@code (kind, detail)} multiset so reordering a list does not produce false additions.
+     */
+    public record ReachDelta(
+            List<TemplateReach> before,
+            List<TemplateReach> after,
+            List<TemplateReach> added,
+            List<TemplateReach> removed,
+            List<TemplateReach> unchanged
+    ) {
+        public ReachDelta {
+            before = List.copyOf(before);
+            after = List.copyOf(after);
+            added = List.copyOf(added);
+            removed = List.copyOf(removed);
+            unchanged = List.copyOf(unchanged);
+        }
+
+        /** Compute the reach delta from {@code before} to {@code after}. */
+        public static ReachDelta between(List<TemplateReach> before, List<TemplateReach> after) {
+            var remainingBefore = new LinkedHashMap<ReachKey, Integer>();
+            for (var item : before) {
+                remainingBefore.merge(ReachKey.of(item), 1, Integer::sum);
+            }
+
+            var added = new ArrayList<TemplateReach>();
+            var unchanged = new ArrayList<TemplateReach>();
+            for (var item : after) {
+                var key = ReachKey.of(item);
+                var count = remainingBefore.getOrDefault(key, 0);
+                if (count > 0) {
+                    unchanged.add(item);
+                    remainingBefore.put(key, count - 1);
+                } else {
+                    added.add(item);
+                }
+            }
+
+            var matchedAfter = new HashMap<ReachKey, Integer>();
+            for (var item : after) {
+                matchedAfter.merge(ReachKey.of(item), 1, Integer::sum);
+            }
+            var removed = new ArrayList<TemplateReach>();
+            for (var item : before) {
+                var key = ReachKey.of(item);
+                var count = matchedAfter.getOrDefault(key, 0);
+                if (count > 0) {
+                    matchedAfter.put(key, count - 1);
+                } else {
+                    removed.add(item);
+                }
+            }
+
+            return new ReachDelta(before, after, added, removed, unchanged);
+        }
+
+        public boolean hasNewReach() {
+            return !added.isEmpty();
+        }
+
+        public boolean isEmpty() {
+            return before.isEmpty() && after.isEmpty();
+        }
+
+        private record ReachKey(String kind, String detail) {
+            static ReachKey of(TemplateReach reach) {
+                return new ReachKey(reach.kind(), reach.detail());
+            }
+        }
+    }
+
+    /** Validation result for one staged entry in the overlay. */
+    public record EntryValidation(
+            StagedEntry entry,
+            List<TemplateFinding> findings,
+            List<TemplateReach> reach,
+            ReachDelta reachDelta,
+            List<CredentialCheck.Missing> missingCredentials
+    ) {
+        public EntryValidation {
+            Objects.requireNonNull(entry, "entry");
+            findings = List.copyOf(findings);
+            reach = List.copyOf(reach);
+            Objects.requireNonNull(reachDelta, "reachDelta");
+            missingCredentials = List.copyOf(missingCredentials);
+        }
+
+        public List<TemplateFinding> errors() {
+            return findings.stream().filter(TemplateFinding::isError).toList();
+        }
+
+        public List<TemplateFinding> warnings() {
+            return findings.stream().filter(f -> !f.isError()).toList();
+        }
+
+        public boolean hasErrors() {
+            return findings.stream().anyMatch(TemplateFinding::isError);
+        }
+
+        public boolean hasWarnings() {
+            return findings.stream().anyMatch(f -> !f.isError());
+        }
+    }
+
+    /** Whole-overlay validation result for a staged batch or subset. */
+    public record OverlayValidationResult(
+            List<EntryValidation> entries,
+            List<TemplateFinding> globalFindings,
+            Map<String, ImageDef> overlaidDefs
+    ) {
+        public OverlayValidationResult {
+            entries = List.copyOf(entries);
+            globalFindings = List.copyOf(globalFindings);
+            overlaidDefs = Map.copyOf(overlaidDefs);
+        }
+
+        public boolean hasErrors() {
+            return entries.stream().anyMatch(EntryValidation::hasErrors)
+                    || globalFindings.stream().anyMatch(TemplateFinding::isError);
+        }
+
+        public boolean hasWarnings() {
+            return entries.stream().anyMatch(EntryValidation::hasWarnings)
+                    || globalFindings.stream().anyMatch(f -> !f.isError());
+        }
+
+        public List<TemplateFinding> allErrors() {
+            var errors = new ArrayList<TemplateFinding>();
+            for (var entry : entries) errors.addAll(entry.errors());
+            globalFindings.stream().filter(TemplateFinding::isError).forEach(errors::add);
+            return List.copyOf(errors);
+        }
+
+        public List<TemplateFinding> allWarnings() {
+            var warnings = new ArrayList<TemplateFinding>();
+            for (var entry : entries) warnings.addAll(entry.warnings());
+            globalFindings.stream().filter(f -> !f.isError()).forEach(warnings::add);
+            return List.copyOf(warnings);
+        }
+
+        /** All missing credentials across the validated entries, deduplicated in encounter order. */
+        public List<CredentialCheck.Missing> allMissingCredentials() {
+            var seen = new LinkedHashSet<CredentialCheck.Missing>();
+            for (var entry : entries) {
+                seen.addAll(entry.missingCredentials());
+            }
+            return List.copyOf(seen);
+        }
+
+        public Optional<EntryValidation> forEntry(String entryId) {
+            return entries.stream().filter(e -> e.entry().id().equals(entryId)).findFirst();
+        }
+    }
+
+    /** Validate a manifest against live trusted definitions and host config. */
+    public static OverlayValidationResult validate(WorkshopManifest manifest) {
+        var config = SpawnConfig.load();
+        var liveDefs = ImageDef.loadTrusted(config.getSearchPaths(), ignored -> {});
+        var tools = ToolDefLoader.withoutProjectTools(config.getSearchPaths()).withoutReportingWarnings();
+        return validate(manifest.stagedEntries(), liveDefs, config, tools, RuntimeServices.toolSetups());
+    }
+
+    /** Validate {@code stagedEntries} as a virtual overlay on top of {@code liveDefs}. */
+    public static OverlayValidationResult validate(
+            List<StagedEntry> stagedEntries,
+            Map<String, ImageDef> liveDefs,
+            SpawnConfig config,
+            ToolDefLoader toolDefLoader,
+            Iterable<ToolSetup> cdiTools
+    ) {
+        Objects.requireNonNull(stagedEntries, "stagedEntries");
+        Objects.requireNonNull(liveDefs, "liveDefs");
+        Objects.requireNonNull(config, "config");
+        Objects.requireNonNull(toolDefLoader, "toolDefLoader");
+        Objects.requireNonNull(cdiTools, "cdiTools");
+
+        var overlay = new LinkedHashMap<String, ImageDef>(liveDefs);
+        var parsedDefs = new HashMap<String, ImageDef>();
+        var stagedNames = new HashSet<String>();
+        var editedNames = new HashSet<String>();
+
+        // Pass 1: apply deletes to the virtual overlay. Deleting a user override of a built-in
+        // exposes the underlying built-in again, matching what ImageDef.loadTrusted() will read.
+        for (var entry : stagedEntries) {
+            if (entry.kind() != DefinitionKind.TEMPLATE) continue;
+            stagedNames.add(entry.name());
+            if (entry.operation() == Operation.DELETE) {
+                var existing = liveDefs.get(entry.name());
+                if (existing != null && existing.isBuiltIn()) continue;
+                overlay.remove(entry.name());
+                var builtin = ImageDef.loadBuiltinByName(entry.name());
+                if (builtin != null) {
+                    overlay.put(entry.name(), builtin);
+                }
+            }
+        }
+
+        // Pass 2: parse and overlay creates and edits so the whole batch validates as one graph.
+        for (var entry : stagedEntries) {
+            if (entry.kind() != DefinitionKind.TEMPLATE || entry.operation() == Operation.DELETE) continue;
+            if (entry.operation() == Operation.EDIT) editedNames.add(entry.name());
+            if (entry.candidateYaml() == null) continue;
+            try {
+                var def = ImageDef.parseYaml(entry.candidateYaml());
+                if (def != null) {
+                    def.setSource(entry.targetPath().toString());
+                    def.setProjectRoot(null);
+                    parsedDefs.put(entry.id(), def);
+                    overlay.put(entry.name(), def);
+                }
+            } catch (IOException ignored) {
+                // Parse failure is reported in detail by TemplateValidator below; drop any stale
+                // live copy so children do not validate against a broken edit.
+                overlay.remove(entry.name());
+            }
+        }
+
+        var cycleErrors = detectParentCycles(overlay);
+        var allTools = allToolSetups(toolDefLoader, cdiTools);
+        var servedTools = ToolProxyResolver.proxyToolSetups(config, toolDefLoader);
+
+        var entryResults = new ArrayList<EntryValidation>(stagedEntries.size());
+        for (var entry : stagedEntries) {
+            if (entry.kind() != DefinitionKind.TEMPLATE) {
+                entryResults.add(new EntryValidation(
+                        entry,
+                        List.of(TemplateFinding.error(null,
+                                "Staging kind '" + entry.kind().wireName() + "' is not supported yet")),
+                        List.of(),
+                        ReachDelta.between(List.of(), List.of()),
+                        List.of()));
+                continue;
+            }
+            if (entry.operation() == Operation.DELETE) {
+                entryResults.add(validateDelete(entry, liveDefs, overlay));
+            } else {
+                entryResults.add(validateWrite(entry, parsedDefs.get(entry.id()), liveDefs, overlay,
+                        cycleErrors, config, toolDefLoader, cdiTools, allTools, servedTools));
+            }
+        }
+
+        var globalFindings = validateLiveDescendants(editedNames, stagedNames, overlay, cycleErrors);
+        return new OverlayValidationResult(entryResults, globalFindings, overlay);
+    }
+
+    private static EntryValidation validateDelete(StagedEntry entry, Map<String, ImageDef> liveDefs,
+                                                  Map<String, ImageDef> overlay) {
+        var findings = new ArrayList<TemplateFinding>();
+        var name = entry.name();
+        var existing = liveDefs.get(name);
+        if (existing == null) {
+            findings.add(TemplateFinding.error("delete", "Template '" + name + "' does not exist"));
+        } else if (existing.isBuiltIn()) {
+            findings.add(TemplateFinding.error("delete", "Cannot delete built-in template '" + name + "'"));
+        }
+        // If deleting removes the template from the overlay completely (not restored by a built-in),
+        // any remaining template referencing it as parent would be orphaned.
+        if (!overlay.containsKey(name)) {
+            overlay.values().stream()
+                    .filter(def -> !def.isRoot() && name.equals(def.getParent()))
+                    .map(ImageDef::getName)
+                    .sorted()
+                    .forEach(child -> findings.add(TemplateFinding.error("delete",
+                            "Cannot delete template '" + name + "': template '"
+                                    + OutputFormat.oneLine(child) + "' still uses it as its parent")));
+        }
+        var beforeReach = existing != null ? TemplateReach.of(existing, false) : List.<TemplateReach>of();
+        var delta = ReachDelta.between(beforeReach, List.of());
+        return new EntryValidation(entry, findings, List.of(), delta, List.of());
+    }
+
+    private static EntryValidation validateWrite(
+            StagedEntry entry,
+            ImageDef parsed,
+            Map<String, ImageDef> liveDefs,
+            Map<String, ImageDef> overlay,
+            Map<String, String> cycleErrors,
+            SpawnConfig config,
+            ToolDefLoader toolDefLoader,
+            Iterable<ToolSetup> cdiTools,
+            Map<String, ToolSetup> allTools,
+            Map<String, ToolSetup> servedTools
+    ) {
+        var findings = new ArrayList<TemplateFinding>();
+        var missingCredentials = new ArrayList<CredentialCheck.Missing>();
+
+        if (entry.candidateYaml() == null) {
+            findings.add(TemplateFinding.error(null, "Staged " + entry.operation().wireName()
+                    + " for '" + entry.name() + "' has no candidate YAML"));
+            return new EntryValidation(entry, findings, List.of(),
+                    ReachDelta.between(List.of(), List.of()), List.of());
+        }
+
+        // Validate against the virtual overlay. Pass an unreachable project dir so trusted host
+        // templates are never mistaken for project-local definitions.
+        var baseResult = TemplateValidator.validate(entry.candidateYaml(), entry.targetPath(), overlay);
+        var hasDanglingParent = parsed != null && !parsed.isRoot()
+                && InstanceNames.isValid(parsed.getParent())
+                && !overlay.containsKey(parsed.getParent());
+
+        for (var finding : baseResult.findings()) {
+            // Upgrade TemplateValidator's standalone missing-parent warning to a hard overlay error below.
+            if (hasDanglingParent && !finding.isError() && "parent".equals(finding.field())
+                    && finding.message().contains("not found among known templates")) {
+                continue;
+            }
+            findings.add(finding);
+        }
+
+        var nameMismatch = parsed != null && parsed.getName() != null && !parsed.getName().isBlank()
+                && !entry.name().equals(parsed.getName());
+        if (nameMismatch) {
+            findings.add(TemplateFinding.error("name",
+                    "Template 'name' (" + OutputFormat.oneLine(parsed.getName())
+                            + ") does not match staged name '" + entry.name() + "'"));
+        }
+
+        if (hasDanglingParent) {
+            findings.add(TemplateFinding.error("parent",
+                    "Parent template '" + OutputFormat.oneLine(parsed.getParent())
+                            + "' does not exist in the overlay"));
+        }
+
+        var cycleError = cycleErrors.get(entry.name());
+        if (cycleError != null) {
+            findings.add(TemplateFinding.error("parent", cycleError));
+        }
+
+        if (parsed != null && !baseResult.hasErrors() && !nameMismatch && cycleError == null) {
+            var repoConflict = ImageDef.repoConflict(parsed, overlay);
+            if (repoConflict != null) {
+                findings.add(TemplateFinding.error("repos", repoConflict));
+            }
+            findings.addAll(toolFindings(parsed, toolDefLoader, cdiTools, config));
+            collectCredentialFindings(parsed, overlay, config, allTools, servedTools, findings, missingCredentials);
+        }
+
+        var afterReach = baseResult.reach();
+        var existing = liveDefs.get(entry.name());
+        var beforeReach = entry.operation() == Operation.EDIT && existing != null
+                ? TemplateReach.of(existing, false)
+                : List.<TemplateReach>of();
+        var delta = ReachDelta.between(beforeReach, afterReach);
+
+        return new EntryValidation(entry, findings, afterReach, delta, missingCredentials);
+    }
+
+    /**
+     * Check live untouched templates whose ancestor chain includes a staged edit for newly
+     * introduced repo conflicts.
+     */
+    private static List<TemplateFinding> validateLiveDescendants(
+            Set<String> editedNames,
+            Set<String> stagedNames,
+            Map<String, ImageDef> overlay,
+            Map<String, String> cycleErrors
+    ) {
+        if (editedNames.isEmpty()) return List.of();
+        var findings = new ArrayList<TemplateFinding>();
+        for (var def : overlay.values()) {
+            var name = def.getName();
+            if (stagedNames.contains(name) || cycleErrors.containsKey(name)) continue;
+            var inheritsEdited = ImageDef.ancestors(def, overlay).stream()
+                    .anyMatch(a -> editedNames.contains(a.getName()));
+            if (!inheritsEdited) continue;
+            var repoConflict = ImageDef.repoConflict(def, overlay);
+            if (repoConflict != null) {
+                findings.add(TemplateFinding.error("repos",
+                        "Live template '" + OutputFormat.oneLine(name) + "': " + repoConflict));
+            }
+        }
+        return findings;
+    }
+
+    /**
+     * Detect every template in {@code overlay} that lies on a parent cycle or whose ancestor chain
+     * enters a parent cycle. Never loops.
+     */
+    static Map<String, String> detectParentCycles(Map<String, ImageDef> overlay) {
+        var cycleMessages = new LinkedHashMap<String, String>();
+        for (var start : overlay.keySet()) {
+            var path = new ArrayList<String>();
+            var index = new HashMap<String, Integer>();
+            var cur = start;
+            while (cur != null && overlay.containsKey(cur)) {
+                var loopStart = index.get(cur);
+                if (loopStart != null) {
+                    var cycleNodes = new ArrayList<>(path.subList(loopStart, path.size()));
+                    cycleNodes.add(cur);
+                    var desc = String.join(" -> ", cycleNodes.stream().map(OutputFormat::oneLine).toList());
+                    if (loopStart == 0) {
+                        cycleMessages.put(start, "Parent cycle detected: " + desc);
+                    } else {
+                        cycleMessages.put(start, "Parent chain enters a cycle: " + desc);
+                    }
+                    break;
+                }
+                index.put(cur, path.size());
+                path.add(cur);
+                var def = overlay.get(cur);
+                cur = def.isRoot() ? null : def.getParent();
+            }
+        }
+        return cycleMessages;
+    }
+
+    /**
+     * Validate {@code def}'s tools through {@link BuildTools#checkEntries}: unknown tools,
+     * feature-gated tools, parameter errors, tool dependency cycles, custom tool validation and
+     * architecture support across {@link BaseImagePin#ARCHES}.
+     */
+    private static List<TemplateFinding> toolFindings(ImageDef def, ToolDefLoader tools,
+                                                      Iterable<ToolSetup> cdiTools, SpawnConfig config) {
+        var findings = new ArrayList<TemplateFinding>();
+        var failures = new ArrayList<>(tools.loadFailures());
+        for (var check : BuildTools.checkEntries(def, tools, cdiTools, config)) {
+            var field = "tools[" + check.entry() + "]";
+            for (var problem : check.problems()) {
+                if (problem.kind() == BuildTools.Problem.Kind.UNKNOWN) {
+                    if (consumeFailedFile(failures, problem.tool(), field, findings)) continue;
+                    var name = "'" + OutputFormat.oneLine(problem.tool()) + "'";
+                    var which = problem.requiredBy() == null ? "tool " + name
+                            : "tool " + name + ", which '" + OutputFormat.oneLine(problem.requiredBy()) + "' requires,";
+                    findings.add(TemplateFinding.warning(field, which + " is not a tool isx knows,"
+                            + " so isx build refuses this template until it is defined; 'isx tools list' lists the tools"));
+                } else {
+                    findings.add(TemplateFinding.warning(field, OutputFormat.oneLine(problem.message())));
+                }
+            }
+            if (check.error() != null) {
+                findings.add(TemplateFinding.error(field, check.error()));
+            }
+            var entry = def.getTools().get(check.entry()).getName();
+            for (var tool : check.reached()) {
+                consumeFailedFile(failures, tool.name(), field, findings);
+                unsupportedArchFinding(entry, tool, field, findings);
+                var source = tools.getSource(tool.name());
+                if (!(tool instanceof YamlToolSetup yaml) || "built-in".equals(source)) continue;
+                var errors = new ArrayList<String>();
+                var warnings = new ArrayList<String>();
+                ToolDefValidator.validateDef(yaml.toolDef(), errors, warnings);
+                var file = OutputFormat.oneLine(Path.of(source).getFileName().toString()) + ": ";
+                errors.forEach(err -> findings.add(TemplateFinding.error(field, file + err)));
+                warnings.forEach(warn -> findings.add(TemplateFinding.warning(field, file + warn)));
+            }
+        }
+        return findings;
+    }
+
+    private static void unsupportedArchFinding(String entry, ToolSetup tool, String field,
+                                               List<TemplateFinding> findings) {
+        var missing = BaseImagePin.ARCHES.stream()
+                .filter(arch -> tool.unsupportedOn(arch) != null)
+                .toList();
+        if (missing.isEmpty()) return;
+        var name = "'" + OutputFormat.oneLine(tool.name()) + "'";
+        var which = entry.equals(tool.name()) ? "tool " + name
+                : "tool " + name + ", which '" + OutputFormat.oneLine(entry) + "' needs,";
+        findings.add(TemplateFinding.warning(field, which + " "
+                + OutputFormat.oneLine(tool.unsupportedOn(missing.getFirst()))
+                + ", so isx build refuses this template on " + String.join(" and ", missing)));
+    }
+
+    private static boolean consumeFailedFile(List<ToolDefLoader.LoadFailure> failures, String tool,
+                                             String field, List<TemplateFinding> findings) {
+        var found = false;
+        for (var it = failures.iterator(); it.hasNext(); ) {
+            var failure = it.next();
+            if (!failure.likelyName().equals(tool)) continue;
+            it.remove();
+            var reason = OutputFormat.oneLine(failure.reason());
+            var msg = reason.endsWith(LayeredDefinitions.REFUSED) ? reason : reason + LayeredDefinitions.REFUSED;
+            findings.add(TemplateFinding.error(field, msg));
+            found = true;
+        }
+        return found;
+    }
+
+    private static void collectCredentialFindings(
+            ImageDef def,
+            Map<String, ImageDef> overlay,
+            SpawnConfig config,
+            Map<String, ToolSetup> allTools,
+            Map<String, ToolSetup> servedTools,
+            List<TemplateFinding> findings,
+            List<CredentialCheck.Missing> missingOut
+    ) {
+        var selection = ImageDef.resolveAccounts(def, overlay);
+        if (!selection.isEmpty()) {
+            try {
+                AccountSelection.validate(config, selection);
+            } catch (AccountResolver.UnknownAccountException e) {
+                findings.add(TemplateFinding.warning("accounts", OutputFormat.oneLine(e.getMessage())));
+                return;
+            }
+        }
+        var missing = CredentialCheck.missingByCredential(
+                config, List.of(def.getName()), overlay, allTools, servedTools);
+        for (var cred : missing.keySet()) {
+            missingOut.add(cred);
+            var msg = new StringBuilder("Missing credential: ").append(cred.credential())
+                    .append(". Run '").append(cred.command()).append("' to configure it.");
+            for (var note : cred.notes()) {
+                msg.append(' ').append(note);
+            }
+            findings.add(TemplateFinding.warning("tools", msg.toString()));
+        }
+    }
+
+    private static Map<String, ToolSetup> allToolSetups(ToolDefLoader loader, Iterable<ToolSetup> cdiTools) {
+        var map = new LinkedHashMap<String, ToolSetup>(loader.allToolSetups());
+        for (var tool : cdiTools) {
+            map.putIfAbsent(tool.name(), tool);
+        }
+        return map;
+    }
+}

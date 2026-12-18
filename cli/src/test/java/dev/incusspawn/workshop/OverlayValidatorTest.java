@@ -1,0 +1,253 @@
+package dev.incusspawn.workshop;
+
+import dev.incusspawn.command.IsolatedHome;
+import dev.incusspawn.config.ImageDef;
+import dev.incusspawn.config.SpawnConfig;
+import dev.incusspawn.tool.ToolDefLoader;
+import dev.incusspawn.workshop.WorkshopManifest.DefinitionKind;
+import dev.incusspawn.workshop.WorkshopManifest.Operation;
+import dev.incusspawn.workshop.WorkshopManifest.StagedEntry;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+@ExtendWith(IsolatedHome.class)
+class OverlayValidatorTest {
+
+    private static final Instant NOW = Instant.parse("2026-12-18T12:00:00Z");
+
+    @Test
+    void creatingNewParentAndReparentingChildValidatesCleanly() throws IOException {
+        var userImages = ImageDef.userImagesDir();
+        Files.createDirectories(userImages);
+        var childFile = userImages.resolve("tpl-app.yaml");
+        Files.writeString(childFile, "name: tpl-app\nparent: tpl-minimal\ndescription: App\n");
+
+        var config = new SpawnConfig();
+        var live = ImageDef.loadTrusted(List.of(), ignored -> {});
+        var tools = ToolDefLoader.withoutProjectTools(List.of()).withoutReportingWarnings();
+
+        var newParent = stagedCreate("tpl-shared", userImages.resolve("tpl-shared.yaml"), """
+                name: tpl-shared
+                parent: tpl-minimal
+                description: Shared base
+                packages: [jq]
+                """);
+        var reparentedChild = stagedEdit("tpl-app", childFile, """
+                name: tpl-app
+                parent: tpl-shared
+                description: App using shared base
+                """);
+
+        // Deliberately pass child before parent to prove overlay validation is order-independent.
+        var result = OverlayValidator.validate(List.of(reparentedChild, newParent), live, config, tools, ToolDefLoader.CDI_TOOLS);
+        assertFalse(result.hasErrors(), () -> "unexpected errors: " + result.allErrors());
+        assertTrue(result.overlaidDefs().containsKey("tpl-shared"));
+        assertEquals("tpl-shared", result.overlaidDefs().get("tpl-app").getParent());
+    }
+
+    @Test
+    void catchesSelfCycleMultiFileCycleBrokenParentAndOrphanedChildren() throws IOException {
+        var userImages = ImageDef.userImagesDir();
+        Files.createDirectories(userImages);
+        var parentFile = userImages.resolve("tpl-old-parent.yaml");
+        var childFile = userImages.resolve("tpl-live-child.yaml");
+        Files.writeString(parentFile, "name: tpl-old-parent\nparent: tpl-minimal\n");
+        Files.writeString(childFile, "name: tpl-live-child\nparent: tpl-old-parent\n");
+
+        var config = new SpawnConfig();
+        var live = ImageDef.loadTrusted(List.of(), ignored -> {});
+        var tools = ToolDefLoader.withoutProjectTools(List.of()).withoutReportingWarnings();
+
+        // 1. Self-cycle
+        var selfCycle = stagedCreate("tpl-self", userImages.resolve("tpl-self.yaml"),
+                "name: tpl-self\nparent: tpl-self\n");
+        var selfResult = OverlayValidator.validate(List.of(selfCycle), live, config, tools, ToolDefLoader.CDI_TOOLS);
+        assertTrue(selfResult.hasErrors());
+        assertTrue(selfResult.allErrors().stream().anyMatch(f -> f.message().contains("cycle")));
+
+        // 2. Two-node cycle across two staged creates
+        var cycA = stagedCreate("tpl-cyc-a", userImages.resolve("tpl-cyc-a.yaml"),
+                "name: tpl-cyc-a\nparent: tpl-cyc-b\n");
+        var cycB = stagedCreate("tpl-cyc-b", userImages.resolve("tpl-cyc-b.yaml"),
+                "name: tpl-cyc-b\nparent: tpl-cyc-a\n");
+        var cycResult = OverlayValidator.validate(List.of(cycA, cycB), live, config, tools, ToolDefLoader.CDI_TOOLS);
+        assertTrue(cycResult.hasErrors());
+        assertTrue(cycResult.forEntry("template:tpl-cyc-a").orElseThrow().hasErrors());
+        assertTrue(cycResult.forEntry("template:tpl-cyc-b").orElseThrow().hasErrors());
+
+        // 3. Broken/dangling parent
+        var brokenParent = stagedCreate("tpl-dangling", userImages.resolve("tpl-dangling.yaml"),
+                "name: tpl-dangling\nparent: tpl-does-not-exist\n");
+        var brokenResult = OverlayValidator.validate(List.of(brokenParent), live, config, tools, ToolDefLoader.CDI_TOOLS);
+        assertTrue(brokenResult.hasErrors());
+        assertTrue(brokenResult.allErrors().stream()
+                .anyMatch(f -> "parent".equals(f.field()) && f.message().contains("tpl-does-not-exist")));
+
+        // 4. Orphaned live child when deleting its parent
+        var deleteParent = stagedDelete("tpl-old-parent", parentFile);
+        var orphanResult = OverlayValidator.validate(List.of(deleteParent), live, config, tools, ToolDefLoader.CDI_TOOLS);
+        assertTrue(orphanResult.hasErrors());
+        assertTrue(orphanResult.allErrors().stream()
+                .anyMatch(f -> f.message().contains("tpl-live-child") && f.message().contains("parent")));
+
+        // 5. Deleting parent AND reparenting child together succeeds
+        var reparentLive = stagedEdit("tpl-live-child", childFile,
+                "name: tpl-live-child\nparent: tpl-minimal\n");
+        var fixedResult = OverlayValidator.validate(List.of(deleteParent, reparentLive), live, config, tools, ToolDefLoader.CDI_TOOLS);
+        assertFalse(fixedResult.hasErrors(), () -> "unexpected errors: " + fixedResult.allErrors());
+
+        // 6. Editing a live parent to inherit from its live child closes a cycle and is caught
+        var closeCycle = stagedEdit("tpl-old-parent", parentFile,
+                "name: tpl-old-parent\nparent: tpl-live-child\n");
+        var closedResult = OverlayValidator.validate(List.of(closeCycle), live, config, tools, ToolDefLoader.CDI_TOOLS);
+        assertTrue(closedResult.hasErrors());
+        assertTrue(closedResult.allErrors().stream().anyMatch(f -> f.message().contains("cycle")));
+
+        // 7. Mismatched YAML name vs staged name is caught as an error
+        var mismatched = stagedCreate("tpl-expected", userImages.resolve("tpl-expected.yaml"),
+                "name: tpl-other\nparent: tpl-minimal\n");
+        var mismatchResult = OverlayValidator.validate(List.of(mismatched), live, config, tools, ToolDefLoader.CDI_TOOLS);
+        assertTrue(mismatchResult.hasErrors());
+        assertTrue(mismatchResult.allErrors().stream()
+                .anyMatch(f -> "name".equals(f.field()) && f.message().contains("does not match")));
+    }
+
+    @Test
+    void deletingBuiltInOverrideRestoresBuiltInWithoutOrphaningChildren() throws IOException {
+        var userImages = ImageDef.userImagesDir();
+        Files.createDirectories(userImages);
+        var overrideFile = userImages.resolve("java.yaml");
+        var childFile = userImages.resolve("tpl-myjava.yaml");
+        Files.writeString(overrideFile, "name: tpl-java\nparent: tpl-dev\ndescription: Custom Java\n");
+        Files.writeString(childFile, "name: tpl-myjava\nparent: tpl-java\n");
+
+        var config = new SpawnConfig();
+        var live = ImageDef.loadTrusted(List.of(), ignored -> {});
+        var tools = ToolDefLoader.withoutProjectTools(List.of()).withoutReportingWarnings();
+
+        var deleteOverride = stagedDelete("tpl-java", overrideFile);
+        var result = OverlayValidator.validate(List.of(deleteOverride), live, config, tools, ToolDefLoader.CDI_TOOLS);
+        assertFalse(result.hasErrors(), () -> "unexpected errors: " + result.allErrors());
+        assertTrue(result.overlaidDefs().get("tpl-java").isBuiltIn());
+    }
+
+    @Test
+    void checksUnknownToolsArchRestrictionsAndMissingAccounts(@TempDir Path searchRoot) throws IOException {
+        var toolsDir = searchRoot.resolve("tools");
+        Files.createDirectories(toolsDir);
+        Files.writeString(toolsDir.resolve("x86-only.yaml"), """
+                name: x86-only
+                description: Linux x86_64 only tool
+                architectures:
+                  - x86_64
+                run:
+                  - echo ok
+                """);
+
+        var config = new SpawnConfig();
+        config.setSearchPaths(List.of(searchRoot.toString()));
+        var live = ImageDef.loadTrusted(config.getSearchPaths(), ignored -> {});
+        var tools = ToolDefLoader.withoutProjectTools(config.getSearchPaths()).withoutReportingWarnings();
+
+        var entry = stagedCreate("tpl-check", ImageDef.userImagesDir().resolve("tpl-check.yaml"), """
+                name: tpl-check
+                parent: tpl-minimal
+                tools:
+                  - nonexistent-tool
+                  - x86-only
+                  - claude
+                """);
+        var result = OverlayValidator.validate(List.of(entry), live, config, tools, ToolDefLoader.CDI_TOOLS);
+        assertFalse(result.hasErrors(), () -> "warnings only expected: " + result.allErrors());
+        var ev = result.forEntry("template:tpl-check").orElseThrow();
+        assertTrue(ev.warnings().stream().anyMatch(f -> f.message().contains("nonexistent-tool")),
+                () -> "expected unknown tool warning, got: " + ev.warnings());
+        assertTrue(ev.warnings().stream().anyMatch(f -> f.message().contains("x86-only") && f.message().contains("aarch64")),
+                () -> "expected arch warning, got: " + ev.warnings());
+        assertFalse(ev.missingCredentials().isEmpty(), "expected missing claude credential");
+        assertTrue(ev.warnings().stream().anyMatch(f -> f.message().contains("Missing credential")),
+                () -> "expected missing credential warning, got: " + ev.warnings());
+    }
+
+    @Test
+    void templateReachDeltaSpotlightsNewlyAddedHostReachAndIgnoresIndexShifts() throws IOException {
+        var userImages = ImageDef.userImagesDir();
+        Files.createDirectories(userImages);
+        var file = userImages.resolve("tpl-work.yaml");
+        Files.writeString(file, """
+                name: tpl-work
+                parent: tpl-minimal
+                host-resources:
+                  - source: ~/data
+                    mode: readonly
+                """);
+
+        var config = new SpawnConfig();
+        var live = ImageDef.loadTrusted(List.of(), ignored -> {});
+        var tools = ToolDefLoader.withoutProjectTools(List.of()).withoutReportingWarnings();
+
+        // Insert a new host-resource BEFORE ~/data (shifting ~/data from index 0 to index 1) and turn on gui.
+        var edited = stagedEdit("tpl-work", file, """
+                name: tpl-work
+                parent: tpl-minimal
+                gui: true
+                host-resources:
+                  - source: ~/secrets-dir
+                    mode: readonly
+                  - source: ~/data
+                    mode: readonly
+                """);
+        var result = OverlayValidator.validate(List.of(edited), live, config, tools, ToolDefLoader.CDI_TOOLS);
+        assertFalse(result.hasErrors(), () -> "unexpected errors: " + result.allErrors());
+
+        var delta = result.forEntry("template:tpl-work").orElseThrow().reachDelta();
+        assertTrue(delta.hasNewReach());
+        assertEquals(2, delta.added().size(), () -> "expected ~/secrets-dir and gui added, got: " + delta.added());
+        assertTrue(delta.added().stream().anyMatch(r -> "host-resource".equals(r.kind()) && r.detail().contains("~/secrets-dir")));
+        assertTrue(delta.added().stream().anyMatch(r -> "gui".equals(r.kind())));
+        assertEquals(1, delta.unchanged().size(), "shifted ~/data should remain unchanged");
+        assertTrue(delta.unchanged().getFirst().detail().contains("~/data"));
+        assertTrue(delta.removed().isEmpty());
+
+        // An edit that adds no new host reach has hasNewReach() == false.
+        var benignEdit = stagedEdit("tpl-work", file, """
+                name: tpl-work
+                parent: tpl-minimal
+                description: Just added a description
+                host-resources:
+                  - source: ~/data
+                    mode: readonly
+                """);
+        var benignDelta = OverlayValidator.validate(List.of(benignEdit), live, config, tools, ToolDefLoader.CDI_TOOLS)
+                .forEntry("template:tpl-work").orElseThrow().reachDelta();
+        assertFalse(benignDelta.hasNewReach());
+        assertEquals(1, benignDelta.unchanged().size());
+        assertTrue(benignDelta.removed().isEmpty());
+    }
+
+    private static StagedEntry stagedCreate(String name, Path target, String yaml) {
+        return new StagedEntry(StagedEntry.idFor(DefinitionKind.TEMPLATE, name), Operation.CREATE,
+                DefinitionKind.TEMPLATE, name, target, false, null, yaml, "create " + name, NOW);
+    }
+
+    private static StagedEntry stagedEdit(String name, Path target, String yaml) {
+        return new StagedEntry(StagedEntry.idFor(DefinitionKind.TEMPLATE, name), Operation.EDIT,
+                DefinitionKind.TEMPLATE, name, target, false, "a".repeat(64), yaml, "edit " + name, NOW);
+    }
+
+    private static StagedEntry stagedDelete(String name, Path target) {
+        return new StagedEntry(StagedEntry.idFor(DefinitionKind.TEMPLATE, name), Operation.DELETE,
+                DefinitionKind.TEMPLATE, name, target, false, "b".repeat(64), null, "delete " + name, NOW);
+    }
+}

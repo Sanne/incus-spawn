@@ -13,6 +13,7 @@ import dev.incusspawn.config.MavenRepositories;
 import dev.incusspawn.config.McpConfig;
 import dev.incusspawn.config.SchemaModeline;
 import dev.incusspawn.config.SpawnConfig;
+import dev.incusspawn.config.WorkshopConfig;
 import dev.incusspawn.tool.ToolDef;
 import dev.incusspawn.tool.ToolDefLoader;
 import dev.incusspawn.tool.ToolDefValidator;
@@ -127,6 +128,7 @@ class EditorSchemasTest {
         assertEquals(privateSet(dev.incusspawn.config.ConfirmedCache.class, "KEYS"), keysOf(config.path("confirmed-cache")));
         assertEquals(privateSet(HostRoutes.class, "KEYS"), keysOf(config.path("host-routes").path("additionalProperties")));
         assertEquals(privateSet(Drivers.class, "KEYS"), keysOf(config.path("drivers").path("additionalProperties")));
+        assertEquals(privateSet(WorkshopConfig.class, "KEYS"), keysOf(config.path("workshop")));
         assertEquals(privateSet(McpConfig.class, "HOST_TOOL_KEYS"),
                 keysOf(mcp.path("host-tools").path("additionalProperties")));
     }
@@ -299,8 +301,10 @@ class EditorSchemasTest {
                 maven-mirrors: [{repository: "https://a/", mirror: "https://b/"}]
                 drivers: {orca: {destroy: true}}
                 host-ca: {propagate: true}
+                workshop: {templates-dir: "~/incus-spawn-templates/images"}
                 artifactory: {token: x}
                 """));
+        assertFalse(errors(config, "workshop: {unknown-key: \"x\"}\n").isEmpty(), "an unknown workshop key is flagged");
         assertFalse(errors(config, "host-ca: {propagate: maybe}\n").isEmpty(), "a wrong value is flagged");
         // What HostCaConfig.of honours
         assertEquals(List.of(), errors(config, "host-ca: true\n"));

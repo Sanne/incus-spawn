@@ -1127,6 +1127,16 @@ public class ImageDef extends DefinitionOrigin {
         return loadAllWithConflicts(SpawnConfig.load().getSearchPaths(), warnings, false, true).defs();
     }
 
+    /** {@link #loadTrusted(Consumer)} with explicit search paths, avoiding a second read of {@code config.yaml}. */
+    public static Map<String, ImageDef> loadTrusted(List<String> searchPaths, Consumer<String> warnings) {
+        return loadAllWithConflicts(searchPaths, warnings, false, true).defs();
+    }
+
+    /** {@link #loadTrusted(List, Consumer)}, retaining layer sources, overrides and conflicts. */
+    public static LayeredDefinitions<ImageDef> loadTrustedLayers(List<String> searchPaths, Consumer<String> warnings) {
+        return loadAllWithConflicts(searchPaths, warnings, false, true);
+    }
+
     /**
      * The trusted definitions as {@link #loadTrusted()}, but without the base-image pin applied:
      * what {@code isx update-base} pins a release of.
