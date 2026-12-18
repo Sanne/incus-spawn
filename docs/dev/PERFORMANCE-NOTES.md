@@ -2961,3 +2961,19 @@ With the change a spinner alone is drawn only when its glyph changes: `strace` c
 
 A frame of the main screen with 60 instances, rendered headless into a 200 by 50 buffer, took 130 to 160 µs at the median, by colour depth, and allocated 510 to 590 KB; with 8 instances, about 100 µs and 430 KB.
 So drawing is not what an idle or a moving TUI spends its time on.
+
+## The Work tab's watch against a working agent (issue #3273)
+
+Measured 2026-12-18 in an isx instance (Incus container, AMD Ryzen 9 9950X3D2, 32 CPUs, Fedora 45) that cloned eight repositories, quarkus among them, all clean.
+`GuestRead.SCRIPT` ran under `sh` as agentuser, six runs, then three on two CPUs (`taskset`).
+
+| Read | Wall time | CPU time (user and system) |
+|---|---|---|
+| 32 CPUs | 0.22 to 0.23 s | 0.39 to 0.41 s |
+| 2 CPUs | 0.29 to 0.33 s | 0.35 to 0.38 s |
+
+An agent at work calls the model every few seconds, so before the gap the watch read its guest at every look, every 5 s.
+That is about 8% of one CPU of the guest per working agent, spent beside the agent's own build, plus one exec and one rewrite of the kept reading on the host.
+With ten agents at work it was most of a CPU, for as long as the Work tab stayed on screen.
+A gap of 20 s between reads of one guest takes that to about 2% per agent: three reads a minute in place of twelve.
+The WORK and DONE columns then lag by at most about 25 s (the gap and the watch's interval), against about 5 s before; the merged summary already lags by up to `Tui.OVERVIEW_FRESH`.

@@ -136,6 +136,8 @@ class TuiOverviewTest {
         tui.overviewKept = () -> new dev.incusspawn.command.KeptReads(dir.resolve("reads"));
         tui.overviewZone = java.time.ZoneOffset.UTC;
         tui.overviewClock = () -> NOW;
+        // The clock stands still, so the watch's gap between reads of a guest would never pass
+        tui.overviewGuestGap = java.time.Duration.ZERO;
         tui.useDefinitions(new LinkedHashMap<>(), new ToolDefLoader(List.of()), List.of());
         tui.startSession(daemon.client(), new BackgroundTaskManager(Runnable::run), new FlockInstanceLockManager(),
                 InstanceListing.collectEntries(daemon.client().listJson()));
@@ -1033,6 +1035,33 @@ class TuiOverviewTest {
         assertEquals(2, guestReads(), "the watch read mine again once it called the model");
         var shown = screen(tui);
         assertTrue(row(shown, "mine").contains("300"), "and shows the call's tokens: " + shown);
+    }
+
+    @Test
+    void theWatchReadsAWorkingGuestAtMostOncePerGap() throws Exception {
+        var tui = tui(120);
+        tui.liveRefreshEnabled = true;
+        tui.overviewWatchMs = 0;
+        tui.overviewGuestGap = java.time.Duration.ofSeconds(20);
+        var clock = new java.util.concurrent.atomic.AtomicReference<>(NOW);
+        tui.overviewClock = clock::get;
+        workTab(tui);
+        readsFinish();
+        assertEquals(1, guestReads());
+        mineCalledTheModel();
+        clock.set(NOW.plusSeconds(5));
+        tui.handleEvent(dev.tamboui.tui.event.TickEvent.of(1), runner);
+        readsFinish();
+        assertEquals(1, guestReads(), "mine was read 5 s ago, so its call waits for the gap");
+        var shown = screen(tui);
+        assertTrue(row(shown, "mine").contains("300"), "the log's count is shown meanwhile: " + shown);
+        clock.set(NOW.plusSeconds(20));
+        tui.handleEvent(dev.tamboui.tui.event.TickEvent.of(2), runner);
+        readsFinish();
+        assertEquals(2, guestReads(), "once the gap has passed the watch reads mine, though it made no call since");
+        tui.handleEvent(dev.tamboui.tui.event.TickEvent.of(3), runner);
+        readsFinish();
+        assertEquals(2, guestReads(), "and only once");
     }
 
     @Test

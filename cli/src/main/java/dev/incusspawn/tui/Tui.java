@@ -3768,6 +3768,12 @@ public class Tui {
     static final java.time.Duration OVERVIEW_FRESH = java.time.Duration.ofMinutes(2);
     /** How often the event log is looked at while the overview is shown; tests set it. */
     long overviewWatchMs = 5_000;
+    /**
+     * How long after a guest read the watch waits before it reads that guest again, however often
+     * the log says its agent called since; tests set it. One read costs a few tenths of a second of
+     * the guest's CPU (docs/dev/PERFORMANCE-NOTES.md "The Work tab's watch against a working agent").
+     */
+    java.time.Duration overviewGuestGap = java.time.Duration.ofSeconds(20);
     private long lastOverviewWatchMs;
     /** The latest read whose every part has ended: the watch starts no read while one is under way. */
     private final java.util.concurrent.atomic.AtomicLong overviewEnded = new java.util.concurrent.atomic.AtomicLong();
@@ -3990,7 +3996,10 @@ public class Tui {
                     if (failed) return;
                     // The guests read now are compared with what the log says of them now
                     guests.forEach(i -> effortAtRead.put(i.name(), baseline(i, got, began, guestsStarted)));
-                    var worked = others.stream().filter(i -> workedSince(i, got)).toList();
+                    // The watch leaves a guest it read less than the gap ago, and reads it once
+                    // the gap has passed, since the log still says it worked since its read
+                    var worked = others.stream().filter(i -> workedSince(i, got)
+                            && !(why == OverviewRead.WATCH && readWithinGap(i, now))).toList();
                     Thread later = null;
                     if (!worked.isEmpty()) {
                         synchronized (overviewLock) {
@@ -4248,6 +4257,12 @@ public class Tui {
                                                   java.time.Instant started) {
         var now = OverviewCommand.effortOf(got, row);
         return now.last() == null || now.last().isBefore(started) ? now : OverviewCommand.effortOf(began, row);
+    }
+
+    /** Whether the guest's last read started less than {@link #overviewGuestGap} before {@code now}. */
+    private boolean readWithinGap(InstanceInfo row, java.time.Instant now) {
+        var fresh = guestFresh.get(row.name());
+        return fresh != null && now.isBefore(fresh.at().plus(overviewGuestGap));
     }
 
     /** Whether the event log says more of the instance than it did when its guest was read. */
