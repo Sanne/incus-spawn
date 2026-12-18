@@ -1071,7 +1071,9 @@ class InitFirstRunTest {
         assertTrue(said.contains("2. Your own account, jdoe"), said);
         // Each option says its cost: whose name is on the work, and whose access the token has (#2528)
         assertTrue(said.contains("1. A separate account for the agent (recommended)"), said);
-        assertTrue(said.contains("can work only on the repositories this account owns,"), said);
+        // Said of the token isx suggests: the guide then offers a classic one for collaborator access (#3190)
+        assertTrue(said.contains("token isx suggests, the agent can work only on the"), said);
+        assertTrue(said.contains("repositories this account owns, or those of an"), said);
         assertFalse(said.contains("you open to"), "that reads as inviting a collaborator, where the token cannot write:\n" + said);
         assertTrue(said.contains("Quickest. People cannot tell the agent's work from"), said);
         assertTrue(said.contains("yours. It uses gh's token, with all of your access."), said);

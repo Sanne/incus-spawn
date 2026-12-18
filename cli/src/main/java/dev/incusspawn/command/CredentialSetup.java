@@ -2747,16 +2747,20 @@ class CredentialSetup {
      * own account limits it too, under their name. It names what the token isx's page creates
      * can write to, the account's own repositories and an organization's: "the repositories you
      * open to that account" read as inviting it as a collaborator, where that token cannot write
-     * (#2545). The label is "a separate account for the agent": "an account of the agent's own"
+     * (#2545). It says so of "the token isx suggests", since the guide that follows offers a
+     * classic token for a repository the account only collaborates on, and an "only" said of the
+     * account contradicted that (#3190). Copilot CLI's variant says it of the account: its guide
+     * offers no classic token. The label is "a separate account for the agent": "an account of the agent's own"
      * made the reader wait for its last word to learn what kind of account it is.
      */
     private static final List<String> SEPARATE_ACCOUNT_FOR_AGENT = List.of(
             "As which GitHub account should the agent act?",
             "",
             "  1. A separate account for the agent (recommended)",
-            "     Its permissions are independent of yours. The agent",
-            "     can work only on the repositories this account owns,",
-            "     or those of an organization it belongs to.",
+            "     Its permissions are independent of yours. With the",
+            "     token isx suggests, the agent can work only on the",
+            "     repositories this account owns, or those of an",
+            "     organization it belongs to.",
             "     Needs a second GitHub account and a token for it.");
 
     /** {@link #SEPARATE_ACCOUNT_FOR_AGENT} when the first run chose no agent: what acts is instances. */
@@ -2764,10 +2768,11 @@ class CredentialSetup {
             "As which GitHub account should instances act?",
             "",
             "  1. A separate account",
-            "     Its permissions are independent of yours.",
-            "     Instances can work only on the repositories this",
-            "     account owns, or those of an organization it belongs",
-            "     to. Needs a second GitHub account and a token for it.");
+            "     Its permissions are independent of yours. With the",
+            "     token isx suggests, instances can work only on the",
+            "     repositories this account owns, or those of an",
+            "     organization it belongs to.",
+            "     Needs a second GitHub account and a token for it.");
 
     /** Under the option for the gh login: the breadth is the token's that gh holds, which is what the option takes. */
     private static final List<String> OWN_ACCOUNT_FOR_AGENT = List.of(
