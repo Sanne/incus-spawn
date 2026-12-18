@@ -40,8 +40,8 @@ class DefinitionTextTableTest {
         def.setSource("/tmp/p\u001b]0;t\u0007/.incus-spawn/images/tpl-evil.yaml");
         var defs = Map.of("tpl\u001b[31m-evil", def);
 
-        assertSafe(print(out -> TemplatesCommand.ListSub.printTable(out, defs, true)), 2);
-        assertSafe(print(out -> TemplatesCommand.ListSub.printTable(out, defs, false)), 2);
+        assertSafe(print(out -> TemplatesCommand.ListSub.printTable(out, defs, List.of(), true, java.time.LocalDateTime.now())), 2);
+        assertSafe(print(out -> TemplatesCommand.ListSub.printTable(out, defs, List.of(), false, java.time.LocalDateTime.now())), 2);
     }
 
     @Test

@@ -279,7 +279,7 @@ isx branch <name> [options]
 
 | Option | What it does |
 |--------|--------------|
-| `--from <source>` | Source instance to branch from, detected from the current directory if omitted |
+| `--from <source>` | Template or instance to branch from, detected from the current directory if omitted |
 | `--gui` | Enable GUI passthrough: Wayland, GPU and audio. The default for a `gui: true` container template when isx runs in a Wayland session, except for a project-local template, one a cloned repository ships in `.incus-spawn/` |
 | `--no-gui` | Disable GUI passthrough even if the template has `gui: true` |
 | `--kvm` | Enable nested virtualization: the instance gets `/dev/kvm`. Linux only: refused on macOS |
@@ -299,6 +299,9 @@ isx branch <name> [options]
 | `--mcp-client` | Let the instance drive isx over MCP at `https://mcp.isx.internal/mcp`, as a [coordinator in an instance](MCP.md#a-coordinator-in-an-instance). The default for a template whose `coordinator:` block says so: `isx-control-capability`, true when `control-over` lists templates. Copies of the instance never inherit this permission |
 | `--no-mcp-client` | Do not make the instance a coordinator, even if the template makes coordinators by default |
 | `--format=<format>` | `table` (the default), `plain` to print only the new name, or `json` to add how to reach it, with progress on stderr and no shell opened. See [Scripting isx](#isx-branch-fields) |
+
+If `--from` names a template that is not built yet, isx offers to build it first and then branch from it.
+With `--format`, with `--owner`, or without a terminal, isx refuses it without asking and prints the `isx build` command.
 
 isx refuses a branch that lacks a credential its tools need, naming the command that configures it.
 At a terminal, it first asks for the credential with the step `isx account add` runs for it, and goes ahead once it is configured.
@@ -662,7 +665,7 @@ isx templates <subcommand>
 
 ### `isx templates list`
 
-List the available templates, each with its description.
+List the available templates, each with its build status, when it was built, and its description.
 
 ```shell
 isx templates list [options]
@@ -671,7 +674,12 @@ isx templates list [options]
 | Option | What it does |
 |--------|--------------|
 | `-v`, `--verbose` | Also show where each definition comes from |
+| `--built` | Only show templates that are built; bare `isx templates` takes it too |
+| `--unbuilt` | Only show templates that are not built yet; bare `isx templates` takes it too |
 | `--format=<format>` | `table` (the default), `plain` or `json`; bare `isx templates` takes it too |
+
+When Incus cannot be reached, `isx templates` still lists the definitions with unknown build status and writes the reason to stderr.
+With `--built` or `--unbuilt`, it exits 1 instead so a script does not mistake an unreadable listing for an empty result.
 
 ### `isx templates new`
 

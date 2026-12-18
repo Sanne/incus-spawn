@@ -154,6 +154,13 @@ Its reference comes from the current YAML, so changing it needs no rebuild.
 But it is matched against the tools the source was built with (`BUILD_SOURCE`), which fails safe.
 A tool added to the YAML and not yet built gives a plain shell rather than a launch of a binary that is not there.
 
+**Branching from an unbuilt template**: When `isx branch --from <name>` finds no instance in Incus under `<name>`, it checks the loaded template definitions before reporting the name unknown.
+If `<name>` is a defined template, `BranchCommand` distinguishes that from a typo or a missing instance so a person who saw it in `isx templates` is not told it does not exist.
+At an interactive terminal in `table` format without `--owner`, it offers to build the template first and then branch from it, matching the TUI's branch action.
+It releases `TemplateLock.reading` before prompting or calling `BuildCommand` (whose swap needs the template's lock exclusively), checks whether the target branch name already exists before asking so a build is not wasted on an existing name, and re-acquires the shared lock once the build finishes to branch from the new template.
+With `--format`, with `--owner`, or without a terminal, it refuses without asking and names `isx build <name>`, since scripts and orchestrators must fail fast rather than wait on a prompt or spend minutes building.
+The happy path where the source already exists in Incus still reads the source once under `TemplateLock.reading` and never pays for this check.
+
 ## Why a branch is configured in one write
 
 Between the copy and the start, a branch used to change the instance's settings in nine separate writes: resource limits and the root disk size, the proxy-only keys, the NIC address, IP spoofing protection, the static IP metadata, type/parent/created, the account pins, and the removal of inherited KVM passthrough (a full PUT even when there was nothing to remove).
