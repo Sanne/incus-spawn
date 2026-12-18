@@ -29,6 +29,7 @@ The last column links to what each one sets up in an instance.
 | `mvnd` | Apache Maven Daemon | [Maven](#maven-maven-3-and-mvnd) |
 | `graalvm` | GraalVM Community Edition JDK with `native-image`, for native builds | [Native builds](#native-builds-graalvm) |
 | `podman` | Podman container runtime configured for Testcontainers | [Containers](#containers-in-an-instance-podman) |
+| `docker` | Docker Engine from Docker's own repository, configured for Testcontainers | [Docker](#docker-in-an-instance-docker) |
 | `agent-cli-tools` | `rg`, `fd`, `jq`, `yq`, `tree`, `ast-grep` and `difft`, which `antigravity` installs with it | [Command line tools](#command-line-tools-for-agents-agent-cli-tools) |
 | `perf` | Linux perf tools and tracing utilities for performance analysis | [Performance analysis](#performance-analysis-perf) |
 | `sshd` | OpenSSH server for remote access | [SSH access](#ssh-access-sshd) |
@@ -154,6 +155,7 @@ Every field is optional except `name`.
 | `package_repos` | Additional package repositories to enable, as in a template |
 | `downloads` | Artifacts to download, cache on the host, and copy or extract into the instance |
 | `requires` | Other tools that must be installed first; an entry is a name, or a map such as `idea-backend: {memory: "8g"}` to pass parameters |
+| `conflicts` | Tools that cannot be installed in the same template chain as this one; `isx build` refuses a template whose chain holds both |
 | `run` | Shell commands run as root |
 | `run_as_user` | Shell commands run as agentuser |
 | `files` | Files to write, see [File entry fields](#file-entry-fields) |
@@ -952,6 +954,29 @@ A nested container gets no credential unless you pass one to it: [Credential pro
 | `mode` | `rootful` (default), `rootless` | Whether the socket is the system's, shared by every user, or the instance user's own |
 | `short-names` | `enforcing` (default), `permissive` | Whether an image name with no registry is refused or taken from `docker.io` |
 | `compose` | `false` (default), `true` | Whether to install `podman-compose` |
+
+### Docker in an instance (docker)
+
+The `docker` tool installs Docker Engine and the Buildx plugin from Docker's own repository for Fedora.
+dnf checks every Docker package against Docker's signing key, which the tool holds.
+That includes the updates a later `dnf upgrade` takes from Docker's repository.
+
+Testcontainers and other tools that expect Docker find it at `/var/run/docker.sock`, and agentuser reaches it through the `docker` group.
+
+The daemon starts on the first connection to its socket, so an instance that never runs a container does not pay for it.
+A container with a restart policy therefore comes back after a reboot only once something uses Docker.
+The tool installs `iptables-nft`, since Docker cannot set up its network with the legacy iptables in an instance.
+
+`docker` and `podman` cannot share an image, since both install the `docker` command and its socket.
+`isx build` refuses a template that lists both, or whose parent installs the other.
+As with Podman, a Linux host whose AppArmor restricts user namespaces needs `isx init podman` first.
+
+The proxy caches image layers and manifests on your host, as [Caching](CONFIGURATION.md#caching) describes.
+A nested container gets no credential unless you pass one to it: [Credential proofs](CREDENTIAL-PROOFS.md).
+
+| Parameter | Values | What it sets |
+|-----------|--------|--------------|
+| `compose` | `false` (default), `true` | Whether to install the Docker Compose plugin, `docker compose` |
 
 ### Performance analysis (perf)
 

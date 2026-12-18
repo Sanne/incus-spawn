@@ -129,6 +129,11 @@
         ]
       }
     },
+    "conflicts": {
+      "type": ["array", "null"],
+      "description": "Tools that cannot be installed in the same template chain as this one, such as two that install the same command. isx build refuses a chain that holds both.",
+      "items": {"type": "string"}
+    },
     "verify": {
       "type": "string",
       "description": "Verification command, logged and non-fatal. Runs as agentuser in a login shell with the image environment."

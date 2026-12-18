@@ -1,0 +1,79 @@
+# yaml-language-server: $schema=https://isx.run/schema/tool.json
+name: docker
+description: Docker Engine from Docker's own repository, configured for Testcontainers
+
+# Both install the docker command and own /run/docker.sock, and their packages clash.
+conflicts:
+  - podman
+
+parameters:
+  compose:
+    type: boolean
+    default: "false"
+    description: "Install the Docker Compose plugin (docker compose)"
+
+# Docker's rpms ask only for "iptables": with iptables-nft already in, dnf does not add
+# iptables-legacy, whose nat table an Incus container cannot load, so dockerd would not start.
+packages:
+  - iptables-nft
+
+run:
+  # Docker's repository for Fedora, its packages checked against Docker's rpm signing key, kept
+  # here rather than fetched at build time. The key is Docker Release (CE rpm), fingerprint
+  # 060A 61C5 1B55 8A7F 742B 77AA C52F EB6B 621E 9F35, as https://docs.docker.com/engine/install/fedora/
+  # publishes it; the file is https://download.docker.com/linux/fedora/gpg.
+  - |
+    mkdir -p /etc/pki/rpm-gpg
+    cat > /etc/pki/rpm-gpg/docker-ce.asc << 'DOCKERKEY'
+    -----BEGIN PGP PUBLIC KEY BLOCK-----
+
+    mQINBFit5IEBEADDt86QpYKz5flnCsOyZ/fk3WwBKxfDjwHf/GIflo+4GWAXS7wJ
+    1PSzPsvSDATV10J44i5WQzh99q+lZvFCVRFiNhRmlmcXG+rk1QmDh3fsCCj9Q/yP
+    w8jn3Hx0zDtz8PIB/18ReftYJzUo34COLiHn8WiY20uGCF2pjdPgfxE+K454c4G7
+    gKFqVUFYgPug2CS0quaBB5b0rpFUdzTeI5RCStd27nHCpuSDCvRYAfdv+4Y1yiVh
+    KKdoe3Smj+RnXeVMgDxtH9FJibZ3DK7WnMN2yeob6VqXox+FvKYJCCLkbQgQmE50
+    uVK0uN71A1mQDcTRKQ2q3fFGlMTqJbbzr3LwnCBE6hV0a36t+DABtZTmz5O69xdJ
+    WGdBeePCnWVqtDb/BdEYz7hPKskcZBarygCCe2Xi7sZieoFZuq6ltPoCsdfEdfbO
+    +VBVKJnExqNZCcFUTEnbH4CldWROOzMS8BGUlkGpa59Sl1t0QcmWlw1EbkeMQNrN
+    spdR8lobcdNS9bpAJQqSHRZh3cAM9mA3Yq/bssUS/P2quRXLjJ9mIv3dky9C3udM
+    +q2unvnbNpPtIUly76FJ3s8g8sHeOnmYcKqNGqHq2Q3kMdA2eIbI0MqfOIo2+Xk0
+    rNt3ctq3g+cQiorcN3rdHPsTRSAcp+NCz1QF9TwXYtH1XV24A6QMO0+CZwARAQAB
+    tCtEb2NrZXIgUmVsZWFzZSAoQ0UgcnBtKSA8ZG9ja2VyQGRvY2tlci5jb20+iQI3
+    BBMBCgAhBQJYrep4AhsvBQsJCAcDBRUKCQgLBRYCAwEAAh4BAheAAAoJEMUv62ti
+    Hp816C0P/iP+1uhSa6Qq3TIc5sIFE5JHxOO6y0R97cUdAmCbEqBiJHUPNQDQaaRG
+    VYBm0K013Q1gcJeUJvS32gthmIvhkstw7KTodwOM8Kl11CCqZ07NPFef1b2SaJ7l
+    TYpyUsT9+e343ph+O4C1oUQw6flaAJe+8ATCmI/4KxfhIjD2a/Q1voR5tUIxfexC
+    /LZTx05gyf2mAgEWlRm/cGTStNfqDN1uoKMlV+WFuB1j2oTUuO1/dr8mL+FgZAM3
+    ntWFo9gQCllNV9ahYOON2gkoZoNuPUnHsf4Bj6BQJnIXbAhMk9H2sZzwUi9bgObZ
+    XO8+OrP4D4B9kCAKqqaQqA+O46LzO2vhN74lm/Fy6PumHuviqDBdN+HgtRPMUuao
+    xnuVJSvBu9sPdgT/pR1N9u/KnfAnnLtR6g+fx4mWz+ts/riB/KRHzXd+44jGKZra
+    IhTMfniguMJNsyEOO0AN8Tqcl0eRBxcOArcri7xu8HFvvl+e+ILymu4buusbYEVL
+    GBkYP5YMmScfKn+jnDVN4mWoN1Bq2yMhMGx6PA3hOvzPNsUoYy2BwDxNZyflzuAi
+    g59mgJm2NXtzNbSRJbMamKpQ69mzLWGdFNsRd4aH7PT7uPAURaf7B5BVp3UyjERW
+    5alSGnBqsZmvlRnVH5BDUhYsWZMPRQS9rRr4iGW0l+TH+O2VJ8aQ
+    =0Zqq
+    -----END PGP PUBLIC KEY BLOCK-----
+    DOCKERKEY
+    cat > /etc/yum.repos.d/docker-ce.repo << 'DOCKERREPO'
+    [docker-ce-stable]
+    name=Docker CE Stable - $basearch
+    baseurl=https://download.docker.com/linux/fedora/$releasever/$basearch/stable
+    enabled=1
+    gpgcheck=1
+    gpgkey=file:///etc/pki/rpm-gpg/docker-ce.asc
+    DOCKERREPO
+  # Compose: in run: rather than packages:, which has no conditionals.
+  - |
+    extra=""
+    if [ "${param_compose}" = "true" ]; then extra="docker-compose-plugin"; fi
+    dnf install -y --setopt=install_weak_deps=False \
+      docker-ce docker-ce-cli containerd.io docker-buildx-plugin $extra
+  # In case a parent template installed iptables-legacy, which would keep the alternative
+  - alternatives --set iptables /usr/bin/iptables-nft
+  # The socket starts dockerd on the first connection, as podman's does, so an instance that
+  # never runs a container does not pay for the daemon.
+  - systemctl enable docker.socket
+  # The socket is root:docker 0660; the group lets agentuser and Testcontainers use it.
+  - usermod -aG docker agentuser
+
+verify: docker --version && docker buildx version && if [ "${param_compose}" = "true" ]; then docker compose version; fi

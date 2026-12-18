@@ -203,6 +203,50 @@ public final class BuildTools {
                 + OutputFormat.oneLine(reason) + ".";
     }
 
+    /**
+     * Each pair of tools that {@code template}'s chain installs together although one of them lists
+     * the other under {@code conflicts}, as one line naming the template, both tools and the
+     * ancestor that lists one when it is not {@code template} itself. A layer whose tools do not
+     * resolve is left out: the build refuses it for that reason, and says so.
+     */
+    static List<String> conflictingTools(ImageDef template, Map<String, ImageDef> defs,
+                                         ToolDefLoader toolDefLoader, Iterable<ToolSetup> cdiTools) {
+        var from = new LinkedHashMap<String, String>();
+        var setups = new LinkedHashMap<String, ToolSetup>();
+        for (var layer : ImageDef.chain(template, defs)) {
+            List<ResolvedTool> tools;
+            try {
+                tools = resolveTools(layer, toolDefLoader, cdiTools, true);
+            } catch (IllegalArgumentException e) {
+                continue;
+            }
+            for (var tool : tools) {
+                from.putIfAbsent(tool.name(), layer.getName());
+                setups.putIfAbsent(tool.name(), tool.setup());
+            }
+        }
+        var lines = new ArrayList<String>();
+        var reported = new HashSet<Set<String>>();
+        for (var entry : setups.entrySet()) {
+            var name = entry.getKey();
+            for (var other : entry.getValue().conflicts()) {
+                if (!setups.containsKey(other) || other.equals(name) || !reported.add(Set.of(name, other))) continue;
+                lines.add("template '" + OutputFormat.oneLine(String.valueOf(template.getName())) + "' installs both "
+                        + toolFrom(name, from.get(name), template) + " and " + toolFrom(other, from.get(other), template)
+                        + ", which cannot share an image: '" + OutputFormat.oneLine(name) + "' lists '"
+                        + OutputFormat.oneLine(other) + "' under 'conflicts'.");
+            }
+        }
+        return lines;
+    }
+
+    /** {@code 'podman'}, or {@code 'podman' (from 'tpl-dev')} for a tool an ancestor installs. */
+    private static String toolFrom(String tool, String layer, ImageDef template) {
+        var named = "'" + OutputFormat.oneLine(tool) + "'";
+        return java.util.Objects.equals(layer, template.getName()) ? named
+                : named + " (from '" + OutputFormat.oneLine(String.valueOf(layer)) + "')";
+    }
+
     /** {@code " in template '<name>'"}, or nothing for an unnamed template. */
     private static String in(ImageDef imageDef) {
         var template = java.util.Objects.toString(imageDef.getName(), "");

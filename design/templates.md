@@ -569,6 +569,33 @@ Indexing is not free: it takes minutes and leaves hundreds of megabytes in the c
 
 Considered and not chosen: a tool parameter that indexes every repository of the chain, with no way to choose; one that lists repository paths, which must then be validated against the chain and go stale when a path changes; labels on repositories that tools select by, the most mechanism for a single use.
 
+### Tools that cannot share an image
+
+A tool lists under `conflicts:` the tools it cannot be installed beside, such as `docker` and `podman`, which both install the `docker` command and own `/run/docker.sock`.
+Either side declaring it is enough (`ToolSetup.conflicts`).
+`isx build` refuses a template whose chain holds both, ancestors included, before it creates anything (`BuildTools.conflictingTools`, `BuildCommand.reportConflictingTools`).
+The template check reports the same pair as an error on `tools`.
+Chosen: a declared list, checked over the whole chain.
+Alternatives: letting dnf refuse the clashing packages, which fails only once the build has run for minutes, and names packages rather than tools.
+A check that names `docker` and `podman` in code, which a tool file of a user's own could not use.
+It gives up nothing a build could do: two tools that conflict never produced a working image.
+
+### Docker comes from Docker's repository
+
+The `docker` tool installs Docker Engine from Docker's own repository for Fedora, not Fedora's `moby-engine`.
+Its definition writes that repository with `gpgcheck=1` and Docker's rpm signing key, which the definition holds, so dnf checks every Docker package against a key isx pinned, never one fetched at build time.
+The key's fingerprint is the one Docker's install page publishes, and the definition names it.
+Chosen: Docker's builds, which match Docker's documentation and release notes, as people who ask for Docker expect.
+Alternatives: Fedora's `moby-engine` and `docker-compose`, which need no third-party repository and lag Docker's releases.
+It gives up Fedora's packaging: the instance's `dnf upgrade` also takes Docker's updates from Docker's repository.
+
+The tool installs `iptables-nft` first.
+Docker's packages ask only for `iptables`, which dnf otherwise fills with `iptables-legacy`, and an Incus container cannot load the legacy `nat` table, so `dockerd` does not start.
+`docker.socket` is enabled rather than `docker.service`, as podman's socket is, so an instance that never runs a container does not pay for the daemon.
+That gives up containers with a restart policy coming back at boot: they start once something first connects to the socket.
+Unlike rootful podman, Docker's `--privileged` needs no mask over `/dev/.incus-mounts` (design/instances.md "Container Configuration"): it was checked in an Incus container.
+The tool has no rootless mode: agentuser reaches the system socket through the `docker` group.
+
 ## Tools declare the memory they need
 
 A tool's `resources.memory` says how much memory it needs (#2355): `resident`, held for as long as the tool runs, and `peak`, needed on top of that for a short while, such as an index or `graalvm`'s native build.

@@ -613,6 +613,7 @@ public class TemplatesCommand extends BaseCommand {
         var findings = new ArrayList<TemplateFinding>();
         try {
             findings.addAll(toolFindings(def, tools, RuntimeServices.toolSetups()));
+            findings.addAll(conflictFindings(def, defs, tools, RuntimeServices.toolSetups()));
         } catch (RuntimeException e) {
             // Said rather than a crash; an error, since a check that did not run passes nothing
             ClientLog.warn("Tool check failed: " + e);
@@ -620,6 +621,20 @@ public class TemplatesCommand extends BaseCommand {
         }
         findings.addAll(credentialFindings(def, defs, config, tools));
         return findings;
+    }
+
+    /**
+     * An error on {@code tools} for each pair of tools the chain of {@code def} would install
+     * together while one lists the other under {@code conflicts}, which {@code isx build} refuses
+     * before it creates anything. {@code def} is read as written, in place of any loaded copy.
+     */
+    static List<TemplateFinding> conflictFindings(ImageDef def, Map<String, ImageDef> defs, ToolDefLoader tools,
+                                                  Iterable<ToolSetup> cdiTools) {
+        var chain = new java.util.HashMap<>(defs);
+        chain.put(def.getName(), def);
+        return BuildTools.conflictingTools(def, chain, tools, cdiTools).stream()
+                .map(line -> TemplateFinding.error("tools", line))
+                .toList();
     }
 
     /**

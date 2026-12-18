@@ -77,6 +77,13 @@ public class ToolDefValidator {
             return;
         }
 
+        for (var conflict : def.getConflicts()) {
+            // An error: every chain that installs the tool would be refused
+            if (def.getName().equals(conflict)) {
+                errors.add("'" + def.getName() + "' lists itself under 'conflicts', so no template could install it");
+            }
+        }
+
         for (var dl : def.getDownloads()) {
             // An error: the build fails on it, after every earlier step has run
             if (dl.getUrl() == null || dl.getUrl().isBlank()) {

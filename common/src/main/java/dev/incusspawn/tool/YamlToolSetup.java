@@ -139,6 +139,11 @@ public class YamlToolSetup implements ToolSetup {
     }
 
     @Override
+    public java.util.List<String> conflicts() {
+        return def.getConflicts();
+    }
+
+    @Override
     public java.util.Map<String, ToolDef.ParameterDef> parameters() {
         return def.getParameters();
     }

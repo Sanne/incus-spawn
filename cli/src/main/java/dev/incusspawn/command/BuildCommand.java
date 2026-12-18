@@ -3013,7 +3013,28 @@ public class BuildCommand extends BaseCommand {
                 checked.add(new LayerChecks(layer, BuildTools.checkEntries(layer, toolDefLoader, toolSetups)));
             }
         }
-        return reportUnknownTools(checked) | reportUnsupportedTools(checked);
+        return reportUnknownTools(checked) | reportUnsupportedTools(checked) | reportConflictingTools(templates, defs);
+    }
+
+    /**
+     * Refuses, naming every pair at once, when a template this run builds would hold two tools of
+     * which one lists the other under {@code conflicts}, such as {@code docker} and {@code podman},
+     * which both install the {@code docker} command. The whole chain counts, so a tool an ancestor
+     * installed clashes with one its child adds.
+     */
+    private boolean reportConflictingTools(List<ImageDef> templates, Map<String, ImageDef> defs) {
+        var conflicts = new LinkedHashSet<String>();
+        for (var template : templates) {
+            conflicts.addAll(BuildTools.conflictingTools(template, defs, toolDefLoader, toolSetups));
+        }
+        if (conflicts.isEmpty()) return false;
+        var details = new ArrayList<TerminalText>();
+        conflicts.forEach(why -> details.add(lines(why)));
+        details.add(TerminalText.literal("Remove one of the two tools from 'tools:', in this template or the one that lists it."));
+        var header = TerminalText.literal(conflicts.size() == 1 ? "Cannot build: two tools cannot share an image."
+                : "Cannot build: tools that cannot share an image.");
+        BuildOutput.error(header, details.toArray(TerminalText[]::new));
+        return true;
     }
 
     /** A layer's {@code tools:} entries, resolved as its build resolves them. */
