@@ -354,14 +354,22 @@ The fallback is now an interactive shell, not a login shell, since the environme
 **An action clears the visible screen before its guest draws** (#2569).
 Coding agents such as Claude Code render inline from the cursor's row rather than on the alternate screen.
 Without zmx or the status bar to clear the display first, `isx branch` and its progress lines stayed in the top half of the screen while the agent drew in the bottom half.
-`IncusApi.execPty` now writes `ESC[2J ESC[H` once the session's WebSockets are open and the terminal is raw, whenever `InteractiveShell.clearsScreen` is true (`prep.shellCommand() != null`).
+`IncusApi.execPty` now writes `ESC[2J ESC[H` once the session's WebSockets are open and the terminal is raw, whenever `InteractiveShell.clearsScreen` is true: for an action, and for a shell that zmx attaches.
 It skips that write when `ShellStatusBar` is active, because `setup` already clears inside its scroll region, and when the host `TERM` is blank or `dumb`.
 It writes `2J`, never `3J` and never the alternate screen, so scrollback stays intact and the conversation remains visible on exit (#888).
 Plain shells (`isx shell`, `isx branch --shell`) keep prior output above their prompt as before.
-What an action gives up is keeping branch progress lines on screen once the agent starts; TUI branch warnings still reach the warning log, and terminals that push erased rows to scrollback keep the branch output there.
+What an action gives up is keeping branch progress lines on screen once the agent starts.
+
+**What a branch printed is scrolled into the scrollback before a clear** (#3319).
+Most terminals keep nothing of an erased screen, so the branch's steps were lost, the `Added git remote` lines that name the checkouts it changed among them.
+zmx's attach erases the screen too (`ESC[2J ESC[H`), so a plain shell in zmx lost them the same way, and isx clears the screen for it as for an action.
+Before the clear, `ShellStatusBar.scrollAway` writes a carriage return and one index (`ESC D`) fewer than the screen's rows, before any scroll region is set.
+From the cursor's row that scrolls exactly the rows above it off the top of the whole screen, where terminals keep scrolled rows, and adds no blank row.
+A terminal that also pushes erased rows to the scrollback, such as VTE, adds the cleared screen's blank rows after them, as it did before.
+tmux keeps the screen on the alternate screen, so a shell it attaches is not cleared.
 
 **Shell status bar**: `ShellStatusBar` pins a bar at the bottom of the terminal during every `isx shell` session, showing instance name, template, IP and network mode.
-Its `setup` clears the screen only for an action's session, as above; for a plain shell it scrolls up by the bar's rows (`ShellStatusBar.BAR_LINES`) only where the cursor stands on them, so what was above the prompt stays.
+Its `setup` clears the screen only for a session `InteractiveShell.clearsScreen` names, as above; for a plain shell it scrolls up by the bar's rows (`ShellStatusBar.BAR_LINES`) only where the cursor stands on them, so what was above the prompt stays.
 A terminal size query in characters (CSI 18 t, or CSI 19 t for the screen) gets the same dimensions as the guest PTY.
 Otherwise tmux can replace the PTY height with the host terminal's full height and draw over the bar.
 isx sends that answer itself, so it can reach the guest before the terminal's answers to queries the program sent ahead of it.

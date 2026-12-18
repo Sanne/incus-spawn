@@ -157,11 +157,30 @@ class InteractiveShellTest {
     @Test
     void onlyActionAndCommandSessionsClearTheScreen() {
         var plain = IncusClient.ShellPrep.fromPrefetched(null, null, null, null, true, "tpl-agent");
-        assertFalse(InteractiveShell.clearsScreen(plain));
-        assertTrue(InteractiveShell.clearsScreen(plain.withActionCommand("claude")));
-        assertTrue(InteractiveShell.clearsScreen(plain.withCommandOnly("claude --resume id")));
+        assertFalse(InteractiveShell.clearsScreen(plain, false));
+        assertTrue(InteractiveShell.clearsScreen(plain.withActionCommand("claude"), false));
+        assertTrue(InteractiveShell.clearsScreen(plain.withCommandOnly("claude --resume id"), false));
         var shellCmd = IncusClient.ShellPrep.fromPrefetched(null, "claude", null, null, true, "tpl-agent");
-        assertTrue(InteractiveShell.clearsScreen(shellCmd));
+        assertTrue(InteractiveShell.clearsScreen(shellCmd, false));
+    }
+
+    /**
+     * #3319: zmx's attach erases the screen, so a shell it attaches starts on one isx cleared,
+     * which scrolls what the branch printed into the scrollback first. tmux keeps the screen.
+     */
+    @Test
+    void aShellThatZmxAttachesClearsTheScreen() {
+        var zmx = new IncusClient.ShellPrep(null, null, false, true, null, true, "tpl");
+        assertTrue(InteractiveShell.clearsScreen(zmx, false));
+        assertFalse(InteractiveShell.clearsScreen(zmx, true), "in host tmux the default session is skipped");
+        assertFalse(InteractiveShell.clearsScreen(zmx.withSession(ShellSession.NONE), false));
+        assertTrue(InteractiveShell.clearsScreen(zmx.withSession(ShellSession.NEW), true));
+        var tmux = new IncusClient.ShellPrep(null, null, true, true, null, true, "tpl");
+        assertFalse(InteractiveShell.clearsScreen(tmux, false));
+        assertFalse(InteractiveShell.clearsScreen(tmux.withSession(ShellSession.named("work")), false));
+        var neither = new IncusClient.ShellPrep(null, null, false, false, null, true, "tpl");
+        assertFalse(InteractiveShell.clearsScreen(neither.withSession(ShellSession.named("work")), false),
+                "a guest not known to have zmx keeps the screen");
     }
 
     @Test
