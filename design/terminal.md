@@ -465,6 +465,10 @@ F3 on a template shows its repositories at once and looks for their host checkou
 Re-entry after a shell reloads before its first frame, since nothing of the TUI is on screen to keep live.
 What this gives up: after a task such as a destroy, the btrfs accounting status, its repair poll and the referenced-size backfill are read again only on `r` or TUI re-entry.
 
+A light refresh merges and rebuilds every row even when the listing did not change, such as after the TUI's own pending-operation marker is set and cleared.
+That costs well under a millisecond on the UI thread, at most once a second, so it is not skipped (docs/dev/PERFORMANCE-NOTES.md "A light refresh of an unchanged listing").
+What this gives up: about half a megabyte of short-lived allocation per refresh with sixty instances.
+
 **Races are closed at the point of action.**
 No refresh latency makes "the list is current" true at the instant a key is pressed, so actions re-check existence immediately before running and report "no longer exists" in the TUI instead of an Incus error.
 While the subscription is up and every received event has been applied, the listing itself answers -- asking Incus on each keypress would let a wedged daemon freeze the UI -- and only otherwise does the check cost one `GET /1.0/instances/<name>`.
