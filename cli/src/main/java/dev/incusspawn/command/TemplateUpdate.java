@@ -6,8 +6,13 @@ import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.lifecycle.InstanceLifecycle;
 import dev.incusspawn.lifecycle.TemplateLock;
 import dev.incusspawn.util.BuildOutput;
+import dev.incusspawn.util.TerminalText;
 
 import java.util.Map;
+
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.lines;
 
 /**
  * Updating a template as a build replaces one (#1760): {@code isx update-all} and
@@ -60,19 +65,19 @@ final class TemplateUpdate {
         try {
             InstanceLifecycle.requireStoppedTemplate(template, read);
         } catch (RuntimeException e) {
-            BuildOutput.stepFail(e.getMessage());
+            BuildOutput.stepFail(lines(e.getMessage()));
             return Result.REFUSED;
         }
         var copy = copyName(template);
         if (!InstanceNames.isValid(copy)) {
-            BuildOutput.stepFail("'" + template + "' is too long to update: it is updated as '" + copy
-                    + "', and Incus allows " + InstanceNames.MAX_LENGTH + " characters. Rebuild it under a shorter name.");
+            BuildOutput.stepFail(format("'%s' is too long to update: it is updated as '%s', and Incus allows %s characters."
+                    + " Rebuild it under a shorter name.", line(template), line(copy), TerminalText.number(InstanceNames.MAX_LENGTH)));
             return Result.REFUSED;
         }
         if (BuildCommand.reportStrandedStorage(incus, template, copy)) return Result.REFUSED;
         var building = TemplateLock.building(template);
         if (building.isEmpty()) {
-            BuildOutput.stepFail("Another isx is building or updating " + template + "; update it once that is done.");
+            BuildOutput.stepFail(format("Another isx is building or updating %s; update it once that is done.", line(template)));
             return Result.REFUSED;
         }
         try (var held = building.get()) {
@@ -127,7 +132,7 @@ final class TemplateUpdate {
             throw e;
         }
         if (!updated) {
-            discard(incus, copy, copyCreated, template + " is unchanged");
+            discard(incus, copy, copyCreated, format("%s is unchanged", line(template)));
             return Result.DISCARDED;
         }
         var made = copyCreated;
@@ -139,8 +144,9 @@ final class TemplateUpdate {
                     if (trustOnSwap) BuildCommand.trustBuilt(incus, template);
                 });
         if (!swapped) {
-            BuildOutput.stepFail(template + " or its update's copy was rebuilt, updated or removed by another isx while this update ran.");
-            discard(incus, copy, copyCreated, "what is in its place is kept");
+            BuildOutput.stepFail(format("%s or its update's copy was rebuilt, updated or removed by another isx while this update ran.",
+                    line(template)));
+            discard(incus, copy, copyCreated, TerminalText.literal("what is in its place is kept"));
             return Result.DISCARDED;
         }
         BuildCommand.stampReferencedSize(incus, template, referenced);
@@ -169,15 +175,16 @@ final class TemplateUpdate {
      * Delete the update's copy, created at {@code copyCreated}, saying what was kept; one left
      * behind is deleted by the next update, and one another isx made in its place is left to it.
      */
-    private static void discard(IncusClient incus, String copy, String copyCreated, String kept) {
-        BuildOutput.stepStart("Discarding the update; " + kept);
+    private static void discard(IncusClient incus, String copy, String copyCreated, TerminalText kept) {
+        BuildOutput.stepStart(format("Discarding the update; %s", kept));
         try {
             // A failed read is reported as one, not taken for another isx's copy and left in silence
             if (copyCreated != null && copyCreated.equals(createdAt(incus, copy))) incus.delete(copy, true);
             BuildOutput.stepDone();
         } catch (RuntimeException e) {
-            BuildOutput.stepFail("Could not delete " + copy + ": " + e.getMessage());
-            BuildOutput.warn(copy + " is left behind.", "The next update deletes it, or run 'incus delete --force " + copy + "'.");
+            BuildOutput.stepFail(format("Could not delete %s: %s", line(copy), lines(e.getMessage())));
+            BuildOutput.warn(format("%s is left behind.", line(copy)),
+                    format("The next update deletes it, or run 'incus delete --force %s'.", line(copy)));
         }
     }
 }
