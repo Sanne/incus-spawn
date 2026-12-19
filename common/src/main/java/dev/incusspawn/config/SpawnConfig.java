@@ -49,7 +49,7 @@ public class SpawnConfig extends UnreadableFile {
             "host-path", "host-paths", "repo-paths", "incus-bridge-gateway", "preferred-agent",
             "tui-live-refresh", "disk-hint", "artifact-cache", "git-cache", "git-transfer", "ready-timeouts",
             "host-routes", "exposed-host-ports", "maven-repositories", "confirmed-cache", "maven-mirrors",
-            "drivers", "git-identity", "host-ca", "workshop", "host-write-tuning");
+            "drivers", "git-identity", "host-ca", "workshop", "host-write-tuning", "rex");
 
     private ClaudeConfig claude = new ClaudeConfig();
     private GitHubConfig github = new GitHubConfig();
@@ -146,6 +146,11 @@ public class SpawnConfig extends UnreadableFile {
     @JqName("host-write-tuning")
     @JqInclude(JqInclude.Include.NON_NULL)
     private Object hostWriteTuning;
+    // Whether each instance's Rex is served at the host's Tailscale address (RexConfig, #3392). Raw
+    // like workshop, so a mistyped section loads and is written back as it was.
+    @JqName("rex")
+    @JqInclude(JqInclude.Include.NON_NULL)
+    private Object rex;
 
     /**
      * How a Claude account authenticates. Named for what the credential is, not what isx uses it for.
@@ -779,6 +784,12 @@ public class SpawnConfig extends UnreadableFile {
     /** Sets {@code workshop:}; null clears the section so saving writes nothing. */
     public void useWorkshop(WorkshopConfig config) { this.workshop = config == null ? null : config.toYaml(); }
 
+    /** The {@code rex:} section, or its defaults ({@code auto}) when absent; a wrong value turns the bridge off (said through {@code warn}). */
+    public RexConfig rex(java.util.function.Consumer<String> warn) { return RexConfig.of(rex, warn); }
+
+    /** {@link #rex(java.util.function.Consumer)}, a wrong section said through {@code Warnings}. */
+    public RexConfig rex() { return rex(w -> dev.incusspawn.Warnings.warn(lines(w))); }
+
     /** The {@code host-write-tuning:} section, or its default (offer) when absent or wrong (said through {@code warn}). */
     public HostWriteTuning hostWriteTuning(java.util.function.Consumer<String> warn) { return HostWriteTuning.of(hostWriteTuning, warn); }
 
@@ -955,6 +966,7 @@ public class SpawnConfig extends UnreadableFile {
         this.hostCa = other.hostCa;
         this.workshop = other.workshop;
         this.hostWriteTuning = other.hostWriteTuning;
+        this.rex = other.rex;
         getExtras().clear();
         getExtras().putAll(other.getExtras());
     }
