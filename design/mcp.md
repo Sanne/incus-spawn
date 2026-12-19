@@ -678,6 +678,20 @@ The pieces, and why each is the way it is:
   The nearest layer whose `coordinator:` sets either key decides alone, as it decides the default: its list replaces its parent's, so a child never silently widens a parent's scope, and the coordinators of a child that sets only `isx-control-capability` cannot control any template until it lists some.
   Everything that asks which templates a session may use asks the scope: `list_templates`, `create_instance`, `from_instance`, `adopt_instance` and the take-back's release rule, so narrowing either list releases the workers it no longer covers.
   Each mismatch is said by one function, naming the list, file and key to change, wherever it surfaces: `isx branch` and the TUI branch, a refusal and `list_templates`' `scope_note`, the session log, `isx doctor`, and the TUI's instance details; `isx list` shows only `mcp_client`, since it loads no definitions.
+- *The workshop route: a second capability, never shared with the first (#3337).*
+  An `isx workshop` instance runs an agent that proposes template changes, and reaches a server of its own at `https://mcp.isx.internal/workshop`, which runs `isx mcp --workshop --caller-instance <name>`.
+  The host stamps `user.incus-spawn.workshop-session` on it when it branches it, holding the session's id (`Metadata.newWorkshopSession()`, 128 random bits), which also names the session's staging directory.
+  The proxy admits a caller there by the same address, secret and macOS secret-alone rule as `/mcp`, with `InstanceRegistry.Identified.workshopSession()` in place of `mcpCaller()`.
+  Each route admits only its own stamp and refuses the other's (`McpBridge.Route.admits`): a coordinator never reaches the workshop server, and a workshop instance never gets the coordinator's tools, which branch, exec in and destroy instances.
+  An instance holding both is refused on both routes, and `BranchFlow` never makes one: a workshop branch takes no coordinator default, and asking for both is refused.
+  The child re-checks too: `isx mcp --caller-instance` refuses a workshop instance whatever its grant.
+  Each route is its own `McpBridge`, so its sessions, its bounds and its one process per instance are apart from the other's, and a session id from one route is unknown on the other.
+  A workshop bridge session belongs to the workshop session id that opened it, not to the instance's name.
+  Once the stamp is replaced or removed, its `Mcp-Session-Id` is unknown, and the next keepalive tick ends its process (`Route.stillAdmits`).
+  The `isx mcp --workshop` child is given only the name, so it binds itself to the id it reads from the instance's metadata.
+  Like the grant, the stamp is an ownership key that no copy carries, the MCP create path refuses it, and a build clears it.
+  What it gives up: a second bridge in the proxy beside the coordinator's, and a workshop agent that cannot also coordinate.
+  What it gets: the separation needs no new port, service or long-lived guest token.
   `coordinator:` is an object so per-caller limits can join it later as keys that only narrow `mcp.yaml`'s global values, the same intersection.
   It is deliberately apart from #1720's `drivers:`: that names host programs already running as the user with the full CLI, a guard rail on `isx destroy`; this restricts guests the proxy identified, a security boundary, and merging them would give `isx mcp` a reason to read `config.yaml`.
 - *How its Claude Code, Codex, Pi, opencode or Antigravity CLI finds the server: registered from the stamp on every start (#1182).*

@@ -168,6 +168,8 @@ public class ListCommand extends BaseCommand {
             record.put("mcp_client", i.mcpCaller());
             // #2239: what a person wrote it is for
             record.put("purpose", i.purpose());
+            // #3337: the isx workshop session it serves
+            record.put("workshop_session", i.workshopSession());
             records.add(record);
         }
         return records;
@@ -207,7 +209,8 @@ public class ListCommand extends BaseCommand {
 
     /**
      * Who controls the instance: {@code mcp held: #870 implement} for an isx mcp instance, how it
-     * stands and what it is for, or the external tool's name ({@code orca}). A stamp is shown
+     * stands and what it is for, {@code workshop} for an {@code isx workshop} instance, or the external
+     * tool's name ({@code orca}). A stamp is shown
      * through {@link OutputFormat#oneLine}: isx refuses control characters in both, but a stamp
      * can be set by hand, escape sequence and all.
      */
@@ -217,6 +220,10 @@ public class ListCommand extends BaseCommand {
             return Metadata.OWNER_MCP + " " + mcp.state().label()
                     + (mcp.purpose() == null ? "" : ": " + OutputFormat.oneLine(mcp.purpose()));
         }
+        if (entry.workshopSession() != null) return WORKSHOP_OWNER;
         return entry.owner() == null ? "-" : OutputFormat.oneLine(entry.owner());
     }
+
+    /** What the OWNER column says of an {@code isx workshop} instance (#3337). */
+    static final String WORKSHOP_OWNER = "workshop";
 }

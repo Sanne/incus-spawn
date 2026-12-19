@@ -200,6 +200,15 @@ public final class InstanceListing {
         /** That tool's own handle for it ({@code --owner-id}), or null. */
         public String ownerId() { return stamp(Metadata.OWNER_ID); }
 
+        /**
+         * The {@code isx workshop} session it serves ({@link Metadata#WORKSHOP_SESSION}, #3337), or
+         * null: the proxy's {@code /workshop} route admits only an instance with a well-formed one.
+         */
+        public String workshopSession() {
+            var value = stamp(Metadata.WORKSHOP_SESSION);
+            return Metadata.isWorkshopSession(value) ? value : null;
+        }
+
         /** What a person wrote it is for ({@code isx purpose}, #2239), or null. */
         public String purpose() { return stamp(Metadata.PURPOSE); }
 

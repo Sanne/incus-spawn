@@ -179,6 +179,24 @@ class BranchMcpClientTest {
         assertFalse(BranchFlow.mcpClient(BranchFlow.Request.defaults("tpl-coord", "agent-1"), defaults));
     }
 
+    /** #3337: the proxy serves an instance holding both stamps on neither route, so none is made. */
+    @Test
+    void aWorkshopBranchIsNoCoordinatorByDefaultAndCannotBeMadeOne() {
+        var workshop = Map.of(Metadata.WORKSHOP_SESSION, Metadata.newWorkshopSession());
+        var daemon = coordinatorSource();
+        var defaults = BranchFlow.defaultsFor("tpl-coord", daemon.client().instanceMetadata("tpl-coord"), coordinatorTemplate(true));
+        assertTrue(defaults.mcpClient(), "the template asks for MCP control");
+        var leftToDefaults = new BranchFlow.Request("tpl-coord", "workshop-1", false, false, NetworkMode.FULL, null, null, null,
+                null, List.of(), false, workshop);
+        assertFalse(BranchFlow.mcpClient(leftToDefaults, defaults));
+
+        var asked = new BranchFlow.Request("tpl-coord", "workshop-1", false, false, NetworkMode.FULL, null, null, null,
+                null, List.of(), false, workshop, true);
+        var e = assertThrows(BranchFlow.BranchException.class,
+                () -> BranchFlow.preflight(daemon.client(), asked, coordinatorTemplate(true)));
+        assertEquals("a workshop instance cannot also be an MCP client.", e.getMessage());
+    }
+
     @Test
     void aBranchOfAnInstanceIsNoCoordinatorByDefault() {
         // The grant is never inherited, so a copy of a coordinator does not default to being one

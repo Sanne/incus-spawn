@@ -1405,7 +1405,7 @@ For a clean log, redirect both streams or set `NO_COLOR=1`.
 
 ### Fields of `isx list`
 
-`isx list` prints `name`, `status` (`running`, `stopped`, ...), `ipv4`, `parent`, `runtime` (`container` or `virtual-machine`), `created`, `mcp_state`, `mcp_purpose`, `base_image`, `owner`, `owner_id`, `mcp_client` and `purpose`, in that order.
+`isx list` prints `name`, `status` (`running`, `stopped`, ...), `ipv4`, `parent`, `runtime` (`container` or `virtual-machine`), `created`, `mcp_state`, `mcp_purpose`, `base_image`, `owner`, `owner_id`, `mcp_client`, `purpose` and `workshop_session`, in that order.
 `mcp_state` and `mcp_purpose` are `null` (`-`) unless an [`isx mcp`](MCP.md#delegating-from-an-agent-on-your-host-mcp) session made the instance.
 `mcp_purpose` is then what the agent said the instance is for, or `null`, and `mcp_state` is one of:
 
@@ -1425,6 +1425,9 @@ The table shows the owner in its `OWNER` column, beside how an `isx mcp` session
 
 `mcp_client` is `true` for a [coordinator](MCP.md#a-coordinator-in-an-instance), an instance that may drive isx over MCP.
 What it may control depends on its template's definition, which `isx list` does not read; the TUI's instance details show it.
+
+`workshop_session` is the id of the workshop session an instance serves, or `null`.
+The table shows `workshop` in the `OWNER` column of such an instance.
 
 For names alone, use `isx list -q`:
 

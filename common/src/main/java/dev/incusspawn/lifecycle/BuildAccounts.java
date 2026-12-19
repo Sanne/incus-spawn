@@ -89,13 +89,14 @@ public final class BuildAccounts {
     /**
      * Stamp fresh proofs and a per-start secret into {@code updates}, the write that starts a build
      * container, a project template or a template {@code isx update-all} runs, clearing any MCP
-     * grant and boot stamp the instance was copied or left with. The proxy then serves the
+     * grant, workshop session and boot stamp the instance was copied or left with. The proxy then serves the
      * instance its own accounts, by its pins or the configured defaults, as for any instance.
      *
      * @return what the readiness exec delivers ({@link InstanceSecret#guestEnv})
      */
     static InstanceSecret.Delivery grantInto(Map<String, String> updates, java.util.List<ProofToken.Placeholder> placeholders) {
         updates.put(Metadata.MCP_CALLER, null);
+        updates.put(Metadata.WORKSHOP_SESSION, null);
         updates.put(Metadata.INSTANCE_SECRET_BOOT, null);
         return InstanceSecret.stampInto(updates, placeholders);
     }

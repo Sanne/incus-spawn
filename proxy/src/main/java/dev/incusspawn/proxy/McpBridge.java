@@ -65,10 +65,78 @@ import java.util.function.Supplier;
  * since no client sends a response again. GET opens the stream for
  * server notifications and {@code isx mcp}'s own requests to the client (one at a time; a new one replaces the old). DELETE ends the session.
  * An unknown or ended session is 404, which tells the client to {@code initialize} again.
+ *
+ * <p><b>Two routes, never one caller on both</b> (#3337). The same contract serves
+ * {@code https://mcp.isx.internal/workshop}, the workshop server ({@code isx mcp --workshop}), to an
+ * instance stamped {@code workshop-session}, one bridge per {@link Route}, each with its own
+ * sessions and bounds. An instance reaches a route only with that route's stamp and without the
+ * other's: a coordinator never reaches the workshop server, a workshop instance never the
+ * coordinator's tools, and one stamped both reaches neither.
  */
 final class McpBridge {
 
     static final String PATH = "/mcp";
+    /** Where the workshop server is served (#3337). */
+    static final String WORKSHOP_PATH = "/workshop";
+
+    /** Which server a bridge serves, and to whom. */
+    enum Route {
+        /** {@code isx mcp} for a coordinator, stamped {@code mcp-caller} (#915). */
+        COORDINATOR(PATH, "isx mcp"),
+        /** {@code isx mcp --workshop} for an {@code isx workshop} instance, stamped {@code workshop-session} (#3337). */
+        WORKSHOP(WORKSHOP_PATH, "the isx workshop server");
+
+        final String path;
+        /** What it serves, as a refusal names it. */
+        final String server;
+
+        Route(String path, String server) {
+            this.path = path;
+            this.server = server;
+        }
+
+        /** Whether {@code caller} may use this route: its own stamp, and not the other route's. */
+        boolean admits(InstanceRegistry.Identified caller) {
+            return this == COORDINATOR ? caller.mcpCaller() && !caller.workshop() : caller.workshop() && !caller.mcpCaller();
+        }
+
+        /**
+         * Whether {@code registry} still admits {@code instance}, by the same rule as {@link #admits},
+         * to the session {@code admittedBy} opened: a workshop session only while the instance holds
+         * that same workshop session, since another is another person's workshop (#3337).
+         */
+        boolean stillAdmits(InstanceRegistry registry, String instance, String admittedBy) {
+            var mcpCaller = registry.isMcpCaller(instance);
+            var workshop = registry.workshopSession(instance);
+            return this == COORDINATOR ? mcpCaller && workshop == null
+                    : workshop != null && workshop.equals(admittedBy) && !mcpCaller;
+        }
+
+        /**
+         * What binds a session of this route to the instance's stamp: its workshop session on
+         * {@link #WORKSHOP}, nothing on {@link #COORDINATOR}.
+         */
+        String admission(InstanceRegistry.Identified caller) {
+            return this == WORKSHOP ? caller.workshopSession() : null;
+        }
+
+        /** Why {@code instance}, identified, may not use this route. */
+        String refusal(InstanceRegistry.Identified instance) {
+            var name = "instance '" + instance.instanceName() + "'";
+            if (instance.mcpCaller() && instance.workshop()) {
+                return name + " may not call " + server + ": it holds both the coordinator's grant and a workshop session,"
+                        + " and the proxy serves neither to an instance that holds both";
+            }
+            if (this == COORDINATOR) {
+                return instance.workshop()
+                        ? name + " may not call isx mcp: it is a workshop instance, served only at https://"
+                                + ProxyConfig.MCP_DOMAIN + WORKSHOP_PATH
+                        : name + " may not call isx mcp: the proxy serves it only to an instance"
+                                + " branched with 'isx branch --mcp-client', or from a template that makes coordinators";
+            }
+            return name + " may not call " + server + ": the proxy serves it only to an instance that isx workshop made";
+        }
+    }
     static final String SESSION_HEADER = "Mcp-Session-Id";
     /** Larger than any message a tool accepts; a body past it is refused unread. */
     static final int MAX_BODY_BYTES = 4 * 1024 * 1024;
@@ -98,6 +166,7 @@ final class McpBridge {
     static final String RETRY_AFTER_SECONDS = "1";
 
     private final Vertx vertx;
+    private final Route route;
     private final Supplier<InstanceRegistry> registry;
     private final Function<String, List<String>> command;
     private final Map<String, Session> sessions = new ConcurrentHashMap<>();
@@ -155,7 +224,16 @@ final class McpBridge {
      * @param command the process serving one instance's session, given its name
      */
     McpBridge(Vertx vertx, Supplier<InstanceRegistry> registry, Function<String, List<String>> command) {
+        this(vertx, Route.COORDINATOR, registry, command);
+    }
+
+    /**
+     * @param route   which server this bridge serves, and to whom
+     * @param command the process serving one instance's session, given its name
+     */
+    McpBridge(Vertx vertx, Route route, Supplier<InstanceRegistry> registry, Function<String, List<String>> command) {
         this.vertx = vertx;
+        this.route = route;
         this.registry = registry;
         this.command = command;
     }
@@ -167,19 +245,31 @@ final class McpBridge {
         return List.of(isx, "mcp", "--caller-instance", instance);
     }
 
+    /** The command {@code isx-proxy} runs for a workshop session (#3337): {@code isx mcp --workshop}. */
+    static List<String> isxWorkshop(String instance) {
+        var mcp = isxMcp(instance);
+        return List.of(mcp.get(0), "mcp", "--workshop", "--caller-instance", instance);
+    }
+
     void start() {
         stopped = false;
-        keepaliveTimer = vertx.setPeriodic(KEEPALIVE_MILLIS, id -> {
-            var current = registry.get();
-            sessions.values().forEach(s -> {
-                // Ended with the stamp, or the instance: nothing it holds is served any more.
-                if (current != null && !current.isMcpCaller(s.instance)) {
-                    ProxyLog.info("MCP session of " + s.instance + " ended: it may no longer call isx mcp");
-                    end(s);
-                } else {
-                    s.keepalive();
-                }
-            });
+        keepaliveTimer = vertx.setPeriodic(KEEPALIVE_MILLIS, id -> sweep());
+    }
+
+    /**
+     * The keepalive tick: ends each session its instance may no longer use, and keeps the others'
+     * streams open. Runs on the event loop; tests call it there.
+     */
+    void sweep() {
+        var current = registry.get();
+        sessions.values().forEach(s -> {
+            // Ended with the stamp, or the instance: nothing it holds is served any more.
+            if (current != null && !route.stillAdmits(current, s.instance, s.admittedBy)) {
+                ProxyLog.info("MCP session of " + s.instance + " ended: it may no longer call " + route.server);
+                end(s);
+            } else {
+                s.keepalive();
+            }
         });
     }
 
@@ -230,8 +320,8 @@ final class McpBridge {
             refuse(req, 421, "this connection is for " + sni + ", not " + host);
             return;
         }
-        if (!PATH.equals(req.path())) {
-            refuse(req, 404, "isx mcp is served at https://" + ProxyConfig.MCP_DOMAIN + PATH);
+        if (!route.path.equals(req.path())) {
+            refuse(req, 404, route.server + " is served at https://" + ProxyConfig.MCP_DOMAIN + route.path);
             return;
         }
         var secret = req.getHeader(InstanceSecret.HEADER);
@@ -242,25 +332,25 @@ final class McpBridge {
         }
         CallerCheck.identify(vertx, req, current, r -> r.identifyWithLineage(address, secret, bySecretAlone), caller -> {
             identified.accept(caller == null ? null : caller.caller());
-            if (caller != null && caller.mcpCaller()) serve(req, caller.instanceName());
+            if (caller != null && route.admits(caller)) serve(req, caller.instanceName(), route.admission(caller));
             else refuse(req, 403, whyNot(current, address, bySecretAlone, caller));
         });
     }
 
-    private static String whyNot(InstanceRegistry registry, String address, boolean bySecretAlone,
-                                 InstanceRegistry.Identified instance) {
-        if (instance == null) return CallerCheck.unidentified(registry, address, bySecretAlone, "isx mcp");
-        return "instance '" + instance.instanceName() + "' may not call isx mcp: the proxy serves it only to an instance"
-                + " branched with 'isx branch --mcp-client', or from a template that makes coordinators";
+    private String whyNot(InstanceRegistry registry, String address, boolean bySecretAlone,
+                          InstanceRegistry.Identified instance) {
+        if (instance == null) return CallerCheck.unidentified(registry, address, bySecretAlone, route.server);
+        return route.refusal(instance);
     }
 
-    private void serve(HttpServerRequest req, String instance) {
+    /** Serve {@code instance}, admitted by {@code admission} ({@link Route#admission}). */
+    private void serve(HttpServerRequest req, String instance, String admission) {
         var method = req.method();
         if (method == HttpMethod.POST) {
-            readBody(req, instance, body -> post(req, instance, body));
+            readBody(req, instance, body -> post(req, instance, admission, body));
             return;
         }
-        var session = sessionOf(req, instance);
+        var session = sessionOf(req, instance, admission);
         if (session == null) {
             refuse(req, 404, "no such MCP session; initialize again");
         } else if (method == HttpMethod.GET) {
@@ -275,10 +365,15 @@ final class McpBridge {
         }
     }
 
-    private Session sessionOf(HttpServerRequest req, String instance) {
+    /**
+     * The instance's session the request names, only while what admitted the caller is what opened
+     * it: a workshop session opened under a stamp since replaced is unknown (#3337).
+     */
+    private Session sessionOf(HttpServerRequest req, String instance, String admission) {
         var id = req.getHeader(SESSION_HEADER);
         var session = sessions.get(instance);
-        return session != null && session.id.equals(id) ? session : null;
+        return session != null && session.id.equals(id) && java.util.Objects.equals(session.admittedBy, admission)
+                ? session : null;
     }
 
     private void readBody(HttpServerRequest req, String instance, java.util.function.Consumer<Buffer> then) {
@@ -336,7 +431,7 @@ final class McpBridge {
         req.resume();
     }
 
-    private void post(HttpServerRequest req, String instance, Buffer body) {
+    private void post(HttpServerRequest req, String instance, String admission, Buffer body) {
         JqValue message;
         try {
             message = Jjq.parseForeign(body.getBytes(), "the MCP request");
@@ -353,7 +448,7 @@ final class McpBridge {
         var isRequest = !message.path("method").isNull() && message instanceof JqObject reqObj
                 && reqObj.keys().contains("id");
         if (isRequest && "initialize".equals(message.pathText("method", ""))) {
-            vertx.executeBlocking(() -> startSession(instance), false).onComplete(ar -> {
+            vertx.executeBlocking(() -> startSession(instance, admission), false).onComplete(ar -> {
                 if (ar.failed()) {
                     ProxyLog.warn("Could not start isx mcp for " + instance + ": " + ar.cause().getMessage());
                     refuse(req, 502, "could not start isx mcp on the host: " + ar.cause().getMessage());
@@ -372,7 +467,7 @@ final class McpBridge {
             });
             return;
         }
-        var session = sessionOf(req, instance);
+        var session = sessionOf(req, instance, admission);
         if (session == null) {
             refuse(req, 404, "no such MCP session; initialize again");
         } else if (isRequest) {
@@ -390,8 +485,16 @@ final class McpBridge {
         }
     }
 
-    /** End the instance's previous session, if any, and start its process. Blocks. */
+    /** As below, for a session nothing but the instance's name binds. */
     Session startSession(String instance) throws IOException {
+        return startSession(instance, null);
+    }
+
+    /**
+     * End the instance's previous session, if any, and start its process, bound to
+     * {@code admission} ({@link Route#admission}). Blocks.
+     */
+    Session startSession(String instance, String admission) throws IOException {
         // Serialized per instance (not globally) so tearing down one slow session never blocks
         // another instance's initialize or stop().
         synchronized (instanceStartLock(instance)) {
@@ -416,7 +519,7 @@ final class McpBridge {
                 if (stopped) throw new IOException("MCP bridge stopped");
                 var process = Subprocess.launch(command.apply(instance)).pipes().inheritStderr().start();
                 // Random and unguessable, though it is only valid from the instance that opened it.
-                var session = new Session(instance, InstanceSecret.generate(), process);
+                var session = new Session(instance, InstanceSecret.generate(), admission, process);
                 sessions.put(instance, session);
                 session.startPumps();
                 ProxyLog.info("MCP session for " + instance + " started (isx mcp pid " + process.handle().pid() + ")");
@@ -572,6 +675,8 @@ final class McpBridge {
     final class Session {
         final String instance;
         final String id;
+        /** The workshop session that admitted its opener, null on the coordinator's route ({@link Route#admission}). */
+        final String admittedBy;
         final Subprocess.Piped process;
         private final LinkedBlockingQueue<byte[]> toChild = new LinkedBlockingQueue<>();
         /** The bytes in {@link #toChild}, under the session's lock. */
@@ -592,9 +697,10 @@ final class McpBridge {
         private boolean ended;
         private Thread stdinPump;
 
-        Session(String instance, String id, Subprocess.Piped process) {
+        Session(String instance, String id, String admittedBy, Subprocess.Piped process) {
             this.instance = instance;
             this.id = id;
+            this.admittedBy = admittedBy;
             this.process = process;
         }
 
