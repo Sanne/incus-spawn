@@ -987,8 +987,9 @@ public final class ProxyService {
         // proxy restarted in between is never signalled by a stale PID. fuser is the fallback
         // for proxies that predate reporting it: 45-90 ms scanning every process on a desktop.
         var pid = ProxyHealthCheck.reportedProxyPid();
-        if (pid == -1) pid = findProxyPid();
-        if (pid != -1) runQuiet("kill", "-USR1", String.valueOf(pid));
+        if (pid <= 0) pid = findProxyPid();
+        // The PID came over HTTP: 0 or a negative one would make `kill` signal a process group.
+        if (pid > 0) runQuiet("kill", "-USR1", String.valueOf(pid));
     }
 
     /** Signal {@code pid}, or the proxy found by its port when it is not positive. */
