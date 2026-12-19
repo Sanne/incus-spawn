@@ -3040,6 +3040,9 @@ mvn -q -pl common compile dependency:build-classpath -Dmdep.outputFile=target/be
 java --class-path common/target/classes:$(cat common/target/bench.classpath) bench/HostLockHandoff.java 8 20 12
 ```
 
+`FlockInstanceLockManager` also stopped syncing the operation it writes into an instance's lock file, which nothing reads and which goes with the lock.
+On the same disk a lock file's create, write and delete took 3.0-3.4 ms with the `fdatasync` and 0.02-0.11 ms without, 200 iterations each; the sync ran under the global lock that every isx process takes to start, stop or destroy an instance.
+
 ## AI Help models and effort on the ~2.1 MB bundle
 
 Measured 2026-12-19 on the bundled `HelpContext.documentation()` prompt (2.10 to 2.14 MB as docs grew across two rebases; ~497k OpenAI tokens, ~752k Claude tokens) across 12 questions (8 from #1675 plus 4 covering macOS NAT proofs, Gemini/Google account refusals, project-local restrictions and `isx ask` configuration).
