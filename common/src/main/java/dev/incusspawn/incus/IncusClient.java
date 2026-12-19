@@ -970,6 +970,19 @@ public class IncusClient {
                     subnetDiagnostic, terminfoHandled, templateName);
         }
 
+        /**
+         * Whether {@code buildSourceJson} enables auto-attach for zmx or tmux, so a plain
+         * {@code isx shell} or {@code F2} enters the shared {@code isx} session instead of a fresh
+         * terminal.
+         */
+        public static boolean autoAttachesSession(String buildSourceJson) {
+            if (buildSourceJson == null || (!buildSourceJson.contains("zmx") && !buildSourceJson.contains("tmux"))) {
+                return false;
+            }
+            var bs = BuildSource.fromJson(buildSourceJson);
+            return shouldAutoAttach(bs, "zmx") || shouldAutoAttach(bs, "tmux");
+        }
+
         private static boolean shouldAutoAttach(BuildSource bs, String toolName) {
             if (bs == null) return false;
             var tool = bs.getToolInstances().get(toolName);

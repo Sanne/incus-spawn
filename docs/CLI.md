@@ -322,7 +322,9 @@ isx shell <instance> --task [<task-id>] --take
 When the instance auto-attaches to zmx or tmux, every `isx shell` enters its session `isx`, so two terminals show the same screen.
 `--session <name>` enters another session instead, and creates it when it is missing.
 A name is 1 to 32 letters, digits, `-` or `_`, and does not start with `-`.
+
 `--no-attach` opens a plain login shell outside any session.
+In the TUI, press `n` on the instance to open a new session instead of attaching to `isx`.
 
 From a host terminal that runs tmux, `isx shell` skips the session `isx` and opens a plain shell, unless you name it with `--session isx`.
 When zmx is the one that auto-attaches, a template's [`shell-command`](TEMPLATES.md#shell-defaults) or default action still runs in the session `isx` from there.
