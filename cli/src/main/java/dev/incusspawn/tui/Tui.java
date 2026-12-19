@@ -2797,7 +2797,8 @@ public class Tui {
     // --- Instance detail modal ---
 
     private boolean handleInstanceDetailEvent(KeyEvent key, TuiRunner tui) {
-        return switch (instanceDetail.handleKey(key)) {
+        var outcome = instanceDetail.handleKey(key);
+        return switch (outcome) {
             case HANDLED -> true;
             case UNHANDLED -> false;
             case CLOSE -> {
@@ -2837,13 +2838,14 @@ public class Tui {
                 }
                 yield true;
             }
-            case SHELL -> {
+            case SHELL, SHELL_NEW_SESSION -> {
                 var selected = selectedEntry(instanceTableState);
                 if (selected != null) {
                     if (vanished(selected.name())) yield true;
                     var target = new ActionContext(selected.name(), selected.machineType());
                     if (showProxyErrorIfNeeded(target)) yield true;
-                    pendingAction = PendingAction.SHELL;
+                    pendingAction = outcome == InstanceDetailView.Outcome.SHELL_NEW_SESSION
+                            ? PendingAction.SHELL_NEW_SESSION : PendingAction.SHELL;
                     pendingActionTarget = target;
                     mode = Mode.BROWSE;
                     tui.quit();

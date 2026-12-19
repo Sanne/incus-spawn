@@ -41,6 +41,8 @@ final class MainScreen {
     private static final Pattern LINE_BREAKS = Pattern.compile("[\\n\\r]+");
 
     private final Tui tui;
+    private String lastAutoAttachJson;
+    private boolean lastAutoAttach;
 
     MainScreen(Tui tui) {
         this.tui = tui;
@@ -1408,6 +1410,12 @@ final class MainScreen {
                 spans.add(Span.styled("  ⇧F2", Style.EMPTY.bold().fg(tui.theme.contextAccentFg()).bg(bg)));
                 spans.add(Span.styled(" Join task", Style.EMPTY.fg(tui.theme.contextSecondaryFg()).bg(bg)));
             }
+            // Only an instance whose F2 Shell auto-attaches to zmx or tmux mirrors the shared session,
+            // so only there does n differ from F2 (#2059).
+            if (autoAttachesSession(instance.buildSourceJson())) {
+                spans.add(Span.styled("  n", Style.EMPTY.bold().fg(tui.theme.contextAccentFg()).bg(bg)));
+                spans.add(Span.styled(" New shell", Style.EMPTY.fg(tui.theme.contextSecondaryFg()).bg(bg)));
+            }
             if (tui.view == Tui.View.WORK && tui.previewFits) {
                 // p is the Work tab's own key for the preview, wherever there is room to draw it
                 spans.add(Span.styled("  p", Style.EMPTY.bold().fg(tui.theme.contextAccentFg()).bg(bg)));
@@ -1418,6 +1426,13 @@ final class MainScreen {
             return Line.from(spans);
         }
         return Line.styled("", Style.EMPTY);
+    }
+
+    private boolean autoAttachesSession(String buildSourceJson) {
+        if (java.util.Objects.equals(buildSourceJson, lastAutoAttachJson)) return lastAutoAttach;
+        lastAutoAttachJson = buildSourceJson;
+        lastAutoAttach = dev.incusspawn.incus.IncusClient.ShellPrep.autoAttachesSession(buildSourceJson);
+        return lastAutoAttach;
     }
 
     /**

@@ -40,6 +40,7 @@ class InstanceDetailViewTest {
         assertEquals(InstanceDetailView.Outcome.CLOSE, view.handleKey(KeyEvent.ofKey(KeyCode.F3)));
         assertEquals(InstanceDetailView.Outcome.ACCOUNTS, view.handleKey(KeyEvent.ofChar('a')));
         assertEquals(InstanceDetailView.Outcome.SHELL, view.handleKey(KeyEvent.ofKey(KeyCode.F2)));
+        assertEquals(InstanceDetailView.Outcome.SHELL_NEW_SESSION, view.handleKey(KeyEvent.ofChar('n')));
         assertEquals(InstanceDetailView.Outcome.DEFAULT_ACTION, view.handleKey(KeyEvent.ofKey(KeyCode.ENTER)));
         assertEquals(InstanceDetailView.Outcome.UNHANDLED, view.handleKey(KeyEvent.ofChar('x')));
     }
@@ -216,5 +217,57 @@ class InstanceDetailViewTest {
         } finally {
             motion.stop();
         }
+    }
+
+    @Test
+    void hintsNewShellOnlyWhenTheInstanceAutoAttachesAndFitsBesideJoinTask() {
+        var zmxAutoAttach = new dev.incusspawn.config.BuildSource(
+                java.util.Map.of(), java.util.Map.of(),
+                java.util.Map.of("zmx", new dev.incusspawn.config.BuildSource.ToolInstance(
+                        "zmx", java.util.Map.of("auto_attach", "true"))),
+                java.util.Map.of()).toJson();
+        var zmxNoAttach = new dev.incusspawn.config.BuildSource(
+                java.util.Map.of(), java.util.Map.of(),
+                java.util.Map.of("zmx", new dev.incusspawn.config.BuildSource.ToolInstance(
+                        "zmx", java.util.Map.of("auto_attach", "false"))),
+                java.util.Map.of()).toJson();
+        var tmuxAutoAttach = new dev.incusspawn.config.BuildSource(
+                java.util.Map.of(), java.util.Map.of(),
+                java.util.Map.of("tmux", new dev.incusspawn.config.BuildSource.ToolInstance(
+                        "tmux", java.util.Map.of("auto_attach", "true"))),
+                java.util.Map.of()).toJson();
+        assertTrue(dev.incusspawn.incus.IncusClient.ShellPrep.autoAttachesSession(tmuxAutoAttach));
+        var withZmx = new InstanceInfo("dev-1", "Running", "default", "default", "",
+                "container", "tpl-dev", "4", "8GiB", "20GiB", "10.0.0.5", "", "x86_64",
+                "", "", "instance", zmxAutoAttach, "", "", -1, -1, "", false, null, false, null);
+        var withoutAutoAttach = new InstanceInfo("dev-1", "Running", "default", "default", "",
+                "container", "tpl-dev", "4", "8GiB", "20GiB", "10.0.0.5", "", "x86_64",
+                "", "", "instance", zmxNoAttach, "", "", -1, -1, "", false, null, false, null);
+        var mcp = new dev.incusspawn.mcp.McpStanding(
+                dev.incusspawn.mcp.McpStanding.State.HELD, "alice", null, null, null, null, null);
+        var mcpWithZmx = new InstanceInfo("dev-1", "Running", "default", "default", "",
+                "container", "tpl-dev", "4", "8GiB", "20GiB", "10.0.0.5", "", "x86_64",
+                "", "", "instance", zmxAutoAttach, "", "", -1, -1, "", false, mcp, false, null);
+
+        var zmxText = TuiSnapshot.toText(TuiSnapshot.render(80, 24,
+                f -> view().render(f, f.area(), withZmx, List.of(), List.of(), null, null, List.of(), null)));
+        assertTrue(zmxText.contains("F2 Shell   n New shell"), zmxText);
+        assertTrue(zmxText.contains("F3/Esc Close"), zmxText);
+
+        var narrowZmx = TuiSnapshot.toText(TuiSnapshot.render(60, 24,
+                f -> view().render(f, f.area(), withZmx, List.of(), List.of(), null, null, List.of(), null)));
+        assertTrue(narrowZmx.contains("F3/Esc Close") && !narrowZmx.contains("New shell"), narrowZmx);
+
+        var plainText = TuiSnapshot.toText(TuiSnapshot.render(80, 24,
+                f -> view().render(f, f.area(), withoutAutoAttach, List.of(), List.of(), null, null, List.of(), null)));
+        org.junit.jupiter.api.Assertions.assertFalse(plainText.contains("n New shell"), plainText);
+
+        var narrowMcp = TuiSnapshot.toText(TuiSnapshot.render(80, 24,
+                f -> view().render(f, f.area(), mcpWithZmx, List.of(), List.of(), null, null, List.of(), null)));
+        assertTrue(narrowMcp.contains("⇧F2 Join task") && narrowMcp.contains("F3/Esc Close"), narrowMcp);
+
+        var wideMcp = TuiSnapshot.toText(TuiSnapshot.render(100, 24,
+                f -> view().render(f, f.area(), mcpWithZmx, List.of(), List.of(), null, null, List.of(), null)));
+        assertTrue(wideMcp.contains("F2 Shell   n New shell   ⇧F2 Join task") && wideMcp.contains("F3/Esc Close"), wideMcp);
     }
 }
