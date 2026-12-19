@@ -738,7 +738,7 @@ class InitTranscriptsTest {
             assertFalse(text.contains("⟪isx build"), text);
             for (var line : List.of("● Building tpl-minimal", "✓ Importing base image fedora-45-base into Incus",
                     "✓ tpl-minimal built", "● Building tpl-agent", "✓ Starting from tpl-minimal",
-                    "▸ Tools  claude, gh", "✓ Installing Claude Code", "✓ tpl-agent built")) {
+                    "▸ Tools  claude, gh", "✓ Installing the claude tool", "✓ tpl-agent built")) {
                 assertTrue(text.contains(line), run + ": " + line + "\n" + text);
             }
             // The build comes after the setup and before the closing box

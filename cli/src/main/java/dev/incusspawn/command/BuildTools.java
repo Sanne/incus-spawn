@@ -55,28 +55,54 @@ public final class BuildTools {
 
     /**
      * {@code autoAdded}: each dependency this build sets up only because other tools require it,
-     * for the Tools group to report (#1935). Resolution itself prints nothing.
+     * and {@code installedBy}: the ancestor template that installed each tool this build only
+     * reconfigures. The Tools group reads both into each tool's line ({@link #line}, #1935).
+     * Resolution itself prints nothing.
      */
     record ToolResolution(
         List<ResolvedTool> effective,
         List<ResolvedTool> ancestors,
-        List<AutoAdded> autoAdded
+        List<AutoAdded> autoAdded,
+        Map<String, String> installedBy
     ) {
         /** Nothing auto-added: for tests. */
         ToolResolution(List<ResolvedTool> effective, List<ResolvedTool> ancestors) {
             this(effective, ancestors, List.of());
         }
+
+        /** No ancestor named: for tests. */
+        ToolResolution(List<ResolvedTool> effective, List<ResolvedTool> ancestors, List<AutoAdded> autoAdded) {
+            this(effective, ancestors, autoAdded, Map.of());
+        }
+
+        /**
+         * The line the Tools group shows for {@code tool}, which names it as a tool and says why it
+         * is there when the template does not list it: "Installing the sshd tool, which the herdr
+         * and orca tools require", or "Configuring the claude tool (installed by tpl-base)".
+         */
+        TerminalText line(ResolvedTool tool) {
+            var name = TerminalText.line(tool.name());
+            var template = tool.reconfigureOnly() ? installedBy.get(tool.name()) : null;
+            var done = !tool.reconfigureOnly() ? TerminalText.format("Installing the %s tool", name)
+                    : template == null ? TerminalText.format("Configuring the %s tool", name)
+                    : TerminalText.format("Configuring the %s tool (installed by %s)", name, TerminalText.line(template));
+            for (var added : autoAdded) {
+                if (added.tool().equals(tool.name())) {
+                    return TerminalText.format("%s, %s", done, TerminalText.line(added.reason()));
+                }
+            }
+            return done;
+        }
     }
 
     /** A tool added implicitly, with the tools that require it, in resolution order. */
     record AutoAdded(String tool, List<String> requiredBy) {
-        /** "Adding the sshd tool automatically: the herdr and orca tools require it". */
-        String note() {
+        /** "which the herdr and orca tools require": why the build sets up a tool its template does not list. */
+        String reason() {
             var n = requiredBy.size();
             var dependents = n == 1 ? requiredBy.getFirst()
                     : String.join(", ", requiredBy.subList(0, n - 1)) + " and " + requiredBy.getLast();
-            return "Adding the " + tool + " tool automatically: the " + dependents
-                    + (n == 1 ? " tool requires it" : " tools require it");
+            return "which the " + dependents + (n == 1 ? " tool requires" : " tools require");
         }
     }
 
@@ -506,6 +532,8 @@ public final class BuildTools {
         private final java.util.function.Function<String, ToolSetup> find;
         private final Map<String, ResolvedTool> tools = new LinkedHashMap<>();
         private final Map<String, String> templates = new LinkedHashMap<>();
+        /** The farthest template that sets each tool up: the one that installed it. */
+        private final Map<String, String> installers = new HashMap<>();
         private final Map<String, List<ChainParameters.Writes>> writes = new HashMap<>();
 
         /** {@code find} finds a tool as the build does, for the {@code requires} entries each layer's tools reach. */
@@ -522,6 +550,7 @@ public final class BuildTools {
                         ChainParameters.listed(layer, name), required.getOrDefault(name, Map.of())));
                 var nearer = tools.get(name);
                 templates.putIfAbsent(name, layer.getName());
+                installers.put(name, layer.getName());
                 tools.put(name, new ResolvedTool(name, nearer == null ? tool.setup() : nearer.setup(), null, false,
                         (nearer == null || nearer.implied()) && tool.implied(),
                         (nearer != null && nearer.explicit()) || tool.explicit()));
@@ -550,6 +579,11 @@ public final class BuildTools {
         /** The nearest template that sets {@code tool} up. */
         String template(String tool) {
             return templates.get(tool);
+        }
+
+        /** The template that installed {@code tool}: the farthest that sets it up, before any reconfigured it. */
+        String installer(String tool) {
+            return installers.get(tool);
         }
     }
 
@@ -647,6 +681,7 @@ public final class BuildTools {
 
         var required = ChainParameters.requiredWrites(imageDef.getTools(), find);
         var effective = new ArrayList<ResolvedTool>();
+        var installedBy = new LinkedHashMap<String, String>();
         for (var listed : tools) {
             var name = listed.name();
             var own = new ChainParameters.Writes(ChainParameters.listed(imageDef, name), required.getOrDefault(name, Map.of()));
@@ -676,7 +711,8 @@ public final class BuildTools {
                 );
             }
             effective.add(new ResolvedTool(name, listed.setup(), parameters, true, listed.implied(), listed.explicit()));
+            installedBy.put(name, installed.installer(name));
         }
-        return new ToolResolution(effective, ancestorTools, autoAdded(autoAdded, effective));
+        return new ToolResolution(effective, ancestorTools, autoAdded(autoAdded, effective), installedBy);
     }
 }

@@ -325,9 +325,7 @@ public class AntigravitySetup implements ToolSetup {
 
     @Override
     public void install(Container c, Map<String, String> resolvedParams, Map<String, String> accountSelection) {
-        BuildOutput.stepStart("Installing Antigravity CLI");
         installCli(c);
-        BuildOutput.stepDone();
         configure(c, googleSignIn(accountSelection));
     }
 
@@ -452,9 +450,8 @@ public class AntigravitySetup implements ToolSetup {
      * sign-in in agy's header.
      */
     private static void configure(Container c, boolean googleSignIn) {
-        BuildOutput.stepStart("Configuring Antigravity CLI" + (googleSignIn ? " for a Google account" : ""));
+        BuildOutput.stepProgress(googleSignIn ? "configuring for a Google account" : "configuring");
         applyMode(c, googleSignIn);
-        BuildOutput.stepDone();
     }
 
     /** {@link #configure}'s work, with no step of its own. */

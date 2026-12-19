@@ -169,9 +169,7 @@ public class BobSetup implements ToolSetup {
     }
 
     private void installBinary(Container c) {
-        BuildOutput.stepStart("Installing Bob Shell");
         NpmGlobalInstall.install(c, "Bob Shell", NPM_PACKAGE);
-        BuildOutput.stepDone();
     }
 
     void configureSettings(Container c, Map<String, String> resolvedParams) {
@@ -179,14 +177,13 @@ public class BobSetup implements ToolSetup {
     }
 
     private void writeSettings(Container c, String settings) {
-        BuildOutput.stepStart("Configuring Bob Shell");
+        BuildOutput.stepProgress("configuring");
 
         c.sh("mkdir -p /home/agentuser/.bob/settings");
         c.writeFile(SETTINGS_PATH, settings);
         c.writeFile("/home/agentuser/.bob/trustedFolders.json",
                 "{\"version\":1,\"folders\":{\"/home/agentuser\":\"TRUST_FOLDER\"}}");
         c.chown("/home/agentuser/.bob", "agentuser:agentuser");
-        BuildOutput.stepDone();
     }
 
     static String buildUserSettings(Map<String, String> params,

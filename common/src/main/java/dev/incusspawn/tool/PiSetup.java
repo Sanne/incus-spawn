@@ -472,9 +472,7 @@ public class PiSetup implements ToolSetup {
     }
 
     private void installBinary(Container c) {
-        BuildOutput.stepStart("Installing Pi coding agent");
         NpmGlobalInstall.install(c, "Pi coding agent", "@earendil-works/pi-coding-agent");
-        BuildOutput.stepDone();
     }
 
     /**
@@ -485,7 +483,7 @@ public class PiSetup implements ToolSetup {
     public String environmentContextPath() { return CONTEXT_PATH; }
 
     private void configureSettings(Container c, java.util.Map<String, String> resolvedParams) {
-        BuildOutput.stepStart("Configuring Pi");
+        BuildOutput.stepProgress("configuring");
         var provider = piProvider(provider(resolvedParams));
         var model = defaultModel(provider, resolvedParams.get("model"));
         var modelLine = model == null ? "" : "  \"defaultModel\": \"" + model + "\",\n";
@@ -503,7 +501,6 @@ public class PiSetup implements ToolSetup {
         c.writeFile(STATUS_EXTENSION_PATH, STATUS_EXTENSION);
         c.writeFile("/home/agentuser/.pi/agent/settings.json", settingsJson);
         c.chown("/home/agentuser/.pi", "agentuser:agentuser");
-        BuildOutput.stepDone();
     }
 
     /**

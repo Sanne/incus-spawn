@@ -279,9 +279,7 @@ public class GeminiSetup implements ToolSetup {
 
     @Override
     public void install(Container c, Map<String, String> resolvedParams) {
-        BuildOutput.stepStart("Installing Gemini CLI");
         NpmGlobalInstall.install(c, "Gemini CLI", "@google/gemini-cli");
-        BuildOutput.stepDone();
         configureSettings(c, resolvedParams);
     }
 
@@ -342,7 +340,7 @@ public class GeminiSetup implements ToolSetup {
     }
 
     private void configureSettings(Container c, Map<String, String> resolvedParams) {
-        BuildOutput.stepStart("Configuring Gemini CLI");
+        BuildOutput.stepProgress("configuring");
         removeLoginNotice(c);
         // One exec for both directories; the recursive chown below covers the extension too.
         c.sh("mkdir -p /home/agentuser/.gemini/policies\n" + extensionScript())
@@ -350,7 +348,6 @@ public class GeminiSetup implements ToolSetup {
         c.writeFile(CONFIG_PATH, settingsJson(resolvedParams));
         c.writeFile(POLICY_PATH, AUTO_APPROVE_POLICY);
         c.chown("/home/agentuser/.gemini", "agentuser:agentuser");
-        BuildOutput.stepDone();
     }
 
     static String settingsJson(Map<String, String> resolvedParams) {

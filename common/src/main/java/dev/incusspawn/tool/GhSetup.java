@@ -5,7 +5,6 @@ import dev.incusspawn.config.AccountResolver;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.IncusException;
-import dev.incusspawn.util.BuildOutput;
 
 import java.util.List;
 import java.util.Map;
@@ -256,13 +255,11 @@ public class GhSetup implements ToolSetup {
     @Override
     public void install(Container c, java.util.Map<String, String> resolvedParams,
                         java.util.Map<String, String> accountSelection) {
-        BuildOutput.stepStart("Installing GitHub CLI");
         // Loaded once and threaded down: every lookup below used to re-read and re-serialize
         // config.yaml, so a single install parsed it three times over.
         var config = SpawnConfig.load();
         configureGit(c, config,
                 AccountResolver.effectiveAccount(config, NAMESPACE, accountSelection.get(NAMESPACE)));
-        BuildOutput.stepDone();
     }
 
     @Override

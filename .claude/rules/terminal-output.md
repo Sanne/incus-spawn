@@ -165,8 +165,10 @@ Only the files `MAY_INHERIT_TERMINAL` names may hand a child process the termina
 Every source gate decodes Unicode escapes before it scans (`RawOutputGateTest.unicodeDecoded`), so an escaped identifier, ESC or comment end cannot hide a use.
 An exemption whose file no longer writes fails too, and a static import of a stream fails in any file.
 Progress or a diagnostic that needs an indent goes in a `group`, whose children sit one level deeper; a result is content and lays out its own fields (`ProxyCommand.Status.field`).
-A line about a section is printed by the code that renders that section, never by code that plans it (#1935): tool resolution returns its auto-added dependencies (`ToolResolution.autoAdded`) and the Tools group notes them.
-A line that names definitions says what each one is: "Adding the sshd tool automatically: the herdr and orca tools require it".
+A line about a section is printed by the code that renders that section, never by code that plans it (#1935): tool resolution returns its auto-added dependencies (`ToolResolution.autoAdded`) and the Tools group puts each one's reason on its line.
+Such a line is written through the `Output.Group` the section's code holds (`group.step`, `group.stepStart`, `group.note`), which writes to the output that opened it.
+The build opens each tool's step from data (`ToolResolution.line`), so a tool setup never labels its own step: it reports what it is doing with `stepProgress`.
+A line that names definitions says what each one is: "Installing the sshd tool, which the herdr and orca tools require".
 Code that hands the terminal over or draws on it whole (an interactive guest command's inherited output, an interactive shell's raw bytes and its status bar, `TerminalProgress`, `isx git-remote-helper`'s and `isx ssh-proxy`'s protocol streams) takes the process's streams and console from the gate `TerminalStreams` (`common/util`), so a stray print in the same file is still caught.
 A window title is no such thing.
 `InteractiveShell` saves, sets and restores it through `BuildOutput.pushWindowTitle` and `popWindowTitle`, and the TUI through `BuildOutput.terminal()`, since the output bound while it draws writes no title.

@@ -1117,29 +1117,49 @@ class GuestProvisioningTest {
         verifyNoInteractions(incus);
     }
 
-    /** The auto-added note opens the Tools group it describes, before any tool's own lines (#1935). */
+    /**
+     * Each tool's line in the Tools group is the build's, naming it as a tool, and a tool the
+     * template does not list says on its own line which tools require it (#1935). A note above
+     * the lines read as if sshd, already in the group's list, were added a second time. A setup
+     * reports only what it is doing, under that line.
+     */
     @Test
-    void runToolSetupNotesAutoAddedToolsInsideTheToolsGroup() {
+    void runToolSetupGivesEachToolOneLineSayingWhyAnAutoAddedOneIsThere() {
         var container = Container.forBuildSteps(mock(IncusClient.class), "test");
         var orca = new ToolSetup() {
             @Override public String name() { return "orca"; }
             @Override public void install(Container c, Map<String, String> params) {
-                BuildOutput.step("Installing orca");
+                BuildOutput.stepProgress("writing its settings");
             }
+        };
+        var claude = new ToolSetup() {
+            @Override public String name() { return "claude"; }
+            @Override public void install(Container c, Map<String, String> params) {}
         };
         var resolution = new BuildTools.ToolResolution(
                 List.of(new BuildTools.ResolvedTool("sshd", BuildCommandTest.simpleToolSetup("sshd"), Map.of()),
-                        new BuildTools.ResolvedTool("orca", orca, Map.of())),
+                        new BuildTools.ResolvedTool("herdr", BuildCommandTest.simpleToolSetup("herdr"), Map.of()),
+                        new BuildTools.ResolvedTool("orca", orca, Map.of()),
+                        new BuildTools.ResolvedTool("claude", claude, Map.of(), true)),
                 List.of(),
-                List.of(new BuildTools.AutoAdded("sshd", List.of("orca"))));
+                List.of(new BuildTools.AutoAdded("sshd", List.of("herdr", "orca"))),
+                Map.of("claude", "tpl-base"));
 
         var recorded = RecordingOutput.during(() -> GuestProvisioning.runToolSetup(container, resolution, Map.of()));
 
         assertEquals(List.of(
-                        new RecordingOutput.Event(RecordingOutput.Kind.GROUP, "Tools", "sshd, orca"),
-                        new RecordingOutput.Event(RecordingOutput.Kind.NOTE,
-                                "Adding the sshd tool automatically: the orca tool requires it"),
-                        new RecordingOutput.Event(RecordingOutput.Kind.STEP, "Installing orca"),
+                        new RecordingOutput.Event(RecordingOutput.Kind.GROUP, "Tools", "sshd, herdr, orca, claude"),
+                        new RecordingOutput.Event(RecordingOutput.Kind.STEP_START,
+                                "Installing the sshd tool, which the herdr and orca tools require"),
+                        new RecordingOutput.Event(RecordingOutput.Kind.STEP_DONE, null),
+                        new RecordingOutput.Event(RecordingOutput.Kind.STEP_START, "Installing the herdr tool"),
+                        new RecordingOutput.Event(RecordingOutput.Kind.STEP_DONE, null),
+                        new RecordingOutput.Event(RecordingOutput.Kind.STEP_START, "Installing the orca tool"),
+                        new RecordingOutput.Event(RecordingOutput.Kind.STEP_PROGRESS, "writing its settings"),
+                        new RecordingOutput.Event(RecordingOutput.Kind.STEP_DONE, null),
+                        new RecordingOutput.Event(RecordingOutput.Kind.STEP_START,
+                                "Configuring the claude tool (installed by tpl-base)"),
+                        new RecordingOutput.Event(RecordingOutput.Kind.STEP_DONE, null),
                         new RecordingOutput.Event(RecordingOutput.Kind.GROUP_END, null)),
                 recorded.events());
     }

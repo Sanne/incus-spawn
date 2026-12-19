@@ -6,7 +6,6 @@ import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.config.EnvEntry;
 import dev.incusspawn.config.Jjq;
 import dev.incusspawn.incus.Container;
-import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.OutputFormat;
 import io.hyperfoil.tools.jjq.value.JqObject;
 import io.hyperfoil.tools.jjq.value.JqString;
@@ -157,10 +156,8 @@ public class CopilotSetup implements ToolSetup {
 
     @Override
     public void install(Container c, Map<String, String> resolvedParams) {
-        BuildOutput.stepStart("Installing GitHub Copilot CLI");
         installCopilotCli(c);
         writeSettings(c, resolvedParams);
-        BuildOutput.stepDone();
     }
 
     @Override

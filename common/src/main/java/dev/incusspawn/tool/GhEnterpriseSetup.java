@@ -6,7 +6,6 @@ import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.proxy.ToolProxyResolver;
-import dev.incusspawn.util.BuildOutput;
 
 import java.util.List;
 import java.util.Map;
@@ -113,10 +112,8 @@ public class GhEnterpriseSetup implements ToolSetup {
 
     @Override
     public void install(Container c, Map<String, String> resolvedParams, Map<String, String> accountSelection) {
-        BuildOutput.stepStart("Configuring GitHub Enterprise Server");
         var config = SpawnConfig.load();
         configure(c, servedHost(config, AccountResolver.effectiveAccount(config, NAMESPACE, accountSelection.get(NAMESPACE))));
-        BuildOutput.stepDone();
     }
 
     /**

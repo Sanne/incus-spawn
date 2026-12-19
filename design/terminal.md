@@ -35,6 +35,8 @@ A decorated label (`"Launching x..."`) is right for neither: the ✓ line would 
   Frames a batch of steps that belong together (packages, tools, skills, repositories); closing it leaves a blank line so the next top-level step does not read as part of it.
   `list(items)` prints a wrapping comma-separated list at the current indent (the packages being installed).
   `header()` resets the nesting, so a group an exception left open cannot skew the next operation.
+  The group handed back is also where its lines go (#1935): `g.stepStart`, `g.note` and the rest write to the output that opened it, so a line about the section is written by the code that holds it.
+  A line printed with the static calls lands wherever the cursor is, and the build's note about an auto-added tool once landed after the DNS check and before the Packages group, outside the Tools group it was about.
 - **Step** (4-space indent, deeper inside a group): `    All templates are up to date` — a complete line, for the command's own answer.
   `ok(msg)` prints work that was already complete when reported as `✓ msg`, without a live step.
 - **Live step** (`stepStart` / `stepDone`): on an ANSI terminal the line animates a braille spinner, with an optional dim detail set by `stepProgress()` (`verifying: mx version`), and turns into `✓ label` when done, with the elapsed time once it passes two seconds (`✓ Installing packages and dependencies  41s`).

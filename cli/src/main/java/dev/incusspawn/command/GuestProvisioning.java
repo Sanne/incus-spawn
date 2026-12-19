@@ -274,8 +274,9 @@ public class GuestProvisioning {
 
     /**
      * Run the non-package setup steps for each tool (scripts, files, env, verify).
-     * The group opens with a note for each tool {@code resolution} added only because others
-     * require it, so the note sits in the section it describes (#1935).
+     * Each tool gets one step in the Tools group, its line built here from {@code resolution}
+     * ({@link ToolResolution#line}): it names the tool as a tool and says why a tool the template
+     * does not list is there, so a setup never labels its own step (#1935).
      *
      * @return the namespaces whose identity a tool's install or reconfigure baked from
      *         {@code accountSelection} ({@link dev.incusspawn.tool.ToolSetup#setupBakesIdentityOf}),
@@ -288,13 +289,14 @@ public class GuestProvisioning {
         if (tools.isEmpty()) return baked;
         var names = tools.stream().map(ResolvedTool::name).toList();
         try (var group = BuildOutput.group(TerminalText.literal("Tools"), line(String.join(", ", names)))) {
-            for (var added : resolution.autoAdded()) BuildOutput.note(lines(added.note()));
             for (var resolved : tools) {
+                group.stepStart(resolution.line(resolved));
                 if (resolved.reconfigureOnly()) {
                     resolved.setup().reconfigure(container, resolved.parameters(), accountSelection);
                 } else {
                     resolved.setup().install(container, resolved.parameters(), accountSelection);
                 }
+                group.stepDone();
                 var namespace = resolved.setup().setupBakesIdentityOf();
                 if (namespace != null) baked.add(namespace);
             }
