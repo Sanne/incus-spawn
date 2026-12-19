@@ -199,6 +199,62 @@ class HostLockTest {
     }
 
     @Test
+    void aWaitForAnotherProcessEndsAtItsDeadlineOnAnyThread() throws Exception {
+        // The wait blocks in the kernel, so the deadline has to end it from outside
+        var child = otherProcess("hold", "exclusive");
+        try (var out = new BufferedReader(new InputStreamReader(child.getInputStream()));
+             var in = new PrintWriter(child.getOutputStream(), true)) {
+            assertEquals("locked", out.readLine());
+            for (var thread : List.of(Thread.ofPlatform(), Thread.ofVirtual())) {
+                var failure = new java.util.concurrent.atomic.AtomicReference<Throwable>();
+                var waiter = thread.start(() -> failure.set(assertThrows(HostLock.HostLockException.class,
+                        () -> HostLock.acquire(lockFile(), "testing", s -> {}, Duration.ofMillis(200), null))));
+                assertTrue(waiter.join(Duration.ofSeconds(10)), "the deadline did not end the wait");
+                assertEquals("Timed out waiting for another isx process testing.", failure.get().getMessage());
+            }
+            var shared = assertThrows(HostLock.HostLockException.class, () -> HostLock.acquireShared(
+                    lockFile(), "testing", s -> {}, s -> {}, Duration.ofMillis(200)));
+            assertEquals("Timed out waiting for another isx process testing.", shared.getMessage());
+            in.println("release");
+            assertTrue(Eventually.holdsWithin(Duration.ofSeconds(10), () -> "free".equals(probe())));
+            // Neither timed-out wait left this process holding anything
+            try (var lock = acquireShared(new ArrayList<>())) {
+                assertFalse(lock.waited());
+            }
+            try (var lock = acquire(new ArrayList<>())) {
+                assertFalse(lock.waited());
+            }
+        } finally {
+            child.destroyForcibly();
+        }
+    }
+
+    @Test
+    void anInterruptEndsTheWaitForAnotherProcessAndIsKept() throws Exception {
+        var child = otherProcess("hold", "exclusive");
+        try (var out = new BufferedReader(new InputStreamReader(child.getInputStream()))) {
+            assertEquals("locked", out.readLine());
+            for (var thread : List.of(Thread.ofPlatform(), Thread.ofVirtual())) {
+                var log = new CopyOnWriteArrayList<String>();
+                var failure = new java.util.concurrent.atomic.AtomicReference<Throwable>();
+                var stillInterrupted = new java.util.concurrent.atomic.AtomicBoolean();
+                var waiter = thread.start(() -> {
+                    failure.set(assertThrows(HostLock.HostLockException.class,
+                            () -> HostLock.acquire(lockFile(), "testing", log::add)));
+                    stillInterrupted.set(Thread.currentThread().isInterrupted());
+                });
+                Eventually.holdsWithin(Duration.ofSeconds(10), () -> !(log.isEmpty()));
+                waiter.interrupt();
+                assertTrue(waiter.join(Duration.ofSeconds(10)), "the interrupt did not end the wait");
+                assertEquals("Interrupted waiting for another isx process testing", failure.get().getMessage());
+                assertTrue(stillInterrupted.get(), "the caller's interrupt was kept");
+            }
+        } finally {
+            child.destroyForcibly();
+        }
+    }
+
+    @Test
     void anUnusableLockFileFailsAcquireButDegradesWithOneWarning() throws Exception {
         // A regular file where the lock's directory should be: nothing there can be locked,
         // as on a home without working fcntl locks

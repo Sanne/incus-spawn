@@ -11,7 +11,10 @@ import java.time.Duration;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
@@ -37,14 +40,6 @@ public final class HostLock implements AutoCloseable {
 
     /** Bounds the wait for a holder that is stuck, not one that is slow. */
     public static final Duration TIMEOUT = Duration.ofSeconds(30);
-
-    private static final long FIRST_POLL_MILLIS = 10;
-    /**
-     * Low, because {@code fcntl} has no queue: whoever polls first after a release wins, and a
-     * waiter backed off to half a second would keep losing to newcomers polling every 10 ms
-     * until it timed out, with the lock changing hands all along.
-     */
-    private static final long MAX_POLL_MILLIS = 50;
 
     private static final Map<Path, InProcess> IN_PROCESS = new ConcurrentHashMap<>();
 
@@ -275,23 +270,96 @@ public final class HostLock implements AutoCloseable {
         }
     }
 
-    /** Waits for a file lock another process holds. */
+    /**
+     * Waits for a file lock another process holds: blocked in the kernel, so it is taken the
+     * moment the holder lets go. Where the kernel refuses that wait, it tries once after a pause
+     * and then blocks again, since a waiter that only polled would lose every release to the
+     * waiters the kernel wakes.
+     */
     private static FileLock waitForFile(FileChannel channel, boolean shared, String activity,
                                         Consumer<String> log, long deadline) throws IOException {
         if (System.nanoTime() >= deadline) throw timedOut("process", activity);
         log.accept("Another isx process is " + activity + " — waiting...");
-        // Starts short, as a lock held for a few requests frees within milliseconds
-        long poll = FIRST_POLL_MILLIS;
-        while (System.nanoTime() < deadline) {
+        long pause = FileLocks.firstPause();
+        while (true) {
             try {
-                Thread.sleep(poll);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new HostLockException("Interrupted waiting for another isx process " + activity, e);
+                return blockForFile(channel, shared, activity, deadline);
+            } catch (KernelRefusedWait e) {
+                var lock = tryAfterPause(channel, shared, activity, deadline, pause);
+                if (lock != null) return lock;
+                pause = FileLocks.nextPause(pause);
             }
-            var lock = channel.tryLock(0, Long.MAX_VALUE, shared);
-            if (lock != null) return lock;
-            poll = Math.min(poll * 2, MAX_POLL_MILLIS);
+        }
+    }
+
+    /** The kernel would not block: {@code EDEADLK} for a cycle it counts per process ({@link FileLocks}). */
+    private static final class KernelRefusedWait extends Exception {
+        KernelRefusedWait(IOException cause) {
+            super(cause);
+        }
+    }
+
+    /**
+     * Blocks in {@code fcntl(F_SETLKW)} until the lock is free, on a platform thread of its own,
+     * while the caller waits for it until the deadline or an interrupt and then closes the
+     * channel, which wakes the blocked call. A virtual thread cannot block there itself: its
+     * call is never woken, and the close waits for it forever.
+     * Closing a channel drops every {@code fcntl} lock this process holds on the file, which is
+     * none: only one thread of the process opens it at a time.
+     */
+    private static FileLock blockForFile(FileChannel channel, boolean shared, String activity,
+                                         long deadline) throws IOException, KernelRefusedWait {
+        var taken = new CompletableFuture<FileLock>();
+        var blocked = Thread.ofPlatform().daemon().name("host-lock-wait").start(() -> {
+            try {
+                taken.complete(channel.lock(0, Long.MAX_VALUE, shared));
+            } catch (Throwable e) {
+                taken.completeExceptionally(e);
+            }
+        });
+        try {
+            return taken.get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+        } catch (TimeoutException e) {
+            // A lock taken at the deadline goes with the channel
+            stop(channel, blocked);
+            throw timedOut("process", activity);
+        } catch (InterruptedException e) {
+            stop(channel, blocked);
+            Thread.currentThread().interrupt();
+            throw new HostLockException("Interrupted waiting for another isx process " + activity, e);
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof IOException refused) throw new KernelRefusedWait(refused);
+            if (e.getCause() instanceof RuntimeException r) throw r;
+            throw new IllegalStateException(e.getCause());
+        }
+    }
+
+    /** Ends a blocked wait, and waits for its thread, so no wait outlives the caller's. */
+    private static void stop(FileChannel channel, Thread blocked) {
+        try { channel.close(); } catch (IOException ignored) {}
+        var interrupted = false;
+        while (true) {
+            try {
+                blocked.join();
+                break;
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) Thread.currentThread().interrupt();
+    }
+
+    /** Tries for the lock once after a pause, where the kernel would not block for it. */
+    private static FileLock tryAfterPause(FileChannel channel, boolean shared, String activity,
+                                          long deadline, long pauseMillis) throws IOException {
+        long left = deadline - System.nanoTime();
+        if (left <= 0) throw timedOut("process", activity);
+        try {
+            var lock = FileLocks.tryAfter(channel, shared, Math.min(pauseMillis, TimeUnit.NANOSECONDS.toMillis(left) + 1));
+            if (lock != null || System.nanoTime() < deadline) return lock;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new HostLockException("Interrupted waiting for another isx process " + activity, e);
         }
         throw timedOut("process", activity);
     }

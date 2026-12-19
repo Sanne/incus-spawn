@@ -1,6 +1,7 @@
 package dev.incusspawn.proxy;
 
 import dev.incusspawn.OwnDirectory;
+import dev.incusspawn.util.FileLocks;
 import dev.incusspawn.util.HostFile;
 import io.hyperfoil.tools.jjq.value.JqNumber;
 import io.hyperfoil.tools.jjq.value.JqObject;
@@ -380,7 +381,7 @@ public abstract class SessionStore<T> {
                 throw new IOException(lockFile + " " + e.getMessage(), e);
             }
             try (var channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
-                 var ignored = channel.lock()) {
+                 var ignored = FileLocks.lock(channel, false)) {
                 return action.get();
             }
         } catch (IOException e) {

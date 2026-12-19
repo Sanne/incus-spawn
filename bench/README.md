@@ -2,6 +2,17 @@
 
 Performance benchmarks for the native image build of the MITM proxy. Use these to catch regressions in binary size, memory usage, startup time, or request latency before and after changes.
 
+## Host lock handoff
+
+`HostLockHandoff.java` starts N processes at one instant, each taking one `HostLock` once and holding it, and reports the gap from each release to the next acquire and the burst from the first acquire to the last release (docs/dev/PERFORMANCE-NOTES.md "Waiting for a host lock another process holds"):
+
+```sh
+mvn -q -pl common compile dependency:build-classpath -Dmdep.outputFile=target/bench.classpath -Dmdep.includeScope=runtime
+java --class-path common/target/classes:$(cat common/target/bench.classpath) bench/HostLockHandoff.java [procs] [rounds] [holdMs]
+```
+
+To compare with another `HostLock`, compile that version's file into a directory of its own and put it first on the class path.
+
 ## Git preparation
 
 `GitPreparationBench.java` exercises the production host preparation code three times with a fresh cache, reporting phase timings as JSON lines and removing its cache afterward:

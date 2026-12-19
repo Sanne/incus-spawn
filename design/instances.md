@@ -772,9 +772,18 @@ Each lock used to be open-coded, and only the newest had that half.
 `HostLock` is `AutoCloseable` and not reentrant, so public methods (`start`, `stop`, `restart`, `ensureRunning`, `install`, etc.) acquire it then delegate to private `*Locked()` variants.
 A method that calls another mutating method (e.g. `restart` → `stopLocked` + `startLocked`) uses the locked variant.
 Lock files live at `~/.local/state/incus-spawn/vm.lock` (VM), `~/.config/incus-spawn/proxy.lock` (proxy), `~/.cache/incus-spawn/locks/.static-ip.lock` and `~/.cache/incus-spawn/locks/btrfs-pool/<pool>.lock` (a btrfs pool's delete accounting, `PoolQgroupLock`, whose waiters give up after five minutes rather than 30 seconds).
-A waiter prints one wait message and polls with backoff from 10 ms to 50 ms, and times out after 30 seconds.
-The cap is low for fairness, not only speed.
-`fcntl` keeps no queue, so whoever polls first after a release wins, and a waiter backed off to half a second kept losing to newcomers polling every 10 ms until it timed out while the lock changed hands all along.
+A waiter prints one wait message and blocks in the kernel (`fcntl(F_SETLKW)`) until the lock is free, and times out after 30 seconds.
+So a waiting process takes the lock within a fraction of a millisecond of its release, where the poll it replaced took up to 50 ms (#3271, docs/dev/PERFORMANCE-NOTES.md "Waiting for a host lock another process holds").
+In a fan-out of eight branches that poll stretched the static IP claims from 96 ms of holding to 334 ms.
+The wait blocks on a platform thread of its own, and the caller ends it at the deadline or on an interrupt by closing the channel.
+A virtual thread cannot block there itself, since the close would then wait forever for a call its signal never reached.
+Where the kernel refuses to block, the waiter tries once after a pause, from 10 ms up to 50 ms, and then blocks again (`FileLocks`).
+It does not poll on, since the kernel wakes the blocked waiters at a release and a waiter that only polled would lose every release to them.
+That is `EDEADLK`, which the kernel returns when it sees a cycle between processes, though another thread of one of them may be about to let go.
+Locks are kept per process, so a process with one thread blocked counts as waiting as a whole.
+The other blocking waits, the TUI's global lock and a sign-in session's, pause and block again on `EDEADLK` the same way, since a `HostLock` waiter can now close such a cycle where a poll never did.
+The pause's cap is low for fairness, not only speed.
+`fcntl` keeps no queue, so whoever asks first after a release wins, and a waiter backed off to half a second kept losing to newcomers polling every 10 ms until it timed out.
 The in-process lock is keyed by the lock file's real path, since `fcntl` locks a file rather than a path spelling.
 
 **Replacing a template that others copy from (#1212).**

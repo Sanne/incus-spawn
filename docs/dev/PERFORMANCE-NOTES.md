@@ -3010,6 +3010,36 @@ A light refresh runs at most once a second, so even at 200 instances that is und
 A frame drawn after it took 115 to 145 µs at 200 by 50, as before.
 So checking whether the listing changed, to skip the rebuild, would save too little to be worth the state it adds.
 
+## Waiting for a host lock another process holds (issue #3271)
+
+`HostLock` waited for a lock another isx process held by polling `tryLock`, every 10 ms at first and then every 50 ms.
+It now blocks in `fcntl(F_SETLKW)` on a platform thread of its own, ended at the deadline or on an interrupt by closing the channel (design/instances.md "Lifecycle locking").
+`bench/HostLockHandoff.java` starts N JVMs at one instant, each takes one lock once and holds it, and measures the gap from each release to the next acquire on the shared monotonic clock.
+That is the shape of a fan-out of branches meeting the static IP claim, which holds the lock for a listing and one settings write, about 12 ms.
+The gap is the time the lock stays free while a process waits for it.
+Measured on 2026-12-19 in an isx container on a 32-thread x86_64 host, Linux 7.3, btrfs on NVMe, OpenJDK 25.0.5, JVM; the "poll" column is `main`'s `HostLock` at 1d19ba47e on the same classpath.
+
+| processes x hold | poll: median gap | poll: burst | blocking: median gap | blocking: burst | ideal burst |
+|---|---|---|---|---|---|
+| 4 x 12 ms, 20 rounds | 28.1 ms | 133 ms | 0.18 ms | 48.7 ms | 48 ms |
+| 8 x 12 ms, 20 rounds | 38.1 ms | 334 ms | 0.28 ms | 98.6 ms | 96 ms |
+| 8 x 2 ms, 20 rounds | 18.2 ms (p90 48.5) | 176 ms | 0.18 ms | 17.9 ms | 16 ms |
+| 16 x 12 ms, 8 rounds | 38.1 ms | 687 ms | 0.26 ms | 197 ms | 192 ms |
+
+The burst is the first acquire to the last release, the median of the rounds.
+- **Polling cost the most to the last in line.** Every waiter backs off to the 50 ms cap within its first 120 ms, so a queue of claims handed over at about one per 50 ms, whatever the hold.
+  With eight branches the eighth claimed its address about 240 ms late.
+- **Blocking hands over within a fraction of a millisecond.** The kernel wakes the waiters at the release, so the bursts are within 3% of the holds alone.
+- **Uncontended, nothing changed.** A free lock is still taken by the first `tryLock`, and a thread is started only for a wait.
+- **A virtual thread cannot block in `F_SETLKW` itself.** The first version blocked on the caller's thread, and at a virtual-thread waiter's deadline `close()` waited forever in `NativeThreadSet.signalAndWait` for a lock call that was never woken (OpenJDK 25.0.5).
+
+Reproduce with:
+
+```shell
+mvn -q -pl common compile dependency:build-classpath -Dmdep.outputFile=target/bench.classpath -Dmdep.includeScope=runtime
+java --class-path common/target/classes:$(cat common/target/bench.classpath) bench/HostLockHandoff.java 8 20 12
+```
+
 ## AI Help models and effort on the ~2.1 MB bundle
 
 Measured 2026-12-19 on the bundled `HelpContext.documentation()` prompt (2.10 to 2.14 MB as docs grew across two rebases; ~497k OpenAI tokens, ~752k Claude tokens) across 12 questions (8 from #1675 plus 4 covering macOS NAT proofs, Gemini/Google account refusals, project-local restrictions and `isx ask` configuration).
