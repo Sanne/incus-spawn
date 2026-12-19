@@ -137,6 +137,7 @@ Measurements, with the conditions they were taken under, are in [docs/dev/PERFOR
   - Branching
   - Why a branch is configured in one write
   - Why nothing is pushed into an instance just before it starts
+  - The interactive path ends where a person can type
   - Resource Limits (Adaptive)
   - Container Configuration
   - Filesystem Isolation

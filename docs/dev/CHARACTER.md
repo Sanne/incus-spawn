@@ -16,6 +16,14 @@ incus-spawn solves a specific, underserved problem: **safe, fast, full-fidelity 
 
 **5. macOS support via vsock is well-engineered.** The discovery that corporate VPN socket filters block TCP to the VM subnet but can't touch `AF_VSOCK` is a real-world insight that makes the tool actually usable in enterprise environments. The fallback chain (Linux Unix socket -> vsock -> HTTPS) is robust.
 
+## The interactive path
+
+The wait that matters most is the one between having an idea and typing about it in a new instance.
+It runs from `isx branch` to the agent's first screen, and it is the part of isx a person feels many times a day.
+Every feature and every robustness check is weighed against it: what the start or the agent's first screen does not need is done beside the start or afterwards.
+A change that makes this wait longer needs a reason a user would accept, stated in the change.
+The rule and its rationale are in CLAUDE.md and design/instances.md "The interactive path ends where a person can type".
+
 ## Design Character
 
 The project is opinionated in the right ways (Fedora, Incus, YAML-first) and flexible where it matters (tool resolution layers, search paths, project-local overrides). It doesn't try to be a general-purpose container orchestrator — it's laser-focused on "give an AI agent a disposable Linux workstation with zero credential exposure."

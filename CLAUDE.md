@@ -101,9 +101,14 @@ The runner starts only after it, in a clean login environment, so a job's reques
 `isx account reset-proofs` on a running CI instance would deliver them again mid-job, so such an instance is destroyed, never reset.
 The setup is [docs/dev/LINUX-CI-SETUP.md](docs/dev/LINUX-CI-SETUP.md); the rationale is design/testing.md "A fresh isx instance runs unit-tests for trusted code".
 
-**Latency on the branch/start/shell path is never noise.**
+**The wait from `isx branch` to typing in the agent is the interactive path, and latency on it is never noise.**
+A person branches when they have an idea, and waits until they can type about it.
+The path covers `isx branch`, `isx start`, `isx shell`, `isx run` and the TUI's actions for them.
+It ends when the instance's default action accepts input, which for an agent template is the agent's first screen, never at the copy or at a shell prompt.
 A container starts in well under a second, so a few milliseconds or a handful of redundant Incus round trips are a real share of the wait.
 A read costs well under a millisecond, on Linux and over the macOS vsock tunnel alike (docs/dev/PERFORMANCE-NOTES.md "CLI latency on macOS"); a settings write costs about 10 ms: 6-10 ms on macOS, 11-13 ms on Linux btrfs.
+Work that the start or the first screen does not need runs beside the start or after the person can type, never in sequence before it (design/instances.md "The interactive path ends where a person can type").
+A change that adds a request, a guest exec, a host process or a config load to the path must say so in its PR, with what the person gets for it.
 When a flow repeats a read, fix it rather than weighing whether it is worth it.
 Pin the result in a request-budget test (such as `InstanceLifecycleRequestBudgetTest`), and trace it against a real Incus with `bench/trace-branch.sh`, since `FakeIncusDaemon` does not see what the proxy health check and refresh ask for.
 

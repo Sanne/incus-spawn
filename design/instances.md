@@ -206,6 +206,30 @@ The machine-id goes in first, right after the copy.
 GUI setup follows it, and `configureBranch()` pushes the `.network` file just before its combined settings write, leaving that write, host integration and the runtime prefetch between it and the start.
 That has been enough to finish the flush; if a trace ever shows the one-second gap again, the `.network` push is the next candidate.
 
+## The interactive path ends where a person can type
+
+A person branches when they have an idea, and the wait between the idea and typing about it is what they judge isx by.
+So the path isx keeps short runs from the command to the first moment the instance's default action accepts input.
+For a template whose default action is an agent, that moment is the agent's first screen.
+The copy finishing, the start finishing and a shell prompt are steps on the way, and a figure that stops at one of them leaves out part of the wait.
+
+Each piece of work on the path belongs to one of three classes, and its class decides where it runs.
+
+- Work the start needs, such as the settings write and the files that must be in place at boot, runs before the start, collected into as few requests as it can be.
+- Work the first screen needs, such as the secret and the proofs, runs in the one setup exec after the start.
+- Everything else runs beside the start or after the person can type.
+  The branch waits for it before it returns only when its own cleanup depends on it, as it does for the host's Git remotes (design/git.md "Auto-remote: added while the branch starts").
+
+A check that guards against a rare fault follows the same rule.
+It runs beside the start, or only when something isx already read shows the fault, and it does not add a step that every branch waits for.
+
+What this gives up: work moved off the path reports later, so its messages come after the start's steps and its failure is a warning about an instance that already runs, never the branch's failure.
+Code that overlaps the start is harder to reason about than code that runs in sequence, and needs a test for the order it no longer guarantees.
+A feature that would be one line before the start costs more to write this way.
+
+`InstanceLifecycleRequestBudgetTest` pins the Incus requests of these flows, and `bench/cli.sh`, `bench/trace-branch.sh` and `bench/claude-start.sh` measure the wait against a real Incus.
+The measurements are in docs/dev/PERFORMANCE-NOTES.md "CLI latency baseline" and "Claude Code's first screen".
+
 ## Resource Limits (Adaptive)
 
 Detected at branch time from host resources (`ResourceLimits`):
