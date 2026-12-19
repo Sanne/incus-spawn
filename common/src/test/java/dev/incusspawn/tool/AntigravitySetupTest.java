@@ -105,7 +105,7 @@ class AntigravitySetupTest {
     }
 
     private static String runStatusLine(Map<String, String> env) throws Exception {
-        var process = new ProcessBuilder("sh", "-c", AntigravitySetup.STATUSLINE_SH).redirectErrorStream(true);
+        var process = new ProcessBuilder("sh", "-c", ClaudeSetup.STATUSLINE_SH).redirectErrorStream(true);
         process.environment().remove("ISX_VERSION");
         process.environment().remove("ISX_CONTAINER");
         process.environment().putAll(env);
