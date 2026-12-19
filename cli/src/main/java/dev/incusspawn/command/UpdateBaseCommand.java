@@ -9,6 +9,7 @@ import dev.incusspawn.config.ImageDef;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Output;
 import dev.incusspawn.util.OutputFormat;
+import dev.incusspawn.util.Report;
 import dev.incusspawn.util.TerminalText;
 import org.aesh.command.CommandDefinition;
 import org.aesh.command.CommandResult;
@@ -310,15 +311,15 @@ public class UpdateBaseCommand extends BaseCommand {
     }
 
     private void printReleaseList(List<Release> available, String latest, String currentTag) {
-        var lines = new ArrayList<String>();
+        var fields = Report.fields();
         for (var r : available) {
             var markers = new ArrayList<String>();
             if (r.tag().equals(latest)) markers.add("latest");
             if (r.tag().equals(currentTag)) markers.add("current");
-            var suffix = markers.isEmpty() ? "" : "  [" + String.join(", ", markers) + "]";
-            lines.add(r.tag() + "  " + r.date() + suffix);
+            var suffix = markers.isEmpty() ? "" : "[" + String.join(", ", markers) + "]";
+            fields.entry(r.tag(), r.date(), suffix);
         }
-        groupOfSteps("Available base images", lines);
+        groupOfSteps("Available base images", fields.lines());
     }
 
     /**

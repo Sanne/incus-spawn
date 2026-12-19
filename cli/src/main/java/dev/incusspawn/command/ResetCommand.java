@@ -8,6 +8,7 @@ import dev.incusspawn.proxy.ProxyConfig;
 import dev.incusspawn.proxy.ProxyService;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.HostFile;
+import dev.incusspawn.util.Report;
 import dev.incusspawn.vm.VmManager;
 import org.aesh.command.CommandDefinition;
 import org.aesh.command.CommandResult;
@@ -129,9 +130,9 @@ public class ResetCommand extends BaseCommand {
                         + ") — the VM will need to be recreated from scratch");
             }
 
-            groupOfSteps("Remove host data", hostDirInfos.stream()
-                    .map(info -> String.format("%-50s %s", info.path(), CleanCommand.formatSize(info.size())))
-                    .toList());
+            var hostData = Report.fields().rightValue();
+            hostDirInfos.forEach(info -> hostData.entry(info.path().toString(), CleanCommand.formatSize(info.size())));
+            groupOfSteps("Remove host data", hostData.lines());
             CleanCommand.sayKept(kept);
             KeptPaths.warnIfSearchPathsUnknown(hostDirs);
             if (archive != null) archive.announce();

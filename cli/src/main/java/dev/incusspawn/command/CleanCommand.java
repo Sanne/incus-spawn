@@ -11,6 +11,7 @@ import dev.incusspawn.lifecycle.InstanceDestroyer;
 import dev.incusspawn.lifecycle.TemplateLock;
 import dev.incusspawn.lifecycle.ZmxSocketForward;
 import dev.incusspawn.util.OutputFormat;
+import dev.incusspawn.util.Report;
 import dev.incusspawn.vm.VmManager;
 import org.aesh.command.CommandDefinition;
 import org.aesh.command.CommandResult;
@@ -117,19 +118,17 @@ public class CleanCommand extends BaseCommand {
         try (var group = BuildOutput.group(title, null)) {
             long total = 0;
             int totalFiles = 0;
+            var fields = Report.fields().rightValue();
             for (var info : infos) {
-                BuildOutput.step(summaryRow(info.path.toString(), info.size, info.files));
+                fields.entry(info.path.toString(), formatSize(info.size), "(" + info.files + " files)");
                 total += info.size;
                 totalFiles += info.files;
             }
             // The volume's size is not known here, so it stays out of the total, below it
-            if (!infos.isEmpty()) BuildOutput.step(summaryRow("Total:", total, totalFiles));
+            if (!infos.isEmpty()) fields.entry("Total:", formatSize(total), "(" + totalFiles + " files)");
+            for (var line : fields.lines()) BuildOutput.step(line);
             if (dnfCache != null) BuildOutput.step("and the " + dnfCache.label());
         }
-    }
-
-    private static String summaryRow(String what, long size, int files) {
-        return String.format("%-50s %8s  (%d files)", what, formatSize(size), files);
     }
 
     /** One line for each path a person keeps (#2666). */

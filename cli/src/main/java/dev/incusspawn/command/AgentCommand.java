@@ -80,10 +80,17 @@ public class AgentCommand extends BaseCommand {
             return 0;
         }
         var out = BuildOutput.results();
-        out.println(preferred == null ? "No preferred agent." : "Preferred agent: " + OutputFormat.oneLine(preferred));
-        var table = Report.table();
-        for (var r : records) table.row(Boolean.TRUE.equals(r.get("preferred")) ? "*" : " ", r.get("agent"), r.get("on_host"));
+        var table = Report.table("AGENT", "PREFERRED", "ON HOST").optional("PREFERRED");
+        for (var r : records) {
+            table.row(r.get("agent"),
+                    Boolean.TRUE.equals(r.get("preferred")) ? Report.cell("yes", Report.Tone.STRONG) : "",
+                    r.get("on_host"));
+        }
         table.print(out);
+        if (preferred == null) {
+            out.println();
+            out.println(Report.styled(Report.Tone.QUIET, "No preferred agent set. Set one with: isx agent <agent>"));
+        }
         return 0;
     }
 

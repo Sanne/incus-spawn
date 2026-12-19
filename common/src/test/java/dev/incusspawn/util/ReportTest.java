@@ -6,6 +6,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** The rules of design/terminal.md "Reports", which every query command's table gets from {@link Report}. */
@@ -77,13 +78,66 @@ class ReportTest {
     }
 
     @Test
-    void aDetailListStartsUnderTheSecondColumnAndWrapsToTheWidth() {
+    void aDetailListStartsUnderTheNamedColumnAndWrapsToTheWidth() {
         var names = java.util.stream.IntStream.range(0, 8).mapToObj(i -> "instance-" + i).toList();
-        var table = Report.table().indent(2).row("api", "Anthropic API key").detail("pinned to it:", names);
+        var table = Report.table("ACCOUNT", "DETAILS").indent(2).detailUnder("DETAILS")
+                .row("api", "Anthropic API key").detail("pinned to it:", names);
         assertEquals(List.of(
-                "  api  Anthropic API key",
-                "       pinned to it: instance-0, instance-1, instance-2, instance-3,",
-                "                     instance-4, instance-5, instance-6, instance-7"), table.lines(() -> 68, true));
+                "  ACCOUNT  DETAILS",
+                "  api      Anthropic API key",
+                "           pinned to it: instance-0, instance-1, instance-2, instance-3,",
+                "                         instance-4, instance-5, instance-6, instance-7"), table.lines(() -> 72, true));
+    }
+
+    @Test
+    void aFirstDetailInlinesWhenTheLastColumnIsEmpty() {
+        var table = Report.table("NAMESPACE", "ACCOUNT", "DEFAULT", "DETAILS").detailUnder("DETAILS")
+                .row("bob", "default", "yes", "").detail(Report.Tone.QUIET, "35 instances follow it")
+                .row("openai", "work", "yes", "").detail(Report.Tone.QUIET, "32 instances follow it")
+                .detail("pinned to it:", List.of("box-1", "box-2"));
+        assertEquals(List.of(
+                "NAMESPACE  ACCOUNT  DEFAULT  DETAILS",
+                "bob        default  yes      35 instances follow it",
+                "openai     work     yes      32 instances follow it",
+                "                             pinned to it: box-1, box-2"), lines(table, 80, true));
+    }
+
+    @Test
+    void everyTableRequiresNonBlankHeadersAndRejectsExtraCells() {
+        assertThrows(IllegalArgumentException.class, () -> Report.table(" "));
+        assertThrows(IllegalArgumentException.class, () -> Report.table("NAME", ""));
+        assertThrows(IllegalArgumentException.class, () -> Report.table("NAME").row("a", "extra"));
+    }
+
+    @Test
+    void fieldsFitTheirWidestLabelSanitizeValuesAndWrapNotesOnATerminal() {
+        var fields = Report.fields().indent(2)
+                .field("Version", "1.2.3\u001b[2J")
+                .field("Health endpoint", "http://10.0.0.1:8081/health")
+                .flag(Report.Tone.BAD, "Broken")
+                .flagDetail("check it");
+        assertEquals(List.of(
+                "  Version:         1.2.3 [2J",
+                "  Health endpoint: http://10.0.0.1:8081/health",
+                "  >>> Broken",
+                "      check it"), fields.lines(() -> 80, false));
+
+        var sizes = Report.fields().rightValue()
+                .entry("/short", "1.2 MB", "(3 files)")
+                .entry("/much/longer/path", "120.5 MB", "(40 files)");
+        assertEquals(List.of(
+                "/short               1.2 MB  (3 files)",
+                "/much/longer/path  120.5 MB  (40 files)"), sizes.lines(() -> 80, false));
+
+        var wrapped = Report.fields().indent(2)
+                .entry("claude", "work")
+                .note("one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen");
+        assertEquals(List.of(
+                "  claude  work",
+                "          one two three four five six",
+                "          seven eight nine ten eleven",
+                "          twelve thirteen fourteen",
+                "          fifteen"), wrapped.lines(() -> 40, true));
     }
 
     @Test

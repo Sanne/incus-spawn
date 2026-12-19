@@ -159,6 +159,14 @@ public final class Report {
      * under the first item, so the label stands out.
      */
     public static List<String> wrap(String label, Collection<String> items, int indent, int width) {
+        return wrap(label, items, Tone.TEXT, indent, width);
+    }
+
+    /**
+     * {@link #wrap(String, Collection, int, int)} with {@code itemTone} on the items themselves,
+     * keeping {@code label} in {@link Tone#QUIET}.
+     */
+    public static List<String> wrap(String label, Collection<String> items, Tone itemTone, int indent, int width) {
         var lead = label.isEmpty() ? "" : label + " ";
         var first = " ".repeat(indent) + styled(Tone.QUIET, lead);
         var hang = " ".repeat(indent + length(lead));
@@ -171,7 +179,7 @@ public final class Report {
             var item = OutputFormat.oneLine(it.next());
             var chunk = it.hasNext() ? item + "," : item;
             if (col > start && col + 1 + length(chunk) > width) {
-                lines.add((lines.isEmpty() ? first : hang) + line);
+                lines.add((lines.isEmpty() ? first : hang) + styled(itemTone, line.toString()));
                 line.setLength(0);
                 col = start;
             }
@@ -182,18 +190,67 @@ public final class Report {
             line.append(chunk);
             col += length(chunk);
         }
-        if (!line.isEmpty() || lines.isEmpty()) lines.add((lines.isEmpty() ? first : hang) + line);
+        if (!line.isEmpty() || lines.isEmpty()) {
+            lines.add((lines.isEmpty() ? first : hang) + styled(itemTone, line.toString()));
+        }
         return lines;
     }
 
-    /** A table with these column headers, written in upper case; with none, a table without a header row. */
-    public static Table table(String... headers) {
+    /**
+     * A table with these column headers, written in upper case. Every table carries at least one
+     * header so every listing command shares the banded header rule of design/terminal.md "Reports".
+     */
+    public static Table table(String firstHeader, String... moreHeaders) {
+        var headers = new String[1 + moreHeaders.length];
+        headers[0] = firstHeader;
+        System.arraycopy(moreHeaders, 0, headers, 1, moreHeaders.length);
+        for (var header : headers) {
+            if (header == null || header.isBlank()) {
+                throw new IllegalArgumentException("Table header must not be blank");
+            }
+        }
         return new Table(headers);
+    }
+
+    /** Key-value fields or aligned label-value rows, such as status reports and single-item details. */
+    public static Fields fields() {
+        return new Fields();
     }
 
     /** The columns {@code text} takes on a terminal, counting each code point as one. */
     static int length(String text) {
         return text.codePointCount(0, text.length());
+    }
+
+    private static Cell toCell(Object value) {
+        var c = value instanceof Cell cell ? cell : new Cell(value == null ? "" : value.toString(), Tone.TEXT);
+        return new Cell(OutputFormat.oneLine(c.text()), c.tone());
+    }
+
+    private static List<String> wrapProse(String text, int maxWidth) {
+        var safe = OutputFormat.oneLine(text).strip();
+        if (safe.isEmpty()) return List.of("");
+        if (length(safe) <= maxWidth || maxWidth < LEAST_CUT) return List.of(safe);
+        var out = new ArrayList<String>();
+        var line = new StringBuilder();
+        int col = 0;
+        for (var word : safe.split(" ")) {
+            if (word.isEmpty()) continue;
+            int w = length(word);
+            if (col > 0 && col + 1 + w > maxWidth) {
+                out.add(line.toString());
+                line.setLength(0);
+                col = 0;
+            }
+            if (col > 0) {
+                line.append(' ');
+                col++;
+            }
+            line.append(word);
+            col += w;
+        }
+        if (!line.isEmpty()) out.add(line.toString());
+        return out;
     }
 
     private static String cut(String text, int width) {
@@ -213,11 +270,11 @@ public final class Report {
         private final Set<Integer> right = new HashSet<>();
         private final Set<Integer> optional = new HashSet<>();
         private int indent;
-        private int columns;
+        private final int columns;
         private int detailColumn = 1;
 
         /** A row of cells, or the lines of detail under the row before it. */
-        private record Line(Cell[] cells, String label, List<String> items) {}
+        private record Line(Cell[] cells, String label, List<String> items, Tone tone) {}
 
         private Table(String[] headers) {
             this.headers = headers;
@@ -250,28 +307,39 @@ public final class Report {
 
         /** A row: a {@link Cell}, or anything else as plain text; {@code null} is an empty cell. */
         public Table row(Object... cells) {
-            var row = new Cell[cells.length];
-            for (int i = 0; i < cells.length; i++) {
-                var c = cells[i] instanceof Cell cell ? cell : new Cell(cells[i] == null ? "" : cells[i].toString(), Tone.TEXT);
-                row[i] = new Cell(OutputFormat.oneLine(c.text()), c.tone());
+            if (cells.length > headers.length) {
+                throw new IllegalArgumentException("Row has " + cells.length + " cells for " + headers.length + " headers");
             }
-            columns = Math.max(columns, row.length);
-            lines.add(new Line(row, null, null));
+            var row = new Cell[cells.length];
+            for (int i = 0; i < cells.length; i++) row[i] = toCell(cells[i]);
+            lines.add(new Line(row, null, null, Tone.TEXT));
             return this;
         }
 
         /**
          * A list that belongs to the row above, such as the instances pinned to an account: after
          * {@code label}, wrapped to the report's width, under the column {@link #detailUnder} names.
+         * When {@link #detailUnder} is the last column and the row above left it empty, the first
+         * detail begins inline on that row instead of floating below empty space.
          */
         public Table detail(String label, Collection<String> items) {
-            lines.add(new Line(null, label, List.copyOf(items)));
+            return detail(Tone.TEXT, label, items);
+        }
+
+        /** {@link #detail(String, Collection)} with {@code tone} on the items. */
+        public Table detail(Tone tone, String label, Collection<String> items) {
+            lines.add(new Line(null, label, List.copyOf(items), tone));
             return this;
         }
 
-        /** The column a {@link #detail} list starts under, counted from 0: the second unless said. */
-        public Table detailUnder(int column) {
-            this.detailColumn = column;
+        /** A single detail line under the row above, in {@code tone}. */
+        public Table detail(Tone tone, String text) {
+            return detail(tone, "", List.of(text));
+        }
+
+        /** The column a {@link #detail} list starts under, named by its header. */
+        public Table detailUnder(String header) {
+            this.detailColumn = column(header);
             return this;
         }
 
@@ -290,13 +358,15 @@ public final class Report {
          * to it; without, a row is as long as its cells, for a pipe that greps it.
          */
         public List<String> lines(IntSupplier width, boolean cut) {
+            boolean hasDetails = lines.stream().anyMatch(l -> l.cells() == null);
             var shown = new ArrayList<Integer>();
             for (int c = 0; c < columns; c++) {
-                // A column without a header that no row fills takes no room either
-                if (optional.contains(c) || c >= headers.length ? hasValue(c) : true) shown.add(c);
+                // Keep a column with detail lines attached even when every row left its cell empty
+                boolean keep = !optional.contains(c) || hasValue(c) || (hasDetails && c == detailColumn);
+                if (keep) shown.add(c);
             }
             var widths = new int[columns];
-            for (int c : shown) widths[c] = c < headers.length ? length(headers[c]) : 0;
+            for (int c : shown) widths[c] = length(headers[c]);
             for (var line : lines) {
                 if (line.cells() == null) continue;
                 for (int c : shown) {
@@ -312,28 +382,53 @@ public final class Report {
             for (var line : lines) {
                 natural = Math.max(natural, line.cells() != null
                         ? rowLength(line.cells(), shown, widths)
-                        : detailIndent + length(line.label()) + 1 + String.join(", ", line.items()).length());
+                        : detailIndent + (line.label().isEmpty() ? 0 : length(line.label()) + 1)
+                                + String.join(", ", line.items()).length());
             }
             int limit = natural <= ALWAYS_FITS ? natural : Math.max(width.getAsInt(), 40);
 
-            var out = new ArrayList<String>();
-            if (headers.length > 0) {
-                var header = new Cell[headers.length];
-                for (int c = 0; c < headers.length; c++) header[c] = new Cell(headers[c], Tone.TEXT);
-                int rows = 0;
-                for (var line : lines) {
-                    if (line.cells() != null) rows = Math.max(rows, rowLength(line.cells(), shown, widths));
+            boolean inlineCapable = !shown.isEmpty() && detailColumn == shown.getLast();
+            var body = new ArrayList<String>();
+            int maxBodyWidth = 0;
+            for (int i = 0; i < lines.size(); i++) {
+                var line = lines.get(i);
+                if (line.cells() != null) {
+                    boolean inlineNext = inlineCapable && i + 1 < lines.size()
+                            && lines.get(i + 1).cells() == null
+                            && isEmptyCell(line.cells(), detailColumn);
+                    if (inlineNext) {
+                        var next = lines.get(++i);
+                        var prefix = renderPrefix(line.cells(), shown, widths, detailColumn);
+                        var wrapped = wrap(next.label(), next.items(), next.tone(), detailIndent, limit);
+                        var combined = prefix + wrapped.getFirst().substring(detailIndent);
+                        body.add(combined);
+                        maxBodyWidth = Math.max(maxBodyWidth, length(BuildOutput.stripAnsi(combined)));
+                        for (int j = 1; j < wrapped.size(); j++) {
+                            body.add(wrapped.get(j));
+                            maxBodyWidth = Math.max(maxBodyWidth, length(BuildOutput.stripAnsi(wrapped.get(j))));
+                        }
+                    } else {
+                        var rendered = render(line.cells(), shown, widths, cut ? limit : Integer.MAX_VALUE);
+                        body.add(rendered);
+                        maxBodyWidth = Math.max(maxBodyWidth, length(BuildOutput.stripAnsi(rendered)));
+                    }
+                } else {
+                    for (var wrapped : wrap(line.label(), line.items(), line.tone(), detailIndent, limit)) {
+                        body.add(wrapped);
+                        maxBodyWidth = Math.max(maxBodyWidth, length(BuildOutput.stripAnsi(wrapped)));
+                    }
                 }
-                var text = render(header, shown, widths, Integer.MAX_VALUE);
-                // The band ends where the widest row does, or where the terminal does if that is sooner
-                int end = !BuildOutput.ansi() ? length(text) : Math.max(length(text), cut ? Math.min(rows, limit) : rows);
-                out.add(" ".repeat(indent) + band(text.substring(indent) + " ".repeat(end - length(text)),
-                        BuildOutput.ansi() && darkTerminal()));
             }
-            for (var line : lines) {
-                if (line.cells() != null) out.add(render(line.cells(), shown, widths, cut ? limit : Integer.MAX_VALUE));
-                else out.addAll(wrap(line.label(), line.items(), detailIndent, limit));
-            }
+
+            var out = new ArrayList<String>(body.size() + 1);
+            var header = new Cell[headers.length];
+            for (int c = 0; c < headers.length; c++) header[c] = new Cell(headers[c], Tone.TEXT);
+            var text = render(header, shown, widths, Integer.MAX_VALUE);
+            // The band ends where the widest row does, or where the terminal does if that is sooner
+            int end = !BuildOutput.ansi() ? length(text) : Math.max(length(text), cut ? Math.min(maxBodyWidth, limit) : maxBodyWidth);
+            out.add(" ".repeat(indent) + band(text.substring(indent) + " ".repeat(end - length(text)),
+                    BuildOutput.ansi() && darkTerminal()));
+            out.addAll(body);
             return out;
         }
 
@@ -345,6 +440,10 @@ public final class Report {
         private boolean hasValue(int column) {
             return lines.stream().anyMatch(l -> l.cells() != null && column < l.cells().length
                     && !l.cells()[column].text().isEmpty() && !l.cells()[column].text().equals("-"));
+        }
+
+        private static boolean isEmptyCell(Cell[] cells, int column) {
+            return column >= cells.length || cells[column].text().isEmpty();
         }
 
         private int rowLength(Cell[] cells, List<Integer> shown, int[] widths) {
@@ -364,6 +463,21 @@ public final class Report {
                 if (c < cells.length && !cells[c].text().isEmpty()) last = c;
             }
             return last;
+        }
+
+        /** Renders every shown column before {@code stopColumn}, padded so the next text starts at {@code stopColumn}. */
+        private String renderPrefix(Cell[] cells, List<Integer> shown, int[] widths, int stopColumn) {
+            var line = new StringBuilder(" ".repeat(indent));
+            for (int c : shown) {
+                if (c >= stopColumn) break;
+                var cell = c < cells.length ? cells[c] : new Cell("", Tone.TEXT);
+                var text = cell.text();
+                var pad = " ".repeat(Math.max(0, widths[c] - length(text)));
+                if (right.contains(c)) line.append(pad).append(styled(cell.tone(), text));
+                else line.append(styled(cell.tone(), text)).append(pad);
+                line.append("  ");
+            }
+            return line.toString();
         }
 
         private String render(Cell[] cells, List<Integer> shown, int[] widths, int limit) {
@@ -387,6 +501,163 @@ public final class Report {
                 col += Math.max(widths[c], length(text));
             }
             return line.toString();
+        }
+    }
+
+    /**
+     * Aligned label-value pairs for single-item reports, status blocks and summaries: labels are
+     * fitted to the widest one so callers never hardcode {@code %-17s} or {@code %-50s}, every
+     * value passes through {@link OutputFormat#oneLine}, and notes wrap under the value column on
+     * a terminal.
+     */
+    public static final class Fields {
+        private enum Kind { FIELD, ENTRY, FLAG, FLAG_DETAIL, NOTE, BLANK }
+
+        private record Item(Kind kind, String label, Cell value, Cell suffix, Tone tone) {}
+
+        private final List<Item> items = new ArrayList<>();
+        private int indent;
+        private boolean rightValue;
+
+        private Fields() {}
+
+        /** Spaces before every line, e.g. 2 under a heading or state line. */
+        public Fields indent(int spaces) {
+            this.indent = spaces;
+            return this;
+        }
+
+        /** Right-align the value column (for sizes and counts). */
+        public Fields rightValue() {
+            this.rightValue = true;
+            return this;
+        }
+
+        /** A colon-terminated field ({@code Version:  1.2.3}). */
+        public Fields field(String label, Object value) {
+            items.add(new Item(Kind.FIELD, OutputFormat.oneLine(label) + ":", toCell(value), null, Tone.TEXT));
+            return this;
+        }
+
+        /** An aligned label and value without a colon ({@code claude  work -- Vertex AI}). */
+        public Fields entry(String label, Object value) {
+            return entry(label, value, null);
+        }
+
+        /** An aligned label, value and trailing note ({@code /path  12.3 MB  (4 files)}). */
+        public Fields entry(String label, Object value, Object suffix) {
+            items.add(new Item(Kind.ENTRY, OutputFormat.oneLine(label), toCell(value),
+                    suffix == null ? null : toCell(suffix), Tone.TEXT));
+            return this;
+        }
+
+        /** A highlighted callout line ({@code >>> ...}) at the field indent. */
+        public Fields flag(Tone tone, String text) {
+            items.add(new Item(Kind.FLAG, "", new Cell(OutputFormat.oneLine(text), tone), null, tone));
+            return this;
+        }
+
+        /** A detail line under a {@link #flag}, aligned past its {@code >>> } prefix. */
+        public Fields flagDetail(String text) {
+            items.add(new Item(Kind.FLAG_DETAIL, "", new Cell(OutputFormat.oneLine(text), Tone.TEXT), null, Tone.TEXT));
+            return this;
+        }
+
+        /** Explanatory text aligned under the value column, wrapped to the terminal's width. */
+        public Fields note(String text) {
+            return note(Tone.TEXT, text);
+        }
+
+        /** {@link #note(String)} in {@code tone}. */
+        public Fields note(Tone tone, String text) {
+            items.add(new Item(Kind.NOTE, "", new Cell(OutputFormat.oneLine(text), tone), null, tone));
+            return this;
+        }
+
+        /** A blank line separating blocks of fields. */
+        public Fields blank() {
+            items.add(new Item(Kind.BLANK, "", new Cell("", Tone.TEXT), null, Tone.TEXT));
+            return this;
+        }
+
+        public boolean isEmpty() {
+            return items.isEmpty();
+        }
+
+        /** The rendered lines for the current terminal (or unwrapped off one). */
+        public List<String> lines() {
+            return lines(Report::width, onTerminal());
+        }
+
+        /**
+         * The rendered lines. With {@code wrap}, {@link #note} lines wrap to {@code width} under
+         * the value column; without, each stays on one line for pipes and grepping.
+         */
+        public List<String> lines(IntSupplier width, boolean wrap) {
+            int labelWidth = 0;
+            int valueWidth = 0;
+            boolean hasEntry = false;
+            boolean hasSuffix = false;
+            for (var item : items) {
+                if (item.kind() == Kind.FIELD || item.kind() == Kind.ENTRY) {
+                    labelWidth = Math.max(labelWidth, length(item.label()));
+                    valueWidth = Math.max(valueWidth, length(item.value().text()));
+                    if (item.kind() == Kind.ENTRY) hasEntry = true;
+                    if (item.suffix() != null && !item.suffix().text().isEmpty()) hasSuffix = true;
+                }
+            }
+            int gap = hasEntry ? 2 : 1;
+            int valueIndent = indent + labelWidth + gap;
+            int limit = Integer.MAX_VALUE;
+            if (wrap) {
+                int natural = 0;
+                for (var item : items) {
+                    if (item.kind() == Kind.NOTE) natural = Math.max(natural, valueIndent + length(item.value().text()));
+                }
+                if (natural > ALWAYS_FITS) limit = Math.max(width.getAsInt(), 40);
+            }
+
+            var lead = " ".repeat(indent);
+            var out = new ArrayList<String>(items.size());
+            for (var item : items) {
+                switch (item.kind()) {
+                    case FIELD, ENTRY -> {
+                        var valueText = item.value().text();
+                        var suffixText = item.suffix() == null ? "" : item.suffix().text();
+                        var line = new StringBuilder(lead).append(item.label());
+                        if (!valueText.isEmpty() || !suffixText.isEmpty()) {
+                            line.append(" ".repeat(labelWidth - length(item.label()) + gap));
+                            var valuePad = " ".repeat(Math.max(0, valueWidth - length(valueText)));
+                            if (rightValue) line.append(valuePad).append(styled(item.value().tone(), valueText));
+                            else if (!hasSuffix || suffixText.isEmpty()) line.append(styled(item.value().tone(), valueText));
+                            else line.append(styled(item.value().tone(), valueText)).append(valuePad);
+                            if (!suffixText.isEmpty()) {
+                                line.append("  ").append(styled(item.suffix().tone(), suffixText));
+                            }
+                        }
+                        out.add(line.toString());
+                    }
+                    case FLAG -> {
+                        var style = item.tone() == Tone.TEXT ? BuildOutput.BOLD : BuildOutput.BOLD + item.tone().style;
+                        out.add(lead + BuildOutput.styled(style, ">>> " + item.value().text()));
+                    }
+                    case FLAG_DETAIL -> out.add(" ".repeat(indent + 4) + item.value().text());
+                    case NOTE -> {
+                        var noteLead = " ".repeat(valueIndent);
+                        int room = limit == Integer.MAX_VALUE ? Integer.MAX_VALUE : limit - valueIndent;
+                        for (var part : wrapProse(item.value().text(), room)) {
+                            out.add(noteLead + styled(item.tone(), part));
+                        }
+                    }
+                    case BLANK -> out.add("");
+                }
+            }
+            return out;
+        }
+
+        /** Prints {@link #lines()} to {@code out}, a command's {@link BuildOutput#results()}. */
+        public void print(PrintStream out) {
+            lines().forEach(out::println);
         }
     }
 }
