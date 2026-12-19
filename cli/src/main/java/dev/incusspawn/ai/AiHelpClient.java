@@ -119,8 +119,8 @@ public class AiHelpClient {
     public static final String VERTEX_MODEL = ModelIds.get("ai-help-vertex");
     public static final String OPENAI_MODEL = ModelIds.get("ai-help-openai");
     public static final String GEMINI_MODEL = ModelIds.get("ai-help-gemini");
-    /** How hard Claude thinks before answering, on the Claude API and Vertex alike (see {@link #messagesBody}). */
-    static final String EFFORT = "low";
+    /** How hard each model thinks before answering (see {@link #messagesBody}, {@link #openAiBody}, {@link #geminiBody}). */
+    static final String EFFORT = "medium";
     /** The Messages API version a Vertex request names in its body. */
     static final String VERTEX_VERSION = "vertex-2023-10-16";
     /**
@@ -337,14 +337,15 @@ public class AiHelpClient {
     }
 
     /**
-     * How long a request may wait for its answer to start, and how many tokens it may answer
-     * with: null leaves the provider's own default for OpenAI, and {@link #GEMINI_MAX_OUTPUT} for Gemini.
+     * How long a request may wait for its answer to start, how many tokens it may answer with,
+     * and how hard the model thinks: null leaves the provider's own default for OpenAI's output
+     * cap, and {@link #GEMINI_MAX_OUTPUT} for Gemini.
      */
-    private record Limits(Duration timeout, Long maxOutputTokens) {}
+    private record Limits(Duration timeout, Long maxOutputTokens, String effort) {}
 
-    private static final Limits HELP = new Limits(Duration.ofSeconds(120), null);
-    /** A one-word answer: no two-minute wait and no thousands of tokens for it (#2606). */
-    private static final Limits KEY_CHECK = new Limits(Duration.ofSeconds(15), 256L);
+    private static final Limits HELP = new Limits(Duration.ofSeconds(120), null, EFFORT);
+    /** A one-word answer: no two-minute wait, no deep thinking and no thousands of tokens for it (#2606). */
+    private static final Limits KEY_CHECK = new Limits(Duration.ofSeconds(15), 256L, "low");
     private static final long GEMINI_MAX_OUTPUT = 8192L;
 
     /**
@@ -538,17 +539,7 @@ public class AiHelpClient {
     private static StreamEnd streamOpenAI(String question, String systemPrompt, String model,
                                       String apiKey, Limits limits,
                                       Consumer<String> onChunk) throws IOException {
-        var builder = JqObject.builder(5)
-                .put("model", model)
-                .put("stream", true)
-                // Streamed responses only report token usage when asked to, in a final chunk.
-                .put("stream_options", JqObject.builder(1).put("include_usage", true).build())
-                .put("messages", JqArray.arrayBuilder()
-                        .add(JqObject.builder(2).put("role", "system").put("content", systemPrompt).build())
-                        .add(JqObject.builder(2).put("role", "user").put("content", question).build())
-                        .build());
-        if (limits.maxOutputTokens() != null) builder.put("max_completion_tokens", limits.maxOutputTokens());
-        var body = builder.build();
+        var body = openAiBody(question, systemPrompt, model, limits);
 
         var request = HttpRequest.newBuilder()
                 .uri(URI.create("https://api.openai.com/v1/chat/completions"))
@@ -561,11 +552,32 @@ public class AiHelpClient {
         return processOpenAiStream(sendStream(request), onChunk);
     }
 
+    /** A Chat Completions request for one question, at {@link #EFFORT}. */
+    static JqObject openAiBody(String question, String systemPrompt, String model) {
+        return openAiBody(question, systemPrompt, model, HELP);
+    }
+
+    private static JqObject openAiBody(String question, String systemPrompt, String model, Limits limits) {
+        var builder = JqObject.builder(6)
+                .put("model", model)
+                .put("stream", true)
+                // Streamed responses only report token usage when asked to, in a final chunk.
+                .put("stream_options", JqObject.builder(1).put("include_usage", true).build())
+                .put("reasoning_effort", limits.effort())
+                .put("messages", JqArray.arrayBuilder()
+                        .add(JqObject.builder(2).put("role", "system").put("content", systemPrompt).build())
+                        .add(JqObject.builder(2).put("role", "user").put("content", question).build())
+                        .build());
+        if (limits.maxOutputTokens() != null) builder.put("max_completion_tokens", limits.maxOutputTokens());
+        return builder.build();
+    }
+
     /**
      * Gemini's {@code streamGenerateContent} as server-sent events, the documentation as the
      * system instruction. Gemini caches a repeated prefix on its own (implicit caching) and
      * reports what it read as {@code cachedContentTokenCount}; it reports no writes. Its thinking
-     * is held at {@code LOW}, as Claude's effort is, and its thoughts are not shown.
+     * is held at {@code MEDIUM} ({@code LOW} for {@link #checkKey}), as Claude's and OpenAI's
+     * effort is, and its thoughts are not shown.
      */
     private static StreamEnd streamGemini(String question, List<String> systemBlocks, String model,
                                           String apiKey, Limits limits, Consumer<String> onChunk) throws IOException {
@@ -575,18 +587,18 @@ public class AiHelpClient {
                 .header("Content-Type", "application/json")
                 .header("x-goog-api-key", apiKey)
                 .timeout(limits.timeout())
-                .POST(HttpRequest.BodyPublishers.ofString(geminiBody(question, systemBlocks,
-                        limits.maxOutputTokens() != null ? limits.maxOutputTokens() : GEMINI_MAX_OUTPUT).toJsonString()))
+                .POST(HttpRequest.BodyPublishers.ofString(geminiBody(question, systemBlocks, limits).toJsonString()))
                 .build();
         return processGeminiStream(sendStream(request), onChunk);
     }
 
     /** A {@code generateContent} request for one question, {@code systemBlocks} as the system instruction's parts. */
     static JqObject geminiBody(String question, List<String> systemBlocks) {
-        return geminiBody(question, systemBlocks, GEMINI_MAX_OUTPUT);
+        return geminiBody(question, systemBlocks, HELP);
     }
 
-    private static JqObject geminiBody(String question, List<String> systemBlocks, long maxOutputTokens) {
+    private static JqObject geminiBody(String question, List<String> systemBlocks, Limits limits) {
+        long maxOutputTokens = limits.maxOutputTokens() != null ? limits.maxOutputTokens() : GEMINI_MAX_OUTPUT;
         var system = JqArray.arrayBuilder();
         for (var text : systemBlocks) system.add(JqObject.builder(1).put("text", text).build());
         return JqObject.builder(3)
@@ -601,7 +613,8 @@ public class AiHelpClient {
                 .put("generationConfig", JqObject.builder(2)
                         // Gemini counts its thinking against this, so it leaves room beyond Claude's 4096
                         .put("maxOutputTokens", maxOutputTokens)
-                        .put("thinkingConfig", JqObject.builder(1).put("thinkingLevel", "LOW").build())
+                        .put("thinkingConfig", JqObject.builder(1)
+                                .put("thinkingLevel", limits.effort().toUpperCase(java.util.Locale.ROOT)).build())
                         .build())
                 .build();
     }

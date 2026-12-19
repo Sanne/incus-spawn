@@ -173,7 +173,7 @@ class AiHelpClientTest {
         assertEquals("Gemini API key", AiHelpClient.targets(config).getFirst().label());
     }
 
-    /** The documentation is Gemini's system instruction, and its thinking is held low, as Claude's effort is. */
+    /** The documentation is Gemini's system instruction, and its thinking is held at medium, as Claude's and OpenAI's effort is. */
     @Test
     void theGeminiRequestCarriesTheDocumentationAsItsSystemInstruction() {
         var body = AiHelpClient.geminiBody("How?", List.of("docs", "definitions"));
@@ -182,7 +182,7 @@ class AiHelpClientTest {
         var content = body.getField("contents").getElement(0);
         assertEquals("user", content.pathText("role", ""));
         assertEquals("How?", content.getField("parts").getElement(0).pathText("text", ""));
-        assertEquals("LOW", body.getField("generationConfig").getField("thinkingConfig").pathText("thinkingLevel", ""));
+        assertEquals("MEDIUM", body.getField("generationConfig").getField("thinkingConfig").pathText("thinkingLevel", ""));
     }
 
     @Test
@@ -241,11 +241,13 @@ class AiHelpClientTest {
     }
 
     @Test
-    void bothClaudeTargetsAskSonnet55() {
+    void eachProviderPinsItsExpectedHelpModel() {
         // The Claude API and Vertex name the model alike from 5.5 on, but have diverged
         // before, so each pin is checked on its own (#1675).
         assertEquals("claude-sonnet-5-5", AiHelpClient.ANTHROPIC_MODEL);
         assertEquals("claude-sonnet-5-5", AiHelpClient.VERTEX_MODEL);
+        assertEquals("gpt-6-sol", AiHelpClient.OPENAI_MODEL);
+        assertEquals("gemini-helium", AiHelpClient.GEMINI_MODEL);
     }
 
     @Test
@@ -271,20 +273,31 @@ class AiHelpClientTest {
         assertEquals("docs", system.get(0).path("text").asText());
     }
 
-    /** Sonnet 5.5 answers at effort low, on the Claude API and Vertex alike (#1675). */
+    /** Sonnet 5.5 answers at effort medium, on the Claude API and Vertex alike. */
     @Test
-    void claudeIsAskedAtEffortLow() {
+    void claudeIsAskedAtEffortMedium() {
         var anthropic = AiHelpClient.messagesBody("model", AiHelpClient.ANTHROPIC_MODEL, "q", List.of("docs"));
         var vertex = AiHelpClient.messagesBody("anthropic_version", AiHelpClient.VERTEX_VERSION, "q", List.of("docs"));
         assertEquals("claude-sonnet-5-5", anthropic.pathText("model", null));
         assertEquals("vertex-2023-10-16", vertex.pathText("anthropic_version", null));
         for (var body : List.of(anthropic, vertex)) {
-            assertEquals("low", body.getField("output_config").pathText("effort", null));
+            assertEquals("medium", body.getField("output_config").pathText("effort", null));
             assertEquals(4096L, Jjq.longOr(body.getField("max_tokens"), 0));
             assertEquals("true", body.getField("stream").toJsonString());
             assertEquals("docs", body.getField("system").getElement(0).pathText("text", null));
             assertEquals("q", body.getField("messages").getElement(0).pathText("content", null));
         }
+    }
+
+    /** OpenAI answers at reasoning_effort medium on its pinned help model. */
+    @Test
+    void openAiIsAskedAtEffortMedium() {
+        var body = AiHelpClient.openAiBody("q", "docs", AiHelpClient.OPENAI_MODEL);
+        assertEquals("gpt-6-sol", body.pathText("model", null));
+        assertEquals("medium", body.pathText("reasoning_effort", null));
+        assertEquals("true", body.getField("stream").toJsonString());
+        assertEquals("docs", body.getField("messages").getElement(0).pathText("content", null));
+        assertEquals("q", body.getField("messages").getElement(1).pathText("content", null));
     }
 
     @Test
