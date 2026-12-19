@@ -10,6 +10,7 @@ import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.config.UnreadConfigKeys;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.OutputFormat;
+import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.config.YamlErrors;
 import org.aesh.command.CommandDefinition;
 import org.aesh.command.CommandResult;
@@ -25,6 +26,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
+
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.literal;
 
 /**
  * {@code isx validate <file>} (#2464): checks any of the four YAML files isx reads with the loader that
@@ -72,20 +77,20 @@ public class ValidateCommand extends BaseCommand {
             // Any file but a directory: process substitution's /dev/fd/63 is a pipe, read once, here
             if (file != null && Files.isDirectory(file)) throw new IOException("it is a directory");
             if (file != null && !Files.exists(file)) {
-                BuildOutput.error("No file named '" + cell(target) + "'.",
-                        "isx validate takes a file; 'isx templates validate' and 'isx tools validate' also take a name.");
+                BuildOutput.error(format("No file named '%s'.", line(target)),
+                        literal("isx validate takes a file; 'isx templates validate' and 'isx tools validate' also take a name."));
                 return CommandResult.valueOf(1);
             }
             yaml = TemplatesCommand.readDefinition(target, stdin);
         } catch (IOException | RuntimeException e) {
-            BuildOutput.error("Could not read '" + cell(target) + "': " + cell(String.valueOf(e.getMessage())));
+            BuildOutput.error(format("Could not read '%s': %s", line(target), line(e.getMessage())));
             return CommandResult.valueOf(1);
         }
         Kind chosen;
         try {
             chosen = kind != null ? parseKind(kind) : detect(file, yaml);
         } catch (IllegalArgumentException e) {
-            BuildOutput.error(cell(e.getMessage()));
+            BuildOutput.error(line(e.getMessage()));
             return CommandResult.valueOf(1);
         }
         // Every check below takes the text read above, never the path again: a pipe has nothing left
@@ -100,7 +105,7 @@ public class ValidateCommand extends BaseCommand {
                 // Read now, not the process's cached tools, so a file just written counts
                 var loader = new ToolDefLoader(SpawnConfig.load().getSearchPaths());
                 var name = ToolsCommand.Validate.checkText(yaml, fileName, loader, findings);
-                return ToolsCommand.Validate.report(outputFormat, name, target, findings, "Tool is valid");
+                return ToolsCommand.Validate.report(outputFormat, name, target, findings, literal("Tool is valid"));
             }
             case CONFIG -> checkConfig(yaml, fileName, findings);
             case MCP -> checkMcp(yaml, fromStdin ? fileName : target, findings);
@@ -111,7 +116,7 @@ public class ValidateCommand extends BaseCommand {
             return valid ? CommandResult.SUCCESS : CommandResult.valueOf(1);
         }
         return ToolsCommand.Validate.report(outputFormat, null, target, findings,
-                cell(fromStdin ? "stdin" : target) + " is valid");
+                fromStdin ? literal("stdin is valid") : format("%s is valid", line(target)));
     }
 
     /**
@@ -127,9 +132,6 @@ public class ValidateCommand extends BaseCommand {
         return record;
     }
 
-    private static String cell(Object value) {
-        return OutputFormat.oneLine(String.valueOf(value));
-    }
 
     static Kind parseKind(String name) {
         for (var k : Kind.values()) if (k.id().equals(name)) return k;

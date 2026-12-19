@@ -49,7 +49,10 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
+
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.literal;
 
 @CommandDefinition(
         name = "templates",
@@ -127,7 +130,7 @@ public class TemplatesCommand extends BaseCommand {
                     return CommandResult.valueOf(1);
                 }
                 // Only Incus failing to answer is "unknown"; anything else is a bug, reported as one.
-                Warnings.warn("Could not read which templates are built: " + e.getMessage());
+                Warnings.warn(format("Could not read which templates are built: %s", TerminalText.lines(e.getMessage())));
             }
             if (outputFormat != OutputFormat.TABLE) {
                 outputFormat.print(BuildOutput.results(), records(defs, built, builtOnly, unbuiltOnly,
@@ -250,8 +253,8 @@ public class TemplatesCommand extends BaseCommand {
             var defs = ImageDef.loadAll();
             var def = defs.get(name);
             if (def == null) {
-                BuildOutput.error("Template '" + cell(name) + "' not found.",
-                        cell("Available templates: " + String.join(", ", defs.keySet())));
+                BuildOutput.error(format("Template '%s' not found.", line(name)),
+                        format("Available templates: %s", line(String.join(", ", defs.keySet()))));
                 return CommandResult.valueOf(1);
             }
 
@@ -262,7 +265,7 @@ public class TemplatesCommand extends BaseCommand {
                 // The override keeps the built-in's filename (tpl-java is java.yaml), as older isx wrote it
                 var filename = ImageDef.builtinFilenameFor(name);
                 if (filename == null) {
-                    BuildOutput.error("Built-in template '" + cell(name) + "' has no definition file.");
+                    BuildOutput.error(format("Built-in template '%s' has no definition file.", line(name)));
                     return CommandResult.valueOf(1);
                 }
                 editPath = ImageDef.userImagesDir().resolve(filename);
@@ -272,22 +275,22 @@ public class TemplatesCommand extends BaseCommand {
                     // cannot be read, or names nothing, is a broken override the user needs to fix
                     var overrides = overrideName(editPath);
                     if (overrides != null && !name.equals(overrides)) {
-                        BuildOutput.error("'" + editPath + "' is not an override of '" + cell(name)
-                                        + "': it defines '" + cell(overrides) + "'.",
-                                "Rename that file to edit the built-in '" + cell(name) + "'.");
+                        BuildOutput.error(format("'%s' is not an override of '%s': it defines '%s'.",
+                                        line(editPath), line(name), line(overrides)),
+                                format("Rename that file to edit the built-in '%s'.", line(name)));
                         return CommandResult.valueOf(1);
                     }
-                    BuildOutput.step("Editing existing user override: " + editPath);
+                    BuildOutput.step(format("Editing existing user override: %s", line(editPath)));
                 } else {
-                    BuildOutput.note("Built-in template '" + name + "' cannot be edited directly.");
-                    BuildOutput.step("Creating user-level override at " + editPath);
+                    BuildOutput.note(format("Built-in template '%s' cannot be edited directly.", line(name)));
+                    BuildOutput.step(format("Creating user-level override at %s", line(editPath)));
                     BuildOutput.note("This override will take precedence over the built-in"
                             + " and will not auto-update with isx upgrades.");
                     try {
                         OwnDirectory.create(editPath.getParent());
                         copyBuiltinResource(filename, editPath);
                     } catch (IOException e) {
-                        BuildOutput.error(failed("Failed to copy built-in template", e));
+                        BuildOutput.error(TerminalText.lines(failed("Failed to copy built-in template", e)));
                         return CommandResult.valueOf(1);
                     }
                     isBuiltinCopy = true;
@@ -377,15 +380,15 @@ public class TemplatesCommand extends BaseCommand {
             }
             var invalid = templateName == null ? null : newTemplateNameProblem(templateName);
             if (invalid != null) {
-                BuildOutput.error(invalid);
+                BuildOutput.error(line(invalid));
                 return CommandResult.valueOf(1);
             }
 
             var defs = ImageDef.loadAll();
             if (templateName != null && defs.containsKey(templateName)) {
-                BuildOutput.error("Template '" + cell(templateName) + "' already exists (source: "
-                        + cell(defs.get(templateName).getSource()) + ").",
-                        "Use 'isx templates edit " + templateName + "' to modify it.");
+                BuildOutput.error(format("Template '%s' already exists (source: %s).",
+                                line(templateName), line(defs.get(templateName).getSource())),
+                        format("Use 'isx templates edit %s' to modify it.", line(templateName)));
                 return CommandResult.valueOf(1);
             }
 
@@ -396,24 +399,24 @@ public class TemplatesCommand extends BaseCommand {
                     makeDirectory(dir);
                     if (!HostFile.at(targetPath).durable().notFollowingLinks().readable()
                             .createOnce(full ? FULL_SKELETON : SKELETON)) {
-                        BuildOutput.error("File already exists: " + targetPath);
+                        BuildOutput.error(format("File already exists: %s", line(targetPath)));
                         return CommandResult.valueOf(1);
                     }
                 } catch (IOException e) {
-                    BuildOutput.error(failed("Failed to create template file", e));
+                    BuildOutput.error(TerminalText.lines(failed("Failed to create template file", e)));
                     return CommandResult.valueOf(1);
                 }
-                BuildOutput.step("Created " + targetPath);
+                BuildOutput.step(format("Created %s", line(targetPath)));
                 return editLoop(targetPath, null, false) ? CommandResult.SUCCESS : CommandResult.valueOf(1);
             }
 
             try {
                 var dir = project ? ImageDef.projectImagesDir() : ImageDef.userImagesDir();
                 var targetPath = createTemplateFile(templateName, null, dir, full);
-                BuildOutput.step("Created " + targetPath);
+                BuildOutput.step(format("Created %s", line(targetPath)));
                 if (!editLoop(targetPath, templateName, false)) return CommandResult.valueOf(1);
             } catch (IOException e) {
-                BuildOutput.error(failed("Failed to create template", e));
+                BuildOutput.error(TerminalText.lines(failed("Failed to create template", e)));
                 return CommandResult.valueOf(1);
             }
             return CommandResult.SUCCESS;
@@ -429,8 +432,9 @@ public class TemplatesCommand extends BaseCommand {
             try {
                 yaml = readDefinition(from, stdin);
             } catch (IOException e) {
-                BuildOutput.error("Could not read " + ("-".equals(from) ? "stdin" : "'" + cell(from) + "'")
-                        + ": " + cell(e.getMessage()));
+                BuildOutput.error("-".equals(from)
+                        ? format("Could not read stdin: %s", line(e.getMessage()))
+                        : format("Could not read '%s': %s", line(from), line(e.getMessage())));
                 return CommandResult.valueOf(1);
             }
             var dir = project ? ImageDef.projectImagesDir() : ImageDef.userImagesDir();
@@ -465,8 +469,8 @@ public class TemplatesCommand extends BaseCommand {
             } else {
                 reportCheck(check, result.reach(), BuildOutput.bound());
                 if (written) {
-                    BuildOutput.step("Created " + target);
-                    BuildOutput.note("Build it with 'isx build " + templateName + "'");
+                    BuildOutput.step(format("Created %s", line(target)));
+                    BuildOutput.note(format("Build it with 'isx build %s'", line(templateName)));
                 }
             }
             return written ? CommandResult.SUCCESS : CommandResult.valueOf(1);
@@ -515,12 +519,12 @@ public class TemplatesCommand extends BaseCommand {
                         yaml = readDefinition(def.getSource(), stdin);
                     }
                 } else {
-                    BuildOutput.error("No template or file named '" + cell(target) + "'.",
-                            "Run 'isx templates list' to see the templates.");
+                    BuildOutput.error(format("No template or file named '%s'.", line(target)),
+                            literal("Run 'isx templates list' to see the templates."));
                     return CommandResult.valueOf(1);
                 }
             } catch (IOException | java.nio.file.InvalidPathException e) {
-                BuildOutput.error("Could not read '" + cell(target) + "': " + cell(e.getMessage()));
+                BuildOutput.error(format("Could not read '%s': %s", line(target), line(e.getMessage())));
                 return CommandResult.valueOf(1);
             }
             return check(yaml, location, defs, outputFormat);
@@ -818,8 +822,8 @@ public class TemplatesCommand extends BaseCommand {
     static boolean reportCheck(List<TemplateFinding> findings, List<TemplateReach> reach, Output out) {
         var valid = reportFindings(findings, out);
         if (!reach.isEmpty()) {
-            out.warn("It reaches beyond its instance; review before building:",
-                    reach.stream().map(r -> cell(r.field() + ": " + r.detail())).toArray(String[]::new));
+            out.warn(literal("It reaches beyond its instance; review before building:"),
+                    reach.stream().map(r -> format("%s: %s", line(r.field()), line(r.detail()))).toArray(TerminalText[]::new));
         }
         return valid;
     }
@@ -828,9 +832,8 @@ public class TemplatesCommand extends BaseCommand {
     private static boolean reportFindings(List<TemplateFinding> findings, Output out) {
         var errors = findings.stream().filter(TemplateFinding::isError).toList();
         var warnings = findings.stream().filter(f -> !f.isError()).toList();
-        errors.forEach(e -> out.error(e.message().lines().map(OutputFormat::oneLine)
-                .collect(Collectors.joining(System.lineSeparator()))));
-        warnings.forEach(w -> out.warn(cell(w.message())));
+        errors.forEach(e -> out.error(TerminalText.lines(e.message())));
+        warnings.forEach(w -> out.warn(line(w.message())));
         if (errors.isEmpty() && warnings.isEmpty()) {
             out.ok("Template is valid");
         }
@@ -969,7 +972,7 @@ public class TemplatesCommand extends BaseCommand {
             var reported = own != null && (result.warnings().contains(own)
                     || own.endsWith(dev.incusspawn.config.LayeredDefinitions.REFUSED)
                     && result.errors().contains(own.substring(0, own.length() - dev.incusspawn.config.LayeredDefinitions.REFUSED.length())));
-            if (!reported) Warnings.warn(warning);
+            if (!reported) Warnings.warn(TerminalText.lines(warning));
         }
         var findings = new ArrayList<>(result.findings());
         if (!result.hasErrors()) findings.addAll(hostFindings(() -> ImageDef.parseFile(file), defs));
@@ -996,11 +999,11 @@ public class TemplatesCommand extends BaseCommand {
             try {
                 int exitCode = editor.edit(file);
                 if (exitCode != 0) {
-                    BuildOutput.warn("Editor exited with code " + exitCode);
+                    BuildOutput.warn(format("Editor exited with code %s", TerminalText.number(exitCode)));
                 }
             } catch (IOException e) {
-                BuildOutput.error("Failed to launch editor '" + resolveEditor() + "': " + e.getMessage(),
-                        "Set $EDITOR or $VISUAL to your preferred editor.");
+                BuildOutput.error(format("Failed to launch editor '%s': %s", line(resolveEditor()), line(e.getMessage())),
+                        literal("Set $EDITOR or $VISUAL to your preferred editor."));
                 if (isBuiltinCopy) {
                     abandonCopy(file, copy, originalName);
                 }
@@ -1037,10 +1040,10 @@ public class TemplatesCommand extends BaseCommand {
         try {
             var def = ImageDef.parseFile(file);
             if (def.getName() != null && !def.getName().equals(originalName)) {
-                var renamed = "Template name changed from '" + cell(originalName) + "' to '" + cell(def.getName()) + "'.";
+                var renamed = format("Template name changed from '%s' to '%s'.", line(originalName), line(def.getName()));
                 BuildOutput.warn(renamed, isBuiltinCopy
-                        ? new String[] {"This file will no longer override the built-in '" + cell(originalName) + "' template."}
-                        : new String[0]);
+                        ? new TerminalText[] {format("This file will no longer override the built-in '%s' template.", line(originalName))}
+                        : new TerminalText[0]);
             }
         } catch (IOException ignored) {
             // validation already reported the parse error
@@ -1073,17 +1076,17 @@ public class TemplatesCommand extends BaseCommand {
             aside = InvalidAside.move(file);
         } catch (IOException e) {
             // Kept in place rather than deleted: it holds the person's edits
-            BuildOutput.error("Could not move aside " + file + ", which is not valid: " + cell(e.getMessage()),
-                    "isx build refuses to run until you fix or delete that file.",
-                    "Fix it with: isx templates edit " + cell(template));
+            BuildOutput.error(format("Could not move aside %s, which is not valid: %s", line(file), line(e.getMessage())),
+                    literal("isx build refuses to run until you fix or delete that file."),
+                    format("Fix it with: isx templates edit %s", line(template)));
             return;
         }
         // Deleted in the editor: there is nothing left to set aside, and nothing to report
         if (aside == null) return;
-        BuildOutput.warn("Moved " + file + " to " + aside + ", since it is not valid.",
-                "isx does not read that name, so the built-in '" + cell(template) + "' is used meanwhile.",
-                "To go on editing, run: mv " + Container.shellQuote(aside.toString()) + " "
-                        + Container.shellQuote(file.toString()) + " && isx templates edit " + cell(template));
+        BuildOutput.warn(format("Moved %s to %s, since it is not valid.", line(file), line(aside)),
+                format("isx does not read that name, so the built-in '%s' is used meanwhile.", line(template)),
+                format("To go on editing, run: mv %s %s && isx templates edit %s", line(Container.shellQuote(aside.toString())),
+                        line(Container.shellQuote(file.toString())), line(template)));
     }
 
     private static String readOrNull(Path file) {
@@ -1235,7 +1238,4 @@ public class TemplatesCommand extends BaseCommand {
             # deprecated: use tpl-other instead
             """;
 
-    private static String cell(Object value) {
-        return OutputFormat.oneLine(String.valueOf(value));
-    }
 }

@@ -12,6 +12,7 @@ import dev.incusspawn.tool.ToolSetup;
 import dev.incusspawn.tool.YamlToolSetup;
 import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.util.Report;
+import dev.incusspawn.util.TerminalText;
 import org.aesh.command.CommandDefinition;
 import org.aesh.command.CommandResult;
 import org.aesh.command.option.Argument;
@@ -27,6 +28,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.function.UnaryOperator;
+
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.literal;
 
 @CommandDefinition(
         name = "tools",
@@ -128,8 +132,8 @@ public class ToolsCommand extends BaseCommand {
             var tools = loader.allToolSetups();
             var tool = tools.get(name);
             if (tool == null) {
-                BuildOutput.error("Tool '" + cell(name) + "' not found.", cell("Available tools: " + String.join(", ",
-                        new TreeMap<>(tools).keySet())));
+                BuildOutput.error(format("Tool '%s' not found.", TerminalText.line(name)),
+                        format("Available tools: %s", TerminalText.line(String.join(", ", new TreeMap<>(tools).keySet()))));
                 return CommandResult.valueOf(1);
             }
             if (outputFormat != OutputFormat.TABLE) {
@@ -310,7 +314,7 @@ public class ToolsCommand extends BaseCommand {
             var outputFormat = OutputFormat.parse(format);
             var invalid = ToolDefValidator.invalidName(name);
             if (invalid != null) {
-                BuildOutput.error(cell(invalid));
+                BuildOutput.error(TerminalText.line(invalid));
                 return CommandResult.valueOf(1);
             }
             var dir = project ? ToolDefLoader.projectToolsDir() : ToolDefLoader.userToolsDir();
@@ -322,23 +326,24 @@ public class ToolsCommand extends BaseCommand {
             if (from != null) return fromDefinition(target, refused, loader, outputFormat);
             if (refused != null) {
                 if (loader.allToolSetups().containsKey(name)) {
-                    BuildOutput.error(cell(refused), "Use 'isx tools show " + name + "' to see where it is defined.");
+                    BuildOutput.error(TerminalText.line(refused),
+                            format("Use 'isx tools show %s' to see where it is defined.", TerminalText.line(name)));
                 } else {
-                    BuildOutput.error(cell(refused));
+                    BuildOutput.error(TerminalText.line(refused));
                 }
                 return CommandResult.valueOf(1);
             }
             try {
                 TemplatesCommand.store(target, SKELETON.replace("CHANGEME", name), false, SchemaModeline.TOOL);
             } catch (IOException e) {
-                BuildOutput.error(cell(TemplatesCommand.failed("Failed to create tool file", e)));
+                BuildOutput.error(TerminalText.line(TemplatesCommand.failed("Failed to create tool file", e)));
                 return CommandResult.valueOf(1);
             }
-            BuildOutput.step("Created " + target);
+            BuildOutput.step(format("Created %s", TerminalText.line(target)));
             if (!editLoop(target, name, searchPaths, editor, reEdit, new java.util.HashSet<>(loader.warnings()))) {
                 return CommandResult.valueOf(1);
             }
-            BuildOutput.note("Add '" + name + "' to a template's tools: list to install it");
+            BuildOutput.note(format("Add '%s' to a template's tools: list to install it", TerminalText.line(name)));
             return CommandResult.SUCCESS;
         }
 
@@ -352,8 +357,9 @@ public class ToolsCommand extends BaseCommand {
             try {
                 yaml = TemplatesCommand.readDefinition(from, stdin);
             } catch (IOException e) {
-                BuildOutput.error("Could not read " + ("-".equals(from) ? "stdin" : "'" + cell(from) + "'")
-                        + ": " + cell(e.getMessage()));
+                BuildOutput.error("-".equals(from)
+                        ? format("Could not read stdin: %s", TerminalText.line(e.getMessage()))
+                        : format("Could not read '%s': %s", TerminalText.line(from), TerminalText.line(e.getMessage())));
                 return CommandResult.valueOf(1);
             }
             var findings = new ArrayList<Validate.Finding>();
@@ -372,10 +378,10 @@ public class ToolsCommand extends BaseCommand {
                     findings.add(new Validate.Finding(true, TemplatesCommand.failed("Could not write " + target, e)));
                 }
             }
-            var result = Validate.report(outputFormat, named, target.toString(), findings, "Tool is valid", written);
+            var result = Validate.report(outputFormat, named, target.toString(), findings, literal("Tool is valid"), written);
             if (written && outputFormat == OutputFormat.TABLE) {
-                BuildOutput.step("Created " + target);
-                BuildOutput.note("Add '" + name + "' to a template's tools: list to install it");
+                BuildOutput.step(format("Created %s", TerminalText.line(target)));
+                BuildOutput.note(format("Add '%s' to a template's tools: list to install it", TerminalText.line(name)));
             }
             return result;
         }
@@ -481,10 +487,10 @@ public class ToolsCommand extends BaseCommand {
             while (true) {
                 try {
                     int exitCode = editor.edit(file);
-                    if (exitCode != 0) BuildOutput.warn("Editor exited with code " + exitCode);
+                    if (exitCode != 0) BuildOutput.warn(format("Editor exited with code %s", TerminalText.number(exitCode)));
                 } catch (IOException e) {
-                    BuildOutput.error("Failed to launch editor '" + cell(TemplatesCommand.resolveEditor()) + "': "
-                            + cell(e.getMessage()), "Set $EDITOR or $VISUAL to your preferred editor.");
+                    BuildOutput.error(format("Failed to launch editor '%s': %s", TerminalText.line(TemplatesCommand.resolveEditor()),
+                            TerminalText.line(e.getMessage())), literal("Set $EDITOR or $VISUAL to your preferred editor."));
                     return false;
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
@@ -503,9 +509,9 @@ public class ToolsCommand extends BaseCommand {
                 loader.warnings().stream()
                         .filter(w -> !w.startsWith(own) && !said.contains(w))
                         .filter(shown::add)
-                        .forEach(dev.incusspawn.Warnings::warn);
+                        .forEach(w -> dev.incusspawn.Warnings.warn(TerminalText.lines(w)));
                 var valid = Validate.report(OutputFormat.TABLE, null, file.toString(), findings,
-                        "Tool is valid").getResultValue() == 0;
+                        literal("Tool is valid")).getResultValue() == 0;
                 if (valid) {
                     unchecked.set(false);
                     return true;
@@ -545,18 +551,21 @@ public class ToolsCommand extends BaseCommand {
                 try {
                     if (seen == null) throw e;
                     HostFile.delete(file).because("it is not valid and could not be moved aside", seen).ifPresent();
-                    BuildOutput.warn("Removed " + file + ", which is not valid: it could not be moved aside ("
-                            + cell(e.getMessage()) + ").");
+                    BuildOutput.warn(format("Removed %s, which is not valid: it could not be moved aside (%s).",
+                            TerminalText.line(file), TerminalText.line(e.getMessage())));
                 } catch (IOException gone) {
-                    BuildOutput.error("Could not move aside or remove " + file + ", which is not valid: "
-                            + cell(gone.getMessage()), "Delete it, or isx build may refuse to build or use it.");
+                    BuildOutput.error(format("Could not move aside or remove %s, which is not valid: %s",
+                                    TerminalText.line(file), TerminalText.line(gone.getMessage())),
+                            literal("Delete it, or isx build may refuse to build or use it."));
                 }
                 return;
             }
-            BuildOutput.warn("Moved " + file + " to " + aside + ", since it is not valid.",
-                    "isx does not read that name. Fix it, then run: isx tools new " + nameOf(file)
-                            + (file.startsWith(ToolDefLoader.projectToolsDir()) ? " --project" : "")
-                            + " --from " + dev.incusspawn.incus.Container.shellQuote(aside.toString()));
+            BuildOutput.warn(format("Moved %s to %s, since it is not valid.", TerminalText.line(file), TerminalText.line(aside)),
+                    format(file.startsWith(ToolDefLoader.projectToolsDir())
+                                    ? "isx does not read that name. Fix it, then run: isx tools new %s --project --from %s"
+                                    : "isx does not read that name. Fix it, then run: isx tools new %s --from %s",
+                            TerminalText.line(nameOf(file)),
+                            TerminalText.line(dev.incusspawn.incus.Container.shellQuote(aside.toString()))));
         }
 
         private static String nameOf(Path file) {
@@ -619,8 +628,8 @@ public class ToolsCommand extends BaseCommand {
                 var failures = loader.loadFailures().stream()
                         .filter(f -> f.likelyName().equals(target)).toList();
                 if (tool == null && failures.isEmpty()) {
-                    BuildOutput.error("No tool or file named '" + cell(target) + "'.",
-                            "Run 'isx tools list' to see the tools.");
+                    BuildOutput.error(format("No tool or file named '%s'.", TerminalText.line(target)),
+                            literal("Run 'isx tools list' to see the tools."));
                     return CommandResult.valueOf(1);
                 }
                 if (!failures.isEmpty()) {
@@ -639,21 +648,21 @@ public class ToolsCommand extends BaseCommand {
                     // A tool in isx's own code has no definition to check
                 }
             }
-            return report(outputFormat, name, path, findings, "Tool is valid");
+            return report(outputFormat, name, path, findings, literal("Tool is valid"));
         }
 
         /** Prints {@code findings} in {@code outputFormat}; success when none is an error. */
         static CommandResult report(OutputFormat outputFormat, String name, String path, List<Finding> findings,
-                                    String validMessage) {
+                                    TerminalText validMessage) {
             return report(outputFormat, name, path, findings, validMessage, null);
         }
 
         /**
-         * {@link #report(OutputFormat, String, String, List, String)}, with {@code written} last in
+         * {@link #report(OutputFormat, String, String, List, TerminalText)}, with {@code written} last in
          * the {@code json} record when it is not null: whether {@code isx tools new --from} stored it.
          */
         static CommandResult report(OutputFormat outputFormat, String name, String path, List<Finding> findings,
-                                    String validMessage, Boolean written) {
+                                    TerminalText validMessage, Boolean written) {
             var valid = findings.stream().noneMatch(Finding::error);
             if (outputFormat == OutputFormat.PLAIN) {
                 var lines = new ArrayList<Map<String, Object>>();
@@ -669,8 +678,9 @@ public class ToolsCommand extends BaseCommand {
                 if (written != null) record.put("written", written);
                 outputFormat.printOne(BuildOutput.results(), record);
             } else {
-                findings.stream().filter(Finding::error).forEach(f -> BuildOutput.error(cell(f.message())));
-                findings.stream().filter(f -> !f.error()).forEach(f -> BuildOutput.warn(cell(f.message())));
+                findings.stream().filter(Finding::error).forEach(f -> BuildOutput.error(TerminalText.line(f.message())));
+                findings.stream().filter(f -> !f.error()).forEach(f -> BuildOutput.warn(TerminalText.line(f.message())));
+
                 if (findings.isEmpty()) BuildOutput.ok(validMessage);
             }
             return valid ? CommandResult.SUCCESS : CommandResult.valueOf(1);
