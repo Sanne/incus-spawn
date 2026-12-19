@@ -38,7 +38,9 @@ public class IncusSpawn {
     }
 
     public static final Set<String> HIDDEN_COMMANDS = Set.of(
-            "git-remote-helper", "ssh-proxy"
+            "git-remote-helper", "ssh-proxy",
+            // Until the workshop launcher (#3339) starts the sessions it reviews
+            "workshop"
     );
     /**
      * The commands shell completion never offers: the hidden ones, and {@code completion}, which
@@ -237,7 +239,7 @@ public class IncusSpawn {
                 GitRemoteHelperCommand.class, SshProxyCommand.class,
                 VmCommand.class, UpdateBaseCommand.class, DoctorCommand.class,
                 AskCommand.class, ToolsCommand.class, AccountCommand.class, AgentCommand.class, McpCommand.class,
-                ValidateCommand.class
+                ValidateCommand.class, WorkshopCommand.class
             }, generateHelp = true)
     public static class IncusSpawnCommand extends BaseCommand {
         @Option(shortName = 'V', name = "version", hasValue = false, description = "Display version info")
@@ -264,7 +266,7 @@ public class IncusSpawn {
                 GitRemoteHelperCommand.class, SshProxyCommand.class,
                 UpdateBaseCommand.class, DoctorCommand.class,
                 AskCommand.class, ToolsCommand.class, AccountCommand.class, AgentCommand.class, McpCommand.class,
-                ValidateCommand.class
+                ValidateCommand.class, WorkshopCommand.class
             }, generateHelp = true)
     public static class IncusSpawnLinuxCommand extends BaseCommand {
         @Option(shortName = 'V', name = "version", hasValue = false, description = "Display version info")

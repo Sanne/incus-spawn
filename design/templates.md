@@ -1321,3 +1321,29 @@ An edit, or the undo of a delete, keeps a file that other users could not read f
 What this gives up: workshop sessions cannot mutate project-local `.incus-spawn/` templates, and a concurrent edit on the host requires re-staging instead of merging automatically.
 In return, no unreviewed proposal reaches active host configuration, and an approved subset is applied whole or not at all, unless an undo itself fails, which the failure names.
 
+## Reviewing a workshop session on the host
+
+What a workshop agent proposed reaches the host's templates only through `isx workshop review` on the host's terminal (`WorkshopReview`, #3336), never through anything typed inside the instance.
+It shows the session's read requests first, then each staged file in the order it would be written: a new file whole, an edit as a unified diff against the file it replaces (or the built-in a new override copies), and a delete with the definition that takes its place.
+Allowing every template's file raises the session's tier and records only the request shown; the other waiting requests are cleared, since the tier covers them, so a path the person was not shown never enters the allowlist.
+Under each file it shows the template's host reach (`TemplateReach`), what the change adds in warning colour, and the check's errors, warnings and missing accounts.
+Every name, summary, reason, path and line of YAML in a session is the agent's text, so it is shown through `TerminalText.line`, one line with its controls made spaces.
+A long line of a file continues on the next line behind the same mark, so the frame never hides its end.
+
+A person applies exactly what they were shown.
+The agent may stage again while the review waits for an answer, so the apply compares every entry it was asked to write with the session as it is under the session's lock, and refuses the whole apply when one differs (`StagingApplier.applyReviewed`); the review then shows the session again.
+Every apply also holds one lock across all sessions, which `StagingApplier.applyReviewed` takes itself, and reads the host's definitions again under it, so two sessions creating the same name in two directories cannot both pass the freshness check.
+The entry points that skip that lock or that comparison are package-private, kept for tests, so a later caller cannot apply without them.
+That lock is taken before a session's own lock and never inside it.
+An apply and build writes the files, then runs `isx build` on the templates it wrote, which asks for an account they lack as any build does.
+A build that fails leaves the files written and exits non-zero, naming the `isx build` to run again.
+`isx build` also reads the working directory's `.incus-spawn/`, whose definition of a name takes the place of the person's.
+So when the project there defines a template of a written file's chain, parents included, or a tool that chain uses, the files are written but not built, and the review says to build them from another directory.
+An edit the session refuses, because the agent staged that file again meanwhile, is kept beside the staging directory in `workshop-edits/`, so the person's text is not lost.
+A file written in a `searchPaths` checkout ends with a pointer to `git diff` and `git commit` there, since that checkout is the person's own work.
+Editing a file opens it in `$EDITOR` from a private copy in the session's directory, stages the result and checks the whole batch again before anything can be applied.
+Discarding removes only the proposals the person was shown, so a read grant and a proposal staged since stay.
+
+The command is hidden from help and completion until the launcher that starts a session exists (#3339), since until then nothing a person runs makes a session to review.
+A caller that holds a running workshop passes `offerReturn`, which adds a return to the workshop and ends the review with `Outcome.RETURN`.
+What this gives up: a proposal the agent changes during a review costs the person one more look, and a file the host changed since staging means asking the agent to stage it again, never a merge.
