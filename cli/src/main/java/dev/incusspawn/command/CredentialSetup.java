@@ -54,6 +54,10 @@ import io.hyperfoil.tools.jjq.value.JqValue;
 
 import static dev.incusspawn.util.BuildOutput.BOLD;
 import static dev.incusspawn.util.BuildOutput.styled;
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.lines;
+import static dev.incusspawn.util.TerminalText.literal;
 import static dev.incusspawn.command.BaseCommand.askYesNo;
 import static dev.incusspawn.command.InitCommand.commandExists;
 import static dev.incusspawn.command.InitCommand.runHostCapturingExit;
@@ -162,8 +166,8 @@ class CredentialSetup {
      * What a skipped Claude step says: "no account yet" only when there is none, never after a
      * skip that leaves saved accounts as they were.
      */
-    private static String claudeSkipped(SpawnConfig config) {
-        return config.getClaude().allAccounts().isEmpty() ? CLAUDE_SKIPPED : "Your Claude accounts stay as they were.";
+    private static TerminalText claudeSkipped(SpawnConfig config) {
+        return literal(config.getClaude().allAccounts().isEmpty() ? CLAUDE_SKIPPED : "Your Claude accounts stay as they were.");
     }
 
     private static final List<String> KNOWN_TOOL_ORDER = List.of("claude", "gh", "bob", "codex");
@@ -490,8 +494,8 @@ class CredentialSetup {
                         // conversation (#1703); the address plain, on its own line, so nothing stands
                         // between a terminal's link detection and the URL
                         BuildOutput.gap();
-                        BuildOutput.step("Sign in at this address, in a browser on " + Platform.thisComputer() + ":");
-                        BuildOutput.step(url);
+                        BuildOutput.step(format("Sign in at this address, in a browser on %s:", line(Platform.thisComputer())));
+                        BuildOutput.step(line(url));
                         BuildOutput.step("isx waits here while you sign in.");
                     });
                 } catch (Exception e) {
@@ -539,8 +543,8 @@ class CredentialSetup {
                     // user nowhere, and this path exists for exactly them.
                     BuildOutput.gap();
                     BuildOutput.step("On any device, open this address:");
-                    BuildOutput.step(device.verificationUrl());
-                    BuildOutput.step("Then enter this code there: " + styled(BOLD, device.userCode()));
+                    BuildOutput.step(line(device.verificationUrl()));
+                    BuildOutput.step(format("Then enter this code there: %s", TerminalText.styled(BOLD, line(device.userCode()))));
                     BuildOutput.step("isx waits here while you sign in.");
                     try {
                         tokens = signIn.awaitAuthorization(device, null);
@@ -624,7 +628,7 @@ class CredentialSetup {
         endChatGptSessions(replaced);
         savedChecked("openai", true);
         BuildOutput.ok("Signed in to ChatGPT");
-        BuildOutput.stepNote("The sign-in is saved on " + Platform.thisComputer() + ".");
+        BuildOutput.stepNote(format("The sign-in is saved on %s.", line(Platform.thisComputer())));
     }
 
     /**
@@ -633,12 +637,12 @@ class CredentialSetup {
      */
     private boolean askAndSaveApiKey(SpawnConfig config, AccountTarget target, Prompts prompts, boolean canGoBack) {
         BuildOutput.gap();
-        BuildOutput.step("Create a key at " + TerminalLink.link("https://platform.openai.com/api-keys") + ".");
+        BuildOutput.step(format("Create a key at %s.", TerminalText.link("https://platform.openai.com/api-keys")));
         BuildOutput.step("OpenAI shows it only once.");
         BuildOutput.gap();
         // "No account yet" only when there is none: the ChatGPT account being switched stays as it was
-        var skipped = hasAccountsToPreserve(config, "openai") ? "Skipped the API key."
-                : "Skipped. 'isx account add openai' adds one later.";
+        var skipped = literal(hasAccountsToPreserve(config, "openai") ? "Skipped the API key."
+                : "Skipped. 'isx account add openai' adds one later.");
         String key;
         boolean verified;
         while (true) {
@@ -692,9 +696,9 @@ class CredentialSetup {
         endChatGptSessions(leaving);
         savedChecked("openai", verified);
         if (verified) {
-            BuildOutput.ok("API key verified and saved on " + Platform.thisComputer());
+            BuildOutput.ok(format("API key verified and saved on %s", line(Platform.thisComputer())));
         } else {
-            BuildOutput.ok("API key saved on " + Platform.thisComputer() + ", unverified");
+            BuildOutput.ok(format("API key saved on %s, unverified", line(Platform.thisComputer())));
             BuildOutput.stepNote("If it fails, 'isx account add openai' replaces it.");
         }
         return true;
@@ -728,8 +732,8 @@ class CredentialSetup {
             try {
                 store.remove(name);
             } catch (java.io.UncheckedIOException e) {
-                BuildOutput.warn("Could not end the ChatGPT session of account '" + name + "': "
-                                + BaseCommand.failure(e),
+                BuildOutput.warn(format("Could not end the ChatGPT session of account '%s': %s",
+                                line(name), lines(BaseCommand.failure(e))),
                         "Its refresh token stays on disk with nothing pointing at it.",
                         "Sign in again with 'isx init' to replace the session it left behind.");
             }
@@ -810,7 +814,7 @@ class CredentialSetup {
                 if (!askYesNo(prompts, envAccountPrompt(config, target, "Use them for " + machines() + "?"), true)) return false;
                 saveVertexConfig(config, target, region, projectId);
                 savedChecked(SpawnConfig.ClaudeConfig.NAMESPACE, true);
-                BuildOutput.ok("Vertex AI settings verified and saved on " + here);
+                BuildOutput.ok(format("Vertex AI settings verified and saved on %s", line(here)));
                 return true;
             }
             // Only settings that could not be checked may be saved unverified (#2528)
@@ -822,7 +826,7 @@ class CredentialSetup {
             if (!askYesNo(prompts, "Save them unverified?", false)) return false;
             saveVertexConfig(config, target, region, projectId);
             savedChecked(SpawnConfig.ClaudeConfig.NAMESPACE, false);
-            BuildOutput.ok("Vertex AI settings saved on " + here + ", unverified");
+            BuildOutput.ok(format("Vertex AI settings saved on %s, unverified", line(here)));
             BuildOutput.stepNote("If they fail, 'isx account add claude' replaces them.");
             return true;
         }
@@ -857,14 +861,14 @@ class CredentialSetup {
                 if (!askYesNo(prompts, envAccountPrompt(config, target, "Save it unverified, and check it later?"), false)) return false;
                 saveDirectConfig(config, target, envApiKey);
                 savedChecked(SpawnConfig.ClaudeConfig.NAMESPACE, false);
-                BuildOutput.ok("API key saved on " + here + ", unverified");
+                BuildOutput.ok(format("API key saved on %s, unverified", line(here)));
                 BuildOutput.stepNote("If it fails, 'isx account add claude' replaces it.");
                 return true;
             }
             if (!askYesNo(prompts, envAccountPrompt(config, target, "Use it for " + machines() + "?"), true)) return false;
             saveDirectConfig(config, target, envApiKey);
             savedChecked(SpawnConfig.ClaudeConfig.NAMESPACE, true);
-            BuildOutput.ok("API key verified and saved on " + here);
+            BuildOutput.ok(format("API key verified and saved on %s", line(here)));
             return true;
         }
         return false;
@@ -876,7 +880,7 @@ class CredentialSetup {
         BuildOutput.gap();
         BuildOutput.step("Vertex AI needs your Google Cloud project and a region");
         BuildOutput.step("where Claude is enabled. isx signs each request with");
-        BuildOutput.step("gcloud on " + here + ", so sign in to gcloud first.");
+        BuildOutput.step(format("gcloud on %s, so sign in to gcloud first.", line(here)));
         BuildOutput.gap();
         while (true) {
             var projectId = readInput(prompts.ask("Project ID, or Enter to go back: "));
@@ -887,7 +891,7 @@ class CredentialSetup {
             if (result.verified()) {
                 saveVertexConfig(config, target, region, projectId);
                 savedChecked(SpawnConfig.ClaudeConfig.NAMESPACE, true);
-                BuildOutput.ok("Vertex AI settings verified and saved on " + here);
+                BuildOutput.ok(format("Vertex AI settings verified and saved on %s", line(here)));
                 return Outcome.DONE;
             }
             switch (askVerificationFailureAction(prompts, "The settings", result.message(), result.reached())) {
@@ -898,7 +902,7 @@ class CredentialSetup {
                 case SAVE_UNVERIFIED -> {
                     saveVertexConfig(config, target, region, projectId);
                     savedChecked(SpawnConfig.ClaudeConfig.NAMESPACE, false);
-                    BuildOutput.ok("Vertex AI settings saved on " + here + ", unverified");
+                    BuildOutput.ok(format("Vertex AI settings saved on %s, unverified", line(here)));
                     BuildOutput.stepNote("If they fail, 'isx account add claude' replaces them.");
                     return Outcome.DONE;
                 }
@@ -1023,9 +1027,9 @@ class CredentialSetup {
                     }
                 }
             } else {
-                BuildOutput.step("Claude Code is not installed on " + Platform.thisComputer() + ", so");
+                BuildOutput.step(format("Claude Code is not installed on %s, so", line(Platform.thisComputer())));
                 BuildOutput.step("create the token on a computer that has it");
-                BuildOutput.step("(" + TerminalLink.link("https://claude.com/claude-code") + "):");
+                BuildOutput.step(format("(%s):", TerminalText.link("https://claude.com/claude-code")));
                 prompts.say("  1. Run 'claude setup-token'. It opens your browser.");
                 prompts.say("  2. Approve, and it prints a token.");
                 prompts.say("  3. Paste the token here.");
@@ -1068,11 +1072,11 @@ class CredentialSetup {
      * Asks for an Anthropic API key until one verifies or is saved anyway: BACK when the person
      * goes back. {@code skipped} is what a skip says, or null for the Claude step's own words.
      */
-    Outcome setupClaudeApiKey(SpawnConfig config, Prompts prompts, AccountTarget target, String skipped) {
+    Outcome setupClaudeApiKey(SpawnConfig config, Prompts prompts, AccountTarget target, TerminalText skipped) {
         var here = Platform.thisComputer();
         BuildOutput.gap();
         BuildOutput.step("Create a key in the Claude Console (Settings > API keys):");
-        BuildOutput.step(TerminalLink.link(AiHelpClient.API_KEYS_URL));
+        BuildOutput.step(TerminalText.link(AiHelpClient.API_KEYS_URL));
         BuildOutput.gap();
         while (true) {
             // With nothing to go back to (the AI Help offer), Enter skips
@@ -1083,7 +1087,7 @@ class CredentialSetup {
             if (result.verified()) {
                 saveDirectConfig(config, target, key);
                 savedChecked(SpawnConfig.ClaudeConfig.NAMESPACE, true);
-                BuildOutput.ok("API key verified and saved on " + here);
+                BuildOutput.ok(format("API key verified and saved on %s", line(here)));
                 return Outcome.DONE;
             }
             switch (askVerificationFailureAction(prompts, "The key", result.message(), result.reached())) {
@@ -1094,7 +1098,7 @@ class CredentialSetup {
                 case SAVE_UNVERIFIED -> {
                     saveDirectConfig(config, target, key);
                     savedChecked(SpawnConfig.ClaudeConfig.NAMESPACE, false);
-                    BuildOutput.ok("API key saved on " + here + ", unverified");
+                    BuildOutput.ok(format("API key saved on %s, unverified", line(here)));
                     BuildOutput.stepNote("If it fails, 'isx account add claude' replaces it.");
                     return Outcome.DONE;
                 }
@@ -1198,7 +1202,7 @@ class CredentialSetup {
                         if (accounts.containsKey(name)) {
                             var account = accounts.get(name);
                             if (!account.isComplete()) {
-                                BuildOutput.step("Did not make '" + name + "' the default: it is incomplete.");
+                                BuildOutput.step(format("Did not make '%s' the default: it is incomplete.", line(name)));
                             } else {
                                 changeDefaultAccount(config, SpawnConfig.ClaudeConfig.NAMESPACE, name,
                                         () -> config.getClaude().setDefaultAccount(name), prompts);
@@ -1215,7 +1219,7 @@ class CredentialSetup {
                         if (accounts.containsKey(name)) {
                             var account = accounts.get(name);
                             if (account.isComplete() && claude.effectiveAccounts().size() <= 1) {
-                                BuildOutput.step("Did not remove '" + name + "': it is the only account that works.");
+                                BuildOutput.step(format("Did not remove '%s': it is the only account that works.", line(name)));
                             } else if (confirmLosingAccounts(config, SpawnConfig.ClaudeConfig.NAMESPACE,
                                     List.of(name), prompts)) {
                                 removeAccount(config, SpawnConfig.ClaudeConfig.NAMESPACE, name);
@@ -1338,7 +1342,7 @@ class CredentialSetup {
      */
     static void received(String secret) {
         if (secret == null || secret.isEmpty()) return;
-        BuildOutput.stepNote(describeReceivedSecret(secret));
+        BuildOutput.stepNote(line(describeReceivedSecret(secret)));
     }
 
     static String describeReceivedSecret(String secret) {
@@ -1491,7 +1495,7 @@ class CredentialSetup {
         saveClaudeAccount(config, target, SpawnConfig.ClaudeAccount.ofOauth(oauthToken));
         var here = Platform.thisComputer();
         savedChecked(SpawnConfig.ClaudeConfig.NAMESPACE, verified);
-        BuildOutput.ok(verified ? "Token verified and saved on " + here : "Token saved on " + here + ", unverified");
+        BuildOutput.ok(format(verified ? "Token verified and saved on %s" : "Token saved on %s, unverified", line(here)));
         if (!verified) BuildOutput.stepNote("If it fails, 'isx account add claude' replaces it.");
         // What 'claude setup-token' advises is for a token used by hand: isx answers it (#2528)
         BuildOutput.stepNote("You do not need to store or export it. isx keeps it.");
@@ -1655,7 +1659,7 @@ class CredentialSetup {
             if (result.verified()) {
                 saveClaudeAccount(config, target, SpawnConfig.ClaudeAccount.ofOauth(token));
                 savedChecked(SpawnConfig.ClaudeConfig.NAMESPACE, true);
-                BuildOutput.ok("Token received, verified and saved on " + Platform.thisComputer());
+                BuildOutput.ok(format("Token received, verified and saved on %s", line(Platform.thisComputer())));
                 // What 'claude setup-token' advises is for a token used by hand: isx answers it (#2528)
                 BuildOutput.stepNote("You do not need to store or export it. isx keeps it.");
                 return true;
@@ -1686,10 +1690,10 @@ class CredentialSetup {
                 return List.of();
             }
             if (run.exitCode() == null) {
-                BuildOutput.warn("'claude setup-token' did not finish within "
-                        + SetupTokenCapture.TIMEOUT.toMinutes() + " minutes, so isx stopped it.");
+                BuildOutput.warn(format("'claude setup-token' did not finish within %s minutes, so isx stopped it.",
+                        TerminalText.number(SetupTokenCapture.TIMEOUT.toMinutes())));
             } else if (run.exitCode() != 0 && run.tokens().isEmpty()) {
-                BuildOutput.warn("'claude setup-token' failed (exit code " + run.exitCode() + ").");
+                BuildOutput.warn(format("'claude setup-token' failed (exit code %s).", TerminalText.number(run.exitCode())));
             } else if (run.tokens().isEmpty()) {
                 BuildOutput.step("isx did not find a token on the screen.");
             }
@@ -1698,7 +1702,7 @@ class CredentialSetup {
             Thread.currentThread().interrupt();
             return List.of();
         } catch (Exception e) {
-            BuildOutput.warn("Could not run 'claude setup-token': " + BaseCommand.failure(e));
+            BuildOutput.warn(format("Could not run 'claude setup-token': %s", lines(BaseCommand.failure(e))));
             return List.of();
         }
     }
@@ -1709,12 +1713,12 @@ class CredentialSetup {
                 .timeout(SetupTokenCapture.TIMEOUT).wholeTerminal().run();
         switch (outcome) {
             case Subprocess.Outcome.Exited exited when exited.code() != 0 ->
-                    BuildOutput.warn("'claude setup-token' failed (exit code " + exited.code() + ").");
+                    BuildOutput.warn(format("'claude setup-token' failed (exit code %s).", TerminalText.number(exited.code())));
             case Subprocess.Outcome.TimedOut t ->
-                    BuildOutput.warn("'claude setup-token' did not finish within "
-                            + SetupTokenCapture.TIMEOUT.toMinutes() + " minutes, so isx stopped it.");
+                    BuildOutput.warn(format("'claude setup-token' did not finish within %s minutes, so isx stopped it.",
+                            TerminalText.number(SetupTokenCapture.TIMEOUT.toMinutes())));
             case Subprocess.Outcome.FailedToStart f ->
-                    BuildOutput.warn("Could not run 'claude setup-token': " + BaseCommand.failure(f.cause()));
+                    BuildOutput.warn(format("Could not run 'claude setup-token': %s", lines(BaseCommand.failure(f.cause()))));
             default -> { } // signed in, or stopped by an interrupt, whose flag is set again for the caller
         }
     }
@@ -1808,7 +1812,7 @@ class CredentialSetup {
         if (!ghCliLoggedIn()) {
             return GhTokenOutcome.NOT_OFFERED;
         }
-        BuildOutput.step("gh on " + Platform.thisComputer() + " is signed in to GitHub, usually as you.");
+        BuildOutput.step(format("gh on %s is signed in to GitHub, usually as you.", line(Platform.thisComputer())));
         BuildOutput.step("With that account, the agent acts on GitHub as you,");
         BuildOutput.step("with all of your access.");
         if (!askYesNo(prompts, "Use the account gh is signed in to?", false)) {
@@ -1870,9 +1874,9 @@ class CredentialSetup {
         config.save();
         var here = Platform.thisComputer();
         savedChecked(GhSetup.NAMESPACE, verified);
-        BuildOutput.ok(verified ? "Token verified and saved on " + here : "Token saved on " + here + ", unverified");
+        BuildOutput.ok(format(verified ? "Token verified and saved on %s" : "Token saved on %s, unverified", line(here)));
         if (result != null && result.login() != null) {
-            BuildOutput.stepNote((noAgent ? "Instances act" : "The agent acts") + " on GitHub as " + OutputFormat.oneLine(result.login()) + ".");
+            BuildOutput.stepNote(format(noAgent ? "Instances act on GitHub as %s." : "The agent acts on GitHub as %s.", line(result.login())));
         }
         if (!verified) BuildOutput.stepNote("If it fails, 'isx account add github' replaces it.");
     }
@@ -1989,7 +1993,8 @@ class CredentialSetup {
     private void printGitHubPatGuide(Prompts prompts) {
         BuildOutput.gap();
         var account = noAgent ? "the separate" : "the agent's";
-        BuildOutput.step("You need a token from " + account + " GitHub account.");
+        BuildOutput.step(noAgent ? "You need a token from the separate GitHub account."
+                : "You need a token from the agent's GitHub account.");
         // The kind comes before the steps, which then hold one path only. For Copilot CLI it is a
         // requirement, said as one, since a person who made a token for Git and gh learned that
         // isx accepts both kinds
@@ -2091,7 +2096,7 @@ class CredentialSetup {
                 var only = accounts.get(0);
                 // A block of its own: after a token is saved, the step comes back here
                 BuildOutput.gap();
-                BuildOutput.step("One " + label + " account is set up: " + OutputFormat.oneLine(only) + ".");
+                BuildOutput.step(format("One %s account is set up: %s.", line(label), line(only)));
                 prompts.say("r. Replace its credential");
                 prompts.say("a. Add a second account, and keep this one");
                 var choice = readInput(prompts.ask(Prompts.choiceEnterDoes("keep it as it is"))).toLowerCase(java.util.Locale.ROOT);
@@ -2107,7 +2112,7 @@ class CredentialSetup {
             }
 
             BuildOutput.gap();
-            BuildOutput.step(label + " accounts:");
+            BuildOutput.step(format("%s accounts:", line(label)));
             for (var name : accounts) {
                 prompts.say("- " + name + (name.equals(defaultName) ? "  (default)" : ""));
             }
@@ -2205,8 +2210,8 @@ class CredentialSetup {
                 ? followersOf(states, namespace) : List.<String>of();
         if (instances.isEmpty() && templates.isEmpty() && followers.isEmpty()) return false;
         if (!followers.isEmpty()) {
-            BuildOutput.step("These instances follow the " + namespace + " default, which is going,"
-                    + " and would switch to the new default:");
+            BuildOutput.step(format("These instances follow the %s default, which is going,"
+                    + " and would switch to the new default:", line(namespace)));
             followers.forEach(name -> item.accept("- " + name));
         }
         if (!instances.isEmpty()) {
@@ -2286,7 +2291,7 @@ class CredentialSetup {
         var moving = runningFollowersIfDefault(config, namespace, name, states);
         NamespaceAccounts.remove(config, namespace, name);
         config.save();
-        BuildOutput.step("Removed account '" + name + "'.");
+        BuildOutput.step(format("Removed account '%s'.", line(name)));
         endSessions(namespace, name);
         if (!moving.isEmpty()) refreshIdentities(moving);
     }
@@ -2298,24 +2303,24 @@ class CredentialSetup {
     void renameAccount(SpawnConfig config, String namespace, String from, String to) {
         NamespaceAccounts.rename(config, namespace, from, to);
         config.save();
-        BuildOutput.step("Renamed '" + from + "' to '" + to + "'.");
+        BuildOutput.step(format("Renamed '%s' to '%s'.", line(from), line(to)));
         moveSessions(namespace, from, to);
         try {
             var repointed = renameInInstances(config, namespace, from, to);
             if (!repointed.isEmpty()) {
-                BuildOutput.step("Re-pointed " + String.join(", ", repointed) + " to '" + to + "'.");
+                BuildOutput.step(format("Re-pointed %s to '%s'.", line(String.join(", ", repointed)), line(to)));
             }
         } catch (Exception e) {
-            BuildOutput.warn("Could not update the instances pinned to '" + from + "' ("
-                    + e.getMessage() + "). Re-point them with 'isx account set <instance> "
-                    + namespace + "=" + to + "'.");
+            BuildOutput.warn(format("Could not update the instances pinned to '%s' (%s)."
+                    + " Re-point them with 'isx account set <instance> %s=%s'.",
+                    line(from), lines(e.getMessage()), line(namespace), line(to)));
         }
         var templates = templatesNaming(namespace, from);
         if (!templates.isEmpty()) {
-            BuildOutput.step((templates.size() == 1 ? "Template " : "Templates ")
-                    + String.join(", ", templates) + (templates.size() == 1 ? " still names '" : " still name '")
-                    + from + "' under accounts: -- change it to '" + to + "' in the YAML, or"
-                    + " branching from " + (templates.size() == 1 ? "it" : "them") + " fails.");
+            BuildOutput.step(format(templates.size() == 1
+                    ? "Template %s still names '%s' under accounts: -- change it to '%s' in the YAML, or branching from it fails."
+                    : "Templates %s still name '%s' under accounts: -- change it to '%s' in the YAML, or branching from them fails.",
+                    line(String.join(", ", templates)), line(from), line(to)));
         }
     }
 
@@ -2341,9 +2346,10 @@ class CredentialSetup {
             try {
                 store.remove(account);
             } catch (java.io.UncheckedIOException e) {
-                BuildOutput.warn("Could not end the sign-in session of account '" + account + "': " + BaseCommand.failure(e),
-                        "Delete " + sessionFile(namespace, account) + " by hand, or a later account named '" + account
-                                + "' is served its sign-in.");
+                BuildOutput.warn(format("Could not end the sign-in session of account '%s': %s",
+                                line(account), lines(BaseCommand.failure(e))),
+                        format("Delete %s by hand, or a later account named '%s' is served its sign-in.",
+                                line(sessionFile(namespace, account)), line(account)));
             }
         }
     }
@@ -2355,10 +2361,11 @@ class CredentialSetup {
             try {
                 store.move(from, to);
             } catch (RuntimeException e) {
-                BuildOutput.warn("Could not move the sign-in session of '" + from + "' to '" + to + "': " + BaseCommand.failure(e),
-                        "Sign '" + to + "' in again with 'isx account add " + namespace + "', and delete "
-                                + sessionFile(namespace, from) + " by hand, or a later account named '" + from
-                                + "' is served its sign-in.");
+                BuildOutput.warn(format("Could not move the sign-in session of '%s' to '%s': %s",
+                                line(from), line(to), lines(BaseCommand.failure(e))),
+                        format("Sign '%s' in again with 'isx account add %s', and delete %s by hand,"
+                                + " or a later account named '%s' is served its sign-in.",
+                                line(to), line(namespace), line(sessionFile(namespace, from)), line(from)));
             }
         }
     }
@@ -2453,7 +2460,7 @@ class CredentialSetup {
                                  Prompts prompts, Map<String, InstanceRegistry.AccountState> states) {
         var from = currentDefault(config, namespace);
         if (to.equals(from)) {
-            BuildOutput.step("'" + to + "' is already the default.");
+            BuildOutput.step(format("'%s' is already the default.", line(to)));
             return false;
         }
         if (states == null) states = instanceAccountStates();
@@ -2463,21 +2470,21 @@ class CredentialSetup {
         var decision = followers.isEmpty() ? DefaultChange.SWITCH
                 : askDefaultChange(config, namespace, from, to, followers, prompts);
         if (decision == DefaultChange.CANCEL) {
-            BuildOutput.step(from.isEmpty() ? "Default left as it was." : "Default left as '" + from + "'.");
+            BuildOutput.step(from.isEmpty() ? literal("Default left as it was.") : format("Default left as '%s'.", line(from)));
             return false;
         }
         if (decision == DefaultChange.KEEP) {
             // Pinned before the default moves, so none of them is ever served the new one.
             for (var failure : pinInstances(config, List.copyOf(followers.keySet()), namespace, from)) {
-                BuildOutput.warn(failure);
+                BuildOutput.warn(lines(failure));
             }
         }
         apply.run();
         config.save();
-        BuildOutput.step("Default account is now '" + to + "'.");
+        BuildOutput.step(format("Default account is now '%s'.", line(to)));
         if (decision == DefaultChange.KEEP) {
-            BuildOutput.step(String.join(", ", followers.keySet()) + " stay on '" + from
-                    + "', now pinned to it.");
+            BuildOutput.step(format("%s stay on '%s', now pinned to it.",
+                    line(String.join(", ", followers.keySet())), line(from)));
         } else if (!followers.isEmpty()) {
             var running = followers.entrySet().stream().filter(e -> e.getValue().running())
                     .map(Map.Entry::getKey).toList();
@@ -2491,8 +2498,11 @@ class CredentialSetup {
         if (prompts == null) return DefaultChange.CANCEL;   // no terminal: never change principals unasked
         // With no account serving them now (only 'inherit' can be the default then, #3146) there is none to keep them on
         var canKeep = !from.isEmpty();
-        BuildOutput.step("These instances follow the " + namespace + " default and would switch from "
-                + (canKeep ? "'" + from + "'" : "no account") + " to '" + to + "':");
+        BuildOutput.step(canKeep
+                ? format("These instances follow the %s default and would switch from '%s' to '%s':",
+                        line(namespace), line(from), line(to))
+                : format("These instances follow the %s default and would switch from no account to '%s':",
+                        line(namespace), line(to)));
         var setup = dev.incusspawn.config.AccountSelection.namespaceSetups(config).get(namespace);
         var refused = new java.util.ArrayList<String>();
         followers.forEach((name, state) -> {
@@ -2503,11 +2513,16 @@ class CredentialSetup {
             }
         });
         if (!refused.isEmpty()) {
-            BuildOutput.step(String.join(", ", refused) + (refused.size() == 1 ? " was" : " were")
-                    + " built for another auth mode than '" + to + "': " + (refused.size() == 1 ? "its " : "their ")
-                    + namespace + " requests would be refused until pinned to an account " + (refused.size() == 1 ? "it" : "they")
-                    + " can use." + (canKeep ? " Keeping " + (followers.size() == 1 ? "it" : "them") + " on '" + from
-                    + "' avoids that." : ""));
+            var refusal = format(refused.size() == 1
+                    ? "%s was built for another auth mode than '%s': its %s requests would be refused"
+                            + " until pinned to an account it can use."
+                    : "%s were built for another auth mode than '%s': their %s requests would be refused"
+                            + " until pinned to an account they can use.",
+                    line(String.join(", ", refused)), line(to), line(namespace));
+            BuildOutput.step(canKeep
+                    ? TerminalText.concat(refusal, format(followers.size() == 1 ? " Keeping it on '%s' avoids that."
+                            : " Keeping them on '%s' avoids that.", line(from)))
+                    : refusal);
         }
         while (true) {
             var line = prompts.ask(canKeep
@@ -2584,7 +2599,7 @@ class CredentialSetup {
                     BuildOutput.abandonStep();
                 }
             });
-            restarts.forEach(BuildOutput::warn);
+            restarts.forEach(restart -> BuildOutput.warn(lines(restart)));
         }
     }
 
@@ -2622,7 +2637,7 @@ class CredentialSetup {
         var note = dev.incusspawn.config.UnreadConfigKeys.note(config.tree(), namespace, toolsOf(config));
         if (note.isEmpty()) return;
         unreadKeysWarned.add(namespace);
-        BuildOutput.warn(note, "isx does not use them: rename or remove them in config.yaml.");
+        BuildOutput.warn(lines(note), "isx does not use them: rename or remove them in config.yaml.");
     }
 
     /**
@@ -3114,7 +3129,7 @@ class CredentialSetup {
         if (paths.isEmpty()) return;
         try (var group = BuildOutput.group("Current paths", null)) {
             for (int i = 0; i < paths.size(); i++) {
-                BuildOutput.step((i + 1) + ". " + paths.get(i));
+                BuildOutput.step(format("%s. %s", TerminalText.number(i + 1), line(paths.get(i))));
             }
         }
     }
@@ -3197,14 +3212,14 @@ class CredentialSetup {
                 var kind = chooseAccountKind(toolName, namespace, proxyDef, hosted, prompts);
                 if (kind == AccountKind.NONE) {
                     // The accounts already saved, the one chosen to edit included, stay as they were
-                    BuildOutput.note("No " + accountName(namespace) + " account "
-                            + (hasAccountsToPreserve(config, namespace) ? "added." : "for now."));
+                    BuildOutput.note(format(hasAccountsToPreserve(config, namespace) ? "No %s account added." : "No %s account for now.",
+                            line(accountName(namespace))));
                     return;
                 }
                 if (kind == AccountKind.HOSTED) {
                     accountValues.put("type", hosted.type());
                     BuildOutput.gap();
-                    for (var line : hosted.help()) BuildOutput.step(line);
+                    for (var help : hosted.help()) BuildOutput.step(line(help));
                     if (saveAccount(config, namespace, shape, target, accountValues)) {
                         // A keyed account moved to the hosted kind keeps no secret it no longer spends
                         if (targetExists) {
@@ -3215,7 +3230,7 @@ class CredentialSetup {
                             }
                         }
                         config.save();
-                        BuildOutput.ok(OutputFormat.oneLine(hosted.outcome()));
+                        BuildOutput.ok(line(hosted.outcome()));
                     }
                     return;
                 }
@@ -3254,7 +3269,7 @@ class CredentialSetup {
                     if (!labels.isEmpty()) {
                         // Kept whatever is answered, as a key is: only items entered anew replace them
                         secretHeld |= configDef.hasSecretField();
-                        BuildOutput.step(label + ": " + OutputFormat.oneLine(String.join(", ", labels)));
+                        BuildOutput.step(format("%s: %s", line(label), line(String.join(", ", labels))));
                         if (askYesNo(prompts, "Keep current?", true, true)) {
                             // Kept items still travel with a "replace" into the new layout
                             if (perAccount) current.forEach((k, v) -> accountValues.put(key + "." + k, v));
@@ -3262,8 +3277,8 @@ class CredentialSetup {
                         }
                     }
                     BuildOutput.gap();
-                    for (var helpLine : configDef.getHelp()) BuildOutput.step(OutputFormat.oneLine(helpLine));
-                    if (configDef.getHelp().isEmpty() && !description.isBlank()) BuildOutput.step(label);
+                    for (var helpLine : configDef.getHelp()) BuildOutput.step(line(helpLine));
+                    if (configDef.getHelp().isEmpty() && !description.isBlank()) BuildOutput.step(line(label));
                     var items = askListItems(configDef, prompts);
                     if (items.isEmpty()) continue;
                     secretEntered |= configDef.hasSecretField();
@@ -3288,7 +3303,7 @@ class CredentialSetup {
                 if (hasExisting) {
                     // Kept whatever is answered: a replacement left blank does not clear it
                     secretHeld |= configDef.isSecret();
-                    BuildOutput.step(label + ": " + maskSecret(existing));
+                    BuildOutput.step(format("%s: %s", line(label), line(maskSecret(existing))));
                     if (askYesNo(prompts, "Keep current?", true, true)) {
                         // A kept value still has to travel with a "replace" into the new layout.
                         if (perAccount) accountValues.put(key, existing);
@@ -3307,7 +3322,7 @@ class CredentialSetup {
                 }
                 first = false;
                 for (var helpLine : configDef.getHelp()) {
-                    BuildOutput.step(OutputFormat.oneLine(helpLine));
+                    BuildOutput.step(line(helpLine));
                 }
                 // The question names the label, so it is not said on a line of its own before it
                 // The paste apart from the help above it, as the Claude step's is
@@ -3345,7 +3360,7 @@ class CredentialSetup {
                             if (action == VerificationFailureAction.SKIP) {
                                 // "skip this account": nothing of the step is saved, as the other steps' skip saves nothing
                                 if (!namespace.isBlank() && hasAccountsToPreserve(config, namespace)) {
-                                    BuildOutput.step("Your " + accountName(namespace) + " accounts stay as they were.");
+                                    BuildOutput.step(format("Your %s accounts stay as they were.", line(accountName(namespace))));
                                 } else {
                                     Lines.step("Skipped the " + label + ".");
                                     Lines.step("Add one later with '" + CredentialCheck.stepCommand(toolName,
@@ -3420,12 +3435,13 @@ class CredentialSetup {
             // Under the name the first run's recap reads it by: the step's own when the tool declares no namespace
             savedChecked(namespace.isBlank() ? toolName : namespace, checked);
             if (checked) {
-                BuildOutput.ok(secret + " verified and saved on " + here);
+                BuildOutput.ok(format("%s verified and saved on %s", line(secret), line(here)));
                 return;
             }
-            BuildOutput.ok(secret + " saved on " + here + (secretUnverified && !secretUnchecked ? ", unverified" : ", not checked"));
-            BuildOutput.stepNote("If it fails, '" + CredentialCheck.stepCommand(toolName,
-                    new dev.incusspawn.tool.ToolDefLoader().allToolSetups()) + "' replaces it.");
+            BuildOutput.ok(format(secretUnverified && !secretUnchecked ? "%s saved on %s, unverified" : "%s saved on %s, not checked",
+                    line(secret), line(here)));
+            BuildOutput.stepNote(format("If it fails, '%s' replaces it.", line(CredentialCheck.stepCommand(toolName,
+                    new dev.incusspawn.tool.ToolDefLoader().allToolSetups()))));
             return;
         }
         if (secretHeld) {
@@ -3478,8 +3494,8 @@ class CredentialSetup {
                     if (saveAccount(config, "gemini", tool.accountShape(), AccountTarget.FRESH, values)) {
                         config.save();
                         BuildOutput.gap();
-                        for (var line : hosted.help()) BuildOutput.step(line);
-                        BuildOutput.ok(OutputFormat.oneLine(hosted.outcome()));
+                        for (var help : hosted.help()) BuildOutput.step(line(help));
+                        BuildOutput.ok(line(hosted.outcome()));
                     }
                     return;
                 }
@@ -3618,12 +3634,12 @@ class CredentialSetup {
             if (entryNumber != null) {
                 int index = entryNumber - 1;
                 if (index >= 0 && index < paths.size()) {
-                    BuildOutput.step("Removed: " + paths.remove(index));
+                    BuildOutput.step(format("Removed: %s", line(paths.remove(index))));
                     printNumberedPaths(paths);
                 } else if (paths.isEmpty()) {
                     BuildOutput.step("There are no entries to remove.");
                 } else {
-                    BuildOutput.step("Type a number from 1 to " + paths.size() + ".");
+                    BuildOutput.step(format("Type a number from 1 to %s.", TerminalText.number(paths.size())));
                 }
                 continue;
             }
@@ -3643,7 +3659,7 @@ class CredentialSetup {
                 BuildOutput.step("Already in the list.");
             } else {
                 paths.add(resolved);
-                BuildOutput.step("Added: " + resolved);
+                BuildOutput.step(format("Added: %s", line(resolved)));
                 printNumberedPaths(paths);
             }
         }
@@ -3653,7 +3669,7 @@ class CredentialSetup {
             config.save();
             BuildOutput.ok("Saved the list in config.yaml");
         } else if (paths.isEmpty()) {
-            Lines.wrap(skipMessage).forEach(BuildOutput::step);
+            Lines.wrap(skipMessage).forEach(wrapped -> BuildOutput.step(line(wrapped)));
         } else {
             BuildOutput.step("The list stays as it was.");
         }
