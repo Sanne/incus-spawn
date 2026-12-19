@@ -1,5 +1,7 @@
 package dev.incusspawn.proxy;
 
+import io.hyperfoil.tools.jjq.value.JqObject;
+import io.hyperfoil.tools.jjq.value.JqValue;
 import io.hyperfoil.tools.jjq.value.JqValues;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -156,9 +158,236 @@ class McpClientRegistrationTest {
         return Files.exists(log) ? Files.readAllLines(log) : List.of();
     }
 
+    private Path claudeConfig() {
+        return home.resolve(".claude.json");
+    }
+
+    /** {@code ~/.claude.json} as the build writes it, laid out as Claude Code writes it too. */
+    private void writeBuiltClaudeConfig() throws Exception {
+        Files.writeString(claudeConfig(), JqValues.toPrettyJsonString(JqObject.builder(3)
+                .put("hasCompletedOnboarding", true)
+                .put("mcpServers", JqObject.builder(1).put("tool", JqObject.builder(1).put("command", "x").build()).build())
+                .put("projects", JqObject.EMPTY).build()) + "\n");
+    }
+
+    /** The server's entry in Claude Code's config, or null without one. */
+    private JqValue claudeEntry() throws Exception {
+        if (!Files.exists(claudeConfig())) return null;
+        var entry = JqValues.parse(Files.readString(claudeConfig())).path("mcpServers").path("isx");
+        return entry.isMissingNode() ? null : entry;
+    }
+
     @Test
-    void aCoordinatorsFirstStartRegistersTheServer() throws Exception {
+    void aCoordinatorsFirstStartRegistersTheServerWithoutStartingClaudeCode() throws Exception {
         installClaude();
+        writeBuiltClaudeConfig();
+        start("1");
+
+        assertEquals(List.of(), calls(), "the entry is written into the config, never by starting Claude Code (#3380)");
+        assertEquals(JqValues.parse(serverJson()), claudeEntry());
+        var config = JqValues.parse(Files.readString(claudeConfig()));
+        assertEquals("x", config.path("mcpServers").path("tool").path("command").asText(), "another server is kept");
+        assertTrue(config.path("hasCompletedOnboarding").asBoolean(false), "the rest of the config is kept");
+        assertTrue(Files.exists(marker));
+    }
+
+    @Test
+    void aSteadyStateStartRunsNoClaudeCode() throws Exception {
+        installClaude();
+        writeBuiltClaudeConfig();
+        start("1");
+        Files.deleteIfExists(agentRuns);
+
+        start("1");
+        assertEquals(List.of(), agentRuns(), "a start that changes nothing costs one file test");
+    }
+
+    @Test
+    void aCopysFirstStartRemovesTheRegistration() throws Exception {
+        installClaude();
+        writeBuiltClaudeConfig();
+        start("1");
+
+        // The copy's rootfs: registration and marker included, grant not
+        start("0");
+        assertEquals(List.of(), calls());
+        assertNull(claudeEntry());
+        assertEquals("x", JqValues.parse(Files.readString(claudeConfig())).path("mcpServers").path("tool").path("command").asText());
+        assertFalse(Files.exists(marker));
+
+        Files.deleteIfExists(agentRuns);
+        start("0");
+        assertEquals(List.of(), agentRuns());
+    }
+
+    /** The programs a stock base image is sure to have that the edit may run: no awk, sed or grep (#3380). */
+    private static final List<String> EDIT_PROGRAMS = List.of("bash", "readlink", "cp", "mv", "rm", "mkdir", "rmdir", "sleep");
+
+    /**
+     * Run {@link McpClientRegistration#CLAUDE_EDIT} as the agent would, with {@code op}, on a PATH
+     * holding only {@link #EDIT_PROGRAMS}: the Fedora base image has no awk, and an edit that
+     * needed one fell back to Claude Code's commands on every coordinator. Its exit status.
+     */
+    private int claudeEdit(String op) throws Exception {
+        var bin = root.resolve("edit-bin");
+        if (!Files.isDirectory(bin)) {
+            Files.createDirectories(bin);
+            for (var program : EDIT_PROGRAMS) {
+                var found = java.util.stream.Stream.of(System.getenv("PATH").split(":"))
+                        .map(d -> Path.of(d, program)).filter(Files::isExecutable).findFirst().orElseThrow();
+                Files.createSymbolicLink(bin.resolve(program), found.toRealPath());
+            }
+            // As macOS's readlink -f does, fail on a path that is not there, which GNU's resolves
+            var gnuReadlink = Files.readSymbolicLink(bin.resolve("readlink"));
+            Files.delete(bin.resolve("readlink"));
+            Files.writeString(bin.resolve("readlink"), "#!" + bin.resolve("bash") + "\n"
+                    + "[ -e \"$2\" ] || [ -L \"$2\" ] || exit 1\nexec " + gnuReadlink + " \"$@\"\n");
+            Files.setPosixFilePermissions(bin.resolve("readlink"), PosixFilePermissions.fromString("rwxr-xr-x"));
+        }
+        var edit = McpClientRegistration.CLAUDE_EDIT.replace(McpClientRegistration.CLAUDE_CONFIG, claudeConfig().toString());
+        var pb = new ProcessBuilder(bin.resolve("bash").toString(), "-c", edit, "bash", op).redirectErrorStream(true);
+        pb.environment().clear();
+        pb.environment().put("PATH", bin.toString());
+        var run = pb.start();
+        var output = new String(run.getInputStream().readAllBytes());
+        var status = run.waitFor();
+        assertFalse(output.contains("command not found"), output);
+        return status;
+    }
+
+    /** Each layout the edit may meet, as Claude Code and the build write it. */
+    private static final List<JqObject> CLAUDE_CONFIGS = List.of(
+            JqObject.EMPTY,
+            JqObject.builder(1).put("a", 1).build(),
+            JqObject.builder(1).put("mcpServers", JqObject.EMPTY).build(),
+            JqObject.builder(2).put("mcpServers", JqObject.EMPTY).put("b", 2).build(),
+            JqObject.builder(3).put("a", 1)
+                    .put("mcpServers", JqObject.builder(1).put("x", JqObject.builder(1).put("args",
+                            io.hyperfoil.tools.jjq.value.JqArray.arrayBuilder().add("isx").build()).build()).build())
+                    .put("projects", JqObject.builder(1).put("/w", JqObject.builder(1).put("mcpServers",
+                            JqObject.builder(1).put("isx", JqObject.builder(1).put("url", "kept").build()).build()).build()).build())
+                    .build(),
+            JqObject.builder(1).put("mcpServers", JqObject.builder(2)
+                    .put("isx", JqObject.builder(1).put("url", "old").build())
+                    .put("y", JqObject.builder(1).put("args", io.hyperfoil.tools.jjq.value.JqArray.arrayBuilder().add("1").build()).build())
+                    .build()).build(),
+            JqObject.builder(2).put("mcpServers", JqObject.builder(2)
+                    .put("y", JqObject.builder(1).put("url", "y").build())
+                    .put("isx", JqObject.builder(1).put("url", "old").build())
+                    .build()).put("z", true).build(),
+            JqObject.builder(2).put("a", "\"mcpServers\": {").put("mcpServers", JqObject.builder(1)
+                    .put("isx", "a string").build()).build());
+
+    private static JqObject servers(JqObject config) {
+        return config.get("mcpServers") instanceof JqObject servers ? servers : JqObject.EMPTY;
+    }
+
+    @Test
+    void theClaudeConfigEditKeepsEveryOtherKeyInEveryLayout() throws Exception {
+        var entry = JqValues.parse(McpClientRegistration.SERVER_JSON);
+        for (var config : CLAUDE_CONFIGS) {
+            for (var trailingNewline : new String[] {"", "\n"}) {
+                Files.writeString(claudeConfig(), JqValues.toPrettyJsonString(config) + trailingNewline);
+                assertEquals(0, claudeEdit("add"), config.toJsonString());
+                var added = JqValues.parse(Files.readString(claudeConfig()));
+                assertEquals(config.with("mcpServers", servers(config).with("isx", entry)), added, config.toJsonString());
+
+                assertEquals(0, claudeEdit("add"), "again: " + config.toJsonString());
+                assertEquals(added, JqValues.parse(Files.readString(claudeConfig())), "an add is idempotent");
+
+                assertEquals(0, claudeEdit("remove"), config.toJsonString());
+                assertEquals(config.with("mcpServers", servers(config).without("isx")),
+                        JqValues.parse(Files.readString(claudeConfig())), config.toJsonString());
+            }
+        }
+    }
+
+    @Test
+    void theClaudeConfigEditKeepsTheLoginScriptsApproval() throws Exception {
+        // ClaudeSetup's login script replaces the last line with the key it approves
+        var built = JqValues.toPrettyJsonString(JqObject.builder(1).put("a", 1).build());
+        Files.writeString(claudeConfig(), built.substring(0, built.lastIndexOf('}'))
+                + ",\"customApiKeyResponses\":{\"approved\":[\"tail\"],\"rejected\":[]}}");
+        assertEquals(0, claudeEdit("add"));
+        var added = JqValues.parse(Files.readString(claudeConfig()));
+        assertEquals("[\"tail\"]", added.path("customApiKeyResponses").path("approved").toJsonString());
+        assertEquals(JqValues.parse(McpClientRegistration.SERVER_JSON), added.path("mcpServers").path("isx"));
+    }
+
+    @Test
+    void theClaudeConfigEditRefusesAnyOtherLayoutAndLeavesItAlone() throws Exception {
+        for (var text : List.of("{\"mcpServers\":{}}",
+                "{\n    \"a\": 1,\n    \"mcpServers\": {\n        \"y\": {}\n    }\n}",
+                "{\n  \"mcpServers\":{\n    \"y\": {}\n  }\n}",
+                "{\n\t\"mcpServers\": {}\n}", "{\n  \"mcpServers\": {\"y\": 1}\n}", "{\n  \"mcpServers\": {\n    \"isx\": {\n", "[]", "")) {
+            Files.writeString(claudeConfig(), text);
+            assertNotEquals(0, claudeEdit("add"), text);
+            assertEquals(text, Files.readString(claudeConfig()), "left as it was: " + text);
+            try (var left = Files.list(home)) {
+                assertTrue(left.noneMatch(f -> f.getFileName().toString().contains(".isx-")), "no temporary file left");
+            }
+        }
+    }
+
+    @Test
+    void theClaudeConfigEditTakesClaudeCodesLock() throws Exception {
+        // Claude Code saves its config under a lock directory beside it, reading the file again
+        // under it; an edit outside the lock could be undone by a running Claude Code
+        var built = JqValues.toPrettyJsonString(JqObject.builder(1).put("a", 1).build());
+        Files.writeString(claudeConfig(), built);
+        var lock = Files.createDirectory(home.resolve(".claude.json.lock"));
+        assertNotEquals(0, claudeEdit("add"), "a lock held throughout is left to Claude Code's commands");
+        assertEquals(built, Files.readString(claudeConfig()));
+        assertTrue(Files.isDirectory(lock), "another's lock is not taken away");
+
+        Files.delete(lock);
+        assertEquals(0, claudeEdit("add"));
+        assertFalse(Files.exists(lock), "its own lock is given back");
+        assertEquals(JqValues.parse(McpClientRegistration.SERVER_JSON), claudeEntry());
+    }
+
+    @Test
+    void theClaudeConfigEditMakesAMissingConfigAndRemovesNothingFromNone() throws Exception {
+        assertEquals(0, claudeEdit("remove"));
+        assertFalse(Files.exists(claudeConfig()));
+        assertEquals(0, claudeEdit("add"));
+        assertEquals(JqValues.parse(McpClientRegistration.SERVER_JSON), claudeEntry());
+    }
+
+    @Test
+    void theClaudeConfigEditKeepsALinkAndTheFilesMode() throws Exception {
+        var target = Files.createDirectories(root.resolve("dotfiles")).resolve("claude.json");
+        Files.writeString(target, JqValues.toPrettyJsonString(JqObject.builder(1).put("a", 1).build()));
+        Files.setPosixFilePermissions(target, PosixFilePermissions.fromString("rw-------"));
+        Files.createSymbolicLink(claudeConfig(), target);
+
+        assertEquals(0, claudeEdit("add"));
+        assertTrue(Files.isSymbolicLink(claudeConfig()));
+        assertEquals(JqValues.parse(McpClientRegistration.SERVER_JSON), claudeEntry());
+        assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(target)));
+    }
+
+    @Test
+    void theClaudeConfigEditTakesClaudeCodesLockBesideALinkNotItsTarget() throws Exception {
+        // Claude Code locks ~/.claude.json.lock even when ~/.claude.json is a link, and renames
+        // into the target: the edit must wait on that same lock
+        var target = Files.createDirectories(root.resolve("dotfiles")).resolve("claude.json");
+        var before = JqValues.toPrettyJsonString(JqObject.builder(1).put("a", 1).build());
+        Files.writeString(target, before);
+        Files.createSymbolicLink(claudeConfig(), target);
+        var lock = Files.createDirectory(home.resolve(".claude.json.lock"));
+
+        assertNotEquals(0, claudeEdit("add"), "a lock held throughout is left to Claude Code's commands");
+        assertEquals(before, Files.readString(target));
+        assertTrue(Files.isDirectory(lock), "another's lock is not taken away");
+        assertFalse(Files.exists(root.resolve("dotfiles/claude.json.lock")), "no lock beside the target");
+    }
+
+    @Test
+    void aConfigLaidOutOtherwiseIsLeftToClaudeCodesOwnCommands() throws Exception {
+        // One line, as no Claude Code writes it: the edit refuses it, and the commands run instead
+        installClaude();
+        Files.writeString(claudeConfig(), "{\"projects\":{}}");
         start("1");
 
         assertEquals(List.of("mcp remove --scope user isx|0",
@@ -166,33 +395,11 @@ class McpClientRegistrationTest {
                 calls(), "the official commands, as the agent, with nothing of isx's in their environment");
         assertEquals(serverJson(), Files.readString(home.resolve("registered")));
         assertTrue(Files.exists(marker));
-    }
 
-    @Test
-    void aSteadyStateStartRunsNoClaudeCode() throws Exception {
-        installClaude();
-        start("1");
         Files.delete(log);
-
-        start("1");
-        assertEquals(List.of(), calls(), "a start that changes nothing costs one file test");
-    }
-
-    @Test
-    void aCopysFirstStartRemovesTheRegistration() throws Exception {
-        installClaude();
-        start("1");
-        Files.delete(log);
-
-        // The copy's rootfs: registration and marker included, grant not
         start("0");
         assertEquals(List.of("mcp remove --scope user isx|0"), calls());
-        assertFalse(Files.exists(home.resolve("registered")));
         assertFalse(Files.exists(marker));
-
-        Files.delete(log);
-        start("0");
-        assertEquals(List.of(), calls());
     }
 
     @Test
@@ -209,10 +416,11 @@ class McpClientRegistrationTest {
     void aRegistrationMadeByHandIsReplacedByTheStandardOne() throws Exception {
         // The README's earlier recipe, which named the secret through the login profile
         installClaude();
-        Files.writeString(home.resolve("registered"), "{\"type\":\"http\",\"url\":\"old\"}");
+        Files.writeString(claudeConfig(), JqValues.toPrettyJsonString(JqObject.builder(1).put("mcpServers",
+                JqObject.builder(1).put("isx", JqObject.builder(2).put("type", "http").put("url", "old").build()).build()).build()));
 
         start("1");
-        assertEquals(serverJson(), Files.readString(home.resolve("registered")));
+        assertEquals(JqValues.parse(serverJson()), claudeEntry());
         assertTrue(Files.exists(marker));
     }
 
@@ -232,6 +440,7 @@ class McpClientRegistrationTest {
     void aFailedRegistrationIsTriedAgain() throws Exception {
         installClaude();
         Files.writeString(home.resolve(".local/bin/claude"), "#!/bin/sh\nexit 1\n");
+        Files.writeString(claudeConfig(), "{\"projects\":{}}");
         start("1");
         assertFalse(Files.exists(marker));
     }
@@ -265,14 +474,13 @@ class McpClientRegistrationTest {
         // The marker says isx registered it; Claude Code's config, which is what it loads, says
         // it is gone -- the agent removed it, or something rewrote the file
         installClaude();
+        writeBuiltClaudeConfig();
         start("1");
-        Files.delete(home.resolve("registered"));
-        Files.writeString(home.resolve(".claude.json"), "{\"projects\":{}}");
-        Files.delete(log);
+        writeBuiltClaudeConfig();
 
         start("1");
-        assertEquals(List.of("mcp remove --scope user isx|0", "mcp add-json --scope user isx " + serverJson() + "|0"), calls());
-        assertEquals(serverJson(), Files.readString(home.resolve("registered")));
+        assertEquals(List.of(), calls());
+        assertEquals(JqValues.parse(serverJson()), claudeEntry());
     }
 
     /** Run {@link McpClientRegistration#configHasEntry(String)}, reading {@code read} where it tests {@code tested}. */
@@ -328,7 +536,8 @@ class McpClientRegistrationTest {
         installClaude();
         start("1");
         Files.writeString(home.resolve(".local/bin/claude"), "#!/bin/sh\necho \"$*\" >> \"$HOME/claude.log\"\nexit 1\n");
-        Files.delete(log);
+        Files.writeString(claudeConfig(), "{\"projects\":{}}");
+        Files.deleteIfExists(log);
 
         start("0");
         assertFalse(Files.exists(marker));
@@ -342,10 +551,11 @@ class McpClientRegistrationTest {
         installClaude();
         Files.createDirectories(marker.getParent());
         Files.writeString(marker, "0123456789abcdef\n");
-        Files.writeString(home.resolve("registered"), "{\"type\":\"http\",\"url\":\"older\"}");
+        Files.writeString(claudeConfig(), JqValues.toPrettyJsonString(JqObject.builder(1).put("mcpServers",
+                JqObject.builder(1).put("isx", JqObject.builder(2).put("type", "http").put("url", "https://" + ProxyConfig.MCP_DOMAIN + "/mcp\"").build()).build()).build()));
 
         start("1");
-        assertEquals(serverJson(), Files.readString(home.resolve("registered")));
+        assertEquals(JqValues.parse(serverJson()), claudeEntry());
         assertEquals(McpClientRegistration.ENTRY_VERSION + "\n", Files.readString(marker));
     }
 
@@ -421,7 +631,7 @@ class McpClientRegistrationTest {
         installPi();
         start("1");
 
-        assertEquals(List.of("mcp remove --scope user isx|0", "mcp add-json --scope user isx " + serverJson() + "|0"), calls());
+        assertEquals(JqValues.parse(serverJson()), claudeEntry());
         assertEquals(List.of(piAdd()), piCalls());
         assertTrue(Files.exists(marker));
         assertTrue(Files.exists(piMarker()));

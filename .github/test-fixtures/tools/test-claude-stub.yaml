@@ -1,8 +1,8 @@
-# Stands in for Claude Code's `claude mcp` commands, for the --mcp-client
-# registration test (#1182): records every call, and who made it, in
-# ~/claude-calls.log, and keeps the one user-scope entry the way the real CLI
-# does (add-json refuses a name already there, remove fails on a missing one),
-# its own file, mirrored into ~/.claude.json where isx looks for it.
+# Stands in for Claude Code, for the --mcp-client registration test (#1182):
+# the registration needs a `claude` on the agent's PATH, then edits
+# ~/.claude.json itself (#3380), so the test asserts this stub is never called.
+# It records every call, and who made it, in ~/claude-calls.log, and keeps the
+# one user-scope entry the way the real CLI does, should isx fall back to it.
 # On the system PATH, which the registration searches after the agent's own.
 name: test-claude-stub
 run:
