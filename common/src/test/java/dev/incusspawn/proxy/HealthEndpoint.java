@@ -37,6 +37,13 @@ public final class HealthEndpoint implements AutoCloseable {
                 + "\",\"configDrifted\":false,\"dnsConfigured\":true}").getBytes(StandardCharsets.UTF_8));
     }
 
+    /** As {@link #serve}, from a proxy that reports {@code pid}, as one does to a caller on the host. */
+    public static HealthEndpoint reportingPid(long pid) throws IOException {
+        var info = BuildInfo.instance();
+        return serving(("{\"status\":\"ok\",\"version\":\"" + info.version() + "\",\"gitSha\":\"" + info.gitSha()
+                + "\",\"configDrifted\":false,\"dnsConfigured\":true,\"pid\":" + pid + "}").getBytes(StandardCharsets.UTF_8));
+    }
+
     /** As {@link #serve}, answering {@code body} with a 200. */
     public static HealthEndpoint serving(byte[] body) throws IOException {
         return new HealthEndpoint(body);

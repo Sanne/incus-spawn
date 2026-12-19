@@ -63,10 +63,11 @@ public final class BranchFlow {
 
 
     /**
-     * Whether the proxy is up, warning if not, from the branch's one read of the bridge; replaced
-     * by tests, which have no proxy.
+     * Where the proxy was reached, warning and null if it was not, from the branch's one read of
+     * the bridge; replaced by tests, which have no proxy.
      */
-    static java.util.function.BiPredicate<IncusClient, BridgeRead> proxyHealthCheck = ProxyHealthCheck::checkOrWarn;
+    static java.util.function.BiFunction<IncusClient, BridgeRead, ProxyHealthCheck.Reached> proxyHealthCheck =
+            ProxyHealthCheck::reachOrWarn;
 
     /** The session's environment, which GUI passthrough reads; replaced by tests, so a branch can lack one anywhere. */
     static java.util.function.Supplier<Map<String, String>> environment = System::getenv;
@@ -359,20 +360,22 @@ public final class BranchFlow {
      *                     its restriction; null for any other branch, or a source with no such NIC
      * @param poolUsage the copy's pool as the space check read it, for {@code isx branch}'s
      *                  {@link dev.incusspawn.incus.DiskHint}; null when it could not be read
+     * @param proxy where the health check reached the proxy, which the account refresh signals;
+     *              null for an airgapped branch, which checks no proxy
      */
     public record Preflight(Request request, Map<String, ImageDef> defs,
                             Map<String, String> accounts, Map<String, AccountOrigin> accountOrigins,
                             dev.incusspawn.config.SpawnConfig settings,
                             JqValue sourceInstance, String template, Defaults defaults,
                             IncusClient.NicDevice proxyOnlyNic, IncusClient.PoolUsage poolUsage,
-                            String subnetDiagnostic, BridgeRead bridge) {
+                            String subnetDiagnostic, BridgeRead bridge, ProxyHealthCheck.Reached proxy) {
         public Preflight(Request request, Map<String, ImageDef> defs,
                          Map<String, String> accounts, Map<String, AccountOrigin> accountOrigins,
                          dev.incusspawn.config.SpawnConfig settings,
                          JqValue sourceInstance, String template, Defaults defaults,
                          IncusClient.NicDevice proxyOnlyNic, IncusClient.PoolUsage poolUsage) {
             this(request, defs, accounts, accountOrigins, settings, sourceInstance, template, defaults,
-                    proxyOnlyNic, poolUsage, null, null);
+                    proxyOnlyNic, poolUsage, null, null, null);
         }
 
         /** The bridge as preflight read it, or a read of its own for one made without it. */
@@ -505,8 +508,10 @@ public final class BranchFlow {
         // Read once when first asked, by the health check, the subnet check, the proxy-only ACL
         // and the branch's configuration, so an airgapped branch reads nothing
         var bridge = BridgeRead.of(incus);
+        ProxyHealthCheck.Reached proxy = null;
         if (req.networkMode() != NetworkMode.AIRGAP) {
-            if (!proxyHealthCheck.test(incus, bridge)) {
+            proxy = proxyHealthCheck.apply(incus, bridge);
+            if (proxy == null) {
                 throw new BranchException("the isx proxy is not running; "
                         + "run 'isx doctor' to diagnose.", true);
             }
@@ -565,7 +570,7 @@ public final class BranchFlow {
         var defaults = defaultsFor(req.source(), sourceInstance, defs);
         return new Preflight(withMcpClient(req, defaults), defs, accounts.accounts(), accounts.origins(), config,
                 sourceInstance, accounts.inherited().template(), defaults, proxyOnlyNic, poolUsage,
-                subnetDiagnostic, bridge);
+                subnetDiagnostic, bridge, proxy);
     }
 
     /**
@@ -765,7 +770,7 @@ public final class BranchFlow {
         var configured = InstanceLifecycle.configureBranch(incus, name, new InstanceLifecycle.BranchSettings(
                 cpu, memory, disk, networkMode, source, preflight.accounts(),
                 preflight.accountOrigins(), enableKvm, req.extraConfig(), req.start()), preflight.bridgeOf(incus));
-        announceAccountSelection(preflight.accounts());
+        announceAccountSelection(preflight.accounts(), preflight.proxy());
         // From the configuration's own read: nothing since has changed what integration reads.
         // The host checkouts' git remotes are added while the branch starts: nothing in the
         // instance needs them, and with many checkouts they took a visible share of the wait
@@ -1076,8 +1081,8 @@ public final class BranchFlow {
                 built == null ? Map.of() : built.getDefinitions());
     }
 
-    /** Report the account pins {@code configureBranch} stamped, and tell the proxy. */
-    private static void announceAccountSelection(Map<String, String> selection) {
+    /** Report the account pins {@code configureBranch} stamped, and tell the proxy preflight {@code reached}. */
+    private static void announceAccountSelection(Map<String, String> selection, ProxyHealthCheck.Reached reached) {
         if (!selection.isEmpty()) {
             BuildOutput.step(format("Credential accounts: %s.", line(AccountSelection.describe(selection))));
         }
@@ -1086,7 +1091,7 @@ public final class BranchFlow {
         // would still map that address to the old instance and hand its account to this one.
         // Cheap (SIGUSR1 re-reads the instance list only) and happens before the guest boots,
         // so the first request from inside already sees the right answer.
-        ProxyService.signalAccountRefresh();
+        ProxyService.signalAccountRefresh(reached);
     }
 
     private static void checkCaMismatch(IncusClient incus, JqValue sourceInstance, String source) {

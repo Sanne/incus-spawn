@@ -42,6 +42,42 @@ class ProxyHealthCheckTest {
         }
     }
 
+    @Test
+    void aReachedProxyIsSignalledByTheAnswersPidWithoutAskingAgain() throws Exception {
+        var self = ProcessHandle.current().pid();
+        try (var health = HealthEndpoint.reportingPid(self)) {
+            var reached = ProxyHealthCheck.Reached.at("127.0.0.1", ProxyHealthCheck.fetchProxyInfo("127.0.0.1", 500));
+            assertEquals(self, reached.pidToSignal());
+            assertEquals(1, health.asked(), "the check's own answer names the PID");
+        }
+    }
+
+    @Test
+    void aPidWhoseProcessChangedIsAskedForAgain() throws Exception {
+        // The proxy restarted after the check and another process took its PID: never signal that one
+        var self = ProcessHandle.current().pid();
+        var answer = new ProxyHealthCheck.ProxyInfo("1", "sha", "jvm", "", false, true, null, self);
+        var reached = new ProxyHealthCheck.Reached("127.0.0.1", answer, java.time.Instant.EPOCH);
+        try (var health = HealthEndpoint.reportingPid(4242)) {
+            assertEquals(4242, reached.pidToSignal());
+            assertEquals(1, health.asked());
+        }
+        try (var health = HealthEndpoint.reportingPid(4242)) {
+            assertEquals(4242, new ProxyHealthCheck.Reached("127.0.0.1", null, null).pidToSignal(),
+                    "a check that kept no answer asks the proxy where it reached it");
+            assertEquals(1, health.asked());
+        }
+    }
+
+    @Test
+    void aProxyThatReportsNoPidIsLeftToItsPort() throws Exception {
+        var answer = new ProxyHealthCheck.ProxyInfo("1", "sha", "jvm", "", false, true, null, -1);
+        try (var health = HealthEndpoint.serve()) {
+            assertEquals(-1, ProxyHealthCheck.Reached.at("127.0.0.1", answer).pidToSignal());
+            assertEquals(0, health.asked(), "an older proxy reports no PID when asked again either");
+        }
+    }
+
     /** A 200 whose body is longer than the check reads is not a healthy proxy, never one read from a cut body. */
     @Test
     void anOversizedHealthAnswerIsNotAHealthyProxy() throws Exception {
