@@ -1,29 +1,33 @@
 class IncusSpawn < Formula
   desc "Safe sandboxes for AI coding agents"
   homepage "https://isx.run"
-  version "0.5.2"
+  version "0.6.6"
   license "Apache-2.0"
 
   url "https://github.com/Sanne/incus-spawn/releases/download/v#{version}/incus-spawn-macos-aarch64"
-  sha256 "3b26e7d6ffb93a420e55d3e45e7ec31ab1165ff250a10f2f7c4a0eb7b3499e7b"
+  sha256 "91f4993edecff756b3a4bb26bfe11744c43fb7736649b0183ffa45888b88a240"
 
   depends_on macos: :sequoia
   depends_on arch: :arm64
-  depends_on "vfkit"
 
   resource "isx-proxy" do
-    url "https://github.com/Sanne/incus-spawn/releases/download/v0.5.2/isx-proxy-macos-aarch64"
-    sha256 "b4c752851fe731acd32286c1b18f8a9a04cb912cebc5e08d6f818c68a60fd079"
+    url "https://github.com/Sanne/incus-spawn/releases/download/v0.6.6/isx-proxy-macos-aarch64"
+    sha256 "6388074d4018f555e478f43c7bb0df14bfb4838754a9673b173fd4b03fe323ef"
+  end
+
+  resource "isx-vm" do
+    url "https://github.com/Sanne/incus-spawn/releases/download/v0.6.6/isx-vm-macos-aarch64"
+    sha256 "05ec555aec5f29361e127ca6943faa067095ddffded8a2796890c967bf9a54c2"
   end
 
   resource "git-remote-isx" do
-    url "https://github.com/Sanne/incus-spawn/releases/download/v0.5.2/git-remote-isx"
+    url "https://github.com/Sanne/incus-spawn/releases/download/v0.6.6/git-remote-isx"
     sha256 "3a0d717f18c6d35fc27266e291e3b91f725cdc17b272db7b2995abe4b72cf4b6"
   end
 
   resource "completions" do
-    url "https://github.com/Sanne/incus-spawn/releases/download/v0.5.2/completions.tar.gz"
-    sha256 "7cb7cf335328b21f58934b0c19f4c4c791d5f316652ce163547934b1eee19ccc"
+    url "https://github.com/Sanne/incus-spawn/releases/download/v0.6.6/completions.tar.gz"
+    sha256 "d4379c7f384c4efa2d165231c90bb5597680dbb03cf24d5dc63f3cc38c04ded4"
   end
 
   def install
@@ -31,6 +35,10 @@ class IncusSpawn < Formula
 
     resource("isx-proxy").stage do
       bin.install "isx-proxy-macos-aarch64" => "isx-proxy"
+    end
+
+    resource("isx-vm").stage do
+      bin.install "isx-vm-macos-aarch64" => "isx-vm"
     end
 
     resource("git-remote-isx").stage do
@@ -61,6 +69,13 @@ class IncusSpawn < Formula
 
       To launch the interactive TUI:
         isx
+
+      Upgrading from isx 0.5.3 or earlier, whose VM ran under vfkit:
+        quit the isx TUI and every isx mcp, then run
+        isx proxy restart
+        isx vm restart
+      Afterwards brew autoremove removes vfkit. Details:
+      https://isx.run/docs/faq#how-do-i-upgrade-a-mac-whose-vm-ran-with-vfkit
 
       Documentation: https://isx.run/docs
     EOS
