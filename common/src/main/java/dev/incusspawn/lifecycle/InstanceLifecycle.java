@@ -414,17 +414,18 @@ public final class InstanceLifecycle {
     /**
      * Refuse an account change {@link #changeAccounts} would refuse, without making it -- for a
      * front end that wants to say no while the user is still choosing and make the change
-     * elsewhere (the TUI, off its event thread).
+     * elsewhere. It asks Incus nothing: {@code instanceMeta} is what
+     * {@link #readForAccountChange} read, so the TUI reads it off its event thread and checks on
+     * it, where the shared tool loader gives the setups (#3354).
      *
      * @param setups the credential namespaces' tools ({@link AccountSelection#namespaceSetups})
      * @throws AccountSelection.InvalidSelectionException  when the built instance cannot honour it
      * @throws dev.incusspawn.config.AccountResolver.UnknownAccountException  for an unknown or
      *         incomplete account
      */
-    public static void checkAccountChange(IncusClient incus, String instance, SpawnConfig config,
+    public static void checkAccountChange(String instance, JqValue instanceMeta, SpawnConfig config,
                                           Map<String, dev.incusspawn.tool.ToolSetup> setups,
                                           Map<String, String> changes) {
-        var instanceMeta = readForAccountChange(incus, instance);
         checkAccountChange(instance, instanceMeta, config, setups, changes,
                 AccountSelection.fromConfig(instanceMeta.path("config")));
     }
@@ -433,7 +434,7 @@ public final class InstanceLifecycle {
      * The one read of an instance an account change makes before its write: its pins, their
      * origins, its baked identities and the template it was built from all come from it.
      */
-    private static JqValue readForAccountChange(IncusClient incus, String instance) {
+    public static JqValue readForAccountChange(IncusClient incus, String instance) {
         var instanceMeta = incus.instanceMetadata(instance);
         if (!instanceMeta.isObject()) throw new IncusException("Failed to read config from " + instance);
         return instanceMeta;

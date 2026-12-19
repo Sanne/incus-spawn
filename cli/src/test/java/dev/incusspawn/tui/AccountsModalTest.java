@@ -129,4 +129,17 @@ class AccountsModalTest {
         assertEquals(List.of("default"), rows.get(1).accounts(), "a flat credential is the account 'default'");
         assertEquals("default", rows.get(1).pinned());
     }
+
+    @Test
+    void whileACheckIsOutOnlyEscActs() {
+        var modal = modal(CLAUDE, GITHUB);
+        press(modal, RIGHT, RIGHT);
+        var sent = modal.changes();
+        modal.setChecking();
+        assertEquals(AccountsModal.Outcome.STAY, press(modal, LEFT, DOWN, ENTER));
+        assertEquals(sent, modal.changes(), "the selection being checked does not move");
+        assertEquals(AccountsModal.Outcome.CLOSE, press(modal, KeyEvent.ofKey(KeyCode.ESCAPE)));
+        modal.setError("refused");
+        assertFalse(modal.checking(), "a refusal ends the check");
+    }
 }

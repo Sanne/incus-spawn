@@ -48,6 +48,9 @@ final class AccountsModal {
 
     enum Outcome { STAY, CLOSE, APPLY }
 
+    /** Shown in place of a refusal while the change is checked. */
+    static final String CHECKING = "Checking the change with Incus";
+
     /** The selector, what the account is, and where it would come from. */
     private static final int LINES_PER_ROW = 3;
 
@@ -60,6 +63,8 @@ final class AccountsModal {
     private final List<List<String>> options = new ArrayList<>();
     private int field;
     private String error = "";
+    /** Set while the change is checked off the UI thread: the selection is held as it was sent. */
+    private boolean checking;
 
     AccountsModal(ModalRenderer modal, TuiTheme theme, String instance, List<Row> rows) {
         this.modal = modal;
@@ -116,6 +121,20 @@ final class AccountsModal {
     /** Shown in the dialog -- a refusal is best read while the choice is still on screen. */
     void setError(String message) {
         error = message == null ? "" : message;
+        checking = false;
+    }
+
+    /**
+     * The change is being checked, which asks Incus: the dialog stays and says so, and only Esc
+     * acts until {@link #setError} or closing ends it (#3354).
+     */
+    void setChecking() {
+        checking = true;
+        error = "";
+    }
+
+    boolean checking() {
+        return checking;
     }
 
     /**
@@ -136,6 +155,8 @@ final class AccountsModal {
 
     Outcome handleKey(KeyEvent key) {
         if (key.isKey(KeyCode.ESCAPE) || key.isCtrlC()) return Outcome.CLOSE;
+        // What is checked is what was on screen at Enter, so nothing changes it meanwhile
+        if (checking) return Outcome.STAY;
         if (key.isKey(KeyCode.ENTER)) return changes().isEmpty() ? Outcome.CLOSE : Outcome.APPLY;
         if (rows.isEmpty()) return Outcome.STAY;
         if (ShiftTabBindings.isShiftTab(key) || key.isKey(KeyCode.UP) || key.isChar('k')) {
@@ -161,7 +182,8 @@ final class AccountsModal {
         var lines = rows.size() * LINES_PER_ROW;
         int width = Math.min(screen.width() - 4, 76);
         // Borders and padding; a refusal explains itself at length, so it wraps rather than clips.
-        var errorText = error.isEmpty() ? List.<String>of() : wrap(error, Math.max(10, width - 4));
+        var notice = checking ? CHECKING : error;
+        var errorText = notice.isEmpty() ? List.<String>of() : wrap(notice, Math.max(10, width - 4));
         var errorLines = errorText.isEmpty() ? 0 : 1 + errorText.size();
         int height = Math.min(screen.height() - 2, 2 + 2 + lines + errorLines + 2);
         var area = ModalRenderer.centerRect(screen, width, height);
@@ -204,7 +226,7 @@ final class AccountsModal {
             cell++;
             for (var text : errorText) {
                 frame.renderWidget(Paragraph.from(Line.styled(text,
-                        Style.EMPTY.fg(theme.modalWarn()).bg(modal.bg()))), cells.get(cell++));
+                        checking ? dim : Style.EMPTY.fg(theme.modalWarn()).bg(modal.bg()))), cells.get(cell++));
             }
         }
 

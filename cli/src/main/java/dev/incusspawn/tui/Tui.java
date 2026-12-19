@@ -3202,6 +3202,10 @@ public class Tui {
         mode = Mode.ACCOUNTS;
     }
 
+    /** What Enter in the accounts dialog reads off the UI thread before the change is checked, or why it could not. */
+    private record AccountsCheck(SpawnConfig config, io.hyperfoil.tools.jjq.value.JqValue instanceMeta,
+                                 RuntimeException failure) {}
+
     private boolean handleAccountsEvent(KeyEvent key) {
         switch (accountsModal.handleKey(key)) {
             case STAY -> { return true; }
@@ -3211,29 +3215,60 @@ public class Tui {
             }
             case APPLY -> { }
         }
-        var instance = accountsModal.instance();
-        var changes = accountsModal.changes();
-        var config = SpawnConfig.load();
-        // The TUI's own loader: a fresh one would re-read the tool definitions from disk, on this
-        // thread and again on the background one.
-        var setups = dev.incusspawn.config.AccountSelection.namespaceSetups(config, toolDefLoader);
-        // Checked here, on the event thread, so a refusal is read in the dialog while the user
-        // is still choosing; applying -- which may re-derive the git identity inside the
-        // instance -- then runs in the background.
+        var dialog = accountsModal;
+        var instance = dialog.instance();
+        var changes = dialog.changes();
+        // Read off the UI thread, so a slow Incus never freezes the key (#3354); the dialog stays
+        // and says so, and Esc still closes it.
+        dialog.setChecking();
+        dialogReader.execute(() -> {
+            AccountsCheck read;
+            try {
+                read = new AccountsCheck(SpawnConfig.load(), InstanceLifecycle.readForAccountChange(incus, instance), null);
+            } catch (RuntimeException e) {
+                read = new AccountsCheck(null, null, e);
+            }
+            var checked = read;
+            onUiThread.add(() -> {
+                // A dialog closed meanwhile asked for nothing more
+                if (mode == Mode.ACCOUNTS && accountsModal == dialog) applyAccountChange(dialog, changes, checked);
+            });
+            needsRepaint.set(true);
+        });
+        // A reader that ran it already, as the tests' does, checks it now
+        runUiTasks();
+        return true;
+    }
+
+    /**
+     * Check the change on what was read, then apply it in the background. Checked on the UI
+     * thread, since the setups come from the shared tool loader, and while the dialog is still on
+     * screen, so a refusal is read there while the user is still choosing; applying, which may
+     * re-derive the git identity inside the instance, runs in the background.
+     */
+    private void applyAccountChange(AccountsModal dialog, Map<String, String> changes, AccountsCheck read) {
+        var instance = dialog.instance();
+        SpawnConfig config;
+        Map<String, dev.incusspawn.tool.ToolSetup> setups;
         try {
-            InstanceLifecycle.checkAccountChange(incus, instance, config, setups, changes);
+            if (read.failure() != null) throw read.failure();
+            config = read.config();
+            // The TUI's own loader: a fresh one would re-read the tool definitions from disk, on
+            // this thread and again on the background one.
+            setups = dev.incusspawn.config.AccountSelection.namespaceSetups(config, toolDefLoader);
+            InstanceLifecycle.checkAccountChange(instance, read.instanceMeta(), config, setups, changes);
         } catch (dev.incusspawn.config.AccountSelection.InvalidSelectionException
                  | dev.incusspawn.config.AccountResolver.UnknownAccountException e) {
-            accountsModal.setError(e.getMessage());
-            return true;
+            dialog.setError(e.getMessage());
+            return;
         } catch (RuntimeException e) {
-            accountsModal.setError("Couldn't check the change: " + e.getMessage());
-            return true;
+            dialog.setError("Couldn't check the change: " + BaseCommand.failure(e));
+            return;
         }
         closeAccountsModal();
         if (!backgroundTasks.tryClaim(instance)) {
             statusMessage = busy(instance);
-            return true;
+            return;
         }
         var described = describeAccountChanges(changes);
         backgroundTasks.submit("Switching accounts of " + instance, "Switched accounts of " + instance,
@@ -3253,7 +3288,6 @@ public class Tui {
                         refreshAfterBackground();
                     }
                 });
-        return true;
     }
 
     private void closeAccountsModal() {
