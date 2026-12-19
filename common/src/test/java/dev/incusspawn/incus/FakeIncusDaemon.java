@@ -57,8 +57,10 @@ public final class FakeIncusDaemon implements IncusTransport {
     private final Map<String, Runnable> writeHooks = new LinkedHashMap<>();
     private boolean refuseDeletes;
     /** Bridged-NIC ACLs by default, as every Incus isx is tested against has them (#1979). */
-    private final List<String> apiExtensions = new ArrayList<>(List.of(NIC_ACL_EXTENSION));
+    private final List<String> apiExtensions = new ArrayList<>(List.of(NIC_ACL_EXTENSION, SWAP_BYTES_EXTENSION));
     private static final String NIC_ACL_EXTENSION = "network_bridge_acl_devices";
+    /** A size for {@code limits.memory.swap}; Incus 6.0 takes only a boolean (#3372). */
+    private static final String SWAP_BYTES_EXTENSION = "instance_memory_swap_bytes";
     private record Pushed(String mode, String content) {}
     private final Map<String, Pushed> pushed = new LinkedHashMap<>();
     private final Map<String, String> consoleLogs = new LinkedHashMap<>();
@@ -856,6 +858,8 @@ public final class FakeIncusDaemon implements IncusTransport {
     public synchronized IncusClient client() {
         var client = new IncusClient(new IncusApi(this));
         client.renames = renames;
+        // What a real connect's read of /1.0 answers without another request
+        client.swapTakesSize = apiExtensions.contains(SWAP_BYTES_EXTENSION);
         if (subvolumeListing != null) client.subvolumeLister = pool -> subvolumeListing;
         client.poolAccounting = new IncusClient.PoolAccounting() {
             @Override
@@ -1447,6 +1451,7 @@ public final class FakeIncusDaemon implements IncusTransport {
             var stale = staleRunningNic(instance, replacement);
             if (stale != null) return badRequest(stale);
             var aclRefusal = aclRefusal(replacement);
+            if (aclRefusal == null) aclRefusal = swapRefusal(replacement);
             if (aclRefusal != null) return badRequest(aclRefusal);
             var refused = hotplug(name, instance, replacement);
             if (refused != null) return refused;
@@ -1462,6 +1467,7 @@ public final class FakeIncusDaemon implements IncusTransport {
             var stale = staleRunningNic(instance, patch);
             if (stale != null) return badRequest(stale);
             var aclRefusal = aclRefusal(patch);
+            if (aclRefusal == null) aclRefusal = swapRefusal(patch);
             if (aclRefusal == null) aclRefusal = keptAclRefusal(instance, patch, "Invalid devices: Device validation failed");
             if (aclRefusal != null) return badRequest(aclRefusal);
             var refused = hotplug(name, instance, patch);
@@ -1644,6 +1650,15 @@ public final class FakeIncusDaemon implements IncusTransport {
 
     /** What Incus says of any NIC ACL when its firewall driver is not nftables. */
     private static final String NO_ACLS = "Security ACLs are only supported when using nftables firewall";
+
+    /** Why Incus refuses this write's {@code limits.memory.swap}, or null: a size needs its extension. */
+    private String swapRefusal(JqValue patch) {
+        var swap = patch.path("config").path("limits.memory.swap");
+        if (!swap.isString() || apiExtensions.contains(SWAP_BYTES_EXTENSION)) return null;
+        var value = swap.asText();
+        if (value.isEmpty() || value.equals("true") || value.equals("false")) return null;
+        return "Invalid config: Invalid value for config option \"limits.memory.swap\": Invalid value for a boolean \"" + value + "\"";
+    }
 
     /**
      * Why Incus refuses the NIC ACLs this write sets, or null: it validates them against its API

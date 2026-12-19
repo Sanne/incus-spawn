@@ -122,6 +122,31 @@ class InstanceLifecycleRequestBudgetTest {
     }
 
     @Test
+    void aContainerBranchedBeforeSwapKeepsItsValuesAtStart() {
+        // #3372, Sanne's decision: new instances only. A start does not rewrite an existing
+        // container's ceiling or give it swap; docs/dev/MIGRATIONS.md moves one by hand
+        var daemon = new FakeIncusDaemon().container(NAME, Map.of("limits.memory", "9GB"));
+        assertThrows(IncusException.class, () -> InstanceLifecycle.startForUse(
+                daemon.clientWithShortReadyWait(), NAME, MachineType.CONTAINER, RecordingOutput.QUIET));
+        var config = daemon.instance(NAME).path("config");
+        assertEquals("9GB", config.path("limits.memory").asText());
+        assertFalse(config.has(ResourceLimits.SWAP_KEY));
+    }
+
+    @Test
+    void anIncusThatTakesNoSwapSizeStillBranches() {
+        // Incus 6.0 (Ubuntu 24.04's) takes only a boolean for limits.memory.swap, and refuses a
+        // write holding a size: a branch must not send one
+        // A fork of a container that has a swap size must not keep it there either
+        var branched = new FakeIncusDaemon().apiExtensions("network_bridge_acl_devices")
+                .container(NAME, Map.of(ResourceLimits.SWAP_KEY, "16GiB"));
+        InstanceLifecycle.configureBranch(branched.client(), NAME, branch(NetworkMode.FULL, Map.of()));
+        assertEquals("8GiB", branched.instance(NAME).path("config").path("limits.memory").asText());
+        assertFalse(branched.instance(NAME).path("config").has(ResourceLimits.SWAP_KEY));
+
+    }
+
+    @Test
     void ensureReadyStartsAStoppedInstanceWithoutReadingItAgain() {
         // The shell path already read the instance to see it is stopped: the start's device
         // repairs and its mcp-caller grant (#1182) take that read
@@ -605,6 +630,8 @@ class InstanceLifecycleRequestBudgetTest {
         var config = after.path("config");
         assertFalse(config.has("limits.cpu"), "an unset CPU limit must clear the template's");
         assertEquals("8GiB", config.path("limits.memory").asText());
+        assertEquals(ResourceLimits.containerSwapLimit(), config.path(ResourceLimits.SWAP_KEY).asText(),
+                "a container may swap up to the host's RAM (#3372)");
         assertEquals(Metadata.TYPE_CLONE, config.path(Metadata.TYPE).asText());
         assertEquals("tpl-java", config.path(Metadata.PARENT).asText());
         assertEquals("10.166.11.2", config.path(Metadata.STATIC_IP).asText());
@@ -639,6 +666,14 @@ class InstanceLifecycleRequestBudgetTest {
         assertBudget(4, daemon, "configureBranch (VM)");
         assertEquals(List.of("PATCH /1.0/instances/" + NAME), writes(daemon));
         assertEquals("false", daemon.instance(NAME).path("config").path("security.secureboot").asText());
+    }
+
+    @Test
+    void aVmBranchGetsNoSwapKey() {
+        // A VM's limits.memory is its RAM size; Incus reads limits.memory.swap only for a container
+        var daemon = new FakeIncusDaemon().instance(NAME, "virtual-machine", "Stopped", Map.of());
+        InstanceLifecycle.configureBranch(daemon.client(), NAME, branch(NetworkMode.FULL, Map.of()));
+        assertFalse(daemon.instance(NAME).path("config").has(ResourceLimits.SWAP_KEY));
     }
 
     @Test

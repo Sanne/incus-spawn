@@ -3,10 +3,33 @@ package dev.incusspawn.incus;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 class ResourceLimitsTest {
 
     private static final long GIB = 1024L * 1024 * 1024;
+
+    // MemTotal of an 8 GB, a 16 GB and a 96 GB host, as /proc/meminfo reads them, in bytes
+    private static final long HOST_8 = 7_969_600L * 1024;
+    private static final long HOST_16 = 16_024_228L * 1024;
+    private static final long HOST_96 = 98_765_432L * 1024;
+
+    @Test
+    void aContainersCeilingIsEightyPercentOfTheHostToTheMib() {
+        // #3372: 60% rounded down to whole GiB and written as decimal GB gave 49% on an 8 GB host
+        assertEquals("6226MiB", ResourceLimits.containerMemoryLimitFor(HOST_8));
+        assertEquals("12518MiB", ResourceLimits.containerMemoryLimitFor(HOST_16));
+        assertEquals("77160MiB", ResourceLimits.containerMemoryLimitFor(HOST_96));
+        assertEquals("4GiB", ResourceLimits.containerMemoryLimitFor(-1));
+    }
+
+    @Test
+    void aContainerMaySwapUpToTheHostsRam() {
+        assertEquals("7782MiB", ResourceLimits.containerSwapLimitFor(HOST_8));
+        assertEquals("96450MiB", ResourceLimits.containerSwapLimitFor(HOST_96));
+        assertEquals("16GiB", ResourceLimits.containerSwapLimitFor(16 * GIB));
+        assertNull(ResourceLimits.containerSwapLimitFor(-1), "no size to give without the host's RAM");
+    }
 
     // vmCpusFor(host CPUs, the top tier's physical cores on a hybrid host, else 0)
 
@@ -64,7 +87,7 @@ class ResourceLimitsTest {
     }
 
     @Test
-    void vmMemoryFloorNeverExceedsTheContainerDefaultOnTinyHosts() {
+    void vmMemoryFloorNeverExceedsSixtyPercentOnTinyHosts() {
         assertEquals("2457MiB", ResourceLimits.vmMemoryLimitFor(4 * GIB));
     }
 
@@ -95,7 +118,7 @@ class ResourceLimitsTest {
 
     @Test
     void aHostOfUnknownSizeGetsNoRaise() {
-        // There is no 60% of it to cap the raise at, so a 64 GiB heap cannot ask for a 66 GiB VM
+        // There is no share of it to cap the raise at, so a 64 GiB heap cannot ask for a 66 GiB VM
         assertEquals("4GiB", ResourceLimits.vmMemoryLimitFor(-1, 66 * GIB));
     }
 }

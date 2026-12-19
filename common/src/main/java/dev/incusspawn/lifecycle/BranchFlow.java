@@ -308,7 +308,9 @@ public final class BranchFlow {
             } else if (ResourceLimits.totalMemoryBytes() <= 0) {
                 why = "isx could not read this host's memory, so it gives " + what + " a fixed default.";
             } else {
-                why = "By default isx gives " + what + " at most 60% of this host's memory.";
+                var share = defaults.machineType() == MachineType.VM
+                        ? ResourceLimits.VM_MEMORY_SHARE : ResourceLimits.CONTAINER_MEMORY_SHARE;
+                why = "By default isx gives " + what + " at most " + Math.round(share * 100) + "% of this host's memory.";
             }
         }
         need.warnIfShort(BuildOutput.bound(), "This branch of '" + source + "'", given, memory, why);

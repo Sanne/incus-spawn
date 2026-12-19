@@ -1039,21 +1039,47 @@ public class IncusClient {
     }
 
     /**
+     * Whether this daemon takes a size for {@code limits.memory.swap}
+     * ({@link ResourceLimits#SWAP_BYTES_EXTENSION}), remembered per client once {@code /1.0}
+     * answered: a connect already read it, so the first answer costs no request, and an upgrade
+     * only ever adds the extension. A daemon that cannot be asked answers {@code false} for this
+     * call alone, so one failed read does not cost the rest of a session its swap.
+     */
+    public boolean takesSwapSize() {
+        var known = swapTakesSize;
+        if (known != null) return known;
+        var extensions = apiExtensions();
+        if (extensions.isEmpty()) return false;
+        var takes = extensions.get().contains(ResourceLimits.SWAP_BYTES_EXTENSION);
+        swapTakesSize = takes;
+        return takes;
+    }
+
+    /** {@link #takesSwapSize()}'s answer once {@code /1.0} gave one; a test's fake daemon sets it as a connect would. */
+    volatile Boolean swapTakesSize;
+
+    /**
      * @return {@code true} if the daemon advertises {@code extension} in its {@code api_extensions}.
      *         Incus rejects a whole request carrying a config key it does not know, so a key
      *         newer than the distro-packaged daemon must be gated on its extension, not assumed
      *         (#820). {@code false} when the daemon cannot be asked.
      */
     public boolean hasApiExtension(String extension) {
+        return apiExtensions().map(extensions -> extensions.contains(extension)).orElse(false);
+    }
+
+    /** What the daemon advertises in {@code /1.0}'s {@code api_extensions}, or empty when it cannot be asked. */
+    private Optional<Set<String>> apiExtensions() {
         try {
             var resp = http().serverInfo();
-            if (!resp.isSuccess()) return false;
+            if (!resp.isSuccess()) return Optional.empty();
+            var extensions = new java.util.HashSet<String>();
             for (var ext : resp.body().path("metadata").getField("api_extensions").asList()) {
-                if (extension.equals(ext.asText())) return true;
+                extensions.add(ext.asText());
             }
-            return false;
+            return Optional.of(extensions);
         } catch (IncusException e) {
-            return false;
+            return Optional.empty();
         }
     }
 

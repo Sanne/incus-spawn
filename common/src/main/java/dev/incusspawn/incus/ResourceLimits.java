@@ -77,18 +77,49 @@ public final class ResourceLimits {
         return Math.max(1, vcpus);
     }
 
+    /**
+     * The share of the host's RAM a container may use by default (#3372, decided by Sanne). A
+     * ceiling, not a reservation: it stops one runaway from taking the host down.
+     */
+    public static final double CONTAINER_MEMORY_SHARE = 0.8;
+
+    /** The ceiling a container gets when the host's RAM cannot be read. */
+    static final String UNKNOWN_HOST_MEMORY_LIMIT = "4GiB";
+
+    /** The {@code limits.memory.swap} key, which Incus reads only for a container. */
+    public static final String SWAP_KEY = "limits.memory.swap";
+
+    /**
+     * The Incus API extension that lets {@link #SWAP_KEY} take a size. Without it, as in Incus 6.0
+     * (Ubuntu 24.04's), the key takes only a boolean, which gives no swap under a hard limit.
+     */
+    public static final String SWAP_BYTES_EXTENSION = "instance_memory_swap_bytes";
+
+    /**
+     * Default {@code limits.memory} for a container: {@value #CONTAINER_MEMORY_SHARE} of the host's
+     * RAM, to the MiB.
+     */
     public static String adaptiveMemoryLimit() {
-        long totalBytes = totalMemoryBytes();
-        if (totalBytes <= 0) {
-            return "4GB";
-        }
-        long limitBytes = (long) (totalBytes * 0.6);
-        long limitGB = limitBytes / (1024 * 1024 * 1024);
-        if (limitGB > 0) {
-            return limitGB + "GB";
-        }
-        long limitMB = limitBytes / (1024 * 1024);
-        return limitMB + "MB";
+        return containerMemoryLimitFor(totalMemoryBytes());
+    }
+
+    static String containerMemoryLimitFor(long totalBytes) {
+        if (totalBytes <= 0) return UNKNOWN_HOST_MEMORY_LIMIT;
+        return mibLimit((long) (totalBytes * CONTAINER_MEMORY_SHARE));
+    }
+
+    /**
+     * {@code limits.memory.swap} for a container given a memory limit (#3372): the host's RAM, or
+     * null on a host whose RAM cannot be read. Incus gives a container with a hard memory limit a
+     * swap limit of 0 unless this key is a size, which it adds to the ceiling, so the host's own
+     * swap is then the real bound.
+     */
+    public static String containerSwapLimit() {
+        return containerSwapLimitFor(totalMemoryBytes());
+    }
+
+    static String containerSwapLimitFor(long totalBytes) {
+        return totalBytes <= 0 ? null : mibLimit(totalBytes);
     }
 
     private static final long GIB = MemorySize.GIB;
@@ -96,8 +127,15 @@ public final class ResourceLimits {
     static final long VM_MEMORY_FLOOR = 4 * GIB;
 
     /**
-     * Default guest RAM for a VM: 25% of host RAM, capped at 16 GiB, at least 4 GiB (or 60% of
-     * host RAM on hosts too small for that).
+     * The share of the host's RAM that bounds a VM's defaults: the floor on a small host and the
+     * raise to its tools' need. A VM's {@code limits.memory} is its RAM size, not a ceiling, so it
+     * did not follow the container default to {@value #CONTAINER_MEMORY_SHARE} (#3372).
+     */
+    public static final double VM_MEMORY_SHARE = 0.6;
+
+    /**
+     * Default guest RAM for a VM: 25% of host RAM, capped at 16 GiB, at least 4 GiB (or
+     * {@value #VM_MEMORY_SHARE} of host RAM on hosts too small for that).
      *
      * <p>Unlike a container's {@code limits.memory}, which is a cgroup ceiling, a VM's is its RAM
      * size: the guest fills it with page cache, and QEMU keeps whatever the guest touched. The
@@ -112,8 +150,7 @@ public final class ResourceLimits {
         if (totalBytes <= 0) {
             return VM_MEMORY_FLOOR / GIB + "GiB";
         }
-        // The floor never exceeds the container default, so a small host is no worse off than before
-        long floor = Math.min(VM_MEMORY_FLOOR, (long) (totalBytes * 0.6));
+        long floor = Math.min(VM_MEMORY_FLOOR, (long) (totalBytes * VM_MEMORY_SHARE));
         long bytes = Math.max(floor, Math.min(VM_MEMORY_CEILING, totalBytes / 4));
         return mibLimit(bytes);
     }
@@ -124,13 +161,10 @@ public final class ResourceLimits {
         return mib % 1024 == 0 ? mib / 1024 + "GiB" : mib + "MiB";
     }
 
-    /** The share of the host's RAM a VM gets at most when its tools need more than the default. */
-    static final double VM_MEMORY_RAISE_CAP = 0.6;
-
     /**
      * Default guest RAM for a VM whose tools are expected to need {@code needBytes} (#2355): the
      * {@linkplain #defaultVmMemoryLimit() default}, or the need rounded up to a whole GiB when that
-     * is more, at most 60% of host RAM (the container default's share). A need of 0 or less is no need,
+     * is more, at most {@value #VM_MEMORY_SHARE} of host RAM. A need of 0 or less is no need,
      * and a host whose RAM cannot be read gets no raise.
      */
     public static String defaultVmMemoryLimit(long needBytes) {
@@ -139,10 +173,10 @@ public final class ResourceLimits {
 
     static String vmMemoryLimitFor(long totalBytes, long needBytes) {
         var standard = vmMemoryLimitFor(totalBytes);
-        // On a host whose RAM cannot be read there is no 60% to cap the raise at: no raise
+        // On a host whose RAM cannot be read there is no share to cap the raise at: no raise
         if (needBytes <= 0 || totalBytes <= 0) return standard;
         var standardBytes = MemorySize.parse(standard);
-        long wanted = Math.min((needBytes + GIB - 1) / GIB * GIB, (long) (totalBytes * VM_MEMORY_RAISE_CAP));
+        long wanted = Math.min((needBytes + GIB - 1) / GIB * GIB, (long) (totalBytes * VM_MEMORY_SHARE));
         if (wanted <= standardBytes) return standard;
         return mibLimit(wanted);
     }
