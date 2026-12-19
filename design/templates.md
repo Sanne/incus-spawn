@@ -972,6 +972,15 @@ The bench preloaded the library into the container's init and services as well, 
 A build that runs no dnf transaction, such as a layer with no packages, does not install the library at all.
 When the library cannot be installed, the build goes on with its flushes and says so in a note.
 
+The commands run as the user are left with their flushes, because they make almost none (#3366).
+An npm install of 672 MiB and a Maven `dependency:go-offline` of 398 MiB made no flush call at all, and opened no file for synchronous writes (docs/dev/PERFORMANCE-NOTES.md "Flushes of a build's user-run steps").
+A clone made three, and Git's flushes were measured to cost a large clone well under a second on most disks, and about 6 s on the poorest (docs/dev/PERFORMANCE-NOTES.md "Git clones on the same disks").
+`su` itself flushes three times as it starts, but it runs as root, so the preload already reaches it.
+So passing the library on through `su -` would skip none of these primes' flushes, only a clone's three.
+It would cost what the preload costs a step: a project's own programs started with a library they did not ask for, `LD_PRELOAD` in what a prime may save of its environment, and a daemon a prime leaves running with the library loaded.
+For the same reason a layer with no packages but a prime does not install the library.
+A prime that does flush, such as one that sets up a database, keeps its flushes too.
+
 The build's last command in the guest gives the flushes back.
 It unsets the key, removes the library and the copy dnf cached of it when this build installed it, and flushes the guest's filesystem from a new command, without the preload: `sync -f /` in a container, which reaches the pool's filesystem, and `sync` in a VM, whose kernel then flushes its disks.
 A failure of either fails the build, so a template never keeps the preload, and never counts as built with writes that may not be on the disk.
