@@ -1,6 +1,5 @@
 package dev.incusspawn.tool;
 
-import static dev.incusspawn.util.TerminalText.format;
 import static dev.incusspawn.util.TerminalText.line;
 import static dev.incusspawn.util.TerminalText.literal;
 
@@ -60,6 +59,12 @@ public class ClaudeSetup implements ToolSetup {
     @Override
     public String description() {
         return "Claude Code — AI coding assistant";
+    }
+
+    /** Its version, shown under Verifying beside the other tools' (#1935). */
+    @Override
+    public String verifyCommand(Map<String, String> resolvedParams) {
+        return "claude --version";
     }
 
     @Override
@@ -379,7 +384,6 @@ public class ClaudeSetup implements ToolSetup {
     }
 
     void installBinary(Container c) {
-        BuildOutput.stepStart("Installing Claude Code");
         try {
             var cache = downloadCache();
             var version = validateVersion(Files.readString(
@@ -406,8 +410,6 @@ public class ClaudeSetup implements ToolSetup {
             c.sh("ln -sf -- " + Container.shellQuote(versionBin) + " /home/agentuser/.local/bin/claude");
             c.chown("/home/agentuser/.local", "agentuser:agentuser");
             c.chown("/home/agentuser/.cache", "agentuser:agentuser");
-            BuildOutput.stepDone();
-            BuildOutput.stepNote(format("Claude Code %s", line(version)));
         } catch (IOException e) {
             throw new RuntimeException("Failed to install Claude Code: " + e.getMessage(), e);
         }
@@ -533,7 +535,7 @@ public class ClaudeSetup implements ToolSetup {
     }
 
     private void configureSettings(Container c, SpawnConfig.ClaudeAccountType accountType, Map<String, String> params) {
-        BuildOutput.stepStart("Configuring Claude Code");
+        BuildOutput.stepProgress("configuring");
         // Claude Code's telemetry stays on, deliberately (ClaudeSetupTest pins it).
         // DO_NOT_TRACK, DISABLE_TELEMETRY and CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC each
         // also switch off the advisor and other server-flagged features (Claude Code 2.1.322),
@@ -614,7 +616,6 @@ public class ClaudeSetup implements ToolSetup {
         c.writeFile(CLAUDE_JSON_PATH, claudeJson);
         c.chown("/home/agentuser/.claude", "agentuser:agentuser");
         c.chown(CLAUDE_JSON_PATH, "agentuser:agentuser");
-        BuildOutput.stepDone();
     }
 
     /**

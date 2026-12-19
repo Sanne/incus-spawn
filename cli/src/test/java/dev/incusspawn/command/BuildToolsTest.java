@@ -1231,7 +1231,7 @@ class BuildToolsTest {
         var child = new ImageDef();
         child.setTools(List.of(new ToolDef.ToolRef("herdr"), new ToolDef.ToolRef("orca")));
         var herdr = tool("herdr", List.of(), List.of("sshd"));
-        assertEquals(List.of("Adding the sshd tool automatically: the herdr and orca tools require it"),
+        assertEquals(List.of("Installing the sshd tool, which the herdr and orca tools require"),
                 autoAddNotes(new ImageDef(), child, SSHD, herdr, ORCA));
     }
 
@@ -1254,10 +1254,12 @@ class BuildToolsTest {
 
     @Test
     void theNoteNamesEachDefinitionAsATool() {
-        assertEquals("Adding the sshd tool automatically: the herdr tool requires it",
-                new BuildTools.AutoAdded("sshd", List.of("herdr")).note());
-        assertEquals("Adding the sshd tool automatically: the herdr, orca and pi tools require it",
-                new BuildTools.AutoAdded("sshd", List.of("herdr", "orca", "pi")).note());
+        assertEquals("which the herdr tool requires",
+                new BuildTools.AutoAdded("sshd", List.of("herdr")).reason());
+        assertEquals("which the herdr and orca tools require",
+                new BuildTools.AutoAdded("sshd", List.of("herdr", "orca")).reason());
+        assertEquals("which the herdr, orca and pi tools require",
+                new BuildTools.AutoAdded("sshd", List.of("herdr", "orca", "pi")).reason());
     }
 
     @Test
@@ -1283,8 +1285,8 @@ class BuildToolsTest {
         var defs = Map.of("tpl-parent", parent, "tpl-child", child);
         var result = BuildTools.collectEffectiveTools(child, defs, toolDefLoader, List.of());
         assertEquals(List.of("git", "orca"), result.effective().stream().map(t -> t.name()).toList());
-        var notes = result.autoAdded().stream().map(BuildTools.AutoAdded::note).toList();
-        assertEquals(List.of("Adding the git tool automatically: the orca tool requires it"), notes,
+        var notes = autoAddedLines(result);
+        assertEquals(List.of("Installing the git tool, which the orca tool requires"), notes,
             "sshd is inherited from tpl-parent, so only git is added");
     }
 
@@ -1303,7 +1305,7 @@ class BuildToolsTest {
         parent.setTools(List.of(new ToolDef.ToolRef("pinner"), new ToolDef.ToolRef("orca")));
         var child = new ImageDef();
         child.setTools(List.of(new ToolDef.ToolRef("orca"), new ToolDef.ToolRef("headroom")));
-        assertEquals(List.of("Adding the sshd tool automatically: the headroom tool requires it"),
+        assertEquals(List.of("Configuring the sshd tool (installed by tpl-parent), which the headroom tool requires"),
                 autoAddNotes(parent, child, sshd, orca, headroom, pinner));
     }
 
@@ -1329,9 +1331,8 @@ class BuildToolsTest {
         child.setParent("tpl-p");
         child.setTools(List.of(new ToolDef.ToolRef("orca")));
         var defs = Map.of("tpl-g", grandparent, "tpl-p", parent, "tpl-c", child);
-        assertEquals(List.of("Adding the sshd tool automatically: the orca tool requires it"),
-                BuildTools.collectEffectiveTools(child, defs, toolDefLoader, List.of()).autoAdded().stream()
-                        .map(BuildTools.AutoAdded::note).toList());
+        assertEquals(List.of("Configuring the sshd tool (installed by tpl-g), which the orca tool requires"),
+                autoAddedLines(BuildTools.collectEffectiveTools(child, defs, toolDefLoader, List.of())));
     }
 
     /** The edge that closes a cycle is skipped, so it does not name a dependent. */
@@ -1342,8 +1343,8 @@ class BuildToolsTest {
         var git = tool("git", List.of(), List.of("sshd"));
         var child = new ImageDef();
         child.setTools(List.of(new ToolDef.ToolRef("herdr")));
-        assertEquals(List.of("Adding the sshd tool automatically: the herdr tool requires it",
-                        "Adding the git tool automatically: the sshd tool requires it"),
+        assertEquals(List.of("Installing the sshd tool, which the herdr tool requires",
+                        "Installing the git tool, which the sshd tool requires"),
                 autoAddNotes(new ImageDef(), child, herdr, sshd, git));
     }
 
@@ -1364,8 +1365,14 @@ class BuildToolsTest {
         child.setName("tpl-child");
         child.setParent("tpl-parent");
         var defs = Map.of("tpl-parent", parent, "tpl-child", child);
-        return BuildTools.collectEffectiveTools(child, defs, toolDefLoader, List.of()).autoAdded().stream()
-                .map(BuildTools.AutoAdded::note).toList();
+        return autoAddedLines(BuildTools.collectEffectiveTools(child, defs, toolDefLoader, List.of()));
+    }
+
+    /** The Tools group's line for each tool {@code resolution} auto-added, in its order. */
+    private static List<String> autoAddedLines(BuildTools.ToolResolution resolution) {
+        return resolution.autoAdded().stream()
+                .map(added -> resolution.effective().stream().filter(t -> t.name().equals(added.tool())).findFirst().orElseThrow())
+                .map(tool -> dev.incusspawn.util.TerminalText.textOf(resolution.line(tool))).toList();
     }
 
     private static final ToolSetup SSHD = tool("sshd", List.of("openssh-server", "nmap-ncat"), List.of());
@@ -1378,7 +1385,7 @@ class BuildToolsTest {
         parent.setPackages(List.of("nmap-ncat", "openssh-server"));
         var child = new ImageDef();
         child.setTools(List.of(new ToolDef.ToolRef("orca")));
-        assertEquals(List.of("Adding the sshd tool automatically: the orca tool requires it"),
+        assertEquals(List.of("Installing the sshd tool, which the orca tool requires"),
                 autoAddNotes(parent, child, SSHD, ORCA));
     }
 
@@ -1392,7 +1399,7 @@ class BuildToolsTest {
         parent.setTools(List.of(new ToolDef.ToolRef("pinner")));
         var child = new ImageDef();
         child.setTools(List.of(new ToolDef.ToolRef("headroom")));
-        assertEquals(List.of("Adding the claude tool automatically: the headroom tool requires it"),
+        assertEquals(List.of("Configuring the claude tool (installed by tpl-parent), which the headroom tool requires"),
                 autoAddNotes(parent, child, claude, headroom, pinner));
     }
 

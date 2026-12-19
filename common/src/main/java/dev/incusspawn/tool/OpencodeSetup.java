@@ -293,10 +293,8 @@ public class OpencodeSetup implements ToolSetup {
 
     @Override
     public void install(Container c, Map<String, String> resolvedParams) {
-        BuildOutput.stepStart("Installing opencode");
         NpmGlobalInstall.install(c, "opencode", NPM_PACKAGE);
         linkBinary(c);
-        BuildOutput.stepDone();
         configureSettings(c, resolvedParams);
     }
 
@@ -335,7 +333,7 @@ public class OpencodeSetup implements ToolSetup {
             exit $rc""".formatted(NPM_PACKAGE);
 
     private void configureSettings(Container c, Map<String, String> resolvedParams) {
-        BuildOutput.stepStart("Configuring opencode");
+        BuildOutput.stepProgress("configuring");
         c.writeFile(CONFIG_PATH, configJson(resolvedParams));
         // Only opencode's own directory, and ~/.config itself, which writeFile may have created:
         // the rest of ~/.config belongs to other tools and host resources. Use Container.chown so
@@ -343,7 +341,6 @@ public class OpencodeSetup implements ToolSetup {
         c.exec("chown", "agentuser:agentuser", "/home/agentuser/.config")
                 .assertSuccess("Failed to give agentuser opencode's config directory");
         c.chown("/home/agentuser/.config/opencode", "agentuser:agentuser");
-        BuildOutput.stepDone();
     }
 
     /**

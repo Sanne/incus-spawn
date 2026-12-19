@@ -374,9 +374,10 @@ YAML cannot set that flag, and an expanded `$HOME` and a literal `$HOME` count a
 **Transitive dependency resolution** (`requires`): Tools can declare dependencies on other tools.
 During build, `resolveWithDeps()` performs a recursive depth-first traversal to build the full dependency graph.
 Circular dependencies are detected and reported.
-Auto-added dependencies are reported once each, naming every tool that requires them: "Adding the sshd tool automatically: the herdr and orca tools require it".
-Resolution only returns them (`ToolResolution.autoAdded`), and the Tools group prints the note as its first line, so it sits in the section it describes (#1935).
+An auto-added dependency's reason is on its own line in the Tools group, naming every tool that requires it: "Installing the sshd tool, which the herdr and orca tools require".
+Resolution only returns them (`ToolResolution.autoAdded`), and the Tools group builds each tool's line from that (`ToolResolution.line`), so the reason sits in the section it describes (#1935).
 Printed during resolution, it landed after whatever step ran last and before the Packages group.
+A note of its own at the top of the group read as if the tool, already in the group's list, were added a second time, so the reason went onto the tool's line.
 A required tool that cannot be found is warned about, and one a parent template already installed is inherited; neither is announced as added.
 A `requires` entry that sets parameters other than a parent's, all of them reconfigurable, sets the tool up again, so it is announced; one without parameters keeps the parent's installation.
 A requires entry decides, parameter by parameter, only what no explicit entry writes ("A template's entry changes only what it writes"): a parent's explicit `tools:` entry beats a descendant's `requires` entry for the parameters it writes, which only warns (#1909).

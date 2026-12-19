@@ -203,10 +203,6 @@ public class YamlToolSetup implements ToolSetup {
 
     @Override
     public void install(Container container, java.util.Map<String, String> resolvedParams) {
-        // The name, as the build's Tools line and its Verifying lines show it: a description is a
-        // sentence of its own ("Terminal multiplexer with ..."), which read as a second name (#2542)
-        BuildOutput.stepStart(format("Installing %s", line(def.getName())));
-
         // Packages are installed in bulk by BuildCommand before tool.install() is called.
 
         // The build refused this before creating anything; should one reach it anyway, the packages
@@ -256,8 +252,6 @@ public class YamlToolSetup implements ToolSetup {
         // 6. Verification runs later, from ToolVerifier: a verify often needs another tool's
         // environment (Maven needs the JDK's JAVA_HOME), which exists only once every tool is
         // installed and isx-env.sh is written.
-
-        BuildOutput.stepDone();
     }
 
     /**
@@ -272,9 +266,7 @@ public class YamlToolSetup implements ToolSetup {
             install(container, resolvedParams);
             return;
         }
-        BuildOutput.stepStart(format("Configuring %s", line(def.getName())));
         runScripts(container, "reconfigure.", steps.getRun(), steps.getRunAsUser(), resolvedParams);
-        BuildOutput.stepDone();
     }
 
     /** {@code run} as root, then {@code runAsUser} as agentuser, each substituted; {@code section} prefixes their keys in the build log. */
