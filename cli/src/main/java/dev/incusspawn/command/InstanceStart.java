@@ -26,7 +26,8 @@ public final class InstanceStart {
 
     /** How long a start waits for another isx process holding the instance. */
     static final Duration WAIT = Duration.ofMinutes(2);
-    private static final Duration POLL = Duration.ofMillis(250);
+    /** Each try costs about 0.1 ms, against the half poll a waiter loses on average after a start ends. */
+    private static final Duration POLL = Duration.ofMillis(50);
 
     /** The preparation itself; {@link InstancePrep#prepare} but in tests. */
     @FunctionalInterface
