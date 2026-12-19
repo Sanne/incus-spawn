@@ -444,7 +444,9 @@ The mode is a baked identity (`google` or `api-key`), re-derived in place when t
 The desktop app and IDE need a GUI that isx cannot show on macOS, and the app's SSH connection is a separate question.
 **The pin:** Google's installer reads the newest release from a manifest and checks its sha512; isx pins the sha256 of the tarballs that manifest named, after that check.
 `AGY_CLI_DISABLE_AUTO_UPDATE=true` keeps the self-updater from replacing the pin.
-**Settings** are merged into `~/.gemini/antigravity-cli/settings.json`, keeping the user's keys: every tool call and artifact proceeds (`toolPermission`, `artifactReviewPolicy`), files outside the workspace are reachable, the terminal sandbox is off, and the home is trusted.
+**Settings** are merged into `~/.gemini/antigravity-cli/settings.json`, keeping the user's keys: default execution mode (`agentMode: ""`), every tool call and artifact proceeding (`toolPermission`, `artifactReviewPolicy`), files outside the workspace reachable, the terminal sandbox off, and the home trusted.
+Pinning `agentMode` to `""` keeps agy 1.5.7+ from defaulting to `auto` and showing an `auto` badge while `always-proceed` already lets every tool call and file edit run without prompting.
+When the user has no `statusLine` of their own, it also sets one that stacks `/etc/isx/antigravity/statusline.sh` below agy's built-in status line, so the footer shows `Running unconstrained in isx [version] [container]` alongside model and quota details, matching Claude Code, Codex and Pi.
 It trusts a folder by its exact path, so the build also lists each of the template's clones, from the whole chain, as Claude Code and Codex trust them (#2465).
 A folder outside them asks once.
 The first-run questions are skipped by `cache/onboarding.json`, which the build writes only when it is missing.

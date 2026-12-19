@@ -494,10 +494,14 @@ It sets `AGY_CLI_DISABLE_AUTO_UPDATE`, so `agy` never replaces the pinned releas
 It writes these settings into `~/.gemini/antigravity-cli/settings.json`, keeping any others there:
 
 - `modelProvider: gemini`, the Gemini API key mode, when the account is an API key; with a Google account the key is left out, so `agy` signs in;
+- default execution mode (`agentMode: ""`), so `agy` does not show an `auto` badge while every action already proceeds without prompting;
 - every tool call and artifact proceeding without a question, with files outside the workspace reachable;
 - no terminal sandbox, which would need a container inside the instance;
 - your home folder and each repository the template clones trusted, so `agy` asks once for each other folder you start it in;
 - no tips and no feedback surveys.
+
+The footer adds `Running unconstrained in isx [version] [container name]` below `agy`'s built-in status line, unless you configure your own `statusLine`.
+It comes from `/etc/isx/antigravity/statusline.sh`, set in `~/.gemini/antigravity-cli/settings.json`.
 
 It also marks the first-run questions as answered.
 It installs Node.js as well, which `isx mcp` needs to hand a task to `agy` ([MCP](MCP.md)).

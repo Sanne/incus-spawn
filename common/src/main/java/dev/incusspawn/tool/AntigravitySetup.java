@@ -67,6 +67,17 @@ public class AntigravitySetup implements ToolSetup {
     static final String HOME = "/home/agentuser";
     static final String CLI_DIR = HOME + "/.gemini/antigravity-cli";
     public static final String SETTINGS_PATH = CLI_DIR + "/settings.json";
+    /**
+     * Root-owned status line script that prints Claude Code's unconstrained banner beneath
+     * {@code agy}'s built-in status line, so the footer names isx, its version and the instance
+     * while keeping model and quota details visible.
+     */
+    static final String STATUSLINE_DIR = "/etc/isx/antigravity";
+    public static final String STATUSLINE_PATH = STATUSLINE_DIR + "/statusline.sh";
+    static final String STATUSLINE_SH = """
+            #!/bin/sh
+            printf '\\033[1;32mRunning unconstrained in isx %s \\033[22m[%s]\\033[0m' "${ISX_VERSION:-dev}" "${ISX_CONTAINER:-container}"
+            """;
     /** What makes the first interactive start skip the color scheme and sign-in questions. */
     static final String ONBOARDING_PATH = CLI_DIR + "/cache/onboarding.json";
     static final String ONBOARDING = """
@@ -456,6 +467,9 @@ public class AntigravitySetup implements ToolSetup {
                 .assertSuccess("Failed to read Antigravity CLI's settings");
         c.shAsUser("agentuser", "mkdir -p " + CLI_DIR + "/cache " + RULES_DIR + " && " + linkSkillsScript())
                 .assertSuccess("Failed to create Antigravity CLI's directories");
+        c.sh("mkdir -p " + STATUSLINE_DIR).assertSuccess("Failed to create " + STATUSLINE_DIR);
+        c.writeFile(STATUSLINE_PATH, STATUSLINE_SH);
+        c.exec("chmod", "+x", STATUSLINE_PATH).assertSuccess("Failed to mark Antigravity CLI statusline executable");
         McpStdioBridge.install(c);
         c.writeFile(SETTINGS_PATH, settingsJson(read.stdout(), googleSignIn));
         c.chown(SETTINGS_PATH, "agentuser:agentuser");
@@ -482,10 +496,15 @@ public class AntigravitySetup implements ToolSetup {
      *   <li>{@code modelProvider: gemini}, the API key mode, which reads {@code GEMINI_API_KEY}; or
      *       for a Google account no {@code modelProvider} at all, since agy exits when it names
      *       {@code gemini} with no key, and signs in normally when it is absent;
+     *   <li>{@code agentMode: ""} (default mode), so agy 1.5.7+ does not start in {@code auto}
+     *       mode and display an {@code auto} badge/hint while {@code toolPermission: always-proceed}
+     *       already lets every tool call and file edit proceed without prompting;
      *   <li>every tool call and artifact proceeding without a question, and files outside the
      *       workspace reachable, since the instance is the boundary (#1857);
      *   <li>no terminal sandbox, which would want an OS container inside the container;
      *   <li>the home trusted, so starting there does not ask (it trusts each folder by its exact path);
+     *   <li>isx's status line stacked below agy's built-in status line when the user has not
+     *       configured one of their own;
      *   <li>no tips and no surveys.
      * </ul>
      */
@@ -499,12 +518,20 @@ public class AntigravitySetup implements ToolSetup {
         }
         root = withTrusted(root, List.of(HOME));
         root = googleSignIn ? root.without("modelProvider") : root.with("modelProvider", JqString.of("gemini"));
-        root = root.with("toolPermission", JqString.of("always-proceed"))
+        root = root.with("agentMode", JqString.of(""))
+                .with("toolPermission", JqString.of("always-proceed"))
                 .with("artifactReviewPolicy", JqString.of("always-proceed"))
                 .with("allowNonWorkspaceAccess", JqBoolean.TRUE)
                 .with("enableTerminalSandbox", JqBoolean.FALSE)
                 .with("showTips", JqBoolean.FALSE)
                 .with("showFeedbackSurvey", JqBoolean.FALSE);
+        if (!root.keys().contains("statusLine")) {
+            root = root.with("statusLine", JqObject.builder(3)
+                    .put("type", "command")
+                    .put("command", STATUSLINE_PATH)
+                    .put("stack_with_default", true)
+                    .build());
+        }
         return JqValues.toPrettyJsonString(root) + "\n";
     }
 
