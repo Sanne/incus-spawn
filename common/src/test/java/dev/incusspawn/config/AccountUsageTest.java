@@ -60,6 +60,22 @@ class AccountUsageTest {
 
     /** Unpinned namespaces are reported too, as the account the default resolves to. */
     @Test
+    void anInheritPinIsNotDescribedAsAnAccountOfThisHost() throws Exception {
+        var config = Jjq.spawnConfig("""
+                openai:
+                  accounts:
+                    keyed:
+                      apiKey: sk-secret
+                  default: keyed
+                """);
+        var uses = AccountUsage.of(config, Map.of("openai", new dev.incusspawn.tool.CodexSetup()),
+                Map.of("openai", AccountResolver.INHERIT), Map.of(), Map.of(), "review-1", Map.of());
+        var openai = find(uses, "openai");
+        assertEquals(AccountResolver.INHERIT, openai.account());
+        assertEquals("", openai.description(), "the parent's grant is no API key of this host");
+    }
+
+    @Test
     void anUnpinnedNamespaceShowsTheDefaultItFollows() throws Exception {
         var claude = find(uses(Map.of(), Map.of()), "claude");
         assertEquals("personal", claude.account());

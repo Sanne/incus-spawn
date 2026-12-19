@@ -97,12 +97,16 @@ class GoogleAccountsTest {
     }
 
     @Test
-    void theAccountIsDescribedByItsSessionNeverItsTokens() {
+    void theAccountIsDescribedByItsSessionNeverItsTokens() throws Exception {
         var store = new GoogleSessionStore(() -> SpawnConfig.configDir().resolve("gemini"));
         assertEquals("Google account, not signed in yet: run agy in an instance", GeminiSetup.describeGoogleAccount(store, "home"));
         store.create("home", new GoogleSessionStore.Tokens("ya29.secret", "1//secret", 1, "me@example.invalid"));
         assertEquals("Google account, signed in as me@example.invalid", GeminiSetup.describeGoogleAccount(store, "home"));
         store.create("home", new GoogleSessionStore.Tokens("ya29.secret", "1//secret", 1, ""));
         assertEquals("Google account, signed in", GeminiSetup.describeGoogleAccount(store, "home"));
+
+        var keyed = dev.incusspawn.config.Jjq.spawnConfig("gemini:\n  accounts:\n    keyed:\n      apiKey: AIza-secret\n");
+        assertEquals("Gemini API key", new GeminiSetup().describeAccount(keyed, "keyed"));
+        assertEquals("IBM Bob API key", new dev.incusspawn.tool.BobSetup().describeAccount(keyed, "default"));
     }
 }

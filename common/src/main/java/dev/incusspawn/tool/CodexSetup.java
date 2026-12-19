@@ -1,11 +1,15 @@
 package dev.incusspawn.tool;
 
+import dev.incusspawn.config.AccountResolver;
 import dev.incusspawn.config.AccountShape;
 import dev.incusspawn.config.ModelIds;
 import dev.incusspawn.config.AgentContextGenerator;
 import dev.incusspawn.config.EnvEntry;
+import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.incus.Container;
 import dev.incusspawn.proxy.ChatGptAccounts;
+import dev.incusspawn.proxy.ChatGptPlaceholders;
+import dev.incusspawn.proxy.ChatGptSessionStore;
 import dev.incusspawn.proxy.InstanceSecret;
 import dev.incusspawn.util.BuildOutput;
 
@@ -44,6 +48,29 @@ public class CodexSetup implements ToolSetup {
 
     @Override
     public AccountShape accountShape() { return ACCOUNT_SHAPE; }
+
+    /** A ChatGPT sign-in (with its email when signed in), or an OpenAI API key. */
+    @Override
+    public String describeAccount(SpawnConfig config, String accountName) {
+        if (!ChatGptAccounts.isChatGpt(config.tree().path(ChatGptAccounts.NAMESPACE)
+                .path(AccountResolver.ACCOUNTS_KEY).path(accountName))) {
+            return "OpenAI API key";
+        }
+        return describeChatGptAccount(new ChatGptSessionStore(), accountName);
+    }
+
+    public static String describeChatGptAccount(ChatGptSessionStore store, String accountName) {
+        ChatGptSessionStore.Tokens tokens;
+        try {
+            var session = store.read(accountName);
+            tokens = session == null ? null : session.tokens();
+        } catch (RuntimeException e) {
+            return "ChatGPT sign-in, session file unreadable";
+        }
+        if (tokens == null) return "ChatGPT sign-in, not signed in yet: run isx account add openai";
+        var email = ChatGptPlaceholders.email(tokens.idToken());
+        return email.isEmpty() ? "ChatGPT sign-in, signed in" : "ChatGPT sign-in, signed in as " + email;
+    }
 
     /**
      * An API key request from an instance on a ChatGPT account: Pi, opencode and tools reading
