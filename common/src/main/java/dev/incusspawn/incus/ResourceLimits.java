@@ -27,6 +27,31 @@ public final class ResourceLimits {
         return CpuInfo.logicalCores();
     }
 
+    /**
+     * The host figures a VM's default CPU and memory limits are worked out from. On macOS each is
+     * a {@code sysctl} process, so the TUI reads them off its UI thread before its branch dialog
+     * opens (#3359).
+     *
+     * @param cpus {@link #defaultVmCpus()}
+     * @param totalMemoryBytes {@link #totalMemoryBytes()}
+     */
+    public record VmHost(int cpus, long totalMemoryBytes) {
+        /** This host's figures, read now. */
+        public static VmHost read() {
+            return new VmHost(defaultVmCpus(), ResourceLimits.totalMemoryBytes());
+        }
+
+        /** {@link #defaultVmMemoryLimit()} on this host. */
+        public String memoryLimit() {
+            return vmMemoryLimitFor(totalMemoryBytes);
+        }
+
+        /** {@link #defaultVmMemoryLimit(long)} on this host. */
+        public String memoryLimit(long needBytes) {
+            return vmMemoryLimitFor(totalMemoryBytes, needBytes);
+        }
+    }
+
     /** The most vCPUs a VM gets by default (#1238, decided by Sanne); {@code --cpu} sets more. */
     static final int VM_CPU_CAP = 8;
 

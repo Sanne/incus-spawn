@@ -175,6 +175,11 @@ public final class BranchFlow {
                     : ResourceLimits.defaultVmMemoryLimit();
         }
 
+        /** A VM's {@link #memory()} on a host whose figures {@code host} already holds. */
+        public String vmMemory(ResourceLimits.VmHost host) {
+            return raisesVmMemory ? host.memoryLimit(memoryNeed.total()) : host.memoryLimit();
+        }
+
         public String disk() {
             return ResourceLimits.defaultDiskLimit();
         }
