@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 
 public class ShellStatusBar {
@@ -42,8 +43,9 @@ public class ShellStatusBar {
      * normal screen (1047, which unlike 1049 restores no cursor: right for a program that never
      * saved one), no
      * kitty or modifyOtherKeys key encoding, no mouse or focus reports, no bracketed paste, cursor
-     * keys and keypad as a shell expects them, no synchronized update left open, a visible cursor
-     * and default colours.
+     * keys and keypad as a shell expects them, no synchronized update left open, a visible cursor,
+     * default colours, the ASCII character set (a program that printed binary may have shifted to
+     * line drawing) and line wrapping. The menu's reset entry writes it too.
      */
     static final String RESET_MODES = "\033[?1047l" + resetInput();
     /**
@@ -56,7 +58,8 @@ public class ShellStatusBar {
     private static String resetInput() {
         return "\033[=0u\033[>4;0m"
                 + "\033[?1000l\033[?1002l\033[?1003l\033[?1006l\033[?1004l\033[?2004l"
-                + "\033[?1l\033>\033[?2026l\033[?25h\033[0m";
+                + "\033[?1l\033>\033[?2026l\033[?25h\033[0m"
+                + "\017\033(B\033[?7h";
     }
 
     /**
@@ -116,6 +119,11 @@ public class ShellStatusBar {
     // context changes.
     private byte[] cachedRepaint;
     private String cachedInfoLine;
+    /**
+     * A sequence for the terminal that is not the bar's own drawing (the name for the clipboard),
+     * written by the next paint, where the child's output stands between sequences. Guarded by lock.
+     */
+    private String pendingWrite;
 
     public ShellStatusBar(String instanceName, OutputStream out) {
         this.instanceName = instanceName;
@@ -305,6 +313,11 @@ public class ShellStatusBar {
     private boolean paintUnsync(boolean clear) {
         if (!open || !childOutput.atBoundary()) return false;
         userPaintPending = false;
+        if (pendingWrite != null) {
+            emit(pendingWrite);
+            pendingWrite = null;
+            if (!fits(height) && !drawn) flush();
+        }
         if (!fits(height)) {
             if (drawn) {
                 // Shrunk too far for the bar: give back the full screen. A resize clears it, as
@@ -624,6 +637,7 @@ public class ShellStatusBar {
             flashMessage = null;
             cachedRepaint = null;
             userPaintPending = false;
+            pendingWrite = null;
             cancelTimerUnsync();
             // A child killed mid-sequence would swallow what follows into it.
             if (!childOutput.atBoundary()) emit(CANCEL_SEQUENCE);
@@ -681,6 +695,16 @@ public class ShellStatusBar {
             if (hook != null) hook.run();
             return;
         }
+        if (Character.toLowerCase(ch) == ShellMenu.RESET_KEY) {
+            hideMenu();
+            resetTerminal();
+            return;
+        }
+        if (Character.toLowerCase(ch) == ShellMenu.COPY_KEY) {
+            hideMenu();
+            copyName();
+            return;
+        }
         for (var action : menuActions) {
             var shortcut = action.shortcut();
             if (shortcut.isPresent() && shortcut.get().length() == 1
@@ -695,7 +719,7 @@ public class ShellStatusBar {
         for (var action : menuActions) {
             action.shortcut().ifPresent(s -> sb.append(s).append("/"));
         }
-        if (sb.charAt(sb.length() - 1) == '/') sb.setLength(sb.length() - 1);
+        sb.append(ShellMenu.RESET_KEY).append("/").append(ShellMenu.COPY_KEY);
         sb.append(" or Esc");
         synchronized (lock) {
             menuHint = sb.toString();
@@ -707,6 +731,41 @@ public class ShellStatusBar {
                 if (menuActive) requestPaintUnsync();
             });
         }
+    }
+
+    /**
+     * Puts back what a program left on the host terminal, for a session that goes on: the modes
+     * {@link #RESET_MODES} names, after a CAN when the child's output stopped inside a sequence,
+     * which would otherwise swallow what follows. A program still running mid-frame loses that
+     * frame's sequence, which the person asked for by pressing the key on a broken screen. The
+     * output is then read afresh, from the normal screen, and the bar takes its region back.
+     */
+    private void resetTerminal() {
+        synchronized (lock) {
+            if (!open) return;
+            if (!childOutput.atBoundary()) emit(CANCEL_SEQUENCE);
+            emit(childOutput.onSavedScreen() ? RESET_MODES_SAVED_SCREEN : RESET_MODES);
+            childOutput = new OutputBoundary();
+            cachedRepaint = null;
+        }
+        showFlash("✓ Terminal reset", false);
+    }
+
+    /**
+     * Sends the instance's name to the terminal's clipboard with OSC 52. A terminal may ignore it,
+     * and nothing tells isx whether it did, so the flash says what was sent, never that it arrived.
+     */
+    private void copyName() {
+        synchronized (lock) {
+            if (!open) return;
+            pendingWrite = clipboardSequence(instanceName);
+        }
+        showFlash("Sent " + instanceName + " to the terminal's clipboard, if it accepts OSC 52", false);
+    }
+
+    /** OSC 52 setting the clipboard to {@code text}. */
+    static String clipboardSequence(String text) {
+        return "\033]52;c;" + Base64.getEncoder().encodeToString(text.getBytes(StandardCharsets.UTF_8)) + "\007";
     }
 
     /**
@@ -810,7 +869,7 @@ public class ShellStatusBar {
 
     private void appendMenuUnsync(StringBuilder sb, int topRow, int bottomRow) {
         // Top line: instance name
-        appendLine(sb, topRow, padLine(header(), "[Esc] Close "), true);
+        appendLine(sb, topRow, padLine(header(), "[F12] Send F12  [Esc] Close "), true);
 
         // Bottom line: action shortcuts, or which keys work after a wrong one
         var hint = menuHint;
@@ -820,21 +879,20 @@ public class ShellStatusBar {
         }
         var actionsLine = new StringBuilder(" ");
         var offered = leave;
-        if (menuActions.isEmpty() && offered == null) {
-            actionsLine.append("No actions available");
-        } else {
-            // First, so a narrow terminal cuts a tool's action short and never this entry,
-            // whose last words say whether the shell survives
-            if (offered != null) {
-                actionsLine.append("[").append(ShellMenu.LEAVE_KEY).append("] ").append(offered.label()).append("  ");
-            }
-            for (var action : menuActions) {
-                var shortcut = action.shortcut();
-                if (shortcut.isPresent()) {
-                    actionsLine.append("[").append(shortcut.get()).append("] ").append(action.label()).append("  ");
-                }
+        // First, so a narrow terminal cuts a tool's action short and never this entry,
+        // whose last words say whether the shell survives
+        if (offered != null) {
+            actionsLine.append("[").append(ShellMenu.LEAVE_KEY).append("] ").append(offered.label()).append("  ");
+        }
+        for (var action : menuActions) {
+            var shortcut = action.shortcut();
+            if (shortcut.isPresent()) {
+                actionsLine.append("[").append(shortcut.get()).append("] ").append(action.label()).append("  ");
             }
         }
+        // Last, so the actions a template chose to offer keep the room on a narrow terminal
+        actionsLine.append("[").append(ShellMenu.RESET_KEY).append("] Reset terminal  ");
+        actionsLine.append("[").append(ShellMenu.COPY_KEY).append("] Copy name");
         appendLine(sb, bottomRow, actionsLine.toString(), true);
     }
 

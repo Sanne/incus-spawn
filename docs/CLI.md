@@ -355,7 +355,17 @@ It reads Detach when the shell is in a zmx or tmux session, which keeps running.
 Otherwise it reads Disconnect, since the shell ends with whatever runs in it.
 A tmux you started by hand also reads Disconnect, since isx cannot see it.
 
-F12 belongs to the menu, so a program in the instance that binds the plain key no longer receives it.
+The menu's `r` resets the terminal after a program exited and left it broken, such as with the mouse still reporting, its full screen still up or the cursor hidden.
+The session stays open.
+It resets the terminal on the host only: when typing shows nothing, type `stty sane` and press Enter.
+
+In a tmux session, detach and attach again instead, since `r` moves tmux's screen away until tmux redraws.
+
+The menu's `c` copies the instance's name to your clipboard, for pasting into an isx command or `ssh` in another terminal.
+It needs an OSC 52-capable terminal, and isx cannot tell whether yours accepted it.
+
+F12 belongs to the menu.
+To send F12 to a program in the instance, press it twice: the second press closes the menu and goes to the program.
 
 ## `isx start`
 
