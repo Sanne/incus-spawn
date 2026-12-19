@@ -3,13 +3,18 @@ package dev.incusspawn.tui;
 import dev.incusspawn.command.BaseImageAge;
 import dev.incusspawn.command.InstanceListing.InstanceInfo;
 import dev.incusspawn.config.AccountUsage;
+import dev.incusspawn.config.BuildSource;
+import dev.incusspawn.incus.IncusClient;
+import dev.incusspawn.mcp.McpStanding;
 import dev.tamboui.tui.event.KeyCode;
 import dev.tamboui.tui.event.KeyEvent;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** The F3 instance details on their own: which keys they keep, which they hand back, and how they look. */
@@ -177,7 +182,7 @@ class InstanceDetailViewTest {
             motion.beginFrame();
             TuiSnapshot.render(80, 30, f -> view.render(f, f.area(), instance(), List.of(), List.of(), null, null,
                     List.of(), null));
-            org.junit.jupiter.api.Assertions.assertFalse(motion.moving(),
+            assertFalse(motion.moving(),
                     "an idle detail view should not keep the spinner animation running");
 
             view.merging = 1;
@@ -221,30 +226,30 @@ class InstanceDetailViewTest {
 
     @Test
     void hintsNewShellOnlyWhenTheInstanceAutoAttachesAndFitsBesideJoinTask() {
-        var zmxAutoAttach = new dev.incusspawn.config.BuildSource(
-                java.util.Map.of(), java.util.Map.of(),
-                java.util.Map.of("zmx", new dev.incusspawn.config.BuildSource.ToolInstance(
-                        "zmx", java.util.Map.of("auto_attach", "true"))),
-                java.util.Map.of()).toJson();
-        var zmxNoAttach = new dev.incusspawn.config.BuildSource(
-                java.util.Map.of(), java.util.Map.of(),
-                java.util.Map.of("zmx", new dev.incusspawn.config.BuildSource.ToolInstance(
-                        "zmx", java.util.Map.of("auto_attach", "false"))),
-                java.util.Map.of()).toJson();
-        var tmuxAutoAttach = new dev.incusspawn.config.BuildSource(
-                java.util.Map.of(), java.util.Map.of(),
-                java.util.Map.of("tmux", new dev.incusspawn.config.BuildSource.ToolInstance(
-                        "tmux", java.util.Map.of("auto_attach", "true"))),
-                java.util.Map.of()).toJson();
-        assertTrue(dev.incusspawn.incus.IncusClient.ShellPrep.autoAttachesSession(tmuxAutoAttach));
+        var zmxAutoAttach = new BuildSource(
+                Map.of(), Map.of(),
+                Map.of("zmx", new BuildSource.ToolInstance(
+                        "zmx", Map.of("auto_attach", "true"))),
+                Map.of()).toJson();
+        var zmxNoAttach = new BuildSource(
+                Map.of(), Map.of(),
+                Map.of("zmx", new BuildSource.ToolInstance(
+                        "zmx", Map.of("auto_attach", "false"))),
+                Map.of()).toJson();
+        var tmuxAutoAttach = new BuildSource(
+                Map.of(), Map.of(),
+                Map.of("tmux", new BuildSource.ToolInstance(
+                        "tmux", Map.of("auto_attach", "true"))),
+                Map.of()).toJson();
+        assertTrue(IncusClient.ShellPrep.autoAttachesSession(tmuxAutoAttach));
         var withZmx = new InstanceInfo("dev-1", "Running", "default", "default", "",
                 "container", "tpl-dev", "4", "8GiB", "20GiB", "10.0.0.5", "", "x86_64",
                 "", "", "instance", zmxAutoAttach, "", "", -1, -1, "", false, null, false, null);
         var withoutAutoAttach = new InstanceInfo("dev-1", "Running", "default", "default", "",
                 "container", "tpl-dev", "4", "8GiB", "20GiB", "10.0.0.5", "", "x86_64",
                 "", "", "instance", zmxNoAttach, "", "", -1, -1, "", false, null, false, null);
-        var mcp = new dev.incusspawn.mcp.McpStanding(
-                dev.incusspawn.mcp.McpStanding.State.HELD, "alice", null, null, null, null, null);
+        var mcp = new McpStanding(
+                McpStanding.State.HELD, "alice", null, null, null, null, null);
         var mcpWithZmx = new InstanceInfo("dev-1", "Running", "default", "default", "",
                 "container", "tpl-dev", "4", "8GiB", "20GiB", "10.0.0.5", "", "x86_64",
                 "", "", "instance", zmxAutoAttach, "", "", -1, -1, "", false, mcp, false, null);
@@ -260,7 +265,7 @@ class InstanceDetailViewTest {
 
         var plainText = TuiSnapshot.toText(TuiSnapshot.render(80, 24,
                 f -> view().render(f, f.area(), withoutAutoAttach, List.of(), List.of(), null, null, List.of(), null)));
-        org.junit.jupiter.api.Assertions.assertFalse(plainText.contains("n New shell"), plainText);
+        assertFalse(plainText.contains("n New shell"), plainText);
 
         var narrowMcp = TuiSnapshot.toText(TuiSnapshot.render(80, 24,
                 f -> view().render(f, f.area(), mcpWithZmx, List.of(), List.of(), null, null, List.of(), null)));

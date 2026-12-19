@@ -53,7 +53,7 @@ Both settings go in every tmux between the agent and your terminal, on the host 
 Press `n` on the instance in the TUI to open a separate shell session.
 From the command line, pass `--session <name>` to `isx shell` for another persistent session, or `--no-attach` for a plain login shell.
 
-Templates with zmx or tmux auto-attach every plain `isx shell` and TUI Shell (F2) to the same session, named `isx`.
+Templates that auto-attach zmx or tmux send every plain `isx shell` and TUI Shell (F2) to the same session, named `isx`.
 Sharing that session keeps your agent and terminal alive across disconnects, and makes a second terminal mirror the first screen.
 See [`isx shell`](CLI.md#isx-shell) and [Terminal Session Persistence (zmx)](TOOLS.md#terminal-session-persistence-zmx) for the session options.
 

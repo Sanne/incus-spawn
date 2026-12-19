@@ -360,6 +360,7 @@ A name is held to `ShellSession.NAME` (1 to 32 of `[A-Za-z0-9_-]`, never a leadi
 Alternatives: only `--no-attach` loses persistence, the reason zmx is installed; a host-chosen name needs a second path where the host cannot see the sockets (macOS, tmux); Ctrl or Alt+F2 are unreliable across terminals, while `n` already means "new" on a template row.
 In the TUI, the instance context line and F3 details hint `n New shell` only when `IncusClient.ShellPrep.autoAttachesSession` reads zmx or tmux auto-attach from the instance's `BuildSource` stamp, since without auto-attach F2 already opens an independent shell and 80-column screens have no room for a redundant hint.
 F3 still handles `n` on every instance, and drops only the `n` hint when it would clip `F3/Esc Close` on a narrow terminal.
+The context line likewise drops its `n` hint when it would push `Space Mark` past the screen's width, since at 80 columns that line is the only place Space is hinted.
 `AboutModal` lists `n` right under `F2/2` for a new shell session and again below for `On Templates: new template…`, matching how `p` lists its two contexts.
 
 **Ctrl+Z in an action leaves a shell that `fg` resumes it from** (#2333).

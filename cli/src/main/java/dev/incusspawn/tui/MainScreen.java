@@ -1,5 +1,6 @@
 package dev.incusspawn.tui;
 
+import dev.incusspawn.incus.IncusClient;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.util.OutputFormat;
 import dev.tamboui.buffer.Buffer;
@@ -24,6 +25,7 @@ import dev.tamboui.widgets.scrollbar.ScrollbarState;
 import dev.tamboui.widgets.table.TableState;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.regex.Pattern;
 import java.util.stream.IntStream;
 import static dev.incusspawn.tui.UsageFormat.gibShort;
@@ -913,14 +915,14 @@ final class MainScreen {
         var zone = tui.overviewZone;
         var preview = cachedPreview;
         if (preview == null
-                || !java.util.Objects.equals(cachedPreviewInstance, selected)
+                || !Objects.equals(cachedPreviewInstance, selected)
                 || cachedPreviewLog != log
                 || cachedPreviewReading != reading
                 || cachedPreviewAwaits != awaits
                 || cachedPreviewMerging != merging
                 || cachedPreviewWidth != area.width()
                 || cachedPreviewEpochSecond != epochSecond
-                || !java.util.Objects.equals(cachedPreviewZone, zone)) {
+                || !Objects.equals(cachedPreviewZone, zone)) {
             var subject = new WorkPreview.Subject(selected, tui.stateGlyph(selected), stateWord(selected),
                     log == null ? null : OverviewCommand.effortOf(log, selected), reading, awaits,
                     merging, Motion.SPINNER_STILL, now, zone);
@@ -1281,7 +1283,7 @@ final class MainScreen {
         items.add(makeKey("F9", "Actions", !hasActions));
         items.add(makeKey("F10", "Quit", false));
 
-        var contextLine = buildContextLine(template, selected, onTemplates);
+        var contextLine = buildContextLine(template, selected, onTemplates, contextTextWidth(area.width()));
 
         // The rule that ends the last panel, where the layout left a row for it
         if (area.height() > (hasStatus ? 3 : 2)) {
@@ -1348,6 +1350,10 @@ final class MainScreen {
     }
 
     Line buildContextLine(TemplateInfo template, InstanceInfo instance, boolean onTemplates) {
+        return buildContextLine(template, instance, onTemplates, Integer.MAX_VALUE);
+    }
+
+    Line buildContextLine(TemplateInfo template, InstanceInfo instance, boolean onTemplates, int width) {
         var bg = tui.theme.contextBg();
         if (onTemplates && template != null) {
             var spans = new ArrayList<Span>();
@@ -1412,7 +1418,9 @@ final class MainScreen {
             }
             // Only an instance whose F2 Shell auto-attaches to zmx or tmux mirrors the shared session,
             // so only there does n differ from F2 (#2059).
+            int newShellAt = -1;
             if (autoAttachesSession(instance.buildSourceJson())) {
+                newShellAt = spans.size();
                 spans.add(Span.styled("  n", Style.EMPTY.bold().fg(tui.theme.contextAccentFg()).bg(bg)));
                 spans.add(Span.styled(" New shell", Style.EMPTY.fg(tui.theme.contextSecondaryFg()).bg(bg)));
             }
@@ -1422,16 +1430,21 @@ final class MainScreen {
                 spans.add(Span.styled(tui.previewDrawn() ? " Hide preview" : " Preview",
                         Style.EMPTY.fg(tui.theme.contextSecondaryFg()).bg(bg)));
             }
+            int markEnd = spans.size() + 2;
             addMarkHints(spans, tui.markedInstances().size(), bg);
+            // At 80 columns the key bar has no room for Space, so n gives way rather than push it off
+            if (newShellAt >= 0 && spans.subList(0, markEnd).stream().mapToInt(Span::width).sum() > width) {
+                spans.subList(newShellAt, newShellAt + 2).clear();
+            }
             return Line.from(spans);
         }
         return Line.styled("", Style.EMPTY);
     }
 
     private boolean autoAttachesSession(String buildSourceJson) {
-        if (java.util.Objects.equals(buildSourceJson, lastAutoAttachJson)) return lastAutoAttach;
+        if (Objects.equals(buildSourceJson, lastAutoAttachJson)) return lastAutoAttach;
         lastAutoAttachJson = buildSourceJson;
-        lastAutoAttach = dev.incusspawn.incus.IncusClient.ShellPrep.autoAttachesSession(buildSourceJson);
+        lastAutoAttach = IncusClient.ShellPrep.autoAttachesSession(buildSourceJson);
         return lastAutoAttach;
     }
 
@@ -1451,31 +1464,45 @@ final class MainScreen {
         fillBackground(frame, area, tui.theme.contextBg());
 
         // Reserve right side for background tasks if any exist
-        var tasks = tui.backgroundTasks.getActiveTasks();
-        if (!tasks.isEmpty()) {
-            var running = new ArrayList<dev.incusspawn.tui.BackgroundTask>();
-            var completed = new ArrayList<dev.incusspawn.tui.BackgroundTask.Completed>();
-            for (var task : tasks) {
-                if (task.status() == dev.incusspawn.tui.BackgroundTask.TaskStatus.RUNNING) {
-                    running.add(task);
-                } else if (task instanceof dev.incusspawn.tui.BackgroundTask.Completed c) {
-                    completed.add(c);
-                }
-            }
-            // Estimate width needed for background tasks
-            int taskWidth = estimateBackgroundTaskWidth(running, completed);
-            if (taskWidth > 0 && area.width() > 30) {
-                int allocatedWidth = Math.min(taskWidth, area.width() / 2);
-                var parts = Layout.horizontal()
-                        .constraints(Constraint.fill(), Constraint.length(allocatedWidth))
-                        .split(area);
-                frame.renderWidget(Paragraph.from(line), parts.get(0));
-                renderBackgroundTasksInline(frame, parts.get(1), running, completed);
-                return;
-            }
+        var tasks = tasksPartition();
+        int allocatedWidth = backgroundTaskWidth(tasks, area.width());
+        if (allocatedWidth > 0) {
+            var parts = Layout.horizontal()
+                    .constraints(Constraint.fill(), Constraint.length(allocatedWidth))
+                    .split(area);
+            frame.renderWidget(Paragraph.from(line), parts.get(0));
+            renderBackgroundTasksInline(frame, parts.get(1), tasks.running(), tasks.completed());
+            return;
         }
 
         frame.renderWidget(Paragraph.from(line), area);
+    }
+
+    private record TaskPartition(List<dev.incusspawn.tui.BackgroundTask> running,
+                                 List<dev.incusspawn.tui.BackgroundTask.Completed> completed) {}
+
+    private TaskPartition tasksPartition() {
+        var running = new ArrayList<dev.incusspawn.tui.BackgroundTask>();
+        var completed = new ArrayList<dev.incusspawn.tui.BackgroundTask.Completed>();
+        for (var task : tui.backgroundTasks.getActiveTasks()) {
+            if (task.status() == dev.incusspawn.tui.BackgroundTask.TaskStatus.RUNNING) {
+                running.add(task);
+            } else if (task instanceof dev.incusspawn.tui.BackgroundTask.Completed c) {
+                completed.add(c);
+            }
+        }
+        return new TaskPartition(running, completed);
+    }
+
+    /** The columns the background tasks take at the right of a context line {@code width} wide, 0 for none. */
+    private int backgroundTaskWidth(TaskPartition tasks, int width) {
+        int taskWidth = estimateBackgroundTaskWidth(tasks.running(), tasks.completed());
+        return taskWidth > 0 && width > 30 ? Math.min(taskWidth, width / 2) : 0;
+    }
+
+    /** What the context line's own text has of {@code width}, once the background tasks took theirs. */
+    private int contextTextWidth(int width) {
+        return width - backgroundTaskWidth(tasksPartition(), width);
     }
 
     private int estimateBackgroundTaskWidth(List<dev.incusspawn.tui.BackgroundTask> running,
