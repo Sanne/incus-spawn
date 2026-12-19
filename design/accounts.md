@@ -757,9 +757,9 @@ In the TUI's AI Help, the failure shows `a` to ask the next account with the sam
 With no other account, `a` closes the dialog for the same menu (`ADD_AI_HELP_ACCOUNT` with the failed accounts, `AskCommand.answeringInstead`), and on return the account added is asked the question at once (`HelpChatModal.askAgain`).
 `isx ask` and `--explain` run the offer under `withStdoutOnStderr`, so stdout still holds only the answer; the TUI lends the terminal to it as a pending action (`ADD_AI_HELP_ACCOUNT`) and opens AI Help on return once an account answers.
 When none was added, the offer ends with one error, which the TUI's log keeps, and the TUI waits for Enter before it draws over the offer's last lines.
-**A Gemini API key** answers through `streamGenerateContent` at `generativelanguage.googleapis.com`, the documentation as its `systemInstruction`, its thinking at `thinkingLevel: LOW` like Claude's effort and its thought parts not shown (`AiHelpClient.processGeminiStream`).
+**A Gemini API key** answers through `streamGenerateContent` at `generativelanguage.googleapis.com`, the documentation as its `systemInstruction`, its thinking at `thinkingLevel: MEDIUM` (`LOW` for `checkKey`) like Claude's and OpenAI's effort and its thought parts not shown (`AiHelpClient.processGeminiStream`).
 Gemini caches a repeated prefix by itself and reports what it read as `cachedContentTokenCount`, as OpenAI does.
-Its model is `ai-help-gemini` in `models.yaml`, a Flash model, the kind priced for a help answer.
+Its model is `ai-help-gemini` in `models.yaml`, Gemini Helium, which steps up to the Gemini 4 workhorse family at the same standard price as Flash while keeping free-tier keys usable; Neon and Carbon have no free tier.
 This is the one place isx calls a model API on its own behalf; everywhere else (`ProxyCredentials`, `ClaudeSetup`, `PiSetup`) credentials are only forwarded into instances.
 Because providers answer errors with varying usefulness, `describeError()` reports the HTTP status, the error `type` and the `request_id` alongside the message.
 A stream that ends in a refusal, at `max_tokens` or at the context window reads like a finished answer, so `processStream()` returns a note saying which (`StreamEnd`).
@@ -779,14 +779,15 @@ That list leaves out a project's `.incus-spawn/tools/` because the flag is named
 A project's templates' names, descriptions and tool lists do go in, through `ImageDef.loadAll`: the flag asks for templates, all of them (#1454).
 Both lines follow from what the flag names, not from how far a layer is trusted: the help assistant has no tools, so a project's text in its prompt cannot act; it can shape an answer, commands and links included, which the user still reads before acting on it.
 `HelpContext.definitions()` is built once per opening of the dialog, so the size shown is exactly what gets sent.
-**Prompt caching:** every question carries the whole README, the `docs/` pages, DESIGN.md and its `design/` pages (~990 KB, the bulk of the cost; kept because answers are markedly less complete without the design rationale).
+**Prompt caching:** every question carries the whole README, the `docs/` pages, DESIGN.md and its `design/` pages (~2.1 MB, more than double the ~990 KB measured on #1675; kept because answers are markedly less complete without the design rationale, and a fixed two-step retriever still missed sections in blind A/B testing and falsely reported them absent).
 So `HelpContext.systemBlocks()` returns the prompt as two blocks -- the fixed documentation, then the attached definitions -- and `AiHelpClient.cachedSystem()` puts a 5-minute `cache_control` breakpoint on each for Anthropic and Vertex.
 A follow-up question within five minutes then reads the documentation from the cache at 0.05x the input price (the first question pays 1.25x to write it; OpenAI caches the same stable prefix without being asked).
 Both Claude targets pin `claude-sonnet-5-5`, whose cache reads cost half Sonnet 5's at the same input and output prices (#1675).
-Both also ask at `output_config.effort: low` (`AiHelpClient.EFFORT`): at its default, `high`, Sonnet 5.5 thinks before every answer.
-Measured on #1675, `low` reached the first text in 2.6 s at the median, against 7.4 s at the default and 2.8 s for Haiku 5.5.
-Its answers stayed about as accurate as at the default, while Haiku invented a claim in most of its answers.
 The Claude API and Vertex name it alike, but each has its own constant because the two have diverged before.
+Every provider asks at effort `medium` (`AiHelpClient.EFFORT`): Claude's `output_config.effort`, OpenAI's `reasoning_effort` (with `ai-help-openai` bumped from `gpt-6-luna` to `gpt-6-sol`), and Gemini's `thinkingLevel`.
+On #1675, `low` reached the first text on Sonnet 5.5 in 2.6 s at the median against 7.4 s at `high` when the bundled docs were half their current size.
+As the prompt passed 2 MB, raising effort to `medium` and moving OpenAI to `gpt-6-sol` traded a bit of thinking time and token cost for fewer omissions and broken citations (measured on OpenAI: `gpt-6-sol` at `medium` was both more complete and faster than `gpt-6-luna`, at 4.2 s warm median TTFT against 7.0 s).
+Opus and Carbon were left out because a cold one-shot write over the full bundle would cost several times as much per question.
 Caches are scoped per model, so a change of pin pays one fresh write.
 The attachment has its own breakpoint so ticking it still reuses the cached documentation, and its content is sorted so it is byte-identical between questions.
 Anything that varies per request must never enter the first block: a single changed byte turns every question back into a full-price write, and nothing fails -- the bill just rises.
