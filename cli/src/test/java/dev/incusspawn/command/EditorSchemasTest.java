@@ -129,6 +129,7 @@ class EditorSchemasTest {
         assertEquals(privateSet(HostRoutes.class, "KEYS"), keysOf(config.path("host-routes").path("additionalProperties")));
         assertEquals(privateSet(Drivers.class, "KEYS"), keysOf(config.path("drivers").path("additionalProperties")));
         assertEquals(privateSet(WorkshopConfig.class, "KEYS"), keysOf(config.path("workshop")));
+        assertEquals(privateSet(dev.incusspawn.config.HostWriteTuning.class, "KEYS"), keysOf(config.path("host-write-tuning")));
         assertEquals(privateSet(McpConfig.class, "HOST_TOOL_KEYS"),
                 keysOf(mcp.path("host-tools").path("additionalProperties")));
     }
@@ -302,6 +303,7 @@ class EditorSchemasTest {
                 drivers: {orca: {destroy: true}}
                 host-ca: {propagate: true}
                 workshop: {templates-dir: "~/incus-spawn-templates/images"}
+                host-write-tuning: {offer: false}
                 artifactory: {token: x}
                 """));
         assertFalse(errors(config, "workshop: {unknown-key: \"x\"}\n").isEmpty(), "an unknown workshop key is flagged");
