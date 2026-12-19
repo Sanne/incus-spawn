@@ -45,7 +45,8 @@ Modules: `common` (shared code), `cli` (the `isx` binary), `proxy` (the `isx-pro
 - A test waits through `Eventually`, never a loop of its own that sleeps (`PollingLoopGateTest`).
 - Never write a model ID in source; it is declared in `common/src/main/resources/models.yaml`.
 - Base-image and tool checksums are taken from the publisher, never from a build log or another PR.
-- Latency on the branch, start and shell path is never noise.
+- Latency on the path from `isx branch` to typing in the agent is never noise.
+  Work the start or the agent's first screen does not need runs beside the start or after it, never in sequence before it.
 - Project-local `.incus-spawn/` definitions are untrusted.
 - The project spans several repositories (images, templates, Homebrew, apt); a fix that belongs in one opens its PR there.
 
