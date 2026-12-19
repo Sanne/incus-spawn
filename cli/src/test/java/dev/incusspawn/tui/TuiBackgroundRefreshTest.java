@@ -443,23 +443,7 @@ class TuiBackgroundRefreshTest {
      */
     @Test
     void theAccountsDialogChecksAChangeOffTheUiThread() throws Exception {
-        var config = dev.incusspawn.Environment.configDir().resolve("config.yaml");
-        java.nio.file.Files.createDirectories(config.getParent());
-        java.nio.file.Files.writeString(config, """
-                claude:
-                  accounts:
-                    oauth:
-                      type: oauth
-                      oauthToken: "sk-ant-oat01-test"
-                    api:
-                      type: api-key
-                      apiKey: "sk-ant-api03-test"
-                  default: oauth
-                """);
-        var daemon = new FakeIncusDaemon()
-                .instance("ws", "container", "Stopped", Map.of(
-                        Metadata.TYPE, "branch", Metadata.PARENT, "tpl-minimal", Metadata.PROFILE, "tpl-minimal",
-                        Metadata.ACCOUNT_IDENTITY_PREFIX + "claude", "oauth"));
+        var daemon = oauthBuiltInstanceWithAnApiKeyAccount();
         var reads = new ArrayList<Runnable>();
         var tui = openTui(daemon, new ArrayList<>(), false);
         tui.dialogReader = reads::add;
@@ -493,5 +477,48 @@ class TuiBackgroundRefreshTest {
         reads.removeFirst().run();
         tui.handleEvent(TickEvent.of(3), runner);
         assertEquals(Tui.Mode.BROWSE, tui.mode());
+    }
+
+    /**
+     * The same check with a reader that runs it in place, as most TUI tests' does: it still counts
+     * as off the UI thread, so the refusal is shown and the test is not failed for a read the
+     * person's TUI makes in the background (#3359).
+     */
+    @Test
+    void theAccountsCheckRunInPlaceIsStillOffTheUiThread() throws Exception {
+        var daemon = oauthBuiltInstanceWithAnApiKeyAccount();
+        var tui = openTui(daemon, new ArrayList<>(), false);
+        tui.dialogReader = Runnable::run;
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.TAB), runner);
+        tui.handleEvent(KeyEvent.ofChar('a'), runner);
+        assertEquals(Tui.Mode.ACCOUNTS, tui.mode());
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.RIGHT), runner);
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.RIGHT), runner);
+        tui.handleEvent(KeyEvent.ofKey(KeyCode.ENTER), runner);
+        tui.handleEvent(TickEvent.of(1), runner);
+        assertEquals(Tui.Mode.ACCOUNTS, tui.mode(), "a refusal is shown in the dialog");
+        var screen = TuiSnapshot.toText(TuiSnapshot.render(100, 24, tui::render));
+        assertTrue(screen.contains("was built for claude 'oauth'"), screen);
+    }
+
+    /** An instance built on the OAuth account, and a config.yaml that also holds an API key account. */
+    private static FakeIncusDaemon oauthBuiltInstanceWithAnApiKeyAccount() throws java.io.IOException {
+        var config = dev.incusspawn.Environment.configDir().resolve("config.yaml");
+        java.nio.file.Files.createDirectories(config.getParent());
+        java.nio.file.Files.writeString(config, """
+                claude:
+                  accounts:
+                    oauth:
+                      type: oauth
+                      oauthToken: "sk-ant-oat01-test"
+                    api:
+                      type: api-key
+                      apiKey: "sk-ant-api03-test"
+                  default: oauth
+                """);
+        return new FakeIncusDaemon()
+                .instance("ws", "container", "Stopped", Map.of(
+                        Metadata.TYPE, "branch", Metadata.PARENT, "tpl-minimal", Metadata.PROFILE, "tpl-minimal",
+                        Metadata.ACCOUNT_IDENTITY_PREFIX + "claude", "oauth"));
     }
 }

@@ -89,7 +89,8 @@ class IncusApi {
 
     /** Test seam: the exec drain's clock, so a test can time a fake's output by the drain's polls. */
     IncusApi(IncusTransport transport, long pingIntervalMs, DrainClock drainClock) {
-        this.transport = transport;
+        // A test's TUI fails a request its UI thread makes; the shipped binaries pass it through (#3359)
+        this.transport = UiThreadCheckedTransport.around(transport);
         this.pingIntervalMs = pingIntervalMs;
         this.drainClock = drainClock;
     }

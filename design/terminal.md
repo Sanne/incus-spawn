@@ -473,6 +473,19 @@ A light refresh merges and rebuilds every row even when the listing did not chan
 That costs well under a millisecond on the UI thread, at most once a second, so it is not skipped (docs/dev/PERFORMANCE-NOTES.md "A light refresh of an unchanged listing").
 What this gives up: about half a megabyte of short-lived allocation per refresh with sixty instances.
 
+**Nothing on the UI thread blocks, and the tests check it** (#3359).
+A key or a tick that waits on Incus, a process or `config.yaml` freezes the whole TUI while Incus is slow or wedged, and the tests' Incus answers at once, so no test noticed.
+So the TUI marks the thread doing its work: `UiThread.within` wraps each `handleEvent` and `render` call, from the runner or from a test.
+Each seam that blocks checks the mark once: `IncusApi`'s transport (every Incus request), `Subprocess` and `GuestExec` (host and guest processes), and `SpawnConfig.loadStrict`.
+On a marked thread the check throws, naming the seam and the call, and keeps what it threw, so `UiThreadReachedExtension` fails the cli test even when a key handler caught it.
+The executors the tests swap to run a read in place (`fullReloadRunner`, `dialogReader`, `BackgroundTaskManager`'s and the like) run their task through `UiThread.leaving`, so a read that is off the UI thread for a person counts as off it in a test too.
+A place that blocks on purpose, or has not been moved off yet, says why through `UiThread.allowBlocking`.
+The check is on only in a test JVM, which surefire's `isx.test.ui-thread-check` property turns on.
+In the shipped binaries `UiThread.CHECKED` is false, and the native image folds every check away.
+What this gives up: it finds only what a test presses, so an untested key that reads Incus still freezes.
+Plain file reads are not checked, since the tick reads small local files that cost well under a millisecond.
+A production watchdog that logs a slow tick's stack would catch what no test reaches, and was left for later.
+
 **Races are closed at the point of action.**
 No refresh latency makes "the list is current" true at the instant a key is pressed, so actions re-check existence immediately before running and report "no longer exists" in the TUI instead of an Incus error.
 While the subscription is up and every received event has been applied, the listing itself answers -- asking Incus on each keypress would let a wedged daemon freeze the UI -- and only otherwise does the check cost one `GET /1.0/instances/<name>`.

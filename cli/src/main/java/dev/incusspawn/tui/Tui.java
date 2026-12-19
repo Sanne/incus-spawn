@@ -41,6 +41,7 @@ import dev.incusspawn.lifecycle.RuntimeSetup;
 import dev.incusspawn.mcp.TaskJoin;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Output;
+import dev.incusspawn.util.UiThread;
 import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.util.Report;
 import dev.incusspawn.proxy.ProxyConfig;
@@ -735,7 +736,7 @@ public class Tui {
         mergingCount = pending.step().sessions();
         mergeAskedAt.put(mergeKey(pending.instance()), overviewClock.get());
         needsRepaint.set(true);
-        overviewMergeExecutor.execute(() -> {
+        overviewMergeExecutor.execute(UiThread.leaving(() -> {
             try {
                 var merged = pending.step().call().get();
                 if (merged != null) publishMerge(name, pending.guest(), merged);
@@ -754,7 +755,7 @@ public class Tui {
                 needsRepaint.set(true);
                 mergePreviewed();
             }
-        });
+        }));
     }
 
     // Storage-pool usage for the top gauge; refreshed in reloadData (not per-frame,
@@ -1362,7 +1363,9 @@ public class Tui {
             tui.draw(frame -> render(frame, tableState));
             CleanCommand.CleanScan cleanScan;
             try {
-                cleanScan = CleanCommand.scanPool(incus);
+                // It draws its progress line first, and then waits on Incus (#3363)
+                cleanScan = UiThread.allowBlocking("the clean's pool scan, under its progress line, not yet moved off: #3363",
+                        () -> CleanCommand.scanPool(incus));
             } catch (Exception e) {
                 progressMessage = null;
                 statusMessage = "Failed to clean the pool: " + e.getMessage();
@@ -1883,6 +1886,14 @@ public class Tui {
     /** Runs what a dialog reads before it opens, off the UI thread; tests swap this to open at once. */
     java.util.concurrent.Executor dialogReader = r -> Thread.ofVirtual().name("tui-dialog-read").start(r);
 
+    /**
+     * Hands a dialog's read to {@link #dialogReader}. It counts as off the UI thread even where a
+     * test's reader runs it in place, as it is for a person (#3359), so every read goes through here.
+     */
+    private void readForDialog(Runnable read) {
+        dialogReader.execute(UiThread.leaving(read));
+    }
+
     /** Bumped by each dialog that reads before it opens: only the latest opens. */
     private long dialogOpenings;
 
@@ -1895,7 +1906,7 @@ public class Tui {
     private <T> void openWhenRead(java.util.function.Supplier<T> read, java.util.function.Consumer<T> open) {
         long opening = ++dialogOpenings;
         var from = mode;
-        dialogReader.execute(() -> {
+        readForDialog(() -> {
             try {
                 var value = read.get();
                 onUiThread.add(() -> {
@@ -2922,7 +2933,8 @@ public class Tui {
         var target = new ActionContext(selected.name(), selected.machineType());
         List<TaskJoin.Entry> tasks;
         try {
-            tasks = TaskJoin.read(incus, selected.name());
+            tasks = UiThread.allowBlocking("Shift+F2's read of the instance's tasks, not yet moved off: #3363",
+                    () -> TaskJoin.read(incus, selected.name()));
         } catch (RuntimeException e) {
             statusMessage = e.getMessage();
             return false;
@@ -2973,7 +2985,8 @@ public class Tui {
                 // Read again: a turn may have started since the picker opened.
                 TaskJoin.Outcome outcome;
                 try {
-                    outcome = TaskJoin.resolve(TaskJoin.read(incus, target.instanceName()), taskPicker.selected().id());
+                    outcome = TaskJoin.resolve(UiThread.allowBlocking("the task picker's fresh read of the tasks, not yet moved off: #3363",
+                            () -> TaskJoin.read(incus, target.instanceName())), taskPicker.selected().id());
                 } catch (RuntimeException e) {
                     statusMessage = e.getMessage();
                     yield true;
@@ -3076,7 +3089,7 @@ public class Tui {
         long read = detailFilesReads.incrementAndGet();
         var name = selected.name();
         boolean coordinator = selected.mcpCaller() && selected.metadata() != null;
-        detailFilesReader.execute(() -> {
+        detailFilesReader.execute(UiThread.leaving(() -> {
             SpawnConfig config = null;
             Map<String, String> stamps = null;
             Map<String, dev.incusspawn.config.ImageDef> trusted = null;
@@ -3113,7 +3126,7 @@ public class Tui {
             pendingDetailFiles.accumulateAndGet(files,
                     (held, now) -> held == null || now.read() > held.read() ? now : held);
             needsRepaint.set(true);
-        });
+        }));
     }
 
     /** Show what the latest read of the details' files gave, when the details still show its instance. */
@@ -3244,7 +3257,7 @@ public class Tui {
         // Read off the UI thread, so a slow Incus never freezes the key (#3354); the dialog stays
         // and says so, and Esc still closes it.
         dialog.setChecking();
-        dialogReader.execute(() -> {
+        readForDialog(() -> {
             AccountsCheck read;
             try {
                 read = new AccountsCheck(SpawnConfig.load(), InstanceLifecycle.readForAccountChange(incus, instance), null);
@@ -3336,7 +3349,7 @@ public class Tui {
     private Optional<java.nio.file.Path> lookForHostRepo(String cloneUrl) {
         long session = templateDetailSession;
         if (templateDetailHostRepoLooking.add(cloneUrl)) {
-            detailFilesReader.execute(() -> {
+            detailFilesReader.execute(UiThread.leaving(() -> {
                 Optional<java.nio.file.Path> found = Optional.empty();
                 try {
                     var config = templateDetailConfig.updateAndGet(held -> held != null ? held : SpawnConfig.load());
@@ -3351,7 +3364,7 @@ public class Tui {
                     onUiThread.add(templateDetail::invalidate);
                     needsRepaint.set(true);
                 }
-            });
+            }));
         }
         var answer = templateDetailHostRepos.get(cloneUrl);
         return answer != null && answer.session() == session ? answer.match() : null;
@@ -3426,12 +3439,17 @@ public class Tui {
 
     /** One frame, as the runner draws it on the instances table's state. */
     void render(dev.tamboui.terminal.Frame frame) {
-        render(frame, instanceTableState);
+        // The UI's work: a test fails when a frame reaches a seam that blocks (#3359)
+        UiThread.within(() -> {
+            render(frame, instanceTableState);
+            return null;
+        });
     }
 
     /** One event, as the runner hands it over; {@code tui} is only asked to quit or draw. */
     boolean handleEvent(Event event, TuiRunner tui) {
-        return handleEvent(event, tui, instanceTableState);
+        // The UI's work: a test fails when a key or a tick reaches a seam that blocks (#3359)
+        return UiThread.within(() -> handleEvent(event, tui, instanceTableState));
     }
 
     Mode mode() {
@@ -4072,7 +4090,7 @@ public class Tui {
         }
         // A watch that finds nothing changed draws nothing
         if (!quiet) needsRepaint.set(true);
-        overviewExecutor.execute(() -> {
+        overviewExecutor.execute(UiThread.leaving(() -> {
             try (var pool = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
                 // The config is for GitHub and the merges alone: neither the log nor a guest waits for it
                 if (why != OverviewRead.WATCH) pool.submit(setup::get);
@@ -4200,7 +4218,7 @@ public class Tui {
             } finally {
                 overviewEnded.accumulateAndGet(read, Math::max);
             }
-        });
+        }));
     }
 
     /**
@@ -4525,7 +4543,7 @@ public class Tui {
         fullReloadAgain = false;
         var request = loader.beginReload();
         fullReloadInFlight.set(true);
-        fullReloadRunner.accept(() -> {
+        fullReloadRunner.accept(UiThread.leaving(() -> {
             FullReload done = null;
             try {
                 done = new FullReload(request.generation(), loader.readReload(request), null);
@@ -4537,7 +4555,7 @@ public class Tui {
                 fullReloadInFlight.set(false);
                 needsRepaint.set(true);
             }
-        });
+        }));
         // A runner that ran it already, as the tests' does, is applied now
         applyFullReload(tableState);
     }
@@ -4721,7 +4739,7 @@ public class Tui {
         liveRefreshInFlight.set(true);
         long generation = dataGeneration;
         var pool = loader.usagePoolName;
-        liveRefreshRunner.accept(() -> {
+        liveRefreshRunner.accept(UiThread.leaving(() -> {
             LiveSnapshot snapshot;
             try {
                 var instances = loader.clearStalePendingOps(loader.collectEntries());
@@ -4736,7 +4754,7 @@ public class Tui {
             pendingLiveSnapshot.set(snapshot);
             liveRefreshInFlight.set(false);
             needsRepaint.set(true);
-        });
+        }));
     }
 
     private void applyLiveSnapshot(LiveSnapshot snapshot, TableState tableState) {
@@ -4812,7 +4830,9 @@ public class Tui {
             exists = liveInstanceNames.contains(name);
         } else {
             try {
-                exists = incus.exists(name);
+                // Only while the event feed is down or off, one existence check (#3363)
+                exists = UiThread.allowBlocking("the existence check while the listing is not current, not yet moved off: #3363",
+                        () -> incus.exists(name));
             } catch (RuntimeException e) {
                 return false;
             }
@@ -4830,7 +4850,8 @@ public class Tui {
         if (names.size() < 2 || listIsCurrent()) return names.stream().anyMatch(this::vanished);
         java.util.Set<String> existing;
         try {
-            existing = incus.instanceNames();
+            existing = UiThread.allowBlocking("the existence check while the listing is not current, not yet moved off: #3363",
+                    incus::instanceNames);
         } catch (RuntimeException e) {
             return false;
         }
@@ -5165,6 +5186,12 @@ public class Tui {
     }
 
     private boolean showProxyErrorIfNeeded(ActionContext target) {
+        // The shell's checks before the TUI lends the terminal still wait on Incus here (#3363)
+        return UiThread.allowBlocking("the shell's pre-start checks, not yet moved off: #3363",
+                () -> proxyErrorShown(target));
+    }
+
+    private boolean proxyErrorShown(ActionContext target) {
         try {
             var networkModeStr = incus.configGet(target.name(), Metadata.NETWORK_MODE);
             if (NetworkMode.AIRGAP.name().equals(networkModeStr)) return false;

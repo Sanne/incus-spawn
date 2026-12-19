@@ -1071,6 +1071,7 @@ public class SpawnConfig extends UnreadableFile {
 
     /** As {@link #load}, but a file that cannot be read or parsed throws instead of reading as empty. */
     public static SpawnConfig loadStrict() throws IOException {
+        dev.incusspawn.util.UiThread.check("a read of config.yaml", "SpawnConfig.load");
         var configFile = file();
         if (HostFile.isAbsent(configFile)) {
             return new SpawnConfig();

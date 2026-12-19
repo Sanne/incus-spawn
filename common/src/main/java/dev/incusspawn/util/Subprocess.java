@@ -504,6 +504,7 @@ public final class Subprocess {
 
         @Override
         public Started start() throws IOException {
+            if (UiThread.CHECKED) UiThread.check("a host process", String.join(" ", cmd));
             var builder = new ProcessBuilder(cmd);
             if (directory != null) builder.directory(directory.toFile());
             builder.environment().putAll(env);
@@ -767,6 +768,7 @@ public final class Subprocess {
             // A session of its own has no controlling terminal: an editor or stty would not find the one it was handed
             if (terminalInput && ownSession) throw new IllegalStateException("a process handed the terminal cannot lead a session of its own");
             if (onIsxExit != null && ownSession) throw new IllegalStateException("isx's exit stops a process in a session of its own by itself");
+            if (UiThread.CHECKED) UiThread.check("a host process", String.join(" ", cmd));
             var builder = new ProcessBuilder(cmd);
             if (directory != null) builder.directory(directory.toFile());
             if (wholeEnv != null) {

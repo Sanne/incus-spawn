@@ -111,6 +111,8 @@
                             <isx.instance-secret-file>${project.build.directory}/no-instance-secret</isx.instance-secret-file>
                             <!-- No test reads or writes the developer's own ~/.config/incus-spawn (#2426, #2433): IsolatedHome and TempHome still swap it per test -->
                             <user.home>${project.build.directory}/test-home</user.home>
+                            <!-- A test's TUI fails when its UI thread reaches Incus, a process or config.yaml (#3359): UiThread -->
+                            <isx.test.ui-thread-check>true</isx.test.ui-thread-check>
                         </systemPropertyVariables>
                         <environmentVariables>
                             <!-- A test JVM is not isx, so GroupContinuation must never re-run it under sg (#2201) -->
