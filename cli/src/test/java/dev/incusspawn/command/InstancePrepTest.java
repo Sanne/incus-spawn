@@ -358,4 +358,30 @@ class InstancePrepTest {
         return daemon.instance(NAME).path("expanded_devices").path("eth0")
                 .path("security.ipv4_filtering").asText();
     }
+
+    /** {@code isx shell} starts the host's route and firewall checks before its proxy health check, so they run beside it (#3377). */
+    @Test
+    void aShellStartsTheHostChecksBeforeTheHealthCheck() {
+        var daemon = new FakeIncusDaemon().instance(NAME, "container", "Running", Map.of(
+                Metadata.PARENT, "dev-template", Metadata.PROFILE, "dev-template"));
+        var order = new ArrayList<String>();
+        try (var checks = org.mockito.Mockito.mockStatic(dev.incusspawn.incus.HostNetworkChecks.class,
+                     org.mockito.Mockito.CALLS_REAL_METHODS);
+             var health = org.mockito.Mockito.mockStatic(dev.incusspawn.proxy.ProxyHealthCheck.class,
+                     org.mockito.Mockito.CALLS_REAL_METHODS)) {
+            checks.when(dev.incusspawn.incus.HostNetworkChecks::start).thenAnswer(call -> {
+                order.add("host checks started");
+                return dev.incusspawn.incus.HostNetworkChecks.NONE;
+            });
+            health.when(() -> dev.incusspawn.proxy.ProxyHealthCheck.checkOrWarn(org.mockito.ArgumentMatchers.any(),
+                            org.mockito.ArgumentMatchers.any()))
+                    .thenAnswer(call -> {
+                        order.add("health check");
+                        return false; // refuses the shell, which ends its preparation here
+                    });
+            assertThrows(InstancePrep.Refused.class,
+                    () -> InstancePrep.prepareWithInstance(daemon.client(), NAME, RecordingOutput.QUIET));
+        }
+        assertEquals(List.of("host checks started", "health check"), order);
+    }
 }
