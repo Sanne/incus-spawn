@@ -162,9 +162,10 @@ public class FlockInstanceLockManager implements InstanceLockManager {
                     try {
                         channel.truncate(0);
                         channel.position(0);
+                        // For a person looking at the file; nothing reads it, and it goes
+                        // with the lock, so it is not synced (about 3 ms under the global lock)
                         channel.write(ByteBuffer.wrap(
                                 (operation + "\n").getBytes(StandardCharsets.UTF_8)));
-                        channel.force(false);
                     } catch (IOException e) {
                         releaseHeld(new HeldLock(channel, fileLock));
                         throw e;
