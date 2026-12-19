@@ -201,6 +201,14 @@
         "propagate": {"enum": [true, false, "true", "false", null], "default": false, "description": "Install the host's own CAs (the anchors directories of Fedora, RHEL, Arch and SUSE, and Debian's /usr/local/share/ca-certificates/) beside the isx CA in every instance, and distrust there what the host's p11-kit blocklist distrusts."}
       }
     },
+    "host-write-tuning": {
+      "type": ["object", "null"],
+      "description": "Whether isx doctor offers to tune how long this Linux host holds unsaved writes in memory. isx doctor writes offer: false when you decline; delete the section to be offered it again.",
+      "additionalProperties": false,
+      "properties": {
+        "offer": {"type": "boolean", "default": true, "description": "false after you declined the offer, so isx doctor does not make it again."}
+      }
+    },
     "workshop": {
       "type": ["object", "null"],
       "description": "Host-side settings for isx workshop template authoring.",

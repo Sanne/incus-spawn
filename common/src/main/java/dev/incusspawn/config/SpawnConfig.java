@@ -49,7 +49,7 @@ public class SpawnConfig extends UnreadableFile {
             "host-path", "host-paths", "repo-paths", "incus-bridge-gateway", "preferred-agent",
             "tui-live-refresh", "disk-hint", "artifact-cache", "git-cache", "git-transfer", "ready-timeouts",
             "host-routes", "exposed-host-ports", "maven-repositories", "confirmed-cache", "maven-mirrors",
-            "drivers", "git-identity", "host-ca", "workshop");
+            "drivers", "git-identity", "host-ca", "workshop", "host-write-tuning");
 
     private ClaudeConfig claude = new ClaudeConfig();
     private GitHubConfig github = new GitHubConfig();
@@ -141,6 +141,11 @@ public class SpawnConfig extends UnreadableFile {
     @JqName("workshop")
     @JqInclude(JqInclude.Include.NON_NULL)
     private Object workshop;
+    // Whether isx doctor still offers the host's write tuning (HostWriteTuning, #3370). Raw like
+    // workshop, so a mistyped section loads and is written back as it was.
+    @JqName("host-write-tuning")
+    @JqInclude(JqInclude.Include.NON_NULL)
+    private Object hostWriteTuning;
 
     /**
      * How a Claude account authenticates. Named for what the credential is, not what isx uses it for.
@@ -774,6 +779,12 @@ public class SpawnConfig extends UnreadableFile {
     /** Sets {@code workshop:}; null clears the section so saving writes nothing. */
     public void useWorkshop(WorkshopConfig config) { this.workshop = config == null ? null : config.toYaml(); }
 
+    /** The {@code host-write-tuning:} section, or its default (offer) when absent or wrong (said through {@code warn}). */
+    public HostWriteTuning hostWriteTuning(java.util.function.Consumer<String> warn) { return HostWriteTuning.of(hostWriteTuning, warn); }
+
+    /** Sets {@code host-write-tuning:}; the default clears the section so saving writes nothing. */
+    public void useHostWriteTuning(HostWriteTuning tuning) { this.hostWriteTuning = tuning.toYaml(); }
+
     /**
      * Whether an {@code mcp:} section is left over from before {@code mcp.yaml} (#1331). It is
      * kept like any unknown key and never read: only for telling the user to move it.
@@ -943,6 +954,7 @@ public class SpawnConfig extends UnreadableFile {
         this.gitIdentity = other.gitIdentity;
         this.hostCa = other.hostCa;
         this.workshop = other.workshop;
+        this.hostWriteTuning = other.hostWriteTuning;
         getExtras().clear();
         getExtras().putAll(other.getExtras());
     }
