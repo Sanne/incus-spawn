@@ -418,7 +418,7 @@ class WorkshopReview {
             var options = new ArrayList<String>();
             options.add("Allow this file");
             var offersFull = tier != ReadTier.FULL;
-            if (offersFull) options.add("Allow every template's file for this session");
+            if (offersFull) options.add("Allow every template and tool file for this session");
             options.add("Deny it");
             var answer = askNumber("May the agent read it?", options, "decide later");
             if (answer <= 0) {
@@ -453,7 +453,7 @@ class WorkshopReview {
                         store.denyRead(id, waiting.kind(), waiting.name());
                     }
                 }
-                BuildOutput.ok("The agent may read every template's file in this session");
+                BuildOutput.ok("The agent may read every template and tool file in this session");
                 return true;
             } else {
                 store.denyRead(id, request.kind(), request.name());

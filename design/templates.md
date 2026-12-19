@@ -1325,7 +1325,7 @@ In return, no unreviewed proposal reaches active host configuration, and an appr
 
 What a workshop agent proposed reaches the host's templates only through `isx workshop review` on the host's terminal (`WorkshopReview`, #3336), never through anything typed inside the instance.
 It shows the session's read requests first, then each staged file in the order it would be written: a new file whole, an edit as a unified diff against the file it replaces (or the built-in a new override copies), and a delete with the definition that takes its place.
-Allowing every template's file raises the session's tier and records only the request shown; the other waiting requests are cleared, since the tier covers them, so a path the person was not shown never enters the allowlist.
+Allowing every template and tool file raises the session's tier and records only the request shown; the other waiting requests are cleared, since the tier covers them, so a path the person was not shown never enters the allowlist.
 Under each file it shows the template's host reach (`TemplateReach`), what the change adds in warning colour, and the check's errors, warnings and missing accounts.
 Every name, summary, reason, path and line of YAML in a session is the agent's text, so it is shown through `TerminalText.line`, one line with its controls made spaces.
 A long line of a file continues on the next line behind the same mark, so the frame never hides its end.
