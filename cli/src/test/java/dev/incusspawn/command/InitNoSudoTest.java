@@ -240,8 +240,8 @@ class InitNoSudoTest {
         });
         assertEquals(List.of(), init.ran);
         // Each step's own note, once: the user IDs', then the firewall's
-        assertEquals(List.of(HostSetup.doneByScript("set up the user IDs of instances"),
-                        HostSetup.doneByScript("set up the firewall for instances")),
+        assertEquals(List.of(HostSetup.doneByScript("set up the user IDs of instances").text(),
+                        HostSetup.doneByScript("set up the firewall for instances").text()),
                 recorded.events().stream().map(RecordingOutput.Event::text)
                         .filter(t -> t != null && t.startsWith("Your script ")).toList());
     }

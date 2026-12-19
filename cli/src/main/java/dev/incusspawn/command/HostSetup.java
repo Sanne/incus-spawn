@@ -20,7 +20,7 @@ import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.HostFile;
 import dev.incusspawn.util.OutputFormat;
 import dev.incusspawn.util.RootFile;
-import dev.incusspawn.util.TerminalLink;
+import dev.incusspawn.util.TerminalText;
 import dev.incusspawn.vm.VmManager;
 import dev.incusspawn.Platform;
 import io.hyperfoil.tools.jjq.value.JqValue;
@@ -37,6 +37,10 @@ import java.util.function.Predicate;
 import static dev.incusspawn.util.BuildOutput.BOLD;
 import static dev.incusspawn.util.BuildOutput.YELLOW;
 import static dev.incusspawn.util.BuildOutput.styled;
+import static dev.incusspawn.util.TerminalText.format;
+import static dev.incusspawn.util.TerminalText.line;
+import static dev.incusspawn.util.TerminalText.lines;
+import static dev.incusspawn.util.TerminalText.literal;
 import static dev.incusspawn.command.BaseCommand.askYesNo;
 
 /**
@@ -168,7 +172,7 @@ class HostSetup {
      * does: a failed refresh only warns, and the install reports its own error if the lists there
      * are will not do.
      */
-    boolean install(String label, List<String> cmd) {
+    boolean install(TerminalText label, List<String> cmd) {
         if (!aptRefreshed && cmd.contains("apt")) {
             aptRefreshed = true;
             if (!BuildOutput.liveStep("Refreshing the package lists", () -> init.runShown(APT_UPDATE) == 0)) {
@@ -184,8 +188,7 @@ class HostSetup {
         var cmd = dependencyCommand(has, missing);
         if (missing.isEmpty() || cmd == null) return;
         // A live step's label does not wrap: the packages alone, so it fits the frame (#2588)
-        var label = "Installing " + String.join(", ", missing);
-        install(label, cmd);
+        install(format("Installing %s", line(String.join(", ", missing))), cmd);
     }
 
     /** What {@link #installDependencies} would install. */
@@ -289,24 +292,24 @@ class HostSetup {
             var installCmd = detectInstallCommand();
             if (installCmd != null && init.firstRun) {
                 // The first run said it installs what the host lacks, and asks nothing here
-                BuildOutput.step("Incus is not installed, so isx installs it with " + installCmd[0] + ".");
+                BuildOutput.step(format("Incus is not installed, so isx installs it with %s.", line(installCmd[0])));
             } else if (installCmd != null) {
                 stepFit("Incus is not installed. isx installs it with " + installCmd[0] + ", starts its service"
                         + " and adds you to the incus-admin group, all with sudo.");
                 BuildOutput.step("To install it yourself instead, press Ctrl+C now and run:");
-                if ("apt".equals(installCmd[0])) BuildOutput.stepNote(String.join(" ", APT_UPDATE));
-                BuildOutput.stepNote("sudo " + String.join(" ", installCmd) + " incus");
+                if ("apt".equals(installCmd[0])) BuildOutput.stepNote(line(String.join(" ", APT_UPDATE)));
+                BuildOutput.stepNote(format("sudo %s incus", line(String.join(" ", installCmd))));
             } else {
                 stepFit("Incus is not installed, and isx did not find a package manager it can install it with"
                         + " (dnf, apt, zypper or pacman).");
                 // The link first, so it does not read as the first command to run
                 BuildOutput.step("Install it as this guide says:");
-                BuildOutput.step(TerminalLink.link("https://linuxcontainers.org/incus/docs/main/installing/"));
+                BuildOutput.step(TerminalText.link("https://linuxcontainers.org/incus/docs/main/installing/"));
                 BuildOutput.step("Once it is installed, run:");
             }
             if (!(installCmd != null && init.firstRun)) {
                 BuildOutput.stepNote("sudo systemctl enable --now incus");
-                BuildOutput.stepNote("sudo usermod -aG incus-admin " + System.getProperty("user.name"));
+                BuildOutput.stepNote(format("sudo usermod -aG incus-admin %s", line(System.getProperty("user.name"))));
                 BuildOutput.step("Then run 'isx init' again.");
             }
 
@@ -324,7 +327,7 @@ class HostSetup {
                 }
             }
 
-            install("Installing Incus", installCommand(init::hostHasCommand, "incus"));
+            install(literal("Installing Incus"), installCommand(init::hostHasCommand, "incus"));
             BuildOutput.liveStep("Starting Incus", () -> init.runShown("sudo", "systemctl", "enable", "--now", "incus") == 0);
             BuildOutput.liveStep("Adding you to the incus-admin group",
                     () -> init.runShown("sudo", "usermod", "-aG", "incus-admin", System.getProperty("user.name")) == 0);
@@ -355,7 +358,7 @@ class HostSetup {
             var groups = init.captureOutput("id", "-nG", System.getProperty("user.name"));
             // captureOutput answers nothing when id could not run: that is not a missing membership
             if (groups.isEmpty()) {
-                BuildOutput.warn(NOT_IN_GROUP_CHECKED, fit("'id -nG' printed nothing. Without the group, isx cannot reach Incus."));
+                BuildOutput.warn(literal(NOT_IN_GROUP_CHECKED), fit("'id -nG' printed nothing. Without the group, isx cannot reach Incus."));
             } else if (!groups.contains("incus-admin")) {
                 if (BuildOutput.liveStep("Adding you to the incus-admin group",
                         () -> init.runShown("sudo", "usermod", "-aG", "incus-admin", System.getProperty("user.name")) == 0)) {
@@ -363,7 +366,7 @@ class HostSetup {
                 }
             }
         } catch (Exception e) {
-            BuildOutput.warn(NOT_IN_GROUP_CHECKED, fit(BaseCommand.failure(e) + ". Without the group, isx cannot reach Incus."));
+            BuildOutput.warn(literal(NOT_IN_GROUP_CHECKED), fit(BaseCommand.failure(e) + ". Without the group, isx cannot reach Incus."));
         }
     }
 
@@ -555,8 +558,8 @@ class HostSetup {
      * What a step's root part says under {@code --no-sudo}, where the script made it (#2074):
      * {@code what} the script did, as the outcome line the step prints with sudo.
      */
-    static String doneByScript(String what) {
-        return "Your script " + what + ".";
+    static TerminalText doneByScript(String what) {
+        return format("Your script %s.", line(what));
     }
 
     void configureFirewall() {
@@ -602,7 +605,7 @@ class HostSetup {
                     return;
                 }
                 BuildOutput.step("isx did not find a firewall, so it installs firewalld.");
-                if (!install("Installing firewalld", cmd)) {
+                if (!install(literal("Installing firewalld"), cmd)) {
                     BuildOutput.warn(networkAtRisk(), fit("firewalld did not install.",
                             "Install firewalld or UFW, then run 'isx init' again."));
                     return;
@@ -633,7 +636,7 @@ class HostSetup {
         }
 
         if (!hasInterface) {
-            if (!BuildOutput.liveStep("Letting " + init.machines() + " through the firewall",
+            if (!BuildOutput.liveStep(format("Letting %s through the firewall", line(init.machines())),
                     () -> runHostQuiet(FWD_TRUST_BRIDGE) == 0)) {
                 BuildOutput.warn(networkAtRisk(),
                         fit("firewalld did not add incusbr0 to its trusted zone, so DNS may fail too. Add it by hand with:",
@@ -645,11 +648,11 @@ class HostSetup {
         }
         boolean ok = true;
         if (!hasMasquerade) {
-            ok &= BuildOutput.liveStep("Enabling NAT, so " + init.machines() + " reach the internet",
+            ok &= BuildOutput.liveStep(format("Enabling NAT, so %s reach the internet", line(init.machines())),
                     () -> ran(FWD_MASQUERADE));
         }
         if (!hasForwardIn || !hasForwardOut) {
-            ok &= BuildOutput.liveStep("Keeping Docker's rules from blocking " + init.machines(), () -> {
+            ok &= BuildOutput.liveStep(format("Keeping Docker's rules from blocking %s", line(init.machines())), () -> {
                 // Both rules, even when the first fails: the step reports what it did
                 boolean added = true;
                 if (!hasForwardIn) {
@@ -708,7 +711,7 @@ class HostSetup {
 
         if (!content.equals(beforeRules)) {
             var written = content;
-            ok &= BuildOutput.liveStep("Adding " + String.join(" and ", adding) + " to UFW before.rules", () -> writeBeforeRules(written));
+            ok &= BuildOutput.liveStep(format("Adding %s to UFW before.rules", line(String.join(" and ", adding))), () -> writeBeforeRules(written));
             var reloadResult = runHostQuiet(UFW_RELOAD);
             if (reloadResult != 0) {
                 BuildOutput.warn(RULES_NOT_LOADED, "Load them with: sudo ufw reload");
@@ -728,22 +731,22 @@ class HostSetup {
 
     /** {@code text} as steps of the setup block, wrapped to its frame. */
     private static void stepFit(String text) {
-        Lines.wrap(text, BLOCK_WIDTH).forEach(BuildOutput::step);
+        for (var each : Lines.wrap(text, BLOCK_WIDTH)) BuildOutput.step(line(each));
     }
 
     /**
      * A warning's details in the setup block: {@code prose} wrapped to the frame, then each of
      * {@code whole} on a line of its own, since a command broken across two lines cannot be copied.
      */
-    private static String[] fit(String prose, String... whole) {
+    private static TerminalText[] fit(String prose, String... whole) {
         var lines = new ArrayList<>(Lines.wrap(prose, BLOCK_WIDTH - 2));
         lines.addAll(List.of(whole));
-        return lines.toArray(String[]::new);
+        return TerminalText.each(lines.toArray(String[]::new));
     }
 
     /** What a firewall that is not set up means for the person. */
-    private String networkAtRisk() {
-        return "Your " + init.machines() + " may not reach the network.";
+    private TerminalText networkAtRisk() {
+        return format("Your %s may not reach the network.", line(init.machines()));
     }
 
     /** The firewall step's one outcome line, the same whether it changed the rules or found them in place. */
@@ -755,10 +758,10 @@ class HostSetup {
     private static final String RULES_NOT_LOADED = "The new firewall rules are not loaded yet.";
 
     private void warnFirewallIncomplete() {
-        warnIncomplete("The firewall is only partly set up.", "Your " + init.machines() + " may not reach the network or DNS.");
+        warnIncomplete(literal("The firewall is only partly set up."), "Your " + init.machines() + " may not reach the network or DNS.");
     }
 
-    private static void warnIncomplete(String what, String consequence) {
+    private static void warnIncomplete(TerminalText what, String consequence) {
         BuildOutput.warn(what, fit(consequence, "Fix the problem above, then run 'isx init' again."));
     }
 
@@ -769,7 +772,7 @@ class HostSetup {
             BuildOutput.warn("isx could not write /etc/ufw/before.rules.");
             return false;
         } catch (java.io.IOException e) {
-            BuildOutput.warn("isx could not write /etc/ufw/before.rules.", fit(BaseCommand.failure(e) + "."));
+            BuildOutput.warn(literal("isx could not write /etc/ufw/before.rules."), fit(BaseCommand.failure(e) + "."));
             return false;
         }
     }
@@ -811,19 +814,19 @@ class HostSetup {
         if (Files.exists(readDir.resolve(NM_CONF_FILE))) return;
         try {
             if (installHostFile(NM_CONF, confFile.toString()) != 0) {
-                BuildOutput.warn("NetworkManager may take over " + init.machines() + "' devices.",
+                BuildOutput.warn(format("NetworkManager may take over %s' devices.", line(init.machines())),
                         fit("isx could not write the settings that keep it off them to " + confFile + "."));
                 return;
             }
             if (runHostQuiet("sudo", "nmcli", "general", "reload") != 0) {
-                BuildOutput.warn("New NetworkManager settings apply at the next reboot.",
+                BuildOutput.warn(literal("New NetworkManager settings apply at the next reboot."),
                         fit("They keep NetworkManager off the network devices of " + init.machines() + ". isx wrote them to "
                                 + confFile + ", but could not reload NetworkManager now."));
             } else {
-                BuildOutput.step("NetworkManager leaves " + init.machines() + "' network devices alone.");
+                BuildOutput.step(format("NetworkManager leaves %s' network devices alone.", line(init.machines())));
             }
         } catch (IOException e) {
-            BuildOutput.warn("NetworkManager may take over " + init.machines() + "' devices.",
+            BuildOutput.warn(format("NetworkManager may take over %s' devices.", line(init.machines())),
                     fit("isx could not write the settings that keep it off them: " + BaseCommand.failure(e) + "."));
         }
     }
@@ -878,15 +881,15 @@ class HostSetup {
                 return;
             }
             if (installHostFile(content, sysctlConf) != 0) {
-                BuildOutput.warn(LIMITS_UNCHANGED, fit("isx could not write " + sysctlConf + "."));
+                BuildOutput.warn(literal(LIMITS_UNCHANGED), fit("isx could not write " + sysctlConf + "."));
             } else if (runHostQuiet("sudo", "sysctl", "-p", sysctlConf) != 0) {
-                BuildOutput.warn("File-watch and perf limits change at the next reboot.",
+                BuildOutput.warn(literal("File-watch and perf limits change at the next reboot."),
                         fit("isx wrote them to " + sysctlConf + ", but could not apply them now."));
             } else {
-                BuildOutput.step(InitCommand.capitalized(init.machines()) + " may watch more files, and use perf.");
+                BuildOutput.step(format("%s may watch more files, and use perf.", line(InitCommand.capitalized(init.machines()))));
             }
         } catch (IOException e) {
-            BuildOutput.warn(LIMITS_UNCHANGED, fit("isx could not write " + sysctlConf + ": " + BaseCommand.failure(e) + "."));
+            BuildOutput.warn(literal(LIMITS_UNCHANGED), fit("isx could not write " + sysctlConf + ": " + BaseCommand.failure(e) + "."));
         }
     }
 
@@ -1021,7 +1024,7 @@ class HostSetup {
     /** On a first run under --no-sudo, which does not ask: where Podman fails in instances, which step asks. */
     private void pointAtNestedContainers() {
         if (!init.firstRun || !asksAboutUserNamespaces()) return;
-        BuildOutput.note("Podman and Docker inside " + init.machines() + " need '" + NESTED_CONTAINERS_COMMAND + "' first.");
+        BuildOutput.note(format("Podman and Docker inside %s need '" + NESTED_CONTAINERS_COMMAND + "' first.", line(init.machines())));
     }
 
     /** Who lifts the restriction for an isx in a container: the kernel's switch is the outermost host's. */
@@ -1099,11 +1102,11 @@ class HostSetup {
     void liftUserNamespaces() {
         try {
             if (installHostFile(USERNS_CONTENT, USERNS_CONF) != 0) {
-                BuildOutput.warn(USERNS_KEPT, fit("isx could not write " + USERNS_CONF + "."));
+                BuildOutput.warn(literal(USERNS_KEPT), fit("isx could not write " + USERNS_CONF + "."));
                 return;
             }
         } catch (IOException e) {
-            BuildOutput.warn(USERNS_KEPT, fit("isx could not write " + USERNS_CONF + ": " + BaseCommand.failure(e) + "."));
+            BuildOutput.warn(literal(USERNS_KEPT), fit("isx could not write " + USERNS_CONF + ": " + BaseCommand.failure(e) + "."));
             return;
         }
         applyUserNamespaces();
@@ -1111,7 +1114,7 @@ class HostSetup {
 
     private void applyUserNamespaces() {
         if (runHostQuiet("sudo", "sysctl", "-p", USERNS_CONF) != 0) {
-            BuildOutput.warn("AppArmor's user namespace restriction is lifted at the next reboot.",
+            BuildOutput.warn(literal("AppArmor's user namespace restriction is lifted at the next reboot."),
                     fit("isx wrote " + USERNS_CONF + ", but could not apply it now."));
             return;
         }
@@ -1182,16 +1185,16 @@ class HostSetup {
                 return;
             }
             if (installHostFile(content, KSM_TMPFILES) != 0) {
-                BuildOutput.warn("Kernel same-page merging stays off.",
+                BuildOutput.warn(literal("Kernel same-page merging stays off."),
                         fit("It saves memory for VMs (KSM). isx could not write " + KSM_TMPFILES + "."));
             } else if (runHostQuiet("sudo", "systemd-tmpfiles", "--create", KSM_TMPFILES) != 0) {
-                BuildOutput.warn("Kernel same-page merging starts at the next reboot.",
+                BuildOutput.warn(literal("Kernel same-page merging starts at the next reboot."),
                         fit("It saves memory for VMs (KSM). isx could not turn it on now."));
             } else {
                 BuildOutput.step("Kernel same-page merging (KSM) is on, to save VM memory.");
             }
         } catch (IOException e) {
-            BuildOutput.warn("Kernel same-page merging stays off.",
+            BuildOutput.warn(literal("Kernel same-page merging stays off."),
                     fit("It saves memory for VMs (KSM). isx could not turn it on: " + BaseCommand.failure(e) + "."));
         }
     }
@@ -1323,7 +1326,7 @@ class HostSetup {
             init.reportCertificateCreated();
         }
         if (!redirected) {
-            warnIncomplete("Some HTTPS does not go to the proxy.", "isx could not send all HTTPS of " + init.machines()
+            warnIncomplete(literal("Some HTTPS does not go to the proxy."), "isx could not send all HTTPS of " + init.machines()
                     + " to the proxy, so the proxy may not add your credentials to it.");
             return;
         }
@@ -1343,11 +1346,11 @@ class HostSetup {
             // Remove stale redirect rule pointing to a previous gateway IP
             var staleIp = FirewalldCheck.extractRedirectGatewayIp(rulesOutput, ProxyConfig.DEFAULT_MITM_PORT);
             if (staleIp != null) {
-                ok &= BuildOutput.liveStep("Removing stale PREROUTING redirect (old gateway " + staleIp + ")",
+                ok &= BuildOutput.liveStep(format("Removing stale PREROUTING redirect (old gateway %s)", line(staleIp)),
                         () -> ran(fwdRedirect("--remove-rule", staleIp)));
             }
             // Every command runs, even after one failed (&, not &&): the step reports what it did
-            ok &= BuildOutput.liveStep("Sending the HTTPS of " + init.machines() + " to the proxy",
+            ok &= BuildOutput.liveStep(format("Sending the HTTPS of %s to the proxy", line(init.machines())),
                     () -> ran(fwdRedirect("--add-rule", gatewayIp))
                             & ran(fwdRedirect("--remove-rule", null))
                             & ran(FWD_RELOAD));
@@ -1483,7 +1486,7 @@ class HostSetup {
     /** Whether the PREROUTING redirect was written and applied. */
     boolean configureMitmProxyUfw(String gatewayIp, String beforeRules) {
         if (beforeRules.isEmpty()) {
-            BuildOutput.warn("The HTTPS of " + init.machines() + " may not go to the proxy.",
+            BuildOutput.warn(format("The HTTPS of %s may not go to the proxy.", line(init.machines())),
                     fit("isx could not read /etc/ufw/before.rules, so it did not add the redirect there."));
             return false;
         }
@@ -1495,14 +1498,14 @@ class HostSetup {
         } else {
             var staleIp = UfwCheck.extractRedirectGatewayIp(beforeRules, ProxyConfig.DEFAULT_MITM_PORT);
             if (staleIp != null) {
-                BuildOutput.note("Replacing the stale PREROUTING redirect (old gateway " + staleIp + ")");
+                BuildOutput.note(format("Replacing the stale PREROUTING redirect (old gateway %s)", line(staleIp)));
             }
             var subnet = CidrUtils.deriveSubnet(gatewayIp);
             var natBlock = UfwCheck.generateNatBlock(gatewayIp, subnet,
                     ProxyConfig.CONTAINER_FACING_PORT, ProxyConfig.DEFAULT_MITM_PORT);
             var content = UfwCheck.insertNatBlock(beforeRules, natBlock);
             // The reload runs even when the write failed (&, not &&)
-            return BuildOutput.liveStep("Sending the HTTPS of " + init.machines() + " to the proxy",
+            return BuildOutput.liveStep(format("Sending the HTTPS of %s to the proxy", line(init.machines())),
                     () -> writeBeforeRules(content) & ran("sudo", "ufw", "reload"));
         }
         return true;
@@ -1581,9 +1584,9 @@ class HostSetup {
             for (var entry : SUBID_ENTRIES) changed |= ensureSubidEntry(path, entry[0], entry[1]);
         }
         if (changed) {
-            BuildOutput.liveStep("Restarting Incus with user IDs for " + init.machines(), () -> init.runShown("sudo", "systemctl", "restart", "incus") == 0);
+            BuildOutput.liveStep(format("Restarting Incus with user IDs for %s", line(init.machines())), () -> init.runShown("sudo", "systemctl", "restart", "incus") == 0);
         }
-        BuildOutput.step("The user IDs of " + init.machines() + " are set up.");
+        BuildOutput.step(format("The user IDs of %s are set up.", line(init.machines())));
     }
 
     enum SubidAction { UNCHANGED, UPDATED, NEEDS_CONFIRMATION }
@@ -1632,8 +1635,8 @@ class HostSetup {
     }
 
     /** What user IDs left unset mean for the person, as a warning's title that fits the frame. */
-    private String subidsLeft() {
-        return InitCommand.capitalized(init.machines()) + " may not start correctly.";
+    private TerminalText subidsLeft() {
+        return format("%s may not start correctly.", line(InitCommand.capitalized(init.machines())));
     }
 
     private boolean ensureSubidEntry(String path, String entry, String oldEntry) {
@@ -1661,10 +1664,10 @@ class HostSetup {
                         yield writeSubidFile(path, replaceSubidLine(content, result.conflictingEntry(), entry));
                     }
                     // The entries were just shown with the question
-                    BuildOutput.warn(subidsLeft(), "isx left " + path + " as it is.");
+                    BuildOutput.warn(subidsLeft(), format("isx left %s as it is.", line(path)));
                 } else {
-                    BuildOutput.warn(subidsLeft(), "isx left " + path + " as it is.",
-                            "It holds " + result.conflictingEntry() + "; isx expects: " + entry);
+                    BuildOutput.warn(subidsLeft(), format("isx left %s as it is.", line(path)),
+                            format("It holds %s; isx expects: %s", line(result.conflictingEntry()), line(entry)));
                 }
                 yield false;
             }
@@ -1675,7 +1678,7 @@ class HostSetup {
     private boolean writeSubidFile(String path, String content) {
         try (var staged = RootFile.stage(content)) {
             if (runHostQuiet(staged.replaceKeepingMode(path)) == 0) return true;
-            BuildOutput.warn(subidsLeft(), "isx could not write " + path + ".");
+            BuildOutput.warn(subidsLeft(), format("isx could not write %s.", line(path)));
             return false;
         } catch (java.io.IOException e) {
             BuildOutput.warn(subidsLeft(), fit("isx could not write " + path + ": " + BaseCommand.failure(e) + "."));
@@ -2040,10 +2043,10 @@ class HostSetup {
             if (runHostQuiet(staged.replaceSudoers(BTRFS_SUDOERS)) == 0) {
                 BuildOutput.step("isx reads the disk use of templates without a password.");
             } else {
-                BuildOutput.warn(DISK_USE_PARTIAL, fit("isx could not write the sudoers rule that reads the full disk use to " + BTRFS_SUDOERS + "."));
+                BuildOutput.warn(literal(DISK_USE_PARTIAL), fit("isx could not write the sudoers rule that reads the full disk use to " + BTRFS_SUDOERS + "."));
             }
         } catch (IOException e) {
-            BuildOutput.warn(DISK_USE_PARTIAL, fit("isx could not write the sudoers rule that reads the full disk use: " + BaseCommand.failure(e) + "."));
+            BuildOutput.warn(literal(DISK_USE_PARTIAL), fit("isx could not write the sudoers rule that reads the full disk use: " + BaseCommand.failure(e) + "."));
         }
     }
 
@@ -2077,7 +2080,7 @@ class HostSetup {
             details.add("incus profile device add default root disk path=/ pool=" + pool);
             details.addAll(Lines.wrap("When an instance starts without a network, also run:", BLOCK_WIDTH - 2));
             details.add("incus profile device add default eth0 nic network=incusbr0");
-            BuildOutput.warn("Incus's default profile may be incomplete.", details.toArray(String[]::new));
+            BuildOutput.warn(literal("Incus's default profile may be incomplete."), TerminalText.each(details.toArray(String[]::new)));
         }
     }
 
@@ -2085,8 +2088,8 @@ class HostSetup {
         var devices = init.incus.profileDevices("default");
         var upgrade = profilePoolUpgrade(desiredPool, devices);
         if (upgrade != null && init.incus.updateProfileRootDiskPool("default", devices, desiredPool)) {
-            BuildOutput.step("Default profile root disk upgraded from pool '" + upgrade.from()
-                    + "' (" + upgrade.fromDriver() + ") to '" + upgrade.to() + "' (" + upgrade.toDriver() + ").");
+            BuildOutput.step(format("Default profile root disk upgraded from pool '%s' (%s) to '%s' (%s).",
+                    line(upgrade.from()), line(upgrade.fromDriver()), line(upgrade.to()), line(upgrade.toDriver())));
         }
     }
 
@@ -2130,7 +2133,7 @@ class HostSetup {
                     .map(line -> line.replace(COW_CREATE_TOLERATED, ""))
                     .toList());
             details.add("Run 'isx doctor' for why it failed.");
-            BuildOutput.warn("No copy-on-write storage pool: the root script could not create one.", details.toArray(String[]::new));
+            BuildOutput.warn(literal("No copy-on-write storage pool: the root script could not create one."), TerminalText.each(details.toArray(String[]::new)));
             return;
         }
         if (!anyCow) {
@@ -2143,33 +2146,33 @@ class HostSetup {
                     CowPoolBacking::runCapturingStderr,
                     () -> runHostQuiet("sudo", "mkdir", "-p", CowPoolBacking.DISKS_DIR),
                     // The explanation can quote what the command printed: shown as text
-                    (msg, details) -> BuildOutput.warn(msg, details.stream().map(BuildOutput::guestText).toArray(String[]::new)));
+                    (msg, details) -> BuildOutput.warn(lines(msg), details.stream().map(TerminalText::guest).toArray(TerminalText[]::new)));
             var create = created.result();
             if (create.exitCode() == 0) {
                 BuildOutput.stepDone();
                 if (created.subvolume()) {
                     // At the frame's width under the plumbing block's group, two columns deeper than a step
                     for (var line : Lines.wrap("Created btrfs storage pool 'cow' as a subvolume of the filesystem of "
-                            + dev.incusspawn.Platform.thisComputer() + ".", Lines.WIDTH - 2)) BuildOutput.step(line);
+                            + dev.incusspawn.Platform.thisComputer() + ".", Lines.WIDTH - 2)) BuildOutput.step(line(line));
                     BuildOutput.step("It has no size cap of its own: it shares that filesystem's free space.");
                 } else {
                     BuildOutput.step("Created btrfs storage pool 'cow' (100 GiB, thin-provisioned).");
                     BuildOutput.step("Resize with: sudo incus storage set cow size=200GiB");
                 }
-                BuildOutput.step("New " + init.machines() + " use it automatically.");
+                BuildOutput.step(format("New %s use it automatically.", line(init.machines())));
             } else {
                 BuildOutput.abandonOwnStep();
                 // The banner prints its lines as given, and the explanation can quote what the command printed
-                var lines = new ArrayList<String>(CowPoolBacking.failureExplanation(create.stderr()).stream()
-                        .map(BuildOutput::guestText).toList());
-                lines.add("");
-                lines.add("Without a copy-on-write pool, copying a template makes a full");
-                lines.add("copy, using much more disk space and time.");
-                lines.add("");
-                lines.add("You can create one manually later:");
-                lines.add(styled(BOLD, String.join(" ", CowPoolBacking.createCommand(hostFs, false))));
-                lines.add("isx uses it automatically for new " + init.machines() + ".");
-                BuildOutput.warnBanner("Failed to create btrfs storage pool!", lines.toArray(String[]::new));
+                var lines = new ArrayList<TerminalText>(CowPoolBacking.failureExplanation(create.stderr()).stream()
+                        .map(TerminalText::guest).toList());
+                lines.add(literal(""));
+                lines.add(literal("Without a copy-on-write pool, copying a template makes a full"));
+                lines.add(literal("copy, using much more disk space and time."));
+                lines.add(literal(""));
+                lines.add(literal("You can create one manually later:"));
+                lines.add(TerminalText.styled(BOLD, line(String.join(" ", CowPoolBacking.createCommand(hostFs, false)))));
+                lines.add(format("isx uses it automatically for new %s.", line(init.machines())));
+                BuildOutput.warnBanner(literal("Failed to create btrfs storage pool!"), lines.toArray(TerminalText[]::new));
 
                 var prompts = init.prompts();
                 if (prompts != null) {
@@ -2196,8 +2199,8 @@ class HostSetup {
             // An older move still unmade stays the one to undo: the redirect is still on that gateway
             HostFile.at(file).durable().notFollowingLinks().ownerOnly().createOnce(from + "\n");
         } catch (IOException e) {
-            BuildOutput.warn("Could not keep the bridge's old gateway: " + BaseCommand.failure(e),
-                    "If this run stops before the redirect is moved, move it yourself from " + from + ".");
+            BuildOutput.warn(format("Could not keep the bridge's old gateway: %s", lines(BaseCommand.failure(e))),
+                    format("If this run stops before the redirect is moved, move it yourself from %s.", line(from)));
         }
     }
 
@@ -2207,35 +2210,35 @@ class HostSetup {
      * DNS included, so a build after it would fail with an error that names neither.
      */
     void checkBridgeSubnet() {
-        BuildOutput.stepStart("Checking the network of " + init.machines() + " against VPNs");
+        BuildOutput.stepStart(format("Checking the network of %s against VPNs", line(init.machines())));
         BridgeSubnetCheck.ConflictResult result;
         try {
             result = BridgeSubnetCheck.detectAndFix(init.incus, init.hostRoutes());
             BuildOutput.stepDone();
         } catch (Exception e) {
             BuildOutput.abandonStep();
-            BuildOutput.warn("Could not check bridge subnet: " + BaseCommand.failure(e));
+            BuildOutput.warn(format("Could not check bridge subnet: %s", lines(BaseCommand.failure(e))));
             return;
         }
         if (!result.conflictDetected()) return;
-        BuildOutput.step("Detected subnet conflict: bridge " + result.oldSubnet()
-                + " overlaps with route: " + result.conflictingRoute());
+        BuildOutput.step(format("Detected subnet conflict: bridge %s overlaps with route: %s",
+                line(result.oldSubnet()), line(result.conflictingRoute())));
         if (result.newSubnet() == null) {
             stopOnBridgeConflict(result);
             return;
         }
         movedFromGateway = result.oldSubnet().substring(0, result.oldSubnet().indexOf('/'));
         if (init.noSudo()) rememberBridgeMove(movedFromGateway);
-        BuildOutput.step("Reconfigured bridge to " + result.newSubnet() + " to avoid conflict.");
+        BuildOutput.step(format("Reconfigured bridge to %s to avoid conflict.", line(result.newSubnet())));
         try {
             var migrated = InstanceNetwork.migrateAllInstancesToNewSubnet(init.incus);
             if (migrated > 0) {
-                BuildOutput.step("Migrated network config for " + migrated
-                        + " instance" + (migrated == 1 ? "" : "s") + ".");
+                BuildOutput.step(format(migrated == 1 ? "Migrated network config for %s instance." : "Migrated network config for %s instances.",
+                        TerminalText.number(migrated)));
             }
         } catch (RuntimeException e) {
-            BuildOutput.warn("Could not migrate instances to the new subnet: " + BaseCommand.failure(e),
-                    "'isx doctor' migrates them.");
+            BuildOutput.warn(format("Could not migrate instances to the new subnet: %s", lines(BaseCommand.failure(e))),
+                    literal("'isx doctor' migrates them."));
         }
     }
 
@@ -2246,7 +2249,7 @@ class HostSetup {
                 + " part of the VPN's network, DNS included, so isx init stopped before building anything.");
         details.addAll(BridgeSubnetCheck.noFreeSubnet(result));
         details.add("Free one of them, then run 'isx init' again.");
-        BuildOutput.warn("The bridge still overlaps a host route.", details.toArray(String[]::new));
+        BuildOutput.warn(literal("The bridge still overlaps a host route."), TerminalText.each(details.toArray(String[]::new)));
         throw new IllegalStateException("the bridge " + result.oldSubnet() + " overlaps the host route "
                 + result.conflictingRoute() + ", and routes cover every subnet isx would move it to");
     }

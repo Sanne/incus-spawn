@@ -5,6 +5,7 @@ import dev.incusspawn.config.GitIdentity;
 import dev.incusspawn.config.SpawnConfig;
 import dev.incusspawn.util.BuildOutput;
 import dev.incusspawn.util.Subprocess;
+import dev.incusspawn.util.TerminalText;
 
 import java.nio.file.Path;
 import java.time.Duration;
@@ -55,7 +56,8 @@ final class AgentGitIdentityStep {
         var identity = host.get();
         if (identity == null) {
             if (fromHost) {
-                BuildOutput.warn("Git on " + dev.incusspawn.Platform.thisComputer() + " has no identity to give agents, so --" + FLAG + " set none.",
+                BuildOutput.warn(TerminalText.format("Git on %s has no identity to give agents, so --" + FLAG + " set none.",
+                                TerminalText.line(dev.incusspawn.Platform.thisComputer())),
                         "Set user.name and user.email with 'git config --global', then run 'isx init --" + FLAG + "' again.");
             }
             return false;
@@ -78,9 +80,9 @@ final class AgentGitIdentityStep {
         config.save();
         var said = Lines.wrap((agent ? "Agents with no GitHub account commit as " : "Commits in " + machines + " carry ")
                 + identity, Lines.WIDTH - 2);
-        BuildOutput.ok(said.getFirst());
+        BuildOutput.ok(TerminalText.line(said.getFirst()));
         // Under the text of the ✓, not under the ✓
-        for (var line : said.subList(1, said.size())) BuildOutput.stepNote(line);
+        for (var line : said.subList(1, said.size())) BuildOutput.stepNote(TerminalText.line(line));
         return true;
     }
 
