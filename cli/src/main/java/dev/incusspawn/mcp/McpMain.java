@@ -44,8 +44,14 @@ public final class McpMain {
     private McpMain() {}
 
     /** Serve until end of input; returns the process exit code. */
-    public static int run(BooleanSupplier isInitialized, String callerInstance) throws Exception {
+    public static int run(BooleanSupplier isInitialized, String callerInstance, boolean workshop) throws Exception {
         var guard = StdioGuard.install();
+        if (workshop) {
+            // The seam the proxy's /workshop route runs (#3337); the server itself is #3338's.
+            // Refused, never served as isx mcp: its tools are a coordinator's
+            McpLog.log("this isx cannot serve the isx workshop server yet");
+            return 78;
+        }
         // Re-checked per call so `isx init` can run mid-session; once true it stays true.
         var initDone = new AtomicBoolean();
         BooleanSupplier initialized = () -> {
@@ -62,6 +68,11 @@ public final class McpMain {
             // The proxy checked the stamp; a session is never served on that word alone. The
             // grant it carries is part of the session: a successor under the name is another.
             var metadata = backend.metadata(callerInstance);
+            if (metadata != null && Metadata.isWorkshopSession(metadata.get(Metadata.WORKSHOP_SESSION))) {
+                // As the proxy's route does: a workshop instance never gets a coordinator's tools (#3337)
+                McpLog.log("instance '" + callerInstance + "' may not call isx mcp: it is a workshop instance");
+                return 78;
+            }
             if (!Metadata.isMcpCaller(metadata)) {
                 McpLog.log("instance '" + callerInstance + "' may not call isx mcp "
                         + "(it was not branched with --mcp-client)");

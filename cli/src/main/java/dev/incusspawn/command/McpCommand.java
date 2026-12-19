@@ -41,9 +41,14 @@ public class McpCommand extends BaseCommand {
             + "connection to mcp.isx.internal.")
     String callerInstance;
 
+    @Option(name = "workshop", hasValue = false, description = "Serve the workshop server, instead of isx mcp's tools,"
+            + " to the isx workshop instance --caller-instance names. The proxy runs this for each MCP "
+            + "connection to mcp.isx.internal/workshop.")
+    boolean workshop;
+
     @Override
     protected CommandResult doExecute() throws Exception {
-        return CommandResult.valueOf(McpMain.run(InitCommand::hasBeenInitialized, callerInstance));
+        return CommandResult.valueOf(McpMain.run(InitCommand::hasBeenInitialized, callerInstance, workshop));
     }
 
     @CommandDefinition(name = "setup",

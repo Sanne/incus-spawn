@@ -80,9 +80,9 @@ class ListCommandOutputTest {
     @Test
     void plainIsOneTabSeparatedRecordPerInstance() {
         assertEquals("""
-                dev-1\trunning\t10.166.11.20\ttpl-java\tcontainer\t2026-10-05T10:15:30+02:00\t-\t-\tfedora-44-20261001\t-\t-\tfalse\t-
-                dev-2\tstopped\t-\ttpl-java\tvirtual-machine\t2026-09-01\t-\t-\t-\t-\t-\tfalse\t-
-                tpl-scratch\tstopped\t-\tdev-1\tcontainer\t2026-10-05T11:00:00+02:00\t-\t-\t-\t-\t-\tfalse\t-
+                dev-1\trunning\t10.166.11.20\ttpl-java\tcontainer\t2026-10-05T10:15:30+02:00\t-\t-\tfedora-44-20261001\t-\t-\tfalse\t-\t-
+                dev-2\tstopped\t-\ttpl-java\tvirtual-machine\t2026-09-01\t-\t-\t-\t-\t-\tfalse\t-\t-
+                tpl-scratch\tstopped\t-\tdev-1\tcontainer\t2026-10-05T11:00:00+02:00\t-\t-\t-\t-\t-\tfalse\t-\t-
                 """, list(cmd("plain")));
     }
 
@@ -99,10 +99,10 @@ class ListCommandOutputTest {
         assertEquals(3, listing.arrayValue().size());
         var first = (io.hyperfoil.tools.jjq.value.JqObject) listing.arrayValue().get(0);
         assertEquals(List.of("name", "status", "ipv4", "parent", "runtime", "created", "mcp_state", "mcp_purpose",
-                        "base_image", "owner", "owner_id", "mcp_client", "purpose"),
+                        "base_image", "owner", "owner_id", "mcp_client", "purpose", "workshop_session"),
                 List.copyOf(first.keys()));
         assertEquals(Arrays.asList("dev-1", "running", "10.166.11.20", "tpl-java", "container",
-                "2026-10-05T10:15:30+02:00", null, null, "fedora-44-20261001", null, null, "false", null),
+                "2026-10-05T10:15:30+02:00", null, null, "fedora-44-20261001", null, null, "false", null, null),
                 new ArrayList<>(first.keys().stream().map(key -> {
                     var v = first.get(key);
                     return v == null || v.isNull() ? null : v.asText();
@@ -219,7 +219,7 @@ class ListCommandOutputTest {
     void aCreatedStampThatCannotBeReadIsNull() throws Exception {
         var daemon = new FakeIncusDaemon().container("odd", Map.of(
                 Metadata.TYPE, Metadata.TYPE_CLONE, Metadata.CREATED, "sometime"));
-        assertEquals("odd\tstopped\t-\t-\tcontainer\t-\t-\t-\t-\t-\t-\tfalse\t-\n", list(cmd("plain"), daemon));
+        assertEquals("odd\tstopped\t-\t-\tcontainer\t-\t-\t-\t-\t-\t-\tfalse\t-\t-\n", list(cmd("plain"), daemon));
         var created = io.hyperfoil.tools.jjq.value.JqValues.parse(list(cmd("json"), daemon));
         var createdAt = ((io.hyperfoil.tools.jjq.value.JqObject) created.arrayValue().get(0)).get("created");
         assertTrue(createdAt == null || createdAt.isNull());
@@ -263,11 +263,11 @@ class ListCommandOutputTest {
         var mcp = mcpDaemon();
         // Fields at the end only: what a script reads by position stays where it was.
         assertEquals("""
-                coord\tstopped\t-\ttpl-java\tcontainer\t-\t-\t-\t-\t-\t-\ttrue\t-
-                worker\tstopped\t-\ttpl-java\tcontainer\t-\theld\t#870 implement\t-\t-\t-\tfalse\t-
-                stray\tstopped\t-\ttpl-java\tcontainer\t-\torphaned\t-\t-\t-\t-\tfalse\t-
-                released\tstopped\t-\ttpl-java\tcontainer\t-\torphaned\treview #12\t-\t-\t-\tfalse\t-
-                mine-now\tstopped\t-\ttpl-java\tcontainer\t-\tkept\tspike\t-\t-\t-\tfalse\t-
+                coord\tstopped\t-\ttpl-java\tcontainer\t-\t-\t-\t-\t-\t-\ttrue\t-\t-
+                worker\tstopped\t-\ttpl-java\tcontainer\t-\theld\t#870 implement\t-\t-\t-\tfalse\t-\t-
+                stray\tstopped\t-\ttpl-java\tcontainer\t-\torphaned\t-\t-\t-\t-\tfalse\t-\t-
+                released\tstopped\t-\ttpl-java\tcontainer\t-\torphaned\treview #12\t-\t-\t-\tfalse\t-\t-
+                mine-now\tstopped\t-\ttpl-java\tcontainer\t-\tkept\tspike\t-\t-\t-\tfalse\t-\t-
                 """, list(cmd("plain"), mcp));
         var stated = io.hyperfoil.tools.jjq.value.JqValues.parse(list(cmd("json"), mcp));
         var first = (io.hyperfoil.tools.jjq.value.JqObject) stated.arrayValue().get(0);
@@ -298,6 +298,26 @@ class ListCommandOutputTest {
         assertFalse(list(cmd(null)).contains("OWNER"), "nobody with an owned instance sees no column for it");
     }
 
+    /** An isx workshop instance (#3337): "workshop" in the OWNER column, and its session in the formats. */
+    @Test
+    void aWorkshopInstanceIsShownInTheOwnerColumnAndItsSessionInTheFormats() throws Exception {
+        var session = Metadata.newWorkshopSession();
+        var daemon = new FakeIncusDaemon()
+                .container("workshop-1", Map.of(Metadata.TYPE, Metadata.TYPE_CLONE, Metadata.PARENT, "tpl-agent",
+                        Metadata.WORKSHOP_SESSION, session))
+                .container("forged", Map.of(Metadata.TYPE, Metadata.TYPE_CLONE, Metadata.PARENT, "tpl-agent",
+                        Metadata.WORKSHOP_SESSION, "not-a-session"));
+        var table = list(cmd(null), daemon);
+        assertTrue(table.lines().anyMatch(l -> l.contains("workshop-1") && l.strip().endsWith("workshop")), table);
+        assertTrue(table.lines().anyMatch(l -> l.contains("forged") && l.strip().endsWith("-")),
+                "a stamp the proxy would not admit is no workshop: " + table);
+        var parsed = io.hyperfoil.tools.jjq.value.JqValues.parse(list(cmd("json"), daemon));
+        var first = (io.hyperfoil.tools.jjq.value.JqObject) parsed.arrayValue().get(0);
+        assertEquals(session, first.pathText("workshop_session", ""));
+        var second = (io.hyperfoil.tools.jjq.value.JqObject) parsed.arrayValue().get(1);
+        assertTrue(second.get("workshop_session") == null || second.get("workshop_session").isNull(), second.toString());
+    }
+
     /** An instance an external tool made (#1720): its name in the column, and both stamps in the formats. */
     @Test
     void anExternalOwnerIsShownInTheColumnAndTheFormats() throws Exception {
@@ -306,8 +326,8 @@ class ListCommandOutputTest {
                         Metadata.OWNER, "orca", Metadata.OWNER_ID, "rt-1"))
                 .container("mine", Map.of(Metadata.TYPE, Metadata.TYPE_CLONE, Metadata.PARENT, "tpl-orca"));
         assertEquals("""
-                ws\tstopped\t-\ttpl-orca\tcontainer\t-\t-\t-\t-\torca\trt-1\tfalse\t-
-                mine\tstopped\t-\ttpl-orca\tcontainer\t-\t-\t-\t-\t-\t-\tfalse\t-
+                ws\tstopped\t-\ttpl-orca\tcontainer\t-\t-\t-\t-\torca\trt-1\tfalse\t-\t-
+                mine\tstopped\t-\ttpl-orca\tcontainer\t-\t-\t-\t-\t-\t-\tfalse\t-\t-
                 """, list(cmd("plain"), daemon));
         var table = list(cmd(null), daemon);
         assertTrue(table.lines().anyMatch(l -> l.contains("ws") && l.endsWith("orca")), table);
@@ -353,7 +373,7 @@ class ListCommandOutputTest {
         var purpose = "\u001b[2J\u009b2Jhi";
         var daemon = new FakeIncusDaemon().container("w", Map.of(Metadata.TYPE, Metadata.TYPE_CLONE,
                 Metadata.MCP_OWNER, "alice", Metadata.MCP_SESSION, "garbled", Metadata.MCP_PURPOSE, purpose));
-        assertEquals("w\tstopped\t-\t-\tcontainer\t-\theld\t [2J 2Jhi\t-\t-\t-\tfalse\t-\n", list(cmd("plain"), daemon));
+        assertEquals("w\tstopped\t-\t-\tcontainer\t-\theld\t [2J 2Jhi\t-\t-\t-\tfalse\t-\t-\n", list(cmd("plain"), daemon));
         var table = list(cmd(null), daemon);
         assertFalse(table.contains("\u009b"), table);
         assertTrue(table.contains("held:  [2J 2Jhi"), table);

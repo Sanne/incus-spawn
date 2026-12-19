@@ -142,6 +142,8 @@ class McpBridgeTest {
             }
             return List.of("bash", script.toString(), instance, pids.toString());
         });
+        // The workshop server's stand-in is the same script, telling its sessions apart by name and pid file
+        proxy.useWorkshopCommand(instance -> List.of("bash", script.toString(), WORKSHOP_SERVER + instance, workshopPids().toString()));
         ContainerTls.startInBackground(proxy);
         port = proxy.mitmPort();
         clientVertx = Vertx.vertx();
@@ -165,11 +167,23 @@ class McpBridgeTest {
     void callerIsStamped() throws Exception {
         instance(true);
         Files.deleteIfExists(pids);
+        Files.deleteIfExists(workshopPids());
         Files.deleteIfExists(stalled());
         Files.deleteIfExists(ignored());
         Files.deleteIfExists(cancelledFile());
         Files.deleteIfExists(answersFile());
         Files.deleteIfExists(released());
+    }
+
+    /** What the workshop server's stand-in answers as its instance, before the name. */
+    private static final String WORKSHOP_SERVER = "workshop:";
+
+    private static Path workshopPids() {
+        return Path.of(pids + ".workshop");
+    }
+
+    private static List<String> startedWorkshopServers() throws Exception {
+        return Files.exists(workshopPids()) ? Files.readAllLines(workshopPids()) : List.of();
     }
 
     private static Path released() {
@@ -218,12 +232,18 @@ class McpBridgeTest {
     }
 
     private static void instance(boolean caller, String address) {
+        instance(caller, false, address);
+    }
+
+    /** As above, and stamped with a workshop session if {@code workshop} (#3337). */
+    private static void instance(boolean caller, boolean workshop, String address) {
         listing = """
                 [{"name":"%s","status":"Running","config":{
-                   "%s":"%s", "%s":"%s"%s}}]
+                   "%s":"%s", "%s":"%s"%s%s}}]
                 """.formatted(CALLER, Metadata.STATIC_IP, address, Metadata.INSTANCE_SECRET_SHA256,
                 InstanceSecret.sha256(SECRET),
-                caller ? ", \"" + Metadata.MCP_CALLER + "\":\"" + Metadata.newMcpCallerGrant() + "\"" : "");
+                caller ? ", \"" + Metadata.MCP_CALLER + "\":\"" + Metadata.newMcpCallerGrant() + "\"" : "",
+                workshop ? ", \"" + Metadata.WORKSHOP_SESSION + "\":\"" + Metadata.newWorkshopSession() + "\"" : "");
         registry.refresh();
     }
 
@@ -279,6 +299,122 @@ class McpBridgeTest {
 
     private static List<String> startedProcesses() throws Exception {
         return Files.exists(pids) ? Files.readAllLines(pids) : List.of();
+    }
+
+    private static final String INITIALIZE = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}";
+
+    private static Reply postWorkshop(String secret, String session, String body) throws Exception {
+        return send(HttpMethod.POST, McpBridge.WORKSHOP_PATH, secret, session, body);
+    }
+
+    @Test
+    void aWorkshopInstanceReachesTheWorkshopServerAndIsRefusedOnMcp() throws Exception {
+        instance(false, true, "127.0.0.1");
+        var init = postWorkshop(SECRET, null, INITIALIZE);
+        assertEquals(200, init.status(), init.body());
+        var session = init.headers().get(McpBridge.SESSION_HEADER);
+        var reply = postWorkshop(SECRET, session, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}");
+        assertEquals(WORKSHOP_SERVER + CALLER, reply.messages().getFirst().path("result").path("instance").asText(),
+                "served by isx mcp --workshop for the instance the proxy identified");
+        assertEquals(1, startedWorkshopServers().size());
+
+        var coordinator = post(null, INITIALIZE);
+        assertEquals(403, coordinator.status());
+        assertTrue(coordinator.body().contains("workshop instance"), coordinator.body());
+        assertEquals(403, post(session, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}").status(),
+                "its workshop session is nothing on /mcp");
+        assertEquals(List.of(), startedProcesses(), "no coordinator's isx mcp ran for it");
+    }
+
+    @Test
+    void aCoordinatorIsRefusedOnTheWorkshopRouteAndNothingStarts() throws Exception {
+        var session = initialize();
+        var refused = postWorkshop(SECRET, null, INITIALIZE);
+        assertEquals(403, refused.status());
+        assertTrue(refused.body().contains("isx workshop"), refused.body());
+        assertEquals(403, postWorkshop(SECRET, session, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}").status(),
+                "its coordinator session is nothing on /workshop");
+        assertEquals(List.of(), startedWorkshopServers());
+    }
+
+    /**
+     * A workshop session belongs to the workshop session id that opened it, not to the instance's
+     * name: once the stamp is replaced or removed, its Mcp-Session-Id is unknown, and the keepalive
+     * ends its process.
+     */
+    @Test
+    void aWorkshopSessionEndsWhenItsStampIsReplacedOrRemoved() throws Exception {
+        for (var replaced : List.of(true, false)) {
+            Files.deleteIfExists(workshopPids());
+            instance(false, true, "127.0.0.1");
+            var init = postWorkshop(SECRET, null, INITIALIZE);
+            assertEquals(200, init.status(), init.body());
+            var session = init.headers().get(McpBridge.SESSION_HEADER);
+            var pid = Long.parseLong(startedWorkshopServers().getFirst().strip());
+            var process = ProcessHandle.of(pid).orElseThrow();
+
+            // A fresh session id under the same name, or none at all
+            instance(false, replaced, "127.0.0.1");
+            var after = postWorkshop(SECRET, session, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}");
+            assertEquals(replaced ? 404 : 403, after.status(), after.body());
+            assertTrue(process.isAlive(), "until the keepalive tick");
+
+            proxy.sweepWorkshopSessions().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+            Eventually.await("the keepalive ends the session's process (replaced: " + replaced + ")", () -> !process.isAlive());
+        }
+        assertEquals(List.of(), startedProcesses());
+    }
+
+    @Test
+    void anInstanceHoldingBothStampsReachesNeitherRoute() throws Exception {
+        instance(true, true, "127.0.0.1");
+        var coordinator = post(null, INITIALIZE);
+        assertEquals(403, coordinator.status());
+        assertTrue(coordinator.body().contains("holds both"), coordinator.body());
+        var workshop = postWorkshop(SECRET, null, INITIALIZE);
+        assertEquals(403, workshop.status());
+        assertTrue(workshop.body().contains("holds both"), workshop.body());
+        assertEquals(List.of(), startedProcesses());
+        assertEquals(List.of(), startedWorkshopServers());
+    }
+
+    @Test
+    void theWorkshopRouteRefusesAMissingOrWrongSecretAndAnUnstampedInstance() throws Exception {
+        instance(false, true, "127.0.0.1");
+        var none = postWorkshop(null, null, INITIALIZE);
+        assertEquals(403, none.status());
+        assertTrue(none.body().contains(InstanceSecret.HEADER), none.body());
+        assertEquals(403, postWorkshop("b".repeat(64), null, INITIALIZE).status());
+        instance(false, false, "127.0.0.1");
+        var unstamped = postWorkshop(SECRET, null, INITIALIZE);
+        assertEquals(403, unstamped.status());
+        assertTrue(unstamped.body().contains("isx workshop"), unstamped.body());
+        assertEquals(List.of(), startedWorkshopServers());
+        assertEquals(List.of(), startedProcesses());
+    }
+
+    @Test
+    void onMacOSTheSecretIdentifiesAWorkshopInstanceFromAnAddressThatIsNoInstance() throws Exception {
+        // #1583's gate, as on /mcp: the address names no instance, and the secret alone does
+        instance(false, true, "10.0.0.5");
+        try {
+            var refused = postWorkshop(SECRET, null, INITIALIZE);
+            assertEquals(403, refused.status(), "Linux keeps the address check");
+            assertTrue(refused.body().contains("only to isx instances"), refused.body());
+
+            proxy.proofIdentifies = (remote, local) -> true;
+            var init = postWorkshop(SECRET, null, INITIALIZE);
+            assertEquals(200, init.status(), init.body());
+            var reply = postWorkshop(SECRET, init.headers().get(McpBridge.SESSION_HEADER),
+                    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}");
+            assertEquals(WORKSHOP_SERVER + CALLER, reply.messages().getFirst().path("result").path("instance").asText());
+            var started = startedWorkshopServers();
+            assertEquals(403, postWorkshop("b".repeat(64), null, INITIALIZE).status());
+            assertEquals(started, startedWorkshopServers());
+            assertEquals(List.of(), startedProcesses());
+        } finally {
+            proxy.proofIdentifies = (remote, local) -> false;
+        }
     }
 
     @Test

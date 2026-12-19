@@ -411,17 +411,45 @@ public final class Metadata {
         return java.util.HexFormat.of().formatHex(bytes);
     }
 
+    /**
+     * Set by the host when it branches an {@code isx workshop} instance, and only there (#3337):
+     * this instance may call the workshop server at {@code https://mcp.isx.internal/workshop}
+     * ({@code isx mcp --workshop}), never the coordinator's {@code /mcp}. The value is the workshop
+     * session's id ({@link #newWorkshopSession}), 128 random bits, which names its staging
+     * directory on the host. Not a secret -- the guest can read it; who calls is checked by address
+     * and secret, as for {@link #MCP_CALLER}. An ownership key ({@link #isOwnershipKey}), so no copy
+     * carries it, and the MCP create path refuses it.
+     */
+    public static final String WORKSHOP_SESSION = PREFIX + "workshop-session";
+
+    /** Whether {@code value} is a workshop session id {@link #newWorkshopSession} could have made. */
+    public static boolean isWorkshopSession(String value) {
+        return value != null && MCP_CALLER_GRANT.matcher(value).matches();
+    }
+
+    /** Whether {@code instance}, as Incus returns it, holds a {@link #WORKSHOP_SESSION} stamp. */
+    public static boolean isWorkshopInstance(io.hyperfoil.tools.jjq.value.JqValue instance) {
+        return instance != null && isWorkshopSession(instance.path("config").pathText(WORKSHOP_SESSION, null));
+    }
+
+    /** A new {@link #WORKSHOP_SESSION} id: 128 random bits, hex, the same shape as a grant. */
+    public static String newWorkshopSession() {
+        return newMcpCallerGrant();
+    }
+
     public static boolean isMcpKey(String key) {
         return key.startsWith(MCP_PREFIX);
     }
 
     /**
      * Whether {@code key} says who controls the instance: {@code isx mcp}'s stamps and an external
-     * owner's ({@link #OWNER}), and the build's that works in it ({@link #BUILD_NAME}). A copy
+     * owner's ({@link #OWNER}), the build's that works in it ({@link #BUILD_NAME}), and the workshop
+     * session's ({@link #WORKSHOP_SESSION}). A copy
      * belongs to whoever made the copy, so it never inherits one.
      */
     public static boolean isOwnershipKey(String key) {
-        return isMcpKey(key) || key.equals(OWNER) || key.equals(OWNER_ID) || key.equals(PURPOSE) || key.equals(BUILD_NAME);
+        return isMcpKey(key) || key.equals(OWNER) || key.equals(OWNER_ID) || key.equals(PURPOSE) || key.equals(BUILD_NAME)
+                || key.equals(WORKSHOP_SESSION);
     }
 
     /**

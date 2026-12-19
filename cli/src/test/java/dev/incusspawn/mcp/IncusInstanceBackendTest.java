@@ -41,6 +41,17 @@ class IncusInstanceBackendTest {
     }
 
     @Test
+    void anAgentCannotMakeAWorkshopInstance() {
+        // #3337: only the host's isx workshop stamps one, so no agent reaches the workshop server
+        var info = new InstanceBackend.TemplateInfo("tpl-dev", "", true, false, java.util.List.of(), null, false,
+                java.util.Map.of());
+        var stamps = java.util.Map.of(Metadata.MCP_OWNER, "alice", Metadata.WORKSHOP_SESSION, Metadata.newWorkshopSession());
+        assertThrows(IllegalArgumentException.class, () -> backend.create(info, "mcp-x", stamps, NetworkMode.FULL));
+        assertThrows(IllegalArgumentException.class, () -> backend.fork(info, "mcp-src", "mcp-x", stamps, NetworkMode.FULL));
+        org.mockito.Mockito.verifyNoInteractions(incus);
+    }
+
+    @Test
     @org.junit.jupiter.api.extension.ExtendWith(dev.incusspawn.command.IsolatedHome.class)
     void aBoxIncusRestartedItselfGetsItsSecretOnceAndThenCostsNothing() {
         // #1975: after a host reboot Incus brings a running box back with an empty /run/isx and a

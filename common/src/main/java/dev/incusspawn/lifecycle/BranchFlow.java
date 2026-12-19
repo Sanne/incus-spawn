@@ -333,11 +333,13 @@ public final class BranchFlow {
 
     /**
      * Whether a branch made from {@code req} drives isx over MCP: the request's choice, else the
-     * default, which an airgapped branch does without. Never a grant the caller put in
+     * default, which an airgapped branch and a workshop branch do without. Never a grant the caller put in
      * {@code extraConfig}: {@link #preflight} mints its own, and strips one it did not decide on.
      */
     static boolean mcpClient(Request req, Defaults defaults) {
         if (req.mcpClient() != null) return req.mcpClient();
+        // A workshop branch of a template that makes coordinators is no coordinator (#3337)
+        if (req.extraConfig().containsKey(Metadata.WORKSHOP_SESSION)) return false;
         return defaults.mcpClient() && mcpClientUnreachable(req.networkMode()) == null;
     }
 
@@ -467,6 +469,11 @@ public final class BranchFlow {
         if (Boolean.TRUE.equals(req.mcpClient())) {
             refusal = mcpClientUnreachable(req.networkMode());
             if (refusal != null) throw new BranchException(refusal + ".");
+            // A workshop instance reaches the workshop server alone (#3337): with both stamps the
+            // proxy would admit it to neither route
+            if (req.extraConfig().containsKey(Metadata.WORKSHOP_SESSION)) {
+                throw new BranchException("a workshop instance cannot also be an MCP client.");
+            }
         }
         // The host's route and firewall checks only warn and read nothing of Incus: started now,
         // they run beside the reads below and the proxy health check (#3377)

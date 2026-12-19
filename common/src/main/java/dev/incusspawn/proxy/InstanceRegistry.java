@@ -118,6 +118,8 @@ public final class InstanceRegistry {
      *                        a key that changed on every restart would grow those caches.
      * @param mcpCallers      the instances, of those owning an address, stamped
      *                        {@link Metadata#MCP_CALLER}: allowed to call {@code isx mcp} (#915)
+     * @param workshopSessions the {@link Metadata#WORKSHOP_SESSION} id of each instance, of those
+     *                        owning an address, that holds one: allowed to call the workshop server (#3337)
      * @param incarnationByName when each instance owning an address was created, which tells a
      *                        new instance from a destroyed one that had its name (#1063); kept
      *                        out of {@link InstanceAccounts} for the same reason as the secret
@@ -139,13 +141,13 @@ public final class InstanceRegistry {
      *                        {@code instance} line (#2427)
      */
     record Parsed(Map<String, InstanceAccounts> byAddress, Map<String, String> secretByAddress,
-                  java.util.Set<String> mcpCallers, Map<String, String> incarnationByName,
+                  java.util.Set<String> mcpCallers, Map<String, String> workshopSessions, Map<String, String> incarnationByName,
                   Map<String, Lineage> lineageByName, Map<String, Map<String, byte[]>> proofsByAddress,
                   Map<String, ProofState> proofStates, Map<String, Map<String, String>> addressByProof,
                   Map<String, String> addressBySecret, Map<String, InstanceAccounts> runningByName,
                   Map<String, ChatGptBinding> chatGptByAddress, Map<String, Description> descriptionByName,
                   Map<String, String> addressByChatGptVerifier) {
-        static final Parsed EMPTY = new Parsed(Map.of(), Map.of(), java.util.Set.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(),
+        static final Parsed EMPTY = new Parsed(Map.of(), Map.of(), java.util.Set.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(),
                 Map.of(), Map.of(), Map.of(), Map.of(), Map.of());
     }
 
@@ -206,11 +208,15 @@ public final class InstanceRegistry {
     }
 
     /**
-     * An instance that proved who it is ({@link #identify}), with what it was built from and
-     * whether it may call {@code isx mcp}, all from the listing that identified it.
+     * An instance that proved who it is ({@link #identify}), with what it was built from,
+     * whether it may call {@code isx mcp}, and the workshop session it holds, null for none (#3337),
+     * all from the listing that identified it.
      */
-    public record Identified(Caller caller, Lineage lineage, boolean mcpCaller) {
+    public record Identified(Caller caller, Lineage lineage, boolean mcpCaller, String workshopSession) {
         public String instanceName() { return caller.accounts().instanceName(); }
+
+        /** Whether it holds a {@link Metadata#WORKSHOP_SESSION}: allowed to call the workshop server. */
+        public boolean workshop() { return workshopSession != null; }
     }
 
     /**
@@ -512,7 +518,8 @@ public final class InstanceRegistry {
         // Every identified instance owns an address, so has a lineage; fail closed regardless
         var lineage = current.parsed().lineageByName().getOrDefault(instance.instanceName(), Lineage.UNKNOWN);
         return new Identified(callerOf(current, instance), lineage,
-                current.parsed().mcpCallers().contains(instance.instanceName()));
+                current.parsed().mcpCallers().contains(instance.instanceName()),
+                current.parsed().workshopSessions().get(instance.instanceName()));
     }
 
     /**
@@ -532,6 +539,14 @@ public final class InstanceRegistry {
     /** Whether the snapshot still has {@code instanceName} as an MCP caller. Non-blocking. */
     public boolean isMcpCaller(String instanceName) {
         return snapshot.parsed().mcpCallers().contains(instanceName);
+    }
+
+    /**
+     * The {@link Metadata#WORKSHOP_SESSION} the snapshot says {@code instanceName} holds, or null
+     * when it holds none (#3337). Non-blocking.
+     */
+    public String workshopSession(String instanceName) {
+        return snapshot.parsed().workshopSessions().get(instanceName);
     }
 
     /**
@@ -616,7 +631,7 @@ public final class InstanceRegistry {
         } catch (RuntimeException e) {
             // Retain attribution and account pins, but revoke the proofs and the macOS
             // secret-alone index until a listing succeeds. The Linux address check
-            // (secretByAddress) and the mcp-caller grants keep the last good listing: a stale
+            // (secretByAddress) and the mcp-caller grants and workshop sessions keep the last good listing: a stale
             // hash matches only from its bound address and every start rotates it, and isx
             // removes a grant only in the write that starts a build, so an Incus hiccup does not
             // end McpBridge's sessions. A grant removed or an instance destroyed meanwhile is
@@ -624,7 +639,7 @@ public final class InstanceRegistry {
             // checked together with the address"). Bump the timestamp so a broken socket is not
             // retried per request.
             var previous = snapshot.parsed();
-            var withoutProofs = new Parsed(previous.byAddress(), previous.secretByAddress(), previous.mcpCallers(),
+            var withoutProofs = new Parsed(previous.byAddress(), previous.secretByAddress(), previous.mcpCallers(), previous.workshopSessions(),
                     previous.incarnationByName(), previous.lineageByName(), Map.of(), Map.of(), Map.of(), Map.of(),
                     previous.runningByName(), Map.of(), previous.descriptionByName(), Map.of());
             // The reason before the failed snapshot, so listingProblem never reads one without it
@@ -802,6 +817,7 @@ public final class InstanceRegistry {
                         "Running".equalsIgnoreCase(instance.pathText("status", "")),
                         config.pathText(Metadata.INSTANCE_SECRET_SHA256, "").strip(),
                         Metadata.isMcpCallerGrant(config.pathText(Metadata.MCP_CALLER, null)),
+                        workshopSessionOf(config),
                         instance.pathText("created_at", "").strip(),
                         config));
             }
@@ -812,6 +828,7 @@ public final class InstanceRegistry {
         var secretByAddress = new LinkedHashMap<String, String>();
         var proofsByAddress = new LinkedHashMap<String, Map<String, byte[]>>();
         var mcpCallers = new java.util.HashSet<String>();
+        var workshopSessions = new java.util.HashMap<String, String>();
         var incarnationByName = new java.util.HashMap<String, String>();
         var lineageByName = new java.util.HashMap<String, Lineage>();
         var descriptionByName = new java.util.HashMap<String, Description>();
@@ -848,6 +865,7 @@ public final class InstanceRegistry {
                 givenSecret.computeIfAbsent(owner.secretSha256(), h -> new ArrayList<>()).add(owner);
             }
             if (owner.mcpCaller()) mcpCallers.add(owner.accounts().instanceName());
+            if (owner.workshopSession() != null) workshopSessions.put(owner.accounts().instanceName(), owner.workshopSession());
             if (owner.running()) runningByName.put(owner.accounts().instanceName(), owner.accounts());
             incarnationByName.put(owner.accounts().instanceName(), owner.createdAt());
             // Only for owners: a build stamp is parsed for no address nobody serves
@@ -863,7 +881,7 @@ public final class InstanceRegistry {
         var addressByProof = new LinkedHashMap<String, Map<String, String>>();
         stampedWith.forEach((namespace, byHash) -> addressByProof.put(namespace,
                 runningAddressByHash("A " + namespace + " proof verifier", byHash)));
-        return new Parsed(byAddress, secretByAddress, java.util.Set.copyOf(mcpCallers),
+        return new Parsed(byAddress, secretByAddress, java.util.Set.copyOf(mcpCallers), Map.copyOf(workshopSessions),
                 Map.copyOf(incarnationByName), Map.copyOf(lineageByName), Map.copyOf(proofsByAddress), Map.copyOf(proofStates),
                 Map.copyOf(addressByProof), runningAddressByHash("An instance secret", givenSecret), Map.copyOf(runningByName), Map.copyOf(chatGptByAddress), Map.copyOf(descriptionByName),
                 runningAddressByHash("A ChatGPT proof verifier", chatGptVerified));
@@ -885,7 +903,13 @@ public final class InstanceRegistry {
     }
 
     private record Claimant(String address, InstanceAccounts accounts, boolean running, String secretSha256, boolean mcpCaller,
-                            String createdAt, JqValue config) {}
+                            String workshopSession, String createdAt, JqValue config) {}
+
+    /** The well-formed {@link Metadata#WORKSHOP_SESSION} {@code config} holds, else null: a malformed one grants nothing. */
+    private static String workshopSessionOf(JqValue config) {
+        var value = config.pathText(Metadata.WORKSHOP_SESSION, null);
+        return Metadata.isWorkshopSession(value) ? value : null;
+    }
 
     /** How many ancestors {@link #lineageOf} asks, against a cycle in hand-edited parents. */
     private static final int MAX_ANCESTORS = 32;
