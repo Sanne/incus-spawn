@@ -2,6 +2,7 @@ package dev.incusspawn.tui;
 
 import dev.incusspawn.config.NetworkMode;
 import dev.incusspawn.incus.MachineType;
+import dev.incusspawn.incus.ResourceLimits;
 import dev.incusspawn.incus.Metadata;
 import dev.incusspawn.lifecycle.BranchFlow;
 import dev.tamboui.layout.Constraint;
@@ -100,8 +101,13 @@ final class BranchModal {
 
         /** {@code BranchFlow}'s defaults on this host; only a VM's are worked out (a sysctl fork on macOS). */
         static VmLimits of(BranchFlow.Defaults defaults) {
+            return defaults.machineType() == MachineType.VM ? of(defaults, ResourceLimits.VmHost.read()) : NONE;
+        }
+
+        /** A VM's defaults on a host whose figures were read already, off the UI thread (#3359). */
+        static VmLimits of(BranchFlow.Defaults defaults, ResourceLimits.VmHost host) {
             return defaults.machineType() == MachineType.VM
-                    ? new VmLimits(String.valueOf(defaults.cpu()), defaults.memory(), defaults.disk()) : NONE;
+                    ? new VmLimits(String.valueOf(host.cpus()), defaults.vmMemory(host), defaults.disk()) : NONE;
         }
     }
 

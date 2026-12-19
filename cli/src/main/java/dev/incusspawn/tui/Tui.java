@@ -1823,8 +1823,13 @@ public class Tui {
         mode = Mode.NEW_TEMPLATE;
     }
 
-    /** What the branch dialog reads off the UI thread before it opens: the source and config.yaml. */
-    private record BranchRead(io.hyperfoil.tools.jjq.value.JqValue source, IncusException failure, SpawnConfig config) {}
+    /**
+     * What the branch dialog reads off the UI thread before it opens: the source, config.yaml, and
+     * for a VM the host figures its limits come from ({@code vmHost}, null for a container), which
+     * are a {@code sysctl} process each on macOS.
+     */
+    private record BranchRead(io.hyperfoil.tools.jjq.value.JqValue source, IncusException failure, SpawnConfig config,
+                              dev.incusspawn.incus.ResourceLimits.VmHost vmHost) {}
 
     private void openBranchModal(String sourceName) {
         openWhenRead(() -> {
@@ -1836,9 +1841,12 @@ public class Tui {
             }
             try {
                 // One read of the source serves the defaults and the account rows
-                return new BranchRead(incus.instanceMetadataOrThrow(sourceName), null, config);
+                var source = incus.instanceMetadataOrThrow(sourceName);
+                var vmHost = source != null && IncusClient.machineType(source) == MachineType.VM
+                        ? dev.incusspawn.incus.ResourceLimits.VmHost.read() : null;
+                return new BranchRead(source, null, config, vmHost);
             } catch (IncusException e) {
-                return new BranchRead(null, e, config);
+                return new BranchRead(null, e, config, null);
             }
         }, read -> showBranchModal(sourceName, read));
     }
@@ -1865,8 +1873,10 @@ public class Tui {
             refuseAtLength(refusal);
             return;
         }
+        // The host's figures as the read found them: on macOS working them out here runs sysctl
+        var limits = read.vmHost() == null ? BranchModal.VmLimits.NONE : BranchModal.VmLimits.of(defaults, read.vmHost());
         branch = new BranchModal(modal, theme, sourceName, suggestedName, defaults,
-                branchAccountChoicesFor(sourceName, source, read.config()));
+                branchAccountChoicesFor(sourceName, source, read.config()), limits);
         mode = Mode.BRANCH;
     }
 
