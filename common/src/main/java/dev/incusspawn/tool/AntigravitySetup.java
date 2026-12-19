@@ -68,16 +68,12 @@ public class AntigravitySetup implements ToolSetup {
     static final String CLI_DIR = HOME + "/.gemini/antigravity-cli";
     public static final String SETTINGS_PATH = CLI_DIR + "/settings.json";
     /**
-     * Root-owned status line script that prints Claude Code's unconstrained banner beneath
-     * {@code agy}'s built-in status line, so the footer names isx, its version and the instance
-     * while keeping model and quota details visible.
+     * Root-owned status line script, Claude Code's own ({@link ClaudeSetup#STATUSLINE_SH}), that
+     * prints the unconstrained banner beneath {@code agy}'s built-in status line, so the footer
+     * names isx, its version and the instance while keeping model and quota details visible.
      */
     static final String STATUSLINE_DIR = "/etc/isx/antigravity";
     public static final String STATUSLINE_PATH = STATUSLINE_DIR + "/statusline.sh";
-    static final String STATUSLINE_SH = """
-            #!/bin/sh
-            printf '\\033[1;32mRunning unconstrained in isx %s \\033[22m[%s]\\033[0m' "${ISX_VERSION:-dev}" "${ISX_CONTAINER:-container}"
-            """;
     /** What makes the first interactive start skip the color scheme and sign-in questions. */
     static final String ONBOARDING_PATH = CLI_DIR + "/cache/onboarding.json";
     static final String ONBOARDING = """
@@ -468,7 +464,7 @@ public class AntigravitySetup implements ToolSetup {
         c.shAsUser("agentuser", "mkdir -p " + CLI_DIR + "/cache " + RULES_DIR + " && " + linkSkillsScript())
                 .assertSuccess("Failed to create Antigravity CLI's directories");
         c.sh("mkdir -p " + STATUSLINE_DIR).assertSuccess("Failed to create " + STATUSLINE_DIR);
-        c.writeFile(STATUSLINE_PATH, STATUSLINE_SH);
+        c.writeFile(STATUSLINE_PATH, ClaudeSetup.STATUSLINE_SH);
         c.exec("chmod", "+x", STATUSLINE_PATH).assertSuccess("Failed to mark Antigravity CLI statusline executable");
         McpStdioBridge.install(c);
         c.writeFile(SETTINGS_PATH, settingsJson(read.stdout(), googleSignIn));

@@ -765,7 +765,8 @@ public class ClaudeSetup implements ToolSetup {
             fi
             """.formatted(VERTEX_TOKEN_ENV);
 
-    private static final String STATUSLINE_SH = """
+    /** The unconstrained banner, Claude Code's status line and Antigravity CLI's beneath its own. */
+    static final String STATUSLINE_SH = """
             #!/bin/bash
             printf '\\033[1;32mRunning unconstrained in isx %s \\033[22m[%s]\\033[0m' "${ISX_VERSION:-dev}" "${ISX_CONTAINER:-container}"
             """;
