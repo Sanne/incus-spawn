@@ -210,6 +210,7 @@ public final class GuestExec {
         }
 
         private Outcome run(Output output, int maxBytes, InputStream stdin, OutputStream stdout, OutputStream stderr) {
+            if (dev.incusspawn.util.UiThread.CHECKED) dev.incusspawn.util.UiThread.check("a guest command", instance + ": " + String.join(" ", command));
             try {
                 var older = throughOlderEntryPoint(output, maxBytes, stdin, stdout, stderr);
                 if (older != null) return older;

@@ -656,7 +656,10 @@ final class ListingLoader {
      */
     private void fillMissingReferencedSizes() {
         if (!usagePoolIsBtrfs || usagePoolName == null) return;
-        var live = referencedBackfill.fill(unstampedBuiltTemplates(tui.templateEntries), backfillPool(usagePoolName));
+        // design/terminal.md "A cheap refresh path": the rare rfer probe stays on the UI thread (#3363)
+        var live = dev.incusspawn.util.UiThread.allowBlocking(
+                "the rare referenced-size probe of a template never measured, kept on the UI thread by design: #3363",
+                () -> referencedBackfill.fill(unstampedBuiltTemplates(tui.templateEntries), backfillPool(usagePoolName)));
         if (live.isEmpty()) return;
         backfilledReferenced = live;
         tui.templateEntries = fillMissingReferenced(tui.templateEntries, live);

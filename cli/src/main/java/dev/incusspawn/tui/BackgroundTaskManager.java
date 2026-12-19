@@ -57,7 +57,8 @@ public class BackgroundTaskManager {
         String id = UUID.randomUUID().toString();
         tasks.put(id, new BackgroundTask.Pending(id, displayName, targetName));
 
-        executor.execute(() -> {
+        // Off the UI thread even where a test runs it in place (#3359)
+        executor.execute(dev.incusspawn.util.UiThread.leaving(() -> {
             try {
                 task.run();
                 tasks.put(id, new BackgroundTask.Completed(id, displayName, completedDisplayName,
@@ -68,7 +69,7 @@ public class BackgroundTaskManager {
             } finally {
                 completedSinceLastPoll.set(true);
             }
-        });
+        }));
 
         return id;
     }

@@ -264,7 +264,8 @@ final class HelpChatModal {
             id = ++requestId;
             loading = true;
         }
-        executor.execute(() -> {
+        // Off the UI thread even where a test's executor runs it in place (#3359)
+        executor.execute(dev.incusspawn.util.UiThread.leaving(() -> {
             synchronized (this) {
                 if (requestId != id) return; // cancelled before it started
                 thread = Thread.currentThread();
@@ -301,7 +302,7 @@ final class HelpChatModal {
                 loading = false;
             }
             onAnswer.run();
-        });
+        }));
     }
 
     private synchronized void cancel() {

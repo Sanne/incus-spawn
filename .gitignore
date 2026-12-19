@@ -48,6 +48,8 @@ nb-configuration.xml
 stderr.txt
 stdout.txt
 META-INF/
+# Except the cli tests' JUnit extension registration (#3359)
+!cli/src/test/resources/META-INF/
 
 # Appliance build output
 appliance/build/

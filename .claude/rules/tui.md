@@ -4,11 +4,17 @@ paths:
   - "cli/src/main/java/dev/incusspawn/command/TemplateDetails.java"
   - "cli/src/main/java/dev/incusspawn/command/TemplateChanges.java"
   - "cli/src/test/java/dev/incusspawn/tui/**"
+  - "common/src/main/java/dev/incusspawn/util/UiThread.java"
   - "common/src/main/java/dev/incusspawn/incus/BtrfsUsage.java"
   - "common/src/main/java/dev/incusspawn/incus/BtrfsSysfs.java"
 ---
 
 # TUI
+
+**Never call a blocking seam from a key handler or `render`** (#3359, design/terminal.md "Nothing on the UI thread blocks"): an Incus request, a host or guest process, or a read of `config.yaml` goes off the UI thread, through `openWhenRead`, a background task or the reload runners, and its result comes back through `onUiThread`.
+The TUI tests fail when the UI thread reaches one, even when the handler caught the failure, so a read in place shows up as a failing test, never as a freeze a person finds.
+A call that must stay says why with `UiThread.allowBlocking("why", ...)`.
+A new executor a test swaps for one that runs in place wraps its task in `UiThread.leaving`, and a new seam that blocks checks `UiThread.check` once, where every caller passes through it.
 
 **No `System.out`/`System.err` while the TUI renders** (see CLAUDE.md): anything a TUI action calls reports through a sink the TUI routes to its warning log.
 Code running after the runner has closed (the `pendingAction` switch, e.g. `ShellLaunch.shellInto`) prints through `BuildOutput`, which the TUI binds to a copying terminal there; the shell's auth-error title goes through `BuildOutput.windowTitle` (#1703).
